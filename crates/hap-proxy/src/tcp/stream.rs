@@ -797,10 +797,10 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
         filtering::run(stream, chain).await;
     }
     loop {
-        stream.count_piped();
+        let counted_by = stream.count_piped();
         match pipe(stream) {
             Some(pipe) if !pipe.finished() => {
-                pipe.step(None).await;
+                pipe.step(counted_by).await;
             }
             _ => break,
         }

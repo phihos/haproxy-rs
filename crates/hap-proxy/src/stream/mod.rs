@@ -211,6 +211,8 @@ pub struct Stream<'a> {
     /// What of the bytes the counters have been told (`s->logs.req_in` and
     /// the like).
     counted: counters::Bytes,
+    /// When a running one is counted (`option contstats`).
+    wakes: count::Wakes,
     /// Whether the server counts a connection of the stream.
     connected: bool,
     /// The server's response ties its connection to this session.
@@ -344,6 +346,7 @@ impl<'a> Stream<'a> {
             persist: persistence::Transaction::default(),
             sent: counters::Bytes::default(),
             counted: counters::Bytes::default(),
+            wakes: Default::default(),
             connected: false,
             server_private: false,
             filters: None,

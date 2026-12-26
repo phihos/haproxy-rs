@@ -266,13 +266,14 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
             .into_iter()
             .filter_map(|direction| chain.wake(direction))
             .min();
-        stream.count_piped();
+        let counted_by = stream.count_piped();
         let Some(pipe) = &mut stream.pipe else {
             return;
         };
         if pipe.finished() {
             return;
         }
+        let wake = wake.into_iter().chain(counted_by).min();
         let until = if again { Some(Instant::now()) } else { wake };
         pipe.step(until).await;
     }

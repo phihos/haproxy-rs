@@ -1609,9 +1609,15 @@ async fn forward<C: Client>(
         let mut request_result = None;
         let running = || {
             // Held only while something is done to the stream.
-            if let Ok(mut stream) = cell.try_borrow_mut() {
+            let mut stream = cell.try_borrow_mut().ok()?;
+            let events = u8::from(progress.head_sent.get())
+                | u8::from(progress.request_done.get()) << 1
+                | u8::from(progress.client_left.get().is_some()) << 2;
+            let (due, next) = stream.woken(events, false);
+            if due {
                 stream.count_running(progress.received.get(), 0);
             }
+            Some(next)
         };
         let response_result = async {
             loop {

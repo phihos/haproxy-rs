@@ -44,12 +44,17 @@ enum Broken {
     Idle,
 }
 
+/// What a tunnel adds to the events which wake its stream.
+const TUNNEL: u8 = 0x40;
+
 /// What the two directions and the watch over their idleness share.
 struct Activity {
     /// When something last passed.
     last: Cell<Instant>,
     /// The client has closed its side.
     client_closed: Cell<bool>,
+    /// The server has, and all of it is passed on.
+    server_closed: Cell<bool>,
     /// The server has sent something since, which starts
     /// `timeout server-fin`.
     fin_running: Cell<bool>,
@@ -66,6 +71,7 @@ impl Activity {
         Activity {
             last: Cell::new(Instant::now()),
             client_closed: Cell::new(false),
+            server_closed: Cell::new(false),
             fin_running: Cell::new(false),
             changed: Notify::new(),
             server_limit: None,
@@ -372,6 +378,16 @@ async fn down_stream(
     }
 }
 
+/// Notes that the server's direction is over.
+async fn closing(
+    activity: &Activity,
+    down: impl Future<Output = Result<(), Broken>>,
+) -> Result<(), Broken> {
+    let ended = down.await;
+    activity.server_closed.set(true);
+    ended
+}
+
 /// Adds what has gone through to the stream's count, also where the stream is
 /// ended in the middle.
 struct Counted<'a, 's> {
@@ -452,7 +468,7 @@ pub(super) async fn run(
                     &activity,
                     &sent
                 ),
-                down(
+                closing(&activity, down(
                     &shared,
                     (reader, parser),
                     &mut client_response,
@@ -463,7 +479,7 @@ pub(super) async fn run(
                     },
                     &activity,
                     &received
-                ),
+                )),
             )
             .map(|_| ()),
             Server::H2(stream) => tokio::try_join!(
@@ -479,7 +495,10 @@ pub(super) async fn run(
                     &activity,
                     &sent
                 ),
-                down_stream(&shared, stream, &mut client_response, &activity, &received),
+                closing(
+                    &activity,
+                    down_stream(&shared, stream, &mut client_response, &activity, &received)
+                ),
             )
             .map(|_| ()),
         }
@@ -496,7 +515,15 @@ pub(super) async fn run(
         }
     };
     let ended = counting(ended, contstats, || {
-        counted.stream.count_running(sent.get(), received.get());
+        // `TUNNEL`: apart from what the transfer before has seen.
+        let events = TUNNEL
+            | u8::from(activity.client_closed.get())
+            | u8::from(activity.server_closed.get()) << 1;
+        let (due, next) = counted.stream.woken(events, true);
+        if due {
+            counted.stream.count_running(sent.get(), received.get());
+        }
+        Some(next)
     })
     .await;
     drop(counted);

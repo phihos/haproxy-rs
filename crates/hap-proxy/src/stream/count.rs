@@ -7,8 +7,11 @@ use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Mode};
+use hap_sample::Direction;
 use hap_stick::Event;
 
 use super::Stream;
@@ -17,6 +20,20 @@ use crate::http_rules::{Phase, Verdict};
 use crate::persistence::ClientCookie;
 use crate::runtime::counters::{self, epoch_seconds};
 use crate::tcp::pipe::Side;
+
+/// How often C looks at a running stream for its counters.
+const REFRESH: Duration = Duration::from_secs(5);
+/// Set in what a stream has seen once it has been run.
+const WOKEN_ONCE: u8 = 0x80;
+
+/// When a running stream was last counted and is to be again.
+#[derive(Default)]
+pub(crate) struct Wakes {
+    /// The task's expiry, and `analyse_exp` of the request.
+    next: Option<Instant>,
+    analyser: Option<Instant>,
+    seen: u8,
+}
 
 /// The class of a status, 0 for one outside 100 to 599.
 pub(crate) fn class(status: u16) -> usize {
@@ -453,6 +470,59 @@ impl Stream<'_> {
         frontend.options.on.contains(Flags::CONTSTATS)
     }
 
+    /// Whether C would have run the stream by now, which is when it counts a
+    /// running one, and when it next does so for no reason but the time.
+    /// `events` is what has happened to the stream which wakes it, `raw`
+    /// whether no analyser looks at the request any more (`mode tcp` and
+    /// tunnels).
+    ///
+    /// A transfer does not wake a C stream which has nothing to look at but
+    /// the bytes (C: sc_notify), so the counters lag behind: they move at
+    /// events, at every read for a data filter, and when the task's expiry is
+    /// reached. That is five seconds (`analyse_exp` of `process_stream`,
+    /// which without request analysers starts anew at every run) or the
+    /// connection's timeout, and an earlier one set before stays.
+    pub(crate) fn woken(&mut self, events: u8, raw: bool) -> (bool, Instant) {
+        let now = Instant::now();
+        let events = events | WOKEN_ONCE;
+        let changed = std::mem::replace(&mut self.wakes.seen, events) != events;
+        let due = |at: Option<Instant>| at.is_none_or(|at| at <= now);
+        let filtered = self.filters.as_ref().is_some_and(|chain| {
+            chain.filters_data(Direction::Request) || chain.filters_data(Direction::Response)
+        });
+        if !changed
+            && !filtered
+            && let Some(next) = self.wakes.next.filter(|&at| at > now)
+        {
+            return (false, next);
+        }
+        let backend = &self.shared.proxies[self.backend].timeouts;
+        let io = [self.timeouts.client(), self.timeouts.server(backend)]
+            .into_iter()
+            .flatten()
+            .fold(REFRESH, Duration::min)
+            .max(Duration::from_millis(1));
+        let analyser = match self.wakes.analyser {
+            Some(at) if !raw && at > now => at,
+            _ => now + REFRESH,
+        };
+        self.wakes.analyser = Some(analyser);
+        let mut next = analyser.min(now + io);
+        // The timer of `connect` is among the task's expiries at first.
+        if self.wakes.next.is_none()
+            && let Some(limit) = self.timeouts.connect()
+        {
+            next = next.min(now + limit.max(Duration::from_millis(1)));
+        }
+        if let Some(before) = self.wakes.next
+            && !due(Some(before))
+        {
+            next = next.min(before);
+        }
+        self.wakes.next = Some(next);
+        (true, next)
+    }
+
     /// With `option contstats`: counts what has passed so far, `up` and
     /// `down` being bytes of the two directions which are not in the
     /// stream's record yet.
@@ -469,11 +539,15 @@ impl Stream<'_> {
     }
 
     /// The same of a `mode tcp` stream, whose pipe knows what has passed.
-    pub(crate) fn count_piped(&mut self) {
-        if self.assigned
-            && self.counts_running()
-            && let Some(pipe) = &self.pipe
-        {
+    /// Returns when the pipe is to be left alone no longer, for the count.
+    pub(crate) fn count_piped(&mut self) -> Option<Instant> {
+        if !self.assigned || !self.counts_running() {
+            return None;
+        }
+        let pipe = self.pipe.as_ref()?;
+        let ended = u8::from(pipe.ended(Side::Client)) | u8::from(pipe.ended(Side::Server)) << 1;
+        let (due, next) = self.woken(ended, true);
+        if due && let Some(pipe) = &self.pipe {
             let total = counters::Bytes {
                 req_in: pipe.total(Side::Client),
                 req_out: pipe.written(Side::Server),
@@ -482,6 +556,7 @@ impl Stream<'_> {
             };
             self.count_bytes(total, true);
         }
+        Some(next)
     }
 
     /// Aborts and errors, as the termination state tells them.
@@ -574,14 +649,28 @@ impl Stream<'_> {
     }
 }
 
-/// Runs `work`, calling `count` each time it has run, which is each time it
-/// may have moved something (`on` is `option contstats`).
-pub(crate) async fn counting<F: Future>(work: F, on: bool, mut count: impl FnMut()) -> F::Output {
+/// Runs `work`, calling `count` each time it has run, which is each time
+/// something may have happened, and when the time `count` has given last is
+/// reached (`on` is `option contstats`).
+pub(crate) async fn counting<F: Future>(
+    work: F,
+    on: bool,
+    mut count: impl FnMut() -> Option<Instant>,
+) -> F::Output {
+    if !on {
+        return work.await;
+    }
     let mut work = std::pin::pin!(work);
+    let mut timer = std::pin::pin!(tokio::time::sleep(REFRESH));
     std::future::poll_fn(|cx| {
         let done = work.as_mut().poll(cx);
-        if on {
-            count();
+        while let Some(next) = count() {
+            if timer.deadline() != next {
+                timer.as_mut().reset(next);
+            }
+            if timer.as_mut().poll(cx).is_pending() {
+                break;
+            }
         }
         done
     })
