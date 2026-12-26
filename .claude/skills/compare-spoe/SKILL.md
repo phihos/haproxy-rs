@@ -1,0 +1,39 @@
+---
+name: compare-spoe
+description: Run `filter spoe` of the reference haproxy and ours against a scripted SPOP agent (late, never, wrong, split, closing answers) and diff what agent, client and server see, the logs and the counters; watch memory while the agent misbehaves. Use for any work on crates/hap-proxy/src/filters/spoe.rs, crates/hap-proxy/src/spop or send-spoe-group.
+---
+
+# Comparing SPOE
+
+```
+S=.claude/skills/compare-spoe
+R=<reference dir>            # port.py where
+python3 $S/compare.py $R/haproxy target/debug/haproxy              # all cases
+python3 $S/compare.py $R/haproxy target/debug/haproxy ack-disco0   # one, with its diff
+python3 $S/mem.py $R/haproxy                                       # memory per misbehaviour
+```
+
+- `agent.py` is the agent; its answers are data (`hello` and `acks` of a case). `cases.py` holds the cases, `drive.py`
+  prints a transcript per case. Add a case rather than a script.
+- The proxy of a case has one thread unless it says otherwise: with more, the reference shares idle connections between
+  threads and ours does not, so `connect`, `reuse` and the numbers of the connections differ.
+
+## Differences which are not faults
+
+Run a differing case again, alone, before looking for a cause. These move from run to run, in the reference too:
+
+- which connection gets an exchange when two are free or one is about to close (`connect`/`reuse`, `smax`, `c0`/`c1`),
+  above all after a client reset and with many clients at once;
+- delays near 100 ms;
+- `cD` or `sD` where `timeout client` and `timeout server` are the same;
+- what a `tcp-request` event of `mode tcp` carries when the client has only just connected.
+
+## Behaviour of the reference worth knowing
+
+- An exchange is a stream of its own on the SPOP backend: it has its counters, queue, retries and `timeout server`,
+  and its connection may outlive it in the server's pool (`timeout server` is its idle time).
+- A connection closed by a bad frame stays open until that time.
+- A stream has the variables of its request or of its response only: `set-var req.x` in an answer to a response
+  event does nothing.
+- An exchange given up (client gone, `send-spoe-group` which may not wait) still connects, and still sends on a
+  connection which is ready.
