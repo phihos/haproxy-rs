@@ -174,6 +174,18 @@ struct Progress {
     client_hardening: Cell<Option<(Hardening, Hardening)>>,
     /// `tcp-response content close` has run.
     server_closed: Cell<bool>,
+    /// `lra` of the server's side, which its `timeout server` counts from.
+    ///
+    /// The one rule of the server's read timeout (C: `sc_ep_rcv_ex`,
+    /// `sc_rcv_may_expire`): it expires `timeout server` after the later of
+    /// the connection's establishment, the last time the response gave the
+    /// stream something (bytes which do not complete anything, such as part of
+    /// a head, a chunk size line or part of the trailers, give nothing), and
+    /// the last write to the server, unless `option independent-streams`. It
+    /// does not run while the request is still to be received from the client.
+    server_active: Cell<Option<Instant>>,
+    /// `option independent-streams` of the backend.
+    independent: bool,
     /// `timeout server` as it applies to what is sent to the server, which a
     /// response rule may change while the upload goes on.
     server_timeout: Cell<Option<Duration>>,
@@ -187,6 +199,25 @@ struct Progress {
     changed: Notify,
     /// What `retry-on` may still send the request again for.
     retry_on: Option<RetryOn>,
+}
+
+impl Progress {
+    /// Something of the response has come.
+    fn server_read(&self) {
+        self.server_active.set(Some(Instant::now()));
+    }
+
+    /// The server has taken something.
+    fn server_wrote(&self) {
+        if !self.independent {
+            self.server_read();
+        }
+    }
+
+    /// When a server's side with `limit` as its `timeout server` expires.
+    fn server_due(&self, limit: Option<Duration>) -> Option<Instant> {
+        Some(self.server_active.get()? + limit?)
+    }
 }
 
 fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Message>) {
@@ -1373,6 +1404,8 @@ async fn forward<C: Client>(
             },
         body_follows_head: !client.drains(),
         retry_on,
+        server_active: Cell::new(Some(Instant::now())),
+        independent: backend.options.on.contains(Flags::INDEPENDENT_STREAMS),
         ..Progress::default()
     };
     let client_timeout = stream.timeouts.client();
@@ -2149,6 +2182,7 @@ async fn send_request(
                     .await;
             }
             server_reads = written(result)?;
+            progress.server_wrote();
             if let server::handle::Handle::Fcgi(request) = &**stream {
                 match request.refusal() {
                     Some(crate::fcgi::Refusal::NotWhole) => return Err(UploadError::NotWhole),
@@ -2252,6 +2286,7 @@ async fn send_request(
                         ..
                     } => {
                         if server_reads {
+                            let some = !body.is_empty() || body.eom();
                             let result = stream
                                 .send_body(
                                     body,
@@ -2261,6 +2296,9 @@ async fn send_request(
                                 )
                                 .await;
                             server_reads = written(result)?;
+                            if some {
+                                progress.server_wrote();
+                            }
                         }
                         // What the server will not take is read all the same.
                         while body.pop_front().is_some() {}
@@ -2407,7 +2445,7 @@ async fn filter_wait(
     closed: &mut bool,
     progress: &Progress,
     wake: Option<Instant>,
-    (reads, timeout): (bool, Option<Duration>),
+    (reads, due): (bool, Option<Instant>),
     poke: Option<Rc<Notify>>,
 ) -> bool {
     let turn = async {
@@ -2420,7 +2458,7 @@ async fn filter_wait(
         source.read_at_most(usize::MAX);
     }
     tokio::select! {
-        read = source.fill_before(timeout, None), if reads => match read {
+        read = source.fill_before(None, due), if reads => match read {
             Ok(_) => {}
             Err(ReadError::TimedOut) => return true,
             Err(_) => *closed = true,
@@ -2468,6 +2506,7 @@ async fn forward_to(
                 Ok(written) => {
                     data = &data[written..];
                     since = Instant::now();
+                    progress.server_wrote();
                 }
             },
             () = expired => return Err(UploadError::ServerStalled),
@@ -2536,7 +2575,10 @@ async fn give_server(
     progress: &Progress,
     reads: &mut bool,
 ) -> Result<(), UploadError> {
-    let sent = |n| shared.states[backend].back.lock().spliced[1] += n as u64;
+    let sent = |n| {
+        progress.server_wrote();
+        shared.states[backend].back.lock().spliced[1] += n as u64;
+    };
     match splicing::give(pipe, server, || progress.server_timeout.get(), sent).await {
         Ok(()) => Ok(()),
         Err(Stuck::TimedOut) => Err(UploadError::ServerStalled),
@@ -2668,8 +2710,6 @@ async fn receive_response<'r>(
     let mut woken = false;
     let (mut inspected, mut processed) = (false, false);
     let mut late = false;
-    let mut server_since = Instant::now();
-    let mut request_sent = false;
     let mut content = ResponseContent::new(backend);
     let mut lane = Lane::new(shared.splicing.when(
         &shared.proxies[stream.session.frontend],
@@ -2709,7 +2749,7 @@ async fn receive_response<'r>(
                             &mut closed,
                             progress,
                             wake,
-                            (reads, server_timeout),
+                            (reads, progress.server_due(server_timeout)),
                             Some(filters.poke())
                         )
                         .await
@@ -2744,7 +2784,7 @@ async fn receive_response<'r>(
                             &mut closed,
                             progress,
                             wake,
-                            (false, server_timeout),
+                            (false, None),
                             Some(filters.poke()),
                         )
                         .await
@@ -2760,7 +2800,11 @@ async fn receive_response<'r>(
         source.set_held(held_back > 0);
         let room = (shared.payload_limit() + stream.response.grown()).saturating_sub(used);
         let record = errors_of_response(stream, progress, back);
+        let (before, was_done) = (stream.response.used(), source.is_done());
         let parsed = source.parse(&mut stream.response, room, record);
+        if stream.response.used() > before || source.is_done() && !was_done {
+            progress.server_read();
+        }
         // What refused a message is what the log is to name.
         stream.hardening[1] = Some(source.hardening_report());
         let parsed = parsed.map_err(|()| ResponseError::Invalid)?;
@@ -3090,7 +3134,7 @@ async fn receive_response<'r>(
                     &mut closed,
                     progress,
                     wake,
-                    (reads, timeout),
+                    (reads, progress.server_due(timeout)),
                     Some(filters.poke())
                 )
                 .await
@@ -3120,14 +3164,9 @@ async fn receive_response<'r>(
                 Wake::After(millis) => Some(Instant::now() + Duration::from_millis(millis)),
                 Wake::Event | Wake::Sent => None,
             };
-            // The server's time starts over once it has the whole request.
-            if !std::mem::replace(&mut request_sent, progress.request_done.get()) {
-                server_since = Instant::now();
-            }
             let reads = !closed && !source.is_done() && stream.response.free_data() > max_rewrite;
-            let left = server_timeout
-                .filter(|_| progress.request_done.get())
-                .map(|limit| limit.saturating_sub(server_since.elapsed()));
+            let due =
+                progress.server_due(server_timeout.filter(|_| progress.request_done.get()));
             if reads {
                 source.read_at_most(usize::MAX);
             }
@@ -3141,9 +3180,8 @@ async fn receive_response<'r>(
             drop(guard);
             tokio::select! {
                 () = crate::lua::signalled(signal) => woken = true,
-                read = source.fill_before(left, None), if reads => match read {
+                read = source.fill_before(None, due), if reads => match read {
                     Ok(_) => {
-                        server_since = Instant::now();
                         woken = true;
                     }
                     Err(ReadError::TimedOut) => {
@@ -3184,6 +3222,7 @@ async fn receive_response<'r>(
             .into_iter()
             .chain(content_waits)
             .chain(content.wake())
+            .chain(progress.server_due(timeout))
             .min();
         // One which has expired before the wait (`set-timeout` with a value
         // past 31 bits) does not look for what may still come.
@@ -3204,13 +3243,13 @@ async fn receive_response<'r>(
             let count = left.min(room);
             let taken = parked!(tokio::select! {
                 biased;
-                taken = shared.splicing.take_before(&from, count, timeout, deadline) => Some(taken),
+                taken = shared.splicing.take_before(&from, count, None, deadline) => Some(taken),
                 () = progress.changed.notified(), if waiting => None,
             });
             match taken {
                 None => continue,
                 Some(Some(Taken::Data(pipe))) => {
-                    server_since = Instant::now();
+                    progress.server_read();
                     let n = pipe.len();
                     source.pass_body(n as u64);
                     client.pass_body(n as u64);
@@ -3252,13 +3291,12 @@ async fn receive_response<'r>(
                 content.rouse();
                 None
             }
-            read = source.fill_before(timeout, deadline) => Some(read),
+            read = source.fill_before(None, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
             () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => None,
         });
         match read {
             Some(Ok(n)) => {
-                server_since = Instant::now();
                 lane.streamer.received(n, size, filled);
             }
             None => {}
