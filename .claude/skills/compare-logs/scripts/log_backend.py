@@ -8,6 +8,11 @@ from common import *
 
 HASHES=["'field(1,\" \")'","'word(2,\" \")'","'field(-1,\" \")'","sdbm","'field(2,:),djb2'","'regsub([0-9],,g)'","'bytes(2,3)'","'word(3,\" \")'","'sha1,hex,bytes(0,4)'","length","'field(9,\" \")'"]
 
+def unframed(data):
+    """Without the octet count or the line feed, whichever the server has."""
+    n,_,rest=data.partition(b" ")
+    return rest if n.isdigit() and int(n)==len(rest) else data.rstrip(b"\n")
+
 def gen_cfg(r,d,transport,ports,spare):
     algo=r.choice(["roundrobin","sticky","log-hash","random",None,"roundrobin","log-hash","sticky"])
     lines=["mode log"]
@@ -87,7 +92,7 @@ def run(binary,seed,tag,transport):
         u.sendto(b"<13>Jan  1 00:00:00 h t: "+m+r.choice([b"",b"",b"\n"]),("127.0.0.1",hp))
         got=poll(0.15 if kind==socket.SOCK_DGRAM else 0.25)
         # the framing is the server's, which chance decides here
-        if algo in ("random",None): got=[("any",re.sub(rb"^\d+ ",b"",g[1]).rstrip(b"\n")) for g in got]
+        if algo in ("random",None): got=[("any",unframed(g[1])) for g in got]
         res.append((step,m,got))
     for cmd in ["show info","show events","show stat be"]:
         out=cli(d+"/s.sock",cmd)

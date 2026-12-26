@@ -543,8 +543,13 @@ pub fn apply(
     );
     if let Change::Weight(weight) = change {
         state.balancer.reweighed(at, weight);
-    } else if before.maint && !after.maint || before.drain && !after.drain {
-        // Leaving either recomputes the weight, also of a server which is down.
+    } else if before.maint && !after.maint
+        || before.drain && !after.drain && !after.maint
+        || before.operational != after.operational && after.operational != Operational::Stopped
+    {
+        // Coming up or leaving either recomputes the weight, also of a server
+        // which may still not be chosen. Going down or into them does not:
+        // `balance sticky` then shows the one it started with.
         state.balancer.reweighed(at, after.weight);
     }
     let requeued = requeue(proxy, state, at, &before, &after);
@@ -719,11 +724,7 @@ pub fn apply(
 /// Gives the balancer the weight the server now has.
 fn reweigh(state: &ProxyState, at: usize, settings: &Settings, from_down: bool) {
     if !settings.usable() {
-        // A weight of zero is also the one the statistics show from here on,
-        // where `balance sticky` showed one at first.
-        state
-            .balancer
-            .update(at, (settings.weight == 0).then_some(0));
+        state.balancer.update(at, None);
         state.balancer.load().set_warming(at, None);
         return;
     }

@@ -153,6 +153,9 @@ pub(crate) fn request_read(stream: &mut Stream<'_>) {
     let needs = stream.shared.logs.proxies[stream.session.frontend].needs;
     if needs.contains(Needs::REQ) && (needs - Needs::REQ - Needs::INIT).is_empty() {
         log(stream, "txn_request");
+        // Also when `dontlog-normal` held it back, nothing is left for the end
+        // (C: `logwait` is cleared before the line is asked for).
+        stream.record.pending = false;
     }
 }
 
