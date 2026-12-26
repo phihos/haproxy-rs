@@ -1,0 +1,15 @@
+title = "The feature list of -vv, and Prometheus and device detection for good"
+status = "ready"
+priority = 16
+depends_on = ["acme", "namespaces", "traces", "cli-debug", "tls-details", "messages-process"]
+touches = ["crates/hap-core/src/features.rs", "crates/haproxy/src/"]
+subsystems = ["prometheus", "device-detection"]
+upstream = ["src/haproxy.c: display_version(), build features", "Makefile: USE_*"]
+vtc = []
+details = """
+`port status` compares the `Feature list` of -vv. 21 features are + in the reference and - here: ACCEPT4 ACME BACKTRACE CPU_AFFINITY CRYPT_H DL FCGI GETADDRINFO KTLS LIBCRYPT MATH MINIDEBUG NETFILTER NS POLL PRCTL RT SHM_OPEN TFO THREAD_DUMP TRACE.
+For each: what the feature lets a user do or see (`-vv`, `feature()` and `enabled()` in .if, the switches such as -dp or `nopoll`, a keyword which is refused without it), and whether ours does it. Turn it on only when it does; what is missing is built here if it is small, else it becomes an item. FCGI, TFO, CPU_AFFINITY, LIBCRYPT, MATH and GETADDRINFO probably work already.
+Where a feature names only a C library or call and ours does the same another way, + is right: a configuration which asks for it works.
+Compare .if feature() and enabled() over every name, `-vv` in full, and the switches that turn a mechanism off.
+prometheus and device-detection: compare `observable_surface` in docs/analysis/subsystems.json with ours; the exporter with all parameters, scopes and extra counters.
+"""

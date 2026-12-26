@@ -1,0 +1,18 @@
+title = "Messages no comparison provokes: of servers, checks, resolvers and peers"
+status = "ready"
+priority = 6
+depends_on = []
+touches = ["port/configs/servers-*"]
+subsystems = ["servers", "health-checks", "load-balancing", "resolvers", "peers", "mailers", "reverse-http", "connection-layer"]
+upstream = ["src/server.c (45)", "src/tcpcheck.c (42)", "src/resolvers.c (17)", "src/check.c (12)", "src/cfgparse-peers.c (10)", "src/extcheck.c (9)", "src/server_state.c (7)", "src/backend.c (3)", "src/dns.c (2)", "src/mailers.c (1)", "src/queue.c (1)"]
+vtc = []
+details = """
+About 149 messages of these files (the number behind each is of 2026-12-26) are printed by C in places no comparison reaches, so nobody knows whether ours says the same. port/parity/uncompared-messages.json lists them as `file: function: text`.
+Take each and do one of three things:
+1. `-c` can print it: write a case in port/configs, several messages in one file where they do not stop the parsing. Both binaries must give the same output and exit code; where ours differs, fix ours. This is what the item is for: the differences found.
+2. Only a start, the CLI or traffic prints it: provoke it on both side by side with the skill for that area, fix what differs, and name the place that compares it (a unit test, a script of a skill) as the reason in port/unreachable-messages.toml.
+3. Nothing prints it in this build (compiled out, a dead branch, a failing library call): read the C code, and give that as the reason in port/unreachable-messages.toml. "Hard to provoke" is no reason. One reason may cover a pattern, but only where it is true for each message the pattern takes in.
+Whether a case reaches a message is seen with the instrumented reference in ../upstream/ref-cov (messages.py in the catch-up scripts, reached()): run its binary with GCOV_PREFIX set to a directory of your own, never write into the tree.
+Then read `observable_surface` of the subsystems above in docs/analysis/subsystems.json, and name in the report what ours lacks and no open item in port/items has.
+Hand in portions: 100 to 200 messages are enough for one, the rest stays in this list.
+"""
