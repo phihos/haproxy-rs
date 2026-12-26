@@ -168,3 +168,19 @@ fn lines_are_cut_like_fgets_does() {
     let expected: [&[u8]; 5] = [b"abcd", b"efg\n", b"hi", b"\n", b"k"];
     assert_eq!(found, expected);
 }
+
+#[test]
+fn a_state_file_takes_servers_and_their_trackers_down() {
+    let config = "global\nserver-state-file /state\ndefaults\nmode http\ntimeout client 1s\n\
+        timeout server 1s\ntimeout connect 1s\nbackend be\nload-server-state-from-file global\n\
+        server c 127.0.0.1:1 check\nserver t 127.0.0.1:1 track be/c\n";
+    assert_eq!(
+        said(config, &[("/state", &state("c", "0", "-"))]),
+        [
+            "Server be/c is DOWN, changed from server-state after a reload. 1 active and 0 \
+             backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.",
+            "Server be/t is DOWN via be/c. 0 active and 0 backup servers left. 0 sessions \
+             active, 0 requeued, 0 remaining in queue.",
+        ]
+    );
+}
