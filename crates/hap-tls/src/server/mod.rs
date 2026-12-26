@@ -222,6 +222,8 @@ struct Context {
     /// The parameters of the DHE suites, where there are any.
     dh: Option<&'static dhe::Dh>,
     level: u8,
+    /// `sigalgs`, where the line has them.
+    signatures: Option<Vec<u16>>,
     /// The level refuses every group of the lists.
     no_group: bool,
 }
@@ -332,6 +334,8 @@ pub enum Refusal {
     /// The key of the certificate, or with `ca` of one of its chain, is too
     /// small for the security level of the context.
     KeySize { ca: bool },
+    /// The client's signature algorithms and the line's have none in common.
+    SharedSignatures,
     /// The certificate is signed with nothing the client takes for one.
     CertificateSignature,
     /// The security level refuses all the groups.
@@ -345,7 +349,9 @@ impl Refusal {
     pub fn alert(self) -> u8 {
         match self {
             Self::Name => 112,
-            Self::Signature | Self::CertificateSignature | Self::Group => 40,
+            Self::Signature | Self::SharedSignatures | Self::CertificateSignature | Self::Group => {
+                40
+            }
             Self::Version => 70,
             Self::SessionContext | Self::KeySize { .. } | Self::Request => 80,
         }
@@ -614,6 +620,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
         tickets: spec.tickets && level < 3,
         dh: None,
         level,
+        signatures: spec.sigalgs.and_then(algorithms::sigalgs),
         no_group,
     })
 }
@@ -856,6 +863,7 @@ fn generated(base: &Context, certificate: &crate::x509::Certificate, common: &Co
         ))
         .filter(|dh| dh.allowed(level)),
         level,
+        signatures: None,
         no_group: base.no_group,
     }
 }
@@ -1054,6 +1062,16 @@ impl Server {
         // A generated certificate is signed with whatever the level of the
         // process takes.
         let chosen_key = generated_key.as_ref().unwrap_or(&instance.key[older]);
+        // `tls1_set_server_sigalgs()`: with nothing in common it ends here,
+        // whatever the version.
+        let offered = hello.signature_schemes();
+        let shared = offered.iter().map(|&s| u16::from(s)).any(|s| {
+            support::signature_allowed(s, context.level)
+                && context.signatures.as_ref().is_none_or(|l| l.contains(&s))
+        });
+        if !shared && !offered.is_empty() {
+            return Err(Refusal::SharedSignatures);
+        }
         let Some(signer) = chosen_key.key.choose_scheme(hello.signature_schemes()) else {
             return Err(Refusal::Signature);
         };

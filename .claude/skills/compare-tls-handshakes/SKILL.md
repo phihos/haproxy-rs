@@ -27,6 +27,19 @@ The recorded cases for the unit tests are saved with `--signatures` (for servers
 `KNOWN` in the script names is taken by the reference and refused by us, and not saved. Both directions of the matrix
 matter: `!!` (only ours accepts) must be empty at every level.
 
+```sh
+# Keys and signatures against each security level on a `bind` line, and `signature_algorithms_cert` (4 minutes)
+python3 -B .claude/skills/compare-tls-handshakes/scripts/levels.py ../upstream/ref/haproxy target/debug/haproxy [name-part]
+```
+
+A context's level (`@SECLEVEL`) acts during the handshake too, not only when files are loaded: on what is signed and
+offered, on the key shares of a client (at level 5 the reference cannot say hello with the default curves), on the keys
+of the certificates as they are sent (`internal_error`) and on TLS 1.2 tickets. A level applied only at load looks right
+until a line has `@SECLEVEL`. `s_client` has no option for `signature_algorithms_cert`: the script appends it to a
+captured ClientHello and reads the first answer alone, which is enough for what the server refuses. `algorithms.py`
+takes its ports from the system one at a time and may give two frontends the same one; differences whose log names
+another frontend are that, run it again.
+
 ## What the fetches say
 
 ```sh

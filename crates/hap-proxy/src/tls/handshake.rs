@@ -172,6 +172,10 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
                 _ => ErrorCode::SslHandshake.into(),
             }
         }
+        HandshakeError::Refused if offer.refusal == Some(Refusal::SharedSignatures) => Failure {
+            code: ErrorCode::SslHandshake,
+            detail: Some(openssl(0x0A00_0178, "no shared signature algorithms")),
+        },
         HandshakeError::Refused if offer.refusal == Some(Refusal::Signature) => {
             if offer.tls13 {
                 no_signature()
