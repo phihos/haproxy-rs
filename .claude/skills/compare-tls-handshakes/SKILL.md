@@ -125,3 +125,10 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
   nothing where C gives a value: the stream, the checks (`checks/context.rs`) and the failed session of the logs. In a
   check rule the server connection fetches read the check's own connection; to see that in the reference, the rules need
   `http-check connect ssl` (an explicit `connect` without `ssl` speaks plain text to an `ssl` server).
+- Early data: `scripts/earlydata.py <binary> <port> <reference dir>` on each binary, then diff. A replayed first flight
+  is the cheap load too (no TLS of the client's own), as both serve it. To go over the server's limit, raise
+  `max_early_data` in the saved session (`02 02 3c 00` in its DER), or `s_client` refuses to send that much. Run the
+  reference twice before believing a difference in `Early-Data` or in the log of a handshake that was not finished.
+- `generate-certificates` without `tune.ssl.default-dh-param`: the handshake which makes a certificate fails in the
+  reference ("dh key too small"), but not every time, so a comparison needs `default-dh-param 2048` or it chases ghosts.
+- Finished messages (`ssl_fc_unique_id`): `s_client -msg` and `s_server -msg` print them, in both versions.
