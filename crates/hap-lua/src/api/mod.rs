@@ -13,6 +13,7 @@ mod core;
 mod events;
 mod filter;
 mod http;
+mod httpclient;
 mod load;
 mod map;
 mod proxy;
@@ -49,6 +50,7 @@ pub use filter::{
     BodyEdit, Callbacks, FilterClassInfo, FilterConf, FilterError, FilterObject, FilterReturn,
     MessageState,
 };
+pub use httpclient::{HttpCall, HttpRefusal, HttpRequest, HttpState};
 pub use load::LoadError;
 pub use run::{Call, Callback, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
 pub use socket::{Phase, RECEIVE_LIMIT, Socket, SocketState};
@@ -296,7 +298,7 @@ pub trait Txn: Objects {
 }
 
 /// Wakes a function which waits, from another function or an event.
-pub trait Signal: Send + Sync {
+pub trait Signal: Send + Sync + std::fmt::Debug {
     fn raise(&self);
 }
 
@@ -341,6 +343,14 @@ pub trait Host {
     }
     /// Makes the connection of a socket and drives it until it ends.
     fn connect_socket(&mut self, _socket: Arc<Socket>, _to: std::net::SocketAddr) {}
+    /// The most headers a message may have (`tune.http.maxhdr`).
+    fn max_headers(&mut self) -> usize {
+        101
+    }
+    /// Sends a request of `core.httpclient` and fills what the call shares with the response.
+    fn start_http(&mut self, _request: HttpRequest) -> Result<Arc<HttpCall>, HttpRefusal> {
+        Err(HttpRefusal::Start)
+    }
     /// The buffers of the service the function is.
     fn applet(&mut self) -> Option<&mut dyn Applet> {
         None

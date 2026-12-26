@@ -8,6 +8,7 @@ mod action;
 pub(crate) mod events;
 mod filter;
 mod host;
+mod httpclient;
 mod service;
 mod socket;
 mod task;

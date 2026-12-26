@@ -10,6 +10,7 @@ use hap_sample::args::Arg;
 
 use super::applet::{self, ServiceCall};
 use super::events::{self, ServerEvent, Subscribed};
+use super::httpclient::Cancel;
 use super::samples;
 use super::{Host, Platform, RuleKind, Signal, State, World, lock};
 use crate::error::{ErrorKind, LuaError};
@@ -97,6 +98,8 @@ pub struct Coroutine {
     given: Vec<Ref>,
     /// The state of a task (`core.thread`).
     state: u32,
+    /// What ends with it.
+    calls: Vec<Cancel>,
 }
 
 /// The `tune.lua.*-timeout` which holds for a coroutine.
@@ -118,6 +121,7 @@ impl Coroutine {
             limit: Limit::Task,
             given,
             state,
+            calls: Vec::new(),
         }
     }
 
@@ -224,6 +228,8 @@ pub(crate) struct Running {
     pub signal: Option<Arc<dyn Signal>>,
     /// `core.tcp()` was called.
     pub sockets: bool,
+    /// The requests of `core.httpclient` made in this turn.
+    pub calls: Vec<Cancel>,
 }
 
 /// The timers of one call of [`State::resume`].
@@ -329,6 +335,7 @@ impl State {
                 limit,
                 given: Vec::new(),
                 state: state.id,
+                calls: Vec::new(),
             })
         })
     }
@@ -408,6 +415,7 @@ impl State {
             limit: Limit::Session,
             given: Vec::new(),
             state: self.id,
+            calls: Vec::new(),
         };
         self.registered = [None; 2];
         let (end, wake) = self.drive(&mut coroutine, args, context, host, false);
@@ -610,6 +618,7 @@ impl State {
             context.private = running.private;
             context.sockets |= running.sockets;
             self.registered = running.data;
+            coroutine.calls.extend(running.calls);
         }
         end
     }
@@ -665,6 +674,7 @@ impl State {
                 limit: Limit::Session,
                 given: Vec::new(),
                 state: state.id,
+                calls: Vec::new(),
             };
             let values = match (kind, input, state.class_values()) {
                 (KeywordKind::Fetch, _, Some(classes)) => {

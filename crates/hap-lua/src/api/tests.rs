@@ -804,6 +804,7 @@ fn a_filter_is_registered_parsed_and_run() {
     state.release_filter(object);
 }
 
+#[derive(Debug)]
 struct Raised(std::sync::atomic::AtomicUsize);
 
 impl Signal for Raised {

@@ -98,7 +98,12 @@ pub(crate) enum Event {
 
 /// Why a request cannot be made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StartError;
+pub(crate) enum StartError {
+    /// Its head cannot be built.
+    Head,
+    /// Its URL does not say where to.
+    Start,
+}
 
 /// A request under way.
 #[derive(Debug)]
@@ -153,10 +158,11 @@ impl Client {
         thread: ThreadInfo,
         request: Request,
     ) -> Result<Exchange, StartError> {
-        let head = request::head(&request, shared.message_capacity()).ok_or(StartError)?;
+        let head = request::head(&request, shared.message_capacity());
+        let head = head.ok_or(StartError::Head)?;
         let target = self.target(&request).ok_or_else(|| {
             alert(b"httpclient: Failed to initialize appctx httpclient_start:379.");
-            StartError
+            StartError::Start
         })?;
         let (events, received) = mpsc::channel(1);
         stream::spawn(shared, thread, self.proxy, head, request, target, events);

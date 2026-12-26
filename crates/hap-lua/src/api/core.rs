@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use super::{
     Action as Registered, Coroutine, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar,
-    Service, Shared, c_bytes, concat, events, filter, lock, proxy, queue, run::act, socket,
+    Service, Shared, c_bytes, concat, events, filter, httpclient, lock, proxy, queue, run::act,
+    socket,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -650,7 +651,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
     for (level, name) in LEVELS.iter().enumerate() {
         constant(lua, core, name, level as i64)?;
     }
-    let functions: [(&str, Method); 32] = [
+    let functions: [(&str, Method); 33] = [
         ("register_init", register_init),
         ("register_task", register_task),
         ("register_fetches", register_fetches),
@@ -683,6 +684,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
         ("queue", queue::new),
         ("use_native_mailers_config", use_native_mailers_config),
         ("tcp", socket::tcp),
+        ("httpclient", httpclient::factory),
     ];
     for (name, function) in functions {
         add(lua, data, core, name, function)?;

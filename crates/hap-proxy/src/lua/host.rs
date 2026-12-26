@@ -8,8 +8,9 @@ use hap_config::proxy::Caps;
 use hap_config::proxy::http_rules::LinePart;
 use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message, NameMatch, StatusLine};
 use hap_lua::api::{
-    Applet, BodyEdit, ChannelEdit, ChannelState, Coroutine, Edit, Host, MessageState, OwnProxy,
-    Part, PatternError, PatternOp, Reply, Scalar, Signal, Socket, Subscribed, Txn,
+    Applet, BodyEdit, ChannelEdit, ChannelState, Coroutine, Edit, Host, HttpCall, HttpRefusal,
+    HttpRequest, MessageState, OwnProxy, Part, PatternError, PatternOp, Reply, Scalar, Signal,
+    Socket, Subscribed, Txn,
 };
 use hap_sample::vars::{VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Objects, SmpType};
@@ -192,6 +193,14 @@ impl Host for StreamHost<'_> {
 
     fn txn(&mut self) -> Option<&mut dyn Txn> {
         Some(self)
+    }
+
+    fn max_headers(&mut self) -> usize {
+        self.target.shared().global.tune.max_http_headers.into()
+    }
+
+    fn start_http(&mut self, request: HttpRequest) -> Result<Arc<HttpCall>, HttpRefusal> {
+        super::httpclient::start(self.target.shared(), request)
     }
 
     fn applet(&mut self) -> Option<&mut dyn Applet> {

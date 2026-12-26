@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
-    Coroutine, Host, Outcome, PatternError, PatternOp, Scalar, Signal, Socket, StreamContext,
-    Subscribed, Wake,
+    Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome, PatternError, PatternOp, Scalar,
+    Signal, Socket, StreamContext, Subscribed, Wake,
 };
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::sleep;
@@ -70,6 +70,14 @@ impl Host for TaskHost<'_> {
 
     fn sockets(&mut self) -> bool {
         true
+    }
+
+    fn max_headers(&mut self) -> usize {
+        self.shared.global.tune.max_http_headers.into()
+    }
+
+    fn start_http(&mut self, request: HttpRequest) -> Result<Arc<HttpCall>, HttpRefusal> {
+        super::httpclient::start(self.shared, request)
     }
 
     fn connect_socket(&mut self, socket: Arc<Socket>, to: SocketAddr) {

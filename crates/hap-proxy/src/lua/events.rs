@@ -26,7 +26,7 @@ use crate::server::state::{Change, Operational, Settings};
 const SUBSCRIPTIONS: usize = 1 << 16;
 
 /// What wakes the task of a function which waits.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub(crate) struct Waker(Notify);
 
 impl Signal for Waker {
