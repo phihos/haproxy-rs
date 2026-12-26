@@ -52,6 +52,16 @@ for b in $R/haproxy target/debug/haproxy; do
 `h2share.py <binary> $R down|up` puts a limited stream and an unlimited one on one HTTP/2 connection to the
 client and one to the server: the second must end at once, and the server connections must count 1.
 
+## Declarations by class
+
+`show_filter.py <reference haproxy> <ours> 0 100000` draws `filter-*` lines, the lines which imply a filter and
+`filter` lines, compares `-c` and then every `show filter` command; read its count of accepted configurations, as a
+configuration both refuse also looks the same. `add backend` from a `defaults` section is not in it.
+
+To run a class's runtime, take a reg-test of the filter and replace its `filter x` lines with
+`filter-config <class> [id <name>] enabled <args>` (compression is two classes; a proxy cannot mix both kinds).
+Without `enabled` or `filter-enable` an instance is off.
+
 ## The trace filter
 
 Its lines carry C's analyser bits (`filters/analysers.rs`). Normalise time and stream address and diff:
