@@ -182,28 +182,13 @@ fn keywords_left_out_are_noted() {
         assert!(!lines("global").iter().any(|l| l == name), "{name}");
     }
     let server = |option: &str| format!("{proxy}backend b\n server s 127.0.0.1:1 {option}\n");
-    for option in [
-        "source 127.0.0.1",
-        "tfo",
-        "cc reno",
-        "tcp-md5sig x",
-        "tcp-ut 1s",
-    ] {
-        assert!(!noted(&server(option)).0.is_empty(), "{option}");
-    }
+    assert!(!noted(&server("namespace x")).0.is_empty());
     let bind = |option: &str| format!("{proxy}frontend f\n bind :80 {option}\n");
-    for option in [
-        "cc reno",
-        "nice 1",
-        "tcp-md5sig x",
-        "tcp-ss 1",
-        "idle-ping 1s",
-    ] {
+    for option in ["cc reno", "nice 1", "tcp-ss 1", "idle-ping 1s"] {
         assert!(!noted(&bind(option)).0.is_empty(), "{option}");
     }
     for &name in proxy::keywords::UNSERVED {
         let line = match name {
-            "source" => "source 127.0.0.1",
             "quic-initial" => "quic-initial reject",
             _ => panic!("a line for {name}"),
         };

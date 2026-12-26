@@ -341,11 +341,11 @@ pub(super) fn bracket_keyword(word: &[u8]) -> Option<(usize, Parser)> {
 }
 
 /// The keywords `-dK` lists for `crt-list` lines.
-pub(super) fn listed() -> impl Iterator<Item = (&'static str, usize)> {
+pub(super) fn listed() -> impl Iterator<Item = (&'static str, isize)> {
     BRACKETS
         .iter()
         .filter(|(name, ..)| !matches!(*name, "ktls" | "npn"))
-        .map(|&(name, values, _)| (name, values))
+        .map(|&(name, values, _)| (name, values.cast_signed()))
 }
 
 impl BindOptions for Brackets<'_, '_> {

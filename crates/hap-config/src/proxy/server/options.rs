@@ -201,8 +201,9 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("tcp-ut", 1, network::tcp_user_timeout).served(),
 ];
 
-/// The keywords `-dK` lists, with the number of words C says each takes. `from` is refused as C refuses it.
-pub(crate) fn listed() -> impl Iterator<Item = (&'static str, usize)> {
+/// The keywords `-dK` lists, with the number of words C says each takes, -1 for as many as there are. `from`
+/// is refused as C refuses it.
+pub(crate) fn listed() -> impl Iterator<Item = (&'static str, isize)> {
     OPTIONS
         .iter()
         .filter(|k| k.served || k.name == "from")
@@ -210,7 +211,8 @@ pub(crate) fn listed() -> impl Iterator<Item = (&'static str, usize)> {
             let skip = match k.name {
                 // It takes its value on its own.
                 "set-proxy-v2-tlv-fmt" => 0,
-                _ => k.values,
+                "source" => -1,
+                _ => k.values.cast_signed(),
             };
             (k.name, skip)
         })

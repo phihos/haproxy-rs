@@ -110,7 +110,7 @@ fn owned<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
 }
 
 /// Each name after `prefix`, with the number of words it takes if it takes any, in the order of the names.
-fn with_values(prefix: &str, names: impl Iterator<Item = (&'static str, usize)>) -> Vec<String> {
+fn with_values(prefix: &str, names: impl Iterator<Item = (&'static str, isize)>) -> Vec<String> {
     let mut names: Vec<_> = names.collect();
     names.sort_unstable_by_key(|&(name, _)| name);
     let line = |(name, values)| match values {
