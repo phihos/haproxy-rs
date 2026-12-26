@@ -1,0 +1,13 @@
+title = "Timeouts and late data: what response-head-timeout left"
+status = "ready"
+priority = 7
+depends_on = ["response-head-timeout"]
+touches = ["crates/hap-proxy/src/h2/front/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/checks/run.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2c_frt_handle_data(), h2c_update_timeout()", "src/mux_spop.c", "src/check.c, src/tcpcheck.c: timeouts"]
+vtc = []
+details = """
+An HTTP/2 client which goes on sending DATA after its stream was answered (400 `cH`): C sends RST_STREAM(STREAM_CLOSED) as later pieces arrive and GOAWAY 1.5 s after the answer (`timeout http-keep-alive`), ours no further RST and closes after 1 s (case c-h2-data of timeouts.py).
+Not compared: pieces of an answer from QUIC servers, SPOP agents, servers under health checks (ours has one deadline for the whole check) and to the internal HTTP client; `set-timeout server` while a head is in pieces.
+Proof: timeouts.py of compare-http-exchanges with these cases; compare-checks and compare-spoe for theirs.
+"""
