@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use hap_core::number::read_i64;
 
-use super::{File, Line, Reader};
+use super::{File, Line, Reader, Text};
 
 pub(super) fn parse_file(content: &[u8], two_columns: bool) -> Vec<Line> {
     let blank = |c: &u8| *c == b' ' || *c == b'\t';
@@ -28,12 +28,12 @@ pub(super) fn parse_file(content: &[u8], two_columns: bool) -> Vec<Line> {
             let value = &line[key_end..];
             let value = &value[value.iter().take_while(|c| blank(c)).count()..];
             let len = value.len() - value.iter().rev().take_while(|c| blank(c)).count();
-            (&line[..key_end], Some(value[..len].to_vec()))
+            (&line[..key_end], Some(Text::from(&value[..len])))
         } else {
             (line, None)
         };
         lines.push(Line {
-            key: key.to_vec(),
+            key: Text::from(key),
             value,
             number: number as u32 + 1,
         });

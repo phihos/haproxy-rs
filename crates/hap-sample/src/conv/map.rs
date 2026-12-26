@@ -138,7 +138,7 @@ fn value(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
             return true;
         }
     } else if let Some(entry) = map.index.find(&wanted) {
-        smp.data = entry.data.clone().unwrap_or(Data::Sint(1));
+        smp.data = entry.data.unwrap_or(Data::Sint(1));
         smp.flags |= flag::CONST;
         return true;
     }
@@ -163,7 +163,7 @@ fn key(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
     };
     match map.index.find(&wanted) {
         Some(entry) => {
-            smp.set_str(entry.key.clone());
+            smp.set_str(entry.key.to_vec());
             smp.flags |= flag::CONST;
             true
         }

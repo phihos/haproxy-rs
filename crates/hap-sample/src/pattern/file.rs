@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::parse::{Parsed, parse_value};
+use super::ordered::{Ids, Ordered};
+use super::parse::{Parsed, Value, parse_value};
 use super::tables::Tables;
-use super::{Index, IndexError, IndexKind, Parser};
-use crate::sample::Data;
+use super::{Index, IndexError, IndexKind, Parser, Text};
 
 /// The number of the next entry of any file, which orders the entries of one.
 static NEXT_ENTRY: AtomicU64 = AtomicU64::new(0);
@@ -18,8 +18,8 @@ static NEXT_ENTRY: AtomicU64 = AtomicU64::new(0);
 /// An entry of a file, as written.
 #[derive(Debug, Clone)]
 pub struct Line {
-    pub key: Vec<u8>,
-    pub value: Option<Vec<u8>>,
+    pub key: Text,
+    pub value: Option<Text>,
     /// The line it was read from, 0 if it was not.
     pub number: u32,
 }
@@ -82,27 +82,32 @@ impl Retired {
 
 #[derive(Debug, Default)]
 struct Generation {
-    lines: BTreeMap<u64, Line>,
+    lines: Ordered<Line>,
     /// The ids of the lines with each key, in order.
-    by_key: HashMap<Vec<u8>, Vec<u64>>,
+    by_key: HashMap<Text, Ids>,
 }
 
 impl Generation {
     fn insert(&mut self, id: u64, line: Line) {
-        // Ids only grow, so the order holds.
-        self.by_key.entry(line.key.clone()).or_default().push(id);
+        match self.by_key.get_mut(&line.key) {
+            Some(ids) => ids.insert(id),
+            None => {
+                self.by_key.insert(line.key.clone(), Ids::One(id));
+            }
+        }
         self.lines.insert(id, line);
     }
 
     fn remove(&mut self, id: u64) -> bool {
-        let Some(line) = self.lines.remove(&id) else {
+        let Some(line) = self.lines.remove(id) else {
             return false;
         };
-        if let Some(ids) = self.by_key.get_mut(&line.key) {
-            ids.retain(|&other| other != id);
-            if ids.is_empty() {
-                self.by_key.remove(&line.key);
-            }
+        if self
+            .by_key
+            .get_mut(&line.key)
+            .is_some_and(|ids| ids.remove(id))
+        {
+            self.by_key.remove(&line.key);
         }
         true
     }
@@ -149,16 +154,20 @@ impl Contents {
     fn generation_of(&self, id: u64) -> Option<u32> {
         self.generations
             .iter()
-            .find_map(|(&n, g)| g.lines.contains_key(&id).then_some(n))
+            .find_map(|(&n, g)| g.lines.contains(id).then_some(n))
     }
 
     /// Gives an entry a value which every index can read, or changes nothing.
     fn assign(&mut self, generation: u32, id: u64, value: &[u8]) -> Result<(), SetError> {
+        let value = Text::from(value);
         let parsed = self
             .indexes
             .iter()
-            .map(|i| i.kind.values.map(|t| parse_value(value, t)).transpose())
-            .collect::<Result<Vec<Option<Data>>, _>>()
+            .map(|i| {
+                let data = i.kind.values.map(|t| parse_value(&value, t)).transpose()?;
+                Ok(data.map(|data| Value::new(data, &value)))
+            })
+            .collect::<Result<Vec<Option<Value>>, _>>()
             .map_err(SetError::Value)?;
         let place = self.place(generation);
         for (index, data) in self.indexes.iter().zip(parsed) {
@@ -169,9 +178,9 @@ impl Contents {
         let line = self
             .generations
             .get_mut(&generation)
-            .and_then(|g| g.lines.get_mut(&id))
+            .and_then(|g| g.lines.get_mut(id))
             .ok_or(SetError::NotFound)?;
-        line.value = Some(value.to_vec());
+        line.value = Some(value);
         Ok(())
     }
 
@@ -182,10 +191,11 @@ impl Contents {
         value: Option<&[u8]>,
         parser: Parser<'_>,
     ) -> Result<u64, Vec<u8>> {
+        let (key, value) = (Text::from(key), value.map(Text::from));
         let mut parsed: Vec<Parsed> = Vec::with_capacity(self.indexes.len());
         let mut refused = None;
         for index in &self.indexes {
-            match index.kind.parse(key, value, parser) {
+            match index.kind.parse(&key, value.as_ref(), parser) {
                 Ok(p) => parsed.push(p),
                 Err(e) => {
                     refused = Some(e);
@@ -210,8 +220,8 @@ impl Contents {
             index.change(place, |tables| tables.insert(id, parsed));
         }
         let line = Line {
-            key: key.to_vec(),
-            value: value.map(<[u8]>::to_vec),
+            key,
+            value,
             number: 0,
         };
         self.generations
@@ -289,9 +299,13 @@ impl File {
             added: lines.len() as u64,
             ..Contents::default()
         };
-        for line in lines {
-            let id = NEXT_ENTRY.fetch_add(1, Ordering::Relaxed);
-            contents.generations.entry(0).or_default().insert(id, line);
+        if !lines.is_empty() {
+            let generation = contents.generations.entry(0).or_default();
+            generation.by_key.reserve(lines.len());
+            for line in lines {
+                let id = NEXT_ENTRY.fetch_add(1, Ordering::Relaxed);
+                generation.insert(id, line);
+            }
         }
         File {
             name: name.to_vec(),
@@ -417,7 +431,7 @@ impl File {
             .generations
             .get(&contents.current)
             .into_iter()
-            .flat_map(|g| g.lines.iter().map(|(&id, line)| (id, line.clone())))
+            .flat_map(|g| g.lines.iter().map(|(id, line)| (id, line.clone())))
             .collect()
     }
 
@@ -430,7 +444,7 @@ impl File {
             return false;
         };
         let from = listing.after.map_or(0, |after| after + 1);
-        for (&id, line) in generation.lines.range(from..) {
+        for (id, line) in generation.lines.starting_at(from) {
             if !take(id, line) {
                 return true;
             }
@@ -440,17 +454,17 @@ impl File {
     }
 
     /// The value of an entry, as written.
-    pub fn value_of(&self, id: u64) -> Option<Vec<u8>> {
+    pub fn value_of(&self, id: u64) -> Option<Text> {
         let contents = self.lock();
         let generation = contents.generations.get(&contents.generation_of(id)?)?;
-        generation.lines.get(&id)?.value.clone()
+        generation.lines.get(id)?.value.clone()
     }
 
     /// The pattern of an entry, as written.
-    pub fn key_of(&self, id: u64) -> Option<Vec<u8>> {
+    pub fn key_of(&self, id: u64) -> Option<Text> {
         let contents = self.lock();
         let generation = contents.generations.get(&contents.generation_of(id)?)?;
-        generation.lines.get(&id).map(|line| line.key.clone())
+        generation.lines.get(id).map(|line| line.key.clone())
     }
 
     /// One index of each class, in the order they were made.
@@ -476,13 +490,14 @@ impl File {
         let mut count = 0;
         for (&n, generation) in &contents.generations {
             let mut tables = Tables::default();
-            for (&id, line) in &generation.lines {
-                let parsed = kind
-                    .parse(&line.key, line.value.as_deref(), parser)
-                    .map_err(|message| IndexError {
-                        message,
-                        line: line.number,
-                    })?;
+            tables.reserve(kind, generation.lines.len());
+            for (id, line) in generation.lines.iter() {
+                let parsed =
+                    kind.parse(&line.key, line.value.as_ref(), parser)
+                        .map_err(|message| IndexError {
+                            message,
+                            line: line.number,
+                        })?;
                 tables.insert(id, parsed);
                 count += 1;
             }
@@ -547,7 +562,7 @@ impl File {
         let found = contents.generations.get(&current);
         let ids = found
             .and_then(|g| g.by_key.get(key))
-            .cloned()
+            .map(|ids| ids.as_slice().to_vec())
             .ok_or(SetError::NotFound)?;
         for id in ids {
             contents.assign(current, id, value)?;
@@ -567,7 +582,8 @@ impl File {
         let mut contents = self.lock();
         let current = contents.current;
         let found = contents.generations.get(&current);
-        let Some(ids) = found.and_then(|g| g.by_key.get(key)).cloned() else {
+        let ids = found.and_then(|g| g.by_key.get(key));
+        let Some(ids) = ids.map(|ids| ids.as_slice().to_vec()) else {
             return contents.add(current, key, Some(value), parser).map(drop);
         };
         for id in ids {
@@ -593,7 +609,7 @@ impl File {
         let mut contents = self.lock();
         let current = contents.current;
         let found = contents.generations.get(&current);
-        match found.and_then(|g| g.by_key.get(key)?.first().copied()) {
+        match found.and_then(|g| g.by_key.get(key)?.first()) {
             Some(id) => contents.remove(current, id),
             None => false,
         }

@@ -21,6 +21,7 @@
 
 mod file;
 mod index;
+mod ordered;
 mod parse;
 mod store;
 mod tables;
@@ -124,11 +125,15 @@ pub struct Parser<'a> {
     pub deferred: bool,
 }
 
+/// The bytes of a pattern or of a value, kept once however many tables name
+/// them.
+pub type Text = Arc<[u8]>;
+
 /// One pattern as an index gives it out.
 #[derive(Debug)]
 pub struct Entry {
     /// The pattern as written.
-    pub key: Vec<u8>,
+    pub key: Text,
     /// The value of a map entry.
     pub data: Option<Data>,
 }

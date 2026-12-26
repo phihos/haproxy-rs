@@ -52,7 +52,12 @@ fn entries_are_found_by_their_key() {
     let entries = |file: &File| -> Vec<(Vec<u8>, Vec<u8>)> {
         file.entries()
             .into_iter()
-            .map(|(_, line)| (line.key, line.value.unwrap_or_default()))
+            .map(|(_, line)| {
+                (
+                    line.key.to_vec(),
+                    line.value.map(|v| v.to_vec()).unwrap_or_default(),
+                )
+            })
             .collect()
     };
     let entry = |key: &str, value: &str| (key.into(), value.into());
@@ -212,7 +217,7 @@ fn a_dump_continues_where_it_stopped() {
                 return false;
             }
             left -= 1;
-            seen.push(line.key.clone());
+            seen.push(line.key.to_vec());
             true
         })
     };

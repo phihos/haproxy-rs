@@ -3,22 +3,22 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::Arc;
 
 use hap_core::ip;
 use hap_http::method::Method;
 
-use super::parse::{Listed, Parsed, Shape};
-use super::{Entry, IndexKind, Match, Retired};
+use super::ordered::{Ids, Ordered};
+use super::parse::{Listed, Parsed, Shape, Slot, Value};
+use super::{Entry, IndexKind, Match, Retired, Text};
 use crate::sample::Data;
 
 #[derive(Debug, Default)]
 pub(super) struct Tables {
-    pub(super) entries: HashMap<u64, (Arc<Entry>, Shape)>,
-    /// Entries matched one by one, in order.
-    pub(super) listed: BTreeSet<u64>,
+    pub(super) entries: Ordered<Slot>,
+    /// The patterns matched one by one, in order.
+    pub(super) listed: Ordered<Listed>,
     /// Whole strings and prefixes, the ids of each in order.
-    keys: HashMap<Vec<u8>, Vec<u64>>,
+    keys: HashMap<Text, Ids>,
     /// How many keys there are of each length.
     prefix_lengths: BTreeMap<usize, usize>,
     /// Networks by prefix length, masked address and id.
@@ -35,42 +35,48 @@ pub(super) fn mask6(len: u8) -> u128 {
 }
 
 impl Tables {
+    /// Room for the keys of `count` entries, so that loading a large file does
+    /// not rearrange them again and again.
+    pub(super) fn reserve(&mut self, kind: IndexKind, count: usize) {
+        if matches!(kind.method, Match::Str | Match::Beg) {
+            self.keys.reserve(count);
+        }
+    }
+
     pub(super) fn insert(&mut self, id: u64, parsed: Parsed) {
-        match &parsed.shape {
-            Shape::Nothing => {}
-            Shape::Key(key) => {
-                let ids = self.keys.entry(key.clone()).or_default();
-                if ids.is_empty() {
+        match &parsed.slot.shape {
+            Shape::Nothing | Shape::Listed => {}
+            Shape::Key(key) => match self.keys.get_mut(key) {
+                Some(ids) => ids.insert(id),
+                None => {
+                    self.keys.insert(key.clone(), Ids::One(id));
                     *self.prefix_lengths.entry(key.len()).or_default() += 1;
                 }
-                let at = ids.partition_point(|&other| other < id);
-                ids.insert(at, id);
-            }
+            },
             Shape::V4(len, addr) => {
                 self.v4.insert((*len, *addr, id));
             }
             Shape::V6(len, addr) => {
-                self.v6.insert((*len, *addr, id));
-            }
-            Shape::Listed(_) => {
-                self.listed.insert(id);
+                self.v6.insert((*len, u128::from(*addr), id));
             }
         }
-        self.entries.insert(id, (parsed.entry, parsed.shape));
+        if let Some(listed) = parsed.listed {
+            self.listed.insert(id, listed);
+        }
+        self.entries.insert(id, parsed.slot);
     }
 
     pub(super) fn remove(&mut self, id: u64) {
-        let Some((_, shape)) = self.entries.remove(&id) else {
+        let Some(slot) = self.entries.remove(id) else {
             return;
         };
-        match shape {
+        match slot.shape {
             Shape::Nothing => {}
             Shape::Key(key) => {
                 let Some(ids) = self.keys.get_mut(&key) else {
                     return;
                 };
-                ids.retain(|&other| other != id);
-                if ids.is_empty() {
+                if ids.remove(id) {
                     self.keys.remove(&key);
                     if let Some(count) = self.prefix_lengths.get_mut(&key.len()) {
                         *count -= 1;
@@ -84,10 +90,10 @@ impl Tables {
                 self.v4.remove(&(len, addr, id));
             }
             Shape::V6(len, addr) => {
-                self.v6.remove(&(len, addr, id));
+                self.v6.remove(&(len, u128::from(addr), id));
             }
-            Shape::Listed(_) => {
-                self.listed.remove(&id);
+            Shape::Listed => {
+                self.listed.remove(id);
             }
         }
     }
@@ -98,30 +104,26 @@ impl Tables {
         retired.keep(self.keys.into_iter().map(drop));
         retired.keep(self.v4.into_iter().map(drop));
         retired.keep(self.v6.into_iter().map(drop));
-        retired.keep(self.listed.into_iter().map(drop));
+        retired.keep(self.listed.into_values().map(drop));
     }
 
     /// Gives an entry another value.
-    pub(super) fn set_data(&mut self, id: u64, data: Data) {
-        if let Some((entry, _)) = self.entries.get_mut(&id) {
-            *entry = Arc::new(Entry {
-                key: entry.key.clone(),
-                data: Some(data),
-            });
+    pub(super) fn set_data(&mut self, id: u64, data: Value) {
+        if let Some(slot) = self.entries.get_mut(id) {
+            slot.data = Some(data);
         }
     }
 
-    pub(super) fn listed(&self) -> impl Iterator<Item = (u64, &Listed)> {
-        self.listed
-            .iter()
-            .filter_map(|id| match &self.entries.get(id)?.1 {
-                Shape::Listed(pattern) => Some((*id, pattern)),
-                _ => None,
-            })
+    /// The entry as it is given out.
+    pub(super) fn entry(&self, id: u64) -> Option<Entry> {
+        self.entries.get(id).map(|slot| Entry {
+            key: slot.key.clone(),
+            data: slot.data.as_ref().map(Value::data),
+        })
     }
 
     fn first_key(&self, key: &[u8]) -> Option<u64> {
-        self.keys.get(key)?.first().copied()
+        self.keys.get(key)?.first()
     }
 
     fn lookup4(&self, addr: Ipv4Addr) -> Option<u64> {
@@ -166,7 +168,7 @@ impl Tables {
             _ => return None,
         };
         let addr = u32::from(v4);
-        self.listed().find_map(|(id, p)| match p {
+        self.listed.iter().find_map(|(id, p)| match p {
             Listed::Net4(net, mask) if (addr ^ net) & mask == 0 => Some(id),
             _ => None,
         })
@@ -198,7 +200,7 @@ impl Tables {
                 a == b
             }
         };
-        self.listed().find_map(|(id, pattern)| {
+        self.listed.iter().find_map(|(id, pattern)| {
             let hit = match pattern {
                 Listed::Range(low, high) => {
                     // C compares an unsigned length: a negative bound is huge.
@@ -208,7 +210,7 @@ impl Tables {
                 Listed::Regex(r) => r.is_match(text),
                 Listed::Text(p) => match method {
                     Match::Str => equals(p, text),
-                    Match::Bin => p == text,
+                    Match::Bin => **p == *text,
                     Match::Beg => text.get(..p.len()).is_some_and(|t| equals(p, t)),
                     Match::End => text
                         .len()
@@ -230,7 +232,7 @@ impl Tables {
             Match::Found | Match::Bool => None,
             Match::Int => {
                 let v = value.sint();
-                self.listed().find_map(|(id, p)| match p {
+                self.listed.iter().find_map(|(id, p)| match p {
                     Listed::Range(low, high)
                         if low.is_none_or(|l| l <= v) && high.is_none_or(|h| v <= h) =>
                     {
@@ -242,7 +244,7 @@ impl Tables {
             Match::Ip => self.find_address(value),
             Match::Meth => {
                 let Data::Meth(m) = value else { return None };
-                self.listed().find_map(|(id, p)| {
+                self.listed.iter().find_map(|(id, p)| {
                     let Listed::Meth(p) = p else { return None };
                     let hit = if p.method != Method::Other {
                         m.method == p.method

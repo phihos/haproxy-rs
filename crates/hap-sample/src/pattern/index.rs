@@ -1,9 +1,9 @@
 //! The entries of one file arranged for one way of matching.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use super::parse::{Listed, Shape};
+use super::parse::{Listed, Shape, Value};
 use super::tables::Tables;
 use super::{Entry, IndexKind, Match};
 use crate::regex::Captures;
@@ -51,29 +51,25 @@ impl Index {
     /// cannot be run.
     pub(super) fn unrunnable(&self) -> Option<Vec<u8>> {
         let tables = self.read();
-        let found = tables
-            .entries
-            .iter()
-            .filter(|(_, (_, shape))| {
-                matches!(shape, Shape::Listed(Listed::Regex(r)) if r.unrunnable())
-            })
-            .min_by_key(|(id, _)| **id);
-        found.map(|(_, (entry, _))| entry.key.clone())
+        let id = tables.listed.iter().find_map(|(id, p)| match p {
+            Listed::Regex(r) if r.unrunnable() => Some(id),
+            _ => None,
+        })?;
+        tables.entries.get(id).map(|slot| slot.key.to_vec())
     }
 
     /// The patterns, in the order they were declared.
     pub fn patterns(&self) -> Vec<Vec<u8>> {
         let tables = self.read();
-        let mut ids: Vec<&u64> = tables.entries.keys().collect();
-        ids.sort_unstable();
-        ids.into_iter()
-            .filter_map(|id| tables.entries.get(id).map(|(e, _)| e.key.clone()))
-            .collect()
+        let entries = tables.entries.iter();
+        entries.map(|(_, slot)| slot.key.to_vec()).collect()
     }
 
     /// Whether `key` is one of the patterns as written, whatever the flags.
     pub fn has_pattern(&self, key: &[u8]) -> bool {
-        self.read().entries.values().any(|(e, _)| e.key == key)
+        let tables = self.read();
+        let mut entries = tables.entries.iter();
+        entries.any(|(_, slot)| *slot.key == *key)
     }
 
     pub fn method(&self) -> Match {
@@ -126,10 +122,10 @@ impl Index {
 
     /// The first pattern that matches `value`, which must be of the type the
     /// method expects.
-    pub fn find(&self, value: &Data) -> Option<Arc<Entry>> {
+    pub fn find(&self, value: &Data) -> Option<Entry> {
         let tables = self.read();
         let id = tables.find(self.kind, value)?;
-        tables.entries.get(&id).map(|(entry, _)| entry.clone())
+        tables.entry(id)
     }
 
     /// [`Index::find`] with what `get map` and `get acl` report.
@@ -144,26 +140,26 @@ impl Index {
             _ => {
                 let tables = self.read();
                 let id = tables.find(self.kind, value)?;
-                let (entry, shape) = tables.entries.get(&id)?;
+                let slot = tables.entries.get(id)?;
                 Some(Hit {
                     id: Some(id),
-                    data: entry.data.clone(),
-                    tree: matches!(shape, Shape::Key(_) | Shape::V4(..) | Shape::V6(..)),
+                    data: slot.data.as_ref().map(Value::data),
+                    tree: matches!(slot.shape, Shape::Key(_) | Shape::V4(..) | Shape::V6(..)),
                 })
             }
         }
     }
 
     /// The captures of the first regex that matches, for `map_regm`.
-    pub fn find_captures(&self, text: &[u8]) -> Option<(Arc<Entry>, Captures)> {
+    pub fn find_captures(&self, text: &[u8]) -> Option<(Entry, Captures)> {
         if text.is_empty() {
             return None;
         }
         let tables = self.read();
-        tables.listed().find_map(|(id, p)| {
+        tables.listed.iter().find_map(|(id, p)| {
             let Listed::Regex(r) = p else { return None };
             let found = r.captures(text)?;
-            Some((tables.entries.get(&id)?.0.clone(), found))
+            Some((tables.entry(id)?, found))
         })
     }
 }

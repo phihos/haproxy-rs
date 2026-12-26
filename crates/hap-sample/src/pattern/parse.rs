@@ -2,14 +2,14 @@
 //! C: pattern.c: pat_parse_*, map.c: map_parse_*
 
 use hap_core::msg;
-use std::net::Ipv4Addr;
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use hap_core::ip;
 use hap_core::number::{parse_dotted_version, parse_i64, read_i64};
 
 use super::tables::mask6;
-use super::{Entry, IndexKind, Match, Parser, Resolver};
+use super::{IndexKind, Match, Parser, Resolver, Text};
 use crate::regex::Regex;
 use crate::sample::{Data, Meth, SmpType};
 
@@ -18,26 +18,68 @@ pub(super) enum Shape {
     /// Matches nothing: `found` and `bool` look at no pattern.
     Nothing,
     /// Looked up by the whole string or a prefix.
-    Key(Vec<u8>),
+    Key(Text),
     V4(u8, u32),
-    V6(u8, u128),
-    /// Looked at one by one.
-    Listed(Listed),
+    V6(u8, Ipv6Addr),
+    /// Looked at one by one: its pattern is kept with the others of the list.
+    Listed,
 }
 
 #[derive(Debug)]
 pub(super) enum Listed {
-    Text(Vec<u8>),
+    Text(Text),
     Range(Option<i64>, Option<i64>),
     Net4(u32, u32),
-    Regex(Regex),
+    Regex(Box<Regex>),
     Meth(Meth),
+}
+
+/// The value of an entry as one index reads it: the [`Data`] it gives out,
+/// without a copy of its own of a string.
+#[derive(Debug)]
+pub(super) enum Value {
+    Text(Text),
+    Sint(i64),
+    Ipv4(Ipv4Addr),
+    Ipv6(Ipv6Addr),
+}
+
+impl Value {
+    /// `data` was read from `text`.
+    pub(super) fn new(data: Data, text: &Text) -> Value {
+        match data {
+            Data::Sint(v) => Value::Sint(v),
+            Data::Ipv4(a) => Value::Ipv4(a),
+            Data::Ipv6(a) => Value::Ipv6(a),
+            // `parse_value` keeps a string as written.
+            _ => Value::Text(text.clone()),
+        }
+    }
+
+    pub(super) fn data(&self) -> Data {
+        match self {
+            Value::Text(text) => Data::Str(text.to_vec()),
+            Value::Sint(v) => Data::Sint(*v),
+            Value::Ipv4(a) => Data::Ipv4(*a),
+            Value::Ipv6(a) => Data::Ipv6(*a),
+        }
+    }
+}
+
+/// An entry as one index keeps it.
+#[derive(Debug)]
+pub(super) struct Slot {
+    /// The pattern as written.
+    pub(super) key: Text,
+    pub(super) data: Option<Value>,
+    pub(super) shape: Shape,
 }
 
 /// An entry ready to be put in one index.
 pub(super) struct Parsed {
-    pub(super) entry: Arc<Entry>,
-    pub(super) shape: Shape,
+    pub(super) slot: Slot,
+    /// What goes to the list, for [`Shape::Listed`].
+    pub(super) listed: Option<Listed>,
 }
 
 /// Longer strings are not indexed.
@@ -93,21 +135,22 @@ fn parse_versions(text: &[u8]) -> Result<Listed, Vec<u8>> {
 }
 
 /// `pat_parse_ip()`: an address or network of either family, else a name.
-fn parse_network(key: &[u8], resolve: Resolver<'_>) -> Result<Shape, Vec<u8>> {
+fn parse_network(key: &[u8], resolve: Resolver<'_>) -> Result<(Shape, Option<Listed>), Vec<u8>> {
     let v4 = |addr: Ipv4Addr, mask: Ipv4Addr| {
         let (addr, mask) = (u32::from(addr), u32::from(mask));
         // A mask of contiguous ones is indexed.
         if mask.count_ones() == mask.leading_ones() {
-            Shape::V4(mask.leading_ones() as u8, addr & mask)
+            (Shape::V4(mask.leading_ones() as u8, addr & mask), None)
         } else {
-            Shape::Listed(Listed::Net4(addr, mask))
+            (Shape::Listed, Some(Listed::Net4(addr, mask)))
         }
     };
     let literal = ip::parse_net4(key, |_: &[u8]| -> Option<Ipv4Addr> { None });
     if let Some((addr, mask)) = literal {
         Ok(v4(addr, mask))
     } else if let Some((addr, len)) = ip::parse_net6(key) {
-        Ok(Shape::V6(len, u128::from(addr) & mask6(len)))
+        let net = Ipv6Addr::from(u128::from(addr) & mask6(len));
+        Ok((Shape::V6(len, net), None))
     } else if let Some((addr, mask)) = ip::parse_net4(key, resolve) {
         Ok(v4(addr, mask))
     } else {
@@ -132,32 +175,39 @@ pub(super) fn parse_value(text: &[u8], output: SmpType) -> Result<Data, Vec<u8>>
 }
 
 impl IndexKind {
-    pub(super) fn fold(&self, text: &[u8]) -> Vec<u8> {
-        if self.flags.ignore_case {
-            text.to_ascii_lowercase()
+    pub(super) fn fold<'t>(&self, text: &'t [u8]) -> Cow<'t, [u8]> {
+        if self.flags.ignore_case && text.iter().any(u8::is_ascii_uppercase) {
+            Cow::Owned(text.to_ascii_lowercase())
         } else {
-            text.to_vec()
+            Cow::Borrowed(text)
         }
     }
 
     /// Reads a pattern and its value for this kind of index.
     pub(super) fn parse(
         &self,
-        key: &[u8],
-        value: Option<&[u8]>,
+        key: &Text,
+        value: Option<&Text>,
         parser: Parser<'_>,
     ) -> Result<Parsed, Vec<u8>> {
         let data = match (self.values, value) {
-            (Some(output), Some(value)) => Some(parse_value(value, output)?),
+            (Some(output), Some(value)) => Some(Value::new(parse_value(value, output)?, value)),
             _ => None,
         };
-        let shape = match self.method {
-            Match::Found | Match::Bool => Shape::Nothing,
-            Match::Int if self.flags.versions => Shape::Listed(parse_versions(key)?),
-            Match::Int | Match::Len => Shape::Listed(parse_range(key)?),
-            Match::Str | Match::Beg if key.len() < MAX_INDEXED => Shape::Key(self.fold(key)),
+        let list = |pattern| (Shape::Listed, Some(pattern));
+        let (shape, listed) = match self.method {
+            Match::Found | Match::Bool => (Shape::Nothing, None),
+            Match::Int if self.flags.versions => list(parse_versions(key)?),
+            Match::Int | Match::Len => list(parse_range(key)?),
+            Match::Str | Match::Beg if key.len() < MAX_INDEXED => {
+                let folded = match self.fold(key) {
+                    Cow::Borrowed(_) => key.clone(),
+                    Cow::Owned(folded) => folded.into(),
+                };
+                (Shape::Key(folded), None)
+            }
             Match::Str | Match::Beg | Match::Sub | Match::Dir | Match::Dom | Match::End => {
-                Shape::Listed(Listed::Text(key.to_vec()))
+                list(Listed::Text(key.clone()))
             }
             Match::Bin => {
                 let bytes = hap_core::text::parse_binary(key)?;
@@ -168,7 +218,7 @@ impl IndexKind {
                         parser.bufsize
                     ));
                 }
-                Shape::Listed(Listed::Text(bytes))
+                list(Listed::Text(bytes.into()))
             }
             Match::Reg | Match::Regm => {
                 let regex = if self.method == Match::Reg {
@@ -179,21 +229,22 @@ impl IndexKind {
                 if regex.unrunnable() && !parser.deferred {
                     return Err(msg!(
                         "regex '{}' is not served yet by this implementation",
-                        key
+                        key.to_vec()
                     ));
                 }
-                Shape::Listed(Listed::Regex(regex))
+                list(Listed::Regex(Box::new(regex)))
             }
-            Match::Meth => Shape::Listed(Listed::Meth(Meth::new(key))),
+            Match::Meth => list(Listed::Meth(Meth::new(key))),
             Match::Ip if self.flags.no_dns => parse_network(key, &|_| None)?,
             Match::Ip => parse_network(key, parser.resolve)?,
         };
         Ok(Parsed {
-            entry: Arc::new(Entry {
-                key: key.to_vec(),
+            slot: Slot {
+                key: key.clone(),
                 data,
-            }),
-            shape,
+                shape,
+            },
+            listed,
         })
     }
 }
