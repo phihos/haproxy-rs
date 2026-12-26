@@ -1,18 +1,17 @@
 title = "Agent checks, external checks and email alerts"
 status = "ready"
-priority = 11
+priority = 2
 depends_on = ["checks-runtime"]
 touches = ["crates/hap-proxy/src/checks/agent.rs"]
 subsystems = []
 upstream = ["src/check.c: agent; src/extcheck.c; src/mailers.c"]
-vtc = ["reg-tests/checks/agent-check.vtc", "reg-tests/checks/extcheck.vtc"]
+vtc = ["reg-tests/checks/agent-check.vtc", "reg-tests/checks/extcheck.vtc", "reg-tests/checks/tcp-checks-socks4.vtc", "reg-tests/server/server_settings.vtc", "reg-tests/server/cli_add_check_server.vtc"]
 details = """
-agent-check with every word of its answers, the agent and health commands of the runtime API, external-check with its environment, email-alert through mailers. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
+agent-check with every word of its answers, the agent and health commands of the runtime API, external-check with its environment, email-alert through mailers.
 Left by checks-runtime: check-reuse-pool, set-var-from-map in check rules, checks over FastCGI (with fastcgi); observe layer7 does not count responses rejected by rules or filters, errors after the head and attempts that
 retry-on retries; tune.max-checks-per-thread queues checks without moving them between threads; check connections are missing in need_conn_est; the text of a failed TLS handshake of a check has no error number. Not tested: spread-checks,
 max-spread-checks, check-via-socks4, failed verification of a check's TLS. crates/hap-proxy/src/checks and the skill compare-checks are the place.
 The second check of a server resumes the TLS session of the first in ours (ssl_bc_is_resumed 1), not in C (0), seen with `http-check connect ssl sni ...`: find out when C offers a session in a check.
 C sometimes leaves out ` (Connection refused)` after `ECONNREFUSED returned by OS` in a health check message, by what errno happens to hold; ours always prints it: nothing to do unless a rule behind it shows.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: checks/tcp-checks-socks4.vtc, server/server_settings.vtc.
 From cli-servers: `agent-check` on servers added at run time (server/cli_add_check_server.vtc: take it into `vtc`), and max-checks-per-thread does not limit the checks of added servers.
 """

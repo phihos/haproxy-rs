@@ -19,4 +19,5 @@ answers 413 and closes during a large upload logs mostly SD-- in C, SL-- or ----
 Proof: the random cases with several seeds, on the build before as well, and the same for HTTP/2 clients.
 From decompression: where a filter refuses an upload right after its head, the server of C has got the head and then the end; ours is reset before the head was written, or not connected at all. The same with a wrong chunk size right behind the head and no filter: no connection in 19 of 20 cases, in C in
 10. Compare what a server sees of a request refused within its first body bytes.
+Cases of compare-http-exchanges which differ on main, also when run alone: `get-shut` of cases_h1.py (a client that ends its side right behind the request: the server of C has got the request, ours nothing) and `set-status-101` of cases_rules.py (C sends the client nothing, ours the 101).
 """

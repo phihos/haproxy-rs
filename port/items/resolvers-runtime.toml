@@ -1,14 +1,13 @@
 title = "DNS resolution at run time"
 status = "ready"
-priority = 6
+priority = 3
 depends_on = ["config-resolvers-peers-cache"]
 touches = ["crates/hap-proxy/src/resolvers/"]
 subsystems = []
 upstream = ["src/resolvers.c, src/dns.c"]
-vtc = []
+vtc = ["reg-tests/resolvers/response_flag.vtc", "reg-tests/resolvers/tcp_fallback.vtc", "reg-tests/server/cli_set_fqdn.vtc"]
 details = """
-Queries over UDP and TCP, answers from the network checked as in C, holds and retries, server addresses, SRV records and server-template, do-resolve, show resolvers, init-addr. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: resolvers/response_flag.vtc, resolvers/tcp_fallback.vtc, server/cli_set_fqdn.vtc.
+Queries over UDP and TCP, answers from the network checked as in C, holds and retries, server addresses, SRV records and server-template, do-resolve, show resolvers, init-addr.
 Also here, planned nowhere before: `set server <b>/<s> fqdn`.
 `dns-accept-family` belongs here: it refuses the start today.
 """

@@ -1,0 +1,15 @@
+title = "monitor-uri, monitor fail, switch-mode and abstract sockets"
+status = "ready"
+priority = 2
+depends_on = ["h1-connections", "process-signals"]
+touches = ["crates/hap-proxy/src/stream/monitor.rs", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/session/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/http_ana.c: http_process_req_common() on monitors", "src/tcp_rules.c, src/tcp_act.c, src/stream.c: stream_set_http_mode()", "src/proto_uxst.c, src/sock_unix.c: abns@ and abnsz@"]
+vtc = ["reg-tests/checks/http-monitor-uri.vtc", "reg-tests/proxy/monitor.vtc", "reg-tests/connection/tcp_to_http_upgrade.vtc", "reg-tests/server/abnsz.vtc", "reg-tests/seamless-reload/abns_socket.vtc"]
+details = """
+- `monitor-uri` and `monitor fail`: what is answered in every state, over HTTP/1, HTTP/2 and HTTP/3, before which rules, and what the log and the counters show of it.
+- `tcp-request content switch-mode http`: a TCP stream becomes HTTP/1 or HTTP/2, with filters, content rules after it, a backend in mode http reached by `default_backend` or use_backend from a mode tcp frontend, and what is logged. The case `tcp-upgrade` of cases_log.py
+  (compare-http-exchanges) differs on main: ours answers 500, C closes without a word.
+- abns@ and abnsz@ addresses on bind and server lines. abns_socket.vtc starts with -W: if master-worker is not merged when the rest is done, leave that test out and name it.
+Proof: random cases for the switch (rules, pieces, pauses, preface split anywhere), and the monitor over the three protocols.
+"""
