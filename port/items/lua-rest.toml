@@ -8,7 +8,7 @@ upstream = ["src/hlua.c", "src/hlua_fcn.c", "examples/lua/"]
 vtc = []
 details = """
 In this order; the skill compare-with-liblua lists missing entries with its object dump.
-Missing: `CertCache` (with `set`), `Patref:event_sub`, the events of PROXY and ACME, SERVER_INETADDR from resolvers, `add backend` with subscriptions, the `guid` field of proxy events. The global `ACME` belongs to acme-dns.
+Missing: `CertCache` (with `set`), `Patref:event_sub`, the events of PROXY and ACME, SERVER_INETADDR from resolvers, `add backend` with subscriptions, the `guid` field of proxy events. The global `ACME` belongs to acme-dns. The SERVER events: C calls the newest subscription first (the list of the server, then the global one), ours has another order.
 Refused, C runs them: in `register_init` the Server and Proxy commands and all `get_stats` (the hook has to move to where the runtime exists, crates/haproxy/src/startup.rs); at script load set_weight and set_maxconn (a message or nil) and stop and pause (nothing).
 In a command of register_cli `applet.f` and `set_var` raise "used outside of its stream", C does not. C prints `[ALERT] ... hlua_error() ... truncated` for messages over 255 bytes. `core.concat` objects have one more userdata entry in C, `__gc` entries are not shown.
 Seen by users: `show sess` lists the streams of Lua sockets (`proto=?`); internal_errors and failed_req; ours logs `flt-parse true nil` for a filter; a TCP `use-service` with unread client bytes logs SD, C `--`; `http-request return lf-string` with a variable of about 16K gives an empty 200 in C, 500 in ours. A Lua converter reached through a built-in fetch inside a running script.

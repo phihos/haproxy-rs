@@ -1,0 +1,16 @@
+title = "Early answers, the rest"
+status = "ready"
+priority = 10
+depends_on = ["early-answer-rest"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/front/"]
+subsystems = ["http-analysis", "http1", "http2"]
+upstream = ["src/http_ana.c", "src/stream.c", "src/mux_h1.c", "src/mux_h2.c"]
+vtc = []
+details = """
+Left by early-answer-rest, with timeline.py of compare-http-exchanges.
+A broken chunk in the same read as good ones: C does not count the good ones in `bin` (74 against 79; SEED=72 N=150 case 65).
+Client timeout in the queue or during connect for HTTP/2 and HTTP/3, and for the waits which do not time the client yet: a shared HTTP/2 server connection still being made, QUIC and QMux connect, FastCGI values. `timeout client 0` in the connect stage counts no cli_abrt.
+A random timeline for HTTP/2 clients.
+Differ on main: `large`, `large-window-closed`, `unread-body` of cases_h2_services.py, `ext-connect`, `stats` of cases_h2_rules.py, the `large` and `res-gz` cases of cases_waitbody.py (15), `name-retry` of cases_options.py. The statistics page is one byte shorter in ours now and then.
+Of two queued stalled heads C counted req_tot 2, ours 1: seen once, not reproduced.
+"""

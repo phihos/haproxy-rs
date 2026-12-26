@@ -1,0 +1,15 @@
+title = "ACME: messages, an https directory, and tasks which wait"
+status = "ready"
+priority = 8
+depends_on = ["acme-dns"]
+touches = ["crates/hap-proxy/src/acme/", "crates/hap-config/src/sections/acme.rs"]
+subsystems = ["acme"]
+upstream = ["src/acme.c", "src/acme_resolvers.c", "src/jws.c"]
+vtc = []
+details = """
+First what was never tried, because a task may wait for good (`acme challenge_ready`, a condition that cannot hold any more): soft stop, hard stop, reload and master-worker with such a task: when does the old process of C end, when ours? Then a directory and a name server which accept and stay silent, installation under handshakes on several threads, the second pass of the scheduler after 12 hours, load, and VmRSS over many tasks next to C.
+Then the messages: about 100 of acme.c, acme_resolvers.c and jws.c in port/parity/uncompared-messages.json. A case in port/configs/acme-* where `-c` can print it, a case of compare-acme where a task does, or a reason in the format of port/unreachable-messages.toml, which belongs to the coordinator: write them to a file outside the tree.
+compare-acme with an https directory. Case dir-cut: for an answer that is cut C's httpclient gives status 0, ours 200 or 0.
+`generate-dummy` with a size C refuses on the bind line: does `-c` say the same now?
+Account keys on secp224r1, secp192r1 and SM2 have published crates; not worth a dependency unless one is in the tree already.
+"""
