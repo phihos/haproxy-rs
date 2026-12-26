@@ -19,6 +19,7 @@ Left by the HTTP/1 item: `http-response set-status 101` on an ordinary response 
 stays open for a while in C once its response is out, ours closes it at once.
 reg-tests/cli/show_commands.vtc runs and fails at the first answer that lacks "HAProxy version": every command it asks for is here or named in the report.
 get var and set var (src/vars.c: vars_parse_cli_get_var(), vars_parse_cli_set_var()); option contstats with bytes counted while a stream runs.
-From cli-servers: `shutdown sessions server` is an unknown command, the column srid is not counted. `add backend` is refused where the defaults section has a statistics page.
+From cli-servers: the column srid is not counted. `add backend` is refused where the defaults section has a statistics page.
 From master-worker: `debug dev log` (mcli_debug_dev.vtc) and what `mcli-debug-mode on` enables on the master itself; `ssl` on a `-S` line, which refuses the start today. Not tried: the master CLI over TCP and abstract sockets under load, `-x` with QUIC and UDP sockets.
+From connect-abort: `shutdown session <id>` ends a stream as `shutdown sessions server` now does; compare it in every phase (compare-http-exchanges says how).
 """
