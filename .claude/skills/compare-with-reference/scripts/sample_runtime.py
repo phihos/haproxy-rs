@@ -18,6 +18,13 @@ weighing the same. Nothing is masked here, nothing is left out for differing, an
 Needs `cargo build -p haproxy` and `cargo build -p hap-lua --example lua-run`, `cryptography`, `curl` and `openssl`.
 At most two cases run at a time; areas which go by the clock run while no other does. One JSON line is added to
 OUT.jsonl. --keep leaves the output of every script in DIR.
+
+    ... sample_runtime.py OUT.jsonl --cpu target/release/haproxy [--requests N]
+
+The second part, instead of the first: CPU seconds of the proxy per request, C against that binary (`cargo build
+--release -p haproxy` first), for HTTP/1, HTTP/2, TLS, QUIC and a Lua fetch. One thread, one connection, requests one
+after another with curl, so TLS and QUIC show the cost of data and not of handshakes. The server behind is the
+reference, and so is what turns curl's HTTP/1 into QUIC; only the proxy under test is counted. Median of three turns.
 """
 import argparse
 import atexit
@@ -27,6 +34,7 @@ import os
 import random
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -246,6 +254,99 @@ def area(name, by_clock, sources, runs, args, lanes, deadline, result):
         note or "%.1f%%" % figure, time.time() - (began or time.time())), flush=True)
 
 
+def free_port(kind=socket.SOCK_STREAM):
+    with socket.socket(socket.AF_INET, kind) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def cpu_seconds(pid):
+    fields = Path("/proc/%d/stat" % pid).read_text().rsplit(")", 1)[1].split()
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def cpu_part(work, ref, ours, requests):
+    """name: {"C": microseconds per request, "ours": ..., "factor": ours / C}."""
+    testdata = ROOT / "crates/hap-tls/src/client/testdata"
+    Path(work, "s.pem").write_text((testdata / "server.crt").read_text() + (testdata / "server.key").read_text())
+    Path(work, "f.lua").write_text('core.register_fetches("f", function(txn) return txn.sf:method() end)\n')
+    common = """global
+    nbthread 1
+    limited-quic
+    expose-experimental-directives
+%sdefaults
+    mode http
+    timeout connect 3s
+    timeout client 30s
+    timeout server 30s
+"""
+    port = {name: free_port() for name in ["origin", "http1", "http2", "tls", "lua", "bridge"]}
+    port["quic"] = free_port(socket.SOCK_DGRAM)
+    proxy = common % ("    lua-load %s/f.lua\n" % work)
+    for name, bind, rule in [("http1", "127.0.0.1:%d" % port["http1"], ""),
+                             ("http2", "127.0.0.1:%d proto h2" % port["http2"], ""),
+                             ("tls", "127.0.0.1:%d ssl crt %s/s.pem alpn http/1.1" % (port["tls"], work), ""),
+                             ("quic", "quic4@127.0.0.1:%d ssl crt %s/s.pem alpn h3" % (port["quic"], work), ""),
+                             ("lua", "127.0.0.1:%d" % port["lua"], "    http-request set-header x-l %[lua.f]\n")]:
+        proxy += "frontend %s\n    bind %s\n%s    default_backend b\n" % (name, bind, rule)
+    proxy += "backend b\n    server s 127.0.0.1:%d\n" % port["origin"]
+    origin = common % "" + """frontend o
+    bind 127.0.0.1:%d
+    http-request return status 200 content-type text/plain string hello
+""" % port["origin"]
+    bridge = common % "" + """frontend g
+    bind 127.0.0.1:%d
+    default_backend b
+backend b
+    server s quic4@127.0.0.1:%d ssl verify none alpn h3 sni str(a.example)
+""" % (port["bridge"], port["quic"])
+    clients = {"http1": ["--http1.1", "http://127.0.0.1:%d" % port["http1"]],
+               "http2": ["--http2-prior-knowledge", "http://127.0.0.1:%d" % port["http2"]],
+               "tls": ["--http1.1", "-k", "https://127.0.0.1:%d" % port["tls"]],
+               "quic": ["--http1.1", "http://127.0.0.1:%d" % port["bridge"]],
+               "lua": ["--http1.1", "http://127.0.0.1:%d" % port["lua"]]}
+
+    def start(binary, name, config):
+        path = Path(work, name + ".cfg")
+        path.write_text(config)
+        out = open(Path(work, name + ".log"), "w")
+        proc = subprocess.Popen([binary, "-db", "-f", str(path)], stdout=out, stderr=out, cwd=work,
+                                env={**os.environ, "TMPDIR": work})
+        time.sleep(0.5)
+        if proc.poll() is not None:
+            sys.exit("%s did not start: %s" % (name, Path(work, name + ".log").read_text()))
+        return proc
+
+    def drive(name, count):
+        options, url = clients[name][:-1], clients[name][-1]
+        said = subprocess.run(["curl", "-s", "--noproxy", "*", "-w", " %{http_code}\n", *options, "%s/?[1-%d]" % (url, count)],
+                              stdout=subprocess.PIPE, text=True, timeout=600).stdout
+        good = said.count("hello 200")
+        if good != count:
+            sys.exit("%s: %d of %d requests answered" % (name, good, count))
+
+    taken = {name: {"C": [], "ours": []} for name in clients}
+    server = start(ref, "origin", origin)
+    for turn in range(3):
+        for label, binary in [("C", ref), ("ours", ours)]:
+            under, between = start(binary, "proxy", proxy), start(ref, "bridge", bridge)
+            for name in clients:
+                drive(name, 200)
+                before = cpu_seconds(under.pid)
+                drive(name, requests)
+                taken[name][label].append((cpu_seconds(under.pid) - before) / requests * 1e6)
+            for proc in (under, between):
+                proc.kill()
+                proc.wait()
+    server.kill()
+    server.wait()
+    result = {}
+    for name, per in taken.items():
+        c, o = (sorted(per[label])[1] for label in ("C", "ours"))
+        result[name] = {"C": round(c, 1), "ours": round(o, 1), "factor": round(o / c, 2) if c else None}
+    return result
+
+
 def end_all(work):
     """Whatever a script left running or on disk. Every process of ours inherited TMPDIR, also those which left their
     script's process group."""
@@ -274,6 +375,8 @@ def main():
     parser.add_argument("--ref", help="the reference's directory")
     parser.add_argument("--budget", type=float, default=900, help="seconds; no script runs past them")
     parser.add_argument("--keep", help="a directory for the output of the scripts")
+    parser.add_argument("--cpu", metavar="BINARY", help="measure CPU per request of this release build instead")
+    parser.add_argument("--requests", type=int, default=20000, help="per turn of --cpu")
     args = parser.parse_args()
     started = time.time()
     if not args.ref:
@@ -302,6 +405,21 @@ def main():
         subprocess.run(["strip", path], check=False)
         return path
 
+    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, stdout=subprocess.PIPE,
+                          text=True).stdout.strip()
+    load = os.getloadavg()
+    if args.cpu:
+        result = cpu_part(work, ref, stripped(args.cpu, "haproxy"), args.requests)
+        after = os.getloadavg()
+        print("CPU microseconds per request, commit %s, load %.1f at the start, %.1f at the end" % (head, load[0], after[0]))
+        for name, r in result.items():
+            print("%-6s C %7.1f  ours %7.1f  factor %s" % (name, r["C"], r["ours"], r["factor"]))
+        with open(args.out, "a") as out:
+            out.write(json.dumps({"time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                                  "commit": head, "requests": args.requests, "load": [load[0], after[0]],
+                                  "cpu": result}) + "\n")
+        return
+
     ours = stripped(args.ours, "haproxy")
     lua = stripped(args.lua_run, "lua-run")
     # The interpreter of the reference, for the C side of the Lua scripts.
@@ -310,9 +428,6 @@ def main():
     os.chmod(liblua, 0o755)
     runs = [("C", Run(work, args.ref, ref, ref, liblua)), ("ours", Run(work, args.ref, ref, ours, lua))]
 
-    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, stdout=subprocess.PIPE,
-                          text=True).stdout.strip()
-    load = os.getloadavg()
     print("seed %d, %d cases per area, commit %s, load %.1f %.1f %.1f on %d cores" % (
         args.seed, args.cases, head, *load, os.cpu_count()), flush=True)
     lanes, result, deadline = Lanes(), {}, started + args.budget
