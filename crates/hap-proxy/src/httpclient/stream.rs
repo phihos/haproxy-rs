@@ -3,6 +3,7 @@
 //! C: http_client.c: httpclient_applet_init, httpclient_applet_io_handler
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,8 +79,8 @@ pub(super) fn spawn(
     let mut caller = Caller {
         body: match request.body {
             Body::None => Source::Over,
-            Body::Whole(bytes) => Source::Last(bytes),
-            Body::Pieces(pieces) => Source::Pieces(Vec::new(), pieces),
+            Body::Whole(bytes) => Source::Last(bytes.into()),
+            Body::Pieces(pieces) => Source::Pieces(VecDeque::new(), pieces),
         },
         complete: false,
         received: 0,
@@ -124,9 +125,17 @@ pub(super) fn spawn(
 enum Source {
     Over,
     /// The rest of it.
-    Last(Vec<u8>),
+    Last(VecDeque<u8>),
     /// The piece in hand, and those to come.
-    Pieces(Vec<u8>, mpsc::Receiver<Vec<u8>>),
+    Pieces(VecDeque<u8>, mpsc::Receiver<Vec<u8>>),
+}
+
+/// Moves at most `most` bytes from the front of `piece` into `message`, and says how many it was.
+fn push(message: &mut Message, piece: &mut VecDeque<u8>, most: usize) -> usize {
+    let (front, _) = piece.as_slices();
+    let taken = message.push_data(&front[..front.len().min(most)], false);
+    piece.drain(..taken);
+    taken
 }
 
 /// The caller's end of the stream.
@@ -162,9 +171,8 @@ impl Caller {
         }
         let taken = match piece.len().min(room) {
             0 => 0,
-            most => message.push_data(&piece[..most], false),
+            most => push(message, piece, most),
         };
-        piece.drain(..taken);
         self.received += taken as u64;
         if last && piece.is_empty() {
             self.body = Source::Over;
@@ -240,9 +248,8 @@ impl client::Request for CallerRequest<'_> {
                 Source::Last(piece) | Source::Pieces(piece, _) if !piece.is_empty() => {
                     let taken = match piece.len().min(room) {
                         0 => 0,
-                        most => message.push_data(&piece[..most], false),
+                        most => push(message, piece, most),
                     };
-                    piece.drain(..taken);
                     *self.received += taken as u64;
                     if taken > 0 {
                         return Ok(());
@@ -266,7 +273,7 @@ impl client::Request for CallerRequest<'_> {
                         None => next.await?,
                     };
                     match next {
-                        Some(next) => *piece = next,
+                        Some(next) => *piece = next.into(),
                         None => *self.body = Source::Over,
                     }
                 }

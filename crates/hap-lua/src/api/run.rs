@@ -619,6 +619,8 @@ impl State {
             context.sockets |= running.sockets;
             self.registered = running.data;
             coroutine.calls.extend(running.calls);
+            // A task may make requests without end.
+            coroutine.calls.retain(|call| !call.done());
         }
         end
     }

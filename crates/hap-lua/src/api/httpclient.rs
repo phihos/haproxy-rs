@@ -90,6 +90,13 @@ impl HttpCall {
 #[derive(Debug)]
 pub(crate) struct Cancel(Arc<HttpCall>);
 
+impl Cancel {
+    /// Whether nothing is left to end.
+    pub(super) fn done(&self) -> bool {
+        self.0.lock().closed
+    }
+}
+
 impl Drop for Cancel {
     fn drop(&mut self) {
         {
@@ -350,6 +357,7 @@ fn response(lua: &mut Lua, call: &HttpCall, held: Value) -> Outcome {
         .unwrap_or_default();
     let (status, reason, headers) = {
         let mut state = call.lock();
+        state.closed = true;
         let reason = std::mem::take(&mut state.reason);
         (state.status, reason, std::mem::take(&mut state.headers))
     };
