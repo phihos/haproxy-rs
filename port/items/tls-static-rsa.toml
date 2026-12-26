@@ -1,5 +1,5 @@
 title = "TLS 1.2 with static RSA, and other suites rustls has no hook for"
-status = "ready"
+status = "superseded"
 priority = 90
 depends_on = ["tls-algorithms-rest", "tls-details"]
 touches = ["crates/hap-tls/"]
@@ -12,4 +12,5 @@ Decided by the owner on 2026-12-26: no patched copy of rustls, it would cost the
 Upstream has declined both, there is nothing to wait for: rustls/rustls issues 209 and 62 (static RSA is left out on purpose, and the manual lists suites without forward secrecy as a non-feature), issue 904 (supported_versions is always sent, on purpose).
 ssl_errors.vtc has one line with kRSA, on a bind line where the handshake is meant to fail: it may pass without static RSA if such a line starts and refuses its clients. Not tried.
 ssl_conn_samples.vtc passes but for `ssl_fc_supported_versions_bin` being empty: rustls sends supported_versions in every ClientHello, also of a line which allows only TLS 1.2 (src/client/hs.rs), OpenSSL does not.
+Closed without code: the owner accepts the three tests as failing (accepted_failures in port/config.toml).
 """
