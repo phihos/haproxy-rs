@@ -5,7 +5,7 @@ depends_on = ["process-signals", "cli-core", "stats-page"]
 touches = ["crates/haproxy/src/master/"]
 subsystems = []
 upstream = ["src/mworker.c, src/mworker-prog.c, src/cli.c: the master proxy", "src/haproxy.c: mworker parts"]
-vtc = ["reg-tests/mcli/mcli_proc_ids.vtc", "reg-tests/mcli/mcli_show_info.vtc"]
+vtc = ["reg-tests/mcli/mcli_proc_ids.vtc", "reg-tests/mcli/mcli_show_info.vtc", "reg-tests/connection/http_reuse_always.vtc", "reg-tests/http-rules/acl_cli_spaces.vtc"]
 details = """
 -W, -Ws, master-worker, `program`-like settings that still exist, reload by signal and command with sockets handed over, the master CLI with @ prefixes and its modes, sd_notify, exit codes and messages. 6 tests lack only this,
 others start with -W. Workers that die, reloads that fail, reloads under load without a lost connection.
