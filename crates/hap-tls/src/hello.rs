@@ -125,6 +125,11 @@ pub fn client_random(hello: &[u8]) -> Option<[u8; 32]> {
     hello.get(6..38)?.try_into().ok()
 }
 
+/// Whether a ClientHello has `status_request` for OCSP.
+pub fn asks_status(hello: &[u8]) -> bool {
+    client_extension(hello, 5).is_some_and(|content| content.first() == Some(&1))
+}
+
 /// The content of the extension `kind` of a ClientHello.
 fn client_extension(hello: &[u8], kind: u16) -> Option<&[u8]> {
     let mut rest = hello.get(38..)?;

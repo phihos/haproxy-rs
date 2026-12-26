@@ -235,7 +235,7 @@ fn extra_files() {
     store.options.extra_files_noext = true;
     let data = server(&mut store, &Files::new(&files), "a.crt").expect("loaded");
     assert_eq!(data.sctl.as_deref(), Some(&sctl[..]));
-    assert_eq!(data.ocsp_response.as_deref(), Some(&b"der"[..]));
+    assert_eq!(data.ocsp.response().as_deref(), Some(&b"der"[..]));
     assert!(data.ocsp_issuer.is_some());
     let mut store = Store::new(Options {
         extra_files: ExtraFiles::NONE,

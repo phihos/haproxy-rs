@@ -266,7 +266,7 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
         }
     };
     if response.is_some() {
-        if parts.ocsp_response.is_some() {
+        if parts.ocsp.response().is_some() || parts.ocsp.key().is_some() {
             return Err(refused(&[b"OCSP responses are not decoded yet.\n"]));
         }
         return Ok(Reply::Output(Vec::new()));

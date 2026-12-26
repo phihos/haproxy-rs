@@ -554,9 +554,7 @@ impl Store {
         };
         let settings = line.settings.map(Arc::new);
         let filters = line.filters;
-        // Whether responses are fetched is seen where a context is made.
-        let mut unserved = line.options.unserved();
-        unserved.retain(|&word| word != "ocsp-update");
+        let unserved = line.options.unserved();
         let entry = |line: u32, path: &[u8], certificate| Entry {
             line,
             path: path.to_vec(),

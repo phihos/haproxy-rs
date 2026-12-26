@@ -81,6 +81,7 @@ impl Commit {
             What::Certificate { path, parts, data } => Change {
                 certificate: Some((path, parts, data.as_deref())),
                 ca: None,
+                update: None,
             },
             What::Ca { path, revocations } => {
                 let pending = if *revocations {
@@ -91,6 +92,7 @@ impl Commit {
                 Change {
                     certificate: None,
                     ca: pending.as_ref().map(|(_, file)| (&path[..], &**file)),
+                    update: None,
                 }
             }
         }
@@ -141,6 +143,10 @@ impl Commit {
                 if let Some(certificate) = state.certificates.get_mut(path) {
                     certificate.parts = Parts::clone(parts);
                     certificate.data.clone_from(data);
+                    // One `ckch_data` for both.
+                    if let Some(data) = data {
+                        certificate.parts.ocsp = data.ocsp.share();
+                    }
                     let (public, private) = certificate.jwt_keys();
                     shared.jwt.change(|tree| tree.update(path, public, private));
                 } else {

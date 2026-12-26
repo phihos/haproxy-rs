@@ -18,7 +18,7 @@ pub(crate) mod security;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::sync::Arc;
 
@@ -134,8 +134,8 @@ pub struct Store {
     temporary: Option<(x509::Certificate, key::PrivateKey)>,
     /// The outputs of the pass phrase command, tried on further keys.
     phrases: Vec<Vec<u8>>,
-    /// The certificates whose entry for OCSP has been made.
-    pub(crate) ocsp_loaded: BTreeSet<Vec<u8>>,
+    /// The OCSP responses, of which the process has one table.
+    pub ocsp: crate::ocsp::Table,
     /// The `acme` sections that lines loading a certificate named, with the
     /// place of the line, for the caller to take.
     pub acme_uses: Vec<(Vec<u8>, Vec<u8>, u32)>,
@@ -310,7 +310,7 @@ impl Store {
                     path.to_vec()
                 }),
                 with(extra.ocsp, ".ocsp"),
-                with(extra.issuer && data.ocsp_response.is_some(), ".issuer"),
+                with(extra.issuer && data.ocsp.response().is_some(), ".issuer"),
                 with(extra.sctl, ".sctl"),
             ],
             default_update: self.options.ocsp_update,

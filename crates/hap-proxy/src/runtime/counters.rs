@@ -217,6 +217,10 @@ pub struct Frontend {
     pub ssl_sessions: u64,
     pub ssl_reused_sessions: u64,
     pub ssl_failed_handshakes: u64,
+    /// Clients which asked for a stapled response: those which got one and
+    /// those for which there was none.
+    pub ssl_ocsp_staple: u64,
+    pub ssl_failed_ocsp_staple: u64,
 }
 
 impl Frontend {

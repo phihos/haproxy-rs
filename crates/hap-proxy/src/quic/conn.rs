@@ -540,6 +540,12 @@ impl Task {
                         .tls()
                         .is_some_and(|tls| tls.handshake_kind() == Some(HandshakeKind::Resumed));
                     count(&self.new, Some(resumed));
+                    // A certificate is not chosen for a session taken up.
+                    if !resumed {
+                        let stapled = quic.host().chosen.as_ref().and_then(|c| c.ocsp_staple);
+                        let at = self.new.socket.place();
+                        crate::tls::count_staple(&self.new.shared, self.new.proxy, at, stapled);
+                    }
                     self.complete = true;
                     self.handshake.leave();
                     self.unaccepted.enter();

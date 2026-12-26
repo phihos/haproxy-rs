@@ -364,6 +364,23 @@ pub(crate) fn count(shared: &Shared, frontend: usize, socket: usize, resumed: Op
     }
 }
 
+/// `ssl_sock_ocsp_stapling_cbk()`: whether a client which asked was stapled,
+/// counted on the frontend and the listener.
+pub(crate) fn count_staple(shared: &Shared, frontend: usize, socket: usize, stapled: Option<bool>) {
+    let Some(stapled) = stapled else {
+        return;
+    };
+    let front = &shared.states[frontend].front;
+    for counters in [front, &shared.listeners[socket].counters] {
+        let mut counters = counters.lock();
+        if stapled {
+            counters.ssl_ocsp_staple += 1;
+        } else {
+            counters.ssl_failed_ocsp_staple += 1;
+        }
+    }
+}
+
 /// The handshake of a connection of the `bind` line `bind` of the frontend of
 /// `session`, counted as C counts it.
 pub async fn accept(
@@ -415,8 +432,13 @@ pub async fn accept(
         .await;
     offer.outcome = chosen.as_ref().map(|c| c.verification.outcome());
     let (frontend, socket) = (session.frontend, session.socket);
+    let stapled = chosen.as_ref().and_then(|c| c.ocsp_staple);
     if let Err(error) = result {
         count(shared, frontend, socket, None);
+        // The certificate is chosen before the answer is made.
+        if hello::server_hello(&transcript.sent).is_some() {
+            count_staple(shared, frontend, socket, stapled);
+        }
         let outcome = offer.outcome;
         let failure = failure(error, offer, transport);
         let mut data = data(shared, &transcript, chosen.as_ref(), None, line_tls13);
@@ -444,6 +466,9 @@ pub async fn accept(
     let counted = shared.clone();
     let done = Box::new(move |completed: bool| {
         count(&counted, frontend, socket, completed.then_some(resumed));
+        if !resumed {
+            count_staple(&counted, frontend, socket, stapled);
+        }
     });
     if let Err(done) = transport.on_handshake_completion(done) {
         done(true);

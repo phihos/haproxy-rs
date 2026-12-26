@@ -12,8 +12,8 @@ const BASIC: &[u8] = &[0x2b, 6, 1, 5, 5, 7, 0x30, 1, 1];
 
 /// `OCSP_RESPONSE`
 pub struct Response<'a> {
-    /// `successful` is 0.
-    pub successful: bool,
+    /// The `responseStatus`, the content of an `ENUMERATED`.
+    status: Cow<'a, [u8]>,
     /// The type and the content of the `responseBytes`.
     bytes: Option<Bytes<'a>>,
 }
@@ -40,13 +40,23 @@ impl<'a> Response<'a> {
         }
         fields.end()?;
         Ok(Self {
-            successful: *status == [0],
+            status,
             bytes: response,
         })
     }
 
-    /// The single responses of a basic response.
-    pub fn singles(&self) -> Result<Vec<Single>> {
+    /// `OCSP_response_status()`
+    pub fn status(&self) -> i64 {
+        number(&self.status)
+    }
+
+    /// The type of the `responseBytes`, where there are some.
+    pub fn kind(&self) -> Option<&[u8]> {
+        self.bytes.as_ref().map(|b| &b.kind[..])
+    }
+
+    /// `OCSP_response_get1_basic()`
+    pub fn basic(&self) -> Result<Basic> {
         let Some(Bytes { kind, content }) = &self.bytes else {
             return Err(Bad);
         };
@@ -57,13 +67,48 @@ impl<'a> Response<'a> {
     }
 }
 
-/// `OCSP_CERTID`: the algorithm by its OID alone, which is all
-/// `OCSP_id_cmp()` compares.
+/// `ASN1_INTEGER_get()` and `ASN1_ENUMERATED_get()`: -1 for what does not
+/// fit.
+pub fn number(content: &[u8]) -> i64 {
+    let negative = content.first().is_some_and(|&b| b >= 0x80);
+    if content.len() > 8 {
+        return -1;
+    }
+    let start = if negative { -1 } else { 0 };
+    content
+        .iter()
+        .fold(start, |n: i64, &b| n << 8 | i64::from(b))
+}
+
+/// `OCSP_CERTID`
+#[derive(Clone, Debug)]
 pub struct CertIdRead {
+    /// The OID of the hash, which is all `OCSP_id_cmp()` compares of the
+    /// algorithm.
     pub algorithm: Vec<u8>,
+    /// Its parameters, as DER writes them.
+    pub parameters: Option<Vec<u8>>,
     pub name_hash: Vec<u8>,
     pub key_hash: Vec<u8>,
     pub serial: Vec<u8>,
+}
+
+impl CertIdRead {
+    /// `i2d_OCSP_CERTID()`
+    pub fn encode(&self) -> Vec<u8> {
+        let mut algorithm = tlv(0x06, &self.algorithm);
+        algorithm.extend(self.parameters.iter().flatten());
+        tlv(
+            0x30,
+            &[
+                tlv(0x30, &algorithm),
+                tlv(0x04, &self.name_hash),
+                tlv(0x04, &self.key_hash),
+                tlv(0x02, &self.serial),
+            ]
+            .concat(),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,69 +118,224 @@ pub enum Status {
     Unknown,
 }
 
+/// `OCSP_REVOKEDINFO`
+#[derive(Debug)]
+pub struct Revoked {
+    pub time: Vec<u8>,
+    /// The content of the `ENUMERATED`.
+    pub reason: Option<Vec<u8>>,
+}
+
+/// `X509_EXTENSION`
+#[derive(Debug)]
+pub struct Extension {
+    pub oid: Vec<u8>,
+    /// The byte of the `BOOLEAN`, where there is one.
+    pub critical: Option<u8>,
+    pub value: Vec<u8>,
+}
+
 /// `OCSP_SINGLERESP`
+#[derive(Debug)]
 pub struct Single {
     pub id: CertIdRead,
     pub status: Status,
+    pub revoked: Option<Revoked>,
     pub this_update: Vec<u8>,
     pub next_update: Option<Vec<u8>>,
+    pub extensions: Option<Vec<Extension>>,
+}
+
+/// The `responderID`.
+#[derive(Debug)]
+pub enum Responder {
+    /// The name as it came, which OpenSSL keeps.
+    Name(Vec<u8>),
+    Key(Vec<u8>),
+}
+
+/// `OCSP_BASICRESP`
+#[derive(Debug)]
+pub struct Basic {
+    pub version: Option<Vec<u8>>,
+    pub responder: Responder,
+    pub produced_at: Vec<u8>,
+    pub singles: Vec<Single>,
+    pub extensions: Option<Vec<Extension>>,
+    /// The content of the `signatureAlgorithm`, as DER writes it.
+    pub algorithm: Vec<u8>,
+    /// The content of the signature's `BIT STRING`.
+    pub signature: Vec<u8>,
+    /// The certificates that come with it, as DER writes them.
+    pub certificates: Vec<Vec<u8>>,
+}
+
+/// A value of the given tag with `content`.
+pub fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    length(content.len(), &mut out);
+    out.extend_from_slice(content);
+    out
+}
+
+fn length(length: usize, out: &mut Vec<u8>) {
+    if length < 128 {
+        out.push(length as u8);
+    } else {
+        let bytes = length.to_be_bytes();
+        let skip = bytes.iter().take_while(|&&b| b == 0).count();
+        out.push(0x80 | (bytes.len() - skip) as u8);
+        out.extend_from_slice(&bytes[skip..]);
+    }
+}
+
+fn encode_extensions(list: &Option<Vec<Extension>>, number: u8, out: &mut Vec<u8>) {
+    let Some(list) = list else {
+        return;
+    };
+    let each: Vec<u8> = list
+        .iter()
+        .flat_map(|e| {
+            let mut fields = tlv(0x06, &e.oid);
+            if let Some(critical) = e.critical {
+                fields.extend(tlv(0x01, &[critical]));
+            }
+            fields.extend(tlv(0x04, &e.value));
+            tlv(0x30, &fields)
+        })
+        .collect();
+    out.extend(tlv(0xa0 | number, &tlv(0x30, &each)));
+}
+
+impl Basic {
+    /// `tbsResponseData` as `i2d` writes it, which the signature is over.
+    pub fn signed_data(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Some(version) = &self.version {
+            out.extend(tlv(0xa0, &tlv(0x02, version)));
+        }
+        match &self.responder {
+            Responder::Name(name) => out.extend(tlv(0xa1, name)),
+            Responder::Key(key) => out.extend(tlv(0xa2, &tlv(0x04, key))),
+        }
+        out.extend(tlv(0x18, &self.produced_at));
+        let singles: Vec<u8> = self
+            .singles
+            .iter()
+            .flat_map(|single| {
+                let mut fields = single.id.encode();
+                match (single.status, &single.revoked) {
+                    (Status::Good, _) => fields.extend([0x80, 0]),
+                    (Status::Unknown, _) | (Status::Revoked, None) => fields.extend([0x82, 0]),
+                    (Status::Revoked, Some(revoked)) => {
+                        let mut info = tlv(0x18, &revoked.time);
+                        if let Some(reason) = &revoked.reason {
+                            info.extend(tlv(0xa0, &tlv(0x0a, reason)));
+                        }
+                        fields.extend(tlv(0xa1, &info));
+                    }
+                }
+                fields.extend(tlv(0x18, &single.this_update));
+                if let Some(next) = &single.next_update {
+                    fields.extend(tlv(0xa0, &tlv(0x18, next)));
+                }
+                encode_extensions(&single.extensions, 1, &mut fields);
+                tlv(0x30, &fields)
+            })
+            .collect();
+        out.extend(tlv(0x30, &singles));
+        encode_extensions(&self.extensions, 1, &mut out);
+        tlv(0x30, &out)
+    }
 }
 
 /// `OCSP_BASICRESP`; trailing data is let be.
-fn basic(bytes: &[u8]) -> Result<Vec<Single>> {
+fn basic(bytes: &[u8]) -> Result<Basic> {
     let mut fields = Reader(bytes).sequence()?;
     let mut data = fields.sequence()?;
-    algorithm(&mut fields)?;
-    fields.primitive(ber::BIT_STRING)?;
+    let mut signature_algorithm = Vec::new();
+    {
+        let mut pair = fields.sequence()?;
+        let oid = pair.primitive(ber::OID)?;
+        signature_algorithm.extend(tlv(0x06, &oid));
+        if !pair.is_empty() {
+            let parameters = pair.element()?;
+            parameters.any()?;
+            normalise(&parameters, Place::Other, 0, &mut signature_algorithm)?;
+        }
+        pair.end()?;
+    }
+    let signature = fields.primitive(ber::BIT_STRING)?.into_owned();
+    let mut certificates = Vec::new();
     if let Some(mut explicit) = fields.explicit(0)? {
-        let mut certificates = explicit.list(ber::SEQUENCE)?;
+        let mut list = explicit.list(ber::SEQUENCE)?;
         explicit.end()?;
-        while !certificates.is_empty() {
-            certificate(&certificates.element()?)?;
+        while !list.is_empty() {
+            certificates.push(certificate(&list.element()?)?);
         }
     }
     fields.end()?;
 
+    let mut version = None;
     if let Some(mut explicit) = data.explicit(0)? {
-        explicit.primitive(ber::INTEGER)?;
+        version = Some(explicit.primitive(ber::INTEGER)?.into_owned());
         explicit.end()?;
     }
-    responder(&mut data)?;
-    data.primitive(ber::GENERALIZED_TIME)?;
+    let responder = responder(&mut data)?;
+    let produced_at = data.primitive(ber::GENERALIZED_TIME)?.into_owned();
     let mut list = data.list(ber::SEQUENCE)?;
     let mut singles = Vec::new();
     while !list.is_empty() {
         singles.push(single(list.sequence()?)?);
     }
-    extensions(&mut data, 1)?;
+    let extensions = extensions(&mut data, 1)?;
     data.end()?;
-    Ok(singles)
+    Ok(Basic {
+        version,
+        responder,
+        produced_at,
+        singles,
+        extensions,
+        algorithm: signature_algorithm,
+        signature,
+        certificates,
+    })
 }
 
-/// `X509_ALGOR`: the content of the OID.
-fn algorithm<'a>(fields: &mut Reader<'a>) -> Result<Cow<'a, [u8]>> {
+/// `X509_ALGOR`: the content of the OID and the parameters.
+fn algorithm<'a>(fields: &mut Reader<'a>) -> Result<(Cow<'a, [u8]>, Option<Vec<u8>>)> {
     let mut pair = fields.sequence()?;
     let oid = pair.primitive(ber::OID)?;
+    let mut parameters = None;
     if !pair.is_empty() {
-        pair.element()?.any()?;
+        let value = pair.element()?;
+        value.any()?;
+        let mut der = Vec::new();
+        normalise(&value, Place::Other, 0, &mut der)?;
+        parameters = Some(der);
     }
     pair.end()?;
-    Ok(oid)
+    Ok((oid, parameters))
 }
 
 /// The `responderID`, a `CHOICE`.
-fn responder(data: &mut Reader) -> Result<()> {
+fn responder(data: &mut Reader) -> Result<Responder> {
     let choice = data.element()?;
     if choice.class != CONTEXT {
         return Err(Bad);
     }
     let mut inner = choice.fields()?;
-    match choice.tag {
-        1 => name(&mut inner)?,
-        2 => drop(inner.primitive(ber::OCTET_STRING)?),
+    let responder = match choice.tag {
+        1 => {
+            let whole = inner.0;
+            name(&mut inner)?;
+            Responder::Name(whole[..whole.len() - inner.0.len()].to_vec())
+        }
+        2 => Responder::Key(inner.primitive(ber::OCTET_STRING)?.into_owned()),
         _ => return Err(Bad),
-    }
-    inner.end()
+    };
+    inner.end()?;
+    Ok(responder)
 }
 
 /// `X509_NAME`, its strings convertible to UTF-8 to be compared.
@@ -180,78 +380,91 @@ fn name_value(value: &Element) -> Result<()> {
 }
 
 /// `[number] EXPLICIT SEQUENCE OF X509_EXTENSION OPTIONAL`
-fn extensions(fields: &mut Reader, number: u32) -> Result<()> {
+fn extensions(fields: &mut Reader, number: u32) -> Result<Option<Vec<Extension>>> {
     let Some(mut explicit) = fields.explicit(number)? else {
-        return Ok(());
+        return Ok(None);
     };
     let mut list = explicit.list(ber::SEQUENCE)?;
     explicit.end()?;
+    let mut out = Vec::new();
     while !list.is_empty() {
         let mut extension = list.sequence()?;
-        extension.primitive(ber::OID)?;
+        let oid = extension.primitive(ber::OID)?.into_owned();
+        let mut critical = None;
         if extension.starts(UNIVERSAL, ber::BOOLEAN)? {
-            extension.primitive(ber::BOOLEAN)?;
+            critical = extension.primitive(ber::BOOLEAN)?.first().copied();
         }
-        extension.primitive(ber::OCTET_STRING)?;
+        let value = extension.primitive(ber::OCTET_STRING)?.into_owned();
         extension.end()?;
+        out.push(Extension {
+            oid,
+            critical,
+            value,
+        });
     }
-    Ok(())
+    Ok(Some(out))
 }
 
 fn single(mut fields: Reader) -> Result<Single> {
     let mut id = fields.sequence()?;
+    let (oid, parameters) = algorithm(&mut id)?;
     let id_read = CertIdRead {
-        algorithm: algorithm(&mut id)?.into_owned(),
+        algorithm: oid.into_owned(),
+        parameters,
         name_hash: id.primitive(ber::OCTET_STRING)?.into_owned(),
         key_hash: id.primitive(ber::OCTET_STRING)?.into_owned(),
         serial: id.primitive(ber::INTEGER)?.into_owned(),
     };
     id.end()?;
-    let status = status(&fields.element()?)?;
+    let (status, revoked) = status(&fields.element()?)?;
     let this_update = fields.primitive(ber::GENERALIZED_TIME)?.into_owned();
     let mut next_update = None;
     if let Some(mut explicit) = fields.explicit(0)? {
         next_update = Some(explicit.primitive(ber::GENERALIZED_TIME)?.into_owned());
         explicit.end()?;
     }
-    extensions(&mut fields, 1)?;
+    let extensions = extensions(&mut fields, 1)?;
     fields.end()?;
     Ok(Single {
         id: id_read,
         status,
+        revoked,
         this_update,
         next_update,
+        extensions,
     })
 }
 
 /// The `certStatus`, a `CHOICE` of implicitly tagged values.
-fn status(value: &Element) -> Result<Status> {
+fn status(value: &Element) -> Result<(Status, Option<Revoked>)> {
     if value.class != CONTEXT {
         return Err(Bad);
     }
     let empty = || value.value(ber::NULL).map(drop);
     match value.tag {
-        0 => empty().map(|()| Status::Good),
+        0 => empty().map(|()| (Status::Good, None)),
         1 => {
             let mut info = value.fields()?;
-            info.primitive(ber::GENERALIZED_TIME)?;
+            let time = info.primitive(ber::GENERALIZED_TIME)?.into_owned();
+            let mut reason = None;
             if let Some(mut explicit) = info.explicit(0)? {
-                explicit.primitive(ber::ENUMERATED)?;
+                reason = Some(explicit.primitive(ber::ENUMERATED)?.into_owned());
                 explicit.end()?;
             }
             info.end()?;
-            Ok(Status::Revoked)
+            Ok((Status::Revoked, Some(Revoked { time, reason })))
         }
-        2 => empty().map(|()| Status::Unknown),
+        2 => empty().map(|()| (Status::Unknown, None)),
         _ => Err(Bad),
     }
 }
 
 /// A certificate that comes with the response: it only has to be one.
-fn certificate(value: &Element) -> Result<()> {
+fn certificate(value: &Element) -> Result<Vec<u8>> {
     let mut der = Vec::new();
     normalise(value, Place::Certificate, 0, &mut der)?;
-    Certificate::parse(&der).map(drop).map_err(|_| Bad)
+    Certificate::parse(&der).map_err(|_| Bad)?;
+    Ok(der)
 }
 
 /// Where a value of a certificate stands, as far as it tells which values are

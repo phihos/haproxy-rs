@@ -5,11 +5,13 @@
 //! ssl_sock_prep_ctx_and_inst()
 
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::bind::{BindTls, ClientVerify};
 use hap_tls::server::Instance as Served;
 use hap_tls::store::{CaFile, CertificateData, Parts, check_certificate};
 
+use super::commit;
 use super::state::{Bind, Instance, State};
 use crate::runtime::Shared;
 use crate::server::tls::{Material, Remade};
@@ -21,6 +23,8 @@ pub(super) struct Change<'a> {
     /// A certificate with what is to replace it.
     pub certificate: Option<(&'a [u8], &'a Parts, Option<&'a CertificateData>)>,
     pub ca: Option<(&'a [u8], &'a CaFile)>,
+    /// The `ocsp-update` of a certificate which is only being described.
+    pub update: Option<bool>,
 }
 
 /// The files of the state with a change applied.
@@ -46,6 +50,12 @@ impl Material for Files<'_> {
     fn certificate(&self, path: &[u8]) -> Option<&CertificateData> {
         self.data(path)
     }
+}
+
+fn unix_time() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 fn message(parts: &[&[u8]]) -> Vec<u8> {
@@ -124,6 +134,16 @@ pub(super) fn instance(
     ) else {
         return Ok(None);
     };
+    // `ssl_sock_load_ocsp()`, for a `bind` line.
+    let update = change.update.or_else(|| {
+        let certificate = state.certificates.get(path)?;
+        certificate.described.ocsp_update
+    });
+    let outcome = state.store.load_ocsp(path, data, update, unix_time());
+    if let Some(why) = outcome.ignored {
+        let warning = format!("Loading: {why}. Content will be ignored.\n");
+        commit::warn(shared, warning.as_bytes());
+    }
     let ca_file = |name: &[u8]| files.state.ca_file(change.ca, name);
     served
         .instance(data, path, entry, &instance.filters, &ca_file)

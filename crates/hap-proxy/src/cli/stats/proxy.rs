@@ -150,6 +150,21 @@ impl Line {
         }
     }
 
+    /// The stapling among them, of a frontend or a listener.
+    fn stapled(&mut self, stapled: u64, failed: u64) {
+        let mut at = PROXY.len();
+        for (group, ..) in EXTRA {
+            for &(name, _, _) in group {
+                match name {
+                    "ssl_ocsp_staple" => self.fields[at] = count(stapled),
+                    "ssl_failed_ocsp_staple" => self.fields[at] = count(failed),
+                    _ => {}
+                }
+                at += 1;
+            }
+        }
+    }
+
     /// What HTTP/2 has counted for a frontend or a backend.
     fn http2(&mut self, counted: &[u64]) {
         // They are the first group.
@@ -381,6 +396,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
         c.ssl_reused_sessions,
         c.ssl_failed_handshakes,
     );
+    line.stapled(c.ssl_ocsp_staple, c.ssl_failed_ocsp_staple);
     line.http2(&c.h2);
     line.spliced(c.spliced);
     line
@@ -442,6 +458,7 @@ fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends:
         c.ssl_reused_sessions,
         c.ssl_failed_handshakes,
     );
+    line.stapled(c.ssl_ocsp_staple, c.ssl_failed_ocsp_staple);
     line
 }
 

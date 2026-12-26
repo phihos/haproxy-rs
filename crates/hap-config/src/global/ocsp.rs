@@ -92,6 +92,7 @@ fn max_delay(context: &mut Context, statement: &Statement) -> KeywordResult {
         ]));
     }
     context.global.ocsp.delay_max = value;
+    delays(context);
     Ok(())
 }
 
@@ -105,7 +106,15 @@ fn min_delay(context: &mut Context, statement: &Statement) -> KeywordResult {
         ]));
     }
     context.global.ocsp.delay_min = value;
+    delays(context);
     Ok(())
+}
+
+/// The table schedules the certificates which the lines after this one load.
+fn delays(context: &Context) {
+    let ocsp = &context.global.ocsp;
+    let table = &context.global.tls.store.ocsp;
+    table.set_delays(ocsp.delay_min, ocsp.delay_max);
 }
 
 fn timeout(context: &mut Context, statement: &Statement) -> KeywordResult {

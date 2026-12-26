@@ -11,6 +11,7 @@ use super::key::{self, KeyError, PassPhrases, PrivateKey};
 use super::options::{CertificateOptions, check_generation};
 use super::{Environment, Report, Store, text};
 use crate::algorithms::dh_decode;
+use crate::ocsp::Held;
 use crate::pem::{PemError, Reader};
 use crate::x509::Certificate;
 
@@ -52,7 +53,7 @@ impl ExtraFiles {
 }
 
 /// A certificate as configured.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CertificateData {
     pub certificate: Certificate,
     pub key: PrivateKey,
@@ -68,7 +69,7 @@ pub struct CertificateData {
     pub dh_parameters: Option<Vec<u8>>,
     pub sctl: Option<Vec<u8>>,
     /// The stapled response, DER, not looked into.
-    pub ocsp_response: Option<Vec<u8>>,
+    pub ocsp: Held,
     pub ocsp_issuer: Option<Certificate>,
 }
 
@@ -421,7 +422,7 @@ impl Store {
             encrypted,
             dh_parameters: pem.dh_parameters,
             sctl: None,
-            ocsp_response: None,
+            ocsp: Held::default(),
             ocsp_issuer: None,
         };
 
@@ -444,13 +445,13 @@ impl Store {
         let file = with(".ocsp");
         if extra.ocsp && env.is_dir(&file).is_ok() {
             match self.read_limited(env, &file) {
-                Ok(response) => data.ocsp_response = Some(response),
+                Ok(response) => data.ocsp = Held::of(Some(response)),
                 Err(why) => return Err(fail(&mut said, &[why.as_bytes()])),
             }
         }
 
         let file = with(".issuer");
-        if data.ocsp_response.is_some() && extra.issuer && env.is_dir(&file).is_ok() {
+        if data.ocsp.response().is_some() && extra.issuer && env.is_dir(&file).is_ok() {
             let Ok(content) = self.read(env, &file) else {
                 return Err(fail(&mut said, &[]));
             };
@@ -559,7 +560,7 @@ impl Store {
                     encrypted: pem.encrypted,
                     dh_parameters: pem.dh_parameters,
                     sctl: list,
-                    ocsp_response,
+                    ocsp: Held::of(ocsp_response),
                     ocsp_issuer,
                 };
                 return Ok((Err(Box::new(parts)), said));
@@ -574,7 +575,7 @@ impl Store {
             encrypted: pem.encrypted,
             dh_parameters: pem.dh_parameters,
             sctl: list,
-            ocsp_response,
+            ocsp: Held::of(ocsp_response),
             ocsp_issuer,
         };
         Ok((Ok(data), said))
@@ -751,8 +752,18 @@ pub struct Parts {
     pub encrypted: bool,
     pub dh_parameters: Option<Vec<u8>>,
     pub sctl: Option<Vec<u8>>,
-    pub ocsp_response: Option<Vec<u8>>,
+    pub ocsp: Held,
     pub ocsp_issuer: Option<Certificate>,
+}
+
+impl CertificateData {
+    /// The same with `held` for what it holds of OCSP.
+    pub fn with_ocsp(&self, held: Held) -> CertificateData {
+        CertificateData {
+            ocsp: held,
+            ..self.clone()
+        }
+    }
 }
 
 impl From<&CertificateData> for Parts {
@@ -765,7 +776,7 @@ impl From<&CertificateData> for Parts {
             encrypted: data.encrypted,
             dh_parameters: data.dh_parameters.clone(),
             sctl: data.sctl.clone(),
-            ocsp_response: data.ocsp_response.clone(),
+            ocsp: data.ocsp.clone(),
             ocsp_issuer: data.ocsp_issuer.clone(),
         }
     }
@@ -794,7 +805,7 @@ impl Parts {
             encrypted: self.encrypted,
             dh_parameters: self.dh_parameters.clone(),
             sctl: self.sctl.clone(),
-            ocsp_response: self.ocsp_response.clone(),
+            ocsp: self.ocsp.share(),
             ocsp_issuer: self.ocsp_issuer.clone(),
         })
     }
@@ -833,7 +844,7 @@ impl Store {
                     encrypted: pem.encrypted,
                     dh_parameters: pem.dh_parameters,
                     sctl: None,
-                    ocsp_response: None,
+                    ocsp: Held::default(),
                     ocsp_issuer: None,
                 };
             }
@@ -858,7 +869,7 @@ impl Store {
                     .collect();
                 let response = hap_core::base64::decode(&joined)
                     .map_err(|_| b"Error reading OCSP response in base64 format".to_vec())?;
-                parts.ocsp_response = Some(response);
+                parts.ocsp.replace(response);
             }
             PayloadKind::Sctl => {
                 if !valid_sctl(payload) {

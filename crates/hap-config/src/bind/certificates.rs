@@ -66,7 +66,6 @@ impl Default {
 /// is made of it. The warnings of the line go to `said`.
 fn ocsp(
     store: &mut Store,
-    bind: &mut BindLine,
     entry: &Entry<BindTls>,
     data: &CertificateData,
     said: &mut Vec<u8>,
@@ -82,9 +81,6 @@ fn ocsp(
         });
     }
     said.extend(outcome.warning.unwrap_or_default());
-    if outcome.update && !bind.tls.unserved.contains(&"ocsp-update") {
-        bind.tls.unserved.push("ocsp-update");
-    }
 }
 
 fn unix_time() -> i64 {
@@ -143,7 +139,7 @@ fn instantiate(
     ) {
         said.extend(warning);
     }
-    ocsp(store, bind, &entry, data, said, reports);
+    ocsp(store, &entry, data, said, reports);
     let at = bind.tls.instances.len();
     let warnings = bind.tls.sni.add(
         &at,

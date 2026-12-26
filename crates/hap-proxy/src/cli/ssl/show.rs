@@ -139,9 +139,14 @@ pub(super) fn certificate(state: &State, path: &[u8], parts: &Parts, uncommitted
             return out;
         }
     }
-    // The identifier of a stapled response is not made yet.
-    if parts.ocsp_response.is_none() {
-        out.extend_from_slice(b"OCSP Response Key: \n");
+    out.extend_from_slice(b"OCSP Response Key: ");
+    let table = &state.store.ocsp;
+    if let Some((id, ..)) = parts.ocsp.key().and_then(|key| table.get(&key)) {
+        // `dump_binary()` of this one is in small letters.
+        for byte in id {
+            out.extend_from_slice(format!("{byte:02x}").as_bytes());
+        }
     }
+    out.push(b'\n');
     out
 }

@@ -103,7 +103,7 @@ impl Needs for Host {
         let hello = accepted.client_hello();
         let name = hello.server_name().map(str::as_bytes);
         let (chosen, without_aes128) = server
-            .choose_quic(&hello, name)
+            .choose_quic(&hello, name, &self.hello)
             .map_err(|refusal| refusal.alert())?;
         // `qc_register_alpn()`: the only protocol there is for QUIC here.
         if chosen.config.alpn_protocols.first().map(Vec::as_slice) != Some(b"h3") {

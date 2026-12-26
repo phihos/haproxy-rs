@@ -298,7 +298,14 @@ impl State {
                 |d| Parts::from(d.as_ref()),
             );
             let mut certificate = Certificate::new(parts, described);
-            certificate.data = data.cloned();
+            // The configuration stays for as long as the process does, so
+            // what it holds of OCSP is handed over: a deleted certificate
+            // frees its entry.
+            if let Some(data) = data {
+                let held = certificate.parts.ocsp.share();
+                certificate.data = Some(Arc::new(data.with_ocsp(held)));
+                data.ocsp.release();
+            }
             certificate.configured = true;
             state.certificates.insert(name.to_vec(), certificate);
         }

@@ -230,7 +230,11 @@ impl Add {
                 let state = self.lock.state();
                 let line = &state.binds[at];
                 let instance = self.instance(&state);
-                build::instance(&self.lock.0, &state, Change::default(), line, &instance)
+                let change = Change {
+                    update: self.entry.described.as_ref().and_then(|d| d.ocsp_update),
+                    ..Change::default()
+                };
+                build::instance(&self.lock.0, &state, change, line, &instance)
             };
             match made {
                 Ok(made) => self.made.push(made),

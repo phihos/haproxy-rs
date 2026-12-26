@@ -34,6 +34,7 @@ use crate::algorithms::{self, support};
 use crate::client::security_level;
 use crate::crypto::dhe;
 use crate::crypto::{curve_group, curve_scheme, provider, signing_key};
+use crate::ocsp::ServeRef;
 use crate::store::{CaFile, CertificateData, SniNames};
 use crate::x509::Algorithm;
 
@@ -229,8 +230,9 @@ pub struct Instance {
     name: Arc<[u8]>,
     /// The key for TLS 1.3, and for what came before it.
     key: [Arc<CertifiedKey>; 2],
-    /// When the stapled response expires, and the keys without it.
-    expiry: Option<(i64, [Arc<CertifiedKey>; 2])>,
+    /// The entry of the certificate in the table of OCSP responses, and the
+    /// keys with the response that was last stapled, by its version.
+    ocsp: Option<Stapling>,
     kind: Kind,
     /// What its sessions belong to.
     id: ContextId,
@@ -241,6 +243,34 @@ pub struct Instance {
 impl std::fmt::Debug for Instance {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Instance").finish_non_exhaustive()
+    }
+}
+
+/// What stapling a certificate's response is made of.
+struct Stapling {
+    entry: ServeRef,
+    made: Mutex<Option<(u64, [Arc<CertifiedKey>; 2])>>,
+}
+
+impl Stapling {
+    /// `ssl_sock_ocsp_stapling_cbk()`: `key[older]` with the response of the
+    /// entry, `None` when there is none to staple.
+    fn key(&self, keys: &[Arc<CertifiedKey>; 2], older: usize) -> Option<Arc<CertifiedKey>> {
+        let (version, response) = self.entry.stapled(unix_time())?;
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((known, stapled)) = &*made
+            && *known == version
+        {
+            return Some(stapled[older].clone());
+        }
+        let stapled = keys.each_ref().map(|key| {
+            let mut key = CertifiedKey::clone(key);
+            key.ocsp = Some(response.to_vec());
+            Arc::new(key)
+        });
+        let key = stapled[older].clone();
+        *made = Some((version, stapled));
+        Some(key)
     }
 }
 
@@ -321,6 +351,9 @@ pub struct Chosen {
     pub name: Arc<[u8]>,
     /// The group which is agreed, if there is one in common.
     pub group: Option<u16>,
+    /// What stapling came to, for a certificate with an entry and a client
+    /// which asks: the handshake counts it unless it takes a session up.
+    pub ocsp_staple: Option<bool>,
     /// The handshake fails once the server's flight has been sent: the
     /// certificate was made for it with parameters OpenSSL refuses.
     pub fails: bool,
@@ -608,9 +641,7 @@ pub(crate) fn certified(
         .chain(chain)
         .map(|c| c.der.to_vec().into())
         .collect();
-    let mut certified = CertifiedKey::new(certificates, Arc::new(Preferred { key, order }));
-    // A response that the checks refuse is not stapled.
-    certified.ocsp = crate::ocsp::staple(data, unix_time()).map(|(response, _)| response.to_vec());
+    let certified = CertifiedKey::new(certificates, Arc::new(Preferred { key, order }));
     Ok(certified)
 }
 
@@ -659,6 +690,12 @@ fn context_id(common: &Common, instance: &InstanceSpec) -> ContextId {
     id
 }
 
+/// Whether the ClientHello of the records in `received` asks for a stapled
+/// response.
+fn asked_status(received: &[u8]) -> bool {
+    crate::hello::client_hello(received).is_some_and(|hello| crate::hello::asks_status(&hello))
+}
+
 fn unix_time() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -671,12 +708,9 @@ fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, Build
         certified(spec.data, &spec.context, skip, Signs::Tls13)?,
         certified(spec.data, &spec.context, skip, Signs::Tls12)?,
     ];
-    let expiry = crate::ocsp::staple(spec.data, unix_time()).map(|(_, until)| {
-        let unstapled = key.clone().map(|mut key| {
-            key.ocsp = None;
-            Arc::new(key)
-        });
-        (until, unstapled)
+    let ocsp = spec.data.ocsp.serve().map(|entry| Stapling {
+        entry,
+        made: Mutex::default(),
     });
     let level = security_level(spec.context.ciphers, common.security_level);
     let mut context = context(&spec.context, level)?;
@@ -697,7 +731,7 @@ fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, Build
         certificate: Arc::new(spec.data.certificate.clone()),
         name: spec.name.into(),
         key: key.map(Arc::new),
-        expiry,
+        ocsp,
         kind: Kind::of(spec.data.certificate.public_key.algorithm),
         id: context_id(common, spec),
         signer: [signer(spec.data, true)?, signer(spec.data, false)?],
@@ -851,7 +885,7 @@ impl Server {
         hello: &ClientHello,
         server_name: Option<&[u8]>,
     ) -> Result<Chosen, Refusal> {
-        self.choose_for(hello, server_name, false, None)
+        self.choose_for(hello, server_name, false, None, false)
             .map(|(chosen, _)| chosen)
     }
 
@@ -863,7 +897,8 @@ impl Server {
         server_name: Option<&[u8]>,
         received: &[u8],
     ) -> Result<Chosen, Refusal> {
-        self.choose_for(hello, server_name, false, Some(received))
+        let asked = asked_status(received);
+        self.choose_for(hello, server_name, false, Some(received), asked)
             .map(|(chosen, _)| chosen)
     }
 
@@ -875,8 +910,9 @@ impl Server {
         &self,
         hello: &ClientHello,
         server_name: Option<&[u8]>,
+        received: &[u8],
     ) -> Result<(Chosen, bool), Refusal> {
-        self.choose_for(hello, server_name, true, None)
+        self.choose_for(hello, server_name, true, None, asked_status(received))
     }
 
     fn choose_for(
@@ -885,6 +921,7 @@ impl Server {
         server_name: Option<&[u8]>,
         quic: bool,
         received: Option<&[u8]>,
+        asked_status: bool,
     ) -> Result<(Chosen, bool), Refusal> {
         let found = |at: usize| self.instances.get(at).and_then(Option::as_ref);
         let kind = |at: usize| found(at).map_or(Kind::Other, |i| i.kind);
@@ -1046,13 +1083,20 @@ impl Server {
                 verification: verification.clone(),
             })),
         };
-        let key = match (&generated_key, &instance.expiry) {
-            (Some(key), _) => key,
-            // `ssl_sock_ocsp_stapling_cbk()`
-            (None, Some((until, unstapled))) if *until < unix_time() => &unstapled[older],
-            _ => &instance.key[older],
+        // Only a certificate of the line has an entry, and only a client
+        // which asks is stapled and counted.
+        let ocsp = instance
+            .ocsp
+            .as_ref()
+            .filter(|_| generated_key.is_none() && asked_status);
+        let stapled = ocsp.map(|o| o.key(&instance.key, older));
+        let ocsp_staple = stapled.as_ref().map(Option::is_some);
+        let mut key = match &generated_key {
+            Some(key) => key.clone(),
+            None => stapled
+                .flatten()
+                .unwrap_or_else(|| instance.key[older].clone()),
         };
-        let mut key = key.clone();
         if !tls13 && instance.certificate.public_key.algorithm == Algorithm::RsaPss {
             let mut decided = CertifiedKey::clone(&key);
             decided.key = Arc::new(Decided {
@@ -1141,6 +1185,7 @@ impl Server {
         }
         let chosen = Chosen {
             fails,
+            ocsp_staple,
             config: Arc::new(config),
             instance: at,
             verification,
