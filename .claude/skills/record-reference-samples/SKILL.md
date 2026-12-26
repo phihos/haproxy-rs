@@ -82,6 +82,16 @@ One proxy, one rule that returns every expression, and the inputs in headers cop
 thousands of tokens need no reload. Send the same request to both and compare the headers: return codes, not only
 success.
 
+- `jwt.decrypt_alg_list` takes one argument, its names separated by colons (`ALL` is simplest). With spaces only
+  the first counts, and nearly every token fails on both sides, which looks like agreement.
+- A run that was broken off leaves its haproxy on the port, and the next one shares it (`SO_REUSEPORT`): the answers
+  of the reference become random. `pgrep -af` for your own before believing a flaky difference.
+- Damaged keys show more when OpenSSL itself is asked than through haproxy, at thousands per second: a throwaway C
+  program (not in the tree) linked against the reference's `libcrypto.a` that reads hex lines and prints whether
+  `PEM_read_bio_PUBKEY` gives a key, against a throwaway test in `jose/verify.rs` over the same file. Flip bytes in
+  the first 40 bytes, where the framing is.
+- A broken JWK of an RSA key is not the same as a broken PEM file: spoil each of `p`, `q`, `dp`, `dq`, `qi`, `d` in
+  turn with zero, even, random and over-long numbers.
 - Python's `cryptography` is installed and signs, encrypts and derives; `openssl genpkey` makes the key types it
   cannot (RSA-PSS with `-pkeyopt rsa_pss_keygen_md:` and the like, brainpool). Count what succeeded on the
   reference, or a generator that makes only broken input passes.
