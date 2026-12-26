@@ -139,8 +139,8 @@ async fn run(
     // The stream of the connection, which is let go of once the filter has had
     // the answer and gone on: what it sends then finds the connection taken.
     let mut held = None;
-    // One given up before it has begun connects all the same, and sends
-    // nothing: C's stream has its backend from the start.
+    // One given up before it has begun connects all the same: C's stream has
+    // its backend from the start. It sends if the connection is ready.
     let gone = matches!(cancelled.try_recv(), Err(TryRecvError::Closed));
     progress.stopped.set(gone);
     let (result, given_up) = {
@@ -229,12 +229,7 @@ async fn attempts(
         // until the next one begins, after the turnaround.
         drop(held.take());
         progress.connecting.set(true);
-        let sent = if progress.stopped.get() {
-            &[]
-        } else {
-            messages
-        };
-        let attempt = connect(stream, server, settings, sent).await;
+        let attempt = connect(stream, server, settings, messages).await;
         progress.connecting.set(false);
         if progress.stopped.get() {
             *held = attempt.ok();
@@ -248,7 +243,7 @@ async fn attempts(
                     millis(timeouts.server).map(|limit| Instant::now() + limit)
                 });
                 let mut sent = false;
-                let failure = loop {
+                loop {
                     let expired = async {
                         match end {
                             Some(end) => sleep_until(end).await,
@@ -278,8 +273,7 @@ async fn attempts(
                             break Failure::Refused;
                         }
                     }
-                };
-                failure
+                }
             }
             Err(failure) => failure,
         };
