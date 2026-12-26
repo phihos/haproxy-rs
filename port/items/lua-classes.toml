@@ -5,7 +5,7 @@ depends_on = ["lua-mailers", "lua-services", "config-checks", "tcp-proxying", "s
 touches = ["crates/hap-proxy/src/lua/"]
 subsystems = ["lua"]
 upstream = ["src/hlua.c: Socket, AppletTCP, AppletHTTP, filters, HTTPClient, event subscriptions, Queue, Patref", "src/hlua_fcn.c: Proxy, Server, Listener, StickTable classes", "examples/lua/mailers.lua"]
-vtc = ["reg-tests/lua/txn_get_priv.vtc", "reg-tests/lua/txn_get_priv-thread.vtc"]
+vtc = ["reg-tests/lua/txn_get_priv.vtc", "reg-tests/lua/txn_get_priv-thread.vtc", "reg-tests/lua/lua_socket.vtc"]
 details = """
 core.tcp() in actions, services and filters (C allows it and real scripts use it), and Socket:connect_ssl. Lua sockets in maxconn and the statistics, "Cannot get a server socket.", no file descriptors left.
 Classes: Server set_maxconn, set_weight, set_addr, get_addr, get_stats, shut_sess, set_drain, set_maint, set_ready, check_*, agent_*; Proxy pause, resume, stop, shut_bcksess, get_stats, and its fields listeners and stktable, which read as nil now;

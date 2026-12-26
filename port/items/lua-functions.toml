@@ -11,4 +11,8 @@ Left by lua-services: core.register_cli, get_info, parse_addr, match_addr, the d
 tune.fd.tables against lua-load, internal_errors and failed_req, os.getenv, a Lua converter reached through a built-in fetch inside a running script, the cost of registered fetches (3 times C's).
 Left by lua-mailers: events of PROXY and ACME; SERVER_INETADDR from resolvers; add backend with subscriptions. Not tried: soft stop and reload with open sockets and subscriptions.
 HTTPClient is in http-client.
+Left by lua-classes: in `register_init` the Server and Proxy commands and all `get_stats` are refused, C runs them: that hook has to move to where the runtime exists (crates/haproxy/src/startup.rs). At script load C answers set_weight and set_maxconn with a message or nil and
+stop and pause with nothing; ours refuses. `show sess` does not list the streams of Lua sockets (`proto=?`). The pause between connect attempts after sockets with different `settimeout`; with 70 sockets at maxconn 20 fewer connect than in C (46 against 57).
+`get_stats` costs twice C's time in a debug build: measure a release build. Not tried: -W, TLS from a Lua socket to IPv6 or split byte by byte, add and del server while scripts call methods.
+Older: `core.log` from register_init is lost when there are global loggers; ours logs `flt-parse true nil` for a filter; a TCP `use-service` with unread client bytes logs SD, C `--`; `http-request return lf-string` with a variable of about 16K gives an empty 200 in C, 500 in ours.
 """
