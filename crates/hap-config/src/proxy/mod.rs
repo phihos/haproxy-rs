@@ -610,6 +610,11 @@ impl Proxies {
             + self.check_sockets
     }
 
+    /// Those of [`Proxies::sockets`] which checks need, and nothing listens on.
+    pub fn check_sockets(&self) -> usize {
+        self.check_sockets
+    }
+
     /// What has `value` as its `guid`, as messages say it.
     pub(crate) fn guid_refusal(&self, value: &[u8]) -> Vec<u8> {
         match self.guids.iter().find(|(guid, _)| guid == value) {

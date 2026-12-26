@@ -237,7 +237,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         worker.forget_old();
     }
     // A worker always has its `master-socket`.
-    if listening == 0 && worker.is_none() {
+    if listening == proxies.check_sockets() && worker.is_none() {
         diag.alert(main(
             "No enabled listener found (check for 'bind' directives) ! Exiting.",
         ));
