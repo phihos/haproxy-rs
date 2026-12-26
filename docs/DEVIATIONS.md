@@ -58,7 +58,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - rustls has no names for `rsa_pss_pss_*`: towards a server, a certificate with an RSA-PSS key works only in TLS 1.3, and so does such a client certificate in either direction. A TLS 1.2 client that offers only these schemes is refused.
 - A TLS 1.2 client takes DHE parameters from a server only if they are ffdhe2048 to ffdhe8192; rustls accepts no others.
 - ACME (`acme`): new account keys are made only for P-256, P-384 and RSA with 2048, 3072, 4096, 6144 or 8192 bits; for other curves and sizes the notice appears and no file is written. `generate-dummy` has the same limits: `-c` takes a 2048 bit RSA key instead, so that a size which C refuses on the `bind` line passes, and a start refuses.
-- State files (`server-state`): `-c` does not print the changes of servers that a state file brings, and does not create the `shm-stats-file`.
+- State files (`state-files-rest`): a server of an SRV record does not take its host name from a server state file. `shm-stats-file` is not created at `-c` and refuses a start.
 - TLS details (`tls-details`): certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record, a missing client
   certificate in TLS 1.2 gets the alert certificate_required, and with several groups in one tuple a client may be asked for another key share.
 - Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).

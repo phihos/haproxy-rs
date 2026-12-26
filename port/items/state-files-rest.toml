@@ -1,0 +1,14 @@
+title = "shm-stats-file, and the rest of server state files"
+status = "ready"
+priority = 12
+depends_on = ["server-state", "resolvers-details"]
+touches = ["crates/hap-config/src/global/state_files.rs", "crates/hap-proxy/src/server/statefile.rs", "crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/runtime/counters.rs"]
+subsystems = []
+upstream = ["src/stats-file.c", "src/counters.c", "src/server_state.c"]
+vtc = []
+details = """
+shm-stats-file: created, mapped and written, also at `-c`, and shared between processes over a reload; files of C and ours must be readable by each other.
+A server of an SRV record takes its host name from a server state file (resolvers/).
+Smaller, all from hand-made files or CLI commands before the dump: a time of change in the future is negative in C's `show servers state`, 0 in ours; STARTING for a server in maintenance gives throttle 7 in C, 100 or nothing in ours; be_usable weight of a backend while a server of the file warms up (258 against 34: see whether it is the same without a file); after `set server ... health stopping` the operational state is 3 in C, 2 in ours; `init-state` of a dynamic `add server`.
+Not tried: a master-worker reload with -W, use_ssl from a file. Scripts: compare-checks, "Server state files".
+"""
