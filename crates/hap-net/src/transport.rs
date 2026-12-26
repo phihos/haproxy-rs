@@ -99,6 +99,8 @@ pub struct Transport {
     /// What it shares with its [`Probe`]s, once there is one.
     alive: Option<Arc<Ending>>,
     meter: Option<Box<dyn Meter>>,
+    /// Nothing has been read yet.
+    fresh: bool,
 }
 
 impl Transport {
@@ -116,6 +118,7 @@ impl Transport {
             tls: None,
             alive: None,
             meter: None,
+            fresh: true,
         })
     }
 
@@ -549,11 +552,36 @@ impl AsyncRead for Transport {
             this.count_received(read);
             return Poll::Ready(Ok(()));
         }
+        // The reference reads a connection once before it asks the poller, so
+        // that a close which came with the first bytes is not seen yet.
+        if std::mem::take(&mut this.fresh) {
+            match this.io.get_ref().read(buf.initialize_unfilled()) {
+                Ok(n) => {
+                    if n == 0 {
+                        this.linger_risk = false;
+                    }
+                    buf.advance(n);
+                    this.count_received(n);
+                    return Poll::Ready(Ok(()));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Poll::Ready(Err(error)),
+            }
+        }
         let read = loop {
             let mut guard = ready!(self.io.poll_read_ready(cx))?;
             let space = buf.initialize_unfilled();
+            let asked = space.len();
             match guard.try_io(|io| io.get_ref().read(space)) {
-                Ok(result) => break result?,
+                Ok(result) => {
+                    // A short read has taken all there was. Whether the peer
+                    // has closed since is for the next event to say, as in
+                    // the reference; one already reported stays.
+                    if result.as_ref().is_ok_and(|&n| n != 0 && n < asked) {
+                        guard.clear_ready();
+                    }
+                    break result?;
+                }
                 Err(_would_block) => continue,
             }
         };
