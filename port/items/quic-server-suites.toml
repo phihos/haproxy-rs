@@ -1,5 +1,5 @@
 title = "QUIC to servers without TLS_AES_128_GCM_SHA256"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["quic-recovery"]
 touches = ["crates/hap-quic/src/tls/"]
