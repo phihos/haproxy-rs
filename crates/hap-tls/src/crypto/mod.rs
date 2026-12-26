@@ -99,22 +99,35 @@ pub(crate) fn signed(
 ) -> bool {
     let arguments = (signature_algorithm, key_algorithm, key, message, signature);
     let (a, b, c, d, e) = arguments;
-    sha1::signed(a, b, c, d, e) || pss::signed(a, b, c, d, e)
+    sha1::signed(a, b, c, d, e)
+        || sha1::signed_md5_sha224(a, b, c, d, e)
+        || pss::signed(a, b, c, d, e)
+        || any_parameters(a, b, c, d, e)
 }
 
-/// [`signed`] for the digests which only the signature of an OCSP response
-/// may have here.
-pub(crate) fn signed_response(
+/// `signed` for the algorithms of the list whose parameters are not those the
+/// list names: OpenSSL does not look at them.
+fn any_parameters(
     signature_algorithm: &[u8],
     key_algorithm: &[u8],
     key: &[u8],
     message: &[u8],
     signature: &[u8],
 ) -> bool {
-    let arguments = (signature_algorithm, key_algorithm, key, message, signature);
-    let (a, b, c, d, e) = arguments;
-    signed(a, b, c, d, e) || sha1::signed_old(a, b, c, d, e)
+    let Ok(oid) = sha1::algorithm_of(signature_algorithm) else {
+        return false;
+    };
+    ALGORITHMS.all.iter().any(|a| {
+        a.public_key_alg_id().as_ref() == key_algorithm
+            && sha1::algorithm_of(a.signature_alg_id().as_ref()) == Ok(oid)
+            // Its parameters say how to verify.
+            && oid != PSS
+            && a.verify_signature(key, message, signature).is_ok()
+    })
 }
+
+/// `rsassaPss`
+const PSS: &[u8] = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0a";
 
 /// The number of a curve as a group.
 pub(crate) fn curve_group(curve: Curve) -> Option<u16> {

@@ -8,7 +8,7 @@ use sha2::{Sha224, Sha256, Sha384, Sha512};
 
 use super::response::{Basic, CertIdRead, Responder, Response};
 use super::{Refused, code, extensions};
-use crate::crypto::{provider, signed_response};
+use crate::crypto::{provider, signed};
 use crate::server::chain::{Purpose, Trust, verified_chain};
 use crate::server::info::Info;
 use crate::server::name;
@@ -160,7 +160,7 @@ fn signature_good(basic: &Basic, signer: &Info) -> bool {
                 && a.public_key_alg_id().as_ref() == key_algorithm
         })
         .any(|a| a.verify_signature(key, &message, signature).is_ok());
-    listed || signed_response(&algorithm, key_algorithm, key, &message, signature)
+    listed || signed(&algorithm, key_algorithm, key, &message, signature)
 }
 
 /// The parameters as they are usually written: OpenSSL does not look at

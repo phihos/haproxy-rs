@@ -1,5 +1,6 @@
-//! Signatures with SHA-1 on certificates and revocation lists, which OpenSSL
-//! verifies and rustls-graviola has nothing for. Only for those: a handshake
+//! Signatures with SHA-1, MD5 and SHA-224 on certificates, revocation lists and
+//! OCSP responses, which OpenSSL verifies and rustls-graviola has nothing for.
+//! Only for those: a handshake
 //! is never verified here. Whether the security level lets such a certificate
 //! be is for the chain to say (`check_sig_level()`); a list is not held to it.
 //! C (OpenSSL 3.5): a_verify.c: ASN1_item_verify_ctx(), rsa_sign.c:
@@ -21,13 +22,11 @@ const RSA: [&[u8]; 2] = [
 ];
 /// `ecdsa-with-SHA1`
 const ECDSA: &[u8] = b"\x2a\x86\x48\xce\x3d\x04\x01";
-const NULL: u8 = 0x05;
 /// What stands before the digest in a `DigestInfo` of SHA-1.
 const DIGEST_INFO: &[u8] = b"\x30\x21\x30\x09\x06\x05\x2b\x0e\x03\x02\x1a\x05\x00\x04\x14";
 
-/// Signatures with MD5 and SHA-224, which OpenSSL also takes on OCSP
-/// responses: the signature algorithm, what stands before the digest in a
-/// `DigestInfo`.
+/// Signatures with MD5 and SHA-224: the signature algorithm, what stands
+/// before the digest in a `DigestInfo`.
 const RSA_MD5: &[u8] = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x04";
 const RSA_SHA224: &[u8] = b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0e";
 const ECDSA_SHA224: &[u8] = b"\x2a\x86\x48\xce\x3d\x04\x03\x01";
@@ -36,17 +35,12 @@ const SHA224_INFO: &[u8] =
     b"\x30\x2d\x30\x0d\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x04\x05\x00\x04\x1c";
 
 /// The algorithm of an `AlgorithmIdentifier`'s content. OpenSSL does not look
-/// at the parameters of these; taken are the usual ones: none, NULL or a
-/// SEQUENCE.
-fn algorithm_of(identifier: &[u8]) -> Result<&[u8], DerError> {
+/// at the parameters of the ones here, whatever they are.
+pub(super) fn algorithm_of(identifier: &[u8]) -> Result<&[u8], DerError> {
     let mut fields = Der::new(identifier);
     let oid = fields.expect(der::OID)?.content;
     if !fields.is_empty() {
-        let parameters = fields.any()?;
-        let null = parameters.tag == NULL && parameters.content.is_empty();
-        if !null && parameters.tag != der::SEQUENCE {
-            return Err(DerError::WrongTag);
-        }
+        fields.any()?;
         fields.end()?;
     }
     Ok(oid)
@@ -75,7 +69,7 @@ pub(super) fn signed(
 }
 
 /// [`signed`] for the other two digests.
-pub(super) fn signed_old(
+pub(super) fn signed_md5_sha224(
     identifier: &[u8],
     key_algorithm: &[u8],
     key: &[u8],

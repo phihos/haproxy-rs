@@ -77,15 +77,17 @@ fn any_key_is_taken_or_refused_without_panic() {
 #[test]
 fn the_parameters_of_an_algorithm() {
     let identifier = |parameters: &[u8]| [b"\x06\x09", RSA[0], parameters].concat();
-    for good in [&b""[..], b"\x05\x00", b"\x30\x00"] {
+    // Any one value is passed over.
+    for good in [
+        &b""[..],
+        b"\x05\x00",
+        b"\x30\x00",
+        b"\x04\x00",
+        b"\x05\x01\x00",
+    ] {
         assert_eq!(algorithm_of(&identifier(good)).expect("taken"), RSA[0]);
     }
-    for bad in [
-        &b"\x05\x01\x00"[..],
-        b"\x05\x00\x05\x00",
-        b"\x04\x00",
-        b"\x05",
-    ] {
+    for bad in [&b"\x05\x00\x05\x00"[..], b"\x05"] {
         assert!(algorithm_of(&identifier(bad)).is_err(), "{bad:x?}");
     }
     for at in 0..identifier(b"").len() {
