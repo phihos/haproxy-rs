@@ -399,6 +399,7 @@ port/configs/server-options-bad-4.cfg
 port/configs/server-options-good.cfg
 port/configs/server-proto-ws.cfg
 port/configs/server-proxy-checks.cfg
+port/configs/server-state-applied.cfg
 port/configs/server-state-bad.cfg
 port/configs/server-state-corrupted.cfg
 port/configs/server-state-empty.cfg

@@ -56,7 +56,6 @@
  "configuration keywords: quic-initial",
  "configuration keywords: reuse-key",
  "configuration keywords: server <name> <addr> namespace +1",
- "configuration keywords: server-state-file",
  "configuration keywords: shm-stats-file",
  "configuration keywords: tune.peers.max-updates-at-once",
  "configuration keywords: tune.quic.interop",
