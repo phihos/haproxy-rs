@@ -298,9 +298,16 @@ pub(super) struct Settings {
     pub bsr_anycrlf: bool,
     /// `(*NO_AUTO_POSSESS)`.
     pub no_auto_possess: bool,
-    /// Whether `(*NOTEMPTY)`, `(*LIMIT_MATCH=...)` and the like were used.
-    pub limited: bool,
+    /// `(*NO_START_OPT)`.
+    pub no_start_opt: bool,
+    /// `(*NO_DOTSTAR_ANCHOR)`.
+    pub no_dotstar_anchor: bool,
     pub not_empty: bool,
+    pub not_empty_at_start: bool,
+    /// `(*LIMIT_HEAP=)`, in kibibytes, `(*LIMIT_MATCH=)` and `(*LIMIT_DEPTH=)`.
+    pub limit_heap: Option<u32>,
+    pub limit_match: Option<u32>,
+    pub limit_depth: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -404,6 +411,8 @@ fn start_options(
         if let Some((name, option)) = flags.iter().find(|(n, _)| rest.starts_with(n)) {
             *options |= option;
             settings.no_auto_possess |= name.starts_with(b"NO_AUTO_P");
+            settings.no_start_opt |= name.starts_with(b"NO_START");
+            settings.no_dotstar_anchor |= name.starts_with(b"NO_DOTSTAR");
             skip += 2 + name.len();
         } else if let Some((name, newline)) = newlines.iter().find(|(n, _)| rest.starts_with(n)) {
             settings.newline = *newline;
@@ -412,7 +421,8 @@ fn start_options(
             .iter()
             .find(|n| rest.starts_with(n))
         {
-            settings.not_empty |= name.starts_with(b"NOTEMPTY");
+            settings.not_empty |= name == b"NOTEMPTY)";
+            settings.not_empty_at_start |= name == b"NOTEMPTY_ATSTART)";
             skip += 2 + name.len();
         } else if let Some(name) = [&b"BSR_ANYCRLF)"[..], b"BSR_UNICODE)"]
             .iter()
@@ -442,7 +452,11 @@ fn start_options(
             if byte(at) != b')' {
                 return Err(Error::new(60, at + 1));
             }
-            settings.limited = true;
+            match *name {
+                b"LIMIT_HEAP=" => settings.limit_heap = Some(value),
+                b"LIMIT_MATCH=" => settings.limit_match = Some(value),
+                _ => settings.limit_depth = Some(value),
+            }
             skip = at + 1;
         } else {
             break;

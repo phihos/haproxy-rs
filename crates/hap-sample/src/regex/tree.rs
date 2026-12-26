@@ -1,10 +1,10 @@
 //! The items of a pattern as a tree, with the options in force at each place
 //! already applied: every item which takes a character is the set of the
-//! characters it takes. `None` stands for what neither library can do.
+//! characters it takes. `None` stands for what the linear library cannot do,
+//! and only its patterns are built so.
 
 use super::parse::{
-    CASELESS, Condition, DOTALL, Esc, Greed, Item, Look, MULTILINE, Name, Newline, Parsed,
-    UNGREEDY, Verb,
+    CASELESS, Condition, DOTALL, Esc, Greed, Item, MULTILINE, Name, Newline, Parsed, UNGREEDY, Verb,
 };
 use super::set::{self, Mode, Set};
 
@@ -35,14 +35,12 @@ pub(super) struct Group {
     pub branches: Vec<Vec<Node>>,
 }
 
-#[derive(Debug, Clone)]
+/// What a condition which only says what is run asks.
+#[derive(Debug, Clone, Copy)]
 pub(super) enum Test {
-    Group(u32),
     Always(bool),
     /// Whether this is a call of the group, or of any with `None`.
     Recursion(Option<u32>),
-    /// The assertion.
-    Look(Box<Node>),
 }
 
 /// How an item was written, where PCRE2 decides by that alone whether a
@@ -84,20 +82,11 @@ pub(super) enum Node {
     KeepOut,
     Accept,
     Group(Group),
-    Look {
-        behind: bool,
-        negated: bool,
-        branches: Vec<Vec<Node>>,
-    },
     Repeat {
         node: Box<Node>,
         min: u32,
         max: Option<u32>,
         greed: Greed,
-    },
-    Backref {
-        group: u32,
-        caseless: bool,
     },
     Call(u32),
     Condition {
@@ -111,8 +100,7 @@ pub(super) enum Node {
 enum Open {
     Top,
     Group { capture: Option<u32>, atomic: bool },
-    Look { behind: bool, negated: bool },
-    Condition(Option<Test>),
+    Condition(Test),
 }
 
 struct Frame {
@@ -131,9 +119,7 @@ impl Frame {
     }
 
     fn push(&mut self, node: Node) {
-        if let Open::Condition(test @ None) = &mut self.open {
-            *test = Some(Test::Look(Box::new(node)));
-        } else if let Some(branch) = self.branches.last_mut() {
+        if let Some(branch) = self.branches.last_mut() {
             branch.push(node);
         }
     }
@@ -147,6 +133,83 @@ fn alternative_circumflex(node: &Node) -> bool {
     let circumflex =
         |b: &Vec<Node>| matches!(b.first(), Some(Node::Assert(Assert::Circumflex { .. })));
     g.branches.len() > 1 && g.branches.iter().any(circumflex)
+}
+
+/// The items of a class, after its opening.
+pub(super) fn class<'i>(
+    mode: Mode,
+    items: &mut impl Iterator<Item = &'i Item>,
+    negated: bool,
+    caseless: bool,
+) -> Option<Set> {
+    let mut all = set::empty();
+    // Without UCP, what a negated escape or POSIX class takes above 255 is
+    // forgotten when a plain POSIX class follows it, as C compiles it.
+    let mut wide = false;
+    // A negated class with a property keeps to what is listed above 255.
+    let mut property_listed = false;
+    let narrow = |mut set: Set, wide: bool| {
+        if wide && mode.utf && !mode.ucp {
+            set.intersect(&set::span(0, 0xff));
+        }
+        set
+    };
+    let mut last = None;
+    let mut range = false;
+    for item in items {
+        let add = match *item {
+            Item::ClassEnd => break,
+            Item::Range => {
+                range = true;
+                continue;
+            }
+            Item::Literal(c) => {
+                let mut add = if range {
+                    set::span(last?, c)
+                } else {
+                    set::one(c)
+                };
+                last = Some(c);
+                range = false;
+                if caseless {
+                    add = mode.fold(add);
+                }
+                add
+            }
+            Item::Escape(escape) => {
+                let set = mode.escape(escape)?;
+                let negated = matches!(escape, Esc::NotDigit | Esc::NotSpace | Esc::NotWord);
+                wide |= negated;
+                narrow(set, negated)
+            }
+            Item::Posix { negated, class } => {
+                let set = if mode.ucp && (8..=10).contains(&class) {
+                    mode.ucp_posix(class)?
+                } else {
+                    mode.posix(class, caseless)
+                };
+                wide = negated;
+                if negated {
+                    narrow(mode.negate(set), true)
+                } else {
+                    set
+                }
+            }
+            Item::Property { negated, property } => {
+                property_listed = true;
+                let set = mode.property(property)?;
+                if negated { mode.negate(set) } else { set }
+            }
+            Item::Callout { .. } | Item::Options(_) => continue,
+            _ => return None,
+        };
+        all.union(&add);
+    }
+    let dropped = negated && property_listed;
+    if wide && mode.utf && !mode.ucp && !dropped {
+        all.union(&set::span(0x100, 0x10ffff));
+    }
+    Some(if negated { mode.negate(all) } else { all })
 }
 
 struct Builder<'a> {
@@ -205,83 +268,6 @@ impl Builder<'_> {
         if caseless { self.mode.fold(set) } else { set }
     }
 
-    /// The items of a class, after its opening.
-    fn class<'i>(
-        &self,
-        items: &mut impl Iterator<Item = &'i Item>,
-        negated: bool,
-        caseless: bool,
-    ) -> Option<Set> {
-        let mut all = set::empty();
-        // Without UCP, what a negated escape or POSIX class takes above 255 is
-        // forgotten when a plain POSIX class follows it, as C compiles it.
-        let mut wide = false;
-        // A negated class with a property keeps to what is listed above 255.
-        let mut property_listed = false;
-        let narrow = |mut set: Set, wide: bool| {
-            if wide && self.mode.utf && !self.mode.ucp {
-                set.intersect(&set::span(0, 0xff));
-            }
-            set
-        };
-        let mut last = None;
-        let mut range = false;
-        for item in items {
-            let add = match *item {
-                Item::ClassEnd => break,
-                Item::Range => {
-                    range = true;
-                    continue;
-                }
-                Item::Literal(c) => {
-                    let mut add = if range {
-                        set::span(last?, c)
-                    } else {
-                        set::one(c)
-                    };
-                    last = Some(c);
-                    range = false;
-                    if caseless {
-                        add = self.mode.fold(add);
-                    }
-                    add
-                }
-                Item::Escape(escape) => {
-                    let set = self.mode.escape(escape)?;
-                    let negated = matches!(escape, Esc::NotDigit | Esc::NotSpace | Esc::NotWord);
-                    wide |= negated;
-                    narrow(set, negated)
-                }
-                Item::Posix { negated, class } => {
-                    let set = if self.mode.ucp && (8..=10).contains(&class) {
-                        self.mode.ucp_posix(class)?
-                    } else {
-                        self.mode.posix(class, caseless)
-                    };
-                    wide = negated;
-                    if negated {
-                        narrow(self.mode.negate(set), true)
-                    } else {
-                        set
-                    }
-                }
-                Item::Property { negated, property } => {
-                    property_listed = true;
-                    let set = self.mode.property(property)?;
-                    if negated { self.mode.negate(set) } else { set }
-                }
-                Item::Callout { .. } | Item::Options(_) => continue,
-                _ => return None,
-            };
-            all.union(&add);
-        }
-        let dropped = negated && property_listed;
-        if wide && self.mode.utf && !self.mode.ucp && !dropped {
-            all.union(&set::span(0x100, 0x10ffff));
-        }
-        Some(if negated { self.mode.negate(all) } else { all })
-    }
-
     fn build(&self) -> Option<Vec<Vec<Node>>> {
         let mut options = self.parsed.options;
         let mut stack = vec![Frame::new(Open::Top, options)];
@@ -306,15 +292,10 @@ impl Builder<'_> {
                             atomic,
                             branches,
                         }),
-                        Open::Look { behind, negated } => Node::Look {
-                            behind,
-                            negated,
-                            branches,
-                        },
                         Open::Condition(test) => {
                             let mut branches = branches.into_iter();
                             Node::Condition {
-                                test: test?,
+                                test,
                                 yes: branches.next().unwrap_or_default(),
                                 no: branches.next().unwrap_or_default(),
                             }
@@ -339,28 +320,15 @@ impl Builder<'_> {
                     stack.push(Frame::new(open, options));
                     continue;
                 }
-                Item::Look { look, .. } => {
-                    let (behind, negated) = match look {
-                        Look::Ahead => (false, false),
-                        Look::AheadNot => (false, true),
-                        Look::Behind => (true, false),
-                        Look::BehindNot => (true, true),
-                        Look::AheadNonAtomic | Look::BehindNonAtomic => return None,
-                    };
-                    let open = Open::Look { behind, negated };
-                    stack.push(Frame::new(open, options));
-                    continue;
-                }
                 Item::Conditional(condition) => {
                     let test = match condition {
-                        Condition::Assert => None,
-                        Condition::Define { .. } => Some(Test::Always(false)),
-                        Condition::Version(holds) => Some(Test::Always(holds)),
-                        Condition::Number { group, .. } => Some(Test::Group(group)),
-                        Condition::Named(name) => Some(Test::Group(self.named(name)?)),
-                        Condition::RecursionNamed(name) => {
-                            Some(Test::Recursion(Some(self.named(name)?)))
+                        // The assertions and references need going back.
+                        Condition::Assert | Condition::Number { .. } | Condition::Named(_) => {
+                            return None;
                         }
+                        Condition::Define { .. } => Test::Always(false),
+                        Condition::Version(holds) => Test::Always(holds),
+                        Condition::RecursionNamed(name) => Test::Recursion(Some(self.named(name)?)),
                         Condition::RecursionNumber(name) => {
                             let text = self.pattern.get(name.offset..name.offset + name.len)?;
                             let number = std::str::from_utf8(text.get(1..)?).ok()?;
@@ -369,7 +337,7 @@ impl Builder<'_> {
                             } else {
                                 Some(number.parse().ok()?)
                             };
-                            Some(Test::Recursion(group))
+                            Test::Recursion(group)
                         }
                     };
                     stack.push(Frame::new(Open::Condition(test), options));
@@ -384,9 +352,10 @@ impl Builder<'_> {
                         self.not_newline()
                     }
                 }
-                Item::Class { negated } => {
-                    Node::Char(self.class(&mut items, negated, caseless)?, Kind::Other)
-                }
+                Item::Class { negated } => Node::Char(
+                    class(self.mode, &mut items, negated, caseless)?,
+                    Kind::Other,
+                ),
                 Item::Escape(escape) => match escape {
                     Esc::StartSubject | Esc::StartMatch => Node::Assert(Assert::Start),
                     Esc::End => Node::Assert(Assert::End),
@@ -426,11 +395,6 @@ impl Builder<'_> {
                     let set = if negated { self.mode.negate(set) } else { set };
                     Node::Char(set, Kind::Other)
                 }
-                Item::Backref { group, .. } => Node::Backref { group, caseless },
-                Item::BackrefNamed(name) => Node::Backref {
-                    group: self.named(name)?,
-                    caseless,
-                },
                 Item::Recurse { group, .. } => Node::Call(group),
                 Item::RecurseNamed(name) => {
                     let text = |n: Name| self.pattern.get(n.offset..n.offset + n.len);
@@ -475,7 +439,14 @@ impl Builder<'_> {
                 }
                 // Nothing asks to be called.
                 Item::Callout { .. } => continue,
-                Item::ScriptRun | Item::ClassEnd | Item::Range | Item::Posix { .. } => return None,
+                // And lookarounds and references need going back.
+                Item::Look { .. }
+                | Item::Backref { .. }
+                | Item::BackrefNamed(_)
+                | Item::ScriptRun
+                | Item::ClassEnd
+                | Item::Range
+                | Item::Posix { .. } => return None,
             };
             stack.last_mut()?.push(node);
         }
@@ -504,15 +475,8 @@ fn find_in(node: &Node, number: u32) -> Option<&Group> {
     match node {
         Node::Group(g) if g.capture == Some(number) => Some(g),
         Node::Group(g) => find(&g.branches, number),
-        Node::Look { branches, .. } => find(branches, number),
         Node::Repeat { node, .. } => find_in(node, number),
-        Node::Condition { test, yes, no } => {
-            let test = match test {
-                Test::Look(node) => find_in(node, number),
-                _ => None,
-            };
-            test.or_else(|| yes.iter().chain(no).find_map(|n| find_in(n, number)))
-        }
+        Node::Condition { yes, no, .. } => yes.iter().chain(no).find_map(|n| find_in(n, number)),
         _ => None,
     }
 }
@@ -553,17 +517,6 @@ impl Calls<'_> {
                 atomic: g.atomic,
                 branches: self.branches(&g.branches)?,
             }),
-            // Which may look at what the call itself captures.
-            Node::Backref { .. } if called => return None,
-            Node::Look {
-                behind,
-                negated,
-                branches,
-            } => Node::Look {
-                behind: *behind,
-                negated: *negated,
-                branches: self.branches(branches)?,
-            },
             Node::Repeat {
                 node,
                 min,
@@ -575,35 +528,18 @@ impl Calls<'_> {
                 max: *max,
                 greed: *greed,
             },
-            Node::Condition { test, yes, no } => match test {
-                Test::Always(holds) => Node::Group(Group {
+            Node::Condition { test, yes, no } => {
+                let holds = match *test {
+                    Test::Always(holds) => holds,
+                    Test::Recursion(None) => called,
+                    Test::Recursion(Some(n)) => self.active.last() == Some(&n),
+                };
+                Node::Group(Group {
                     capture: None,
                     atomic: false,
-                    branches: vec![self.sequence(if *holds { yes } else { no })?],
-                }),
-                Test::Recursion(group) => {
-                    let holds = match group {
-                        None => called,
-                        Some(n) => self.active.last() == Some(n),
-                    };
-                    Node::Group(Group {
-                        capture: None,
-                        atomic: false,
-                        branches: vec![self.sequence(if holds { yes } else { no })?],
-                    })
-                }
-                Test::Group(n) if !called => Node::Condition {
-                    test: Test::Group(*n),
-                    yes: self.sequence(yes)?,
-                    no: self.sequence(no)?,
-                },
-                Test::Group(_) => return None,
-                Test::Look(look) => Node::Condition {
-                    test: Test::Look(Box::new(self.node(look)?)),
-                    yes: self.sequence(yes)?,
-                    no: self.sequence(no)?,
-                },
-            },
+                    branches: vec![self.sequence(if holds { yes } else { no })?],
+                })
+            }
             other => other.clone(),
         })
     }

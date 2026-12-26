@@ -208,21 +208,8 @@ impl Mode {
 pub(super) enum Alphabet {
     /// Bytes, for the linear library.
     Bytes,
-    /// One character per byte, for the one which works on text.
-    StandIns,
     /// The characters of a UTF pattern.
     Unicode,
-}
-
-/// The character that stands for a byte in the text engine. Bytes above 127 go
-/// to the private use area: no letters, digits or spaces and without case, as
-/// PCRE sees them without UTF.
-pub(super) fn stand_in(byte: u8) -> char {
-    if byte.is_ascii() {
-        char::from(byte)
-    } else {
-        char::from_u32(0xE000 + u32::from(byte)).unwrap_or_default()
-    }
 }
 
 impl Alphabet {
@@ -233,9 +220,6 @@ impl Alphabet {
             Ok(b) if self == Alphabet::Bytes => {
                 let _ = write!(out, "\\x{b:02X}");
             }
-            Ok(b) if self == Alphabet::StandIns => {
-                let _ = write!(out, "\\x{{{:X}}}", u32::from(stand_in(b)));
-            }
             _ => {
                 let _ = write!(out, "\\x{{{c:X}}}");
             }
@@ -244,7 +228,7 @@ impl Alphabet {
 
     /// Writes a pattern which takes one character of `set`.
     pub(super) fn set(self, set: &Set, out: &mut String) {
-        let mut list: Vec<(u32, u32)> = set
+        let list: Vec<(u32, u32)> = set
             .iter()
             .map(|r| (u32::from(r.start()), u32::from(r.end())))
             .collect();
@@ -252,17 +236,6 @@ impl Alphabet {
             && a == b
         {
             return self.write(a, out);
-        }
-        if self == Alphabet::StandIns {
-            // Bytes below and above 128 stand in different places.
-            list = list
-                .iter()
-                .flat_map(|&(a, b)| {
-                    let low = (a < 128).then_some((a, b.min(127)));
-                    let high = (b > 127).then_some((a.max(128), b));
-                    low.into_iter().chain(high)
-                })
-                .collect();
         }
         if list.is_empty() {
             // Nothing at all.

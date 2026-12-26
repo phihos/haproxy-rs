@@ -1,12 +1,13 @@
 //! Regular expressions as `regex_comp()` compiles them: PCRE2 syntax, matched
 //! over bytes unless the pattern asks for UTF. The pattern is read as PCRE2
-//! reads it and written anew for the libraries: `regex-automata`, which takes
-//! linear time, and `fancy-regex` for what only going back can find.
+//! reads it and written anew for `regex-automata`, which takes linear time;
+//! what only going back can find is matched by [`backtrack`], as PCRE2 does it.
 
 use std::sync::OnceLock;
 
 use hap_core::msg;
 
+mod backtrack;
 mod compile;
 mod errors;
 #[cfg(test)]
@@ -20,7 +21,7 @@ mod tree;
 mod ucp;
 
 pub use errors::Error;
-use translate::{Program, Slot};
+use translate::Slot;
 
 /// Capture groups that replacements can use (`MAX_MATCH`).
 pub const MAX_MATCH: usize = 10;
@@ -53,42 +54,26 @@ fn c_string(source: &[u8]) -> &[u8] {
 /// The offsets of a match and its first captures.
 pub type Captures = [Option<(usize, usize)>; MAX_MATCH];
 
-/// How much one search may go back before it is given up, which C does at the
-/// match limit of PCRE2: nothing matched.
-const BACKTRACK_LIMIT: usize = 1_000_000;
-
-#[derive(Debug, Clone)]
-enum Matcher {
-    Linear(::regex_automata::meta::Regex),
-    /// Works on text, so without UTF pattern and subject are given one
-    /// character per byte.
-    Backtracking(Box<fancy_regex::Regex>),
-}
-
 /// The spans of the whole match and of the written groups.
 type Spans = Vec<Option<(usize, usize)>>;
 
-/// A written pattern, built.
+/// A pattern written for the linear library, built.
 #[derive(Debug, Clone)]
-struct Engine {
-    matcher: Matcher,
+struct Linear {
+    matcher: ::regex_automata::meta::Regex,
     slots: Vec<Slot>,
     utf: bool,
     skips_line_feed: bool,
 }
 
-/// A search of the backtracking library, which a fault in it must not take the
-/// connection with: nothing matched.
-fn guarded<T>(search: impl FnOnce() -> Option<T>) -> Option<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(search)).ok()?
-}
-
-/// The linear library's matcher, unless the pattern is too large for it.
-fn linear(program: &Program) -> Option<Matcher> {
+/// The linear library's matcher, unless the pattern asks for what only going
+/// back can find or is too large for it.
+fn linear(parsed: &parse::Parsed, source: &[u8], inside: bool) -> Option<Linear> {
     use ::regex_automata::{meta, util::syntax};
+    let program = translate::translate(source, parsed, inside)?;
     // One more engine is built for captures alone, which costs memory.
     let captures = program.slots.iter().any(|s| matches!(s, Slot::Capture(_)));
-    meta::Regex::builder()
+    let matcher = meta::Regex::builder()
         .configure(
             meta::Config::new()
                 .onepass(captures)
@@ -103,83 +88,33 @@ fn linear(program: &Program) -> Option<Matcher> {
                 .nest_limit(1000),
         )
         .build(&program.text)
-        .ok()
-        .map(Matcher::Linear)
+        .ok()?;
+    Some(Linear {
+        matcher,
+        slots: program.slots,
+        utf: program.utf,
+        skips_line_feed: program.skips_line_feed,
+    })
 }
 
-impl Engine {
-    fn new(parsed: &parse::Parsed, source: &[u8], inside: bool) -> Option<Engine> {
-        let mut program = translate::translate(source, parsed, inside, false)?;
-        let built = (!program.backtracks).then(|| linear(&program)).flatten();
-        let matcher = match built {
-            Some(matcher) => matcher,
-            None => {
-                // The linear library has a limit on size which the other may
-                // not come to.
-                if !program.backtracks {
-                    program = translate::translate(source, parsed, inside, true)?;
-                }
-                let built = fancy_regex::RegexBuilder::new(&program.text)
-                    .backtrack_limit(BACKTRACK_LIMIT)
-                    .build()
-                    .ok()?;
-                Matcher::Backtracking(Box::new(built))
-            }
-        };
-        Some(Engine {
-            matcher,
-            slots: program.slots,
-            utf: program.utf,
-            skips_line_feed: program.skips_line_feed,
-        })
-    }
-
-    /// The first match which starts at or after `from`, as the libraries give
+impl Linear {
+    /// The first match which starts at or after `from`, as the library gives
     /// it.
     fn search(&self, text: &[u8], from: usize) -> Option<Spans> {
-        match &self.matcher {
-            Matcher::Linear(r) => {
-                let mut found = r.create_captures();
-                let input = ::regex_automata::Input::new(text).range(from..);
-                r.captures(input, &mut found);
-                found.get_match()?;
-                let spans = (0..=self.slots.len()).map(|i| found.get_group(i));
-                Some(spans.map(|s| s.map(|s| (s.start, s.end))).collect())
-            }
-            Matcher::Backtracking(r) if self.utf => {
-                let text = std::str::from_utf8(text).ok()?;
-                let found = guarded(|| r.captures_from_pos(text, from).ok()?)?;
-                let spans = (0..=self.slots.len()).map(|i| found.get(i));
-                Some(spans.map(|m| m.map(|m| (m.start(), m.end()))).collect())
-            }
-            Matcher::Backtracking(r) => {
-                let mut mapped = String::with_capacity(text.len());
-                // where each byte starts in the mapped text
-                let mut starts = Vec::with_capacity(text.len() + 1);
-                for &b in text {
-                    starts.push(mapped.len());
-                    mapped.push(set::stand_in(b));
-                }
-                starts.push(mapped.len());
-                let at = *starts.get(from)?;
-                let found = guarded(|| r.captures_from_pos(&mapped, at).ok()?)?;
-                let back = |at: usize| starts.partition_point(|&s| s < at);
-                let spans = (0..=self.slots.len()).map(|i| found.get(i));
-                Some(
-                    spans
-                        .map(|m| m.map(|m| (back(m.start()), back(m.end()))))
-                        .collect(),
-                )
-            }
-        }
+        let mut found = self.matcher.create_captures();
+        let input = ::regex_automata::Input::new(text).range(from..);
+        self.matcher.captures(input, &mut found);
+        found.get_match()?;
+        let spans = (0..=self.slots.len()).map(|i| found.get_group(i));
+        Some(spans.map(|s| s.map(|s| (s.start, s.end))).collect())
     }
 
     fn is_match(&self, text: &[u8]) -> bool {
-        match &self.matcher {
-            // Where the match is need not be found then.
-            Matcher::Linear(r) if !self.utf && !self.skips_line_feed => r.is_match(text),
-            _ => self.captures(text).is_some(),
+        // Where the match is need not be found then.
+        if !self.utf && !self.skips_line_feed {
+            return self.matcher.is_match(text);
         }
+        self.captures(text).is_some()
     }
 
     fn captures(&self, text: &[u8]) -> Option<Captures> {
@@ -227,32 +162,54 @@ impl Engine {
     }
 }
 
+/// The captures of a match of the program which goes back.
+fn backtracked(program: &backtrack::Program, text: &[u8], not_bol: bool) -> Option<Captures> {
+    let found = program.find(text, not_bol)?;
+    let mut out: Captures = [None; MAX_MATCH];
+    for (number, entry) in (0u32..).zip(out.iter_mut()) {
+        *entry = found.group(number);
+    }
+    Some(out)
+}
+
 #[derive(Debug, Clone)]
 pub struct Regex {
-    /// `None` for a pattern C takes and neither library can run. It matches
-    /// nothing, so whoever compiles one has to ask [`Regex::unrunnable`].
-    engine: Option<Engine>,
-    /// For searches inside a text, if they differ: the pattern has a `^`.
+    /// Answers what the other would answer otherwise than PCRE2, or cannot be
+    /// asked. With neither the pattern is one C takes and this cannot run: it
+    /// matches nothing, so whoever compiles one has to ask
+    /// [`Regex::unrunnable`].
+    backtracking: Option<Box<backtrack::Program>>,
+    linear: Option<Linear>,
+    /// For searches inside a text, if the linear program differs: the pattern
+    /// has a `^`.
     inside: Option<Box<Inside>>,
 }
 
-/// What builds the second engine when it is first needed: few expressions ever
-/// search inside a text.
+/// What builds the second linear program when it is first needed: few
+/// expressions ever search inside a text.
 #[derive(Debug, Clone)]
 struct Inside {
     source: Vec<u8>,
     ignore_case: bool,
     captures: bool,
-    engine: OnceLock<Option<Engine>>,
+    built: OnceLock<(Option<Linear>, Option<backtrack::Program>)>,
 }
 
 impl Inside {
-    fn engine(&self) -> Option<&Engine> {
+    fn captures(&self, text: &[u8]) -> Option<Captures> {
         let build = || {
-            let parsed = pcre2_compile(&self.source, self.ignore_case, self.captures).ok()?;
-            Engine::new(&parsed, &self.source, true)
+            let Ok(parsed) = pcre2_compile(&self.source, self.ignore_case, self.captures) else {
+                return (None, None);
+            };
+            match linear(&parsed, &self.source, true) {
+                Some(built) => (Some(built), None),
+                None => (None, backtrack::compile(&self.source, &parsed)),
+            }
         };
-        self.engine.get_or_init(build).as_ref()
+        match self.built.get_or_init(build) {
+            (Some(built), _) => built.captures(text),
+            (None, program) => backtracked(program.as_ref()?, text, true),
+        }
     }
 }
 
@@ -278,43 +235,59 @@ impl Regex {
                 e.offset
             )
         })?;
-        let engine = Engine::new(&parsed, source, false);
+        let linear = linear(&parsed, source, false);
+        // Where a repeated group may match nothing, the two libraries stop at
+        // different places.
+        let backtracking = backtrack::compile(source, &parsed)
+            .filter(|program| linear.is_none() || program.repeats_nothing());
         let circumflex = parsed
             .items
             .iter()
             .any(|i| matches!(i, parse::Item::Circumflex));
-        let inside = (circumflex && engine.is_some()).then(|| {
+        let inside = (circumflex && backtracking.is_none() && linear.is_some()).then(|| {
             Box::new(Inside {
                 source: source.to_vec(),
                 ignore_case,
                 captures,
-                engine: OnceLock::new(),
+                built: OnceLock::new(),
             })
         });
-        Ok(Regex { engine, inside })
+        Ok(Regex {
+            backtracking: backtracking.map(Box::new),
+            linear,
+            inside,
+        })
     }
 
     /// Whether the pattern is valid but cannot be run here. A start has to
     /// refuse a configuration with one, and a runtime request has to fail.
     pub fn unrunnable(&self) -> bool {
-        self.engine.is_none()
+        self.linear.is_none() && self.backtracking.is_none()
     }
 
     pub fn is_match(&self, text: &[u8]) -> bool {
-        self.engine.as_ref().is_some_and(|e| e.is_match(text))
+        match (&self.linear, &self.backtracking) {
+            (Some(linear), _) => linear.is_match(text),
+            (None, Some(program)) => program.find(text, false).is_some(),
+            (None, None) => false,
+        }
     }
 
     /// The first match in `text`.
     pub fn captures(&self, text: &[u8]) -> Option<Captures> {
-        self.engine.as_ref()?.captures(text)
+        match &self.backtracking {
+            Some(program) => backtracked(program, text, false),
+            None => self.linear.as_ref()?.captures(text),
+        }
     }
 
     /// The first match in `text`, which is the rest of a longer one: `^` does
     /// not match at its start (`REG_NOTBOL`).
     pub fn captures_inside(&self, text: &[u8]) -> Option<Captures> {
-        match &self.inside {
-            Some(inside) => inside.engine()?.captures(text),
-            None => self.captures(text),
+        match (&self.backtracking, &self.inside) {
+            (Some(program), _) => backtracked(program, text, true),
+            (None, Some(inside)) => inside.captures(text),
+            (None, None) => self.captures(text),
         }
     }
 }
@@ -390,7 +363,7 @@ mod tests {
 
     #[test]
     fn valid_patterns_nothing_can_run() {
-        let r = Regex::new(b"a(*SKIP)b", false).expect("C takes it");
+        let r = Regex::new(b"(*sr:a)b", false).expect("C takes it");
         assert!(r.unrunnable() && !r.is_match(b"x"));
         assert!(!Regex::new(b"a(?=b)", false).expect("regex").unrunnable());
     }

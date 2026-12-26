@@ -3,7 +3,8 @@
 //! that no library reads case, classes or dots its own way.
 //!
 //! The linear library has no lookaround. Where `$`, atomic groups and
-//! possessive repeats mean the same without it, they are written without it.
+//! possessive repeats mean the same without it, they are written without it;
+//! what cannot be written is left to the matcher which goes back.
 
 mod follow;
 
@@ -12,7 +13,7 @@ use std::fmt::Write;
 
 use super::parse::{Esc, Greed, Item, Newline, Parsed, UCP, UNLIMITED, UTF};
 use super::set::{self, Alphabet, Mode};
-use super::tree::{self, Assert, Group, Kind, Node, Test};
+use super::tree::{self, Assert, Group, Kind, Node};
 
 /// What a group of the written pattern is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +31,6 @@ pub(super) struct Program {
     pub text: String,
     /// What the groups after the whole match are for.
     pub slots: Vec<Slot>,
-    pub backtracks: bool,
     pub utf: bool,
     /// C does not start a match between CR and LF.
     pub skips_line_feed: bool,
@@ -43,17 +43,9 @@ struct Writer {
     alphabet: Alphabet,
     newline: Newline,
     mode: Mode,
-    /// Lookaround and the like may be used.
-    backtracks: bool,
     /// The search is inside a text, where `^` does not match.
     inside: bool,
-    /// Something needs the other library.
-    wants_backtracking: bool,
     slots: Vec<Slot>,
-    /// The written groups of each group of the pattern.
-    numbers: Vec<(u32, usize)>,
-    /// The groups of the pattern which are being written.
-    open: Vec<u32>,
     out: String,
 }
 
@@ -91,10 +83,6 @@ impl Writer {
         out
     }
 
-    fn need(&mut self) {
-        self.wants_backtracking = true;
-    }
-
     fn group(&mut self, slot: Slot) -> usize {
         self.slots.push(slot);
         self.out.push('(');
@@ -104,17 +92,6 @@ impl Writer {
     fn marker(&mut self, slot: Slot) {
         self.group(slot);
         self.out.push(')');
-    }
-
-    /// The written group which `\n` or `(?(n)` names.
-    fn written(&self, number: u32) -> Option<usize> {
-        // The library takes a group which is open to have matched.
-        if self.open.contains(&number) {
-            return None;
-        }
-        let mut found = self.numbers.iter().filter(|(n, _)| *n == number);
-        let at = found.next()?.1;
-        found.next().is_none().then_some(at)
     }
 
     fn assert(&mut self, assert: Assert, follow: &Follow) -> Option<()> {
@@ -132,81 +109,35 @@ impl Writer {
             // At the start of a line, but not after a newline which ends the
             // text.
             Assert::Circumflex { multiline: true } => {
-                if follow.must_take && self.newline == Newline::Lf && !self.inside {
-                    self.out.push_str("(?m:^)");
-                } else {
-                    self.need();
-                    let mut ends = match self.newline {
-                        Newline::AnyCrLf | Newline::Any => {
-                            let mut set = if self.newline == Newline::Any {
-                                self.mode.vspace()
-                            } else {
-                                set::one(10)
-                            };
-                            set.union(&set::one(13));
-                            let mut out = String::new();
-                            self.alphabet.set(&set, &mut out);
-                            out
-                        }
-                        _ => self.line_end(),
-                    };
-                    ends = format!("(?<={ends})(?!\\z)");
-                    if self.inside {
-                        self.out.push_str(&ends);
-                    } else {
-                        let _ = write!(self.out, "(?:\\A|{ends})");
-                    }
+                if !follow.must_take || self.newline != Newline::Lf || self.inside {
+                    return None;
                 }
+                self.out.push_str("(?m:^)");
             }
             Assert::Dollar { multiline: false } => {
-                let end = self.line_end();
-                if follow.takes || self.backtracks {
-                    self.need();
-                    let _ = write!(self.out, "(?=(?:{end})?\\z)");
-                } else {
-                    // Nothing is left but to see the end, so the newline may
-                    // be taken and the marker says where it was.
-                    self.out.push_str("(?:");
-                    self.marker(Slot::End);
-                    let _ = write!(self.out, "{end})?\\z");
+                if follow.takes {
+                    return None;
                 }
+                // Nothing is left but to see the end, so the newline may be
+                // taken and the marker says where it was.
+                let end = self.line_end();
+                self.out.push_str("(?:");
+                self.marker(Slot::End);
+                let _ = write!(self.out, "{end})?\\z");
             }
             Assert::Dollar { multiline: true } => {
-                if self.newline == Newline::Lf {
-                    self.out.push_str("(?m:$)");
-                } else {
-                    self.need();
-                    let end = self.line_end();
-                    let _ = write!(self.out, "(?={end}|\\z)");
+                if self.newline != Newline::Lf {
+                    return None;
                 }
+                self.out.push_str("(?m:$)");
             }
+            // Words are of ASCII letters, unless with `(*UCP)`.
             Assert::Boundary { negated } => {
-                if !self.mode.ucp && !self.backtracks {
-                    // Words are of ASCII letters.
-                    self.out
-                        .push_str(if negated { "(?-u:\\B)" } else { "(?-u:\\b)" });
-                } else if self.mode.ucp {
-                    self.need();
-                    let mut word = String::new();
-                    let set = self.mode.property(super::parse::Property::Word)?;
-                    self.alphabet.set(&set, &mut word);
-                    let (a, b) = if negated { ("=", "!") } else { ("!", "=") };
-                    let _ = write!(
-                        self.out,
-                        "(?:(?<={word})(?{a}{word})|(?<!{word})(?{b}{word}))"
-                    );
-                } else if self.mode.utf {
-                    self.need();
-                    let word = "[0-9A-Z_a-z]";
-                    let (a, b) = if negated { ("=", "!") } else { ("!", "=") };
-                    let _ = write!(
-                        self.out,
-                        "(?:(?<={word})(?{a}{word})|(?<!{word})(?{b}{word}))"
-                    );
-                } else {
-                    // No stand-in is a letter to the library.
-                    self.out.push_str(if negated { "\\B" } else { "\\b" });
+                if self.mode.ucp {
+                    return None;
                 }
+                self.out
+                    .push_str(if negated { "(?-u:\\B)" } else { "(?-u:\\b)" });
             }
         }
         Some(())
@@ -243,22 +174,14 @@ impl Writer {
     fn node(&mut self, node: &Node, follow: &Follow) -> Option<()> {
         match node {
             Node::Char(set, _) => self.alphabet.set(set, &mut self.out),
-            Node::NotCrLf => {
-                self.need();
-                let end = self.line_end();
-                let all = self.mode.negate(set::empty());
-                let _ = write!(self.out, "(?:(?!{end})");
-                self.alphabet.set(&all, &mut self.out);
-                self.out.push(')');
-            }
+            Node::NotCrLf => return None,
             Node::AnyNewline(set) => {
                 // A CR which is given back would let a following item take
                 // the LF.
-                let atomic = follow.unknown || set::contains(&follow.first, 10);
-                if atomic {
-                    self.need();
+                if follow.unknown || set::contains(&follow.first, 10) {
+                    return None;
                 }
-                self.out.push_str(if atomic { "(?>" } else { "(?:" });
+                self.out.push_str("(?:");
                 self.alphabet.set(&set::one(13), &mut self.out);
                 self.alphabet.set(&set::one(10), &mut self.out);
                 self.out.push('|');
@@ -274,95 +197,14 @@ impl Writer {
                 }
             }
             Node::Group(g) => self.write_group(g, follow)?,
-            Node::Look {
-                behind,
-                negated,
-                branches,
-            } => {
-                self.need();
-                let inner = Follow::end();
-                if !behind {
-                    self.out.push_str(if *negated { "(?!" } else { "(?=" });
-                    self.branches(branches, &inner)?;
-                    self.out.push(')');
-                } else {
-                    // Each branch has a length of its own.
-                    if !negated {
-                        self.out.push_str("(?:");
-                    }
-                    for (at, branch) in branches.iter().enumerate() {
-                        if at > 0 && !negated {
-                            self.out.push('|');
-                        }
-                        self.out.push_str(if *negated { "(?<!" } else { "(?<=" });
-                        self.sequence(branch, &inner)?;
-                        self.out.push(')');
-                    }
-                    if !negated {
-                        self.out.push(')');
-                    }
-                }
-            }
             Node::Repeat {
                 node: body,
                 min,
                 max,
                 greed,
             } => self.repeat(node, body, (*min, *max), *greed, follow)?,
-            Node::Backref { group, caseless } => {
-                self.need();
-                let at = self.written(*group)?;
-                let flags = if *caseless { "i" } else { "" };
-                let _ = write!(self.out, "(?{flags}:\\{at})");
-            }
-            // Calls have been replaced.
-            Node::Call(_) => return None,
-            Node::Condition { test, yes, no } => {
-                self.need();
-                match test {
-                    Test::Group(number) => {
-                        let at = self.written(*number)?;
-                        let _ = write!(self.out, "(?({at})");
-                        self.sequence(yes, follow)?;
-                        self.out.push('|');
-                        self.sequence(no, follow)?;
-                        self.out.push(')');
-                    }
-                    Test::Look(look) => {
-                        let Node::Look {
-                            behind,
-                            negated,
-                            branches,
-                        } = &**look
-                        else {
-                            return None;
-                        };
-                        // Written twice, so what it captures cannot be kept.
-                        let slots = self.slots.len();
-                        let opposite = Node::Look {
-                            behind: *behind,
-                            negated: !negated,
-                            branches: branches.clone(),
-                        };
-                        self.out.push_str("(?:");
-                        self.node(look, follow)?;
-                        self.sequence(yes, follow)?;
-                        self.out.push('|');
-                        let inner = self.slots.len();
-                        self.node(&opposite, follow)?;
-                        if self.slots[slots..inner]
-                            .iter()
-                            .any(|s| matches!(s, Slot::Capture(_)))
-                        {
-                            return None;
-                        }
-                        self.sequence(no, follow)?;
-                        self.out.push(')');
-                    }
-                    // Replaced with the calls.
-                    Test::Always(_) | Test::Recursion(_) => return None,
-                }
-            }
+            // Calls and conditions have been replaced.
+            Node::Call(_) | Node::Condition { .. } => return None,
         }
         Some(())
     }
@@ -377,35 +219,21 @@ impl Writer {
             !plain
         };
         if atomic {
-            self.need();
-            self.out.push_str("(?>");
+            return None;
         }
         match g.capture {
             Some(number) => {
-                let at = self.group(Slot::Capture(number));
-                self.numbers.push((number, at));
-                self.open.push(number);
+                self.group(Slot::Capture(number));
             }
             None => self.out.push_str("(?:"),
         }
-        // Inside an atomic group the first way to its end is the one.
-        let mut after = if atomic {
-            Follow::end()
-        } else {
-            follow.clone()
-        };
+        let mut after = follow.clone();
         // `(*ACCEPT)` leaves it with the pattern.
         after.more = follow.more;
         after.past_group = true;
         let inner = &after;
         self.branches(&g.branches, inner)?;
-        if g.capture.is_some() {
-            self.open.pop();
-        }
         self.out.push(')');
-        if atomic {
-            self.out.push(')');
-        }
         Some(())
     }
 
@@ -418,7 +246,7 @@ impl Writer {
         follow: &Follow,
     ) -> Option<()> {
         // An assertion holds as often as it is asked, or need not be asked.
-        if matches!(body, Node::Look { .. } | Node::Assert(_)) {
+        if matches!(body, Node::Assert(_)) {
             if min > 0 {
                 return self.node(body, follow);
             }
@@ -447,10 +275,8 @@ impl Writer {
         } else {
             greed
         };
-        let possessive = greed == Greed::Possessive && (past_dollar || !keeps_all(whole, follow));
-        if possessive {
-            self.need();
-            self.out.push_str("(?>");
+        if greed == Greed::Possessive && (past_dollar || !keeps_all(whole, follow)) {
+            return None;
         }
         // The body may be followed by itself.
         let mut inner = if max == Some(1) {
@@ -459,15 +285,8 @@ impl Writer {
             follow.before(body).or(follow)
         };
         inner.past_group = true;
-        // What is inside an atomic group is followed by itself alone.
-        let alone = if max == Some(1) {
-            Follow::end()
-        } else {
-            Follow::end().before(body).or(&Follow::end())
-        };
-        let inner = if possessive { &alone } else { &inner };
         self.out.push_str("(?:");
-        self.node(body, inner)?;
+        self.node(body, &inner)?;
         self.out.push(')');
         match (min, max) {
             (0, None) => self.out.push('*'),
@@ -485,9 +304,6 @@ impl Writer {
         }
         if greed == Greed::Lazy && Some(min) != max {
             self.out.push('?');
-        }
-        if possessive {
-            self.out.push(')');
         }
         Some(())
     }
@@ -516,16 +332,15 @@ fn starts_with_any(items: &[Item]) -> bool {
 }
 
 /// Writes the pattern read as `parsed`; `inside` for a search which starts
-/// inside a text, `backtracks` for the library which works on text even where
-/// the linear one would do. `None` if neither library can run it.
-pub(super) fn translate(
-    pattern: &[u8],
-    parsed: &Parsed,
-    inside: bool,
-    backtracks: bool,
-) -> Option<Program> {
+/// inside a text. `None` if the linear library cannot run it.
+pub(super) fn translate(pattern: &[u8], parsed: &Parsed, inside: bool) -> Option<Program> {
     // What a pattern asks of the matching as a whole.
-    if parsed.settings.not_empty || parsed.settings.limited {
+    if parsed.settings.not_empty
+        || parsed.settings.not_empty_at_start
+        || parsed.settings.limit_heap.is_some()
+        || parsed.settings.limit_match.is_some()
+        || parsed.settings.limit_depth.is_some()
+    {
         return None;
     }
     let mode = Mode {
@@ -539,27 +354,20 @@ pub(super) fn translate(
     if many_newlines && names_line_end(parsed) && starts_with_any(&parsed.items) {
         return None;
     }
-    let alphabet = match (mode.utf, backtracks) {
-        (true, _) => Alphabet::Unicode,
-        (false, false) => Alphabet::Bytes,
-        (false, true) => Alphabet::StandIns,
+    let alphabet = if mode.utf {
+        Alphabet::Unicode
+    } else {
+        Alphabet::Bytes
     };
     let mut writer = Writer {
         alphabet,
         newline: parsed.settings.newline,
         mode,
-        backtracks,
         inside,
-        wants_backtracking: false,
         slots: Vec::new(),
-        numbers: Vec::new(),
-        open: Vec::new(),
         out: String::new(),
     };
     writer.branches(&branches, &Follow::end())?;
-    if writer.wants_backtracking && !writer.backtracks {
-        return translate(pattern, parsed, inside, true);
-    }
     let skips_line_feed = matches!(
         parsed.settings.newline,
         Newline::CrLf | Newline::Any | Newline::AnyCrLf
@@ -567,7 +375,6 @@ pub(super) fn translate(
     Some(Program {
         text: writer.out,
         slots: writer.slots,
-        backtracks,
         utf: mode.utf,
         skips_line_feed,
     })
