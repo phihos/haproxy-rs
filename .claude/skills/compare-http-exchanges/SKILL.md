@@ -364,6 +364,10 @@ reads and `show stat`; use it wherever the moment matters. What C does (`h1_deta
 - After a server's response the upload goes on. A server which closed is found at a later write (`SL`), which one
   depends on whether the close was read: with a close right behind the response the reference itself varies.
 - A server whose script closes with unread data resets; time the script's `close` accordingly.
+- After a response which is through the server is not read: its end shows at a write. After a reset the first write fails:
+  `SD` if that write also ends the request, else `SL`. After a close one write still succeeds. A server which closes while
+  a large upload is in flight gives either, about evenly.
+- `BRIEF=1` prints only the lines which differ. `SERVER ... eof` at 5 s or later is the scripts' own end.
 - A client which ends its side with its request: the stream is given up (`CR`, no server) only if the poller has
   reported data and end together. A new connection is read once before the poller is asked, so `[request, "SHUT"]`
   there is a race which mostly forwards. To get the other side for sure, send and shut under `TCP_CORK` on a connection

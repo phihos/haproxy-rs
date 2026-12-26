@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """timeline.py CASES.py [name-part...]: when the log line comes, what it says and what client, server and `show stat`
-see, on a time line rounded to half a second, on both proxies (OURS=, SHOW=1: the reference only, STAT=1: counters).
+see, on a time line rounded to half a second, on both proxies (OURS=, SHOW=1: the reference only, STAT=1: counters, BRIEF=1: only the lines which differ).
 
 A case is a dict: send (bytes, floats to sleep, "SHUT", "CLOSE", "RESET"), serve (steps of the server: "head",
 ("send", bytes), ("sleep", s), "drain", "close", "reset"), rules, tc and ts (timeout client and server), wait (seconds
@@ -8,6 +8,7 @@ after the last step), base (a whole configuration), extra (more sections), secon
 cli ((delay, command) on the stats socket)."""
 import os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
 REF = "/home/user/upstream/ref/haproxy"
 OURS = os.path.abspath(os.environ.get("OURS", "target/debug/haproxy"))
 
@@ -210,6 +211,12 @@ def main():
                 print("==", c["name"]); print("\n".join(norm(r))); continue
             if norm(r) != norm(o):
                 diff += 1
+                if os.environ.get("BRIEF"):
+                    print("==", c["name"])
+                    a, b = Counter(r), Counter(o)
+                    for sign, lines in (("-", a - b), ("+", b - a)):
+                        for line in lines.elements(): print("  %s %s" % (sign, line[:200]))
+                    continue
                 print("==", c["name"]); print(" ref:"); print("   " + "\n   ".join(norm(r))); print(" ours:"); print("   " + "\n   ".join(norm(o)))
     if not show: print(diff, "of", len(cases), "differ")
     shutil.rmtree(HERE)
