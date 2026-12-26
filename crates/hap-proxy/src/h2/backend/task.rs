@@ -664,7 +664,12 @@ where
         let _ = timeout(Duration::from_millis(100), writer.write_all(&last)).await;
     }
     // What has arrived is taken, so that the end is not one more reset than
-    // it has to be.
+    // it has to be. One poll: a timeout of nothing waits for the next tick of
+    // the timer, and the source port is held until then.
     let mut scratch = [0; 4096];
-    let _ = timeout(Duration::ZERO, reader.read(&mut scratch)).await;
+    tokio::select! {
+        biased;
+        _ = reader.read(&mut scratch) => {}
+        () = std::future::ready(()) => {}
+    }
 }

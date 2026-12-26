@@ -581,6 +581,15 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let private = backend.persistence.reuse == Reuse::Never;
     let lease = Lease::new(&shared, place, key, private);
     let options = connect_options(stream, server, source.and_then(|s| s.0));
+    // C closes a connection nobody keeps at once; here its task does, which
+    // gets its turn before another may need the same source port.
+    if options.source.as_ref().is_some_and(|s| {
+        s.port != 0
+            || s.port_range.is_some()
+            || s.transparent.is_some_and(|(_, a)| a.port() != 0)
+    }) {
+        tokio::task::yield_now().await;
+    }
     if backend.servers[server].settings.quic {
         return connected_over_quic(stream, client, lease, tls, &options).await;
     }
