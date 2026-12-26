@@ -144,4 +144,5 @@ def main():
     print("SAMPLE " + json.dumps(result))
 
 
-main()
+if __name__ == "__main__":
+    main()

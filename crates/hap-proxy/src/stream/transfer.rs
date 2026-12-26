@@ -1260,6 +1260,22 @@ async fn receive_arrived<C: Client>(client: &mut C, message: &mut Message, rewri
     }
 }
 
+/// Takes in all of the request which has arrived and fits a whole buffer.
+async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut Message) {
+    loop {
+        let had = message.used();
+        receive_arrived(client, message, 0).await;
+        if message.used() == had {
+            return;
+        }
+    }
+}
+
+/// Whether the server is a FastCGI application.
+fn to_application(server: &Server) -> bool {
+    matches!(server, Server::H2(handle) if matches!(**handle, server::handle::Handle::Fcgi(_)))
+}
+
 /// The request as it went out, kept to be sent again (`l7_buffer`).
 struct Replay {
     /// The request which the choice of another server looks at.
@@ -1388,6 +1404,14 @@ async fn forward<C: Client>(
         } else {
             client.split().0.announced()
         };
+        // Once the server is there nothing is kept free for rules any more,
+        // and the application is sent what the whole buffer takes.
+        if to_application(&server) {
+            let held = log::payload(&stream.request);
+            receive_all_arrived(client, &mut stream.request).await;
+            stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
+            stream.body_sizes[0] = client.split().0.body_size();
+        }
         let empty = Message::new(shared.message_capacity());
         let sent = std::mem::replace(&mut stream.request, empty);
         stream.sent.req_out += log::payload(&sent);
@@ -2309,6 +2333,10 @@ async fn send_request(
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
     let mut first_chunk = progress.body_follows_head;
+    if matches!(&server, Sink::H2 { stream, .. } if matches!(**stream, server::handle::Handle::Fcgi(_)))
+    {
+        client.keep_free(0);
+    }
     match &mut server {
         Sink::H1 {
             server,

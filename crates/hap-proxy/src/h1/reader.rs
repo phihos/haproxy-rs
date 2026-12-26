@@ -95,6 +95,11 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             }
     }
 
+    /// What a message fills of a buffer of this size, without any reserve.
+    pub fn message_room(&self) -> usize {
+        self.capacity.saturating_sub(BUFFER_HEADER)
+    }
+
     /// Whether the buffer C would have, holding `used` bytes of a message
     /// besides, has no room for more.
     pub fn full(&self, used: usize) -> bool {
