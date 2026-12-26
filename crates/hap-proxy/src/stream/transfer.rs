@@ -1833,11 +1833,10 @@ async fn forward<C: Client>(
             request_failed(stream, client, &progress, (error, last)).await
         }
         (None, Some(Err(UploadError::ServerStalled))) => {
-            // A stream of HTTP/2 whose window stays shut is failed, which the
-            // log shows as the server's doing.
+            // A server which takes nothing has failed, as a stream of HTTP/2
+            // whose window stays shut has: the log shows its doing.
             stream.end(match (&server, progress.head_sent.get()) {
-                (Server::H2(_), false) => b"SH",
-                (_, false) => b"sH",
+                (_, false) => b"SH",
                 (_, true) => b"sD",
             });
             if progress.head_sent.get() {

@@ -2,6 +2,7 @@
 //! the connection mode.
 
 use std::cell::Cell;
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -448,7 +449,10 @@ impl Response for H1Response<'_> {
         if let Some(more) = self.more {
             more.store(false, Ordering::Relaxed);
         }
-        sent.map_err(|_| SendError::Gone)?;
+        sent.map_err(|error| match error.kind() {
+            ErrorKind::TimedOut => SendError::TimedOut,
+            _ => SendError::Gone,
+        })?;
         written.map_err(|error| match error {
             WriteError::Unwritable => SendError::Unwritable,
             WriteError::Short => SendError::Short,
