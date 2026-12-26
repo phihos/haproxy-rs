@@ -35,6 +35,9 @@ pub enum SendError {
 }
 
 /// The receiving half of one exchange.
+/// What of a message's room a block of data of C's buffer does not reach.
+pub const APPLICATION_KEEPS: usize = 8;
+
 pub trait Request {
     /// Adds to `message` more of the request, waiting at most `inactivity`
     /// for the client. Once [`Request::tunnel`] was called it is the bytes of
@@ -51,6 +54,15 @@ pub trait Request {
     /// Has [`Request::receive`] leave `bytes` of a message free, which rules
     /// may need (`tune.maxrewrite`). HTTP/1 always does.
     fn keep_free(&mut self, _bytes: usize) {}
+
+    /// Has [`Request::receive`] take what a FastCGI application is sent: all
+    /// that the buffer of C holds of a body, and as much in one read.
+    ///
+    /// Returns what of the body, or of a chunk, is announced and yet to come.
+    fn fill_for_application(&mut self) -> u64 {
+        self.keep_free(APPLICATION_KEEPS);
+        self.announced()
+    }
 
     /// Bytes the client has announced and not sent yet, which keep a chunk in
     /// one piece.

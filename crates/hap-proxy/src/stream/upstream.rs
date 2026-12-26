@@ -145,6 +145,23 @@ impl Source<'_> {
         }
     }
 
+    /// What counts as received and is no part of the message.
+    pub fn take_uncounted(&self) -> u64 {
+        match self {
+            Source::H1 { .. } => 0,
+            Source::H2 { stream, .. } => stream.take_bare_end(),
+        }
+    }
+
+    /// Whether what was parsed of a response which [`Source::parse`] has
+    /// just refused counts as received.
+    pub fn counts_refused(&self) -> bool {
+        match self {
+            Source::H1 { .. } => false,
+            Source::H2 { stream, .. } => stream.counts_refused(),
+        }
+    }
+
     /// Says that filters keep bytes of the body which count against the message's room.
     pub fn set_held(&mut self, held: bool) {
         if let Source::H1 { parser, .. } = self {

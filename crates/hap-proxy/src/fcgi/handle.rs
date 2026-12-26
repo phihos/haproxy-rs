@@ -56,6 +56,12 @@ pub struct Handle {
     seen: Cell<(MsgFlags, u64)>,
     /// The response which was just refused.
     invalid: RefCell<Option<Box<Invalid>>>,
+    /// The request had ended when it was.
+    refused_after_end: Cell<bool>,
+    /// The request's body is chunked.
+    chunked: Cell<bool>,
+    /// The response ended with nothing left to mark.
+    ended_alone: Cell<bool>,
 }
 
 /// A response which could not be parsed, as `show errors` has it.
@@ -109,6 +115,20 @@ pub enum Refusal {
     Gone,
 }
 
+/// The content a STDIN record can have in a buffer of `bufsize` which holds
+/// `queued` bytes: C leaves the header's room twice, and that of the empty
+/// record which ends the body.
+/// C: fcgi_strm_send_stdin
+fn stdin_room(bufsize: usize, queued: usize, ends: bool) -> usize {
+    let kept = 16 + if ends { 8 } else { 0 };
+    // Where nothing fits any more C takes another buffer.
+    let free = match bufsize.saturating_sub(queued) {
+        free if free > kept => free,
+        _ => bufsize,
+    };
+    free.saturating_sub(kept).clamp(1, MAX_CONTENT)
+}
+
 /// The text and port of an end of the client's connection.
 fn end(address: Option<SocketAddr>) -> (Vec<u8>, u16) {
     match address {
@@ -129,6 +149,9 @@ impl Handle {
             refused: Cell::new(None),
             seen: Cell::new((MsgFlags(0), 0)),
             invalid: RefCell::default(),
+            refused_after_end: Cell::new(false),
+            chunked: Cell::new(false),
+            ended_alone: Cell::new(false),
         }
     }
 
@@ -261,6 +284,7 @@ impl Handle {
             return Err(SendError::Unwritable);
         }
         let (method, version_11) = (line.method, line.flags.has(LineFlags::VER_11));
+        self.chunked.set(line.flags.has(LineFlags::CHNK));
         let client = *self.client.borrow();
         let app = conn.app.clone();
         let name = server_name.map(|(header, _)| header.to_ascii_lowercase());
@@ -346,19 +370,30 @@ impl Handle {
     ) -> Result<(), SendError> {
         let id = self.id();
         let ended = message.eom();
+        // The end of a chunked body is a block of its own to C.
+        let ends_in_data = ended && !self.chunked.get();
+        let mut data = Vec::new();
         while let Some(block) = message.pop_front() {
-            let (Block::Data(data) | Block::Tunnel(data)) = block else {
+            let (Block::Data(part) | Block::Tunnel(part)) = block else {
                 continue;
             };
-            for part in data.chunks(MAX_CONTENT) {
-                if !self.wanted(id) {
-                    break;
-                }
-                self.room(inactivity).await?;
-                let mut conn = self.link.borrow_mut();
-                put_record(&mut conn.out, kind::STDIN, id, part);
-                conn.wake.notify_one();
+            if data.is_empty() {
+                data = part;
+            } else {
+                data.extend_from_slice(&part);
             }
+        }
+        // What is at hand goes into one record, as long as the buffer it is
+        // written to takes it.
+        let mut rest = &data[..];
+        while !rest.is_empty() && self.wanted(id) {
+            self.room(inactivity).await?;
+            let mut conn = self.link.borrow_mut();
+            let queued = conn.out.len() + conn.writing;
+            let (part, left) = rest.split_at(rest.len().min(stdin_room(conn.bufsize, queued, ends_in_data)));
+            put_record(&mut conn.out, kind::STDIN, id, part);
+            conn.wake.notify_one();
+            rest = left;
         }
         if ended && self.wanted(id) {
             self.room(inactivity).await?;
@@ -418,6 +453,7 @@ impl Handle {
                 Err(mut error) => {
                     // C's mux reads these heads with `H1_MF_NO_PHDR` set.
                     error.at.flags.0 |= 0x800;
+                    self.refused_after_end.set(stream.closed);
                     let (waits, flags) = stream.show_flags(bufsize);
                     *self.invalid.borrow_mut() = Some(Box::new(Invalid {
                         error,
@@ -440,11 +476,17 @@ impl Handle {
         let done = stream.parser.is_done();
         // Nothing may follow a response.
         if done && !stream.rx.is_empty() {
+            self.refused_after_end.set(stream.closed);
             return Taken::Invalid;
         }
         let mut something = message.used() != held;
         if !done && stream.received_end && stream.rx.is_empty() {
-            something |= stream.parser.end_of_input(message);
+            let alone = message.used() == 0;
+            let ended = stream.parser.end_of_input(message);
+            something |= ended;
+            if ended && alone {
+                self.ended_alone.set(true);
+            }
         }
         self.seen
             .set((stream.parser.flags(), stream.parser.body_len()));
@@ -457,6 +499,20 @@ impl Handle {
         } else {
             Taken::Nothing
         }
+    }
+
+    /// What the end of a response which only the application's end frames
+    /// counts for as received: C adds a block of one byte to a buffer which
+    /// holds nothing else to mark (`htx_set_eom`). Once.
+    pub fn take_bare_end(&self) -> u64 {
+        u64::from(self.ended_alone.replace(false))
+    }
+
+    /// Whether what was parsed of the refused response counts as received.
+    /// C: a stream which END_REQUEST has closed cannot be put in error any
+    /// more, so `fcgi_strm_parse_response` returns what it parsed.
+    pub fn counts_refused(&self) -> bool {
+        self.refused_after_end.get()
     }
 
     /// What `take` has just refused, once.

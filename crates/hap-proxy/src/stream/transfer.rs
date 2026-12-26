@@ -33,7 +33,7 @@ use tokio::sync::Notify;
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
-use super::client::{Client, Request, RequestError, Response, SendError};
+use super::client::{APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError};
 use super::count::counting;
 use super::debug;
 use super::phases::{self, Intercept, ResponseRules};
@@ -1264,7 +1264,16 @@ async fn receive_arrived<C: Client>(client: &mut C, message: &mut Message, rewri
 async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut Message) {
     loop {
         let had = message.used();
-        receive_arrived(client, message, 0).await;
+        let (mut request, _) = client.split();
+        let left = request.fill_for_application();
+        // C's buffer is filled up only if what is left of the body, or of
+        // the chunk, goes into it.
+        let room = message.capacity().saturating_sub(had + APPLICATION_KEEPS);
+        if left > room as u64 {
+            return;
+        }
+        drop(request);
+        receive_arrived(client, message, APPLICATION_KEEPS).await;
         if message.used() == had {
             return;
         }
@@ -2335,7 +2344,7 @@ async fn send_request(
     let mut first_chunk = progress.body_follows_head;
     if matches!(&server, Sink::H2 { stream, .. } if matches!(**stream, server::handle::Handle::Fcgi(_)))
     {
-        client.keep_free(0);
+        let _ = client.fill_for_application();
     }
     match &mut server {
         Sink::H1 {
@@ -3012,8 +3021,12 @@ async fn receive_response<'r>(
         }
         // What refused a message is what the log is to name.
         stream.hardening[1] = Some(source.hardening_report());
+        if parsed.is_err() && source.counts_refused() {
+            stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
+        }
         let parsed = parsed.map_err(|()| ResponseError::Invalid)?;
         stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
+        stream.record.bytes_out += source.take_uncounted();
         stream.body_sizes[1] = source.body_len();
         if let Some(report) = progress.client_hardening.get() {
             stream.hardening[0] = Some(report);

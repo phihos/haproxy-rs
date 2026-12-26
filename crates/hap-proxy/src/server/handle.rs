@@ -146,6 +146,23 @@ impl Handle {
         }
     }
 
+    /// Whether what was parsed of the response just refused counts as
+    /// received.
+    pub fn counts_refused(&self) -> bool {
+        match self {
+            Handle::H2(_) | Handle::Quic(_) => false,
+            Handle::Fcgi(h) => h.counts_refused(),
+        }
+    }
+
+    /// `fcgi::Handle::take_bare_end`.
+    pub fn take_bare_end(&self) -> u64 {
+        match self {
+            Handle::H2(_) | Handle::Quic(_) => 0,
+            Handle::Fcgi(h) => h.take_bare_end(),
+        }
+    }
+
     /// Waits until there is something to take.
     pub async fn readable(&self) {
         each!(self, h => h.readable().await)
