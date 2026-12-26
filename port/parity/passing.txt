@@ -93,6 +93,7 @@ reg-tests/connection/reverse_server.vtc
 reg-tests/connection/reverse_server_name.vtc
 reg-tests/connection/tcp_md5_signature.vtc
 reg-tests/connection/tcp_to_http_upgrade.vtc
+reg-tests/contrib/prometheus.vtc
 reg-tests/converter/add_item.vtc
 reg-tests/converter/aes_cbc.vtc
 reg-tests/converter/aes_gcm.vtc
