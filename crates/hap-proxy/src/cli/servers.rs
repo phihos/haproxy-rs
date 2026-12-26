@@ -12,6 +12,7 @@ use hap_core::ip::format_ip;
 use hap_core::number::{atol, strtol};
 
 use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
+use super::persistence::warn_of_equal_cookies;
 use super::proxies::find;
 use crate::checks;
 use crate::resolvers;
@@ -518,6 +519,7 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let at = target(client, args.get(2))?;
     change(&client.shared, (at.proxy, at.server), &READY);
+    warn_of_equal_cookies(&client.shared, (at.proxy, at.server), false);
     Ok(Reply::Silent)
 }
 
@@ -611,9 +613,11 @@ pub(crate) fn update_address(
         let shared = shared.clone();
         tokio::task::spawn_local(async move {
             resolvers::change_address(&shared, server, target, false);
+            warn_of_equal_cookies(&shared, server, true);
         });
     } else {
         resolvers::change_address(shared, server, target, false);
+        warn_of_equal_cookies(shared, server, true);
     }
     format!("{changes} by '{by}'").into_bytes()
 }

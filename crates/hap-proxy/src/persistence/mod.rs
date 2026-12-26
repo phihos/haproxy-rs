@@ -119,19 +119,24 @@ impl Cookies {
     }
 
     /// `enable dynamic-cookie backend`, or `set dynamic-cookie-key` with
-    /// `key`. The servers get their cookies anew.
-    pub fn enable(&self, proxy: &Proxy, servers: &[(usize, IpAddr, u32)], key: Option<&[u8]>) {
+    /// `key`. The servers get their cookies anew, one after the other, and
+    /// `made` hears of each before the next one changes.
+    pub fn enable(
+        &self,
+        proxy: &Proxy,
+        servers: &[(usize, IpAddr, u32)],
+        key: Option<&[u8]>,
+        mut made: impl FnMut(usize),
+    ) {
         match key {
             Some(key) => *self.secret.lock() = Some(key.to_vec()),
             None => self.dynamic.store(true, Ordering::Relaxed),
         }
         for &(at, address, port) in servers {
-            self.generate(
-                at,
-                proxy.servers[at].settings.cookie.is_some(),
-                address,
-                port,
-            );
+            let configured = proxy.servers[at].settings.cookie.is_some();
+            if self.generate(at, configured, address, port) {
+                made(at);
+            }
         }
     }
 
@@ -175,15 +180,21 @@ impl Cookies {
 
     /// Makes the dynamic cookie of a server which has none of its own.
     /// C: server.c: srv_set_dyncookie()
-    fn generate(&self, at: usize, configured: bool, address: IpAddr, port: u32) {
+    fn generate(&self, at: usize, configured: bool, address: IpAddr, port: u32) -> bool {
         if configured || !self.dynamic.load(Ordering::Relaxed) {
-            return;
+            return false;
         }
         let secret = self.secret.lock();
         let Some(secret) = secret.as_deref() else {
-            return;
+            return false;
         };
         let cookie = dynamic_cookie(secret, address, port);
         self.values.write()[at] = Some(Arc::from(&cookie[..]));
+        true
+    }
+
+    /// Whether the server's cookie is one made from its address.
+    pub fn is_dynamic(&self, proxy: &Proxy, server: usize) -> bool {
+        self.dynamic.load(Ordering::Relaxed) && proxy.servers[server].settings.cookie.is_none()
     }
 }

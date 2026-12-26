@@ -3,6 +3,7 @@
 //! C: proxy.c
 
 use std::net::IpAddr;
+use std::sync::atomic::Ordering;
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::{Caps, Mode};
@@ -10,6 +11,7 @@ use hap_core::addr::Address;
 
 use super::command::{Answer, Args, Client, Command, Reply, error};
 use super::proxies::find;
+use crate::runtime::Shared;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -48,9 +50,9 @@ fn cookie_backend(client: &Client, name: &[u8]) -> Result<usize, Reply> {
 }
 
 /// The IP address and port of each server, as they are now.
-fn addresses(client: &Client, at: usize) -> Vec<(usize, IpAddr, u32)> {
-    let proxy = &client.shared.proxies[at];
-    let state = &client.shared.states[at];
+fn addresses(shared: &Shared, at: usize) -> Vec<(usize, IpAddr, u32)> {
+    let proxy = &shared.proxies[at];
+    let state = &shared.states[at];
     let servers = proxy.servers.iter().zip(&state.servers).enumerate();
     servers
         .filter_map(|(number, (server, run))| {
@@ -71,13 +73,80 @@ fn addresses(client: &Client, at: usize) -> Vec<(usize, IpAddr, u32)> {
         .collect()
 }
 
+/// Says which other servers have the dynamic cookie of this one, though
+/// their address is another. A new cookie of a server in forced maintenance
+/// is not looked at, as its address may be a place holder (`skip_maint`).
+/// C: server.c: srv_check_for_dup_dyncookie()
+pub(super) fn warn_of_equal_cookies(
+    shared: &Shared,
+    (backend, server): (usize, usize),
+    skip_maint: bool,
+) {
+    let proxy = &shared.proxies[backend];
+    let state = &shared.states[backend];
+    if skip_maint && state.servers[server].settings().forced_maint {
+        return;
+    }
+    if !state.cookies.is_dynamic(proxy, server) {
+        return;
+    }
+    let Some(cookie) = state.cookies.of(server) else {
+        return;
+    };
+    let servers = addresses(shared, backend);
+    let Some(&(_, address, port)) = servers.iter().find(|s| s.0 == server) else {
+        return;
+    };
+    if address.is_unspecified() {
+        return;
+    }
+    for (other, their, their_port) in servers {
+        if other == server || state.servers[other].settings().forced_maint {
+            continue;
+        }
+        if their.is_unspecified() {
+            return;
+        }
+        if (their, their_port) == (address, port)
+            || state.cookies.of(other).as_deref() != Some(&*cookie)
+        {
+            continue;
+        }
+        let kind = proxy.type_name().as_bytes();
+        let message = [
+            b"We generated two equal cookies for two different servers in ",
+            kind,
+            b" '",
+            &proxy.name,
+            b"' ('",
+            &proxy.name,
+            b"/",
+            &proxy.servers[server].name,
+            b"' and '",
+            &proxy.name,
+            b"/",
+            &proxy.servers[other].name,
+            b"').\nPlease change the secret key for ",
+            kind,
+            b" '",
+            &proxy.name,
+            b"'.",
+        ]
+        .concat();
+        crate::usermsgs::say("WARNING", b"", &message, shared.quiet);
+        shared.warnings.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
     let at = cookie_backend(client, args.get(3))?;
     let shared = &client.shared;
-    let servers = addresses(client, at);
+    let servers = addresses(shared, at);
     shared.states[at]
         .cookies
-        .enable(&shared.proxies[at], &servers, None);
+        .enable(&shared.proxies[at], &servers, None, |server| {
+            warn_of_equal_cookies(shared, (at, server), true);
+        });
     Ok(Reply::Silent)
 }
 
@@ -95,9 +164,11 @@ fn set_key(client: &mut Client, args: &Args<'_>) -> Answer {
         return Err(error("String value expected.\n"));
     }
     let shared = &client.shared;
-    let servers = addresses(client, at);
+    let servers = addresses(shared, at);
     shared.states[at]
         .cookies
-        .enable(&shared.proxies[at], &servers, Some(key));
+        .enable(&shared.proxies[at], &servers, Some(key), |server| {
+            warn_of_equal_cookies(shared, (at, server), true);
+        });
     Ok(Reply::Silent)
 }
