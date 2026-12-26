@@ -187,7 +187,7 @@ impl Walk<'_> {
                         };
                         self.starts(at, inside, anchored)
                     }
-                    Group::Look(_) => false,
+                    Group::Look(_) | Group::Script => false,
                 },
                 Op::Repeat(..) => {
                     let wanted = if anchored { Type::AllAny } else { Type::Any };
@@ -232,7 +232,7 @@ impl Walk<'_> {
                         Group::Plain { capture: NONE } if open.empty && !open.possessive => {
                             return None;
                         }
-                        Group::Plain { .. } | Group::Atomic => in_assertion,
+                        Group::Plain { .. } | Group::Atomic | Group::Script => in_assertion,
                         Group::Look(look) if !look.behind && !look.negated => true,
                         _ => return None,
                     };
@@ -483,7 +483,7 @@ impl Walk<'_> {
                     }
                     Op::Open(open) => match open.group {
                         Group::Look(look) if look.behind || look.negated => at = self.past(at),
-                        Group::Plain { .. } | Group::Atomic | Group::Look(_) => {
+                        Group::Plain { .. } | Group::Atomic | Group::Script | Group::Look(_) => {
                             match self.start_bits(at, bits, depth + 1) {
                                 Bits::Done => break,
                                 Bits::Continue => at = self.past(at),

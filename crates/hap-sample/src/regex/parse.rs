@@ -116,8 +116,10 @@ impl Esc {
 /// The argument of `\p`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Property {
-    /// The name in `ucp`, with whether `scx:` or `sc:` was written.
+    /// The name in `ucp`.
     Named(&'static str),
+    /// A script after `sc:`, which leaves out what is only used with it.
+    ScriptOnly(&'static str),
     /// What `\d`, `\s`, `\w` and the POSIX classes stand for with `(*UCP)`.
     Digit,
     Space,

@@ -18,6 +18,7 @@ mod recorded;
 mod set;
 mod translate;
 mod tree;
+mod ucd;
 mod ucp;
 
 pub use errors::Error;
@@ -395,10 +396,13 @@ mod tests {
     }
 
     #[test]
-    fn valid_patterns_nothing_can_run() {
-        let r = Regex::new(b"(*sr:a)b", false).expect("C takes it");
-        assert!(r.unrunnable() && !r.is_match(b"x"));
-        assert!(!Regex::new(b"a(?=b)", false).expect("regex").unrunnable());
+    fn whatever_c_takes_runs() {
+        for pattern in ["(*sr:a)b", "\\p{bc=AL}", "\\X(*SKIP)x|(?R)"] {
+            let r = Regex::new(pattern.as_bytes(), false).expect("C takes it");
+            assert!(!r.unrunnable(), "{pattern}");
+        }
+        let outside = Regex::new(b"(*UTF)\\P{xuc}", false).expect("regex");
+        assert!(!outside.is_match("\u{d7ff}\u{e000}".as_bytes()));
     }
 
     #[test]

@@ -4,7 +4,8 @@
 use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, HirKind};
 
 use super::parse::{Esc, Property};
-use super::ucp::SCRIPTS_WITH_EXTENSIONS;
+use super::ucd;
+use super::ucp::{SCRIPTS, SCRIPTS_WITH_EXTENSIONS};
 
 pub(super) type Set = ClassUnicode;
 
@@ -63,9 +64,12 @@ impl Mode {
         set
     }
 
-    pub(super) fn negate(self, mut set: Set) -> Set {
-        set.negate();
-        self.clip(set)
+    pub(super) fn negate(self, set: Set) -> Set {
+        // Not `Set::negate`, which makes a range of the gap between two ranges
+        // that meet at the surrogates.
+        let mut rest = self.all();
+        rest.difference(&set);
+        rest
     }
 
     /// The other cases of what `set` holds.
@@ -157,49 +161,76 @@ impl Mode {
             _ => r"[\p{P}$+<=>^`|~]",
         };
         match regex_syntax::Parser::new().parse(text).ok()?.into_kind() {
-            HirKind::Class(Class::Unicode(set)) => Some(self.clip(set)),
+            HirKind::Class(Class::Unicode(mut set)) => {
+                if let Some((added, removed)) = ucd::changes(
+                    ["graph", "print", "punct"][usize::from(class.clamp(8, 10) - 8)],
+                    false,
+                ) {
+                    set.union(&ranges(added));
+                    set.difference(&ranges(removed));
+                }
+                Some(self.clip(set))
+            }
             _ => None,
         }
     }
 
     /// `\p`, or `None` if the tables at hand do not have the property.
     pub(super) fn property(self, property: Property) -> Option<Set> {
-        let class = match property {
-            Property::Digit => r"\p{Nd}".to_string(),
+        let key = match property {
+            Property::Digit => "nd",
             // `\h`, `\v` and the separators.
-            Property::Space | Property::Named("xps" | "xsp") => {
-                r"[\p{Z}\t\n\x0b\x0c\r\x{85}\x{180e}]".to_string()
-            }
-            Property::Word => r"[\p{L}\p{N}_]".to_string(),
-            Property::Alnum => r"[\p{L}\p{N}]".to_string(),
-            Property::Letter => r"\p{L}".to_string(),
-            Property::Lower => r"\p{Ll}".to_string(),
-            Property::Upper => r"\p{Lu}".to_string(),
-            Property::Control => r"\p{Cc}".to_string(),
-            Property::Named(name) => match name {
-                "any" => return Some(self.all()),
-                // Surrogates are no characters.
-                "cs" => return Some(empty()),
-                "unknown" | "zzzz" => r"\p{Cn}".to_string(),
-                "l&" | "lc" => r"[\p{Lu}\p{Ll}\p{Lt}]".to_string(),
-                "xan" => r"[\p{L}\p{N}]".to_string(),
-                "xwd" => r"[\p{L}\p{N}_]".to_string(),
-                "xuc" => r"[$@`\x{a0}-\x{d7ff}\x{e000}-\x{10ffff}]".to_string(),
-                _ if SCRIPTS_WITH_EXTENSIONS.split(' ').any(|n| n == name) => {
-                    format!(r"\p{{scx={name}}}")
-                }
-                _ => format!(r"\p{{{name}}}"),
-            },
+            Property::Space => "xsp",
+            Property::Word => "xwd",
+            Property::Alnum => "xan",
+            Property::Letter => "l",
+            Property::Lower => "ll",
+            Property::Upper => "lu",
+            Property::Control => "cc",
+            Property::Named(name) | Property::ScriptOnly(name) => name,
         };
-        let hir = regex_syntax::Parser::new().parse(&class).ok()?;
-        match hir.into_kind() {
-            HirKind::Class(Class::Unicode(set)) => Some(self.clip(set)),
+        match key {
+            "any" => return Some(self.all()),
+            // Surrogates are no characters.
+            "cs" => return Some(empty()),
+            _ => {}
+        }
+        // Only for a script with extensions does `sc:` say something else.
+        let narrow = matches!(property, Property::ScriptOnly(_))
+            && SCRIPTS_WITH_EXTENSIONS.split(' ').any(|n| n == key);
+        let class = match key {
+            "xps" | "xsp" => r"[\p{Z}\t\n\x0b\x0c\r\x{85}\x{180e}]".to_string(),
+            "unknown" | "zzzz" => r"\p{Cn}".to_string(),
+            "l&" | "lc" => r"[\p{Lu}\p{Ll}\p{Lt}]".to_string(),
+            "xan" => r"[\p{L}\p{N}]".to_string(),
+            "xwd" => r"[\p{L}\p{N}_]".to_string(),
+            "xuc" => r"[$@`\x{a0}-\x{d7ff}\x{e000}-\x{10ffff}]".to_string(),
+            _ if !narrow && SCRIPTS_WITH_EXTENSIONS.split(' ').any(|n| n == key) => {
+                format!(r"\p{{scx={key}}}")
+            }
+            _ if narrow || SCRIPTS.split(' ').any(|n| n == key) => format!(r"\p{{sc={key}}}"),
+            _ => format!(r"\p{{{key}}}"),
+        };
+        let hir = regex_syntax::Parser::new().parse(&class).ok();
+        let base = hir.and_then(|hir| match hir.into_kind() {
+            HirKind::Class(Class::Unicode(set)) => Some(set),
             HirKind::Literal(l) => {
                 let c = std::str::from_utf8(&l.0).ok()?.chars().next()?;
-                Some(self.clip(one(u32::from(c))))
+                Some(one(u32::from(c)))
             }
             _ => None,
-        }
+        });
+        // The reference's tables are those of an older Unicode version.
+        let set = match ucd::changes(key, narrow) {
+            Some((added, removed)) => {
+                let mut set = base.unwrap_or_else(empty);
+                set.union(&ranges(added));
+                set.difference(&ranges(removed));
+                set
+            }
+            None => base?,
+        };
+        Some(self.clip(set))
     }
 }
 

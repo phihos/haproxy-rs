@@ -427,6 +427,7 @@ fn property(pattern: &[u8], pos: &mut usize) -> Result<(bool, Property), usize> 
     *pos = p;
 
     let mut script_only = false;
+    let mut narrow = false;
     if let Some(at) = separator {
         let value = name.split_off(at + 1);
         name.pop();
@@ -434,6 +435,7 @@ fn property(pattern: &[u8], pos: &mut usize) -> Result<(bool, Property), usize> 
             b"bidiclass" | b"bc" => [b"bidi".as_slice(), &value].concat(),
             b"script" | b"sc" | b"scriptextensions" | b"scx" => {
                 script_only = true;
+                narrow = matches!(name.as_slice(), b"script" | b"sc");
                 value
             }
             _ => return Err(47),
@@ -446,6 +448,7 @@ fn property(pattern: &[u8], pos: &mut usize) -> Result<(bool, Property), usize> 
         some => some,
     };
     match found {
+        Some(found) if narrow => Ok((negated, Property::ScriptOnly(found))),
         Some(found) => Ok((negated, Property::Named(found))),
         None => Err(47),
     }

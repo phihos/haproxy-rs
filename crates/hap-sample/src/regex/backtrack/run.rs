@@ -4,6 +4,7 @@
 
 use super::super::parse::Newline;
 use super::grapheme::{self, Break};
+use super::script;
 use super::{Assert, Atom, Greed, Group, KetKind, NONE, Op, Open, Program, Repeat, Test, Type};
 
 /// `REQ_CU_MAX`.
@@ -687,6 +688,17 @@ impl Machine<'_> {
         }
     }
 
+    fn script_run(&self, from: usize, to: usize) -> bool {
+        let mut at = from;
+        script::is_run(std::iter::from_fn(|| {
+            (at < to).then(|| {
+                let (c, len) = self.char_at(at);
+                at += len;
+                c
+            })
+        }))
+    }
+
     fn close_of(&mut self) -> Result<Step, Abort> {
         let at = self.state.ip;
         let Op::Ket { kind, back } = self.op(at) else {
@@ -719,6 +731,11 @@ impl Machine<'_> {
                     }
                 }
                 Group::Atomic => self.cut(node),
+                Group::Script => {
+                    if !self.script_run(frame.saved.pos, self.state.pos) {
+                        return Ok(Step::Return(Rrc::NoMatch));
+                    }
+                }
                 Group::Plain { capture } if capture != NONE => {
                     if self.state.recurse == capture {
                         self.return_from(node);
@@ -921,7 +938,7 @@ impl Machine<'_> {
             Group::Plain { capture } if capture != NONE => {
                 self.push(Resume::Group, Kind::Capture(capture), at + 1)
             }
-            Group::Plain { .. } | Group::Atomic => {
+            Group::Plain { .. } | Group::Atomic | Group::Script => {
                 self.push(Resume::Group, Kind::NoCapture, at + 1)
             }
             Group::Look(look) => {

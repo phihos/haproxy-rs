@@ -192,6 +192,14 @@ impl<'a> Scan<'a> {
                             }
                         }
                         Group::Atomic => return !entered,
+                        // The run may end earlier if another script would
+                        // follow, so only one character is kept.
+                        Group::Script => {
+                            if !matches!(base.single.atom, Atom::Char { ref cases, .. } if cases.len() <= 2)
+                            {
+                                return false;
+                            }
+                        }
                         Group::Look(look) => return look.atomic && !entered,
                         Group::Condition => {}
                     }

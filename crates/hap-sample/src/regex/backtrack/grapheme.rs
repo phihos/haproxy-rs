@@ -42,7 +42,14 @@ static CLASSES: LazyLock<Vec<(Break, CharSet)>> = LazyLock::new(|| {
     ]
     .into_iter()
     .filter_map(|(class, text)| {
-        let hir = regex_syntax::parse(text).ok()?;
+        // The reference's tables are those of Unicode 14, where what was not
+        // assigned yet breaks as any other character. What is reserved as a
+        // control or as pictographic was so already.
+        let text = match class {
+            Break::Control | Break::Pictographic => text.to_string(),
+            _ => format!(r"[{text}&&\p{{age=14.0}}]"),
+        };
+        let hir = regex_syntax::parse(&text).ok()?;
         match hir.kind() {
             HirKind::Class(Class::Unicode(set)) => Some((class, CharSet::new(set))),
             _ => None,

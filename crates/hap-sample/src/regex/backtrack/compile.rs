@@ -263,6 +263,7 @@ impl Compiler<'_> {
             Property::Lower => two(b'l', b'l'),
             Property::Upper => two(b'l', b'u'),
             Property::Control => two(b'c', b'c'),
+            Property::ScriptOnly(_) => PropKind::Script,
             Property::Named(name) => match name.as_bytes() {
                 b"any" => PropKind::Any,
                 b"l&" | b"lc" => PropKind::Lamp,
@@ -726,6 +727,9 @@ impl Compiler<'_> {
                 Item::Atomic => {
                     self.nested(Group::Atomic, None, 0, true, *options, &mut b)?;
                 }
+                Item::ScriptRun => {
+                    self.nested(Group::Script, None, 0, true, *options, &mut b)?;
+                }
                 Item::Look { look, behind, .. } => {
                     let look = match look {
                         LookAt::Ahead => (false, false, true),
@@ -829,8 +833,7 @@ impl Compiler<'_> {
                         self.vary |= VARY;
                     }
                 }
-                Item::ScriptRun
-                | Item::ClassEnd
+                Item::ClassEnd
                 | Item::Range
                 | Item::Posix { .. }
                 | Item::Alt { .. }
@@ -1239,7 +1242,10 @@ impl Compiler<'_> {
                 open.group = Group::Plain { capture: NONE };
             }
             let mut kind = if lazy { KetKind::Min } else { KetKind::Max };
-            if open.group != Group::Atomic {
+            // The end of an atomic group or a script run tells by itself
+            // that nothing was matched.
+            let plain = !matches!(open.group, Group::Atomic | Group::Script);
+            if plain {
                 open.empty = !b.group_takes;
                 if open.group == Group::Condition
                     && !matches!(
@@ -1255,7 +1261,7 @@ impl Compiler<'_> {
             }
             *self.ops.get_mut(ket)? = Op::Ket { kind, back };
             let wrapped = possessive && open.group == Group::Condition;
-            if possessive && open.group != Group::Atomic {
+            if possessive && plain {
                 if !wrapped {
                     open.possessive = true;
                 }
@@ -1275,7 +1281,7 @@ impl Compiler<'_> {
                     outer.empty = open.empty;
                 }
             }
-            if possessive && min < 2 {
+            if possessive && min < 2 && open.group != Group::Script {
                 possessive = false;
             }
         }

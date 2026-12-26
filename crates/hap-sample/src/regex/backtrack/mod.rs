@@ -13,6 +13,7 @@ mod grapheme;
 mod possess;
 mod risk;
 mod run;
+mod script;
 mod study;
 
 use regex_syntax::hir::ClassUnicode;
@@ -173,8 +174,12 @@ struct Look {
 /// What a group is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Group {
-    Plain { capture: u32 },
+    Plain {
+        capture: u32,
+    },
     Atomic,
+    /// `(*script_run:`.
+    Script,
     Look(Look),
     Condition,
 }
