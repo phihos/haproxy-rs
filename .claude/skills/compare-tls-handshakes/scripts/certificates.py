@@ -230,8 +230,7 @@ class Signed:
         return text.replace('CERTIFICATE',self.kind).encode()
 LEVEL={}
 # What the reference takes and ours does not (docs/DEVIATIONS.md): not recorded.
-KNOWN=(' md5 ','sha224','rsa1024','rsa sha256 leaf no parameters','rsa sha256 list no parameters','parameters octet string','parameters integer',
-    'parameters object','two nulls','null with content','octet string parameters','sha256 leaf sequence parameters','sha256 list sequence parameters')
+KNOWN=('rsa1024','two nulls','null with content')
 def recorded(n):
     """Of the signature cases those which the unit test keeps: with RSA keys they are large."""
     if 'level=' not in n: return True
