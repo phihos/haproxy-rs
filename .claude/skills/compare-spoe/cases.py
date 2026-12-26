@@ -31,6 +31,7 @@ spoe-agent ag
         "messages": c.get("messages", "spoe-message m\n    args beh=req.hdr(x-beh) src\n"
                           "    event on-frontend-http-request"),
     }
+    spoe += c.get("more", "")
     show = c.get("show", "http-request set-header x-score %[var(sess.spoe.score)]")
     cfg = c.get("sections", "") + """global
     stats socket %(root)s/cli level admin
@@ -45,7 +46,7 @@ defaults
     log-format "L %(format)s"
 frontend fe
     bind 127.0.0.1:%(fe)d
-    filter spoe engine e config %(root)s/spoe.conf
+    %(filter)s
     %(front)s
     %(show)s
     default_backend be
@@ -59,13 +60,14 @@ backend agents
     %(spop)s
     server a 127.0.0.1:%(agent_port)s %(srv)s
 """ % {
-        "nbthread": "" if c.get("sections") else "nbthread 1", "root": root, "fe": fe, "server": server, "agent": agent,
+        "nbthread": "" if c.get("sections") else "nbthread %d" % c.get("nbthread", 1), "root": root, "fe": fe, "server": server, "agent": agent,
         "global": "\n    ".join(c.get("global", [])),
         "mode": c.get("mode", "http"),
         "client": c.get("client", "3s"),
         "format": c.get("format", "%ST %ts err=%[var(txn.spoe.err)] score=%[var(sess.spoe.score)]"),
         "front": "\n    ".join(c.get("front", [])),
-        "back": "\n    ".join(c.get("back", [])),
+        "filter": c.get("filter", "filter spoe engine e config ROOT/spoe.conf").replace("ROOT", root),
+        "back": "\n    ".join(l.replace("ROOT", root) for l in c.get("back", [])),
         "show": show if c.get("mode", "http") == "http" else "",
         "spop_mode": c.get("spop_mode", "spop"),
         "agent_server": c.get("agent_server", "3s"),
@@ -291,3 +293,35 @@ spoe-message n
     args st=status
     event on-http-response
 """, names="m n", steps=GETS2, options=ERRS + ["option set-total-time tt"])
+
+# a filter of the backend, and two engines
+BEV = """spoe-message m
+    args beh=req.hdr(x-beh)
+    event on-backend-http-request
+spoe-message n
+    args a=str(fe)
+    event on-frontend-http-request
+spoe-message o
+    args b=str(sess)
+    event on-server-session
+spoe-message p
+    args st=status
+    event on-http-response
+"""
+case("back-filter", messages=BEV, names="m n o p", filter="", back=["filter spoe engine e config ROOT/spoe.conf"],
+     steps=GETS2, options=ERRS)
+SECOND = """[f]
+spoe-agent ag2
+    messages m
+    use-backend agents
+    log stdout format raw local0
+    option var-prefix other
+    timeout processing 500ms
+spoe-message m
+    args src
+    event on-frontend-http-request
+"""
+case("two-engines", more=SECOND, steps=GETS2, options=ERRS,
+     filter="filter spoe engine e config ROOT/spoe.conf\n    filter spoe engine f config ROOT/spoe.conf",
+     sort=True)
+case("threads", global_=None, nbthread=4, steps=parallel(20), options=ERRS, processing="3s", sort=True)
