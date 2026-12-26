@@ -212,7 +212,7 @@ pub(crate) fn report(shared: &Shared, backend: &Proxy, error: ConnectError) {
     if let Some(line) = report.console
         && !shared.quiet
     {
-        eprint!("{line}\n");
+        eprintln!("{line}");
     }
     if let Some(alert) = report.alert {
         crate::usermsgs::say("ALERT", b"", alert.as_bytes(), false);

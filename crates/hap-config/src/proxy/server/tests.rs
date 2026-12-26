@@ -147,7 +147,7 @@ fn messages_of_the_checks() {
 #[test]
 fn settings_nobody_serves() {
     let (parser, messages) = load(
-        "backend b\n retry-on all-retryable-errors\n default-server tfo\n \
+        "backend b\n retry-on all-retryable-errors\n default-server namespace *\n \
          server a 127.0.0.1:80 weight 2 check-ssl verify none\n",
     );
     assert_eq!(messages, [""; 0]);
@@ -157,7 +157,7 @@ fn settings_nobody_serves() {
         .iter()
         .map(|s| String::from_utf8_lossy(&s.keyword).into_owned())
         .collect();
-    assert_eq!(names, ["default-server tfo"]);
+    assert_eq!(names, ["default-server namespace"]);
 }
 
 #[test]
