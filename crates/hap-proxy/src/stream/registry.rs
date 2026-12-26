@@ -179,6 +179,15 @@ impl Registry {
         all
     }
 
+    /// Every stream there is, in no order which matters.
+    pub fn all(&self) -> Vec<Arc<Entry>> {
+        let mut all = Vec::new();
+        for thread in &self.threads {
+            all.extend(thread.lock().entries().map(|(_, e)| e.clone()));
+        }
+        all
+    }
+
     /// The stream `show sess` called `id`.
     pub fn find(&self, id: usize) -> Option<Arc<Entry>> {
         self.threads.iter().find_map(|thread| {

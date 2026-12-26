@@ -6,6 +6,7 @@ use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 
 use hap_core::addr::{Address, SocketInfo};
+use socket2::SockAddr;
 
 use crate::sockaddr::query_name;
 use crate::sys;
@@ -21,7 +22,16 @@ pub fn socket_info(fd: i32) -> Result<SocketInfo, String> {
     let stream = sys::get_int(fd, libc::SOL_SOCKET, libc::SO_TYPE)
         .ok()
         .map(|kind| kind == libc::SOCK_STREAM);
-    let (address, port) = match local.as_socket() {
+    let (address, port) = endpoint(&local);
+    Ok(SocketInfo {
+        address,
+        port,
+        stream,
+    })
+}
+
+fn endpoint(name: &SockAddr) -> (Address, u16) {
+    match name.as_socket() {
         Some(inet) if inet.is_ipv4() || inet.is_ipv6() => {
             let address = match inet.ip() {
                 std::net::IpAddr::V4(ip) => Address::V4(ip),
@@ -29,20 +39,30 @@ pub fn socket_info(fd: i32) -> Result<SocketInfo, String> {
             };
             (address, inet.port())
         }
-        _ if local.family() == libc::AF_UNIX as libc::sa_family_t => {
-            let path = local
+        _ if name.family() == libc::AF_UNIX as libc::sa_family_t => {
+            let path = name
                 .as_pathname()
                 .map(|p| p.as_os_str().as_bytes().to_vec())
                 .unwrap_or_default();
             (Address::Unix(path), 0)
         }
         _ => (Address::Unresolved(None), 0),
-    };
-    Ok(SocketInfo {
-        address,
-        port,
-        stream,
-    })
+    }
+}
+
+/// Where the two ends of a socket are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ends {
+    pub local: (Address, u16),
+    /// `None` for a socket which is not connected.
+    pub peer: Option<(Address, u16)>,
+}
+
+/// The ends of descriptor `fd`, `None` if it is no socket.
+pub fn socket_ends(fd: RawFd) -> Option<Ends> {
+    let local = endpoint(&query_name(fd, false).ok()?);
+    let peer = query_name(fd, true).ok().map(|name| endpoint(&name));
+    Some(Ends { local, peer })
 }
 
 /// Hands out the inherited descriptors the configuration names. Create it once,

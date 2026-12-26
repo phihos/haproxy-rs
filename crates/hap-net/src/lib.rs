@@ -25,7 +25,7 @@ pub use connect::{
     ConnectError, ConnectErrorKind, ConnectOptions, Connecting, DetachedConnecting, KeepAlive,
     PortRange, Priority, Report, SourceBind, StreamError, Transparent, connect, connect_datagrams,
 };
-pub use inherited::{InheritedFds, socket_info};
+pub use inherited::{Ends, InheritedFds, socket_ends, socket_info};
 pub use listen::{
     BindOptions, Endpoint, ErrorFlags, Receiver, Status, Suspended, bind_receiver,
     listener_backlog, rebind,

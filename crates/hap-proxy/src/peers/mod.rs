@@ -213,7 +213,7 @@ pub(crate) struct Counts {
 
 /// One `peers` section.
 pub(crate) struct Section {
-    pub(super) name: Vec<u8>,
+    pub(crate) name: Vec<u8>,
     /// Its listening line.
     pub(crate) binds: Vec<BindLine>,
     /// Ours, as the configuration says it.

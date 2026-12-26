@@ -1,5 +1,5 @@
-//! `show threads`, `show tasks`, `show pools` and `show activity`: the dumps of
-//! C's scheduler and memory pools, in its layout.
+//! `show fd`, `show threads`, `show tasks`, `show pools` and `show activity`:
+//! the dumps of C's engine, in its layout.
 //! C: debug.c: ha_thread_dump_one; activity.c: cli_io_handler_show_tasks,
 //! cli_io_handler_show_activity; pool.c: cli_parse_show_pools, dump_pools_info
 //!
@@ -15,9 +15,17 @@ use hap_core::number::atol;
 use nix::time::{ClockId, clock_gettime};
 
 use super::command::{Answer, Args, Client, Command, Reply, error};
+
+mod descriptors;
 use crate::runtime::{Shared, current_thread};
 
 pub(super) const COMMANDS: &[Command] = &[
+    Command::new(
+        &["show", "fd"],
+        "show fd [-!plcfbs]* [num]               : dump list of file descriptors in use or a \
+         specific one",
+        descriptors::show,
+    ),
     Command::new(
         &["show", "activity"],
         "show activity [-1|0|thread_num]         : show per-thread activity stats (for \
