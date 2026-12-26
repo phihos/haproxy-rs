@@ -12,4 +12,5 @@ client goes into the Key of idle connections (be_calculate_conn_hash()), or requ
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: connection/http_reuse_be_transparent.vtc, connection/tcp_md5_signature.vtc.
 `usesrc` and `source` of a server with an address that set-src has changed: the action is there, its effect here is not.
 From cli-servers: `source` and `tfo` to servers do not exist, so `add server` refuses them as not served; make them work there too. Reuse of connections for websockets does not look at `set server ... ssl`.
+From frontend-modes: `source` on a server line was met as not served with an abstract socket: see for which addresses.
 """
