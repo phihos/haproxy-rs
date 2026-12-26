@@ -4,9 +4,10 @@
 
 use std::sync::Arc;
 
+use hap_config::proxy::Mode;
 use hap_net::{ErrorCode, HandshakeError, Transcript, Transport};
 use hap_tls::client::Reason;
-use hap_tls::connection::ConnectionData;
+use hap_tls::connection::{ConnectionData, Early};
 use hap_tls::hello;
 use hap_tls::server::{Chosen, Outcome, Refusal};
 use hap_tls::x509::Certificate;
@@ -108,6 +109,9 @@ fn detail(error: &Error, first: &[u8]) -> Option<String> {
             0x0A00_0000 + 1000 + u32::from(u8::from(*alert)),
             alert_reason(*alert)?,
         ),
+        Error::PeerMisbehaved(PeerMisbehaved::TooMuchEarlyDataReceived) => {
+            said(0x0A00_00A4, "too much early data")
+        }
         Error::NoCertificatesPresented => said(0x0A00_00C7, "peer did not return a certificate"),
         // Ours for a client certificate on a curve which is not in both lists.
         Error::PeerMisbehaved(PeerMisbehaved::SignedKxWithWrongAlgorithm) => {
@@ -342,7 +346,7 @@ pub(crate) fn count(shared: &Shared, frontend: usize, socket: usize, resumed: Op
 /// The handshake of a connection of the `bind` line `bind` of the frontend of
 /// `session`, counted as C counts it.
 pub async fn accept(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     session: &mut Session,
     bind: usize,
     transport: &mut Transport,
@@ -362,14 +366,17 @@ pub async fn accept(
         .tls_versions(None)
         .1;
     let mut transcript = Transcript::default();
+    // With `proto` on the line C does not wait for ALPN to serve early data.
+    let fixed = shared.proxies[session.frontend].binds[bind].mux.is_some();
     let result = transport
-        .accept_tls(&mut transcript, |hello| {
+        .accept_tls(&mut transcript, fixed, |hello, received| {
             offer.tls13 = line_tls13
                 && hello
                     .cipher_suites()
                     .iter()
                     .any(|&s| (0x1301..=0x1305).contains(&u16::from(s)));
-            match server.choose(hello, hello.server_name().map(str::as_bytes)) {
+            let name = hello.server_name().map(str::as_bytes);
+            match server.choose_received(hello, name, received) {
                 Ok(found) => {
                     let config = found.config.clone();
                     chosen = Some(found);
@@ -409,14 +416,26 @@ pub async fn accept(
     let resumed = transport
         .tls()
         .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
-    count(shared, frontend, socket, Some(resumed));
-    let data = data(
+    // A handshake which early data overtakes is counted when it ends.
+    let counted = shared.clone();
+    let done = Box::new(move |completed: bool| {
+        count(&counted, frontend, socket, completed.then_some(resumed));
+    });
+    if let Err(done) = transport.on_handshake_completion(done) {
+        done(true);
+    }
+    let mut data = data(
         shared,
         &transcript,
         chosen.as_ref(),
         transport.tls().map(|c| &**c),
         line_tls13,
     );
+    data.early = transport.early_data().map(|early| Early {
+        complete: early.complete.clone(),
+        stays: shared.proxies[frontend].mode != Mode::Tcp,
+    });
     session.tls = Some(Rc::new(data));
+    session.early = transport.early_data().cloned();
     Ok(())
 }

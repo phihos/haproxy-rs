@@ -426,6 +426,7 @@ mod tests {
             prefer_last: Rc::default(),
             tlvs: Vec::new(),
             tls: None,
+            early: None,
             mux: ClientMux::H1(0),
             probe: None,
             rcvd_proxy: false,

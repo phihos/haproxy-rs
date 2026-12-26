@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use graviola::aead::XChaCha20Poly1305;
 use graviola::hashing::{Hash, HashContext, Sha256};
@@ -22,9 +22,13 @@ use super::Verification;
 const DEFAULT_LIFETIME: u32 = 7200;
 
 fn now() -> u64 {
+    since_epoch().as_secs()
+}
+
+fn since_epoch() -> Duration {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+        .unwrap_or_default()
 }
 
 /// Which context a session belongs to.
@@ -84,6 +88,10 @@ impl Sessions {
         self.lifetime
     }
 
+    pub(super) fn size(&self) -> usize {
+        self.size
+    }
+
     fn lock(&self) -> MutexGuard<'_, Entries> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -117,19 +125,14 @@ impl Sessions {
         true
     }
 
-    fn get(&self, key: &[u8], remove: bool) -> Option<Vec<u8>> {
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.lookups.fetch_add(1, Ordering::Relaxed);
-        let mut entries = self.lock();
-        let found = if remove {
-            entries.by_key.remove(key)
-        } else {
-            entries.by_key.get(key).map(|c| Cached {
-                value: c.value.clone(),
-                expires: c.expires,
-                age: c.age,
-            })
-        };
-        let found = found.filter(|c| c.expires > now()).map(|c| c.value);
+        let found = self
+            .lock()
+            .by_key
+            .get(key)
+            .filter(|c| c.expires > now())
+            .map(|c| c.value.clone());
         if found.is_none() {
             self.misses.fetch_add(1, Ordering::Relaxed);
         }
@@ -176,6 +179,31 @@ pub(super) struct View {
     pub sessions: Arc<Sessions>,
     pub kept: Kept,
     pub allowed: Allowed,
+    /// The `obfuscated_ticket_age` of a client which sends early data.
+    pub early_age: Option<u32>,
+}
+
+/// How far the age a client gives for its ticket may be below ours, and what
+/// ours is raised by, in milliseconds (`tls_parse_ctos_psk()` of OpenSSL).
+const AGE_ALLOWANCE: u64 = 10 * 1000;
+const AGE_ROUNDING: u64 = 1000;
+
+/// `session`, as rustls encodes it, which ends in the second it was made and
+/// the offset of the ticket's age; made at the epoch if its ticket's age does
+/// not admit early data here, which rustls then refuses and takes the session.
+fn aged(mut session: Vec<u8>, obfuscated: u32, now_ms: u64) -> Vec<u8> {
+    let Some(end) = session.len().checked_sub(12) else {
+        return session;
+    };
+    let (made, offset) = session[end..].split_at_mut(8);
+    let seconds = made.iter().fold(0_u64, |n, &b| n << 8 | u64::from(b));
+    let offset = offset.iter().fold(0_u32, |n, &b| n << 8 | u32::from(b));
+    let client = u64::from(obfuscated.wrapping_sub(offset));
+    let server = now_ms.saturating_sub(seconds.saturating_mul(1000)) + AGE_ROUNDING;
+    if client > server || client + AGE_ALLOWANCE < server {
+        made.fill(0);
+    }
+    session
 }
 
 impl std::fmt::Debug for View {
@@ -193,11 +221,17 @@ impl StoresServerSessions for View {
     }
 
     fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.kept.open(&self.sessions.get(key, false)?)
+        self.kept.open(&self.sessions.get(key)?)
     }
 
+    // A session stays when it is taken up: OpenSSL removes one only for the
+    // replay protection, which `allow-0rtt` turns off.
     fn take(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.kept.open(&self.sessions.get(key, true)?)
+        let session = self.get(key)?;
+        Some(match self.early_age {
+            Some(age) => aged(session, age, since_epoch().as_millis() as u64),
+            None => session,
+        })
     }
 
     fn can_cache(&self) -> bool {
@@ -395,7 +429,22 @@ mod tests {
             sessions: sessions.clone(),
             kept: kept(context),
             allowed: Arc::new(|| true),
+            early_age: None,
         }
+    }
+
+    #[test]
+    fn a_ticket_of_the_wrong_age_admits_no_early_data() {
+        // Made in second 100, with the offset 7.
+        let session = [&[1, 2][..], &100_u64.to_be_bytes(), &7_u32.to_be_bytes()].concat();
+        let kept = |age: u32, now_ms| aged(session.clone(), age.wrapping_add(7), now_ms) == session;
+        assert!(kept(0, 100_000));
+        assert!(kept(1000, 100_000));
+        assert!(!kept(1001, 100_000));
+        assert!(kept(11_000, 120_000 - 9000));
+        assert!(!kept(0, 109_001));
+        assert!(kept(0, 109_000));
+        assert_eq!(aged(vec![1], 0, 0), [1]);
     }
 
     #[test]
@@ -409,7 +458,7 @@ mod tests {
         assert_eq!(first.get(&[0]), None);
         assert_eq!(view(&sessions, 2).get(&[9]), None);
         assert_eq!(first.take(&[9]), Some(vec![9, 9]));
-        assert_eq!(first.get(&[9]), None);
+        assert_eq!(first.take(&[9]), Some(vec![9, 9]));
         for _ in 0..100 {
             first.put(vec![1], vec![1]);
         }

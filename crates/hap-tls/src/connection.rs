@@ -3,6 +3,7 @@
 //! C: ssl_sample.c, which asks OpenSSL's `SSL` object.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::hello::Capture;
 use crate::server::Outcome;
@@ -20,8 +21,26 @@ pub struct Secrets {
     pub early_exporter: Option<String>,
 }
 
+/// That early data arrived on a connection.
+#[derive(Clone, Debug)]
+pub struct Early {
+    /// Set once the handshake has completed.
+    pub complete: Arc<AtomicBool>,
+    /// What says that early data came stays after the handshake: not in
+    /// `mode tcp`, where C takes `CO_FL_EARLY_DATA` back.
+    pub stays: bool,
+}
+
+impl Early {
+    /// The handshake still goes on (`ssl_fc_has_early`).
+    pub fn pending(&self) -> bool {
+        !self.complete.load(Ordering::Acquire)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ConnectionData {
+    pub early: Option<Early>,
     /// The handshake has completed; else it failed with what is here.
     pub established: bool,
     /// It has neither completed nor failed: it was given up while it went on

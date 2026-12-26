@@ -394,6 +394,7 @@ fn new_session(shared: &Arc<Shared>, thread: ThreadInfo, listener: &Listener) ->
         prefer_last: Default::default(),
         tlvs: Vec::new(),
         tls: None,
+        early: None,
         mux: ClientMux::H1(0),
         probe: None,
         rcvd_proxy: false,

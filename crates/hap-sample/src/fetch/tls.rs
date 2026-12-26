@@ -117,9 +117,20 @@ fn fc_is_resumed<const SERVER: bool>(_: &[Arg], smp: &mut Sample, ctx: &mut dyn 
     boolean(smp, resumed)
 }
 
-/// Neither is there anything received early nor is it waited for.
-fn fc_early(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    with::<false>(smp, ctx, |smp, _, _| boolean(smp, false))
+/// Early data arrived and the handshake still goes on.
+fn fc_has_early(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    with::<false>(smp, ctx, |smp, tls, _| {
+        let early = tls.early.as_ref().is_some_and(|e| e.pending());
+        boolean(smp, early)
+    })
+}
+
+/// Early data arrived.
+fn fc_early_rcvd(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    with::<false>(smp, ctx, |smp, tls, _| {
+        let early = tls.early.as_ref().is_some_and(|e| e.stays || e.pending());
+        boolean(smp, early)
+    })
 }
 
 fn fc_has_crt(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
@@ -668,7 +679,7 @@ pub(super) const TABLE: &[Fetch] = &[
     new_fetch("ssl_fc_crtname", NONE, None, T::Str, U::L5CLI, fc_crtname),
     new_fetch("ssl_fc_curve", NONE, None, T::Str, U::L5CLI, fc_curve::<false>),
     new_fetch("ssl_fc_early_exporter_secret", NONE, None, T::Str, U::L5CLI, early_exporter::<false>),
-    new_fetch("ssl_fc_early_rcvd", NONE, None, T::Bool, U::L5CLI, fc_early),
+    new_fetch("ssl_fc_early_rcvd", NONE, None, T::Bool, U::L5CLI, fc_early_rcvd),
     new_fetch("ssl_fc_ecformats_bin", NONE, None, T::Str, U::L5CLI, ecformats),
     new_fetch("ssl_fc_eclist_bin", SINT_0, None, T::Str, U::L5CLI, eclist),
     new_fetch("ssl_fc_err", NONE, None, T::Sint, U::L5CLI, fc_err::<false>),
@@ -676,7 +687,7 @@ pub(super) const TABLE: &[Fetch] = &[
     new_fetch("ssl_fc_exporter_secret", NONE, None, T::Str, U::L5CLI, exporter::<false>),
     new_fetch("ssl_fc_extlist_bin", SINT_0, None, T::Str, U::L5CLI, extlist),
     new_fetch("ssl_fc_has_crt", NONE, None, T::Bool, U::L5CLI, fc_has_crt),
-    new_fetch("ssl_fc_has_early", NONE, None, T::Bool, U::L5CLI, fc_early),
+    new_fetch("ssl_fc_has_early", NONE, None, T::Bool, U::L5CLI, fc_has_early),
     new_fetch("ssl_fc_has_sni", NONE, None, T::Bool, U::L5CLI, fc_has_sni),
     new_fetch("ssl_fc_is_resumed", NONE, None, T::Bool, U::L5CLI, fc_is_resumed::<false>),
     new_fetch("ssl_fc_npn", NONE, None, T::Str, U::L5CLI, fc_npn),

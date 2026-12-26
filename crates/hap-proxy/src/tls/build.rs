@@ -214,6 +214,12 @@ fn line(
         ignore_ca: tls.ca_ignore_errors,
         ignore_crt: tls.crt_ignore_errors,
         max_record,
+        // `ssl_sock_init()`: what fits in a buffer with room to rewrite. It
+        // goes by the line, never by a certificate's `allow-0rtt`.
+        early_data: tls.early_data.then(|| {
+            let rewrite = global.tune.max_rewrite.max(0) as u32;
+            global.tune.bufsize.saturating_sub(rewrite)
+        }),
         security_level: store.options.security_level,
         dh_parameters: ssl.dh_parameters.clone(),
         default_dh_param: ssl.default_dh_param,

@@ -665,6 +665,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 prefer_last: Default::default(),
                 tlvs: Vec::new(),
                 tls: None,
+                early: None,
                 mux: ClientMux::H1(0),
                 probe: Some(transport.probe()),
                 rcvd_proxy: false,

@@ -98,6 +98,8 @@ pub enum Wait {
     Lua(crate::lua::Wake),
     /// A name of `do-resolve` is being looked up.
     Resolve(Arc<Notify>),
+    /// `wait-for-handshake`
+    Handshake,
 }
 
 /// Which rules are run.
@@ -597,8 +599,14 @@ fn apply<'a>(
         | Action::SetTos { .. }
         | Action::SetLogLevel(_)
         | Action::DoLog { .. } => connection_action(action, target),
-        // There is no priority among tasks, and no early data to wait for.
-        Action::SetNice(_) | Action::WaitForHandshake => {}
+        // There is no priority among tasks.
+        Action::SetNice(_) => {}
+        Action::WaitForHandshake => {
+            let early = as_context(target).tls().and_then(|tls| tls.early.as_ref());
+            if early.is_some_and(|early| early.pending()) {
+                return Ok(Some(Verdict::Wait(Wait::Handshake)));
+            }
+        }
         Action::SetTimeout { kind, value } => {
             let millis = match value {
                 Delay::Millis(millis) => Some(*millis),

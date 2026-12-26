@@ -39,6 +39,6 @@ pub use sockpair::{recv_fd, send_fd};
 pub use splice::{Filled, Pipe, Pipes, SpliceHandle};
 pub use sys::{error_text, write_line};
 pub use takeover::{OldSockets, send_sockets};
-pub use tls::{HandshakeError, Transcript};
+pub use tls::{Completion, EarlyData, HandshakeError, Transcript};
 pub use transport::{ClientOptions, Detached, ResetDropped, Transport};
 pub use udp::{Datagrams, Received};

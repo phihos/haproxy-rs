@@ -7,6 +7,7 @@ use xxhash_rust::xxh64::xxh64;
 
 const CHANGE_CIPHER_SPEC: u8 = 20;
 const HANDSHAKE: u8 = 22;
+const APPLICATION_DATA: u8 = 23;
 const CLIENT_HELLO: u8 = 1;
 const SERVER_HELLO: u8 = 2;
 const NEW_SESSION_TICKET: u8 = 4;
@@ -38,6 +39,8 @@ fn messages(bytes: &[u8], take: &mut dyn FnMut(&[u8])) {
                 ciphered = true;
                 continue;
             }
+            // Early data which is refused comes before the second hello.
+            APPLICATION_DATA => continue,
             _ => return,
         }
         let mut at = 0;
@@ -122,8 +125,8 @@ pub fn client_random(hello: &[u8]) -> Option<[u8; 32]> {
     hello.get(6..38)?.try_into().ok()
 }
 
-/// The first name of the `server_name` extension, as it was written.
-pub fn server_name(hello: &[u8]) -> Option<Vec<u8>> {
+/// The content of the extension `kind` of a ClientHello.
+fn client_extension(hello: &[u8], kind: u16) -> Option<&[u8]> {
     let mut rest = hello.get(38..)?;
     let mut skip = |width: usize| -> Option<()> {
         let length = rest.get(..width)?;
@@ -134,19 +137,30 @@ pub fn server_name(hello: &[u8]) -> Option<Vec<u8>> {
     skip(1)?;
     skip(2)?;
     skip(1)?;
-    let mut extensions = rest.get(2..)?;
-    while let Some((head, after)) = extensions.split_first_chunk::<4>() {
-        let length = usize::from(u16::from_be_bytes([head[2], head[3]]));
-        let (content, after) = after.split_at_checked(length)?;
-        extensions = after;
-        if head[..2] == [0, 0] {
-            // The list's length, the kind and the length of the name.
-            let length = usize::from(u16::from_be_bytes([*content.get(3)?, *content.get(4)?]));
-            return (content.get(2) == Some(&0))
-                .then(|| content.get(5..5 + length).map(<[u8]>::to_vec))?;
-        }
-    }
-    None
+    extension(rest, kind)
+}
+
+/// The first name of the `server_name` extension, as it was written.
+pub fn server_name(hello: &[u8]) -> Option<Vec<u8>> {
+    let content = client_extension(hello, 0)?;
+    // The list's length, the kind and the length of the name.
+    let length = usize::from(u16::from_be_bytes([*content.get(3)?, *content.get(4)?]));
+    (content.get(2) == Some(&0)).then(|| content.get(5..5 + length).map(<[u8]>::to_vec))?
+}
+
+/// Whether the client offers TLS 1.3 (`supported_versions`).
+pub fn offers_tls13(hello: &[u8]) -> bool {
+    client_extension(hello, 43)
+        .and_then(|list| vector(list, 1))
+        .is_some_and(|list| list.chunks_exact(2).any(|v| v == [3, 4]))
+}
+
+/// The `obfuscated_ticket_age` of the first identity of `pre_shared_key`.
+pub fn ticket_age(hello: &[u8]) -> Option<u32> {
+    let identities = vector(client_extension(hello, 41)?, 2)?;
+    let after = vector(identities, 2)?.len() + 2;
+    let age = identities.get(after..after + 4)?;
+    Some(u32::from_be_bytes(age.try_into().ok()?))
 }
 
 /// What the ServerHello said.

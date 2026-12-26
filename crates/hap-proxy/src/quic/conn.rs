@@ -318,6 +318,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     };
     let data = crate::tls::data(shared, &transcript, chosen.as_ref(), link.quic.tls(), true);
     let mut session = Session {
+        early: None,
         frontend: new.proxy,
         hardening: line.hardening.clone(),
         thread: new.thread,

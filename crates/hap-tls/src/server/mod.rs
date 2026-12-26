@@ -105,6 +105,8 @@ pub struct LineSpec<'a> {
     pub ignore_crt: u128,
     /// `tune.ssl.hard-maxrecord` and `maxrecord`; 0 is no limit.
     pub max_record: u32,
+    /// With `allow-0rtt`, the most early data a client may send.
+    pub early_data: Option<u32>,
     /// `ssl-security-level`
     pub security_level: u8,
     /// Of `ssl-dh-param-file`, and `tune.ssl.default-dh-param`.
@@ -258,6 +260,7 @@ pub struct Server {
     line_tls13: bool,
     common: Common,
     max_fragment: Option<usize>,
+    early_data: Option<u32>,
     sessions: Arc<Sessions>,
     ticket_keys: Arc<TicketKeys>,
 }
@@ -710,6 +713,7 @@ impl Server {
             // The limit of rustls counts the header of the record.
             max_fragment: (spec.max_record > 0)
                 .then(|| (spec.max_record as usize).clamp(27, 16384) + 5),
+            early_data: spec.early_data,
             sessions: spec.sessions,
             ticket_keys: spec.ticket_keys,
         })
@@ -769,7 +773,19 @@ impl Server {
         hello: &ClientHello,
         server_name: Option<&[u8]>,
     ) -> Result<Chosen, Refusal> {
-        self.choose_for(hello, server_name, false)
+        self.choose_for(hello, server_name, false, None)
+            .map(|(chosen, _)| chosen)
+    }
+
+    /// [`Server::choose`] for a connection on which early data may be taken:
+    /// `received` is what has arrived of it.
+    pub fn choose_received(
+        &self,
+        hello: &ClientHello,
+        server_name: Option<&[u8]>,
+        received: &[u8],
+    ) -> Result<Chosen, Refusal> {
+        self.choose_for(hello, server_name, false, Some(received))
             .map(|(chosen, _)| chosen)
     }
 
@@ -782,7 +798,7 @@ impl Server {
         hello: &ClientHello,
         server_name: Option<&[u8]>,
     ) -> Result<(Chosen, bool), Refusal> {
-        self.choose_for(hello, server_name, true)
+        self.choose_for(hello, server_name, true, None)
     }
 
     fn choose_for(
@@ -790,6 +806,7 @@ impl Server {
         hello: &ClientHello,
         server_name: Option<&[u8]>,
         quic: bool,
+        received: Option<&[u8]>,
     ) -> Result<(Chosen, bool), Refusal> {
         let found = |at: usize| self.instances.get(at).and_then(Option::as_ref);
         let kind = |at: usize| found(at).map_or(Kind::Other, |i| i.kind);
@@ -955,12 +972,25 @@ impl Server {
             group: agreed.unwrap_or(0),
             found: verification.clone(),
         };
+        // A client of TLS 1.3 on a line with `allow-0rtt`: rustls takes early
+        // data only with sessions which it keeps in the cache.
+        let early = self
+            .early_data
+            .filter(|_| speaks_tls13(context) && self.sessions.size() > 0)
+            .zip(received.and_then(crate::hello::client_hello))
+            .filter(|(_, hello)| crate::hello::offers_tls13(hello));
+        if let Some((most, _)) = &early {
+            config.max_early_data_size = *most;
+        }
         config.session_storage = Arc::new(resume::View {
             sessions: self.sessions.clone(),
             kept: kept.clone(),
             allowed: allowed.clone(),
+            early_age: early
+                .as_ref()
+                .and_then(|(_, hello)| crate::hello::ticket_age(hello)),
         });
-        if context.tickets {
+        if context.tickets && early.is_none() {
             config.ticketer = Arc::new(resume::Tickets {
                 keys: self.ticket_keys.clone(),
                 kept,

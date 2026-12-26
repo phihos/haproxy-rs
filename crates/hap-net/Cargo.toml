@@ -15,7 +15,7 @@ nix = { version = "0.32", features = ["fs", "net", "poll", "socket", "uio", "zer
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 socket2 = { version = "0.6", features = ["all"] }
 thiserror = "2"
-tokio = { version = "1", features = ["io-util", "net"] }
+tokio = { version = "1", features = ["io-util", "net", "sync"] }
 
 [dev-dependencies]
 rustls-graviola = "0.4"

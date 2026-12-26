@@ -161,13 +161,15 @@ impl Transport {
     }
 
     /// The server side of a TLS handshake; from then on the transport reads
-    /// and writes the data inside. See [`HandshakeError`].
+    /// and writes the data inside. See [`HandshakeError`], and `tls::accept`
+    /// for early data.
     pub async fn accept_tls(
         &mut self,
         transcript: &mut tls::Transcript,
-        choose: impl FnOnce(&ClientHello<'_>) -> Result<Arc<ServerConfig>, u8>,
+        fixed_protocol: bool,
+        choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<Arc<ServerConfig>, u8>,
     ) -> Result<(), HandshakeError> {
-        let tls = tls::accept(&self.io, transcript, choose).await?;
+        let tls = tls::accept(&self.io, transcript, fixed_protocol, choose).await?;
         self.tls = Some(Box::new(tls));
         Ok(())
     }
@@ -188,6 +190,23 @@ impl Transport {
     /// The TLS connection, if there is one.
     pub fn tls(&self) -> Option<&rustls::Connection> {
         self.tls.as_deref().map(Tls::connection)
+    }
+
+    /// The handshake in which early data was taken, if it was.
+    pub fn early_data(&self) -> Option<&Arc<tls::EarlyData>> {
+        self.tls.as_deref().and_then(Tls::early_data)
+    }
+
+    /// Has `done` told how a handshake still going on ends; gives it back if
+    /// there is none.
+    pub fn on_handshake_completion(
+        &mut self,
+        done: tls::Completion,
+    ) -> Result<(), tls::Completion> {
+        match &mut self.tls {
+            Some(tls) => tls.on_completion(done),
+            None => Err(done),
+        }
     }
 
     /// Keeps `guard` as long as the TLS connection lives.

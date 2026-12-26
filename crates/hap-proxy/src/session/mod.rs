@@ -76,6 +76,8 @@ pub struct Session {
     pub tlvs: Vec<Tlv>,
     /// Of a connection with TLS.
     pub tls: Option<Rc<hap_tls::connection::ConnectionData>>,
+    /// The handshake of a connection whose client sent early data.
+    pub(crate) early: Option<Arc<hap_net::EarlyData>>,
     /// The multiplexer of the client's connection and the stream's place in
     /// it.
     pub(crate) mux: ClientMux,

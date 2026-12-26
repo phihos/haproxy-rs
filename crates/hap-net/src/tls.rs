@@ -8,9 +8,11 @@
 //! holds at most one piece of [`PIECE`] bytes.
 
 use std::any::Any;
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
-use std::task::{Context, Poll, ready};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll, Waker, ready};
 
 use rustls::pki_types::ServerName;
 use rustls::server::{Acceptor, ClientHello};
@@ -18,6 +20,7 @@ use rustls::{ClientConfig, ClientConnection, Connection, ServerConfig};
 use socket2::Socket;
 use tokio::io::ReadBuf;
 use tokio::io::unix::AsyncFd;
+use tokio::sync::Notify;
 
 /// The most plaintext one write turns into records.
 const PIECE: usize = 32 * 1024;
@@ -121,6 +124,46 @@ impl Write for Wire<'_> {
     }
 }
 
+/// A handshake in which early data was taken, as far as others ask about it.
+#[derive(Debug, Default)]
+pub struct EarlyData {
+    /// Shared with what the fetches are told.
+    pub complete: Arc<AtomicBool>,
+    completed: Notify,
+}
+
+impl EarlyData {
+    pub fn is_complete(&self) -> bool {
+        self.complete.load(Ordering::Acquire)
+    }
+
+    /// Returns once the handshake has ended. Somebody has to read or write on
+    /// the connection meanwhile.
+    pub async fn completed(&self) {
+        let notified = self.completed.notified();
+        if !self.is_complete() {
+            notified.await;
+        }
+    }
+
+    fn finish(&self) {
+        self.complete.store(true, Ordering::Release);
+        self.completed.notify_waiters();
+    }
+}
+
+/// Told how a handshake ended which was still going on when the connection
+/// was handed over: whether it completed.
+pub type Completion = Box<dyn FnOnce(bool) + Send>;
+
+/// What is left of a handshake after its early data has been handed over.
+#[derive(Default)]
+struct Pending {
+    done: Option<Completion>,
+    read: Option<Waker>,
+    write: Option<Waker>,
+}
+
 /// The TLS state of a connection.
 pub(crate) struct Tls {
     conn: Connection,
@@ -129,6 +172,13 @@ pub(crate) struct Tls {
     /// The peer has closed, with `close_notify` or without.
     eof: bool,
     closing: bool,
+    /// Early data which has arrived and has not been read, no more than
+    /// `max_early_data_size` of the configuration.
+    early: VecDeque<u8>,
+    /// There once early data has arrived.
+    taken: Option<Arc<EarlyData>>,
+    /// There while the handshake of early data handed over goes on.
+    pending: Option<Box<Pending>>,
     /// Held as long as the connection lives, for the caller's accounting.
     _guard: Option<Box<dyn Any + Send>>,
 }
@@ -199,6 +249,18 @@ impl Tls {
 
     /// What can be read without the socket: data, or the end.
     fn buffered(&mut self, buf: &mut [u8]) -> Option<io::Result<usize>> {
+        if !self.early.is_empty() {
+            let read = self.early.read(buf);
+            if self.early.is_empty() {
+                self.early = VecDeque::new();
+            }
+            return Some(read);
+        }
+        // A handshake which cannot complete any more has failed.
+        if self.eof && self.pending.is_some() {
+            self.end_handshake(false);
+            return Some(Err(io::ErrorKind::ConnectionReset.into()));
+        }
         match self.conn.reader().read(buf) {
             Ok(n) => {
                 self.eof |= n == 0;
@@ -216,13 +278,97 @@ impl Tls {
     fn process(&mut self, read: usize, socket: &Socket) -> io::Result<()> {
         self.eof |= read == 0;
         match self.conn.process_new_packets() {
-            Ok(_) => self.try_flush(socket).or(Ok(())),
+            Ok(_) => {
+                self.take_early();
+                let _ = self.try_flush(socket);
+                if !self.conn.is_handshaking() {
+                    self.end_handshake(true);
+                }
+                Ok(())
+            }
             Err(e) => {
                 // The alert, if it goes out at once.
                 let _ = self.try_flush(socket);
+                self.end_handshake(false);
                 Err(broken(e))
             }
         }
+    }
+
+    /// Moves the early data rustls holds to where reads find it.
+    fn take_early(&mut self) {
+        let Connection::Server(server) = &mut self.conn else {
+            return;
+        };
+        let Some(mut early) = server.early_data() else {
+            return;
+        };
+        let mut piece = [0; 4096];
+        while let Ok(read @ 1..) = early.read(&mut piece) {
+            self.early.extend(&piece[..read]);
+            self.taken.get_or_insert_default();
+        }
+    }
+
+    /// The handshake which was still going on has ended.
+    fn end_handshake(&mut self, completed: bool) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        if let Some(early) = &self.taken {
+            early.finish();
+        }
+        if let Some(done) = pending.done {
+            done(completed);
+        }
+        for waker in [pending.read, pending.write].into_iter().flatten() {
+            waker.wake();
+        }
+    }
+
+    /// Exchanges what is left of a handshake of early data, as a write has to:
+    /// nothing may be sent before it.
+    fn poll_handshake(
+        &mut self,
+        cx: &mut Context<'_>,
+        io: &AsyncFd<Socket>,
+    ) -> Poll<io::Result<()>> {
+        while let Some(pending) = &mut self.pending {
+            pending.write = Some(cx.waker().clone());
+            ready!(self.poll_flush(cx, io, false))?;
+            // What has arrived is taken without asking the runtime, which
+            // may not have looked yet.
+            let read = self.conn.read_tls(&mut Wire {
+                socket: io.get_ref(),
+                more: false,
+            });
+            match read {
+                Ok(read) => {
+                    self.process(read, io.get_ref())?;
+                    if let Some(pending) = &mut self.pending {
+                        // What arrived may be for the reader.
+                        if let Some(waker) = pending.read.take() {
+                            waker.wake();
+                        }
+                        if read == 0 {
+                            self.end_handshake(false);
+                            return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
+                        }
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let mut guard = ready!(io.poll_read_ready(cx))?;
+                    // Nothing was there: wait for the next word of it.
+                    guard.clear_ready();
+                }
+                Err(e) => {
+                    self.end_handshake(false);
+                    return Poll::Ready(Err(e));
+                }
+            }
+        }
+        Poll::Ready(Ok(()))
     }
 
     pub(crate) fn poll_read(
@@ -235,6 +381,9 @@ impl Tls {
             if let Some(read) = self.buffered(buf.initialize_unfilled()) {
                 buf.advance(read?);
                 return Poll::Ready(Ok(()));
+            }
+            if let Some(pending) = &mut self.pending {
+                pending.read = Some(cx.waker().clone());
             }
             let mut guard = ready!(io.poll_read_ready(cx))?;
             let conn = &mut self.conn;
@@ -270,6 +419,7 @@ impl Tls {
     /// Whether a read would not need the socket.
     pub(crate) fn readable_now(&mut self) -> bool {
         self.eof
+            || !self.early.is_empty()
             || self
                 .conn
                 .process_new_packets()
@@ -284,6 +434,7 @@ impl Tls {
         data: &[u8],
         more: bool,
     ) -> Poll<io::Result<usize>> {
+        ready!(self.poll_handshake(cx, io))?;
         ready!(self.poll_flush(cx, io, more))?;
         if self.unreported > 0 {
             let done = std::mem::take(&mut self.unreported);
@@ -308,6 +459,10 @@ impl Tls {
     /// Sends `close_notify`, as far as the socket takes it at once, as C
     /// does.
     pub(crate) fn close_notify(&mut self, socket: &Socket) {
+        // `ssl_sock_shutw()`: not while the handshake goes on.
+        if self.pending.is_some() {
+            return;
+        }
         if !std::mem::replace(&mut self.closing, true) {
             self.conn.send_close_notify();
         }
@@ -360,12 +515,18 @@ fn plain_alert(socket: &Socket, description: u8) {
 }
 
 /// The server side of a handshake on `io`. `choose` gives the configuration
-/// for the ClientHello, or the number of the alert that refuses it.
-/// Cancelling it leaves the connection unusable.
+/// for the ClientHello, which it also sees as it arrived, or the number of the
+/// alert that refuses it. Cancelling it leaves the connection unusable.
+///
+/// With early data the connection is handed over as soon as some of it has
+/// arrived and the protocol is known, by ALPN or because `fixed_protocol` says
+/// that the caller does not ask: the handshake then ends with the reads and
+/// writes that follow. C: ssl_sock_io_cb()
 pub(crate) async fn accept(
     io: &AsyncFd<Socket>,
     transcript: &mut Transcript,
-    choose: impl FnOnce(&ClientHello<'_>) -> Result<Arc<ServerConfig>, u8>,
+    fixed_protocol: bool,
+    choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<Arc<ServerConfig>, u8>,
 ) -> Result<Tls, HandshakeError> {
     let socket = io.get_ref();
     let mut acceptor = Acceptor::default();
@@ -428,7 +589,7 @@ pub(crate) async fn accept(
         plain_alert(socket, 70);
         return Err(HandshakeError::OldVersion);
     }
-    let config = match choose(&accepted.client_hello()) {
+    let config = match choose(&accepted.client_hello(), &transcript.received) {
         Ok(config) => config,
         Err(alert) => {
             plain_alert(socket, alert);
@@ -445,15 +606,14 @@ pub(crate) async fn accept(
             return Err(HandshakeError::Tls { error, first });
         }
     };
-    let mut tls = Tls {
-        conn: Connection::Server(conn),
-        unreported: 0,
-        eof: false,
-        closing: false,
-        _guard: None,
-    };
-    tls.conn.set_buffer_limit(Some(2 * PIECE));
-    finish(io, &mut tls, first, transcript).await?;
+    let mut tls = Tls::new(Connection::Server(conn));
+    // What arrived with the ClientHello, early data above all.
+    if let Err(error) = tls.conn.process_new_packets() {
+        let _ = tls.try_flush(socket);
+        return Err(HandshakeError::Tls { error, first });
+    }
+    tls.take_early();
+    finish(io, &mut tls, first, transcript, Some(fixed_protocol)).await?;
     Ok(tls)
 }
 
@@ -470,15 +630,8 @@ pub(crate) async fn connect(
         error,
         first: Vec::new(),
     })?;
-    let mut tls = Tls {
-        conn: Connection::Client(conn),
-        unreported: 0,
-        eof: false,
-        closing: false,
-        _guard: None,
-    };
-    tls.conn.set_buffer_limit(Some(2 * PIECE));
-    finish(io, &mut tls, Vec::new(), transcript).await?;
+    let mut tls = Tls::new(Connection::Client(conn));
+    finish(io, &mut tls, Vec::new(), transcript, None).await?;
     Ok(tls)
 }
 
@@ -488,6 +641,7 @@ async fn finish(
     tls: &mut Tls,
     first: Vec<u8>,
     transcript: &mut Transcript,
+    early: Option<bool>,
 ) -> Result<(), HandshakeError> {
     let io_error = |error| HandshakeError::Io { error, hello: true };
     loop {
@@ -496,6 +650,16 @@ async fn finish(
             .await
             .map_err(io_error)?;
         if !tls.conn.is_handshaking() {
+            if let Some(early) = &tls.taken {
+                early.finish();
+            }
+            return Ok(());
+        }
+        if let Some(fixed_protocol) = early
+            && !tls.early.is_empty()
+            && (fixed_protocol || tls.conn.alpn_protocol().is_some())
+        {
+            tls.pending = Some(Box::default());
             return Ok(());
         }
         let mut guard = io.readable().await.map_err(io_error)?;
@@ -517,6 +681,7 @@ async fn finish(
                     let _ = tls.try_flush(io.get_ref());
                     return Err(HandshakeError::Tls { error, first });
                 }
+                tls.take_early();
             }
             Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
             Ok(Err(error)) => return Err(io_error(error)),
@@ -526,6 +691,36 @@ async fn finish(
 }
 
 impl Tls {
+    fn new(mut conn: Connection) -> Tls {
+        conn.set_buffer_limit(Some(2 * PIECE));
+        Tls {
+            conn,
+            unreported: 0,
+            eof: false,
+            closing: false,
+            early: VecDeque::new(),
+            taken: None,
+            pending: None,
+            _guard: None,
+        }
+    }
+
+    /// The handshake in which early data was taken, if it was.
+    pub(crate) fn early_data(&self) -> Option<&Arc<EarlyData>> {
+        self.taken.as_ref()
+    }
+
+    /// Has `done` told how the handshake ends, if it has not yet.
+    pub(crate) fn on_completion(&mut self, done: Completion) -> Result<(), Completion> {
+        match &mut self.pending {
+            Some(pending) => {
+                pending.done = Some(done);
+                Ok(())
+            }
+            None => Err(done),
+        }
+    }
+
     pub(crate) fn set_guard(&mut self, guard: Box<dyn Any + Send>) {
         self._guard = Some(guard);
     }

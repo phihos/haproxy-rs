@@ -133,6 +133,19 @@ impl Client for Front {
         (request, response)
     }
 
+    async fn handshake_progress(&mut self) {
+        // A write, empty as it is, waits for the handshake and so drives it.
+        tokio::select! {
+            biased;
+            _ = self.writer.write(&[]) => {}
+            () = std::future::ready(()) => {}
+        }
+    }
+
+    async fn handshake_done(&mut self, _: &hap_net::EarlyData) {
+        let _ = self.writer.write(&[]).await;
+    }
+
     async fn notice_early(&mut self) {
         if !self.exchange.asks_tunnel() || !self.parser.is_done() {
             return;

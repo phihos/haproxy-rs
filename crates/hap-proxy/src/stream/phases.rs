@@ -631,6 +631,38 @@ async fn request_rules<'a, C: Client>(
     Ok(true)
 }
 
+/// Tells the server of a request which may be replayed (`Early-Data`): one
+/// which is served while the handshake of its early data goes on.
+async fn early_data_header<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+) -> Result<(), Intercept<'a>> {
+    let Some(early) = stream.session.early.clone() else {
+        return Ok(());
+    };
+    if !early.is_complete() {
+        // What has arrived meanwhile may complete it.
+        client.handshake_progress().await;
+    }
+    if early.is_complete()
+        || stream
+            .request
+            .find_header(b"early-data", None, false)
+            .is_some()
+    {
+        return Ok(());
+    }
+    if stream
+        .request
+        .add_header(b"early-data", b"1", false)
+        .is_err()
+    {
+        stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
+        return Err(Intercept::Error(500, *b"PR"));
+    }
+    Ok(())
+}
+
 /// The statistics page of `proxy` answers, unless its own rules say otherwise
 /// (`http_process_req_common`).
 async fn stats_page<'a, C: Client>(
@@ -691,7 +723,7 @@ async fn http_process<'a, C: Client>(
     if stream.service.is_some() {
         return Ok(());
     }
-    // `Early-Data` comes here.
+    early_data_header(stream, client).await?;
     if let Some(page) = &proxy.stats
         && !stream.answered()
         && stats::wants(page, &stream.request)
@@ -867,6 +899,13 @@ async fn hold_request<'a, C: Client>(
         Wait::Lua(_) => Ok(()),
         // `request_rules` sees to it.
         Wait::Resolve(_) => Ok(()),
+        // What ends the connection ends the wait too.
+        Wait::Handshake => {
+            if let Some(early) = stream.session.early.clone() {
+                client.handshake_done(&early).await;
+            }
+            Ok(())
+        }
         Wait::Pause(delay) => {
             let (mut request, _) = client.split();
             tokio::select! {
