@@ -104,7 +104,7 @@ def main():
             capture_output=True, text=True,
         )
         marked_lines = {}
-        for path in original:
+        for path in glob.glob("crates/*/src/**/*.rs", recursive=True):
             with open(path) as f:
                 marked_lines[path] = f.read().split("\n")
     finally:
@@ -127,7 +127,7 @@ def main():
         for span in message["spans"]:
             if not span["is_primary"]:
                 continue
-            path, number = span["file_name"], span["line_start"] - 1
+            path, number = span["file_name"], span["line_end"] - 1
             key = (path, number, span["column_start"], note.group(1))
             if key in seen or path not in marked_lines:
                 continue
@@ -157,10 +157,17 @@ def main():
                 continue
         total += 1
         words = sorted({w[3] for w in writes if w[3] and w[0].startswith("crates/hap-config")})
-        print(f"{name}  [{', '.join(words[:4])}]")
-        print("    written: " + "; ".join(place(u) for u in writes[:3]))
-        if reads:
-            print("    read: " + "; ".join(place(u) for u in (outside or reads)[:5]))
+        # A copy of a section's settings, a default and the parser which
+        # looks whether the value was set already do not make it act.
+        writers = {(u[0], u[2]) for u in writes}
+        acting = [
+            u for u in reads
+            if (u[0], u[2]) not in writers and u[2] not in ("default", "new", "inherit", "shell", "clone")
+        ]
+        print(f"{name}  [{', '.join(words[:3])}]")
+        print("    written: " + "; ".join(sorted({place(u) for u in writes})[:3]))
+        readers = sorted({f"{u[0].split('/src/')[1]} {u[2]}" for u in (outside or acting)})
+        print("    read: " + ("; ".join(readers[:6]) if readers else "NONE"))
     print(f"# {total} of {len(fields)} fields shown", flush=True)
 
 
