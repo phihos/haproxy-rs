@@ -253,6 +253,8 @@ pub struct Proxy {
     pub default_backend: Option<Target>,
     pub switching_rules: Vec<SwitchingRule>,
     pub acls: AclSet,
+    /// The stand-in of a line before every proxy section.
+    pub(crate) without_acls: bool,
     pub http_request: Vec<HttpRule>,
     pub http_response: Vec<HttpRule>,
     pub http_after_response: Vec<HttpRule>,
@@ -409,6 +411,7 @@ impl Proxy {
             default_backend: None,
             switching_rules: Vec::new(),
             acls: AclSet::default(),
+            without_acls: false,
             http_request: Vec::new(),
             http_response: Vec::new(),
             http_after_response: Vec::new(),
@@ -564,6 +567,8 @@ pub(crate) struct TcpChecks {
 /// All proxies of a configuration.
 #[derive(Debug, Default)]
 pub struct Proxies {
+    /// Whether the section read last was a `defaults` one.
+    ended_with_defaults: bool,
     /// `frontend`, `backend` and `listen` sections in order of declaration.
     pub list: Vec<Proxy>,
     defaults: Vec<Defaults>,
@@ -611,6 +616,7 @@ impl Proxies {
             return;
         };
         if current.proxy.caps.contains(Caps::DEF) {
+            self.ended_with_defaults = true;
             self.last_defaults = Some(self.defaults.len());
             self.defaults.push(Defaults {
                 proxy: Arc::new(current.proxy),
@@ -622,8 +628,20 @@ impl Proxies {
                 previous: current.previous,
             });
         } else {
+            self.ended_with_defaults = false;
             self.list.push(current.proxy);
         }
+    }
+
+    /// The ACLs of the proxy section read last, which the expressions of a
+    /// later `global` section see (C: `curproxy` stays where it was).
+    pub(crate) fn acls_left_behind(&self) -> Option<AclSet> {
+        let last = if self.ended_with_defaults {
+            self.defaults.last().map(|d| &*d.proxy)
+        } else {
+            self.list.last()
+        };
+        last.map(|proxy| proxy.acls.clone())
     }
 
     /// The filters of the `defaults` sections which can be asked for by name.

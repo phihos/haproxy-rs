@@ -190,7 +190,7 @@ impl Acl {
 }
 
 /// The ACLs of a proxy, in order of declaration.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct AclSet {
     list: Vec<Arc<Acl>>,
 }

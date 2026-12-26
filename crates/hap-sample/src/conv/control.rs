@@ -98,6 +98,9 @@ fn check_when(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
         let Some(name) = args.str_at(1).filter(|n| !n.is_empty()) else {
             return Err("'acl' selector requires an extra argument with the ACL name".into());
         };
+        if env.no_proxy {
+            return Err("'acl' selector may only be used in the context of a proxy".into());
+        }
         let acl =
             crate::acl::find_or_default(name, env).map_err(|_| msg!("ACL '{}' not found", name))?;
         let condition = crate::acl::Condition {

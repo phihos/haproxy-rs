@@ -227,6 +227,10 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
         var, conditions, ..
     } = state::variable_name(context, &action).map_err(|error| alert(&[&error]))?;
     let mut proxy = Proxy::of_global();
+    match context.proxies.acls_left_behind() {
+        Some(acls) => proxy.acls = acls,
+        None => proxy.without_acls = true,
+    }
     let value = if formatted {
         let format = with_env(context, &mut proxy, ArgContext::Cfg, |env| {
             logformat::compile(value, env, 0, val::CFG_PARSER)

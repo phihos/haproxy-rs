@@ -156,6 +156,9 @@ pub struct ParseEnv<'a> {
     /// What is parsed belongs to no proxy which could resolve a name or a
     /// regular expression later (C passes no argument list).
     pub no_late_arguments: bool,
+    /// No proxy section has been read that `when(acl,...)` could look in
+    /// (C: `curproxy` is NULL).
+    pub no_proxy: bool,
     /// The keywords being parsed, for late messages.
     keywords: (&'static str, &'static str),
 }
@@ -186,6 +189,7 @@ impl<'a> ParseEnv<'a> {
             keywords_of_scripts: Arc::default(),
             sinks: Vec::new(),
             no_late_arguments: false,
+            no_proxy: false,
             keywords: ("", ""),
         }
     }

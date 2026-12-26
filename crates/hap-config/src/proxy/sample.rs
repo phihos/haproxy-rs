@@ -155,6 +155,7 @@ impl Surroundings<'_> {
         env.vars = std::mem::take(&mut state.vars);
         env.var_limits = state.var_limits;
         env.acls = std::mem::take(&mut proxy.acls);
+        env.no_proxy = proxy.without_acls;
         env.keywords_of_scripts = state.keywords.clone();
 
         let result = parse(&mut env);
