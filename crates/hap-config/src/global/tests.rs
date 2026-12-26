@@ -53,8 +53,8 @@ impl System for FakeSystem {
             Some("/etc/ha/page") => Ok(b"hello".to_vec()),
             // A public key for the `jwt_*` converters.
             Some("/etc/ha/jwt.pub") => Ok(b"-----BEGIN PUBLIC KEY-----\n\
-                MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAER0dtUgRCdn/IvNt2RB5UiN33XsLw\n\
-                rBM3p0aaursNuuYp0Uppab6UK/QS55MYkzOWb/zlAULJgzYd4buADzDl8FE=\n\
+                MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESPSH66X/XQcmJbLwsk6cNnX5BwCc\n\
+                8Z3LU/btrGPZ7OHiTfGPiyDIwpWf7kjFxl7ayQmKXt1L9/weqlgfG5UiWg==\n\
                 -----END PUBLIC KEY-----\n"
                 .to_vec()),
             _ => Err(io::Error::from_raw_os_error(2)),
