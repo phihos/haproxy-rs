@@ -1184,6 +1184,20 @@ fn preferred_server(stream: &mut Stream<'_>) -> Option<usize> {
     })
 }
 
+/// Takes into `message` what has arrived of the request's body, without
+/// waiting. A fault in it is met again by whoever waits for the rest.
+async fn receive_arrived<C: Client>(client: &mut C, message: &mut Message) {
+    let (mut request, _) = client.split();
+    if request.complete() {
+        return;
+    }
+    tokio::select! {
+        biased;
+        _ = request.receive(message, None) => {}
+        () = std::future::ready(()) => {}
+    }
+}
+
 /// The request as it went out, kept to be sent again (`l7_buffer`).
 struct Replay {
     /// The request which the choice of another server looks at.
@@ -1285,9 +1299,14 @@ async fn forward<C: Client>(
         replay.sent.clone()
     } else {
         let retry_on = shared.proxies[stream.backend].connections.retry_on;
+        let may_retry = !(retry_on - RetryOn::CONN_FAILED).is_empty() && !stream.no_l7_retry;
+        // What has arrived of the body by now counts as here: a multiplexed
+        // client may not have been asked for it yet.
+        if may_retry && filters.is_none() {
+            receive_arrived(client, &mut stream.request).await;
+        }
         // Only a request which is here as a whole can be sent again.
-        let request = (!(retry_on - RetryOn::CONN_FAILED).is_empty()
-            && !stream.no_l7_retry
+        let request = (may_retry
             && client.split().0.complete()
             // What filters still hold is not there to be sent again.
             && filters.as_ref().is_none_or(|f| f.held(Direction::Request) == 0))
