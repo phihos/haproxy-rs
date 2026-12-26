@@ -251,9 +251,13 @@ def steps(cli):
         *one("abort ssl ca-file {dir}/sca.crt"),
         ("said",),
     ]
+    # At and over `CRT_LINESIZE`; the group has a buffer which holds it.
+    long = [text(add, "{dir}/c.pem " + "x" * n) for n in (65600, 70000)]
+    long += [("said",)]
     levels = [cli(f"{c}\n", who) for who in ("usr", "op") for c in (
         "show ssl cert", "new ssl cert q", "set ssl cert q", "commit ssl cert q", "abort ssl cert q", "del ssl cert q",
         "show ssl ca-file", "new ssl ca-file q", "show ssl crl-file", "new ssl crl-file q", "show ssl sni",
         "show ssl crt-list", "add ssl crt-list", "del ssl crt-list", "show tls-keys", "set ssl tls-key",
         "add ssl jwt q", "show ssl jwt", "show ssl providers", "dump ssl cert q", "dump ssl cert {dir}/a.pem")]
-    return {"ssl cert": cert, "ssl ca": ca, "ssl crt-list": lists, "ssl errors": errors, "ssl levels": levels}
+    return {"ssl cert": cert, "ssl ca": ca, "ssl crt-list": lists, "ssl errors": errors, "ssl long line": long,
+            "ssl levels": levels}

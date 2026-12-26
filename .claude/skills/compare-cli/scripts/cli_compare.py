@@ -1175,6 +1175,8 @@ def main():
             # Rows of typed output with descriptions are cut to the buffer,
             # and where depends on values which are masked.
             size = 65536 if name in ("stat", "info", "tcp") else 16384
+            if name == "ssl long line":
+                size = 131072
             theirs, _ = run_group(reference, ports, steps, size, config)
             mine, known = run_group(ours, ports, steps, size, config)
         for (label, r), (_, o) in zip(theirs, mine):
