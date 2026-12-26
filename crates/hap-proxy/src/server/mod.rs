@@ -42,6 +42,10 @@ pub enum Failure {
     Timeout,
     /// The server refused or could not be reached (`SC`).
     Refused,
+    /// `connect()` itself failed, as to a UNIX socket nobody listens on:
+    /// `SC` as a refusal, and the next attempt is made at once
+    /// (`SF_ERR_SRVCL` from `connect_server`, without `SC_FL_ERROR`).
+    Unreached,
     /// The client gave up while another attempt was waited for.
     Aborted,
     /// The server's certificate is not for the name that was sent: `SC` as a
@@ -311,7 +315,7 @@ pub async fn open(
                 opening.error = Some(ErrorCode::None);
                 Ok(transport)
             }
-            Err(_) => Err(Failure::Refused),
+            Err(_) => Err(Failure::Unreached),
         }
     };
     let limited = async {

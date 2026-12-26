@@ -528,7 +528,9 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         };
         let (cause, phase) = match failure {
             server::Failure::Timeout => (b's', b'C'),
-            server::Failure::Refused | server::Failure::WrongName => (b'S', b'C'),
+            server::Failure::Refused | server::Failure::Unreached | server::Failure::WrongName => {
+                (b'S', b'C')
+            }
             server::Failure::Aborted => (b'C', b'C'),
         };
         end(stream, cause, phase);
