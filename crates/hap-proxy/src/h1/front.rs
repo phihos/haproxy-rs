@@ -105,6 +105,39 @@ impl Front {
         self.no_delay = false;
     }
 
+    /// Whether the client's close of its side has been read along with the
+    /// head of its request, which gives the request up (`H1C_F_EOS` when the
+    /// stream is made): with all of it here, or not. Under `no option
+    /// abortonclose` a whole request stands.
+    pub async fn left_already(&mut self) -> Option<bool> {
+        loop {
+            let read = tokio::select! {
+                biased;
+                read = self.reader.fill() => read,
+                () = std::future::ready(()) => return None,
+            };
+            match read {
+                Ok(_) => {}
+                Err(ReadError::Closed) => break,
+                Err(_) => return None,
+            }
+        }
+        let mut parser = self.parser.clone();
+        let mut rest = self.reader.buffer.clone();
+        let mut body = Message::new(self.limit);
+        while !parser.is_done() && !rest.is_empty() {
+            match parser.parse(&mut rest, &mut body, self.limit) {
+                Ok(parsed) if parsed.consumed != 0 => {
+                    rest.drain(..parsed.consumed);
+                }
+                _ => break,
+            }
+        }
+        let complete = parser.is_done();
+        let tunnel = self.exchange.asks_tunnel() && !self.reader.buffer.is_empty();
+        (!complete || !(self.ignore_close || tunnel)).then_some(complete)
+    }
+
     /// The connection, for what only the transport can do.
     pub fn into_transport(self) -> Transport {
         self.reader.into_inner().unsplit(self.writer)

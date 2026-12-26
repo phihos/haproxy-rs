@@ -386,10 +386,19 @@ pub async fn open(
             None => attempt.await,
         }
     };
+    let mut limited = std::pin::pin!(limited);
+    tokio::select! {
+        biased;
+        opened = &mut limited => return opened,
+        () = abort => {}
+    }
+    // C learns of the client's leaving and of what became of the connection in
+    // the same turn, where the connection goes first.
+    tokio::task::yield_now().await;
     tokio::select! {
         biased;
         opened = limited => opened,
-        () = abort => Err(Failure::Aborted),
+        () = std::future::ready(()) => Err(Failure::Aborted),
     }
 }
 

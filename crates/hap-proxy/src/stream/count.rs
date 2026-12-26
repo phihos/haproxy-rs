@@ -506,6 +506,18 @@ impl Stream<'_> {
                 _ => {}
             }
         }
+        // A request whose client left before it was forwarded is the
+        // backend's abort, and an error of the frontend's only if all of it
+        // was here (`sess_set_term_flags`).
+        if self.client_left && [cause, state] == *b"CR" {
+            if self.unanswered {
+                self.front(|c| c.failed_requests += 1);
+            }
+            if shared_caps_backend {
+                self.back(|c| c.client_aborts += 1);
+            }
+            return;
+        }
         match cause {
             b'C' | b'c' if started => {
                 self.both(|c| c.client_aborts += 1);

@@ -790,6 +790,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             stream.listing = listing;
             stream.upgraded(backend, vars, message_vars, record, captured, counters);
         }
+        if let Some(complete) = front.left_already().await {
+            stream.abandoned_by_client(complete);
+        }
         let outcome = stream.run(&mut front).await;
         front.counted = None;
         // `h1_report_glitch`
