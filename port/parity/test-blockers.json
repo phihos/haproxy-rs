@@ -1,13 +1,13 @@
 [
  {
-  "alone": 11,
+  "alone": 10,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/server/cli_purge_all_servers.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc"
+   "reg-tests/cli/show_commands.vtc",
+   "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 11
+  "tests": 10
  },
  {
   "alone": 7,
@@ -48,16 +48,6 @@
    "reg-tests/connection/reverse_server_name.vtc"
   ],
   "tests": 3
- },
- {
-  "alone": 2,
-  "cause": "not served: 'peers'",
-  "examples": [
-   "reg-tests/peers/basic_sync.vtc",
-   "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
-   "reg-tests/peers/tls_basic_sync.vtc"
-  ],
-  "tests": 6
  },
  {
   "alone": 2,
@@ -191,16 +181,6 @@
    "reg-tests/cli/runtime_settings.vtc"
   ],
   "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'table'",
-  "examples": [
-   "reg-tests/peers/basic_sync_wo_stkt_backend.vtc",
-   "reg-tests/peers/tls_basic_sync_wo_stkt_backend.vtc",
-   "reg-tests/stickiness/lb-services.vtc"
-  ],
-  "tests": 4
  },
  {
   "alone": 0,
