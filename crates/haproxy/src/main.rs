@@ -53,9 +53,7 @@ fn usage(invoked: &[u8], maxpconn: i64, diag: &mut Diagnostics) -> u8 {
 }
 
 fn run(invoked: &[u8], args: &[OsString], diag: &mut Diagnostics) -> u8 {
-    let mut env = Environment::new(
-        std::env::vars_os().map(|(name, value)| (name.into_vec(), value.into_vec())),
-    );
+    let mut env = Environment::from_environ(process::environ());
     let startup_version = hap_core::version::version().as_bytes();
     let _ = env.set(b"HAPROXY_STARTUP_VERSION", startup_version, false);
 

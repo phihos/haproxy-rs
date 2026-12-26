@@ -294,6 +294,15 @@ those it refuses. Use it when planning: each line needs a work item. `option for
 `strict.py` compares complete output, the program's path included: give it a binary named `haproxy` (a copy of an
 older build goes into a directory of its own), or nearly every case differs.
 
+## Messages that depend on how it was started
+
+`scripts/launch.py <reference binary> <our binary>` compares what a case file cannot provoke: environment entries without
+a name (given to `execve()` itself; `std::env::vars_os` drops them, so `resetenv` once passed them by), a user without
+privileges, a start without `-W`.
+
+A case with `resetenv` keeps `GCOV_PREFIX` (`resetenv PATH GCOV_PREFIX`): without it the instrumented reference writes
+its counts into its own tree and the case counts as reaching nothing.
+
 ## What the command line does not show
 
 - Closed output: give both a pipe whose read end is closed as stdout and stderr and compare the exit status (-13 where
