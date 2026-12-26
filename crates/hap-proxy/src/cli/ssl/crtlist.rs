@@ -106,13 +106,6 @@ fn read(
     }
     let settings = line.settings;
     if let Some(settings) = &settings {
-        // A server need not offer early data: the line is taken, without it.
-        if settings.early_data {
-            commit::warn(
-                &client.shared,
-                b"'allow-0rtt' is not served yet: the entry is added, without early data.",
-            );
-        }
         let asked = [(settings.npn.is_some(), "npn"), (settings.ktls, "ktls")];
         if let Some((_, word)) = asked.iter().find(|(set, _)| *set) {
             return Err(text(&[b"'", word.as_bytes(), b"' is not served yet"]));
