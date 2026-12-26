@@ -1,11 +1,11 @@
 title = "Runtime API: sessions, errors and the counters nobody feeds"
 status = "ready"
-priority = 9
-depends_on = ["cli-core", "server-queues", "http-options"]
+priority = 4
+depends_on = ["cli-core", "server-queues", "http-options", "master-worker"]
 touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/hap-proxy/src/cli/errors.rs"]
 subsystems = []
 upstream = ["src/stream.c: cli_parse_show_sess(), shutdown session", "src/proxy.c: show backend", "src/cli.c: show fd, show errors via src/proxy.c: cli_io_handler_show_errors()"]
-vtc = ["reg-tests/sample_fetches/vars.vtc"]
+vtc = ["reg-tests/sample_fetches/vars.vtc", "reg-tests/mcli/mcli_debug_dev.vtc", "reg-tests/cli/runtime_settings.vtc", "reg-tests/http-messaging/http_hardening_profiles.vtc"]
 details = """
 What cli-core left: show backend, show sess with its filters, shutdown session
 and sessions, kill, set rate-limit for the rest, the `shutdown` family.
@@ -14,10 +14,11 @@ The counters nobody feeds are in the report of cli-core: h1_* columns, qcur, qma
 in C while it runs: count them as they pass, `show stat` of a long download shows it.
 `show info` gives 0 for pools and tasks, which do not exist here; decide with the C code what a reader of these fields would conclude and propose the text for docs/DEVIATIONS.md.
 Proof: compare-cli with cases for each command, under traffic too.
-show and set http-hardening (http-messaging/http_hardening_profiles.vtc needs them).
+show and set http-hardening.
 Left by the HTTP/1 item: `http-response set-status 101` on an ordinary response (ours sends the head and logs ID--), limits.py "one idle bind of five, maxconn 1" (C answers, ours resets), and after a soft stop the client connection
 stays open for a while in C once its response is out, ours closes it at once.
 reg-tests/cli/show_commands.vtc runs and fails at the first answer that lacks "HAProxy version": every command it asks for is here or named in the report.
 get var and set var (src/vars.c: vars_parse_cli_get_var(), vars_parse_cli_set_var()); option contstats with bytes counted while a stream runs.
 From cli-servers: `shutdown sessions server` is an unknown command, the column srid is not counted. `add backend` is refused where the defaults section has a statistics page.
+From master-worker: `debug dev log` (mcli_debug_dev.vtc) and what `mcli-debug-mode on` enables on the master itself; `ssl` on a `-S` line, which refuses the start today. Not tried: the master CLI over TCP and abstract sockets under load, `-x` with QUIC and UDP sockets.
 """
