@@ -350,7 +350,7 @@ impl Parser {
         {
             return false;
         }
-        state_load::server_state(system, &self.global, &self.proxies.list, diag);
+        state_load::server_state(system, &self.global, &mut self.proxies.list, diag);
         let preload = match &files.stats_file {
             Some(name) => state_load::stats_file(system, name, self.proxies.guids(), diag),
             None => Vec::new(),

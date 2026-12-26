@@ -169,7 +169,6 @@ fn keywords_left_out_are_noted() {
     let proxy =
         "defaults\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n";
     for line in [
-        "server-state-file f",
         "shm-stats-file f",
         "tune.quic.interop fe",
     ] {

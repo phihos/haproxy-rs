@@ -12,6 +12,7 @@ pub mod queue;
 pub mod reuse;
 pub mod shutdown;
 pub mod state;
+pub(crate) mod statefile;
 #[cfg(test)]
 mod tests;
 pub mod tls;

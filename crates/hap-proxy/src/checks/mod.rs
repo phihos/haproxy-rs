@@ -149,7 +149,8 @@ fn inherit(states: &Slots<ProxyState>, (at, number): (usize, usize)) {
             s.inherited_drain |= settings.drain;
             s.maint |= settings.maint;
             s.drain |= settings.drain;
-            if settings.maint {
+            // One which a state file has put there already keeps its state.
+            if settings.maint && !before.inherited_maint {
                 s.operational = Operational::Stopped;
             }
         });

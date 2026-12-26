@@ -70,6 +70,8 @@ pub struct ServerState {
     /// `server-state-file-name`; [`finish_server_state`] fills it in
     /// for a local file without one.
     pub file_name: Option<Vec<u8>>,
+    /// How often the backend lost its last server to the state file.
+    pub downs: u64,
 }
 
 /// Takes the next slot of a direction.
@@ -350,11 +352,6 @@ fn load_server_state(line: &mut Line) -> Outcome {
             ]));
         }
     };
-    // A global `server-state-file` refuses the start itself; without one there is
-    // nothing to load for `global`.
-    if line.proxy.server_state.source == StateSource::Local {
-        line.context.not_served(keyword);
-    }
     Ok(())
 }
 

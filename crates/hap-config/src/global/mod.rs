@@ -21,6 +21,7 @@ mod ring;
 mod services;
 mod settings;
 mod ssl;
+pub mod state;
 mod state_files;
 pub(crate) mod state_load;
 mod stats;
@@ -423,7 +424,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("jwt.decrypt_enc_list", jwt::decrypt_list),
     keyword("setcap", capabilities::set_capabilities),
     keyword("server-state-base", state_files::state_file),
-    unserved("server-state-file", state_files::state_file),
+    keyword("server-state-file", state_files::state_file),
     keyword("stats-file", state_files::state_file),
     unserved("shm-stats-file", state_files::shm_stats_file),
     keyword(

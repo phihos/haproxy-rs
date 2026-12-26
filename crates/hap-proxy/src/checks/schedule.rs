@@ -354,6 +354,18 @@ async fn task(
 /// Starts the checks which `thread` runs. The servers are spread over the
 /// threads in turn, and their first checks over the shortest interval.
 pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
+    // A state file may have left servers in their slowstart.
+    if thread.index == 0 {
+        for (at, state) in shared.states.iter().enumerate() {
+            for (number, run) in state.servers.iter().enumerate() {
+                // Without a `slowstart` it stays starting.
+                let warming = run.settings().warming;
+                if warming.is_some_and(|w| w.length != 0) {
+                    warm_up(shared.clone(), (at, number));
+                }
+            }
+        }
+    }
     let mut servers = Vec::new();
     for (at, proxy) in shared.proxies.iter().enumerate() {
         if proxy.disabled {

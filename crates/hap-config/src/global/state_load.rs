@@ -1,5 +1,5 @@
-//! What C says about the state files before it serves them: they are read at
-//! the end of `-c` too. Nothing is applied: a start with one is refused.
+//! The state files, which are read at the end of `-c` too: what is wrong with
+//! them, and for a server state file what it makes of the servers.
 //! C: server_state.c: apply_server_state(), stats-file.c: apply_stats_file(),
 //! shm_stats_file_prepare()
 
@@ -10,14 +10,13 @@ use std::io::{self, ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use hap_core::addr::parse_ip;
-use hap_core::number::{atol, parse_i32, strtol};
+use hap_core::number::{atol, strtol};
 use hap_core::text::{invalid_name_char, invalid_prefix_char};
 
+use super::state::Servers;
 use super::{Global, StatsSection, System};
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::proxy::misc::StateSource;
-use crate::proxy::server::Server;
 use crate::proxy::{Caps, Proxy};
 use crate::text::{cat, os_error};
 
@@ -424,117 +423,37 @@ fn refused(line: &StateLine) -> Vec<u8> {
     message
 }
 
-/// What the rest of `srv_state_srv_update()` complains about once the fields
-/// are accepted and it applies them: the first thing that does not fit the
-/// server as it is configured.
-fn misfit(
-    system: &dyn System,
-    global: &Global,
-    server: &Server,
-    line: &StateLine,
-) -> Option<Vec<u8>> {
-    // Missing fields at the end are not the empty ones.
-    let param = |at: usize| line.params.get(at + 4).map(Vec::as_slice);
-    let given = |at: usize, unset: &[u8]| param(at).filter(|&value| value != unset);
-
-    let fqdn = line.param(17);
-    let record = line.param(19);
-    let hostname = server.address.fqdn.as_deref();
-    // The port of a server that SRV records name stops being mapped.
-    let mut mapped = server.map_ports;
-    if !fqdn.starts_with(b"-") && record.starts_with(b"_") {
-        let srv = hostname.filter(|name| name.starts_with(b"_"));
-        match srv {
-            None if hostname.is_none() => {
-                let head = b"no SRV resolution for server '";
-                return Some(cat(&[head, &server.name, b"'. Previous state not applied"]));
-            }
-            Some(name) if name != record => {
-                return Some(cat(&[
-                    b"SRV record mismatch between configuration ('",
-                    name,
-                    b"') and state file ('",
-                    record,
-                    b") for server '",
-                    &server.name,
-                    b"'. Previous state not applied",
-                ]));
-            }
-            Some(_) => mapped = false,
-            None => {}
-        }
-    }
-
-    let (port, address) = (given(17, b"0"), given(18, b"-"));
-    if port.is_some() || address.is_some() {
-        if !server.settings.check.enabled {
-            return Some(b"health checks are not enabled on this server".to_vec());
-        }
-        // C gives `str2sa_range()` no kind of address to accept.
-        if let Some(address) = address {
-            return Some(cat(&[b"invalid addr '", address, b"'"]));
-        }
-        if let Some(port) = port {
-            match parse_i32(port) {
-                None => return Some(b"provided port is not an integer".to_vec()),
-                Some(0) if mapped => {
-                    let why = b"can't unset 'port' since MAPPORTS is in use";
-                    return Some(why.to_vec());
-                }
-                Some(0..=65535) => {}
-                Some(_) => return Some(b"provided port is invalid".to_vec()),
-            }
-        }
-    }
-
-    let (address, port) = (given(19, b"-"), given(20, b"0"));
-    if port.is_none() && address.is_none() {
-        return None;
-    }
-    if !server.settings.agent.enabled {
-        return Some(b"agent checks are not enabled on this server".to_vec());
-    }
-    if let Some(address) = address {
-        let gai = global.getaddrinfo;
-        let lookup = |name: &[u8], family| system.resolve(name, family, gai);
-        if parse_ip(address, None, Some(&lookup)).is_none() {
-            return Some(cat(&[b"invalid addr '", address, b"'"]));
-        }
-    }
-    match port.map(parse_i32) {
-        Some(None) => Some(b"provided port is not an integer".to_vec()),
-        Some(Some(port)) if !(0..=65535).contains(&port) => {
-            Some(b"provided port is invalid".to_vec())
-        }
-        _ => None,
-    }
-}
-
 /// `srv_state_px_update()`: takes the lines of the servers of `proxy` out of
 /// `stored` and says which are refused.
 fn update(
-    system: &dyn System,
-    global: &Global,
-    proxy: &Proxy,
+    (system, global): (&dyn System, &Global),
+    proxies: &mut [Proxy],
+    at: usize,
+    servers: &mut Servers,
     stored: &mut Stored,
     diag: &mut Diagnostics,
 ) {
-    for server in &proxy.servers {
+    for number in 0..proxies[at].servers.len() {
+        let proxy = &proxies[at];
+        let server = &proxy.servers[number];
         let key = cat(&[&proxy.name, b" ", &server.name]);
         let Some(line) = stored.remove(&key) else {
             continue;
         };
+        let path = cat(&[&proxy.name, b"/", &server.name]);
         let mut how = "application failed";
         let mut why = refused(&line);
-        if why.is_empty()
-            && let Some(misfit) = misfit(system, global, server, &line)
-        {
-            how = "partially applied";
-            why = [&b", "[..], &misfit].concat();
+        if why.is_empty() {
+            let param = |i: usize| line.params.get(i + 4).cloned();
+            let place = (at, number);
+            if let Some(misfit) = servers.apply(place, system, global, proxies, &param, diag) {
+                how = "partially applied";
+                why = [&b", "[..], &misfit].concat();
+            }
         }
         if !why.is_empty() {
             let head = msg!("server-state {} for server '", how);
-            let message = [head.as_slice(), &proxy.name, b"/", &server.name, b"'", &why].concat();
+            let message = [head.as_slice(), &path, b"'", &why].concat();
             diag.warning(message);
         }
     }
@@ -544,7 +463,7 @@ fn update(
 pub(crate) fn server_state(
     system: &dyn System,
     global: &Global,
-    proxies: &[Proxy],
+    proxies: &mut [Proxy],
     diag: &mut Diagnostics,
 ) {
     let files = &global.state_files;
@@ -573,23 +492,40 @@ pub(crate) fn server_state(
             }
         }
     }
-    let backends = proxies
-        .iter()
-        .filter(|p| p.caps.contains(Caps::BE) && !p.disabled && !p.servers.is_empty());
-    for proxy in backends {
+    let mut servers = Servers::new(proxies);
+    for at in 0..proxies.len() {
+        let proxy = &proxies[at];
+        if !proxy.caps.contains(Caps::BE) || proxy.disabled || proxy.servers.is_empty() {
+            continue;
+        }
         match proxy.server_state.source {
             StateSource::None => {}
             StateSource::Global => {
                 if shared_read {
-                    update(system, global, proxy, &mut shared, diag);
+                    update(
+                        (system, global),
+                        proxies,
+                        at,
+                        &mut servers,
+                        &mut shared,
+                        diag,
+                    );
                 }
             }
-            StateSource::Local => local_state(system, global, proxy, diag),
+            StateSource::Local => local_state((system, global), proxies, at, &mut servers, diag),
         }
     }
+    servers.finish(proxies, diag);
 }
 
-fn local_state(system: &dyn System, global: &Global, proxy: &Proxy, diag: &mut Diagnostics) {
+fn local_state(
+    (system, global): (&dyn System, &Global),
+    proxies: &mut [Proxy],
+    at: usize,
+    servers: &mut Servers,
+    diag: &mut Diagnostics,
+) {
+    let proxy = &proxies[at];
     let base = global.state_files.server_state_base.as_deref();
     let subject = cat(&[b"Proxy '", &proxy.name, b"': "]);
     let name = proxy
@@ -627,7 +563,8 @@ fn local_state(system: &dyn System, global: &Global, proxy: &Proxy, diag: &mut D
             return;
         }
     }
-    update(system, global, proxy, &mut stored, diag);
+    update((system, global), proxies, at, servers, &mut stored, diag);
+    let proxy = &proxies[at];
     // What is left, in the order of C's tree of hashes.
     let mut left: Vec<_> = stored
         .iter()

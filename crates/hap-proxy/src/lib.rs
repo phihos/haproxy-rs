@@ -319,6 +319,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .map(|proxy| ProxyState::new(proxy, groups))
         .collect();
     set_full_conn(&proxies, &mut states, setup.max_conn);
+    server::statefile::apply(&proxies, &mut states);
     checks::prepare(&proxies, &mut states);
     let resolvers = resolvers::Resolvers::new(&setup.resolvers, &proxies, &global);
     let max_rewrite = global.tune.max_rewrite.max(0) as usize;

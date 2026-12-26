@@ -87,6 +87,8 @@ pub struct Server {
     pub agent: Option<Box<AgentCheck>>,
     /// The prefix, for the first server of a `server-template` line.
     pub template: Option<Vec<u8>>,
+    /// What a server state file makes of it.
+    pub loaded: Option<Box<crate::global::state::Loaded>>,
 }
 
 /// A named `default-server`.
@@ -1050,6 +1052,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             check: None,
             agent: None,
             template: (kind == Kind::Template && number == 0).then(|| statement.arg(1).to_vec()),
+            loaded: None,
         });
     }
     weight_diagnostic(line, prefix, weight);
@@ -1225,8 +1228,19 @@ impl Server {
         let mut failed = false;
         for method in methods {
             match method {
-                // No state file is loaded, so there is no last address.
-                InitAddr::Last => {}
+                InitAddr::Last => {
+                    let loaded = self.loaded.as_ref();
+                    let Some(last) = loaded.and_then(|l| l.last_address.as_deref()) else {
+                        continue;
+                    };
+                    // `str2ip2()`: an address of the wanted family only.
+                    self.resolved = hap_core::addr::parse_ip(last, family, None);
+                    if self.resolved.is_some() {
+                        return true;
+                    }
+                    // C: ERR_WARN, which fails nothing later.
+                    failed = true;
+                }
                 // There is no host to look up before a record names one.
                 InitAddr::Libc if service => {}
                 InitAddr::Libc => {
