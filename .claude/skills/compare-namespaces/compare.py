@@ -506,6 +506,84 @@ def master_cli_line(b):
     return out
 
 
+
+def certificate():
+    pem = f"{TMP}/site.pem"
+    if not os.path.exists(pem):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                        "-nodes", "-days", "2", "-subj", "/CN=x", "-keyout", pem, "-out", f"{pem}.crt"],
+                       check=True, capture_output=True)
+        with open(pem, "a") as f:
+            f.write(open(f"{pem}.crt").read())
+    return pem
+
+
+@case
+def quic(b):
+    """A QUIC `bind` line and a QUIC server in namespaces, one talking to the other."""
+    pem = certificate()
+    cfg = """frontend f
+    bind 127.0.0.1:8000
+    use_backend y if { path /other }
+    default_backend x
+backend x
+    server s quic4@127.0.0.1:8443 ssl verify none namespace a
+backend y
+    server s quic4@127.0.0.1:8443 ssl verify none namespace *
+frontend q
+    bind quic4@127.0.0.1:8443 ssl crt PEM alpn h3 namespace a
+    http-request return status 200 lf-string "over %[ssl_fc_protocol] %[dst_is_local]" content-type text/plain
+""".replace("PEM", pem)
+    def act(_):
+        out = [lab.ask(None, 8000), lab.ask(None, 8000), lab.ask(None, 8000, path=b"/other")]
+        with lab.inns("a"):
+            udp = [l.split() for l in open("/proc/thread-self/net/udp").read().split("\n")[1:] if l]
+            # The listener; how long the connections' sockets last is timing.
+            out.append([f[1] for f in udp if f[2] == "00000000:0000"])
+        return out
+    out = []
+    # A connection's own socket is made where haproxy is, so with them nothing
+    # reaches a client of another namespace.
+    for extra in ("", "\n    tune.quic.fe.sock-per-conn force-off"):
+        one = run(b, cfg, act, wait=0.8, glob="    expose-experimental-directives" + extra)
+        one[-1] = "\n".join(sorted(l for l in one[-1].splitlines() if "WARNING" not in l))
+        out += one
+    return out
+
+
+@case
+def threads(b):
+    """Sockets of three namespaces made side by side on four threads."""
+    import collections, concurrent.futures
+    cfg = """frontend f
+    bind 127.0.0.1:8000
+    bind 127.0.0.1:8001 namespace a
+    use_backend in-a if { path /a }
+    use_backend in-b if { path /b }
+    default_backend own
+backend in-a
+    server s 127.0.0.1:9000 namespace a check inter 20
+backend in-b
+    server s 127.0.0.1:9000 namespace b check inter 20
+backend own
+    server s 127.0.0.1:9000 check inter 20
+"""
+    def act(p):
+        def one(i):
+            path = (b"/a", b"/b", b"/")[i % 3]
+            ns, port = ((None, 8000), ("a", 8001))[i % 2]
+            return (path, lab.ask(ns, port, path=path))
+        with concurrent.futures.ThreadPoolExecutor(10) as pool:
+            got = collections.Counter(pool.map(one, range(600)))
+        ours = os.readlink(f"/proc/{p.pid}/ns/net")
+        tasks = [os.readlink(f"/proc/{p.pid}/task/{t}/ns/net") for t in os.listdir(f"/proc/{p.pid}/task")]
+        here = os.readlink("/proc/thread-self/ns/net")
+        return [f"{k[0]} {k[1]} x{v}" for k, v in sorted(got.items())] + [
+            f"threads elsewhere: {sum(t != here for t in tasks)} of {len(tasks) > 1}"]
+    out = run(b, cfg, act, glob="    nbthread 4")
+    out[-1] = "\n".join(l for l in out[-1].splitlines() if "%" not in l and " T" not in l and "127.0.0.1" not in l and "WARNING" not in l)
+    return out
+
 failed = []
 for name, f in CASES.items():
     if ONLY and name not in ONLY:
