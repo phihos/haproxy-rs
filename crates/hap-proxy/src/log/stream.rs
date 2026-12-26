@@ -554,7 +554,8 @@ fn failed_session(
 /// The event of the handshake which `code` tells of (`connection.c`).
 fn note_handshake(session: &Session, code: ErrorCode) {
     let seen = match code {
-        ErrorCode::None => return,
+        // The socket has told of these.
+        ErrorCode::None | ErrorCode::SslEmpty | ErrorCode::SslAbort => return,
         ErrorCode::ProxyAbort | ErrorCode::CipAbort => event::TRUNCATED_SHUTR,
         _ => event::TRUNCATED_RCV_ERR,
     };

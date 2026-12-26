@@ -21,3 +21,6 @@ So a new way to end a stream needs a case in `ends.py` and a look at `conclude`,
 `ends.py` (copy to a scratch directory): run once with `../upstream/ref/haproxy`, once with `target/debug/haproxy`,
 `diff`. In `tcp` mode the `t:` cases print the line of the case before when the log is late: compare the set.
 The reference's answers shift with timing for a client which closes at once after its request.
+
+`h2tls.py` with `h2c.py` does the same for HTTP/2, TLS and PROXY protocol lines; make `s.pem` beside them with
+`openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=a`.

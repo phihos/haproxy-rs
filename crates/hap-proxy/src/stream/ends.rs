@@ -6,6 +6,7 @@
 use hap_core::term_events::{Place, TermLog, event};
 
 use super::Stream;
+use crate::session::ClientMux;
 
 /// The places above the sockets.
 #[derive(Debug, Default, Clone, Copy)]
@@ -32,12 +33,17 @@ struct Outline {
     response_rule: bool,
     close_delimited: bool,
     tcp: bool,
+    /// HTTP/2 or HTTP/3 on the client's side.
+    multiplexed: bool,
+    /// The client gave the stream up (`RST_STREAM`, `STOP_SENDING`).
+    client_reset: bool,
     /// Of a tunnel.
     server_first: bool,
 }
 
 /// Fills in what the end of the stream means for each place.
 pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: bool) {
+    let multiplexed = stream.pipe.is_none() && !matches!(stream.session.mux, ClientMux::H1(_));
     let outline = Outline {
         termination: stream.termination,
         closes,
@@ -45,6 +51,13 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         response_rule: stream.response_refused,
         close_delimited: stream.until_close || stream.server_cut,
         tcp: stream.pipe.is_some(),
+        multiplexed,
+        client_reset: multiplexed
+            && stream
+                .session
+                .mux
+                .facts()
+                .is_some_and(|f| f.abort.is_some()),
         server_first: stream.pipe.as_ref().is_some_and(|p| p.server_left_first()),
     };
     let socket = stream.session.probe.as_ref();
@@ -88,8 +101,28 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             connected,
         );
     } else {
-        // What the client did, if that is what ended the stream.
-        if cause == b'C' && (eos || reset) {
+        // What the client did, if that is what ended the stream. A stream
+        // of HTTP/2 or HTTP/3 is told of its own end by the connection.
+        if cause == b'C' && outline.multiplexed {
+            let endpoint = match (eos, reset) {
+                (_, true) => Some(event::RCV_ERR),
+                (true, _) => Some(event::SHUTR),
+                _ if outline.client_reset => {
+                    client(Place::Endpoint, event::RESET_RECEIVED, &mut ends);
+                    Some(event::SHUTR)
+                }
+                _ => None,
+            };
+            if let Some(endpoint) = endpoint {
+                client(Place::Endpoint, endpoint, &mut ends);
+                client(Place::Stream, event::SHUTR, &mut ends);
+            }
+            if reset {
+                client(Place::Mux, event::TRUNCATED_RCV_ERR, &mut ends);
+            } else if eos {
+                client(Place::Mux, event::TRUNCATED_SHUTR, &mut ends);
+            }
+        } else if cause == b'C' && (eos || reset) {
             let (endpoint, seen, mux) = match (reset, outline.request_complete) {
                 (false, true) => (Some(event::SHUTR), event::SHUTR, Some(event::SHUTR)),
                 (false, false) => (
@@ -187,7 +220,8 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     let closes = if outline.tcp {
         true
     } else {
-        outline.closes && cause != b'c'
+        // The connection of a multiplexed stream outlives it.
+        outline.closes && cause != b'c' && !outline.multiplexed
     };
     if closes {
         if !outline.tcp {

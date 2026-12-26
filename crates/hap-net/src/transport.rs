@@ -526,6 +526,10 @@ impl Transport {
             && !(event == event::SND_ERR && ending.events.get().has(event::RCV_ERR))
         {
             ending.events.report(Place::Fd, false, event);
+            // `ssl_sock` notes the error which the socket under it had.
+            if self.tls.is_some() && event == event::RCV_ERR {
+                ending.events.report(Place::Transport, false, event);
+            }
         }
     }
 
