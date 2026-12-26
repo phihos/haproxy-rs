@@ -13,6 +13,7 @@ use hap_http::h2::{
 };
 use hap_http::message::{Block, Message};
 use tokio::sync::Notify;
+use tokio::task::yield_now;
 use tokio::time::timeout;
 
 use super::conn::{ErrorCode, Link, Phase, State};
@@ -159,10 +160,6 @@ pub struct H2Request<'a> {
     hardening: (Hardening, Hardening),
 }
 
-/// How long a connection to a server which is there takes, more than enough.
-/// A stream which waits longer is held up.
-const CONNECTING: Duration = Duration::from_millis(10);
-
 /// What one look at the receive queue gave.
 enum Taken {
     Something,
@@ -294,9 +291,14 @@ impl Request for H2Request<'_> {
             };
             if settled {
                 notify.notified().await;
-            } else if sent.is_some() || timeout(CONNECTING, notify.notified()).await.is_err() {
-                self.settle();
+                continue;
             }
+            // Watched for while a connection is opened: that gets one turn
+            // of the event loop, which one that is there needs.
+            if sent.is_none() {
+                yield_now().await;
+            }
+            self.settle();
         }
     }
 

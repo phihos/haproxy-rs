@@ -835,9 +835,16 @@ async fn connect_failed<C: Client>(
             }
         }
     };
+    // A CONNECT ends with its head, so a client which leaves it is seen among
+    // what would go through the tunnel (`http_request_forward_body`).
+    let connect = stream
+        .request
+        .request_line()
+        .is_some_and(|line| line.method == Method::Connect);
     let termination = match failure {
         server::Failure::Timeout => b"sC",
         server::Failure::Refused | server::Failure::WrongName => b"SC",
+        server::Failure::Aborted if connect => b"CD",
         server::Failure::Aborted => b"CC",
     };
     stream.end(termination);

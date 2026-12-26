@@ -223,8 +223,8 @@ pub struct H2s {
     pub rx: Received,
     /// The stream task has started.
     pub started: bool,
-    /// It has got as far as forwarding its request, or is being held up: what
-    /// it has not taken of it is as good as taken (see the demultiplexer's
+    /// It has got as far as connecting to a server, forwarding its request or
+    /// waiting for something: what it has not taken of it is as good as taken (see the demultiplexer's
     /// trailers).
     pub settled: bool,
     /// The client can no longer be heard from: it reset the stream, the
