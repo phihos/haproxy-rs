@@ -1,6 +1,6 @@
 //! `acme <name>` sections. They are read and checked, and the account key is
-//! loaded or made as C does. The runtime asks for certificates with `http-01`;
-//! a start with a section it cannot do that for is refused.
+//! loaded or made as C does. A start with a section whose keys the runtime
+//! cannot make is refused.
 //! C: acme.c: cfg_parse_acme(), cfg_postsection_acme(),
 //! cfg_postparser_acme()
 
@@ -825,9 +825,6 @@ fn close(context: &mut Context) -> ErrorCode {
 
 /// What the runtime cannot do for this section, which refuses the start.
 fn unserved(context: &mut Context, section: &AcmeSection) {
-    if !section.challenge.eq_ignore_ascii_case(b"http-01") {
-        context.not_served(&cat(&[b"challenge ", &section.challenge]));
-    }
     if !section.reuse_key && key_kind(section.key).is_none() {
         context.not_served(b"acme keytype, bits or curves");
     }

@@ -148,6 +148,21 @@ pub enum Status {
     Other,
 }
 
+impl Status {
+    /// Its number in C (`RSLV_STATUS_*`).
+    pub fn number(self) -> u8 {
+        match self {
+            Status::None => 0,
+            Status::Valid => 1,
+            Status::Invalid => 2,
+            Status::Nx => 4,
+            Status::Refused => 5,
+            Status::Timeout => 6,
+            Status::Other => 7,
+        }
+    }
+}
+
 /// Which list a resolution is in, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -179,6 +194,12 @@ pub struct Resolution {
     place: Place,
 }
 
+/// What a [`Requester::Text`] is told.
+pub trait Text: std::fmt::Debug + Send + Sync {
+    /// The texts of an answer, or why there is none (`RSLV_STATUS_*`).
+    fn answered(&self, texts: Result<Vec<Vec<u8>>, u8>);
+}
+
 /// Who wants a resolution.
 #[derive(Debug, Clone)]
 pub enum Requester {
@@ -186,6 +207,8 @@ pub enum Requester {
     Srvrq(usize),
     /// A stream, which is woken when it is over.
     Stream(Arc<Notify>),
+    /// One who reads the `TXT` records, and is told of every end.
+    Text(Arc<dyn Text>),
 }
 
 #[derive(Debug)]
@@ -540,7 +563,8 @@ impl Engine {
         let Some(request) = self.requests.get(&request) else {
             return;
         };
-        let stream = matches!(request.owner, Requester::Stream(_));
+        // Only a server's resolution is made to run at once.
+        let server = matches!(request.owner, Requester::Server(_) | Requester::Srvrq(_));
         let Some(resolution) = request
             .resolution
             .and_then(|id| self.resolutions.get_mut(&id))
@@ -551,7 +575,7 @@ impl Engine {
             .last_resolution
             .is_some_and(|last| last + u64::from(self.config.hold.valid) > now);
         if self.expire.is_none() || resolution.status != Status::Valid || !fresh {
-            if !resolution.running && !stream {
+            if !resolution.running && server {
                 resolution.last_resolution = None;
             }
             self.wake = true;
@@ -840,7 +864,7 @@ impl Engine {
             |request| match self.requests.get(request).map(|r| &r.owner) {
                 Some(Requester::Server(server)) => !world.stopped(server.0),
                 Some(Requester::Srvrq(at)) => !world.stopped(self.srvrqs[*at].proxy),
-                Some(Requester::Stream(_)) => true,
+                Some(Requester::Stream(_) | Requester::Text(_)) => true,
                 None => false,
             },
         )

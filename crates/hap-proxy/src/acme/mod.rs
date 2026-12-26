@@ -6,21 +6,31 @@
 //! certificate which every `bind` line that uses it can serve takes the place
 //! of the old one.
 //!
-//! Of the challenges, `http-01` is answered: the token goes into the map of
-//! the section, from which a rule of the configuration serves it.
+//! For `http-01` the token goes into the map of the section, from which a
+//! rule of the configuration serves it. For `dns-01` and `dns-persist-01` the
+//! task says which record it wants, and waits for the operator, a delay or the
+//! record itself ([`dns`]).
 //!
 //! # What bounds memory
 //!
 //! The registry has one entry for a certificate at most, which is removed when
 //! its task ends ([`Running`]), as are the tokens it put into the map. A task
-//! holds at most a buffer of each answer.
+//! holds at most a buffer of each answer, and at most a thousand
+//! authorizations for each of five tries. Its lookups leave the resolver when
+//! they have all ended, or with the task.
+//!
+//! A task may wait for good: for `acme challenge_ready`, or where its
+//! conditions can no longer all hold. That is one task for a certificate.
 
+mod challenge;
+mod dns;
 mod jws;
 mod messages;
+mod progress;
 pub(crate) mod schedule;
 mod task;
 
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,8 +51,8 @@ const NOTICE: u8 = 5;
 /// How often the certificates are looked at.
 const PERIOD: Duration = Duration::from_secs(12 * 60 * 60);
 
-/// The names of the certificates whose task runs (`acme_tasks`).
-type Registry = Arc<Mutex<BTreeSet<Vec<u8>>>>;
+use progress::{Progress, Registry, Section};
+pub(crate) use progress::NotReady;
 
 /// A certificate's place in the registry, given up when its task ends.
 struct Running {
@@ -59,7 +69,7 @@ impl Drop for Running {
 /// What the runtime keeps for ACME.
 pub(crate) struct Acme {
     /// The sections of the configuration.
-    sections: Vec<Arc<AcmeSection>>,
+    sections: Vec<Arc<Section>>,
     /// `acme.scheduler auto`
     pub(crate) scheduler: bool,
     tasks: Registry,
@@ -78,7 +88,10 @@ impl Acme {
     pub fn new(sections: &[AcmeSection], scheduler: bool) -> Acme {
         let (start, started) = mpsc::unbounded_channel();
         Acme {
-            sections: sections.iter().cloned().map(Arc::new).collect(),
+            sections: sections
+                .iter()
+                .map(|s| Arc::new(Section::new(s.clone())))
+                .collect(),
             scheduler,
             tasks: Registry::default(),
             start,
@@ -87,7 +100,12 @@ impl Acme {
     }
 
     pub fn running(&self, certificate: &[u8]) -> bool {
-        self.tasks.lock().contains(certificate)
+        self.tasks.lock().contains_key(certificate)
+    }
+
+    /// `acme challenge_ready`: how many challenges are still to be.
+    pub fn challenge_ready(&self, certificate: &[u8], domain: &[u8]) -> Result<usize, NotReady> {
+        progress::challenge_ready(&self.tasks, certificate, domain)
     }
 }
 
@@ -186,22 +204,27 @@ pub(crate) fn start_task(
         .acme
         .sections
         .iter()
-        .find(|s| Some(&s.name[..]) == described.acme.as_deref());
+        .find(|s| Some(&s.config.name[..]) == described.acme.as_deref());
     let Some(section) = section else {
         let why = [b"No ACME configuration found for file '", name, b"'."].concat();
         return failed(&why);
     };
-    if !shared.acme.tasks.lock().insert(name.to_vec()) {
-        let why = [b"Task already exists for '", name, b"' certificate.\n"].concat();
-        return failed(&why);
-    }
+    let progress = Arc::new(Progress::new(section.clone()));
+    match shared.acme.tasks.lock().entry(name.to_vec()) {
+        Entry::Occupied(_) => {
+            let why = [b"Task already exists for '", name, b"' certificate.\n"].concat();
+            return failed(&why);
+        }
+        Entry::Vacant(free) => free.insert(progress.clone()),
+    };
     let running = Running {
         tasks: shared.acme.tasks.clone(),
         name: name.to_vec(),
     };
     let mut parts = parts.clone();
-    if !section.reuse_key {
-        let key = key_kind(section.key)
+    let config = &section.config;
+    if !config.reuse_key {
+        let key = key_kind(config.key)
             .and_then(generate_private_key)
             .and_then(|pem| key::read(&pem, &mut NoPhrase).ok());
         let Some(key) = key else {
@@ -219,7 +242,7 @@ pub(crate) fn start_task(
     let Some(request) = request else {
         return failed(b"Can't generate a CSR.");
     };
-    let Some(account) = section.account.as_ref().map(SigningKey::new) else {
+    let Some(account) = config.account.as_ref().map(SigningKey::new) else {
         return failed(b"");
     };
     log(
@@ -229,7 +252,7 @@ pub(crate) fn start_task(
     );
     let task = task::Task::new(
         running,
-        section.clone(),
+        progress,
         account,
         parts,
         request,

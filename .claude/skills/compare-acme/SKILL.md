@@ -15,6 +15,10 @@ Ten cases run side by side, the whole takes about five minutes.
 
 - `server.py` checks each JWS with openssl (the key of an account from its `jwk`), the binding of an external account,
   and the request for the certificate; it fetches the challenge from the proxy and signs with a CA of its own.
+- DNS challenges: a case with a `dns` key gets a `resolvers default` section pointing at a name server of the run
+  (`run.py`: `names()`, on compare-resolvers' `dns.py`), which answers the `TXT` records the server computed, or what the
+  dictionary says for a domain (`wrong`, `nx`, `silent`, `servfail`, `empty`, `two`, `("late", n, what)`). `dns01()` and
+  `persist()` in `cases.py` wait for the task's message before they say `acme challenge_ready`.
 - `cases.py`: a case is a `name`, fault `rules` of the server and what differs of the configuration (`section`, `store`,
   `load`, `global`, `contact`, `url`, `days`) or of what is done (`script`).
 - A rule: `{"on": "new-order", "nth": 1, "times": 1, "do": "status", "status": 503}`. `on` is the first part of the
@@ -25,6 +29,8 @@ Ten cases run side by side, the whole takes about five minutes.
 
 - Where `$ acme status` stands among the requests depends on how long the start of a task takes.
 - ECDSA certificates and signatures vary by a few bytes.
+- The answer of the last `acme challenge_ready` lands before or after the request it starts.
+- How often a failing lookup is tried within `dns-timeout` depends on where in a second the task began.
 - `dir-cut`: a server which cuts its answer gives status 0 or 200, by when the end is seen.
 
 ## In C

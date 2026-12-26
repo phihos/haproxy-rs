@@ -133,6 +133,13 @@ impl SigningKey {
         String::from_utf8_lossy(&hap_core::base64::encode_url(&digest)).into_owned()
     }
 
+    /// What the `TXT` record of an ACME `dns-01` challenge holds for `token`,
+    /// where this is the account's key and `thumbprint` its thumbprint.
+    pub fn txt_record(token: &[u8], thumbprint: &str) -> Vec<u8> {
+        let digest = Sha256::digest([token, b".", thumbprint.as_bytes()].concat());
+        hap_core::base64::encode_url(&digest)
+    }
+
     /// The `alg` of its signatures, `EVP_PKEY_to_jws_alg()`: `None` for a key
     /// of a curve no algorithm is named for.
     pub fn algorithm(&self) -> Option<&'static str> {

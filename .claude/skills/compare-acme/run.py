@@ -18,7 +18,9 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "compare-resolvers"))
 import cases  # noqa: E402
+import dns  # noqa: E402
 import server  # noqa: E402
 
 
@@ -58,6 +60,32 @@ def served(port):
     return f"chain of {count}: " + " ".join(text.decode().split())
 
 
+def names(srv, rules, asked):
+    """The name server of a case. `rules` says what a domain gets: `good`
+    (default), `wrong`, `nx`, `silent`, `servfail`, `empty`, `two` (a second,
+    wrong record before the right one) or ("late", N, what) for the queries
+    before the Nth."""
+    def answer(query, tcp, times):
+        asked.add((query.name, query.kind))
+        label, _, domain = query.name.partition(".")
+        what = rules.get(domain, "good")
+        if isinstance(what, tuple):
+            what = what[2] if times < what[1] else "good"
+        if what == "silent":
+            return []
+        if what in ("nx", "servfail"):
+            return [(0, dns.reply(query, rcode=3 if what == "nx" else 2))]
+        texts = []
+        if what == "wrong":
+            texts = ["not-the-token"]
+        elif what in ("good", "two"):
+            texts = (["something else"] if what == "two" else []) + \
+                (srv.records(domain) or ["issuer; accounturi=x"])
+        records = [dns.record(query.name, dns.TXT, bytes([len(t)]) + t.encode()) for t in texts]
+        return [(0, dns.reply(query, records))]
+    return dns.Server(answer)
+
+
 def one(binary, side, case, keep):
     d = tempfile.mkdtemp(prefix=f"acme-{case['name']}-{side}-")
     out = []
@@ -65,10 +93,14 @@ def one(binary, side, case, keep):
     acme_port, http_port, https_port = free_ports(3)
     say = out.append
     srv = server.Server(d, acme_port, http_port, rules=case.get("rules", ()),
-                        days=case.get("days", 90), say=say, eab_key=case.get("eab_key"))
+                        days=case.get("days", 90), say=say, eab_key=case.get("eab_key"),
+                        issuers=case.get("issuers", ("ca.example",)))
+    asked = set()
+    ns = names(srv, case["dns"], asked) if "dns" in case else None
     proc = None
     try:
-        config = cases.config(case, d, acme_port, http_port, https_port, srv)
+        config = cases.config(case, d, acme_port, http_port, https_port, srv,
+                              ns.port if ns else 0)
         with open(d + "/haproxy.cfg", "w") as f:
             f.write(config)
         proc = subprocess.Popen([binary, "-f", "haproxy.cfg", "-db"], cwd=d,
@@ -85,7 +117,7 @@ def one(binary, side, case, keep):
                 break
             time.sleep(0.05)
         if proc.poll() is None:
-            case.get("script", cases.renew)(Ctx(d, sock, https_port, srv, say, proc))
+            case.get("script", cases.renew)(Ctx(d, sock, https_port, srv, say, proc, log))
     except Exception as e:  # part of the result
         say(f"!!! {type(e).__name__}: {e}")
     finally:
@@ -101,6 +133,9 @@ def one(binary, side, case, keep):
                 say(f"!!! exited with {proc.returncode}")
             reader.join(5)
         srv.close()
+        if ns:
+            ns.stopped = True
+            say(f"=== asked {sorted(asked)}")
     checked = [line for line in out if line.startswith("--- validation")]
     out = [line for line in out if not line.startswith("--- validation")] + sorted(checked)
     say = out.append
@@ -113,7 +148,8 @@ def one(binary, side, case, keep):
 
 
 class Ctx:
-    def __init__(self, d, sock, https, srv, say, proc):
+    def __init__(self, d, sock, https, srv, say, proc, log):
+        self.log = log
         self.dir, self.sock, self.https, self.server = d, sock, https, srv
         self.say, self.proc = say, proc
 
@@ -127,6 +163,15 @@ class Ctx:
 
     def served(self):
         self.say("served: " + served(self.https))
+
+    def logged(self, what, count=1, limit=20):
+        """Until `count` lines of the log say `what`."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end and self.proc.poll() is None:
+            if sum(what in line for line in self.log) >= count:
+                return
+            time.sleep(0.1)
+        self.say(f"(no {count} lines of {what!r} after {limit}s)")
 
     def wait(self, limit=60, quiet=False):
         """Until no task runs."""
@@ -154,6 +199,9 @@ def normal(text, d, *ports):
     text = re.sub(r"\(\d+\) : ", "(pid) : ", text)
     text = re.sub(r"(<timers> \d+) \d+ (.*/cert/)", r"\1 <size> \2", text)
     text = re.sub(r"after [01]s$", "after ~0s", text, flags=re.M)
+    text = re.sub(r'((?:thumbprint |dns-01-record "|TXT record to "|expected "))[\w-]{43}',
+                  r"\1<digest>", text)
+    text = re.sub(r"^<0>[\dT:.+-]+ ", "<0><time> ", text, flags=re.M)
     return text
 
 

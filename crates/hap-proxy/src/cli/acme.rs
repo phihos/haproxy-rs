@@ -4,7 +4,7 @@
 use hap_config::bind::AccessLevel;
 
 use super::acme_store;
-use super::command::{Answer, Args, Client, Command, Reply, error};
+use super::command::{Answer, Args, Client, Command, Reply, error, info};
 use crate::acme::{schedule, start_task};
 
 pub(super) const COMMANDS: &[Command] = &[
@@ -96,15 +96,23 @@ fn challenge_ready(client: &mut Client, args: &Args<'_>) -> Answer {
             "Not enough parameters: \"acme challenge_ready <certfile> domain <domain>\"\n",
         ));
     }
-    // No challenge answered here waits for the operator.
-    Err(error(
-        [
+    let said = |parts: &[&[u8]]| parts.concat();
+    match client.shared.acme.challenge_ready(name, domain) {
+        Ok(0) => Ok(info(said(&[
+            b"'",
+            name,
+            b"' challenges ready! All challenges ready, starting challenges validation!",
+        ]))),
+        Ok(remain) => {
+            let tail = format!("' challenge(s) ready! Remaining challenges to deploy: {remain}");
+            Ok(info(said(&[b"'", name, tail.as_bytes()])))
+        }
+        Err(_) => Err(error(said(&[
             b"Couldn't find an ACME task using crt \"",
             name,
             b"\" and dns \"",
             domain,
             b"\" to set as ready!\n",
-        ]
-        .concat(),
-    ))
+        ]))),
+    }
 }

@@ -51,7 +51,7 @@ def other_pem(d):
                     d + "/other.pem", "-subj", "/CN=other", "-days", "30"], capture_output=True)
 
 
-def config(case, d, acme, http, https, srv):
+def config(case, d, acme, http, https, srv, ns=0):
     glob = case.get("global", "acme.scheduler off")
     section = case.get("section", "")
     store = case.get("store", 'domains "a.example.com,b.example.com"')
@@ -65,6 +65,11 @@ def config(case, d, acme, http, https, srv):
     url = case.get("url", f"http://127.0.0.1:{acme}{directory}")
     serve = case.get("serve", "%[path,field(-1,/)].%[path,field(-1,/),map(virt@acme)]\\n")
     case = dict(case, also=case.get("also", "").replace("$D", d))
+    resolvers = ""
+    if ns:
+        resolvers = f"resolvers default\n  nameserver n 127.0.0.1:{ns}\n" + \
+            case.get("resolvers", "  timeout retry 300ms\n  timeout resolve 300ms\n"
+                     "  resolve_retries 2\n  hold valid 100ms\n")
     return f"""global
   expose-experimental-directives
   log stdout format raw local0
@@ -75,7 +80,7 @@ defaults
   timeout connect 5s
   timeout client 30s
   timeout server 30s
-acme test
+{resolvers}acme test
   directory {url}
   {case.get("contact", "contact admin@example.com")}
   map virt@acme
@@ -193,3 +198,101 @@ CASES = [
     {"name": "scheduler", "global": "", "script": scheduled},
     {"name": "short-lived", "global": "", "days": 1, "script": scheduled},
 ]
+
+
+def ready(*commands, count=1, what="TXT record"):
+    """A script: renew, wait until the task says what it wants, then `commands`."""
+    def script(ctx):
+        ctx.cli(f"acme renew {ctx.dir}/site.pem")
+        ctx.logged(what, count)
+        time.sleep(0.5)
+        for command in commands:
+            ctx.cli(command.replace("$S", f"{ctx.dir}/site.pem"))
+            time.sleep(0.3)
+        ctx.wait(30)
+        ctx.cli("acme status")
+        ctx.cli("show events dpapi")
+        ctx.served()
+    return script
+
+
+def dns01(name, section="", dns=None, commands=None, count=2, **more):
+    more["name"] = name
+    more["section"] = "challenge dns-01\n  " + section
+    more["dns"] = dns or {}
+    if commands is None:
+        commands = ["acme challenge_ready $S domain a.example.com",
+                    "acme challenge_ready $S domain b.example.com"]
+    more["script"] = ready(*commands, count=count)
+    return more
+
+
+def persist(name, section="", dns=None, commands=(), count=2, **more):
+    more["name"] = name
+    more["section"] = "challenge dns-persist-01\n  " + section
+    more["dns"] = dns or {}
+    more["script"] = ready(*commands, count=count)
+    return more
+
+
+QUICK = "dns-delay 1\n  dns-timeout 3\n  "
+
+DNS_CASES = [
+    dns01("dns-cli"),
+    dns01("dns-cli-wrong-names", commands=[
+        "acme challenge_ready $S domain c.example.com",
+        "acme challenge_ready $S domain *.a.example.com",
+        "acme challenge_ready nothing domain a.example.com",
+        "acme challenge_ready $S domain a.example.com",
+        "acme challenge_ready $S domain a.example.com",
+        "acme status", "acme renew $S",
+        "acme challenge_ready $S anything b.example.com"]),
+    dns01("dns-cli-early", commands=["acme challenge_ready $S domain b.example.com",
+                                     "acme status"]),
+    dns01("dns-wildcard", store='domains "*.a.example.com,a.example.com"', commands=[
+        "acme challenge_ready $S domain a.example.com",
+        "acme challenge_ready $S domain *.a.example.com"]),
+    dns01("dns-provider", section='provider-name "my \\"dns\\""\n  acme-vars "k=v,l=\\"w\\""'),
+    dns01("dns-none", section="challenge-ready none", commands=[], count=0),
+    dns01("dns-delay-only", section="challenge-ready delay\n  dns-delay 2", commands=[], count=0),
+    dns01("dns-check", section=QUICK + "challenge-ready dns", commands=[], count=0),
+    dns01("dns-check-two", section=QUICK + "challenge-ready dns", commands=[], count=0,
+          dns={"a.example.com": "two"}),
+    dns01("dns-check-wrong", section=QUICK + "challenge-ready dns", commands=[], count=0,
+          dns={"a.example.com": "wrong", "b.example.com": "wrong"}),
+    dns01("dns-check-nx", section=QUICK + "challenge-ready dns", commands=[], count=0,
+          dns={"a.example.com": "nx", "b.example.com": "nx"}),
+    dns01("dns-check-one-silent", section=QUICK + "challenge-ready dns", commands=[], count=0,
+          dns={"b.example.com": "silent"}),
+    dns01("dns-check-servfail", section=QUICK + "challenge-ready dns", commands=[], count=0,
+          dns={"a.example.com": "servfail", "b.example.com": "empty"}),
+    dns01("dns-check-late", section=QUICK + "challenge-ready dns", commands=[], count=0,
+          dns={"a.example.com": ("late", 2, "wrong"), "b.example.com": ("late", 2, "wrong")}),
+    dns01("dns-all-conditions", section="challenge-ready cli,delay,dns\n  dns-delay 2"),
+    dns01("dns-cli-dns", section="challenge-ready cli,dns\n  dns-delay 1"),
+    dns01("dns-long-name", section="challenge-ready dns", commands=[], count=0,
+          store='domains "' + ".".join(["a" * 60] * 4) + '.com"'),
+    dns01("dns-bad-name", section="challenge-ready dns", commands=[], count=0,
+          store='domains "a..example.com"'),
+    with_case(dns01("dns-no-token"), rules=[{"on": "authz", "do": "patch", "add": SOON, "set": {
+        "challenges": [{"type": "dns-01", "url": "x"}]}}]),
+    with_case(dns01("dns-authz-valid", commands=["acme status"], count=0),
+              rules=[{"on": "authz", "do": "patch", "times": 2, "set": {"status": "valid"}}]),
+    persist("persist"),
+    persist("persist-wildcard", store='domains "*.a.example.com,b.example.com"'),
+    persist("persist-issuers", issuers=["ca.example", "other.example"]),
+    persist("persist-no-issuers", issuers=[], count=0),
+    persist("persist-eleven", issuers=[f"ca{i}.example" for i in range(11)], count=0),
+    persist("persist-ten", issuers=[f"ca{i}.example" for i in range(10)]),
+    persist("persist-number", issuers=["ca.example", 7], count=0),
+    persist("persist-nx", section=QUICK, dns={"a.example.com": "nx", "b.example.com": "nx"}),
+    persist("persist-one-nx", section=QUICK, dns={"b.example.com": "nx"}),
+    persist("persist-late", section=QUICK,
+            dns={"a.example.com": ("late", 1, "nx"), "b.example.com": ("late", 1, "nx")}),
+    persist("persist-cli", section="challenge-ready cli",
+            dns={"a.example.com": "nx", "b.example.com": "nx"}, commands=[
+                "acme challenge_ready $S domain a.example.com",
+                "acme challenge_ready $S domain b.example.com"]),
+]
+
+CASES += DNS_CASES

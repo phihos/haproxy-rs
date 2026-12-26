@@ -33,7 +33,7 @@ pub use answer::Families;
 use answer::{Preference, ServerId};
 use apply::Servers;
 pub use apply::{change_address, differences};
-pub use engine::Target;
+pub use engine::{Target, Text};
 use engine::{Config, Counters, Engine, Nameserver, Poll, Requester};
 use members::Member;
 use net::{Deliver, Endpoints, Net, Peer};
@@ -370,12 +370,72 @@ impl Resolve {
 
 impl Drop for Resolve {
     fn drop(&mut self) {
-        let request = self.request;
-        with_engine(&self.shared, self.section, |engine, world, now| {
-            engine.unlink(world, request, now);
-            engine.requests.remove(&request);
-        });
+        release(&self.shared, self.section, self.request);
     }
+}
+
+/// A resolution of the `TXT` records of a name, whose ends the reader is told
+/// of until this is dropped. C: `acme_rslv_start()`
+pub struct Lookup {
+    shared: Arc<Shared>,
+    section: usize,
+    request: u64,
+}
+
+impl std::fmt::Debug for Lookup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lookup")
+            .field("request", &self.request)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why there is no [`Lookup`].
+pub enum NoLookup {
+    Section,
+    Name,
+}
+
+impl Lookup {
+    pub fn new(
+        shared: &Arc<Shared>,
+        section: &[u8],
+        name: &[u8],
+        reader: Arc<dyn Text>,
+    ) -> Result<Lookup, NoLookup> {
+        let sections = &shared.resolvers.sections;
+        let section = sections
+            .iter()
+            .position(|s| s.name == section)
+            .ok_or(NoLookup::Section)?;
+        // `DNS_MAX_NAME_SIZE + 1`
+        let labels = wire::to_labels(name, 256).ok_or(NoLookup::Name)?;
+        let request = with_engine(shared, section, |engine, _, now| {
+            let request = engine.add_request(Requester::Text(reader));
+            engine.attach(request, Some(labels), wire::TYPE_TXT, now);
+            engine.trigger(request, now);
+            request
+        });
+        Ok(Lookup {
+            shared: shared.clone(),
+            section,
+            request,
+        })
+    }
+}
+
+impl Drop for Lookup {
+    fn drop(&mut self) {
+        release(&self.shared, self.section, self.request);
+    }
+}
+
+/// Takes a request off its resolution.
+fn release(shared: &Arc<Shared>, section: usize, request: u64) {
+    with_engine(shared, section, |engine, world, now| {
+        engine.unlink(world, request, now);
+        engine.requests.remove(&request);
+    });
 }
 
 /// What [`set_fqdn`] refuses.

@@ -91,9 +91,10 @@ def make_ca(workdir, name="ca"):
 
 class Server:
     def __init__(self, workdir, port, challenge_port, rules=(), days=90, say=print,
-                 eab_key=None):
+                 eab_key=None, issuers=("ca.example",)):
         self.workdir, self.port, self.challenge_port = workdir, port, challenge_port
         self.rules, self.days, self.say, self.eab_key = list(rules), days, say, eab_key
+        self.issuers = list(issuers)
         self.counts = {}
         self.nonce = 0
         self.nonces = set()
@@ -425,6 +426,8 @@ class Server:
             return 200, self.authorization(n), json_type
         if kind == "chall":
             a = self.authz[n]
+            parts = path.strip("/").split("/")
+            a["asked"] = parts[1] if len(parts) > 2 else "http-01"
             if payload is not None and a["status"] == "pending":
                 a["status"] = "processing"
                 threading.Thread(target=self.validate, args=(a, jwk), daemon=True).start()
@@ -459,15 +462,22 @@ class Server:
         out = {"status": a["status"] if a["status"] != "processing" else "pending",
                "identifier": {"type": a["type"], "value": a["name"]},
                "challenges": [{"type": "tls-alpn-01", "url": self.url("other", n), "token": "x"},
-                              self.challenge(n)]}
+                              self.challenge(n, "http-01"),
+                              self.challenge(n, "dns-01"),
+                              self.challenge(n, "dns-persist-01")]}
         if a["wildcard"]:
             out["wildcard"] = True
         return out
 
-    def challenge(self, n):
+    def challenge(self, n, kind=None):
         a = self.authz[n]
-        out = {"type": "http-01", "url": self.url("chall", n), "status": a["status"],
-               "token": a["token"]}
+        kind = kind or a.get("asked", "http-01")
+        # The URL says which kind is put to the server.
+        url = self.url("chall", n) if kind == "http-01" else self.url("chall", kind, n)
+        out = {"type": kind, "url": url, "status": a["status"], "token": a["token"]}
+        if kind == "dns-persist-01":
+            del out["token"]
+            out["issuer-domain-names"] = self.issuers
         if a["error"]:
             out["error"] = {"type": "urn:ietf:params:acme:error:unauthorized",
                             "detail": a["error"]}
@@ -475,6 +485,11 @@ class Server:
 
     def validate(self, a, jwk):
         time.sleep(0.3)
+        if a.get("asked", "http-01") != "http-01":
+            with self.lock:
+                a["status"] = "valid"
+                self.say(f"--- validation of {a['name']}: {a['asked']} taken")
+            return
         want = a["token"] + "." + (thumbprint(jwk) if jwk else "")
         url = f"http://127.0.0.1:{self.challenge_port}/.well-known/acme-challenge/{a['token']}"
         try:
@@ -487,6 +502,16 @@ class Server:
             else:
                 a["status"], a["error"] = "invalid", "wrong key authorization"
             self.say(f"--- validation of {a['name']}: {'valid' if got == want else 'INVALID ' + got!r}")
+
+    def records(self, name):
+        """The texts the `_acme-challenge` records of `name` are to hold."""
+        out = []
+        for a in self.authz:
+            jwk = self.accounts.get(a["account"])
+            if a["name"] == name and jwk:
+                text = f"{a['token']}.{thumbprint(jwk)}".encode()
+                out.append(b64(hashlib.sha256(text).digest()))
+        return out
 
     def sign(self, csr):
         d = self.workdir

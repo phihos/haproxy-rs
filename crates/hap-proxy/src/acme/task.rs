@@ -5,13 +5,14 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hap_config::sections::acme::AcmeSection;
 use hap_core::base64::encode_url;
 use hap_sample::pattern::Parser;
 use hap_tls::jose::SigningKey;
 use hap_tls::store::Parts;
 
+use super::dns::Pending;
 use super::messages::{Response, problem, refused, starts, string, value};
+use super::progress::{Progress, Readiness, Section};
 use super::{NOTICE, Running, jws, log};
 use crate::cli::acme_store;
 use crate::httpclient::{Body, Client, Event, Request};
@@ -25,13 +26,18 @@ const RETRIES: i32 = 5;
 const PAUSE: i32 = 5;
 
 #[derive(Clone, Copy, Debug)]
-enum State {
+pub(super) enum State {
     Resources,
     NewNonce,
     CheckAccount,
     NewAccount,
     NewOrder,
     Authorization,
+    InitialCheck,
+    CliWait,
+    InitialDelay,
+    RetryDelay,
+    Lookup,
     Challenge,
     CheckChallenge,
     Finalize,
@@ -40,7 +46,7 @@ enum State {
 }
 
 /// How a step ends.
-enum Step {
+pub(super) enum Step {
     /// On to the next, or to the same for the next authorization.
     Next(State),
     /// Again, after a while.
@@ -52,17 +58,18 @@ enum Step {
 }
 
 #[derive(Debug, Default)]
-struct Authorization {
+pub(super) struct Authorization {
     url: Vec<u8>,
-    challenge: Vec<u8>,
-    token: Option<Vec<u8>>,
+    pub challenge: Vec<u8>,
+    /// For `dns-01`, what the record holds.
+    pub token: Option<Vec<u8>>,
     validated: bool,
 }
 
 pub(super) struct Task {
     running: Running,
-    section: Arc<AcmeSection>,
-    account: SigningKey,
+    pub(super) section: Arc<Section>,
+    pub(super) account: SigningKey,
     /// The certificate as it is to be, with the new key.
     parts: Parts,
     request: Vec<u8>,
@@ -73,19 +80,24 @@ pub(super) struct Task {
     new_account: Vec<u8>,
     new_order: Vec<u8>,
     nonce: Option<Vec<u8>>,
-    kid: Option<Vec<u8>>,
+    pub(super) kid: Option<Vec<u8>>,
     order: Option<Vec<u8>>,
     /// The newest first, as C chains them.
-    authorizations: Vec<Authorization>,
+    pub(super) authorizations: Vec<Authorization>,
     /// The one being worked on.
-    at: usize,
+    pub(super) at: usize,
+    /// Their readiness, which others see and change.
+    pub(super) progress: Arc<Progress>,
+    pub(super) pending: Arc<Pending>,
+    /// When the lookups that `dns-timeout` bounds began, in seconds.
+    pub(super) first_lookup: Option<u32>,
     finalize: Vec<u8>,
     certificate: Option<Vec<u8>>,
     retry_after: i32,
 }
 
 /// Seconds as C makes a timer of them: what does not fit is now.
-fn pause(seconds: i32) -> Duration {
+pub(super) fn pause(seconds: i32) -> Duration {
     let millis = (seconds as u32).wrapping_mul(1000) as i32;
     Duration::from_millis(u64::try_from(millis).unwrap_or(0))
 }
@@ -93,7 +105,7 @@ fn pause(seconds: i32) -> Duration {
 impl Task {
     pub fn new(
         running: Running,
-        section: Arc<AcmeSection>,
+        progress: Arc<Progress>,
         account: SigningKey,
         parts: Parts,
         request: Vec<u8>,
@@ -102,7 +114,10 @@ impl Task {
     ) -> Task {
         Task {
             running,
-            section,
+            section: progress.section.clone(),
+            progress,
+            pending: Arc::default(),
+            first_lookup: None,
             account,
             parts,
             request,
@@ -164,13 +179,18 @@ impl Task {
         self.forget_tokens(&shared);
     }
 
+    /// The certificate's.
+    pub(super) fn name(&self) -> &[u8] {
+        &self.running.name
+    }
+
     fn say(&self, shared: &Shared, why: &[u8], end: &[u8]) {
         let name = &self.running.name;
         log(shared, NOTICE, &[b"acme: ", name, b": ", why, end]);
     }
 
     fn forget_tokens(&self, shared: &Shared) {
-        let Some(map) = &self.section.map else {
+        let Some(map) = &self.section.config.map else {
             return;
         };
         let Some(file) = shared.pattern_file(map) else {
@@ -181,8 +201,8 @@ impl Task {
         }
     }
 
-    fn add_token(&self, shared: &Shared, token: &[u8]) -> Result<(), Vec<u8>> {
-        let Some(map) = &self.section.map else {
+    pub(super) fn add_token(&self, shared: &Shared, token: &[u8]) -> Result<(), Vec<u8>> {
+        let Some(map) = &self.section.config.map else {
             return Ok(());
         };
         let thumbprint = self.account.thumbprint();
@@ -306,6 +326,11 @@ impl Task {
             State::NewAccount => self.account(shared, true).await,
             State::NewOrder => self.new_order(shared).await,
             State::Authorization => self.authorization(shared).await,
+            State::InitialCheck => self.initial_check(shared).await,
+            State::CliWait => self.cli_wait().await,
+            State::InitialDelay => self.initial_delay(shared).await,
+            State::RetryDelay => self.retry_delay(shared).await,
+            State::Lookup => self.resolve(shared).await,
             State::Challenge => self.challenge(shared).await,
             State::CheckChallenge => self.check_challenge(shared).await,
             State::Finalize => self.finalize(shared).await,
@@ -316,7 +341,7 @@ impl Task {
     }
 
     async fn resources(&mut self, shared: &Arc<Shared>) -> Result<Step, Step> {
-        let directory = self.section.directory.clone().unwrap_or_default();
+        let directory = self.section.config.directory.clone().unwrap_or_default();
         let response = self.exchange(shared, b"GET", &directory, None).await;
         let response = response.ok_or_else(|| Step::Retry(Vec::new()))?;
         let size = shared.global.tune.bufsize as usize;
@@ -359,7 +384,8 @@ impl Task {
     }
 
     async fn account(&mut self, shared: &Arc<Shared>, new: bool) -> Result<Step, Step> {
-        let section = self.section.clone();
+        let shared_section = self.section.clone();
+        let section = &shared_section.config;
         let payload = if new {
             let mut payload = b"{".to_vec();
             if let (Some(mac), Some(kid)) = (&section.eab_mac_key, &section.eab_key_id)
@@ -416,7 +442,7 @@ impl Task {
             payload.extend(entry.concat());
         }
         payload.extend_from_slice(b" ]");
-        if let Some(profile) = &self.section.profile {
+        if let Some(profile) = &self.section.config.profile {
             payload.extend([b", \"profile\": \"", &profile[..], b"\""].concat());
         }
         payload.extend_from_slice(b" }");
@@ -452,6 +478,8 @@ impl Task {
                 ..Authorization::default()
             };
             self.authorizations.insert(0, authorization);
+            let readiness = Readiness::default();
+            self.progress.state.lock().list.insert(0, readiness);
             self.at = 0;
         }
         if self.authorizations.is_empty() {
@@ -487,61 +515,40 @@ impl Task {
             Step::Retry([format!("couldn't get a {what}").as_bytes(), &tail].concat())
         };
         string(body, "$.identifier.type", size).ok_or_else(|| missing("type \"dns"))?;
-        string(body, "$.identifier.value", size).ok_or_else(|| missing("type \"dns"))?;
+        let dns = string(body, "$.identifier.value", size);
+        let dns = dns.ok_or_else(|| missing("type \"dns"))?;
+        let wildcard = value(body, "$.wildcard") == Some(b"true");
+        {
+            let mut state = self.progress.state.lock();
+            state.list[self.at].dns = dns;
+            state.list[self.at].wildcard = wildcard;
+        }
         let status = string(body, "$.status", size).ok_or_else(|| missing("\"status"))?;
         if starts(b"valid", &status) {
             self.authorizations[self.at].validated = true;
+            // There is nothing to wait for.
+            let cond = self.section.cond();
+            self.progress.state.lock().list[self.at].ready = cond;
         } else {
             self.choose_challenge(shared, body, &url, size)?;
         }
-        let next = self.advance(State::Authorization, State::Challenge);
+        let after = match self.section.config.challenge.eq_ignore_ascii_case(b"http-01") {
+            false if self.section.cond() != 0 => State::InitialCheck,
+            _ => State::Challenge,
+        };
+        let next = self.advance(State::Authorization, after);
         Ok(Step::Next(next))
-    }
-
-    /// Takes the challenge of the section's kind from the authorization and
-    /// prepares the answer to it.
-    fn choose_challenge(
-        &mut self,
-        shared: &Shared,
-        body: &[u8],
-        url: &[u8],
-        size: usize,
-    ) -> Result<(), Step> {
-        for number in 0.. {
-            if number >= 1000 {
-                return Err(Step::Retry(Vec::new()));
-            }
-            let Some(challenge) = value(body, &format!("$.challenges[{number}]")) else {
-                break;
-            };
-            let missing = |what: &str| {
-                let said = format!(
-                    "couldn't get a {what} in challenges[{number}] from Authorization URL \""
-                );
-                Step::Retry([said.as_bytes(), url, b"\""].concat())
-            };
-            let kind = string(challenge, "$.type", size);
-            let kind = kind.ok_or_else(|| missing("challenge type"))?;
-            if !starts(&self.section.challenge, &kind) {
-                continue;
-            }
-            let target = string(challenge, "$.url", size);
-            let target = target.ok_or_else(|| missing("challenge URL"))?;
-            let token = string(challenge, "$.token", size);
-            let token = token.ok_or_else(|| missing("token"))?;
-            let authorization = &mut self.authorizations[self.at];
-            authorization.challenge = target;
-            authorization.token = Some(token.clone());
-            self.add_token(shared, &token).map_err(Step::Retry)?;
-            break;
-        }
-        Ok(())
     }
 
     async fn challenge(&mut self, shared: &Arc<Shared>) -> Result<Step, Step> {
         if self.authorizations[self.at].validated {
             let next = self.advance(State::Challenge, State::CheckChallenge);
             return Ok(Step::Next(next));
+        }
+        // Until the conditions hold exactly; nothing but the command line
+        // wakes a task here.
+        while self.progress.state.lock().list[self.at].ready != self.section.cond() {
+            self.progress.wake.notified().await;
         }
         let url = self.authorizations[self.at].challenge.clone();
         let response = self.post(shared, &url, b"{}").await;

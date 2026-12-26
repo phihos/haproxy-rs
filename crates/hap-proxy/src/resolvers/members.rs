@@ -151,7 +151,7 @@ impl Engine {
                     self.clean_up(world, server, now);
                 }
             }
-            Requester::Stream(_) => {}
+            Requester::Stream(_) | Requester::Text(_) => {}
         }
     }
 
@@ -315,6 +315,12 @@ impl Engine {
                 self.take_address(world, id, server, nameserver, now);
             }
             Some(Requester::Stream(wake)) => wake.notify_one(),
+            Some(Requester::Text(reader)) => {
+                let records = self.resolutions.get(&id).map(|r| r.answers.records());
+                let texts = records.unwrap_or_default().iter();
+                let texts = texts.filter(|r| r.kind == wire::TYPE_TXT);
+                reader.answered(Ok(texts.map(|r| r.target().to_vec()).collect()));
+            }
             Some(Requester::Srvrq(_)) | None => {}
         }
     }
@@ -350,6 +356,10 @@ impl Engine {
                 self.detach(world, id, &owner, now);
             }
             Requester::Stream(wake) => wake.notify_one(),
+            Requester::Text(reader) => {
+                let status = self.resolutions.get(&id).map(|r| r.status);
+                reader.answered(Err(status.unwrap_or(Status::None).number()));
+            }
         }
         false
     }
