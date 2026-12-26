@@ -468,18 +468,21 @@ pub(super) async fn run(
                     &activity,
                     &sent
                 ),
-                closing(&activity, down(
-                    &shared,
-                    (reader, parser),
-                    &mut client_response,
-                    Splice {
-                        lane: lane_down,
-                        server: socket.as_ref(),
-                        proxies,
-                    },
+                closing(
                     &activity,
-                    &received
-                )),
+                    down(
+                        &shared,
+                        (reader, parser),
+                        &mut client_response,
+                        Splice {
+                            lane: lane_down,
+                            server: socket.as_ref(),
+                            proxies,
+                        },
+                        &activity,
+                        &received
+                    )
+                ),
             )
             .map(|_| ()),
             Server::H2(stream) => tokio::try_join!(
