@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::http_rules::TimeoutKind;
@@ -17,7 +18,7 @@ use tokio::task::spawn_local;
 use tokio::time::timeout;
 
 use super::{Body, Event, Head, Request};
-use crate::runtime::{Shared, ThreadInfo};
+use crate::runtime::{Shared, ThreadInfo, hard_stopped};
 use crate::session::{ClientMux, NO_LISTENER, Session};
 use crate::stream::client::{self, Client, RequestError, SendError};
 use crate::stream::{ForcedServer, Stream};
@@ -101,7 +102,9 @@ pub(super) fn spawn(
         caller.fill(&mut message);
     }
     let server_timeout = request.server_timeout;
+    let job = Job::new(shared.clone());
     spawn_local(async move {
+        let _job = job;
         let mut session = session(&shared, thread, proxy);
         shared.totals.lock().connections += 1;
         let mut stream = Stream::new(shared.clone(), &mut session, message, true);
@@ -118,8 +121,28 @@ pub(super) fn spawn(
         if server_timeout != 0 {
             stream.timeouts.set(TimeoutKind::Server, server_timeout);
         }
-        stream.run(&mut caller).await;
+        tokio::select! {
+            _ = stream.run(&mut caller) => {}
+            () = hard_stopped() => {}
+        }
     });
+}
+
+/// What a soft stop waits for while a request is under way, as it does for any session.
+struct Job(Arc<Shared>);
+
+impl Job {
+    fn new(shared: Arc<Shared>) -> Job {
+        shared.jobs.fetch_add(1, Ordering::AcqRel);
+        Job(shared)
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.0.jobs.fetch_sub(1, Ordering::AcqRel);
+        self.0.released.notify_waiters();
+    }
 }
 
 /// What is left of the request's body.
