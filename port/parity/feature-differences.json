@@ -8,11 +8,9 @@
   "-DL",
   "-FCGI",
   "-GETADDRINFO",
-  "-HAVE_TCP_MD5SIG",
   "-KTLS",
   "-LIBCRYPT",
   "-LINUX_CAP",
-  "-LINUX_TPROXY",
   "-MATH",
   "-MINIDEBUG",
   "-NETFILTER",
@@ -24,7 +22,6 @@
   "-SHM_OPEN",
   "-TFO",
   "-THREAD_DUMP",
-  "-TPROXY",
   "-TRACE"
  ],
  "reference": [
@@ -36,11 +33,9 @@
   "+DL",
   "+FCGI",
   "+GETADDRINFO",
-  "+HAVE_TCP_MD5SIG",
   "+KTLS",
   "+LIBCRYPT",
   "+LINUX_CAP",
-  "+LINUX_TPROXY",
   "+MATH",
   "+MINIDEBUG",
   "+NETFILTER",
@@ -52,7 +47,6 @@
   "+SHM_OPEN",
   "+TFO",
   "+THREAD_DUMP",
-  "+TPROXY",
   "+TRACE"
  ]
 }

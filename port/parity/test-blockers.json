@@ -1,27 +1,19 @@
 [
  {
-  "alone": 11,
+  "alone": 9,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/proxy/cli_purge_backend.vtc",
    "reg-tests/cli/show_commands.vtc",
-   "reg-tests/connection/tcp_md5_signature.vtc"
+   "reg-tests/quic/show_ssl_ocspresponse.vtc",
+   "reg-tests/quic/ssl_crt-list_ciphersuites.vtc"
   ],
-  "tests": 11
+  "tests": 9
  },
  {
   "alone": 1,
   "cause": "feature PROMEX",
   "examples": [
    "reg-tests/contrib/prometheus.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "feature TPROXY",
-  "examples": [
-   "reg-tests/connection/http_reuse_be_transparent.vtc"
   ],
   "tests": 1
  },
