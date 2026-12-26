@@ -25,6 +25,14 @@ HTTP/2, TLS, compression, cache, queue, idle connections, TCP, errors, FastCGI, 
 prints each value of `show stat typed` and `show info typed` which differs, with connections still open (`held`) and
 after they are gone. A column nobody feeds shows at once; add a kind for a new one.
 
+What differs for a reason:
+
+- `TotalBytesOut`: the versions in `show info` have other lengths, and the two TLS libraries send other handshakes.
+- `h1_bytes_in` and `h1_bytes_out` with bodies beyond a buffer: C counts what its zero-copy forwarding passes twice.
+  With `tune.disable-fast-forward` in the reference's configuration they match.
+- `smax` on a loaded machine: C may accept the next connection before it has let go of the last one.
+- `option contstats` is read with connections held open; without it bytes are counted when a stream ends.
+
 ## The statistics page
 
 `scripts/stats_page.py <reference haproxy> target/debug/haproxy <config> [-r traffic.sh] "/stats" "-u a:b /stats;csv"`

@@ -232,6 +232,13 @@ A scripted server must serve further requests on a connection or close it: one w
 looks like a proxy which hangs on its next request, in the reference too (idle connections are reused across clients
 and across `core.httpclient` calls). A script's local variable which still refers to a socket keeps it open.
 
+## What a request costs
+
+`scripts/reqcost.py <haproxy> keep|close` prints processor time per request, which holds still on a shared machine
+where requests a second do not. To measure an older commit, `git archive <commit> | tar -x` into a scratch directory
+and build there with a `CARGO_TARGET_DIR` of your own; `touch` every `.rs` file of each tree first, or cargo takes the
+build of the tree before for fresh (the files carry the commit's time).
+
 ## The proxy's own HTTP client
 
 Drive it through `expert-mode on; httpclient GET URL` on an admin stats socket, or through a Lua task, action and
