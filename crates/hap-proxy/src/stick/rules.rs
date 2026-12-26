@@ -3,6 +3,7 @@
 //! C: stream.c: process_sticking_rules, sticking_rule_find_target,
 //! process_store_rules
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use hap_config::proxy::stick::{StickKind, StickRule};
@@ -72,15 +73,30 @@ fn table_of(stream: &Stream<'_>, rule: &StickRule) -> Option<Arc<Table>> {
 fn address_key(stream: &Stream<'_>, server: usize) -> Option<Vec<u8>> {
     use hap_core::addr::Address;
     let settings = stream.shared.states[stream.backend].servers[server].settings();
-    let port = settings.port;
-    let mapped = if settings.map_ports { "+" } else { "" };
     let ip = match &settings.address {
-        Address::V4(ip) => ip.to_string(),
-        Address::V6(ip) => ip.to_string(),
+        Address::V4(ip) => IpAddr::V4(*ip),
+        Address::V6(ip) => IpAddr::V6(*ip),
         Address::Unix(path) => return Some(path.clone()),
+        Address::Abns(name) | Address::Abnsz(name) => {
+            let name = name.split(|&c| c == 0).next().unwrap_or_default();
+            return Some([b"abns@", name].concat());
+        }
+        Address::Sockpair(fd) => return Some(format!("sockpair@{fd}").into_bytes()),
         _ => return None,
     };
-    Some(format!("{ip}:{mapped}{port}").into_bytes())
+    let ip = hap_core::ip::format_ip(ip);
+    let port = settings.port;
+    if !settings.map_ports {
+        return Some(format!("{ip}:{port}").into_bytes());
+    }
+    // An offset to the client's port keeps its sign.
+    let configured = &stream.shared.proxies[stream.backend].servers[server].address;
+    let offset = if configured.port as u16 == port {
+        configured.port
+    } else {
+        i32::from(port)
+    };
+    Some(format!("{ip}:{offset:+}").into_bytes())
 }
 
 /// The server the entry names, by its key and else by its id.
