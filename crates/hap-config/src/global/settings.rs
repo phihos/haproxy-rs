@@ -327,6 +327,8 @@ pub struct Global {
     pub experimental_allowed: bool,
     /// `expose-deprecated-directives`
     pub deprecated_allowed: bool,
+    /// `set-var-fmt` lines of `global` run, each with a session of its own.
+    pub formatted_sets: u32,
     /// Something experimental was used.
     pub experimental_used: bool,
     /// Some keyword needs `CAP_NET_ADMIN` (`LSTCHK_NETADM`).
@@ -456,6 +458,7 @@ impl Default for Global {
             startup: Startup::default(),
             experimental_allowed: false,
             deprecated_allowed: false,
+            formatted_sets: 0,
             experimental_used: false,
             net_admin_needed: false,
             stick_counters: 3,

@@ -306,6 +306,10 @@ pub struct Shared {
     /// `tune.http.logurilen`
     pub uri_length: usize,
     pub proc_vars: Mutex<Vars>,
+    /// `Tainted`: what has been used that bug reports should know of.
+    pub tainted: AtomicU32,
+    /// `DebugCommandsIssued`
+    pub debug_commands: AtomicU32,
     pub var_limits: VarLimits,
     pub env: Environment,
     pub hostname: Vec<u8>,

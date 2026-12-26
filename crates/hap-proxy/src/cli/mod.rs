@@ -9,6 +9,7 @@
 mod backends;
 mod cache;
 pub(crate) mod command;
+mod debug;
 mod dynamic;
 mod events;
 mod filters;
@@ -24,6 +25,7 @@ pub(crate) use servers::weight;
 pub(crate) mod ssl;
 pub(crate) mod stats;
 mod tables;
+mod vars;
 mod wait;
 
 pub(crate) use proxies::announce;

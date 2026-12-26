@@ -312,6 +312,16 @@ impl Proxy {
         Proxy::new(b"CFG", Caps::empty(), 0)
     }
 
+    /// What expressions of the command line are parsed against.
+    pub(crate) fn of_cli() -> Proxy {
+        Proxy::new(b"CLI", Caps::empty(), 0)
+    }
+
+    /// The names and regular expressions left to resolve.
+    pub(crate) fn take_late_arguments(&mut self) -> Vec<hap_sample::LateArg> {
+        std::mem::take(&mut self.bad_regexes)
+    }
+
     /// The steps a stream of this frontend is logged at, one bit per step
     /// name and none for all of them, if `log-steps` decides that rather than
     /// what the formats wait for. `option logasap` takes it back (C: `to_log`

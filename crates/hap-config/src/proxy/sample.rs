@@ -36,6 +36,8 @@ pub struct SampleState {
     pub unserved: Unserved,
     /// All sinks, which the `debug` converter names too.
     pub sinks: Sinks,
+    /// Lines are read while the process runs.
+    pub running: bool,
 }
 
 /// Runs `parse` with the ACLs of `proxy` and prints what it warned about.
@@ -131,6 +133,7 @@ impl Surroundings<'_> {
             backend: proxy.caps.contains(Caps::BE),
         });
         env.bufsize = self.bufsize;
+        env.running = state.running;
         env.deprecated_allowed = self.deprecated_allowed;
         env.patterns = std::mem::take(&mut state.patterns);
         env.vars = std::mem::take(&mut state.vars);

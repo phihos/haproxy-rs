@@ -2,6 +2,7 @@
 //! C: cli.c: cli_process_cmdline, cli_gen_usage_msg
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::bind::{AccessLevel, SeverityOutput};
@@ -9,10 +10,9 @@ use hap_core::fingerprint::Fingerprint;
 
 use super::input::{self, Command as Line};
 use super::{
-    backends, cache, dynamic,
+    backends, cache, debug, dynamic,
     events::{self, Follow},
-    filters, general, patterns, peers, persistence, proxies, resolvers, servers, ssl, stats,
-    tables, wait,
+    filters, general, patterns, peers, persistence, proxies, resolvers, servers, ssl, stats, tables, wait, vars,
 };
 use crate::runtime::Shared;
 
@@ -99,7 +99,6 @@ impl Args<'_> {
 
 /// What a command asks of its client's mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // for the commands of later items
 pub(super) enum Restriction {
     None,
     Expert,
@@ -149,6 +148,8 @@ pub(super) const TABLES: &[&[Command]] = &[
     events::COMMANDS,
     ssl::COMMANDS,
     wait::COMMANDS,
+    vars::COMMANDS,
+    debug::COMMANDS,
 ];
 
 fn all() -> impl Iterator<Item = &'static Command> + Clone {
@@ -280,6 +281,12 @@ impl Client {
         let Some(command) = found else {
             return info(self.usage(&args));
         };
+        // C marks the process when such a command runs (`mark_tainted`).
+        let mark = match command.restriction {
+            Restriction::None => 0,
+            Restriction::Expert => 0x4,
+            Restriction::Experimental => 0x8,
+        };
         match command.restriction {
             Restriction::Expert if !self.expert => {
                 return error("This command is restricted to expert mode only.\n");
@@ -289,6 +296,7 @@ impl Client {
             }
             _ => {}
         }
+        self.shared.tainted.fetch_or(mark, Ordering::Relaxed);
         (command.run)(self, &args).unwrap_or_else(|stop| stop)
     }
 

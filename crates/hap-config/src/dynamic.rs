@@ -5,10 +5,12 @@
 use std::path::Path;
 
 use hap_core::slots::Slots;
+use hap_sample::vars::VarDesc;
 
 use crate::cond::Facts;
 use crate::diag::Diagnostics;
 use crate::env::Environment;
+pub use crate::global::variables::CliVariable;
 use crate::global::{Global, System};
 use crate::parse::{Context, ParseState, Statement};
 pub use crate::proxy::dynamic::{Backend, Failure};
@@ -55,6 +57,7 @@ impl Runtime {
         system: Box<dyn System + Send>,
     ) -> Runtime {
         proxies.list.clear();
+        proxies.sample.running = true;
         Runtime {
             facts,
             env,
@@ -95,6 +98,36 @@ impl Runtime {
             None => server,
         };
         (server, said)
+    }
+
+    /// The value `set var` gives a variable, and what was said of it.
+    pub fn variable(
+        &mut self,
+        name: &[u8],
+        value: &[u8],
+        formatted: bool,
+        declare: &mut dyn FnMut(&VarDesc) -> bool,
+    ) -> (Result<CliVariable, Option<Vec<u8>>>, Vec<Said>) {
+        let mut diag = Diagnostics::captured().0;
+        diag.quiet = true;
+        let made = self.with_context(&mut diag, |context| {
+            context.file = b"CLI";
+            crate::global::variables::cli_variable(context, name, value, formatted, declare)
+        });
+        let mut unserved = std::mem::take(&mut self.unserved);
+        unserved.append(std::mem::take(&mut self.proxies.sample.unserved));
+        let made = match unserved.settings().first() {
+            Some(setting) => {
+                let why = [
+                    b"'",
+                    &setting.keyword[..],
+                    b"' is not served yet by this implementation.",
+                ];
+                Err(Some(why.concat()))
+            }
+            None => made,
+        };
+        (made, said(&diag))
     }
 
     /// Whether a `defaults` section is called `name`.

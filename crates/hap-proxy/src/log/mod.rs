@@ -301,7 +301,7 @@ impl Logs {
             size: longest,
             tag: global.log_tag.clone().unwrap_or_else(program_name),
             host: global.log_send_hostname.clone(),
-            requests: AtomicU32::new(0),
+            requests: AtomicU32::new(global.formatted_sets),
             dropped: AtomicU64::new(0),
             complained: AtomicBool::new(false),
         }

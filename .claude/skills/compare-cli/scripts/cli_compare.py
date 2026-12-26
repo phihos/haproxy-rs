@@ -768,6 +768,25 @@ LOOK = [
     get("/?q=%3a%3a1&n=4&ip=10.1.1.1"),
 ]
 
+# `get var` and `set var`, and what `debug dev log` sends.
+CASES["vars"] = [
+    cli("get var;get var proc.a;get var sess.a;get var x;set var proc.a int(1)\n"),
+    cli("experimental-mode on -;set var;set var proc.a;set var x int(1);set var sess.x int(1);set var proc. int(1)\n"),
+    cli("experimental-mode on -;set var proc.a-b int(1);set var proc.n nothing(1);set var proc.n foo str(1);set var proc.n expr path\n"),
+    cli("experimental-mode on -;set var proc.a int(5);set var proc.b expr str(a),sha1;set var proc.c fmt x-%[var(proc.a)]-%ft/%B/%rt\n"),
+    cli("get var proc.a;get var proc.b;get var proc.c\n"),
+    cli("experimental-mode on -;set var proc.a,ifexists int(3);set var proc.d,ifexists int(3);set var proc.a,iflt int(1);set var proc.a,foo int(1)\n"),
+    cli("get var proc.a;get var proc.d\n"),
+    cli("experimental-mode on -;set var proc.e nbsrv(no);set var proc.e fmt %[table_cnt(no)]%[nbsrv(x)];set var proc.e fmt %[fe_name]\n"),
+    cli("experimental-mode on -;set var proc.e nbsrv(be);set var proc.f str(a),map(/etc/hostname)\n"),
+    cli("get var proc.e;get var proc.f\n"),
+    cli("get var proc.a\n", "usr"),
+    cli("show info\n", keep="Cum|Tainted|DebugCommands"),
+    cli("expert-mode on -;debug dev log hello  world\n"),
+    cli("debug dev log x\n"),
+    ("said",),
+]
+
 CASES["maps"] = [
     *all_of("show map", "show acl", f"show map {M}", f"show acl {A}", "show acl #2", "show acl #", "show map file@" + M,
             "show acl opt@" + A, "show map #2", "show acl #0", "show map #999", "show map #x", "show map nope",

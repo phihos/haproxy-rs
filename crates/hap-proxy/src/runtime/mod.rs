@@ -22,7 +22,7 @@ use nix::fcntl::{FcntlArg, fcntl};
 use tokio::sync::Notify;
 use tokio::task::{LocalSet, spawn_local};
 
-pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, is_untrusted};
+pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, Totals, is_untrusted};
 
 use signals::Event;
 pub(crate) use signals::Signals;
@@ -67,6 +67,12 @@ fn stop_hard() {
 thread_local! {
     static HARD_STOP: (Rc<Cell<bool>>, Rc<Notify>) = Default::default();
     static SEED: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
+    static CURRENT: Cell<ThreadInfo> = const { Cell::new(ThreadInfo { index: 0, group: 0 }) };
+}
+
+/// Where the calling thread is, for what has no connection to ask.
+pub(crate) fn current_thread() -> ThreadInfo {
+    CURRENT.get()
 }
 
 /// Seeds the calling thread's [`random`].
@@ -215,6 +221,7 @@ pub(crate) fn start(
         let builder = thread::Builder::new().name(format!("haproxy-{}", place.index + 1));
         handles.push(builder.spawn(move || {
             on_thread_start(place.index);
+            CURRENT.set(place);
             seed(shared.seed ^ (place.index as u64 + 1).wrapping_mul(0x2545_f491_4f6c_dd1d));
             run_thread(shared, place, all, queues, inbox, own);
             drop(alive);

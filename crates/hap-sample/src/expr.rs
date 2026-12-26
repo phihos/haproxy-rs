@@ -117,6 +117,9 @@ pub struct ParseEnv<'a> {
     pub context: ArgContext,
     /// `expose-deprecated-directives`.
     pub deprecated_allowed: bool,
+    /// The process serves already (C: no `MODE_STARTING`): a map is not
+    /// read any more.
+    pub running: bool,
     /// The certificates `jwt_*` converters name; none are known without.
     pub certificates: Option<&'a mut dyn JwtCertificates>,
     /// `tune.bufsize`.
@@ -162,6 +165,7 @@ impl<'a> ParseEnv<'a> {
             line: 0,
             context: ArgContext::default(),
             deprecated_allowed: false,
+            running: false,
             certificates: None,
             bufsize: 16384,
             resolve,

@@ -96,7 +96,7 @@ pub use stream::context::utc;
 
 use listener::Socket;
 use runtime::counters::Clock;
-use runtime::{ListenerState, ProxyState, Shared, State};
+use runtime::{ListenerState, ProxyState, Shared, State, Totals};
 
 /// What a socket listens for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -379,7 +379,11 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         listeners: Vec::new(),
         threads: threads.len() as u32,
         thread_groups: groups as u32,
-        totals: Mutex::default(),
+        // What `set-var-fmt` of `global` made counts as C counts it.
+        totals: Mutex::new(Totals {
+            connections: global.formatted_sets.into(),
+            ..Totals::default()
+        }),
         warnings: AtomicU32::new(setup.process.warnings),
         clock: Clock::new(),
         tables,
@@ -388,6 +392,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         max_fd: setup.max_fd,
         limits,
         proc_vars: Mutex::new(std::mem::take(&mut setup.vars)),
+        tainted: AtomicU32::new(global.experimental_used.into()),
+        debug_commands: AtomicU32::new(0),
         var_limits,
         env: std::mem::take(&mut setup.env),
         hostname: std::mem::take(&mut setup.hostname),

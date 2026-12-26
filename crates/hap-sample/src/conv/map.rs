@@ -78,6 +78,9 @@ pub(super) const TABLE: &[Conv] = &[
 /// Reads the map file of the first argument (`sample_load_map`).
 fn load(args: &mut [Arg], env: &mut ParseEnv<'_>, method: Match, output: T) -> Result<(), Vec<u8>> {
     let name = args.str_at(0).unwrap_or_default().to_vec();
+    if env.running {
+        return Err(b"map: cannot load map at runtime".to_vec());
+    }
     let file = env.patterns.load(&name, true, env.read_file)?;
     let usage = Usage {
         map: true,

@@ -95,6 +95,90 @@ fn parsing<'a>(context: &'a mut Context) -> Parsing<'a> {
     }
 }
 
+/// What `set var` of the command line asks for.
+pub struct CliVariable {
+    pub var: VarDesc,
+    pub conditions: u32,
+    pub value: VarValue,
+    /// The names which the value's expressions brought into being.
+    pub mentioned: Vec<VarDesc>,
+    /// Arguments which name proxies and such, to be resolved (`smp_resolve_args`).
+    pub late: Vec<hap_sample::LateArg>,
+}
+
+/// `set var <name> [fmt|expr] <value>` up to the point where the value is
+/// taken. `declare` makes a `proc` variable exist, which C does as soon as it
+/// has read the name. The error is `None` where C leaves no message.
+/// C: vars.c: vars_parse_cli_set_var(), parse_store()
+pub(crate) fn cli_variable(
+    context: &mut Context,
+    name: &[u8],
+    value: &[u8],
+    formatted: bool,
+    declare: &mut dyn FnMut(&VarDesc) -> bool,
+) -> Result<CliVariable, Option<Vec<u8>>> {
+    let keyword: &[u8] = if formatted {
+        b"set-var-fmt"
+    } else {
+        b"set-var"
+    };
+    let action = [keyword, b"(", name, b")"].concat();
+    let bare = name.split(|&c| c == b',').next().unwrap_or_default();
+    if let Err(None) = VarDesc::parse(bare) {
+        return Err(None);
+    }
+    // The names are kept by the runtime, not here.
+    context.proxies.sample.vars = Vars::default();
+    let state::VariableName {
+        var, conditions, ..
+    } = state::variable_name(context, &action).map_err(Some)?;
+    if var.scope == Scope::Proc && !declare(&var) {
+        return Err(None);
+    }
+    context.proxies.sample.vars = Vars::default();
+    let mut proxy = Proxy::of_cli();
+    let value = if formatted {
+        let format = with_env(context, &mut proxy, ArgContext::Cli, |env| {
+            logformat::compile(value, env, 0, val::CLI_PARSER)
+        })
+        .map_err(|error| Some(error.as_slice().to_vec()))?;
+        VarValue::Format(Box::new(format))
+    } else {
+        let expr = with_env(context, &mut proxy, ArgContext::Cli, |env| {
+            Expr::parse(&[value], &mut 0, env)
+        })
+        .map_err(|error| Some(error.as_slice().to_vec()))?;
+        if expr.fetch.places() & val::CLI_PARSER == 0 {
+            let from = source_names(expr.fetch.use_bits);
+            let tail = msg!(
+                "' extracts information from '{}', none of which is available here",
+                from
+            );
+            return Err(Some(
+                [b"fetch method '", &action[..], tail.as_slice()].concat(),
+            ));
+        }
+        VarValue::Expression(Box::new(expr))
+    };
+    let mentioned = std::mem::take(&mut context.proxies.sample.vars)
+        .entries()
+        .into_iter()
+        .map(|(name, _)| VarDesc::new(Scope::Proc, false, name))
+        .collect();
+    if var.scope != Scope::Proc {
+        let tail = [name, b"', only scope 'proc' is permitted here."].concat();
+        let head: &[u8] = b"'set var': cannot set variable '";
+        return Err(Some([head, &tail].concat()));
+    }
+    Ok(CliVariable {
+        var,
+        conditions,
+        value,
+        mentioned,
+        late: proxy.take_late_arguments(),
+    })
+}
+
 /// Sets `var` to what `value` gives, which may be nothing.
 fn store(context: &mut Context, var: &VarDesc, conditions: u32, value: &VarValue) {
     let mut parsing = parsing(context);
@@ -167,6 +251,9 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
             name,
             b"', only scope 'proc' is permitted in the global section.",
         ]));
+    }
+    if formatted {
+        context.global.formatted_sets += 1;
     }
     store(context, &var, conditions, &value);
     Ok(())
