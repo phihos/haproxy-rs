@@ -378,3 +378,26 @@ counted.
 A generator is only of use when C agrees with itself, so run it that way first. What made cases go by timing: writes
 split into several steps without a reason, health checks queried while one is under way, more than one stream of a
 connection compared in order, and the order in which a test server's threads note the end of connections.
+
+## Settings that are taken and then do nothing
+
+`-c` cannot see a value that is stored and never read, so the strictness figures say nothing about it.
+
+```sh
+python3 -B .claude/skills/compare-with-reference/scripts/unread_settings.py            # about a minute
+python3 -B .claude/skills/compare-with-reference/scripts/unread_settings.py --all --crate hap-config
+python3 -B .claude/skills/compare-with-reference/scripts/settings_act.py <reference haproxy> <our haproxy>
+python3 -B .claude/skills/compare-with-reference/scripts/settings_read.py <reference haproxy> <our haproxy>
+```
+
+`unread_settings.py` marks every field `#[deprecated]` for one `cargo check`, so the compiler names each use; it puts the
+sources back (commit first). Read `read: NONE` first. A field read only inside hap-config may still act, through a method
+the runtime calls, and one whose only reader compares it for a warning does not. It does not see a value that the parser
+never stores (look at `NoEffect`), nor one that only one protocol reads: take `--all` and look at which modules read a
+setting whose name does not say which protocol it is for. Ask C before fixing: many settings are only stored there too
+(`label`, `ca-sign-pass`, `option httplog clf`'s flag, `tune.rcvbuf.backend`).
+
+A setting that acts gets a case in `settings_act.py` (socket options show under `strace -e setsockopt`).
+`settings_read.py` sets one keyword each in `defaults` and says when a case would look the same without it. Without
+`balance first` or `balance source` the first server of a round robin is chosen at random in the reference: run it several
+times before calling a difference.
