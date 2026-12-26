@@ -27,8 +27,22 @@ pub struct Named {
     n: &'static str,
 }
 
-/// The binary curves, which nothing here computes with.
-const BINARY: [&str; 3] = ["1.3.132.0.", "1.2.840.10045.3.0.", "2.23.43.1.4."];
+/// Whether this is a binary curve OpenSSL has; nothing here computes with
+/// those.
+fn binary(oid: &str) -> bool {
+    let Some((arc, last)) = oid.rsplit_once('.') else {
+        return false;
+    };
+    let Ok(last) = last.parse::<u32>() else {
+        return false;
+    };
+    match arc {
+        "1.3.132.0" => matches!(last, 1..=5 | 15..=17 | 22..=27 | 36..=39),
+        "1.2.840.10045.3.0" => (1..=20).contains(&last),
+        "2.23.43.1.4" => matches!(last, 1 | 3..=5 | 10 | 11),
+        _ => false,
+    }
+}
 
 /// SM2, whose keys OpenSSL signs with in another way.
 const SM2: &str = "1.2.156.10197.1.301";
@@ -174,12 +188,7 @@ pub fn parameters(value: Value) -> Option<Parameters> {
             params,
         });
     }
-    // Not all of the first range are binary, but the prime ones are in the
-    // table.
-    BINARY
-        .iter()
-        .any(|range| oid.starts_with(range))
-        .then_some(Parameters::Binary)
+    binary(&oid).then_some(Parameters::Binary)
 }
 
 /// The arithmetic of one curve in numbers of `L` limbs.

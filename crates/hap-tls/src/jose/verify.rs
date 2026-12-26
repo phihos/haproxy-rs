@@ -138,12 +138,21 @@ fn elliptic(parameters: Value, point: &[u8]) -> Option<Kind> {
 #[derive(Clone, Debug)]
 pub struct VerifyKey(Kind);
 
+/// A `SEQUENCE` of `N` numbers and nothing else. OpenSSL reads such a number
+/// as unsigned whatever its first byte says (`x_bignum.c`).
 fn integers<const N: usize>(data: &[u8]) -> Option<[Vec<u8>; N]> {
-    let mut fields = Der::new(data).enter(der::SEQUENCE).ok()?;
+    let mut outer = Der::new(data);
+    let mut fields = outer.enter(der::SEQUENCE).ok()?;
+    outer.end().ok()?;
     let mut out = [const { Vec::new() }; N];
     for slot in &mut out {
-        *slot = der::magnitude(fields.expect(der::INTEGER).ok()?.content).to_vec();
+        let number = fields.field().ok()?;
+        if number.tag != der::INTEGER {
+            return None;
+        }
+        *slot = der::magnitude(number.content).to_vec();
     }
+    fields.end().ok()?;
     Some(out)
 }
 
@@ -157,6 +166,11 @@ fn explicit_algorithm<'a>(fields: &mut Der<'a>, n: u8) -> Option<Option<Der<'a>>
 }
 
 const SHA1: [u8; 5] = [0x2b, 0x0e, 0x03, 0x02, 0x1a];
+
+/// SHA-1 and the SHA-2 family.
+fn pss_digest(oid: &[u8]) -> bool {
+    oid == SHA1 || matches!(oid, [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 1..=6])
+}
 
 fn restriction(parameters: &[u8]) -> Option<Restriction> {
     let mut fields = Der::new(parameters);
@@ -182,6 +196,15 @@ fn restriction(parameters: &[u8]) -> Option<Restriction> {
     } else {
         20
     };
+    // `trailerField`, and nothing after it.
+    if fields.peek() == Some(context(3)) {
+        fields.expect(context(3)).ok()?;
+    }
+    fields.end().ok()?;
+    // The digests an RSASSA-PSS key may name.
+    if ![&hash, &mask_hash].iter().all(|oid| pss_digest(oid)) {
+        return None;
+    }
     Some(Restriction {
         hash,
         mask_hash,
@@ -192,10 +215,30 @@ fn restriction(parameters: &[u8]) -> Option<Restriction> {
 impl VerifyKey {
     /// A `SubjectPublicKeyInfo`.
     pub fn from_spki(spki: &[u8]) -> Option<VerifyKey> {
+        // OpenSSL's decoder wants every SEQUENCE used up, not the input.
         let mut info = Der::new(spki).enter(der::SEQUENCE).ok()?;
         let identifier = info.enter(der::SEQUENCE).ok()?;
+        let mut rest = identifier;
+        rest.expect(der::OID).ok()?;
+        if !rest.is_empty() {
+            let any = rest.field().ok()?;
+            // Universal types other than SEQUENCE and SET are never built of
+            // others.
+            if any.tag & 0xe0 == 0x20 && !matches!(any.tag, der::SEQUENCE | der::SET) {
+                return None;
+            }
+            der::primitive(any).ok()?;
+        }
+        rest.end().ok()?;
         let (algorithm, parameters) = Algorithm::parse(identifier).ok()?;
-        let key = info.expect(der::BIT_STRING).ok()?.content.get(1..)?;
+        let (&unused, key) = info.expect(der::BIT_STRING).ok()?.content.split_first()?;
+        info.end().ok()?;
+        // The unused bits of the last byte are cleared.
+        let mut key = key.to_vec();
+        if let Some(last) = key.last_mut() {
+            *last &= 0xff_u8.checked_shl(u32::from(unused)).unwrap_or(0);
+        }
+        let key = &key[..];
         let kind = match algorithm {
             Algorithm::Rsa => {
                 let [n, e] = integers(key)?;
@@ -208,14 +251,17 @@ impl VerifyKey {
                 let [n, e] = integers(key)?;
                 let restriction = match parameters {
                     Some(p) if p.tag == der::SEQUENCE => Some(restriction(p.content)?),
-                    _ => None,
+                    Some(_) => return None,
+                    None => None,
                 };
                 Kind::RsaPss { n, e, restriction }
             }
             Algorithm::Ec(_) => elliptic(parameters?, key)?,
             Algorithm::Dsa => {
                 let [p, q, g] = integers(parameters?.whole)?;
-                let y = Der::new(key).expect(der::INTEGER).ok()?.content;
+                let mut number = Der::new(key);
+                let y = number.expect(der::INTEGER).ok()?.content;
+                number.end().ok()?;
                 Kind::Dsa {
                     p,
                     q,
@@ -223,6 +269,7 @@ impl VerifyKey {
                     y: der::magnitude(y).to_vec(),
                 }
             }
+            Algorithm::Unknown => return None,
             _ => Kind::Other,
         };
         Some(VerifyKey(kind))
@@ -583,6 +630,21 @@ mod tests {
         // The algorithm does not fit the key.
         assert!(!ec.verify(Hash::Sha256, Scheme::Pkcs1, b"signed text", &hex(ECDSA)));
         assert!(!rsa.verify(Hash::Sha256, Scheme::Ecdsa, b"signed text", &hex(ECDSA)));
+    }
+
+    /// What OpenSSL's decoder lets pass in a public key, and what not.
+    #[test]
+    fn decoder() {
+        // A P-256 key.
+        let key = VerifyKey::from_spki(&hex(EC)).unwrap();
+        assert!(matches!(key.0, Kind::Ec { .. }));
+        let mut spki = hex(EC);
+        spki.extend([1, 2, 3]);
+        assert!(VerifyKey::from_spki(&spki).is_some());
+        // The algorithm 1.2.840.10045.2.9, which nothing is known of.
+        let mut spki = hex(EC);
+        spki[12] = 9;
+        assert!(VerifyKey::from_spki(&spki).is_none());
     }
 
     /// graviola answers what the slower path answers.
