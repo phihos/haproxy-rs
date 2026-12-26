@@ -38,6 +38,9 @@ pub struct SampleState {
     pub sinks: Sinks,
     /// Lines are read while the process runs.
     pub running: bool,
+    /// Where `ssl_*_session_key` and `ssl_*_unique_id` are used: the proxy,
+    /// the keyword and the place.
+    pub secret_uses: Vec<(Vec<u8>, &'static str, Vec<u8>, u32)>,
 }
 
 /// Runs `parse` with the ACLs of `proxy` and prints what it warned about.
@@ -151,6 +154,10 @@ impl Surroundings<'_> {
         }
         for keyword in env.unanswered.drain(..) {
             state.unserved.add(keyword.as_bytes(), self.file, self.line);
+        }
+        for keyword in env.connection_secrets.drain(..) {
+            let place = (proxy.name.clone(), keyword, self.file.to_vec(), self.line);
+            state.secret_uses.push(place);
         }
         for pattern in env.unrunnable.drain(..) {
             state.unserved.add_regex(&pattern, self.file, self.line);

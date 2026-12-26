@@ -26,8 +26,9 @@ pub struct Handshake<'a> {
     pub received: &'a [u8],
     /// Once it has completed.
     pub connection: Option<&'a rustls::CommonState>,
-    /// With `tune.ssl.keylog`.
     pub keys: Option<&'a Keys>,
+    /// `tune.ssl.keylog`
+    pub keylog: bool,
 }
 
 /// Why a handshake failed, as far as OpenSSL would name it: its number for
@@ -116,7 +117,12 @@ impl Connect {
             server_name: self.made.sni.clone(),
             client_random: offered.and_then(hello::client_random),
             server_random: answer.as_ref().map(|a| a.random),
-            secrets: seen.keys.map(Keys::secrets).unwrap_or_default(),
+            secrets: seen
+                .keys
+                .filter(|_| seen.keylog)
+                .map(Keys::secrets)
+                .unwrap_or_default(),
+            master_secret: seen.keys.and_then(Keys::master),
             ..ConnectionData::default()
         };
         let Some(connection) = seen.connection else {
@@ -142,6 +148,15 @@ impl Connect {
             .map(|g| u16::from(g.name()));
         data.alpn = connection.alpn_protocol().map(<[u8]>::to_vec);
         data.resumed = connection.handshake_kind() == Some(HandshakeKind::Resumed);
+        data.unique_id = seen.keys.zip(data.suite).and_then(|(keys, suite)| {
+            let handshake = crate::finished::Handshake {
+                from_client: seen.sent,
+                from_server: seen.received,
+                suite,
+                resumed: data.resumed,
+            };
+            keys.unique_id(&handshake, false)
+        });
         let chain = connection.peer_certificates().unwrap_or_default();
         data.peer = chain.first().and_then(|der| parsed(der));
         // A resumed session has the certificate without the chain.

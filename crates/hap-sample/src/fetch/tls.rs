@@ -7,7 +7,7 @@ use crate::args::{Arg, ArgType as A, Args, NONE, Spec};
 use crate::context::Context;
 use crate::expr::ParseEnv;
 use crate::place::use_ as U;
-use crate::registry::{Fetch, later_fetch, new_fetch, spec};
+use crate::registry::{Fetch, new_fetch, spec};
 use crate::sample::{Data, Sample, SmpType as T, flag};
 use hap_tls::connection::ConnectionData;
 use hap_tls::hello::Capture;
@@ -178,6 +178,30 @@ fn fc_session_id<const SERVER: bool>(_: &[Arg], smp: &mut Sample, ctx: &mut dyn 
             smp.flags |= flag::CONST;
             true
         }
+    })
+}
+
+/// The master secret. It is not asked for on a line which allows TLS 1.3,
+/// where OpenSSL has something else there.
+fn session_key<const SERVER: bool>(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    with::<SERVER>(smp, ctx, |smp, tls, _| {
+        tls.master_secret.as_ref().is_some_and(|key| {
+            binary(smp, key.clone()) && {
+                smp.flags |= flag::VOL_SESS;
+                true
+            }
+        })
+    })
+}
+
+fn unique_id<const SERVER: bool>(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    when_settled::<SERVER>(smp, ctx, |smp, tls, _| {
+        tls.unique_id.as_ref().is_some_and(|id| {
+            binary(smp, id.clone()) && {
+                smp.flags |= flag::VOL_SESS;
+                true
+            }
+        })
     })
 }
 
@@ -738,10 +762,10 @@ pub(super) const TABLE: &[Fetch] = &[
 
 #[rustfmt::skip]
 pub(super) const LATER: &[Fetch] = &[
-    later_fetch("ssl_bc_session_key", NONE, None, T::Bin, U::L5SRV),
-    later_fetch("ssl_bc_unique_id", NONE, None, T::Bin, U::L5SRV),
-    later_fetch("ssl_fc_session_key", NONE, None, T::Bin, U::L5CLI),
-    later_fetch("ssl_fc_unique_id", NONE, None, T::Bin, U::L5CLI),
+    new_fetch("ssl_bc_session_key", NONE, None, T::Bin, U::L5SRV, session_key::<true>),
+    new_fetch("ssl_bc_unique_id", NONE, None, T::Bin, U::L5SRV, unique_id::<true>),
+    new_fetch("ssl_fc_session_key", NONE, None, T::Bin, U::L5CLI, session_key::<false>),
+    new_fetch("ssl_fc_unique_id", NONE, None, T::Bin, U::L5CLI, unique_id::<false>),
 ];
 
 #[cfg(test)]

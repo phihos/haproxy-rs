@@ -11,9 +11,6 @@
 /// are written `%name`.
 #[rustfmt::skip]
 pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
-    ("TLS: the sample data of the connections (samples-tls)", &[
-        "ssl_bc_session_key", "ssl_bc_unique_id", "ssl_fc_session_key", "ssl_fc_unique_id",
-    ]),
     ("Internal state of the multiplexers and their events (term-events)", &[
         "bs.debug_str", "fc_saved_syn", "fs.debug_str", "term_events",
     ]),

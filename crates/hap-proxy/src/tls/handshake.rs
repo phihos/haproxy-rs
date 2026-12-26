@@ -8,6 +8,7 @@ use hap_config::proxy::Mode;
 use hap_net::{Choice, ErrorCode, HandshakeError, Transcript, Transport};
 use hap_tls::client::Reason;
 use hap_tls::connection::{ConnectionData, Early};
+use hap_tls::finished;
 use hap_tls::hello;
 use hap_tls::server::{Chosen, Outcome, Refusal};
 use hap_tls::x509::Certificate;
@@ -309,6 +310,15 @@ pub(crate) fn data(
         .filter(|_| !finite_field);
     data.alpn = connection.alpn_protocol().map(<[u8]>::to_vec);
     data.resumed = connection.handshake_kind() == Some(HandshakeKind::Resumed);
+    data.unique_id = chosen.zip(data.suite).and_then(|(chosen, suite)| {
+        let handshake = finished::Handshake {
+            from_client: &transcript.received,
+            from_server: &transcript.sent,
+            suite,
+            resumed: data.resumed,
+        };
+        chosen.keys.unique_id(&handshake, true)
+    });
     // OpenSSL gives a session of TLS 1.3 an identifier of its own, which
     // goes nowhere.
     data.session_id = if tls13 {

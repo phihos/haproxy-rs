@@ -13,7 +13,7 @@ use crate::env::Environment;
 use crate::filters::spoe;
 use crate::global::{Global, System};
 use crate::lexer::{self, Errors, MAX_WORDS, Parsed, Syntax};
-use crate::proxy::{self, Proxies};
+use crate::proxy::{self, Proxies, Proxy};
 use crate::registry;
 use crate::sections::{Sections, loggers};
 use crate::text::{c_str, cat};
@@ -292,6 +292,11 @@ impl Parser {
         for file in self.proxies.sample.patterns.files() {
             if let Some((pattern, file, line)) = file.unrunnable() {
                 self.unserved.add_regex(&pattern, &file, line);
+            }
+        }
+        for (proxy, keyword, file, line) in std::mem::take(&mut self.proxies.sample.secret_uses) {
+            if !answers_secrets(&self.proxies.list, &proxy, keyword) {
+                self.unserved.add(keyword.as_bytes(), &file, line);
             }
         }
         // Some expressions are only compiled by the checks.
@@ -1048,4 +1053,38 @@ impl File<'_, '_> {
 /// The variable whose name looks most like `word`.
 fn similar_variable<'e>(word: &[u8], env: &'e Environment) -> Option<&'e [u8]> {
     hap_core::fingerprint::best_match(word, env.names())
+}
+
+/// Whether the runtime answers `keyword`, one of `ssl_*_session_key` and
+/// `ssl_*_unique_id`, for the connections which the proxy `name` can ask
+/// about: those of its own lines, or of all lines if it has none. The session
+/// key is not had where TLS 1.3 is allowed, the unique id not over QUIC.
+fn answers_secrets(proxies: &[Proxy], name: &[u8], keyword: &str) -> bool {
+    let own: Vec<&Proxy> = proxies.iter().filter(|p| p.name == name).collect();
+    let all: Vec<&Proxy> = proxies.iter().collect();
+    let key = keyword.ends_with("session_key");
+    if keyword.starts_with("ssl_bc") {
+        let tls = |p: &&Proxy| p.servers.iter().any(|s| s.settings.ssl.enabled == 1);
+        let from = if own.iter().any(tls) { own } else { all };
+        from.iter().flat_map(|p| p.servers.iter()).all(|s| {
+            s.settings.ssl.enabled != 1
+                || if key {
+                    !s.settings.ssl.versions.served().1
+                } else {
+                    !s.settings.quic
+                }
+        })
+    } else {
+        let tls = |p: &&Proxy| p.binds.iter().any(|b| b.tls.enabled);
+        let from = if own.iter().any(tls) { own } else { all };
+        from.iter().flat_map(|p| &p.binds).all(|b| {
+            let entries = b.tls.instances.iter().map(|i| i.entry.settings.as_deref());
+            let tls13 = || {
+                std::iter::once(None)
+                    .chain(entries.clone())
+                    .any(|entry| b.tls_versions(entry).1)
+            };
+            !b.tls.enabled || if key { !tls13() } else { !b.quic_transport }
+        })
+    }
 }

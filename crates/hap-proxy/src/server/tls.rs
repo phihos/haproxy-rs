@@ -441,7 +441,7 @@ impl Attempt {
             connect: client.connect(name),
             header: header.to_vec(),
             transcript: Transcript::default(),
-            keys: shared.global.ssl.keylog.then(Arc::default),
+            keys: Some(Arc::default()),
             error: ErrorCode::None,
             reason: None,
             refused: false,
@@ -586,6 +586,7 @@ impl Attempt {
             received: &self.transcript.received,
             connection,
             keys: self.keys.as_deref(),
+            keylog: self.shared.global.ssl.keylog,
         });
         data.pending = pending && !data.established;
         if let Some(reason) = self.reason {

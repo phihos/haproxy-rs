@@ -241,6 +241,7 @@ fn seen(server: &Arc<ServerConfig>, client: &Client) -> (ConnectionData, Option<
         received: &received,
         connection: failed.is_none().then_some(&*near),
         keys: None,
+        keylog: false,
     });
     (data, reason)
 }

@@ -144,6 +144,9 @@ pub struct ParseEnv<'a> {
     pub acls: AclSet,
     /// The keywords used that the runtime cannot answer yet (see `served`).
     pub unanswered: Vec<&'static str>,
+    /// The fetches in use of which the runtime can answer only some
+    /// connections; the caller knows which ones there are.
+    pub connection_secrets: Vec<&'static str>,
     /// The regular expressions compiled which cannot be run.
     pub unrunnable: Vec<Vec<u8>>,
     /// The keywords scripts have registered so far.
@@ -178,6 +181,7 @@ impl<'a> ParseEnv<'a> {
             var_limits: VarLimits::default(),
             acls: AclSet::default(),
             unanswered: Vec::new(),
+            connection_secrets: Vec::new(),
             unrunnable: Vec::new(),
             keywords_of_scripts: Arc::default(),
             sinks: Vec::new(),
@@ -211,6 +215,16 @@ impl<'a> ParseEnv<'a> {
     /// Records that `keyword` is used, if the runtime cannot answer it.
     pub(crate) fn note_use(&mut self, keyword: &str) {
         self.unanswered.extend(crate::served::unanswered(keyword));
+        self.connection_secrets.extend(
+            [
+                "ssl_bc_session_key",
+                "ssl_bc_unique_id",
+                "ssl_fc_session_key",
+                "ssl_fc_unique_id",
+            ]
+            .into_iter()
+            .filter(|&name| name == keyword),
+        );
     }
 
     /// Names the keyword in the late messages of the arguments recorded since

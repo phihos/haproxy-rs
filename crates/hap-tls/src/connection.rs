@@ -70,6 +70,8 @@ pub struct ConnectionData {
     pub session_id: Vec<u8>,
     /// The master secret of TLS 1.2.
     pub master_secret: Option<Vec<u8>>,
+    /// A Finished message of the handshake, once it can be had.
+    pub unique_id: Option<Vec<u8>>,
     pub secrets: Secrets,
     /// The certificate served.
     pub own: Option<Arc<Certificate>>,

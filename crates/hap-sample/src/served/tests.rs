@@ -56,7 +56,7 @@ const ANSWERED: &[(&str, &str)] = &[
          ssl_fc_err ssl_fc_err_str ssl_fc_exporter_secret ssl_fc_extlist_bin ssl_fc_has_crt \
          ssl_fc_has_early ssl_fc_has_sni ssl_fc_is_resumed ssl_fc_npn ssl_fc_protocol \
          ssl_fc_protocol_hello_id ssl_fc_server_handshake_traffic_secret ssl_fc_server_random \
-         ssl_fc_server_traffic_secret_0 ssl_fc_session_id ssl_fc_sigalgs_bin ssl_fc_sni \
+         ssl_fc_server_traffic_secret_0 ssl_fc_session_id ssl_fc_session_key ssl_fc_unique_id ssl_fc_sigalgs_bin ssl_fc_sni \
          ssl_fc_supported_versions_bin ssl_fc_use_keysize fc_err fc_err_name fc_err_str curve2name \
          x509_v_err_str",
     ),
@@ -67,7 +67,7 @@ const ANSWERED: &[(&str, &str)] = &[
          ssl_bc_client_random ssl_bc_client_traffic_secret_0 ssl_bc_curve \
          ssl_bc_early_exporter_secret ssl_bc_err ssl_bc_err_str ssl_bc_exporter_secret \
          ssl_bc_is_resumed ssl_bc_npn ssl_bc_protocol ssl_bc_server_handshake_traffic_secret \
-         ssl_bc_server_random ssl_bc_server_traffic_secret_0 ssl_bc_session_id ssl_bc_sni \
+         ssl_bc_server_random ssl_bc_server_traffic_secret_0 ssl_bc_session_id ssl_bc_session_key ssl_bc_unique_id ssl_bc_sni \
          ssl_bc_use_keysize ssl_s_chain_der ssl_s_der ssl_s_i_dn ssl_s_key_alg ssl_s_notafter \
          ssl_s_notbefore ssl_s_s_dn ssl_s_serial ssl_s_sha1 ssl_s_sig_alg ssl_s_version",
     ),

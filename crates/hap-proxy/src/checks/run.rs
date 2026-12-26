@@ -744,7 +744,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 return Flow::Stop;
             };
             let mut with = client.connect(name.as_deref());
-            let keys = shared.global.ssl.keylog.then(Arc::<Keys>::default);
+            let keys = Some(Arc::<Keys>::default());
             let config = match &keys {
                 Some(keys) => with.logging(keys.clone()),
                 None => with.config.clone(),
@@ -762,6 +762,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                         received: &transcript.received,
                         connection: connection.tls().map(|c| &**c),
                         keys: keys.as_deref(),
+                        keylog: shared.global.ssl.keylog,
                     }));
                 }
                 Ok(Err(error)) => {
@@ -824,7 +825,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.stage = Stage::Handshake;
         self.ctx.peer = Some(peer);
         let mut with = client.connect(name.as_deref());
-        let keys = shared.global.ssl.keylog.then(Arc::<Keys>::default);
+        let keys = Some(Arc::<Keys>::default());
         let config = match &keys {
             Some(keys) => with.logging(keys.clone()),
             None => with.config.clone(),
@@ -878,6 +879,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             received: &shaken.transcript.received,
             connection: shaken.tls(),
             keys: keys.as_deref(),
+            keylog: shared.global.ssl.keylog,
         }));
         shaken.close(shared).await;
         (self.stage, self.secure, self.quic) = (Stage::Up, true, true);

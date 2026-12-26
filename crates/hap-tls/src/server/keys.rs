@@ -4,10 +4,13 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::connection::Secrets;
+use crate::finished::{self, Handshake, Secret};
 
 #[derive(Debug, Default)]
 struct Found {
     master: Option<Vec<u8>>,
+    /// The handshake traffic secrets of TLS 1.3, of the client and the server.
+    handshake: [Vec<u8>; 2],
     secrets: Secrets,
 }
 
@@ -27,6 +30,22 @@ impl Keys {
     pub fn secrets(&self) -> Secrets {
         self.lock().secrets.clone()
     }
+
+    /// The Finished which `ssl_fc_unique_id` and `ssl_bc_unique_id` answer
+    /// with, on the side of the server or the client: the first one of the
+    /// handshake for a server (`tls-unique`), and for a client the other one.
+    pub fn unique_id(&self, handshake: &Handshake, server_side: bool) -> Option<Vec<u8>> {
+        let found = self.lock();
+        let [client, server] = &found.handshake;
+        let secret = if client.is_empty() {
+            Secret::Tls12 {
+                master: found.master.as_deref()?,
+            }
+        } else {
+            Secret::Tls13 { client, server }
+        };
+        finished::finished(handshake, &secret, server_side == handshake.resumed)
+    }
 }
 
 impl rustls::KeyLog for Keys {
@@ -35,6 +54,11 @@ impl rustls::KeyLog for Keys {
         if label == "CLIENT_RANDOM" {
             found.master = Some(secret.to_vec());
             return;
+        }
+        match label {
+            "CLIENT_HANDSHAKE_TRAFFIC_SECRET" => found.handshake[0] = secret.to_vec(),
+            "SERVER_HANDSHAKE_TRAFFIC_SECRET" => found.handshake[1] = secret.to_vec(),
+            _ => {}
         }
         let secrets = &mut found.secrets;
         let into = match label {
