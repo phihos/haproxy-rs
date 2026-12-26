@@ -1,0 +1,16 @@
+title = "Reverse HTTP and HTTP/2 connections: smaller differences"
+status = "ready"
+priority = 11
+depends_on = ["reverse-http"]
+touches = ["crates/hap-proxy/src/rhttp/", "crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/proto_rhttp.c", "src/mux_h2.c", "src/listener.c"]
+vtc = []
+details = """
+Left by reverse-http. `bind idle-ping` refuses the start (h2 PING on idle connections). `option httpchk` with a checked `server rhttp@` is refused because of `check-reuse-pool` (checks-details). `source` and `usesrc` of the server (server-connect).
+`set maxconn frontend X 0`: C accepts no more, ours takes it for the global limit; look at an ordinary bind too. After `shutdown frontend` ours sends the graceful GOAWAY at once, C only the final one at the idle timeout; look at an ordinary bind too.
+A protocol error in the same read as the server's SETTINGS: C fails the preconnect, ours accepts and closes. h2_headers_rcvd of a request held until the accept: C counts it twice.
+Of HTTP/2 in general: soft stop with an idle frontend connection sends the final GOAWAY `timeout client` after the stop in C, after the last activity in ours; a first frame which is a SETTINGS ACK is h2_detected_conn_protocol_errors in C;
+the first SETTINGS of any server is counted twice by C (from the code, not measured).
+Not tried: unix and abns addresses of the server dialled, several thread groups, `thread` on a bind rhttp@, a reload under master-worker, Lua and `tcp-request content` rules on reversed connections.
+"""
