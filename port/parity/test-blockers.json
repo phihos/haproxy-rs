@@ -1,13 +1,13 @@
 [
  {
-  "alone": 10,
+  "alone": 8,
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/httpclient_no_headers.vtc",
    "reg-tests/cli/show_commands.vtc",
    "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 10
+  "tests": 8
  },
  {
   "alone": 4,
@@ -123,25 +123,9 @@
  },
  {
   "alone": 1,
-  "cause": "refused: Current worker (6245) exited with code 130 (Interrupt)",
-  "examples": [
-   "reg-tests/mcli/mcli_debug_dev.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "refused: Lua task: [state-id 0] runtime error: #: attempt to call a nil value (field 'httpclient') from #: in function line 20.",
   "examples": [
    "reg-tests/lua/lua_httpclient.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "refused: backend 'be' has no server available!",
-  "examples": [
-   "reg-tests/cli/runtime_settings.vtc"
   ],
   "tests": 1
  },
