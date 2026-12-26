@@ -2,9 +2,13 @@
 """Lookups under load while a map of 100000 lines is replaced by prepare, add
 and commit, while rules change it, and while `show map` is read slowly.
 
-    python3 -B maps_load.py <haproxy> [threads]
+    python3 -B maps_load.py <haproxy> [threads] [method]
 
-Every request must find the old or the new value, never none. Prints the
+With a method other than str, such as sub or end, whose answers are cached,
+the map has 2000 lines and each is asked again and again.
+
+Every request must find the old or the new value, never none, and the new one
+once the commit has been answered. Prints the
 latency of requests in each phase, and how long the phases took."""
 
 import os
@@ -29,6 +33,10 @@ def port():
 def main():
     binary = os.path.abspath(sys.argv[1])
     threads = sys.argv[2] if len(sys.argv) > 2 else "4"
+    method = sys.argv[3] if len(sys.argv) > 3 else "str"
+    global LINES
+    if method != "str":
+        LINES = 2000
     d = tempfile.mkdtemp(prefix="mapl")
     with open(d + "/m.map", "w") as f:
         f.write("".join(f"k{i} old\n" for i in range(LINES)))
@@ -48,7 +56,7 @@ frontend fe
     bind 127.0.0.1:{front}
     http-request set-map({d}/m.map) rule-%[url_param(r)] set if {{ url_param(r) -m found }}
     http-request del-map({d}/m.map) rule-%[url_param(u)] if {{ url_param(u) -m found }}
-    http-request return status 200 hdr x-v "%[url_param(k),map({d}/m.map,none)]"
+    http-request return status 200 hdr x-v "%[url_param(k),map_{method}({d}/m.map,none)]"
 """)
     server = subprocess.Popen([binary, "-db", "-f", d + "/a.cfg"], stderr=subprocess.DEVNULL)
     for _ in range(500):
@@ -71,6 +79,7 @@ frontend fe
     stop = threading.Event()
     seen = {}
     wrong = []
+    committed = [float("inf")]
 
     def client(n):
         s = socket.create_connection(("127.0.0.1", front), 10)
@@ -92,7 +101,8 @@ frontend fe
             head, buffered = buffered.split(b"\r\n\r\n", 1)
             seen.setdefault(name, []).append(time.perf_counter() - start)
             value = head.split(b"x-v: ")[1].split(b"\r\n")[0]
-            if value not in (b"old", b"new"):
+            allowed = (b"new",) if start > committed[0] else (b"old", b"new")
+            if value not in allowed:
                 wrong.append((i % LINES, value))
 
     clients = [threading.Thread(target=client, args=(n,)) for n in range(8)]
@@ -123,6 +133,7 @@ frontend fe
     def commit():
         out = cli(f"commit map @{fill.version} {d}/m.map\n".encode())
         assert out == b"\n", out
+        committed[0] = time.perf_counter()
 
     def slow_show():
         s = socket.socket(socket.AF_UNIX)

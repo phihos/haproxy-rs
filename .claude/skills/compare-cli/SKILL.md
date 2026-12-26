@@ -137,7 +137,8 @@ handshakes. What handshakes, resumption and connections to servers see after a c
 
 `python3 -B .claude/skills/compare-cli/scripts/load.py target/debug/haproxy` changes states under 24 clients,
 then leaves clients that do not read. Its header says what to expect. `maps_load.py <haproxy>` replaces a map of
-100000 lines under lookups (the reference runs under it too, for the factor).
+100000 lines under lookups (the reference runs under it too, for the factor). Its default
+method, `str`, never reaches a cache of results: `maps_load.py <haproxy> 4 sub` (or `end`, `reg`, `beg`) does.
 
 Two haproxy processes on the same TCP port both start (`SO_REUSEPORT`) and share its connections: give the
 reference and ours a port each when both run at once, or their side effects end up in one another.
