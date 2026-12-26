@@ -13,18 +13,19 @@ use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::context::CheckContext;
-use super::pass_on;
 use super::run::{Recorder, Run};
 use super::status::{Outcome, Status, append_info};
+use super::{Kind, agent, pass_on};
 use crate::log;
 use crate::runtime::{Shared, ThreadInfo, random};
 use crate::server::state::{self, Change, Operational};
 
-/// Takes a result of a server's check, and says it where
+/// Takes a result of one of a server's checks, and says it where
 /// `log-health-checks` does. C: set_server_check_status
 pub fn record(
     shared: &Arc<Shared>,
     (at, number): (usize, usize),
+    kind: Kind,
     status: Status,
     description: &[u8],
     code: i32,
@@ -32,15 +33,24 @@ pub fn record(
     let proxy = &shared.proxies[at];
     let run = &shared.states[at].servers[number];
     let (recorded, after) = {
-        let mut check = run.health.lock();
+        let mut check = run.check(kind).lock();
         check.code = code;
         (check.record(status, description), check.clone())
     };
     if recorded.failed {
         run.counters.lock().failed_checks += 1;
     }
+    // A check which passes forgets what the traffic showed.
+    if kind == Kind::Agent
+        && matches!(
+            status.outcome(),
+            Some(Outcome::Passed | Outcome::ConditionalPass)
+        )
+    {
+        run.health.lock().consecutive_errors = 0;
+    }
     if recorded.report {
-        crate::lua::events::checked(shared, (at, number));
+        crate::lua::events::checked(shared, (at, number), kind);
     }
     if !recorded.report || !proxy.options.on.contains(Flags::LOG_HEALTH_CHECKS) {
         return;
@@ -48,7 +58,11 @@ pub fn record(
     let server = &proxy.servers[number];
     let outcome = status.outcome();
     let mut line = format!(
-        "Health check for {}server {}/{} {}{}",
+        "{} check for {}server {}/{} {}{}",
+        match kind {
+            Kind::Health => "Health",
+            Kind::Agent => "Agent",
+        },
         if server.settings.backup {
             "backup "
         } else {
@@ -84,13 +98,13 @@ const NOTICE: u8 = 5;
 
 /// What the reason of a change of state says, where no line about the check
 /// has said it (`check_notify_cause`, `check_append_info`).
-fn reason(shared: &Shared, (at, number): (usize, usize)) -> Vec<u8> {
+fn reason(shared: &Shared, (at, number): (usize, usize), kind: Kind) -> Vec<u8> {
     let proxy = &shared.proxies[at];
     let mut reason = Vec::new();
     if proxy.servers[number].tracked.is_none()
         && !proxy.options.on.contains(Flags::LOG_HEALTH_CHECKS)
     {
-        let check = shared.states[at].servers[number].health.snapshot();
+        let check = shared.states[at].servers[number].check(kind).snapshot();
         let duration = u64::try_from(check.duration).ok();
         append_info(
             &mut reason,
@@ -104,53 +118,92 @@ fn reason(shared: &Shared, (at, number): (usize, usize)) -> Vec<u8> {
 }
 
 /// Makes of a finished check the state of its server. The caller holds
-/// [`Shared::changes`].
-pub fn notify(shared: &Arc<Shared>, server: (usize, usize), outcome: Option<Outcome>) {
+/// [`Shared::changes`]. C: check_notify_failure(), check_notify_success(),
+/// check_notify_stopping()
+pub fn notify(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, outcome: Option<Outcome>) {
     let (at, number) = server;
     let run = &shared.states[at].servers[number];
     let settings = run.settings();
-    let check = run.health.snapshot();
+    let check = run.check(kind).snapshot();
     let tracked = shared.proxies[at].servers[number].tracked;
     let followed_down = tracked.is_some_and(|(p, s)| {
         shared.states[p].servers[s].settings().operational == Operational::Stopped
     });
     let to = match outcome {
-        Some(Outcome::Failed) if check.health == 0 => Operational::Stopped,
+        // Only an agent which says so takes a server down.
+        Some(Outcome::Failed)
+            if check.health == 0 && (kind == Kind::Health || check.status == Status::L7Status) =>
+        {
+            Operational::Stopped
+        }
         Some(Outcome::Passed) => Operational::Running,
-        Some(Outcome::ConditionalPass) => Operational::Stopping,
+        Some(Outcome::ConditionalPass) if kind == Kind::Health => Operational::Stopping,
         _ => return,
     };
-    if settings.maint
-        || to != Operational::Stopped && (followed_down || check.enabled && !check.good())
-    {
+    if to != Operational::Stopped {
+        // Each check which is on has to be good.
+        let holds = |kind| {
+            let check = run.check(kind).lock();
+            check.enabled && !check.good()
+        };
+        if settings.maint
+            || followed_down
+            || holds(Kind::Health)
+            || holds(Kind::Agent)
+            // An agent does not take a server out of NOLB.
+            || kind == Kind::Agent && settings.operational == Operational::Stopping
+        {
+            return;
+        }
+    } else if settings.maint {
         return;
     }
-    let reason = reason(shared, server);
-    pass_on(shared, server, Change::Health(to), &reason);
+    let reason = reason(shared, server, kind);
+    pass_on(shared, server, Change::Health(to), &reason, kind);
 }
 
 /// What records the results of a run of one server's check.
 struct Records {
     shared: Arc<Shared>,
     server: (usize, usize),
+    kind: Kind,
 }
 
 impl Recorder for Records {
     fn record(&mut self, status: Status, description: &[u8], code: i32) {
-        record(&self.shared, self.server, status, description, code);
+        record(
+            &self.shared,
+            self.server,
+            self.kind,
+            status,
+            description,
+            code,
+        );
     }
 }
 
-/// Runs the check of one server once and acts on what comes of it.
-async fn check_once(shared: &Arc<Shared>, server: (usize, usize), thread: ThreadInfo) {
+/// Runs one check of a server once and acts on what comes of it.
+async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, thread: ThreadInfo) {
     let (at, number) = server;
-    let Some(check) = &shared.proxies[at].servers[number].check else {
-        return;
+    let configured = &shared.proxies[at].servers[number];
+    let health = shared.states[at].servers[number].check(kind);
+    let agent_check;
+    let (check, to) = match kind {
+        Kind::Health => match &configured.check {
+            Some(check) => (check.as_ref(), None),
+            None => return,
+        },
+        Kind::Agent => match agent::check(configured, &health.snapshot()) {
+            Some((check, to)) => {
+                agent_check = check;
+                (&agent_check, Some(to))
+            }
+            None => return,
+        },
     };
     let CheckTarget::Rules(rules) = &check.target else {
         return;
     };
-    let health = &shared.states[at].servers[number].health;
     health.lock().start();
     health.lock().in_progress = true;
     let mut ctx = CheckContext::new(shared, at, number, thread);
@@ -158,15 +211,20 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), thread: Thread
     let recorder = Records {
         shared: shared.clone(),
         server,
+        kind,
     };
-    let (outcome, _) = Run::new(check, rules, ctx, recorder).run().await;
+    let mut run = Run::new(check, rules, ctx, recorder);
+    if let Some(to) = to {
+        run = run.for_agent(to);
+    }
+    let (outcome, _) = run.run().await;
     // C changes the server's state in a later turn of the check, so a handler of its events runs first.
     if shared.lua.events.wanted() {
         tokio::task::yield_now().await;
     }
     {
         let _one_at_a_time = shared.changes.lock();
-        notify(shared, server, outcome);
+        notify(shared, server, kind, outcome);
     }
     health.lock().in_progress = false;
 }
@@ -187,20 +245,21 @@ fn stopped(shared: &Shared, (at, number): (usize, usize)) -> bool {
     shared.states[at].servers[number].settings().operational == Operational::Stopped
 }
 
-fn interval(shared: &Shared, server: (usize, usize)) -> u32 {
-    let health = &shared.states[server.0].servers[server.1].health;
+fn interval(shared: &Shared, server: (usize, usize), kind: Kind) -> u32 {
+    let health = shared.states[server.0].servers[server.1].check(kind);
     health.lock().interval(stopped(shared, server))
 }
 
-/// The task of one server's check.
+/// The task of one check of a server.
 async fn task(
     shared: Arc<Shared>,
     server: (usize, usize),
+    kind: Kind,
     thread: ThreadInfo,
     first: Instant,
     running: Option<std::rc::Rc<Semaphore>>,
 ) {
-    let health = &shared.states[server.0].servers[server.1].health;
+    let health = shared.states[server.0].servers[server.1].check(kind);
     let mut due = first;
     loop {
         tokio::select! {
@@ -208,7 +267,7 @@ async fn task(
             () = health.wake.notified() => {
                 // Something asks for an earlier look.
                 let sooner = Instant::now()
-                    + Duration::from_millis(interval(&shared, server).into());
+                    + Duration::from_millis(interval(&shared, server, kind).into());
                 if sooner < due {
                     due = sooner;
                     health.lock().fast = false;
@@ -235,9 +294,9 @@ async fn task(
                 }
                 None => None,
             };
-            check_once(&shared, server, thread).await;
+            check_once(&shared, server, kind, thread).await;
         }
-        let interval = interval(&shared, server);
+        let interval = interval(&shared, server, kind);
         let percent = shared.global.spread_checks;
         due = Instant::now() + Duration::from_millis(spread(interval, percent).max(1));
         health.lock().fast = false;
@@ -254,16 +313,18 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
         }
         for (number, server) in proxy.servers.iter().enumerate() {
             if server.check.is_some() {
-                servers.push((at, number));
+                servers.push(((at, number), Kind::Health));
             }
-            // A server which starts up warming has its task too.
+            if server.agent.is_some() {
+                servers.push(((at, number), Kind::Agent));
+            }
         }
     }
     let count = servers.len() as u64;
     // Intervals shorter than a second do not decide how the others start.
     let shortest = servers
         .iter()
-        .map(|&s| interval(shared, s))
+        .map(|&(s, kind)| interval(shared, s, kind))
         .filter(|&i| i >= 1000)
         .min()
         .unwrap_or(0);
@@ -271,21 +332,22 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
     let running = (limit != 0).then(|| std::rc::Rc::new(Semaphore::new(limit as usize)));
     let now = Instant::now();
     let threads = u64::from(shared.threads.max(1));
-    for (position, &server) in servers.iter().enumerate() {
+    for (position, &(server, kind)) in servers.iter().enumerate() {
         let position = position as u64;
         if position % threads != thread.index as u64 {
             continue;
         }
-        let mut wait = u64::from(shortest.max(interval(shared, server)));
+        let mut wait = u64::from(shortest.max(interval(shared, server, kind)));
         let percent = shared.global.spread_checks;
-        let base = interval(shared, server);
+        let base = interval(shared, server, kind);
         wait = (wait + spread(base, percent)).saturating_sub(base.into());
         let most = u64::from(shared.global.max_spread_checks_ms);
         if most != 0 {
             wait = wait.min(most);
         }
         let first = now + Duration::from_millis(wait * position / count.max(1));
-        spawn_local(task(shared.clone(), server, thread, first, running.clone()));
+        let task = task(shared.clone(), server, kind, thread, first, running.clone());
+        spawn_local(task);
     }
 }
 
@@ -302,9 +364,16 @@ pub async fn added(shared: Arc<Shared>, thread: ThreadInfo) {
         shared.check_added.notified().await;
         let servers = std::mem::take(&mut *shared.new_checks.lock());
         for server in servers {
-            let wait = Duration::from_millis(interval(&shared, server).into());
-            let first = Instant::now() + wait;
-            spawn_local(task(shared.clone(), server, thread, first, None));
+            let configured = &shared.proxies[server.0].servers[server.1];
+            let kinds = [
+                (configured.check.is_some(), Kind::Health),
+                (configured.agent.is_some(), Kind::Agent),
+            ];
+            for (_, kind) in kinds.into_iter().filter(|&(has, _)| has) {
+                let wait = Duration::from_millis(interval(&shared, server, kind).into());
+                let first = Instant::now() + wait;
+                spawn_local(task(shared.clone(), server, kind, thread, first, None));
+            }
         }
     }
 }

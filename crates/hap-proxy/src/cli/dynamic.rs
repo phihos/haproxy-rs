@@ -170,7 +170,7 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
     tls.state().add_server(&shared.global, at, number, &server);
     let tracked = server.tracked;
     let cookie = server.settings.cookie.is_some() && proxy.mode != Mode::Http;
-    let checked = server.check.is_some();
+    let checked = server.check.is_some() || server.agent.is_some();
     let number = dynamic::add(&shared, at, server);
     if let Some((followed, of)) = tracked {
         dynamic::follow(&shared, (at, number), (followed, of));

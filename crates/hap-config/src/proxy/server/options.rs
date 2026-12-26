@@ -176,7 +176,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("healthcheck", 1, check::healthcheck).served(),
     keyword("addr", 1, check::addr).served(),
     keyword("agent-addr", 1, check::agent_addr).served(),
-    keyword("agent-check", 0, check::agent_check),
+    keyword("agent-check", 0, check::agent_check).served(),
     keyword("agent-inter", 1, check::agent_inter).served(),
     keyword("agent-port", 1, check::agent_port).served(),
     keyword("agent-send", 1, check::agent_send).served(),

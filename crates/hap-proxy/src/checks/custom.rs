@@ -69,8 +69,7 @@ pub fn expect(
         }
         // `expect custom` has no function: C goes on.
         Custom::Unset => Eval::next(),
-        // Agent checks are refused at the start.
-        Custom::AgentReply => Eval::stop(),
+        Custom::AgentReply => super::agent::reply(ctx, last),
     }
 }
 

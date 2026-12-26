@@ -236,7 +236,21 @@ fn change(shared: &Arc<Shared>, backend: usize, action: Action, name: &[u8], cho
             }
             running
         }
-        // There are no agent checks, so no server has one.
+        Action::DisableAgent | Action::EnableAgent => {
+            let mut agent = run.agent.lock();
+            if agent.configured {
+                agent.enabled = action == Action::EnableAgent;
+            }
+            agent.configured
+        }
+        Action::ForceAgentUp | Action::ForceAgentDown => {
+            let enabled = run.agent.lock().enabled;
+            if enabled {
+                let up = action == Action::ForceAgentUp;
+                checks::force_agent(shared, server, up, b", changed from Web interface");
+            }
+            enabled
+        }
         _ => return,
     };
     if done {

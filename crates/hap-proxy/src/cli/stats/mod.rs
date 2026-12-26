@@ -98,7 +98,13 @@ impl Field {
             Value::U32(v) => out.extend_from_slice(v.to_string().as_bytes()),
             Value::U64(v) => out.extend_from_slice(v.to_string().as_bytes()),
             Value::Float(v) => out.extend_from_slice(float(*v).as_bytes()),
-            Value::Str(v) => csv_encode(out, v, CsvQuote::IfNeeded, CsvLines::Join, usize::MAX / 2),
+            Value::Str(v) => csv_encode(
+                out,
+                v,
+                CsvQuote::IfNeeded,
+                CsvLines::JoinAndTrim,
+                usize::MAX / 2,
+            ),
         }
     }
 

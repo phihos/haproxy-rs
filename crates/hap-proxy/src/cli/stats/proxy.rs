@@ -425,9 +425,15 @@ fn listener_line(shared: &Shared, at: usize, listener: usize, now: u64, legends:
     line
 }
 
-/// The status of a server (`srv_hlt_st`). `check` is that of the server at
-/// the end of its tracking chain, `via` names the one it tracks.
-fn server_status(settings: &Settings, check: &CheckState, via: Option<&str>) -> String {
+/// The status of a server (`srv_hlt_st`). `check` and `agent` are those of
+/// the server at the end of its tracking chain, `via` names the one it
+/// tracks.
+fn server_status(
+    settings: &Settings,
+    check: &CheckState,
+    agent: &CheckState,
+    via: Option<&str>,
+) -> String {
     if settings.inherited_maint {
         return format!("MAINT (via {})", via.unwrap_or_default());
     }
@@ -441,6 +447,7 @@ fn server_status(settings: &Settings, check: &CheckState, via: Option<&str>) -> 
         Operational::Running => {
             let falling = check.enabled && check.health < check.rise + check.fall - 1;
             match (settings.drain, falling) {
+                (true, _) if agent.enabled => "DRAIN (agent)".to_string(),
                 (true, true) => going("DRAIN", up, check.fall),
                 (true, false) => "DRAIN".to_string(),
                 (false, true) => going("UP", up, check.fall),
@@ -450,7 +457,9 @@ fn server_status(settings: &Settings, check: &CheckState, via: Option<&str>) -> 
         }
         Operational::Stopping if !check.enabled && via.is_none() || full => "NOLB".to_string(),
         Operational::Stopping => going("NOLB", up, check.fall),
-        Operational::Stopped if check.enabled && check.health != 0 => {
+        Operational::Stopped if agent.enabled && agent.health == 0 => "DOWN (agent)".to_string(),
+        Operational::Stopped if check.enabled && check.health == 0 => "DOWN".to_string(),
+        Operational::Stopped if check.enabled || agent.enabled => {
             going("DOWN", check.health, check.rise)
         }
         Operational::Stopped => "DOWN".to_string(),
@@ -473,6 +482,7 @@ fn check_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
     if shared.proxies[end.0].servers[end.1].settings.observe == Observe::None {
         line.fields[px::HANAFAIL] = None;
     }
+    agent_columns(shared, at, server, line);
     if !own.enabled {
         line.fields[px::CHKFAIL] = None;
         line.fields[px::CHKDOWN] = None;
@@ -510,6 +520,34 @@ fn check_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
     line.set(px::CHECK_RISE, limit(reference.rise));
     line.set(px::CHECK_FALL, limit(reference.fall));
     line.set(px::CHECK_HEALTH, limit(reference.health));
+}
+
+/// The columns about the agent check of a server, which only it has.
+fn agent_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
+    let agent = shared.states[at].servers[server].agent.snapshot();
+    if !agent.enabled || agent.paused {
+        return;
+    }
+    let output = |text: &[u8]| Field::str(OUTPUT, text.to_vec());
+    let info = agent.status.info();
+    let status = if agent.in_progress {
+        format!("* {info}")
+    } else {
+        info.to_string()
+    };
+    line.set(px::AGENT_STATUS, output(status.as_bytes()));
+    if agent.status.has_code() {
+        line.set(px::AGENT_CODE, Field::u32(OUTPUT, agent.code.max(0) as u64));
+    }
+    let duration = agent.duration.max(0) as u64;
+    line.set(px::AGENT_DURATION, Field::u64(DURATION, duration));
+    let description = agent.status.description().as_bytes();
+    line.set(px::AGENT_DESC, output(description));
+    line.set(px::LAST_AGT, output(&agent.description));
+    let limit = |value: i32| Field::u32(SETTING, value.max(0) as u64);
+    line.set(px::AGENT_RISE, limit(agent.rise));
+    line.set(px::AGENT_FALL, limit(agent.fall));
+    line.set(px::AGENT_HEALTH, limit(agent.health));
 }
 
 /// The times of requests and their highest, after `samples` of them.
@@ -575,7 +613,8 @@ fn server_line(shared: &Shared, at: usize, server: usize, now: u64, legends: boo
     });
     let end = followed_to_the_end(shared, (at, server));
     let reference = shared.states[end.0].servers[end.1].health.snapshot();
-    let status = server_status(&settings, &reference, via.as_deref());
+    let agent = shared.states[end.0].servers[end.1].agent.snapshot();
+    let status = server_status(&settings, &reference, &agent, via.as_deref());
     line.set(px::STATUS, Field::str(STATUS, status));
     let balancer = &shared.states[at].balancer;
     let weight = balancer.weight(server, settings.weight);
@@ -770,8 +809,12 @@ fn hidden_down(shared: &Shared, at: usize, server: usize, settings: &Settings) -
         return false;
     }
     let end = followed_to_the_end(shared, (at, server));
-    let check = shared.states[end.0].servers[end.1].health.snapshot();
-    !check.enabled || check.health == 0
+    let run = &shared.states[end.0].servers[end.1];
+    let check = run.health.snapshot();
+    let agent = run.agent.snapshot();
+    !(check.enabled || agent.enabled)
+        || agent.enabled && agent.health == 0
+        || check.enabled && check.health == 0
 }
 
 pub(crate) fn write_line(out: &mut Vec<u8>, line: &Line, form: Form, size: usize) {

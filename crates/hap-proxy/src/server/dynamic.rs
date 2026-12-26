@@ -80,6 +80,7 @@ pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
     let state = &shared.states[backend];
     let run = ServerState::new(&server);
     run.health.lock().enabled = false;
+    run.agent.lock().enabled = false;
     run.mark_dynamic();
     // It waits in maintenance for somebody to let it serve.
     run.change(|s| {
@@ -221,6 +222,8 @@ pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
     // Ends its check.
     run.health.lock().enabled = false;
     run.health.wake.notify_one();
+    run.agent.lock().enabled = false;
+    run.agent.wake.notify_one();
     shared.removed_servers.fetch_add(1, Ordering::Relaxed);
 }
 

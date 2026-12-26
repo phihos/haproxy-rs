@@ -3,13 +3,15 @@
 
 use hap_config::proxy::checks::CheckStatus as Configured;
 
-/// `HCHK_STATUS_*`, without those of external checks.
+/// `HCHK_STATUS_*`
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::enum_variant_names)]
 pub enum Status {
     /// Nothing has been run.
     #[default]
     Initializing,
+    /// An agent's answer which changes no status.
+    Checked,
     /// Traffic said so (`observe`).
     Analyze,
     SocketError,
@@ -24,11 +26,17 @@ pub enum Status {
     L7Ok,
     L7OkConditional,
     L7Status,
+    /// The program of an external check could not be run or failed.
+    ProcessError,
+    ProcessTimeout,
+    ProcessOk,
 }
 
 /// `CHK_RES_*` of a finished check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
+    /// Nothing for the server's state.
+    Neutral,
     Failed,
     Passed,
     /// Passed, and the server is to get no new load.
@@ -40,7 +48,8 @@ impl Status {
         use Status as S;
         match self {
             S::Initializing => None,
-            S::L4Ok | S::L6Ok | S::L7Ok => Some(Outcome::Passed),
+            S::Checked => Some(Outcome::Neutral),
+            S::L4Ok | S::L6Ok | S::L7Ok | S::ProcessOk => Some(Outcome::Passed),
             S::L7OkConditional => Some(Outcome::ConditionalPass),
             _ => Some(Outcome::Failed),
         }
@@ -51,6 +60,7 @@ impl Status {
         use Status as S;
         match self {
             S::Initializing => 1,
+            S::Checked => 3,
             S::Analyze => 4,
             S::SocketError => 5,
             S::L4Ok => 6,
@@ -64,6 +74,9 @@ impl Status {
             S::L7Ok => 15,
             S::L7OkConditional => 16,
             S::L7Status => 17,
+            S::ProcessError => 18,
+            S::ProcessTimeout => 19,
+            S::ProcessOk => 20,
         }
     }
 
@@ -72,6 +85,7 @@ impl Status {
         use Status as S;
         match self {
             S::Initializing => "INI",
+            S::Checked => "CHECKED",
             S::Analyze => "HANA",
             S::SocketError => "SOCKERR",
             S::L4Ok => "L4OK",
@@ -85,6 +99,9 @@ impl Status {
             S::L7Ok => "L7OK",
             S::L7OkConditional => "L7OKC",
             S::L7Status => "L7STS",
+            S::ProcessError => "PROCERR",
+            S::ProcessTimeout => "PROCTOUT",
+            S::ProcessOk => "PROCOK",
         }
     }
 
@@ -92,6 +109,7 @@ impl Status {
         use Status as S;
         match self {
             S::Initializing => "Initializing",
+            S::Checked => "No status change",
             S::Analyze => "Health analyze",
             S::SocketError => "Socket error",
             S::L4Ok => "Layer4 check passed",
@@ -105,13 +123,24 @@ impl Status {
             S::L7Ok => "Layer7 check passed",
             S::L7OkConditional => "Layer7 check conditionally passed",
             S::L7Status => "Layer7 wrong status",
+            S::ProcessError => "External check error",
+            S::ProcessTimeout => "External check timeout",
+            S::ProcessOk => "External check passed",
         }
     }
 
     /// Whether `check_code` says something (`HCHK_STATUS_L57DATA`).
     pub fn has_code(self) -> bool {
         use Status as S;
-        matches!(self, S::L7Ok | S::L7OkConditional | S::L7Status)
+        matches!(
+            self,
+            S::L7Ok
+                | S::L7OkConditional
+                | S::L7Status
+                | S::ProcessError
+                | S::ProcessTimeout
+                | S::ProcessOk
+        )
     }
 }
 

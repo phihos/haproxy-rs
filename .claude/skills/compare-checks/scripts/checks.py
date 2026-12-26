@@ -6,7 +6,8 @@
 A case file defines CASES, a list of dicts:
 
     name     str
-    config   str, appended after `defaults`; {s1}, {s2}... are server addresses
+    config   str, appended after `defaults`; {s1}, {s2}... are server addresses, {s1port}... their
+             ports
     servers  {'s1': plan}; a plan is a list of steps used for every connection, or a
              function (number, seconds since start) -> list of steps
     seconds  how long the proxy runs
@@ -170,6 +171,7 @@ def run(case, binary):
         start = time.monotonic()
         servers = {n: Server(p, start) for n, p in case.get('servers', {}).items()}
         fields = {n: '127.0.0.1:%d' % s.port for n, s in servers.items()}
+        fields.update({n + 'port': s.port for n, s in servers.items()})
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))
             fields['fe'] = '127.0.0.1:%d' % probe.getsockname()[1]
@@ -235,7 +237,7 @@ def run(case, binary):
 # Columns of show stat which depend on the moment or on the machine.
 KEEP = ('status weight act bck chkfail chkdown lastchg downtime throttle check_status '
         'check_code hanafail last_chk check_desc check_rise check_fall check_health '
-        'tracked econ').split()
+        'tracked econ agent_status agent_code agent_desc last_agt agent_rise agent_fall agent_health').split()
 
 
 def mask_answer(text, answer):

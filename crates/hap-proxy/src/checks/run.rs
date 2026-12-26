@@ -28,6 +28,7 @@ use hap_tls::server::Keys;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Instant, sleep_until, timeout_at};
 
+use super::agent;
 use super::context::CheckContext;
 use super::expect::{self, About, Eval};
 use super::request::{self, Request};
@@ -171,6 +172,10 @@ pub struct Run<'a, R: Recorder> {
     invalid: bool,
     /// Nothing has been read since the last send or connect.
     must_read: bool,
+    /// Where an agent check goes.
+    agent: Option<agent::Target>,
+    /// What broke the connection while something had come.
+    broken: Option<Fault>,
 }
 
 /// What `send-state` tells the server (`httpchk_build_status_header`).
@@ -257,7 +262,15 @@ impl<'a, R: Recorder> Run<'a, R> {
             unparsed: Vec::new(),
             invalid: false,
             must_read: true,
+            agent: None,
+            broken: None,
         }
+    }
+
+    /// This is the run of the agent check, which goes to `to`.
+    pub fn for_agent(mut self, to: agent::Target) -> Run<'a, R> {
+        self.agent = Some(to);
+        self
     }
 
     fn record(&mut self, status: Status, description: &[u8]) {
@@ -351,8 +364,12 @@ impl<'a, R: Recorder> Run<'a, R> {
             server.abort();
             drop(stream);
         }
-        if let Some(mut connection) = self.connection.take() {
+        let full = self.ctx.received.len() >= self.ctx.bufsize();
+        if let Some(mut connection) = self.connection.take()
+            && !full
+        {
             // What is there is drained, which finds the end of the stream.
+            // What did not fit is left, so the close resets.
             let mut scratch = [0; 1024];
             for _ in 0..8 {
                 match connection.try_read(&mut scratch) {
@@ -373,6 +390,12 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         if connect.port != 0 {
             return connect.port;
+        }
+        if let Some(to) = &self.agent {
+            return match to.port {
+                0 => server_port,
+                port => port,
+            };
         }
         if let Some(expr) = &connect.port_expr
             && let Some(sample) =
@@ -546,12 +569,18 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.reset_response();
         self.must_read = true;
 
-        let check = run.health.snapshot();
+        let inter = match &self.agent {
+            Some(_) => run.agent.lock().inter,
+            None => run.health.lock().inter,
+        };
         let usable = |a: &Address| match a {
             Address::Unresolved(_) => false,
             _ => a.ip().is_none_or(|ip| !ip.is_unspecified()),
         };
-        let configured = server.settings.check.address.as_ref().map(|a| &a.address);
+        let configured = match &self.agent {
+            Some(to) => to.address.as_ref(),
+            None => server.settings.check.address.as_ref().map(|a| &a.address),
+        };
         let address = [connect.address.as_ref().map(|a| &a.address), configured]
             .into_iter()
             .flatten()
@@ -561,7 +590,7 @@ impl<'a, R: Recorder> Run<'a, R> {
 
         // `timeout connect` bounds this only when `timeout check` is there for
         // the rest.
-        let mut limit = Duration::from_millis(check.inter.into());
+        let mut limit = Duration::from_millis(inter.into());
         let connect_limit = millis(proxy.timeouts.connect);
         if let (Some(_), Some(connect_limit)) = (millis(proxy.timeouts.check), connect_limit) {
             limit = limit.min(connect_limit);
@@ -580,7 +609,9 @@ impl<'a, R: Recorder> Run<'a, R> {
 
         let size = |value: u32| (value != 0).then_some(value as i32);
         let tune = &shared.global.tune;
-        let over_quic = (connect.default || connect.implicit) && checks::over_quic(server);
+        let over_quic = self.agent.is_none()
+            && (connect.default || connect.implicit)
+            && checks::over_quic(server);
         let next = self.talking(at + 1);
         let options = ConnectOptions {
             keepalive: crate::stream::options::server_keep_alive(proxy),
@@ -589,7 +620,11 @@ impl<'a, R: Recorder> Run<'a, R> {
             max_fd: shared.max_fd,
             // The first acknowledgement waits for data, which a check that
             // only connects never sends.
-            delay_ack: next.is_none() || connect.has_data,
+            delay_ack: next.is_none()
+                || match &self.agent {
+                    Some(to) => to.has_data,
+                    None => connect.has_data,
+                },
             ..ConnectOptions::default()
         };
         if over_quic {
@@ -975,6 +1010,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         }
         if fault.is_some() {
             self.ctx.ended = true;
+            self.broken = fault;
         }
         let nothing = if self.http() {
             self.parse(&got);
@@ -1029,7 +1065,8 @@ impl<'a, R: Recorder> Run<'a, R> {
                     .is_some_and(|m| m.free_data() == 0);
                 self.ctx.ended || parser.is_done() || full || self.unparsed.len() >= size
             }
-            None => self.ctx.ended,
+            // What is full will not get more either.
+            None => self.ctx.ended || self.ctx.received.len() >= size,
         }
     }
 
@@ -1060,13 +1097,28 @@ impl<'a, R: Recorder> Run<'a, R> {
         if let Some((status, message)) = &eval.report {
             self.record(*status, message);
         }
-        if eval.stop {
+        if eval.stop && self.agent.is_some() && self.result.is_none() {
+            self.unanswered().await
+        } else if eval.stop {
             Flow::Stop
         } else if eval.wait {
             self.must_read = true;
             Flow::Again(rule.head)
         } else {
             Flow::Next
+        }
+    }
+
+    /// What is left of a run whose agent has said nothing which gives a
+    /// status, such as a line without an end where there was none before: it
+    /// lasts until its time is up, unless the connection broke.
+    async fn unanswered(&mut self) -> Flow {
+        if let Some(fault) = self.broken.take() {
+            self.failed(fault, false);
+            Flow::Stop
+        } else {
+            sleep_until(self.deadline).await;
+            self.expired()
         }
     }
 

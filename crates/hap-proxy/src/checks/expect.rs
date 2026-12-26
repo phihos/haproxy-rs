@@ -246,10 +246,11 @@ pub fn raw(about: About<'_>, ctx: &mut CheckContext<'_>, last: bool, code: &mut 
             contains(&ctx.received, &wanted)
         }
         Matcher::Custom(kind) => {
-            if have == 0 && !expect.allow_empty {
-                return Eval::next();
+            if have != 0 || expect.allow_empty {
+                return custom::expect(*kind, about, ctx, last, code);
             }
-            return custom::expect(*kind, about, ctx, last, code);
+            // Nothing is nothing its function could take.
+            expect.inverted
         }
         // HTTP matchers are only compiled for HTTP checks.
         _ => return Eval::stop(),

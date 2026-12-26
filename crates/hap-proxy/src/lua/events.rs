@@ -17,6 +17,7 @@ use tokio::time::sleep;
 
 use super::task::TaskHost;
 use super::{host, send_error};
+use crate::checks::Kind;
 use crate::checks::status::Status;
 use crate::runtime::Shared;
 use crate::server::state::{Change, Operational, Settings};
@@ -138,11 +139,11 @@ fn publish(shared: &Shared, kind: u32, (at, number): (usize, usize), detail: Det
 }
 
 /// `_srv_event_hdl_prepare_checkres`
-fn check_result(shared: &Shared, (at, number): (usize, usize)) -> CheckResult {
-    let check = shared.states[at].servers[number].health.lock();
+fn check_result(shared: &Shared, (at, number): (usize, usize), kind: Kind) -> CheckResult {
+    let check = shared.states[at].servers[number].check(kind).lock();
     let status: Status = check.status;
     CheckResult {
-        agent: false,
+        agent: kind == Kind::Agent,
         result: match check.result {
             2 => Some("FAILED"),
             3 => Some("PASSED"),
@@ -192,6 +193,7 @@ pub(crate) fn changed(
     change: Change,
     reason: &[u8],
     requeued: u32,
+    by: Kind,
 ) {
     let (at, number) = server;
     let settings = shared.states[at].servers[number].settings();
@@ -230,7 +232,7 @@ pub(crate) fn changed(
     let checked = !administrative && cause.is_empty() && !reason.is_empty();
     let detail = Detail::State {
         admin: administrative,
-        check: checked.then(|| check_result(shared, server)),
+        check: checked.then(|| check_result(shared, server, by)),
         cause,
         old,
         new,
@@ -240,9 +242,9 @@ pub(crate) fn changed(
 }
 
 /// A check's status or health has changed.
-pub(crate) fn checked(shared: &Shared, server: (usize, usize)) {
+pub(crate) fn checked(shared: &Shared, server: (usize, usize), kind: Kind) {
     if shared.lua.events.wanted() {
-        let detail = Detail::Check(check_result(shared, server));
+        let detail = Detail::Check(check_result(shared, server, kind));
         publish(shared, kind::SERVER_CHECK, server, detail);
     }
 }

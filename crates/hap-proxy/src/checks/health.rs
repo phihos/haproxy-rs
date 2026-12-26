@@ -3,6 +3,7 @@
 //! C: check-t.h: struct check, check.c: set_server_check_status(),
 //! srv_getinter()
 
+use std::net::IpAddr;
 use std::time::Instant;
 
 use hap_config::proxy::Server;
@@ -17,7 +18,10 @@ const DESCRIPTION_LIMIT: usize = 127;
 
 #[derive(Debug, Clone)]
 pub struct CheckState {
-    /// The server has a health check (`CHK_ST_CONFIGURED`).
+    /// This is the agent's (`CHK_ST_AGENT`), where only an answer of the
+    /// agent itself counts against the server.
+    pub agent: bool,
+    /// The server has the check (`CHK_ST_CONFIGURED`).
     pub configured: bool,
     /// `enable health` and `disable health`.
     pub enabled: bool,
@@ -47,6 +51,10 @@ pub struct CheckState {
     pub port: u16,
     /// Errors seen in the traffic in a row.
     pub consecutive_errors: i32,
+    /// `agent-addr` and `set server ... agent-addr`; the server's without.
+    pub address: Option<IpAddr>,
+    /// `agent-send` and `set server ... agent-send`.
+    pub send: Option<Vec<u8>>,
 }
 
 /// What [`CheckState::record`] found.
@@ -81,6 +89,9 @@ impl CheckState {
             }
         }
         CheckState {
+            agent: false,
+            address: None,
+            send: None,
             configured: server.check.is_some(),
             enabled: server.check.is_some(),
             paused: settings.disabled,
@@ -100,6 +111,35 @@ impl CheckState {
             down_inter: check.down_inter,
             port: u16::try_from(check.port).unwrap_or(0),
             consecutive_errors: 0,
+        }
+    }
+
+    /// That of the server's `agent-check`, which starts as up.
+    fn new_agent(server: &Server) -> CheckState {
+        let agent = &server.settings.agent;
+        CheckState {
+            agent: true,
+            configured: server.agent.is_some(),
+            enabled: server.agent.is_some(),
+            paused: false,
+            in_progress: false,
+            fast: false,
+            health: 1,
+            rise: 1,
+            fall: 1,
+            status: Status::Initializing,
+            result: 0,
+            code: 0,
+            description: Vec::new(),
+            duration: 0,
+            started: None,
+            inter: agent.inter,
+            fast_inter: 0,
+            down_inter: 0,
+            port: agent.port as u16,
+            consecutive_errors: 0,
+            address: agent.address,
+            send: agent.send.clone(),
         }
     }
 
@@ -151,13 +191,23 @@ impl CheckState {
         }
         if let Some(outcome) = status.outcome() {
             self.result = match outcome {
+                Outcome::Neutral => 1,
                 Outcome::Failed => 2,
                 Outcome::Passed => 3,
                 Outcome::ConditionalPass => 4,
             };
         }
+        // `CHK_RES_NEUTRAL` ends it here.
+        if status == Status::Checked {
+            return Recorded {
+                report: false,
+                failed: false,
+            };
+        }
+        // A connection to the agent which fails says nothing of the server.
+        let counts = !self.agent || status.has_code();
         match status.outcome() {
-            Some(Outcome::Failed) if self.health > 0 => {
+            Some(Outcome::Failed) if self.health > 0 && counts => {
                 (report, failed) = (true, true);
                 self.health -= 1;
                 if self.health < self.rise {
@@ -201,8 +251,16 @@ pub struct Health {
 
 impl Health {
     pub fn new(server: &Server) -> Health {
+        Health::of(CheckState::new(server))
+    }
+
+    pub fn new_agent(server: &Server) -> Health {
+        Health::of(CheckState::new_agent(server))
+    }
+
+    fn of(state: CheckState) -> Health {
         Health {
-            state: Mutex::new(CheckState::new(server)),
+            state: Mutex::new(state),
             wake: Notify::new(),
         }
     }
@@ -222,6 +280,9 @@ mod tests {
 
     fn state(health: i32, rise: i32, fall: i32) -> CheckState {
         CheckState {
+            agent: false,
+            address: None,
+            send: None,
             configured: true,
             enabled: true,
             paused: false,
@@ -277,6 +338,18 @@ mod tests {
         assert_eq!(s.interval(false), 100);
         s.health = 0;
         assert_eq!((s.interval(true), s.interval(false)), (5000, 100));
+    }
+
+    #[test]
+    fn only_what_an_agent_says_counts_against_the_server() {
+        let mut s = state(1, 1, 1);
+        s.agent = true;
+        assert!(s.record(Status::L4Connection, b"x").report);
+        assert_eq!(s.health, 1);
+        let recorded = s.record(Status::Checked, b"agent warns : x");
+        assert_eq!((recorded.report, s.health, s.result), (false, 1, 1));
+        assert!(s.record(Status::L7Status, b"via agent : down").failed);
+        assert_eq!(s.health, 0);
     }
 
     #[test]

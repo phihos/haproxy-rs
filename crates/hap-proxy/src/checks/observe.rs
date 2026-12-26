@@ -7,7 +7,7 @@ use hap_config::proxy::server::{Observe, OnError};
 
 use super::health::CheckState;
 use super::status::Status;
-use super::{schedule, status};
+use super::{Kind, schedule, status};
 use crate::runtime::Shared;
 
 /// `HANA_STATUS_*`: what a connection or a response of the traffic was.
@@ -115,11 +115,13 @@ pub fn observe(shared: &Arc<Shared>, backend: usize, server: usize, observed: Ob
         schedule::record(
             shared,
             (backend, server),
+            Kind::Health,
             status::Status::Analyze,
             text.as_bytes(),
             0,
         );
-        schedule::notify(shared, (backend, server), Status::Analyze.outcome());
+        let outcome = Status::Analyze.outcome();
+        schedule::notify(shared, (backend, server), Kind::Health, outcome);
     }
     run.health.lock().consecutive_errors = 0;
     run.counters.lock().failed_hana += 1;

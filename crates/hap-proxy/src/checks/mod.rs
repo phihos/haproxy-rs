@@ -4,8 +4,9 @@
 //! C: check.c, tcpcheck.c, server.c: srv_set_*()
 //!
 //! [`run`] is one run of the steps, [`health`] what is kept between runs,
-//! [`schedule`] when the runs are.
+//! [`schedule`] when the runs are, [`agent`] what `agent-check` adds.
 
+pub mod agent;
 mod context;
 mod custom;
 mod expect;
@@ -30,6 +31,13 @@ pub use schedule::{added, start, watch};
 use crate::cli::announce;
 use crate::runtime::{ProxyState, Shared};
 use crate::server::state::{self, Cause, Change, Operational};
+
+/// Which of a server's checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Health,
+    Agent,
+}
 
 /// What a check asks for which the runtime does not have, as the start says
 /// it.
@@ -158,7 +166,13 @@ fn path(shared: &Shared, (at, number): (usize, usize)) -> String {
 /// Makes a change to a server and, where C does, to those which track it.
 /// The caller holds [`Shared::changes`]. `reason` is what the message of this
 /// server says of why.
-fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, reason: &[u8]) {
+fn pass_on(
+    shared: &Arc<Shared>,
+    (at, number): (usize, usize),
+    change: Change,
+    reason: &[u8],
+    by: Kind,
+) {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let tracked = proxy.servers[number].tracked;
@@ -188,7 +202,7 @@ fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, r
     }
     if shared.lua.events.wanted() {
         let at = (at, number);
-        crate::lua::events::changed(shared, at, &before, change, reason, requeued);
+        crate::lua::events::changed(shared, at, &before, change, reason, requeued, by);
     }
     if !passed {
         return;
@@ -204,7 +218,7 @@ fn pass_on(shared: &Arc<Shared>, (at, number): (usize, usize), change: Change, r
             Change::InheritedMaint(_) | Change::InheritedDrain(_) => reason,
             _ => b"",
         };
-        pass_on(shared, tracker, inherited, why);
+        pass_on(shared, tracker, inherited, why, Kind::Health);
     }
 }
 
@@ -223,6 +237,22 @@ pub fn command_held(shared: &Arc<Shared>, server: (usize, usize), changes: &[Cha
         };
         request(shared, server, change, reason);
     }
+}
+
+/// `set server ... agent up|down` and the like, which set what the agent's
+/// check holds and the server's state with it.
+pub fn force_agent(shared: &Arc<Shared>, server: (usize, usize), up: bool, reason: &[u8]) {
+    let _one_at_a_time = shared.changes.lock();
+    let run = &shared.states[server.0].servers[server.1];
+    let to = {
+        let mut agent = run.agent.lock();
+        agent.health = if up { agent.rise + agent.fall - 1 } else { 0 };
+        match up {
+            true => Operational::Running,
+            false => Operational::Stopped,
+        }
+    };
+    pass_on(shared, server, Change::Health(to), reason, Kind::Health);
 }
 
 /// The same from the statistics page, whose `reason` the message says.
@@ -247,5 +277,5 @@ fn request(shared: &Arc<Shared>, server: (usize, usize), change: Change, reason:
             _ => check.rise + check.fall - 1,
         };
     }
-    pass_on(shared, server, change, reason);
+    pass_on(shared, server, change, reason, Kind::Health);
 }

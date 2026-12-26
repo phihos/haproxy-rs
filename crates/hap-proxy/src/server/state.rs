@@ -12,6 +12,7 @@ use hap_core::addr::Address;
 use parking_lot::Mutex;
 
 use super::{idle, shutdown};
+use crate::checks::Kind;
 use crate::checks::health::Health;
 use crate::runtime::ProxyState;
 use crate::runtime::counters::{self, epoch_seconds};
@@ -108,6 +109,7 @@ pub struct ServerState {
     pub holders: shutdown::Holders,
     /// What the health check knows.
     pub health: Health,
+    pub agent: Health,
     /// The servers which track this one, as proxy and server, in the order C
     /// goes through them.
     pub trackers: Mutex<Vec<(usize, usize)>>,
@@ -158,6 +160,7 @@ impl ServerState {
             idle: idle::Pool::default(),
             holders: shutdown::Holders::default(),
             health: Health::new(server),
+            agent: Health::new_agent(server),
             trackers: Mutex::default(),
         }
     }
@@ -298,6 +301,16 @@ pub struct Cause<'a> {
     pub followed: Option<Operational>,
     /// The tracked server as `proxy/server`, empty without one.
     pub via: &'a str,
+}
+
+impl ServerState {
+    /// What is known of one of the server's two checks.
+    pub fn check(&self, kind: Kind) -> &Health {
+        match kind {
+            Kind::Health => &self.health,
+            Kind::Agent => &self.agent,
+        }
+    }
 }
 
 /// Something to be said, at `alert` or warning level.
@@ -524,7 +537,8 @@ pub fn apply(
             }
             _ => {}
         }
-        !check.enabled || check.good()
+        let agent = run.agent.lock();
+        (!check.enabled || check.good()) && (!agent.enabled || agent.good())
     };
     let Some(mut after) = changed(server, &before, change, cause, good) else {
         return (Vec::new(), false, 0);

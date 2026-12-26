@@ -2,11 +2,11 @@
 //! and `set maxconn server`.
 //! C: server.c
 
-use std::net::IpAddr;
+use std::net::{IpAddr, ToSocketAddrs};
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::Caps;
-use hap_core::addr::{Address, parse_ip};
+use hap_core::addr::{Address, IpFamily, parse_ip};
 use hap_core::ip::format_ip;
 use hap_core::number::{atol, strtol};
 
@@ -21,9 +21,19 @@ use crate::stream::queue;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
+        &["disable", "agent"],
+        "disable agent                           : disable agent checks",
+        disable_agent,
+    ),
+    Command::new(
         &["disable", "health"],
         "disable health                          : disable health checks",
         disable_health,
+    ),
+    Command::new(
+        &["enable", "agent"],
+        "enable agent                            : enable agent checks",
+        enable_agent,
     ),
     Command::new(
         &["enable", "health"],
@@ -139,7 +149,7 @@ const MAINT: [Change; 2] = [Change::Maint(true), Change::Drain(false)];
 const DRAIN: [Change; 2] = [Change::Drain(true), Change::Maint(false)];
 
 /// The new weight `text` asks for (`server_parse_weight_change_request`).
-fn weight(text: &[u8], initial: u16) -> Result<u16, &'static str> {
+pub(crate) fn weight(text: &[u8], initial: u16) -> Result<u16, &'static str> {
     if text.is_empty() {
         return Err("Require <weight> or <weight%>.\n");
     }
@@ -258,11 +268,21 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
         .into_iter()
         .filter(|&(set, _)| set)
         .fold(0, |all, (_, bit)| all | bit);
+        let agent = run.agent.snapshot();
+        // Its `CHK_ST_AGENT` is among what is written.
+        let agent_state = [
+            (agent.in_progress, 0x01),
+            (agent.configured, 0x02 | 0x10),
+            (agent.enabled, 0x04),
+        ]
+        .into_iter()
+        .filter(|&(set, _)| set)
+        .fold(0, |all, (_, bit)| all | bit);
         let since = run.counters.lock().last_change;
         let configured = server.settings.check.address.as_ref().map(|a| &a.address);
         let line = format!(
-            "{} {} {} {} {} {operational} {admin} {} {} {} {} {} {} {check_state} 0 {} {} {} {} \
-             - {} {} {} {} {}\n",
+            "{} {} {} {} {} {operational} {admin} {} {} {} {} {} {} {check_state} {agent_state} \
+             {} {} {} {} - {} {} {} {} {}\n",
             proxy.uuid,
             String::from_utf8_lossy(&proxy.name),
             server.id,
@@ -285,9 +305,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             check.port,
             dumped(configured),
             dumped(
-                server
-                    .settings
-                    .agent
+                agent
                     .address
                     .map(|ip| match ip {
                         IpAddr::V4(ip) => Address::V4(ip),
@@ -295,7 +313,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
                     })
                     .as_ref()
             ),
-            server.settings.agent.port,
+            agent.port,
         );
         out.extend_from_slice(line.as_bytes());
     }
@@ -397,6 +415,82 @@ fn enable_health(client: &mut Client, args: &Args<'_>) -> Answer {
     }
     check.enabled = true;
     Ok(Reply::Silent)
+}
+
+fn disable_agent(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let at = target(client, args.get(2))?;
+    client.shared.states[at.proxy].servers[at.server]
+        .agent
+        .lock()
+        .enabled = false;
+    Ok(Reply::Silent)
+}
+
+fn enable_agent(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let at = target(client, args.get(2))?;
+    let mut agent = client.shared.states[at.proxy].servers[at.server]
+        .agent
+        .lock();
+    if !agent.configured {
+        return Err(error(
+            "Agent was not configured on this server, cannot enable.\n",
+        ));
+    }
+    agent.enabled = true;
+    Ok(Reply::Silent)
+}
+
+const NO_AGENT: &str = "agent checks are not enabled on this server";
+
+/// `srv_update_agent_addr_port`: where the agent checks of a server go. What
+/// is wrong with either leaves both.
+fn agent_target(client: &Client, at: Target, address: Option<&[u8]>, port: Option<&[u8]>) -> Reply {
+    let warning = |message: String| Reply::Message(Severity::Warning, message.into());
+    let run = &client.shared.states[at.proxy].servers[at.server];
+    if !run.agent.lock().enabled {
+        return warning(NO_AGENT.to_string());
+    }
+    let address = match address {
+        Some(text) => match parse_ip(text, None, Some(&resolve)) {
+            Some(ip) => Some(ip),
+            None => {
+                let shown = String::from_utf8_lossy(text);
+                return warning(format!("invalid addr '{shown}'"));
+            }
+        },
+        None => None,
+    };
+    let port = match port.map(new_port) {
+        Some(Err(why)) => return warning(why.to_string()),
+        Some(Ok(port)) => Some(port),
+        None => None,
+    };
+    let mut agent = run.agent.lock();
+    if let Some(address) = address {
+        agent.address = Some(address);
+    }
+    if let Some(port) = port {
+        agent.port = port;
+    }
+    Reply::Silent
+}
+
+/// The address a host name stands for, as `gethostbyname` would say it.
+fn resolve(name: &[u8], family: Option<IpFamily>) -> Option<IpAddr> {
+    let name = std::str::from_utf8(name).ok()?;
+    let mut found = (name, 0).to_socket_addrs().ok()?.map(|a| a.ip());
+    found.find(|ip| family != Some(IpFamily::V4) || ip.is_ipv4())
+}
+
+/// The port of `agent-port` and `check-port`.
+fn new_port(text: &[u8]) -> Result<u16, &'static str> {
+    let (value, used) = strtol(text, 10);
+    if used != text.len() || text.is_empty() {
+        return Err("provided port is not an integer");
+    }
+    u16::try_from(value).map_err(|_| "provided port is invalid")
 }
 
 fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -522,17 +616,9 @@ fn check_target(client: &Client, at: Target, address: Option<&[u8]>, port: Optio
         let shown = String::from_utf8_lossy(text);
         return warning(format!("invalid addr '{shown}'"));
     }
-    let new_port = match port {
-        Some(text) => {
-            let (value, used) = strtol(text, 10);
-            if used != text.len() || text.is_empty() {
-                return warning("provided port is not an integer".to_string());
-            }
-            if !(0..=65535).contains(&value) {
-                return warning("provided port is invalid".to_string());
-            }
-            Some(value as u16)
-        }
+    let new_port = match port.map(new_port) {
+        Some(Err(why)) => return warning(why.to_string()),
+        Some(Ok(port)) => Some(port),
         None => None,
     };
     let mut check = run.health.lock();
@@ -585,7 +671,6 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
             Ok(())
         }
     };
-    let warning = |message: &str| Reply::Message(Severity::Warning, message.into());
     match args.get(3) {
         b"weight" => return change_weight(client, at, value),
         b"state" => {
@@ -618,17 +703,33 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
             };
             change(client, at, &[Change::Health(to)]);
         }
-        // Checks and agents are not there yet, so no server has them.
         b"agent" | b"agent-send" => {
-            return Err(error("agent checks are not enabled on this server.\n"));
+            let run = &client.shared.states[at.proxy].servers[at.server];
+            if !run.agent.lock().enabled {
+                return Err(error("agent checks are not enabled on this server.\n"));
+            }
+            if args.get(3) == b"agent-send" {
+                run.agent.lock().send = Some(value.to_vec());
+            } else {
+                let up = match value {
+                    b"up" => true,
+                    b"down" => false,
+                    _ => {
+                        return Err(error("'set server <srv> agent' expects 'up' or 'down'.\n"));
+                    }
+                };
+                let server = (at.proxy, at.server);
+                checks::force_agent(&client.shared, server, up, b", changed from CLI");
+            }
         }
         b"agent-addr" => {
             needs("set server <b>/<s> agent-addr requires an address and optionally a port.\n")?;
-            return Ok(warning("agent checks are not enabled on this server"));
+            let port = (args.get(5) == b"port").then(|| args.get(6));
+            return Ok(agent_target(client, at, Some(value), port));
         }
         b"agent-port" => {
             needs("set server <b>/<s> agent-port requires a port.\n")?;
-            return Ok(warning("agent checks are not enabled on this server"));
+            return Ok(agent_target(client, at, None, Some(value)));
         }
         b"check-addr" => {
             needs("set server <b>/<s> check-addr requires an address and optionally a port.\n")?;
