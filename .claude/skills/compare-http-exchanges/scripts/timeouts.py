@@ -228,6 +228,22 @@ CASES.update({
     "client-upload-bytes": ("long", [post("upload-silent") + b"20\r\n"] + [b"x"] * 9, 0.6),
 })
 
+# `set-timeout server` around a head which is in pieces: the listener's rules
+# set it from a header of the request.
+for name, seconds in (("head-lines", "6000"), ("head-lines", "1000"), ("head-late", "1000"),
+                      ("interim-then-slow-head", "9000"), ("body-stall", "1000"), ("silent", "3000")):
+    CASES["set%s-%s" % (seconds, name)] = (
+        "set", [get(name, b"x-req: %s\r\n" % seconds.encode())], 0)
+    CASES["rsp%s-%s" % (seconds, name)] = (
+        "set", [get(name, b"x-rsp: %s\r\n" % seconds.encode())], 0)
+CASES["set6-upload-then-head"] = (
+    "set", [post("upload-then-head").replace(b"\r\n\r\n", b"\r\nx-req: 6001\r\n\r\n")]
+    + [b"1\r\nx\r\n"] * 5 + [END], 0.7)
+CASES["set6-h2-headers-pieces"] = ("seth2", [get("h2-headers-pieces", b"x-req: 6000\r\n")], 0)
+CASES["set1-h2-interim"] = ("seth2", [get("h2-interim", b"x-req: 1000\r\n")], 0)
+CASES["set6-fcgi-head-records"] = ("setfcgi", [get("fcgi-head-records", b"x-req: 6000\r\n")], 0)
+CASES["set1-fcgi-stderr"] = ("setfcgi", [get("fcgi-stderr", b"x-req: 1000\r\n")], 0)
+
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0, b"")
 # :method GET, :scheme http, :path, :authority
 ASK = b"\x82\x86" + literal(b":path", b"/body-bytes") + literal(b":authority", b"a")
@@ -277,6 +293,16 @@ listen fcgi
     use-fcgi-app app
     server s 127.0.0.1:{back['fcgi']} proto fcgi
 """
+    rules = """    http-request set-var(txn.r) req.hdr(x-rsp)
+    http-request set-timeout server req.hdr(x-req) if { req.hdr(x-req) -m found }
+    http-response set-timeout server var(txn.r) if { var(txn.r) -m found }
+"""
+    for name, to, proto in (("set", "h1", ""), ("seth2", "h2", " proto h2"), ("setfcgi", "fcgi", " proto fcgi")):
+        app = "    use-fcgi-app app\n" if to == "fcgi" else ""
+        text += f"""listen {name}
+    bind 127.0.0.1:{ports[name]}
+{rules}{app}    server s 127.0.0.1:{back[to]}{proto}
+"""
     return text
 
 
@@ -317,7 +343,7 @@ def client(port, parts, pause, out):
 def run(binary, names):
     directory = tempfile.mkdtemp(prefix="timeouts-")
     back = {"h1": serve(h1_server), "h2": serve(h2_server), "fcgi": serve(fcgi_server)}
-    holders = {n: socket.socket() for n in ("h1", "long", "indep", "h2c", "h2", "fcgi")}
+    holders = {n: socket.socket() for n in ("h1", "long", "indep", "h2c", "h2", "fcgi", "set", "seth2", "setfcgi")}
     for s in holders.values():
         s.bind(("127.0.0.1", 0))
     ports = {n: s.getsockname()[1] for n, s in holders.items()}
