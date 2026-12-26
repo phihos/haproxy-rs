@@ -232,12 +232,18 @@ def run(case, binary):
             out = []
             for e in s.seen:
                 got = e['got']
-                if got.startswith(b'\x16\x03\x01'):
-                    got = b'<ClientHello of the TLS library>'
+                # Also behind what a SOCKS4 proxy has been asked.
+                got = re.sub(rb'\x16\x03\x01.*', b'<ClientHello of the TLS library>', got,
+                             flags=re.S)
+                if got.startswith(b'<'):
+                    pass
                 elif got.startswith(b'\x16\x03\x00'):
                     # `option ssl-hello-chk` puts the time into its hello.
                     got = got[:11] + b'TIME' + got[15:]
-                got = re.sub(rb'(TCP4 127.0.0.1 127.0.0.1) \d+ \d+', rb'\1 P P', got)
+                got = re.sub(rb'(TCP4 127.0.0.1 127.0.0.\d) \d+ \d+', rb'\1 P P', got)
+                # The ports of a binary header from 127.0.0.1 to itself.
+                got = re.sub(rb'(QUIT\n!\x11\x00\x0c\x7f\x00\x00\x01\x7f\x00\x00\x01)....', rb'\1PPPP',
+                             got, flags=re.S)
                 out.append((plain(got.decode('latin-1')), e['end']))
             transcript[name] = out
             times[name] = [e['at'] for e in s.seen]

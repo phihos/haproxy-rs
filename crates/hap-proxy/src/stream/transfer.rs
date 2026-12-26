@@ -306,7 +306,8 @@ pub(super) async fn drain_request(
     true
 }
 
-pub(crate) fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
+/// How `stream` connects to `server` of its backend.
+pub(crate) fn connect_options(stream: &Stream<'_>, server: usize) -> ConnectOptions {
     let tune = &stream.shared.global.tune;
     let size = |value: u32| (value != 0).then_some(value as i32);
     ConnectOptions {
@@ -316,6 +317,9 @@ pub(crate) fn connect_options(stream: &Stream<'_>) -> ConnectOptions {
         max_fd: stream.shared.max_fd,
         mark: stream.bc_mark,
         tos: stream.bc_tos.map(i32::from),
+        socks4: stream.shared.proxies[stream.backend].servers[server]
+            .settings
+            .socks4_proxy(),
         ..ConnectOptions::default()
     }
 }
@@ -525,7 +529,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
     let lease = Lease::new(&shared, place, key, private);
-    let options = connect_options(stream);
+    let options = connect_options(stream, server);
     if backend.servers[server].settings.quic {
         return connected_over_quic(stream, client, lease, tls, &options).await;
     }
@@ -601,6 +605,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     // is begun and given up.
     let expired = stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
     let mut opening = server::Opening::new(tls);
+    opening.http = true;
     let opened = {
         let (mut request, _) = client.split();
         server::open(

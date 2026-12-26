@@ -170,7 +170,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("strict-maxconn", 0, strict_max_conn).served(),
     keyword("tfo", 0, tfo),
     keyword("track", 1, track).served(),
-    keyword("socks4", 1, network::socks4),
+    keyword("socks4", 1, network::socks4).served(),
     keyword("usesrc", 0, usesrc).served(),
     keyword("weight", 1, weight).served(),
     keyword("healthcheck", 1, check::healthcheck).served(),

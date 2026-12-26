@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::task::{Context, Poll, ready};
 
+use nix::errno::Errno;
 use nix::sys::socket::{MsgFlags, recv};
 use rustls::pki_types::ServerName;
 use rustls::server::ClientHello;
@@ -363,6 +364,25 @@ impl Transport {
                 Ok(recv(fd, buf, MsgFlags::MSG_PEEK)?)
             })
             .await
+    }
+
+    /// Waits until all of `buf` can be looked at, which it returns the length
+    /// of; 0 if the peer closed first. What has come of a part stays, and only
+    /// more of it, or the end, is looked at again.
+    pub async fn peek_whole(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let fd = self.as_raw_fd();
+        loop {
+            let mut ready = self.io.readable().await?;
+            match recv(fd, buf, MsgFlags::MSG_PEEK) {
+                Ok(n) if n == 0 || n == buf.len() => return Ok(n),
+                // No more can come, and the end is not one of what is there:
+                // only the caller's time ends this.
+                Ok(_) if ready.ready().is_read_closed() => std::future::pending().await,
+                Ok(_) | Err(Errno::EAGAIN) => ready.clear_ready(),
+                Err(Errno::EINTR) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     /// One `send()`. `more` announces that data follows (`MSG_MORE`).

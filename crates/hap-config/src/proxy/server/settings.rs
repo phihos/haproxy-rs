@@ -364,6 +364,15 @@ pub struct ServerSettings {
 }
 
 impl ServerSettings {
+    /// Where `socks4` says the SOCKS4 proxy to the server is.
+    pub fn socks4_proxy(&self) -> Option<(hap_core::addr::Address, u16)> {
+        let proxy = self.socks4.as_ref()?;
+        Some((
+            proxy.address.clone(),
+            u16::try_from(proxy.port).unwrap_or(0),
+        ))
+    }
+
     /// What `srv_set_init_state()` makes of [`Self::added_health`].
     pub(super) fn init_added_health(&mut self) {
         let (rise, fall) = (self.check.rise, self.check.fall);

@@ -27,7 +27,7 @@ use std::time::Duration;
 use hap_config::proxy::server::Websocket;
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_core::addr::Address;
-use hap_net::{ConnectOptions, ErrorCode, Transport, connect};
+use hap_net::{ConnectError, ConnectOptions, Connecting, ErrorCode, Transport, connect};
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 use tokio::time::timeout;
@@ -117,10 +117,40 @@ impl std::fmt::Debug for ServerMux {
     }
 }
 
+/// A connection being made, closed for writing first if it is given up and
+/// `shut` says so.
+struct Quit {
+    connecting: Option<Connecting>,
+    shut: bool,
+}
+
+impl Quit {
+    /// Waits for the connection and takes it.
+    async fn established(&mut self) -> Result<Option<Transport>, ConnectError> {
+        if let Some(connecting) = &mut self.connecting {
+            connecting.ready().await?;
+        }
+        Ok(self.connecting.take().map(Connecting::into_transport))
+    }
+}
+
+impl Drop for Quit {
+    fn drop(&mut self) {
+        if self.shut
+            && let Some(connecting) = &mut self.connecting
+        {
+            connecting.shutdown_write();
+        }
+    }
+}
+
 /// One attempt at a connection, and what is learned of it even if it is
 /// cancelled.
 pub struct Opening {
     pub tls: Option<tls::Attempt>,
+    /// The stream is HTTP's, whose connection is closed for writing before it
+    /// is given up.
+    pub http: bool,
     /// Whether there is a connection at all.
     made: bool,
     error: Option<ErrorCode>,
@@ -130,6 +160,7 @@ impl Opening {
     pub fn new(tls: Option<tls::Attempt>) -> Opening {
         Opening {
             tls,
+            http: false,
             made: false,
             error: None,
         }
@@ -256,10 +287,20 @@ pub async fn open(
                 if limit == Some(Duration::ZERO) {
                     return Err(Failure::Timeout);
                 }
-                let mut transport = connecting.established().await.map_err(|why| {
+                // Only a SOCKS4 proxy sees the difference: elsewhere there
+                // is no connection to close yet.
+                let mut connecting = Quit {
+                    connecting: Some(connecting),
+                    shut: opening.http && options.socks4.is_some(),
+                };
+                let transport = connecting.established().await.map_err(|why| {
                     opening.error = Some(why.code());
                     Failure::Refused
                 })?;
+                // Taken just once.
+                let Some(mut transport) = transport else {
+                    return Err(Failure::Refused);
+                };
                 if let Some(tls) = &mut opening.tls
                     && let Err(failure) = tls.run(&mut transport, limit).await
                 {

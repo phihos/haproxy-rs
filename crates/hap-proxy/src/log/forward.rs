@@ -50,6 +50,8 @@ struct Peer {
     /// The proxy and server whose address is that of the moment, which
     /// `set server` changes.
     of: Option<(usize, usize)>,
+    /// `socks4`.
+    socks4: Option<(Address, u16)>,
 }
 
 /// One server of a ring, and its place in it.
@@ -99,6 +101,7 @@ fn peer(
         server: millis(proxy.timeouts.server),
         retries: proxy.retries.max(0) as u32,
         of: None,
+        socks4: server.settings.socks4_proxy(),
     })
 }
 
@@ -167,6 +170,7 @@ pub(super) fn implicit(
         server: Some(Duration::from_secs(5)),
         retries: 1,
         of: None,
+        socks4: None,
     };
     Some(Forwarder::new(peer, Reader::attach(ring)?))
 }
@@ -273,6 +277,7 @@ async fn open(shared: &Shared, peer: &Peer) -> Option<Transport> {
         sndbuf: size(tune.server_sndbuf),
         rcvbuf: size(tune.server_rcvbuf),
         max_fd: shared.max_fd,
+        socks4: peer.socks4.clone(),
         ..ConnectOptions::default()
     };
     for retries in (0..=peer.retries).rev() {

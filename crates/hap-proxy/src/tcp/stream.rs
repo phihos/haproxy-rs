@@ -359,7 +359,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             end(stream, b'S', b'C');
             return Next::End;
         };
-        let options = connect_options(stream);
+        let options = connect_options(stream, server);
         let settings = state.servers[server].settings();
         stream.count_connection(false);
         let destination = stream.client.destination;

@@ -613,7 +613,11 @@ impl<'a, R: Recorder> Run<'a, R> {
             && (connect.default || connect.implicit)
             && checks::over_quic(server);
         let next = self.talking(at + 1);
+        // `via-socks4`, or `check-via-socks4` for a connection which is the
+        // server's own.
+        let via_socks4 = connect.via_socks4 || connect.default && server.settings.check.via_socks4;
         let options = ConnectOptions {
+            socks4: server.settings.socks4_proxy().filter(|_| via_socks4),
             keepalive: crate::stream::options::server_keep_alive(proxy),
             sndbuf: size(tune.server_sndbuf),
             rcvbuf: size(tune.server_rcvbuf),
@@ -655,13 +659,47 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         self.ctx.local = connecting.local_address().ok().and_then(|p| p.inet());
         self.ctx.peer = inet(&address, port);
-        let mut connection = match timeout_at(self.deadline, connecting.established()).await {
+        let mut connecting = connecting;
+        let reached = match timeout_at(self.deadline, connecting.reached()).await {
+            Ok(Ok(())) => {
+                // Through a SOCKS4 proxy the connection itself is made once
+                // the proxy is reached.
+                if options.socks4.is_some() {
+                    self.stage = if tls { Stage::Handshake } else { Stage::Up };
+                }
+                match timeout_at(self.deadline, connecting.ready()).await {
+                    Ok(Ok(())) => Ok(Ok(connecting.into_transport())),
+                    Ok(Err(error)) => Ok(Err(error)),
+                    Err(elapsed) => match connecting.take_error() {
+                        // What the time's end finds on the socket counts.
+                        Some(errno) => {
+                            let fault = Fault {
+                                code: None,
+                                errno: Some(errno),
+                            };
+                            self.failed(fault, false);
+                            return Flow::Stop;
+                        }
+                        None => Err(elapsed),
+                    },
+                }
+            }
+            Ok(Err(error)) => Ok(Err(error)),
+            Err(elapsed) => Err(elapsed),
+        };
+        let mut connection = match reached {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => {
                 let fault = match error.0 {
                     ConnectErrorKind::Failed(errno) => Fault {
                         code: Some(code_of(errno)),
                         errno: Some(errno),
+                    },
+                    ConnectErrorKind::Socks4(code, errno) => Fault {
+                        code: Some(code.text()),
+                        // The multiplexer of an HTTP check has taken the
+                        // socket's error before the message is made.
+                        errno: errno.filter(|_| tls || !self.http()),
                     },
                     _ => Fault::default(),
                 };

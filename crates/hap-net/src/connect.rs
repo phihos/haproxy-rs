@@ -2,6 +2,7 @@
 //! `sockpair_connect_server()`.
 
 use std::collections::VecDeque;
+use std::future::poll_fn;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsRawFd, RawFd};
@@ -107,6 +108,9 @@ pub struct SourceBind {
 #[derive(Debug, Clone, Default)]
 pub struct ConnectOptions {
     pub mptcp: bool,
+    /// `socks4`: the proxy the connection is made to, which is asked for one
+    /// to the destination.
+    pub socks4: Option<(Address, u16)>,
     /// `option srvtcpka`.
     pub keepalive: Option<KeepAlive>,
     pub source: Option<SourceBind>,
@@ -171,6 +175,8 @@ pub enum ConnectErrorKind {
     Refused(i32),
     /// The attempt that was in progress failed.
     Failed(i32),
+    /// The SOCKS4 proxy did not make the connection (`CO_ER_SOCKS4_*`).
+    Socks4(ErrorCode, Option<i32>),
     /// No descriptor pair, or it could not be passed on.
     SocketPair {
         channel: Option<i32>,
@@ -211,7 +217,7 @@ impl ConnectError {
             K::Socket(libc::EPERM) | K::MaxSock => StreamError::ProxyCondition,
             K::Socket(_) | K::Setup => StreamError::Internal,
             K::TimedOut => StreamError::ServerTimeout,
-            K::Md5 | K::Refused(_) | K::Failed(_) => StreamError::ServerClose,
+            K::Md5 | K::Refused(_) | K::Failed(_) | K::Socks4(..) => StreamError::ServerClose,
             K::SocketPair { channel: None, .. } => StreamError::Resource,
             K::SocketPair { .. } => StreamError::Internal,
         }
@@ -233,6 +239,7 @@ impl ConnectError {
             K::NoFreePort { .. } => ErrorCode::FreePorts,
             K::AddressInUse { .. } => ErrorCode::AddressInUse,
             K::Failed(code) => ErrorCode::from_errno(code),
+            K::Socks4(code, _) => code,
             K::Md5 | K::SocketPair { channel: None, .. } => ErrorCode::None,
             K::Socket(_) | K::Setup | K::TimedOut | K::Refused(_) | K::SocketPair { .. } => {
                 ErrorCode::Socket
@@ -312,7 +319,7 @@ impl ConnectError {
                     "socketpair: Cannot transfer the fd {fd} over sockpair@{channel}. Giving up."
                 ));
             }
-            K::Md5 | K::TimedOut | K::Refused(_) | K::Failed(_) => {}
+            K::Md5 | K::TimedOut | K::Refused(_) | K::Failed(_) | K::Socks4(..) => {}
         }
         report
     }
@@ -323,6 +330,7 @@ impl ConnectError {
 pub struct Connecting {
     transport: Transport,
     pending: bool,
+    socks4: Option<Socks4>,
 }
 
 impl Connecting {
@@ -341,6 +349,20 @@ impl Connecting {
     /// and come back, or hand it to another thread. After success
     /// [`Connecting::into_transport`] gives the connection.
     pub async fn ready(&mut self) -> Result<(), ConnectError> {
+        self.reached().await?;
+        if let Some(socks4) = &mut self.socks4 {
+            socks4
+                .run(&mut self.transport)
+                .await
+                .map_err(ConnectError)?;
+            self.socks4 = None;
+        }
+        Ok(())
+    }
+
+    /// The part of [`Connecting::ready`] before a SOCKS4 proxy is asked: the
+    /// connection to what was connected to.
+    pub async fn reached(&mut self) -> Result<(), ConnectError> {
         if self.pending {
             let failed = |e: io::Error| errno(&e);
             let result = match self.transport.writable().await {
@@ -364,11 +386,23 @@ impl Connecting {
         self.transport
     }
 
+    /// Says that nothing more will be sent on a connection which is given up.
+    pub fn shutdown_write(&mut self) {
+        let _ = self.transport.shutdown_write();
+    }
+
+    /// The error which waits on the socket, such as a reset behind a part of
+    /// a reply, which nothing reads past.
+    pub fn take_error(&self) -> Option<i32> {
+        self.transport.take_error().map(|e| errno(&e))
+    }
+
     /// Takes it off this thread's runtime, so that another may wait for it.
     pub fn detach(self) -> DetachedConnecting {
         DetachedConnecting {
             transport: self.transport.detach(),
             pending: self.pending,
+            socks4: self.socks4,
         }
     }
 }
@@ -378,6 +412,7 @@ impl Connecting {
 pub struct DetachedConnecting {
     transport: Detached,
     pending: bool,
+    socks4: Option<Socks4>,
 }
 
 impl DetachedConnecting {
@@ -386,7 +421,65 @@ impl DetachedConnecting {
         Ok(Connecting {
             transport: self.transport.attach()?,
             pending: self.pending,
+            socks4: self.socks4,
         })
+    }
+}
+
+/// What `conn_send_socks4_proxy_request()` asks a SOCKS4 proxy for.
+#[derive(Debug)]
+struct Socks4 {
+    request: [u8; 16],
+    sent: usize,
+}
+
+/// The reply of a SOCKS4 proxy (`SOCKS4_HS_RSP_LEN`).
+const SOCKS4_REPLY: usize = 8;
+
+impl Socks4 {
+    fn new(address: &Address, port: u16) -> Socks4 {
+        let ip = match address {
+            Address::V4(ip) => ip.octets(),
+            // As C takes it: the first 32 bits of an IPv6 address which are
+            // not all zero.
+            Address::V6(ip) => {
+                let octets = ip.octets();
+                let words = octets.as_chunks::<4>().0.iter();
+                *words.into_iter().find(|w| **w != [0; 4]).unwrap_or(&[0; 4])
+            }
+            _ => [0; 4],
+        };
+        let mut request = *b"\x04\x01\0\0\0\0\0\0HAProxy\0";
+        request[2..4].copy_from_slice(&port.to_be_bytes());
+        request[4..8].copy_from_slice(&ip);
+        Socks4 { request, sent: 0 }
+    }
+
+    /// Sends the request and takes the reply off the stream. Dropping this and
+    /// calling it again goes on where it was.
+    async fn run(&mut self, transport: &mut Transport) -> Result<(), ConnectErrorKind> {
+        let failed = |code, error: Option<io::Error>| {
+            ConnectErrorKind::Socks4(code, error.map(|e| errno(&e)))
+        };
+        while self.sent < self.request.len() {
+            let rest = &self.request[self.sent..];
+            let written = poll_fn(|cx| transport.poll_send(cx, rest, false)).await;
+            self.sent += written.map_err(|e| failed(ErrorCode::Socks4Send, Some(e)))?;
+        }
+        let mut reply = [0; SOCKS4_REPLY];
+        match transport.peek_whole(&mut reply).await {
+            Ok(0) => return Err(failed(ErrorCode::Socks4Recv, None)),
+            Ok(_) => {}
+            Err(e) => return Err(failed(ErrorCode::Socks4Abort, Some(e))),
+        }
+        // Only the second byte counts, which is 90 for a connection made.
+        if reply[1] != 90 {
+            return Err(failed(ErrorCode::Socks4Deny, None));
+        }
+        match transport.try_read(&mut reply) {
+            Ok(SOCKS4_REPLY) => Ok(()),
+            _ => Err(failed(ErrorCode::Socks4Recv, None)),
+        }
     }
 }
 
@@ -399,7 +492,12 @@ pub fn connect(
     let result = match *address {
         Address::Sockpair(channel) => connect_sockpair(channel, options),
         Address::V4(_) | Address::V6(_) => connect_inet(address, port, options),
-        _ => connect_unix(address, options),
+        // C has no other address for a UNIX socket, which is asked as if it
+        // were the proxy.
+        _ => connect_unix(address, options).map(|mut connecting| {
+            connecting.socks4 = options.socks4.as_ref().map(|_| Socks4::new(address, port));
+            connecting
+        }),
     };
     result.map_err(ConnectError)
 }
@@ -559,7 +657,11 @@ fn finish(
         .with_port(port);
     // Server connections over TCP are closed hard unless the server closes.
     transport.set_linger_risk(inet);
-    Ok(Connecting { transport, pending })
+    Ok(Connecting {
+        transport,
+        pending,
+        socks4: None,
+    })
 }
 
 fn connect_inet(
@@ -586,8 +688,13 @@ fn connect_inet(
     if let Some(algorithm) = &options.congestion {
         let _ = sys::set_bytes(fd, TCP, libc::TCP_CONGESTION, algorithm);
     }
-    let destination =
-        to_sockaddr(address, port).map_err(|e| ConnectErrorKind::Socket(errno(&e)))?;
+    // The socket is of the destination's family, also if the proxy's address
+    // is not, which the kernel then refuses.
+    let (to, to_port) = match &options.socks4 {
+        Some((proxy, port)) => (proxy, *port),
+        None => (address, port),
+    };
+    let destination = to_sockaddr(to, to_port).map_err(|e| ConnectErrorKind::Socket(errno(&e)))?;
     if let Some(key) = &options.md5sig {
         sys::set_md5_key(fd, &destination, key).map_err(|_| ConnectErrorKind::Md5)?;
     }
@@ -603,7 +710,9 @@ fn connect_inet(
     }
     set_buffers(fd, options);
     let pending = connect_result(socket.connect(&destination), false)?;
-    finish(socket, true, pending, lease)
+    let mut connecting = finish(socket, true, pending, lease)?;
+    connecting.socks4 = options.socks4.as_ref().map(|_| Socks4::new(address, port));
+    Ok(connecting)
 }
 
 /// The socket of a QUIC connection to a server (`quic_connect_server()`): of
@@ -677,4 +786,27 @@ fn connect_sockpair(
         fd: theirs.as_raw_fd(),
     })?;
     finish(ours, false, false, None)
+}
+
+#[cfg(test)]
+mod socks4_tests {
+    use super::*;
+
+    #[test]
+    fn the_request_names_the_destination() {
+        let request = |address: &str, port| {
+            let address = address.parse::<IpAddr>().map(|ip| match ip {
+                IpAddr::V4(ip) => Address::V4(ip),
+                IpAddr::V6(ip) => Address::V6(ip),
+            });
+            Socks4::new(&address.expect("an address"), port).request
+        };
+        assert_eq!(
+            &request("127.0.0.9", 8080),
+            b"\x04\x01\x1f\x90\x7f\0\0\x09HAProxy\0"
+        );
+        // Of an IPv6 address the first 32 bits which are not all zero.
+        assert_eq!(&request("::102:304:506:708", 81)[4..8], [1, 2, 3, 4]);
+        assert_eq!(&request("::", 1)[4..8], [0, 0, 0, 0]);
+    }
 }
