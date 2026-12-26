@@ -1,5 +1,5 @@
 title = "Messages no comparison provokes: of proxies, the parser and the global section"
-status = "active"
+status = "done"
 priority = 6
 depends_on = []
 touches = ["port/configs/config-*"]
