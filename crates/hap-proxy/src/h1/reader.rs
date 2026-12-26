@@ -32,6 +32,8 @@ pub struct Reader<R> {
     taken: usize,
     /// The error of the system which a read ended with.
     errno: Option<i32>,
+    /// When bytes last came, or the request now awaited was turned to.
+    pub heard: Instant,
 }
 
 impl<R: AsyncRead + Unpin> Reader<R> {
@@ -43,6 +45,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             most: capacity,
             taken: 0,
             errno: None,
+            heard: Instant::now(),
         }
     }
 
@@ -88,6 +91,12 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             }
     }
 
+    /// Whether the buffer C would have, holding `used` bytes of a message
+    /// besides, has no room for more.
+    pub fn full(&self, used: usize) -> bool {
+        self.buffer.len() + used + BUFFER_HEADER >= self.capacity
+    }
+
     /// Reads once into the free room of the buffer and returns how much came.
     /// Cancelling it loses nothing.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {
@@ -110,6 +119,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                 if rest < SMALL_REST {
                     self.taken = 0;
                 }
+                self.heard = Instant::now();
                 Ok(n)
             }
             Err(error) => {

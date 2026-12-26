@@ -12,8 +12,10 @@ use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::time::{Instant, timeout_at};
 
 use super::{Exchange, ReadError, Reader, Want, WriteError, Writer, announced, write_all};
+use crate::log::payload;
 use crate::runtime::Shared;
 use crate::runtime::counters::H1Stream;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
@@ -53,6 +55,9 @@ pub struct Front {
     limit: usize,
     /// The frontend, whose stopping ends the connection.
     closing: Option<(Arc<Shared>, usize)>,
+    /// State of the request's wait for its server (see
+    /// [`Request::gone_or_idle`]). C: h1_rcv_buf, CO_RFL_BUF_FLUSH
+    unclocked: bool,
 }
 
 impl Front {
@@ -79,6 +84,7 @@ impl Front {
             output: Writer::new(true),
             limit,
             closing: None,
+            unclocked: false,
         }
     }
 
@@ -104,6 +110,8 @@ impl Front {
         self.exchange = Exchange::default();
         self.output = Writer::new(true);
         self.no_delay = false;
+        self.unclocked = false;
+        self.reader.heard = Instant::now();
     }
 
     /// Whether the client's close of its side has been read along with the
@@ -179,6 +187,7 @@ impl Client for Front {
             refused_body: &mut self.refused_body,
             sent_flags: &self.sent_flags,
             refused: &self.refused,
+            unclocked: &mut self.unclocked,
         };
         let response = H1Response {
             splice: self.splice.as_ref(),
@@ -257,6 +266,7 @@ pub struct H1Request<'a> {
     refused_body: &'a mut Option<Box<Refused>>,
     sent_flags: &'a Cell<u32>,
     refused: &'a Cell<bool>,
+    unclocked: &'a mut bool,
 }
 
 impl H1Request<'_> {
@@ -340,6 +350,53 @@ impl Request for H1Request<'_> {
                     std::future::pending::<()>().await;
                 }
                 Err(_) => break,
+            }
+        }
+    }
+
+    async fn gone_or_idle(&mut self, limit: Option<Duration>, used: usize, attached: bool) -> bool {
+        let Some(limit) = limit else {
+            self.gone(None).await;
+            return false;
+        };
+        // How far what is buffered takes the request, parsed on a copy.
+        let mut parser = self.parser.clone();
+        let mut body = Message::new(self.limit);
+        let (mut scanned, mut read) = (0, false);
+        // What a read brought is heard of only once it adds to the message.
+        let (mut had, mut heard) = (0, self.reader.heard);
+        loop {
+            while !parser.is_done() && scanned < self.reader.buffer.len() {
+                let mut rest = self.reader.buffer[scanned..].to_vec();
+                match parser.parse(&mut rest, &mut body, self.limit) {
+                    Ok(parsed) if parsed.consumed != 0 => scanned += parsed.consumed,
+                    _ => break,
+                }
+            }
+            if read && payload(&body) == had {
+                self.reader.heard = heard;
+            }
+            (had, heard) = (payload(&body), self.reader.heard);
+            if read && attached && parser.body_left().is_some() && payload(&body) != 0 {
+                *self.unclocked = true;
+            }
+            if *self.unclocked || !parser.is_done() && self.reader.full(used) {
+                std::future::pending::<()>().await;
+            }
+            let filled = if !parser.is_done() {
+                match timeout_at(self.reader.heard + limit, self.reader.fill()).await {
+                    Ok(filled) => filled,
+                    Err(_) => return true,
+                }
+            } else {
+                self.reader.fill().await
+            };
+            match filled {
+                Ok(_) => read = true,
+                Err(ReadError::Closed) if self.stays_after_close() => {
+                    std::future::pending::<()>().await;
+                }
+                Err(_) => return false,
             }
         }
     }

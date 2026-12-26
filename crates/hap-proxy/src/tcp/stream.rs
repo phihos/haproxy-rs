@@ -481,7 +481,10 @@ async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
         // The pipe is apart while it is watched.
         let mut pipe = stream.pipe.take();
         let waited = {
-            let gone = std::pin::pin!(client_gone(pipe.as_deref_mut()));
+            let gone = std::pin::pin!(async {
+                client_gone(pipe.as_deref_mut()).await;
+                false
+            });
             ticket.wait(stream.queue_timeout(), gone).await
         };
         stream.pipe = pipe;

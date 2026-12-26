@@ -209,7 +209,7 @@ async fn attempts(
     held: &mut Option<conn::Stream>,
 ) -> Answer {
     let shared = stream.shared.clone();
-    let mut server = match queue::obtain(stream, None, std::future::pending()).await {
+    let mut server = match queue::obtain(stream, None, std::future::pending::<bool>()).await {
         Ok(server) => server,
         Err(why) => {
             stream.refused(why);
@@ -280,7 +280,8 @@ async fn attempts(
                     sleep(delay).await;
                 }
                 if choose {
-                    server = match queue::obtain(stream, None, std::future::pending()).await {
+                    server = match queue::obtain(stream, None, std::future::pending::<bool>()).await
+                    {
                         Ok(server) => server,
                         Err(why) => {
                             stream.refused(why);

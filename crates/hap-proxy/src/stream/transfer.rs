@@ -459,18 +459,39 @@ async fn obtain_server<C: Client>(
 ) -> Result<usize, Outcome> {
     let obtained = {
         let (mut request, _) = client.split();
-        queue::obtain(stream, preferred, request.gone(None)).await
+        let (limit, used) = (stream.timeouts.client(), stream.request.used());
+        queue::obtain(stream, preferred, request.gone_or_idle(limit, used, false)).await
     };
     let why = match obtained {
         Ok(server) => return Ok(server),
         Err(why) => why,
     };
     stream.refused(why);
+    if why == Refusal::Idle {
+        return Err(abandon(stream, client).await);
+    }
+    count_arrived(stream, client).await;
     Err(if why == Refusal::Gone {
         Outcome::Close
     } else {
         answer(stream, client, Local::Error(503)).await
     })
+}
+
+/// The answer to a client whose time ran out while no server was at hand: the
+/// `400` of the request's analyser, which the log does not show.
+async fn abandon<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
+    count_arrived(stream, client).await;
+    let outcome = refuse(stream, client, 400).await;
+    stream.status = 0;
+    outcome
+}
+
+/// What of the body has come by the time the stream gives up counts as
+/// received.
+async fn count_arrived<C: Client>(stream: &mut Stream<'_>, client: &mut C) {
+    let shared = stream.shared.clone();
+    stream.record.bytes_in += arrived(&mut client.split().0, &shared).await;
 }
 
 /// What a request is carried by.
@@ -764,6 +785,12 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let expired = stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
     let mut opening = server::Opening::new(tls);
     opening.http = true;
+    // C installs HTTP/1 on a connection before it is made, unless a handshake
+    // has to say what it speaks. The request is then forwarded towards it.
+    let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.alpn.is_some());
+    let attached = speaks_h1 && forwards_early(&shared);
+    let idle = Cell::new(false);
+    let (limit, used) = (stream.timeouts.client(), stream.request.used());
     let opened = {
         let (mut request, _) = client.split();
         server::open(
@@ -776,7 +803,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             // abortonclose, which HTTP has unless told otherwise
             async {
                 if !expired {
-                    request.gone(None).await;
+                    idle.set(request.gone_or_idle(limit, used, attached).await);
                 }
             },
         )
@@ -785,9 +812,15 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     if let Some(taken) = source {
         stream.record.source_address = Some(taken.logged());
     }
-    if expired && matches!(opened, Ok(_) | Err(server::Failure::Aborted)) {
+    if expired && matches!(opened, Ok(_) | Err(server::Failure::Aborted))
+        || idle.get() && matches!(opened, Err(server::Failure::Aborted))
+    {
         stream.end(b"cC");
         stream.status = 400;
+        if idle.get() {
+            stream.both(|c| c.client_aborts += 1);
+            count_arrived(stream, client).await;
+        }
         return Connected::Ended(refuse(stream, client, 400).await);
     }
     stream.server_conn = opening.connection(opened.as_ref().ok());
@@ -804,7 +837,6 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             }
             // C installs HTTP/1 on a connection before it is made, unless a
             // handshake has to say what it speaks.
-            let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.alpn.is_some());
             if speaks_h1 && !matches!(failure, server::Failure::Unreached) {
                 let counted = &shared.states[stream.backend].h1_back;
                 drop(H1Connection::new(counted));
@@ -1140,11 +1172,20 @@ async fn connect_failed<C: Client>(
                 let Some(delay) = delay else {
                     return Connected::Again(choose);
                 };
-                let (mut request, _) = client.split();
-                tokio::select! {
-                    () = sleep(delay) => return Connected::Again(choose),
-                    () = request.gone(None) => server::Failure::Aborted,
+                let (limit, used) = (stream.timeouts.client(), stream.request.used());
+                let idle = {
+                    let (mut request, _) = client.split();
+                    tokio::select! {
+                        () = sleep(delay) => return Connected::Again(choose),
+                        idle = request.gone_or_idle(limit, used, false) => idle,
+                    }
+                };
+                if idle {
+                    stream.end(b"cC");
+                    stream.both(|c| c.client_aborts += 1);
+                    return Connected::Ended(abandon(stream, client).await);
                 }
+                server::Failure::Aborted
             }
         }
     };
@@ -1161,11 +1202,22 @@ async fn connect_failed<C: Client>(
         server::Failure::Aborted => b"CC",
     };
     stream.end(termination);
+    count_arrived(stream, client).await;
     Connected::Ended(if failure == server::Failure::Aborted {
         Outcome::Close
     } else {
         answer(stream, client, Local::Error(503)).await
     })
+}
+
+/// Whether a request's body is passed to a server's connection without the
+/// stream looking at it, as far as the settings go.
+fn forwards_early(shared: &Shared) -> bool {
+    let global = &shared.global;
+    global.tune.fast_forward
+        && global.tune.zero_copy_forwarding
+        && global.no_effect.h1_zero_copy_recv
+        && global.no_effect.h1_zero_copy_send
 }
 
 /// The server the session has a connection of its own to, which it goes back

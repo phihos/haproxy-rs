@@ -64,6 +64,21 @@ pub trait Request {
     /// `sent` is set once there is something of it.
     async fn gone(&mut self, sent: Option<&Cell<bool>>);
 
+    /// Like [`Request::gone`], but over HTTP/1 a request which is not whole
+    /// waits no longer than `limit` after the client was last heard, and true
+    /// says that this time has passed. `used` is what the stream holds of the
+    /// message, and `attached` that a connection of HTTP/1 to a server is
+    /// being made.
+    async fn gone_or_idle(
+        &mut self,
+        _limit: Option<Duration>,
+        _used: usize,
+        _attached: bool,
+    ) -> bool {
+        self.gone(None).await;
+        false
+    }
+
     /// Bytes of the tunnel a whole request asks for which have arrived with it,
     /// before any response. Only a multiplexed client delivers them then: what
     /// follows the request on an HTTP/1 connection is not read as its own.

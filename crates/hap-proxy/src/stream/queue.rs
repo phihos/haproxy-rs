@@ -112,6 +112,8 @@ pub(crate) enum End {
     TimedOut,
     /// The client has given up.
     Gone,
+    /// `timeout client`, with the request not whole.
+    Idle,
 }
 
 /// How a wait ended, and where it was for `%sq` and `%bq`.
@@ -149,7 +151,7 @@ impl Ticket {
     pub(crate) async fn wait(
         mut self,
         limit: Option<Duration>,
-        mut abort: Pin<&mut impl Future<Output = ()>>,
+        mut abort: Pin<&mut impl Future<Output = bool>>,
     ) -> Waited {
         let expired = async {
             match limit {
@@ -163,7 +165,7 @@ impl Ticket {
             biased;
             granted = &mut self.granted => Ok(granted.ok()),
             () = expired => Err(End::TimedOut),
-            () = abort.as_mut() => Err(End::Gone),
+            idle = abort.as_mut() => Err(if idle { End::Idle } else { End::Gone }),
         };
         let in_server_queue = self.server.is_some();
         let woken = told.is_ok();
@@ -185,23 +187,21 @@ impl Ticket {
                 let slot = self.slot(server);
                 // A slot and the client's end which come together end the
                 // stream: C looks at the client when the grant has woken it.
-                let left = woken && {
+                let left = if woken {
                     tokio::task::yield_now().await;
                     tokio::select! {
                         biased;
-                        () = abort => true,
-                        () = std::future::ready(()) => false,
+                        idle = abort => Some(if idle { End::Idle } else { End::Gone }),
+                        () = std::future::ready(()) => None,
                     }
+                } else {
+                    None
                 };
-                match gave_up {
+                match (gave_up, left) {
                     // The next one gets it.
-                    Some(End::Gone) => {
+                    (Some(end @ (End::Gone | End::Idle)), _) | (_, Some(end)) => {
                         drop(slot);
-                        End::Gone
-                    }
-                    _ if left => {
-                        drop(slot);
-                        End::Gone
+                        end
                     }
                     _ => End::Slot(slot, server),
                 }
@@ -247,6 +247,8 @@ pub(crate) enum Refusal {
     TimedOut,
     /// The client gave up in the queue (`CQ`).
     Gone,
+    /// Its time to send the rest of the request ran out there (`cQ`).
+    Idle,
 }
 
 impl Refusal {
@@ -257,6 +259,7 @@ impl Refusal {
             Refusal::QueueFull => b"SQ",
             Refusal::TimedOut => b"sQ",
             Refusal::Gone => b"CQ",
+            Refusal::Idle => b"cQ",
         }
     }
 }
@@ -371,7 +374,7 @@ impl Stream<'_> {
 pub(crate) async fn obtain(
     stream: &mut Stream<'_>,
     mut preferred: Option<usize>,
-    abort: impl Future<Output = ()>,
+    abort: impl Future<Output = bool>,
 ) -> Result<usize, Refusal> {
     let mut abort = std::pin::pin!(abort);
     loop {
@@ -520,6 +523,10 @@ impl Stream<'_> {
                 self.record.queue = self.elapsed();
                 Step::Refused(Refusal::TimedOut)
             }
+            End::Idle => {
+                self.record.queue = self.elapsed();
+                Step::Refused(Refusal::Idle)
+            }
             End::Gone => {
                 self.record.queue = self.elapsed();
                 Step::Refused(Refusal::Gone)
@@ -541,7 +548,7 @@ impl Stream<'_> {
             Refusal::NoServer => self.count_no_server(),
             Refusal::QueueFull | Refusal::TimedOut => self.both(|c| c.failed_connections += 1),
             // The server too, if it was its queue.
-            Refusal::Gone => self.both(|c| c.client_aborts += 1),
+            Refusal::Gone | Refusal::Idle => self.both(|c| c.client_aborts += 1),
         }
     }
 
@@ -617,7 +624,7 @@ mod tests {
         let mut second = join();
         drop(held);
         {
-            let abort = std::pin::pin!(std::future::pending::<()>());
+            let abort = std::pin::pin!(std::future::pending::<bool>());
             let mut wait = std::pin::pin!(first.wait(None, abort));
             let mut context = Context::from_waker(Waker::noop());
             assert!(wait.as_mut().poll(&mut context).is_pending());
