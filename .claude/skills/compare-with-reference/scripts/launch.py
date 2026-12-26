@@ -80,6 +80,40 @@ STARTS = [
 ]
 
 
+# Command lines of which the answer comes before or without the configuration: name, arguments, with `-c -f` after them.
+LINES = [
+    ("condition-unmatched-quote", ["-cc", '"a'], False),
+    ("condition-bad-hexadecimal", ["-cc", "\\xzz"], False),
+    ("condition-too-many-words", ["-cc", "a " * 70], False),
+    ("condition-not-understood", ["-cc", "frob"], False),
+    ("condition-unbalanced", ["-cc", "streq(a,b"], False),
+    ("memory-debugging-unknown", ["-dMfail=x"], True),
+    ("library-list-without-name", ["-dA"], True),
+    ("trace-help", ["-dthelp"], True),
+    ("trace-unknown-source", ["-dtzz"], True),
+    ("trace-unknown-level", ["-dt", "h1:zz"], True),
+    ("trace-unknown-verbosity", ["-dt", "h1:user:zz"], True),
+    ("trace-verbosity-without-source", ["-dt", ":user:clean"], True),
+    ("trace-too-many-colons", ["-dt", "h1:user:clean:zz"], True),
+    ("change-directory-missing", ["-C", "nosuch"], True),
+    ("old-socket-twice", ["-x", "a", "-x", "b"], True),
+    ("old-pid-not-a-number", ["-sf", "1x"], True),
+    ("old-pid-too-large", ["-sf", "99999999999999999999"], True),
+    ("file-missing", ["-f", "nosuch.cfg"], True),
+]
+
+
+def command_lines(binaries, top):
+    """(name, what each side says) for the cases of `LINES`."""
+    (top / "line.cfg").write_text(PROXY)
+    for name, args, check in LINES:
+        seen = []
+        for binary in binaries.values():
+            status, output = launch([str(binary), *args, *(["-c", "-f", "line.cfg"] if check else [])], top, None)
+            seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
+        yield name, seen
+
+
 def starts(binaries, top):
     """(name, what each side says) for the cases of `STARTS`."""
     # One directory `nobody` may write in, with a directory where a socket is wanted, and one it may not, with a file.
@@ -217,7 +251,7 @@ def main():
             status, output = launch([*wrapper, str(binary), *words], top, None)
             seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
         differ += report(name, seen)
-        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top)]:
+        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), *command_lines(binaries, top)]:
             differ += report(name, seen)
     finally:
         shutil.rmtree(top, ignore_errors=True)
