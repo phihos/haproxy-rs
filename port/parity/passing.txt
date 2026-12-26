@@ -30,6 +30,8 @@ reg-tests/checks/1be_40srv_odd_health_checks.vtc
 reg-tests/checks/40be_2srv_odd_health_checks.vtc
 reg-tests/checks/4be_1srv_health_checks.vtc
 reg-tests/checks/4be_1srv_smtpchk_httpchk_layer47errors.vtc
+reg-tests/checks/agent-check.vtc
+reg-tests/checks/extcheck.vtc
 reg-tests/checks/healthcheck-section.vtc
 reg-tests/checks/http-check-expect.vtc
 reg-tests/checks/http-check-send-authority.vtc
@@ -47,6 +49,7 @@ reg-tests/checks/tcp-check-client-hello.vtc
 reg-tests/checks/tcp-check-ssl.vtc
 reg-tests/checks/tcp-check_min-recv.vtc
 reg-tests/checks/tcp-check_multiple_ports.vtc
+reg-tests/checks/tcp-checks-socks4.vtc
 reg-tests/checks/tls_health_checks.vtc
 reg-tests/checks/unique_id.vtc
 reg-tests/cli/cmdline_full_buffer.vtc
@@ -335,6 +338,7 @@ reg-tests/sample_fetches/tlvs.vtc
 reg-tests/sample_fetches/ubase64.vtc
 reg-tests/seamless-reload/abns_socket.vtc
 reg-tests/server/abnsz.vtc
+reg-tests/server/cli_add_check_server.vtc
 reg-tests/server/cli_add_server.vtc
 reg-tests/server/cli_add_ssl_server.vtc
 reg-tests/server/cli_add_track_server.vtc
@@ -344,6 +348,7 @@ reg-tests/server/cli_purge_all_servers.vtc
 reg-tests/server/cli_purge_server.vtc
 reg-tests/server/cli_set_server_name.vtc
 reg-tests/server/cli_set_ssl.vtc
+reg-tests/server/server_settings.vtc
 reg-tests/spoe/wrong_init.vtc
 reg-tests/ssl/add_ssl_crt-list.vtc
 reg-tests/ssl/crt_store.vtc
