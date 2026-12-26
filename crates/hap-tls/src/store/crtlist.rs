@@ -258,6 +258,9 @@ fn parse_line<'a, B: BindOptions>(
     Ok(Some(out))
 }
 
+/// `MAXPATHLEN`.
+const MAX_PATH: usize = 4096;
+
 /// A line of a file as `fgets()` gives it, without its newline; `Err` has the
 /// column where a line without one ends.
 fn lines(content: &[u8]) -> impl Iterator<Item = (&[u8], bool)> {
@@ -336,13 +339,20 @@ impl Store {
             }
             Err(missing) => missing,
         };
+        // C prints `errno`, which the last failed `stat()` left.
+        let mut missing = missing;
         // Each of a bundle is tried, whatever became of the others.
         let mut found = false;
         let mut failed = Vec::new();
         if self.options.extra_files.bundle {
             for extension in BUNDLE {
-                let one = text(&[path, extension]);
-                if !self.certificates.contains_key(&one) && env.is_dir(&one).is_err() {
+                let Some(one) = bundle_name(path, extension) else {
+                    continue;
+                };
+                if !self.certificates.contains_key(&one)
+                    && let Err(e) = env.is_dir(&one)
+                {
+                    missing = e;
                     continue;
                 }
                 found = true;
@@ -548,7 +558,22 @@ impl Store {
             Some(base)
                 if !line.certificate.starts_with(b"/") && !line.certificate.starts_with(b"@") =>
             {
-                text(&[base, b"/", line.certificate])
+                let mut path = text(&[base, b"/", line.certificate]);
+                // C: `char path[MAXPATHLEN+1]`, whose check lets one byte
+                // more than it holds pass, and cuts it.
+                if path.len() > MAX_PATH + 1 {
+                    return Err(text(&[
+                        b"parsing [",
+                        file,
+                        b":",
+                        number.to_string().as_bytes(),
+                        b"]: '",
+                        line.certificate,
+                        b"' : path too long",
+                    ]));
+                }
+                path.truncate(MAX_PATH);
+                path
             }
             _ => line.certificate.to_vec(),
         };
@@ -601,14 +626,18 @@ impl Store {
             }
             Err(e) => e,
         };
+        let mut missing = missing;
         let mut any = false;
         let mut refused = false;
         if self.options.extra_files.bundle {
             let mut number = number;
             for extension in BUNDLE {
-                let one = text(&[&path, extension]);
+                let Some(one) = bundle_name(&path, extension) else {
+                    continue;
+                };
                 let known = self.certificates.contains_key(&one);
-                if !known && env.is_dir(&one).is_err() {
+                if !known && let Err(e) = env.is_dir(&one) {
+                    missing = e;
                     continue;
                 }
                 if !known && line.options.used {
@@ -637,6 +666,16 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// The name of one certificate of a bundle, as `snprintf()` into
+/// `MAXPATHLEN+1` bytes makes it; `None` for one C skips as too long.
+fn bundle_name(path: &[u8], extension: &[u8]) -> Option<Vec<u8>> {
+    let mut one = text(&[path, extension]);
+    (one.len() <= MAX_PATH + 1).then(|| {
+        one.truncate(MAX_PATH);
+        one
+    })
 }
 
 fn cannot_stat(env: &dyn Environment, path: &[u8], error: &std::io::Error) -> Vec<u8> {

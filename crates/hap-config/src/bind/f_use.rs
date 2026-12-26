@@ -53,9 +53,15 @@ pub(crate) fn parse_f_use(context: &mut Context, statement: &Statement) -> Resul
                 }
                 _ => value.to_vec(),
             };
-            if path != value && path.len() > MAX_PATH {
+            // C: `char path[MAXPATHLEN+1]`; the list cuts a path one byte
+            // longer than a path can be.
+            if path != value && path.len() > MAX_PATH + 1 {
                 let message = [b": '", value, b"' : path too long"].concat();
                 return Err(context.located(&[&message]));
+            }
+            let mut path = path;
+            if path != value {
+                path.truncate(MAX_PATH);
             }
             found.path = Some(path);
             at += 2;
