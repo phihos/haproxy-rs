@@ -1,0 +1,16 @@
+title = "Early data over QUIC, and what early-data-servers left"
+status = "ready"
+priority = 8
+depends_on = ["early-data-servers", "quic-observe"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-tls/src/server/"]
+subsystems = []
+upstream = ["src/quic_ssl.c: early data", "src/quic_tls.c", "src/ssl_sock.c: ssl_sock_handshake()"]
+vtc = []
+details = """
+QUIC bind lines with `allow-0rtt` or `generate-certificates` refuse the start: early data from clients there, and to servers over QUIC.
+A client which never finishes the handshake of its early data is logged `CD`/`cD` with fc_err 0, where C says `CL`/`cL` and a handshake error.
+CA keys of `ca-sign-file` other than RSA, P-256 and P-384 refuse the start. The session_key samples refuse the start where a line allows TLS 1.3.
+Look at `tune.ssl.cachesize 0`: rustls takes early data only for sessions it keeps (read, not run). SPOP connections send early data in C, not in ours.
+Not tried with early data to servers: a server that accepts and never reads while large bodies are sent, a refusal after a large early body, speed.
+Proof: scripts/earlydata.py and earlyservers.py of compare-tls-handshakes, compare-quic-interop; load and memory.
+"""

@@ -63,7 +63,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - TLS details (`tls-details`): certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record, a missing client
   certificate in TLS 1.2 gets the alert certificate_required, and with several groups in one tuple a client may be asked for another key share.
 - Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).
-- TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, `allow-0rtt` never sends early data, one session per server is shared by
+- TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, one session per server is shared by
   all threads. `npn` and `pha` refuse the start.
 - TLS samples (`tls-details`): `ssl_fc_unique_id`, `ssl_fc_session_key`, `ssl_bc_unique_id` and `ssl_bc_session_key` refuse the start; both can be had from the handshake and the key log with some work. A client certificate with an RSA key of 1024 bits fails the
   handshake although `crt-ignore-err` ignores its size (`tls-algorithms-rest`).
@@ -74,7 +74,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Health checks (`checks-details`): `check-reuse-pool` and `set-var-from-map` in check rules refuse the start, checks over FastCGI (`fastcgi`) too. Check connections are not
   counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
-- `allow-0rtt` never sends early data to servers, over QUIC too (`tls-details`). A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-observe`).
+- `allow-0rtt` never sends early data to QUIC servers (`early-data-quic`). A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-observe`).
 - JWT with keys on curves other than P-256, P-384, P-521 and secp256k1 (`jwt-curves`): such a key of a `jwt on` certificate or a literal name refuses the start; one added over the CLI verifies nothing, one in a variable decrypts nothing.
 - RSA keys above 8192 bits, or with an exponent above 2^33, decrypt no JWT (limits of the `rsa` crate).
 - `ip.df` and `hex` after `mqtt_field_value` can differ on some inputs, where the reference reads or writes its scratch buffer out of turn.
@@ -94,3 +94,5 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - In TLS towards servers rustls always sends `supported_versions`; OpenSSL leaves it out on a line that allows only TLS 1.2. A server that evaluates `ssl_fc_supported_versions_bin` sees `0303` instead of nothing there.
 - Three tests of the reference fail for good because rustls is used as it is released, and the project counts as matched without them (`accepted_failures` in `port/config.toml`): `ssl/tls12_ssl_crt-list_filters.vtc` and `ssl/ssl_errors.vtc` (static RSA) and `ssl/ssl_conn_samples.vtc` (`supported_versions`).
 - The internal HTTP client (`http-client`) sends no server name for a URL with an IP address, where C sends the address; it is verified all the same.
+- TLS 1.3 to servers (`early-data-servers`): rustls offers a ticket once and has no way to keep a copy, OpenSSL offers one session again and again. Where a server sends no new ticket when it resumes, some connections make a full handshake (`ssl_bc_is_resumed` 0, no early data). If a server resumes with another
+  cipher suite while early data is offered, rustls ends the connection, OpenSSL only counts the early data as refused.
