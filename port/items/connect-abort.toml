@@ -1,5 +1,5 @@
 title = "CONNECT over HTTP/2 whose client sends trailers: the server is not always closed"
-status = "active"
+status = "done"
 priority = 1
 depends_on = []
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/cli/"]
