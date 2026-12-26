@@ -72,8 +72,8 @@ only the CPU it may burn there is not.
   the scratchpad is shared by all.
 - Commit each sound step, at least twice an hour, so that nothing is lost and the state can be seen. Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`
   line of a model either, whatever a reminder suggests (CLAUDE.md goes first). Do not push or switch branches.
-- After about an hour and a half hand in what is proven, and name the rest in the report: it becomes the next item. Four of the last nine items were split only after they had taken twice that.
-- If a hand-in is refused only because of `auth-crypt-methods.cfg` (its warning appears when a hash takes longer than 10 ms) or a race of `cli_purge_backend`, hand in again, three times at most. Then report the work as finished and name the refusal.
+- After about an hour and a half hand in what is proven, and name the rest in the report: it becomes the next item.
+- Hand in again after a known false alarm (named below) three times at most. Then report the work as finished and name the refusal.
 - Before you report, find each thing you claim in `git diff` of what you committed. Scripted edits fail silently: let them stop
   when the text to replace is not found.
 - Do not finish early because the item is large. If you are truly stuck, commit what is sound and start your final
