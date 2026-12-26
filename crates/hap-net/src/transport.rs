@@ -380,6 +380,13 @@ impl Transport {
         Ok(())
     }
 
+    /// Waits until the socket has failed, which a reset still does to one
+    /// whose peer has closed its side.
+    pub async fn failed(&self) -> io::Result<()> {
+        self.io.ready(Interest::ERROR).await?.retain_ready();
+        Ok(())
+    }
+
     /// Waits until there is room to write.
     pub async fn writable(&self) -> io::Result<()> {
         self.io.writable().await?.retain_ready();

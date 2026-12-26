@@ -119,7 +119,8 @@ fn client_streams(shared: &Shared) -> u64 {
 
 /// Says who we are and waits for the peer to (`xprt_qmux_io_cb()`), with
 /// `bidi` streams for it to open. The caller sets the time this may take:
-/// a peer which closes its side is waited for like a silent one.
+/// a peer which closes its side is waited for like a silent one, unless the
+/// connection is reset after that.
 pub(super) async fn exchange(
     transport: &mut Transport,
     bufsize: u32,
@@ -139,7 +140,8 @@ pub(super) async fn exchange(
         let room = size.saturating_sub(input.len()) as u64;
         let read = (&mut *transport).take(room).read_buf(&mut input).await;
         if read.map_err(|_| Invalid)? == 0 {
-            std::future::pending::<()>().await;
+            let _ = transport.failed().await;
+            return Err(Invalid);
         }
     };
     let mut record = input.get(prefix..prefix + length).ok_or(Invalid)?;
