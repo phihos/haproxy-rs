@@ -1,22 +1,13 @@
 [
  {
-  "alone": 10,
+  "alone": 11,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/proxy/cli_purge_backend.vtc",
    "reg-tests/cli/show_commands.vtc",
-   "reg-tests/connection/tcp_md5_signature.vtc",
-   "reg-tests/quic/show_ssl_ocspresponse.vtc"
+   "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 10
- },
- {
-  "alone": 1,
-  "cause": "not served: 'fcgi-app'",
-  "examples": [
-   "reg-tests/http-messaging/fcgi_end_of_request.vtc",
-   "reg-tests/http-rules/restrict_req_hdr_names.vtc"
-  ],
-  "tests": 2
+  "tests": 11
  },
  {
   "alone": 1,
@@ -84,14 +75,6 @@
  },
  {
   "alone": 0,
-  "cause": "not served: 'server proto fcgi'",
-  "examples": [
-   "reg-tests/http-messaging/fcgi_end_of_request.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
   "cause": "not served: 'stats-file'",
   "examples": [
    "reg-tests/stats/stats-file.vtc"
@@ -103,14 +86,6 @@
   "cause": "not served: 'tcp-request content do-ocsp-request'",
   "examples": [
    "reg-tests/ssl/ocsp_client_check.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'use-fcgi-app'",
-  "examples": [
-   "reg-tests/http-messaging/fcgi_end_of_request.vtc"
   ],
   "tests": 1
  }
