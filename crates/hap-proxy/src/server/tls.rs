@@ -44,8 +44,11 @@ pub struct Clients {
     /// What a server with `allow-0rtt` has agreed to by ALPN, and for which
     /// connections: the multiplexer of the next one which is alike is chosen
     /// by it before its handshake (`path_params`).
-    negotiated: RwLock<HashMap<(usize, usize), (Key, Vec<u8>)>>,
+    negotiated: RwLock<Negotiated>,
 }
+
+/// By backend and server.
+type Negotiated = HashMap<(usize, usize), (Key, Vec<u8>)>;
 
 /// What a handshake which began with early data has come to, there once it
 /// has ended.
