@@ -127,3 +127,4 @@
 {"item": "early-answer-details", "refusals": {}, "lesson": "an item which adds internal proxies has to look at everything that lists proxies: the statistics page showed them since http-client, and its comparison said same for two empty answers"}
 {"item": "tls-algorithms-rest", "refusals": {}, "lesson": "where weak certificates are accepted on purpose, compare who gets in at every security level, the default first, with real certificates of each weakness"}
 {"item": "jwt-curves", "refusals": {}, "lesson": "ask the owner how far cryptography of our own may go before an implementer writes it; the answer is in ARCHITECTURE.md now"}
+{"item": "term-events", "refusals": {}, "lesson": "150 places which report in C became one function which tells it from how a stream ended, checked with a script that runs every kind of end against both"}

@@ -271,6 +271,7 @@ reg-tests/log/log_profiles.vtc
 reg-tests/log/log_uri.vtc
 reg-tests/log/ring_sanitize.vtc
 reg-tests/log/ring_unix_log_forward.vtc
+reg-tests/log/txn_state.vtc
 reg-tests/log/wrong_ip_port_logging.vtc
 reg-tests/lua/applet_error.vtc
 reg-tests/lua/bad_http_clt_req_duration.vtc
