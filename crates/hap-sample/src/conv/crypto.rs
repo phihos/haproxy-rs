@@ -191,9 +191,8 @@ fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
                 Some(name) if EcCurve::by_name(name).is_some() => {
                     jwe::elliptic(jwk, env.bufsize).is_some()
                 }
-                // The key of another curve cannot be tried here, and
-                // `secp256r1` is no name to build one with.
-                Some(name) if name != b"secp256r1" && is_curve(name) => {
+                // The key of a binary curve cannot be tried here.
+                Some(name) if BINARY_CURVES.split(' ').any(|c| c.as_bytes() == name) => {
                     env.unanswered
                         .push("jwt_decrypt_jwk with this elliptic curve");
                     true
@@ -207,24 +206,11 @@ fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     problem.map_or(Ok(()), |p| Err(p.to_string().into()))
 }
 
-const CURVES: &str = "\
+/// The binary curves `curves2nid()` and OpenSSL both know by name.
+const BINARY_CURVES: &str = "\
     sect163k1 K-163 sect163r1 sect163r2 B-163 sect193r1 sect193r2 sect233k1 K-233 \
     sect233r1 B-233 sect239k1 sect283k1 K-283 sect283r1 B-283 sect409k1 K-409 \
-    sect409r1 B-409 sect571k1 K-571 sect571r1 B-571 secp160k1 secp160r1 secp160r2 \
-    secp192k1 prime192v1 secp192r1 P-192 secp224k1 secp224r1 P-224 secp256k1 \
-    prime256v1 secp256r1 P-256 secp384r1 P-384 secp521r1 P-521 brainpoolP256r1 \
-    brainpoolP384r1 brainpoolP512r1 x25519 x448 brainpoolP256r1tls13 \
-    brainpoolP384r1tls13 brainpoolP512r1tls13 GC256A GC256B GC256C GC256D GC512A \
-    GC512B GC512C curveSM2 ffdhe2048 ffdhe3072 ffdhe4096 ffdhe6144 ffdhe8192 \
-    MLKEM512 MLKEM768 MLKEM1024 MLKEM512 MLKEM768 MLKEM1024 SecP256r1MLKEM512 \
-    MLKEM512X25519 SecP256r1MLKEM768 X25519MLKEM768 SecP384r1MLKEM1024 \
-    curveSM2MLKEM768 X25519Kyber768Draft00 SecP256r1Kyber768Draft00 ecdh_x25519 \
-    ecdh_x448";
-
-/// Whether `curves2nid()` knows the name.
-fn is_curve(name: &[u8]) -> bool {
-    CURVES.split(' ').any(|c| c.as_bytes() == name)
-}
+    sect409r1 B-409 sect571k1 K-571 sect571r1 B-571";
 
 /// The integer form of a claim is asked with `int`.
 fn check_jwt_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
