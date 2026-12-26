@@ -6,6 +6,7 @@
 Lists their names; with one case name given in full, shows its diff.
 """
 import difflib
+import json
 import os
 import re
 import subprocess
@@ -27,6 +28,10 @@ def main():
     a, b = transcripts(reference, wanted), transcripts(ours, wanted)
     different = [name for name in a if a[name] != b.get(name)]
     print("%d of %d cases differ: %s" % (len(different), len(a), " ".join(different)))
+    if os.environ.get("SPOE_RANDOM"):
+        # The point: the agent of the reference got a NOTIFY.
+        print("SAMPLE " + json.dumps({"cases": list(a), "differ": different, "crashed": [n for n in a if "alive False" in a[n] and "no start" not in a[n]],
+                                      "reached": [n for n in a if any(" NOTIFY " in line for line in a[n])]}))
     if len(wanted) == 1 and wanted[0] in different:
         print("\n".join(difflib.unified_diff(a[wanted[0]], b.get(wanted[0], []), "ref", "ours", lineterm="")))
 

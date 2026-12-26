@@ -1,4 +1,6 @@
 """The cases of drive.py: what the agent does, how the proxy is set up, what the client does."""
+import os
+import random
 import struct
 
 from agent import disconnect, frame, set_var, string, typed, unset_var, varint
@@ -370,3 +372,79 @@ for name, srv_timeout, processing in [("noread", "1s", "20ms"), ("noread-server"
     case(name, agent={"noread": True}, agent_server=srv_timeout, processing=processing, options=ERRS,
          steps=[("many", 80, BIG), ("sleep", 1.3), ("resume",)], quiet=True,
          show="", **{"global": ["tune.sndbuf.backend 4096"]}, format="%ST err=%[var(txn.spoe.err)]")
+
+
+def drawn(seed, count):
+    """Random combinations of what the agent does, the settings and the requests: cases `rnd000`..."""
+    r = random.Random(seed)
+
+    def value():
+        kind = r.choice(["null", "bool", "int32", "uint32", "int64", "uint64", "ipv4", "ipv6", "str", "bin"])
+        return typed(kind, {"null": None, "bool": r.randrange(2), "ipv4": "10.1.2.3", "ipv6": "::2",
+                            "str": "v" * r.choice([0, 1, 7, 100, 300]), "bin": "\x00\xff"}.get(kind, r.randrange(-5, 2**40)))
+
+    def actions():
+        out = b""
+        for _ in range(r.choice([0, 1, 1, 2, 4])):
+            scope = r.choice(["proc", "sess", "sess", "sess", "txn", "req", "res"])
+            name = r.choice(["score", "score", "x_1", "a b", "y" * 70, ""])
+            out += set_var(scope, name, value()) if r.random() < 0.8 else unset_var(scope, name)
+        if r.random() < 0.15:
+            at = r.randrange(len(out) + 1)
+            out = out[:at] + r.choice([b"", b"\x07", b"\x01\x02", bytes([r.randrange(256)])])
+        return out
+
+    def ack():
+        how = r.choice(["act"] * 9 + ["late", "later", "never", "close", "split", "disconnect", "frame", "cut", "rawclose"])
+        if how == "act":
+            return ("act", actions())
+        if how in ("late", "later"):
+            return ("late", {"late": 0.15, "later": 0.9}[how], actions())
+        if how == "split":
+            return ("split", r.choice([1, 3, 7, 20]), actions())
+        if how == "disconnect":
+            return ("disconnect", r.choice([0, 1, 5, 99]))
+        if how == "frame":
+            kind, flags, sid, fid = r.choice([9, 101, 103, 103]), r.choice([1, 1, 0, 3]), r.choice([0, 1]), r.choice([0, 1, 2])
+            return ("raw", lambda s, f, a=(kind, flags, sid, fid): frame(a[0], b"", s + a[2] - 1, a[3] or f, flags=a[1]))
+        if how in ("cut", "rawclose"):
+            keep = r.randrange(1, 12)
+            return ("raw" if how == "cut" else "rawclose", lambda s, f, k=keep: frame(103, b"", s, f)[:k])
+        return how
+
+    def hello():
+        return r.choice(["ok"] * 12 + ["never", "close", ("late", 0.2), ("split", 1), ("kv", {"vsn": "2.1"}),
+                        ("kv", {"vsn": "1.0"}), ("kv", {"size": r.choice([255, 256, 1000, 16381])}),
+                        ("kv", {"caps": r.choice(["", "async", "pipelining, fragmentation"])}),
+                        ("kv", {"drop": (r.choice(["version", "max-frame-size", "capabilities"]),)})])
+
+    events = ["on-frontend-http-request", "on-frontend-http-request", "on-backend-http-request",
+              "on-http-response", "on-client-session", "on-server-session", "on-switching-rules"]
+    for number in range(count):
+        options = list(ERRS)
+        for option in ["option continue-on-error", "option dontlog-normal", "max-frame-size 256", "max-waiting-frames 1",
+                       "no option pipelining", "maxconnrate 1", "maxerrrate 1", "option send-frag-payload"]:
+            if r.random() < 0.08:
+                options.append(option)
+        event = r.choice(events)
+        # What an event may ask for: the parser refuses the rest.
+        args = {"on-http-response": "st=status src", "on-client-session": "src",
+                "on-server-session": "src"}.get(event, "beh=req.hdr(x-beh) src")
+        kw = {"agent": {"hello": hello(), "acks": [ack() for _ in range(r.randrange(1, 4))] + ["ok"]},
+              "options": options, "processing": r.choice(["300ms", "600ms", "2s"]),
+              "messages": "spoe-message m\n    args %s\n    event %s\n" % (args, event)}
+        if r.random() < 0.15:
+            kw["agent_server"] = "400ms"
+        if r.random() < 0.15:
+            kw["show"] = "http-request set-header x-score %[var(txn.spoe.new)],%[var(sess.spoe.score)]"
+        steps = []
+        for i in range(r.randrange(1, 4)):
+            extra = {}
+            if r.random() < 0.1:
+                extra = {"abort": 0.1, "reset": r.random() < 0.5}
+            steps.append(get(r.choice(["a", "b", "v" * 300, ""]) + str(i), **extra))
+        case("rnd%03d" % number, steps=steps, **kw)
+
+
+if os.environ.get("SPOE_RANDOM"):
+    drawn(*map(int, os.environ["SPOE_RANDOM"].split(":")))
