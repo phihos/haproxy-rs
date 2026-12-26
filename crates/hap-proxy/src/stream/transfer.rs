@@ -3165,8 +3165,7 @@ async fn receive_response<'r>(
                 Wake::Event | Wake::Sent => None,
             };
             let reads = !closed && !source.is_done() && stream.response.free_data() > max_rewrite;
-            let due =
-                progress.server_due(server_timeout.filter(|_| progress.request_done.get()));
+            let due = progress.server_due(server_timeout.filter(|_| progress.request_done.get()));
             if reads {
                 source.read_at_most(usize::MAX);
             }
@@ -3324,5 +3323,30 @@ async fn receive_response<'r>(
                 closed = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_timeout_counts_from_activity() {
+        let second = Duration::from_secs(1);
+        let long_ago = Instant::now();
+        std::thread::sleep(Duration::from_millis(2));
+        let mut progress = Progress::default();
+        progress.server_active.set(Some(long_ago));
+        assert_eq!(progress.server_due(Some(second)), Some(long_ago + second));
+        assert_eq!(progress.server_due(None), None);
+        progress.server_wrote();
+        assert!(progress.server_due(Some(second)) > Some(long_ago + second));
+        // `option independent-streams`: only what the server says counts.
+        progress.independent = true;
+        progress.server_active.set(Some(long_ago));
+        progress.server_wrote();
+        assert_eq!(progress.server_due(Some(second)), Some(long_ago + second));
+        progress.server_read();
+        assert!(progress.server_due(Some(second)) > Some(long_ago + second));
     }
 }

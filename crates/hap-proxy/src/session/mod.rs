@@ -313,6 +313,8 @@ async fn read_request(
     let after = |limit: Option<Duration>| limit.map(|l| Instant::now() + l);
 
     let mut waiting = !first && front.reader.buffer.is_empty();
+    // `timeout http-request` starts anew with the first byte of a request.
+    let mut begun = !front.reader.buffer.is_empty();
     let mut deadline = after(if waiting {
         keep_alive.or(request)
     } else {
@@ -436,7 +438,7 @@ async fn read_request(
         let nothing = front.reader.buffer.is_empty();
         match read {
             Ok(_) => {
-                if waiting {
+                if !std::mem::replace(&mut begun, true) {
                     waiting = false;
                     deadline = after(request);
                 }

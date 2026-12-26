@@ -15,7 +15,13 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/random_rules.py 1   # w
 python3 -B .claude/skills/compare-http-exchanges/scripts/balance.py 30 1   # which server, every algorithm
 python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slow and stuck peers, with times
 python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # maxconn, CPU at the limit
+python3 -B .claude/skills/compare-http-exchanges/scripts/timeouts.py -v    # what starts a timeout anew
 ```
+
+`timeouts.py` runs some 46 peers which send in pieces (heads, chunk sizes, trailers, H2 frames, FastCGI records,
+uploads, tunnels, request heads) at once, in 15 seconds. A timeout in C counts from the last time something complete
+was handed on (`sc_ep_report_read_activity`), not from the last byte read, and a write counts for the reading side too
+unless `option independent-streams`: give a wait a deadline from that time, never a fresh `timeout()` per read.
 
 **Several files or builds:** `scripts/cases.sh OUT_DIR "BUILD..." FILE...` runs all of them at the same time and prints per file and build
 which cases differ. 24 files take 3 minutes instead of 17, with the machine at a load below 2. Give it your build and the one you
