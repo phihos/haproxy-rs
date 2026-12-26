@@ -376,6 +376,7 @@ reg-tests/server/cli_purge_server.vtc
 reg-tests/server/cli_set_fqdn.vtc
 reg-tests/server/cli_set_server_name.vtc
 reg-tests/server/cli_set_ssl.vtc
+reg-tests/server/from_keyword.vtc
 reg-tests/server/server_settings.vtc
 reg-tests/spoe/groupframe.vtc
 reg-tests/spoe/largeframe.vtc
@@ -435,6 +436,7 @@ reg-tests/startup/check_condition.vtc
 reg-tests/startup/default_rules.vtc
 reg-tests/stats/clear_counters_all_survives.vtc
 reg-tests/stats/clear_counters_server.vtc
+reg-tests/stats/stats-file.vtc
 reg-tests/stick-table/converteers_ref_cnt_never_dec.vtc
 reg-tests/stick-table/sc_counters.vtc
 reg-tests/stick-table/sc_gpc_gpt.vtc

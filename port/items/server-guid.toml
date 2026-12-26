@@ -1,5 +1,5 @@
 title = "GUIDs of proxies, servers and listeners at run time"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["cli-servers"]
 touches = ["crates/hap-proxy/src/stats_file.rs", "crates/hap-config/src/global/state_files.rs", "crates/hap-proxy/src/cli/servers.rs"]

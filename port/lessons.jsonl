@@ -119,3 +119,4 @@
 {"item": "cli-errors", "refusals": {"REGRESSION": 2}, "lesson": "An item of two unrelated halves (show errors, counters) held back a test for an hour: split an item when only one half unblocks something."}
 {"item": "prometheus", "refusals": {}, "lesson": "A line of statistics written by index broke once another item asked for single columns: give shared tables one way to write (put) before a second reader arrives."}
 {"item": "response-head-timeout", "refusals": {"REGRESSION": 3}, "lesson": "A timer started anew at every read was wrong for every kind of server at once: give a wait one deadline counted from the last activity, in one place, never a timeout per read."}
+{"item": "server-guid", "refusals": {"REGRESSION": 2}, "lesson": "A dump which C can read back is a comparison of every counter at once: load a file with a different number in each column and diff the next dump."}
