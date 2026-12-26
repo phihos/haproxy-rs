@@ -434,6 +434,9 @@ fn server_status(
     agent: &CheckState,
     via: Option<&str>,
 ) -> String {
+    if settings.resolve_maint {
+        return "MAINT (resolution)".to_string();
+    }
     if settings.inherited_maint {
         return format!("MAINT (via {})", via.unwrap_or_default());
     }

@@ -599,3 +599,106 @@ impl Answers {
         (choice, owner.and(found))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAME: &[u8] = b"\x01a\x04test";
+
+    /// An answer to a question of `kind` with these records, each a type and
+    /// its data, under the name of the question.
+    fn message(kind: u16, records: &[(u16, &[u8])]) -> Vec<u8> {
+        let count = records.len() as u8;
+        let mut out = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, count, 0, 0, 0, 0];
+        out.extend_from_slice(NAME);
+        out.extend_from_slice(&[0, 0, kind as u8, 0, 1]);
+        for (kind, data) in records {
+            out.extend_from_slice(&[0xc0, 0x0c, 0, *kind as u8, 0, 1, 0, 0, 0, 30]);
+            out.extend_from_slice(&[0, data.len() as u8]);
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    fn asked(query_type: u16) -> Asked<'static> {
+        Asked {
+            labels: NAME,
+            query_type,
+            max_records: 35,
+            truncated_srv: false,
+            families: Families {
+                ipv4: true,
+                ipv6: true,
+            },
+            now: 0,
+        }
+    }
+
+    fn read(message: &[u8]) -> (Outcome, usize) {
+        let mut answers = Answers::default();
+        let outcome = answers.read(message, &asked(wire::TYPE_A));
+        (outcome, answers.records().len())
+    }
+
+    #[test]
+    fn the_same_address_twice_is_one_record() {
+        let a = [127, 0, 0, 1];
+        let answer = message(1, &[(1, &a), (1, &a)]);
+        assert_eq!(read(&answer), (Outcome::Valid, 1));
+    }
+
+    #[test]
+    fn what_was_read_before_a_mistake_stays() {
+        let answer = message(1, &[(1, &[127, 0, 0, 1]), (1, &[127, 0, 0])]);
+        assert_eq!(read(&answer), (Outcome::Invalid, 1));
+    }
+
+    #[test]
+    fn answers_which_are_refused() {
+        let good = message(1, &[(1, &[127, 0, 0, 1])]);
+        let flagged = |at: usize, value: u8| {
+            let mut answer = good.clone();
+            answer[at] = value;
+            read(&answer).0
+        };
+        assert_eq!(flagged(2, 0x01), Outcome::Invalid);
+        assert_eq!(flagged(2, 0x83), Outcome::Truncated);
+        assert_eq!(flagged(3, 0x83), Outcome::NxDomain);
+        assert_eq!(flagged(3, 0x85), Outcome::Refused);
+        assert_eq!(flagged(3, 0x82), Outcome::Error);
+        assert_eq!(flagged(5, 2), Outcome::QueryCount);
+        assert_eq!(flagged(7, 0), Outcome::NoAnswers);
+        assert_eq!(flagged(7, 36), Outcome::Invalid);
+        assert_eq!(flagged(13, b'b'), Outcome::WrongName);
+        assert_eq!(read(&message(1, &[(5, b"\x01b\0")])).0, Outcome::CnameError);
+        for end in 0..good.len() {
+            assert_ne!(read(&good[..end]).0, Outcome::Valid, "cut at {end}");
+        }
+    }
+
+    #[test]
+    fn a_server_with_no_preference_takes_what_comes_first() {
+        let four = [127, 0, 0, 1];
+        let six = [0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        let answer = message(1, &[(1, &four), (28, &six)]);
+        let choice = |prefer| {
+            let mut answers = Answers::default();
+            answers.read(&answer, &asked(wire::TYPE_A));
+            let preference = Preference {
+                ipv4: prefer,
+                ..Preference::default()
+            };
+            let families = asked(wire::TYPE_A).families;
+            answers.choose(&preference, None, families).0
+        };
+        let first = {
+            let mut answers = Answers::default();
+            answers.read(&answer, &asked(wire::TYPE_A));
+            answers.records()[0].address().expect("an address")
+        };
+        assert_eq!(choice(None), Choice::Change(first));
+        assert_eq!(choice(Some(true)), Choice::Change(four.into()));
+        assert_eq!(choice(Some(false)), Choice::Change(six.into()));
+    }
+}
