@@ -14,7 +14,7 @@ use hap_config::sections::log_forward::LogForward;
 use hap_config::sections::peers::PeersSection;
 use hap_core::addr::{Address, Protocol};
 use hap_net::{
-    BindOptions, Endpoint, ErrorFlags, InheritedFds, Receiver, Status, bind_receiver,
+    BindOptions, Endpoint, ErrorFlags, InheritedFds, OldSockets, Receiver, Status, bind_receiver,
     listener_backlog,
 };
 use hap_proxy::Owner;
@@ -235,7 +235,7 @@ fn report(
 fn bind_once(
     all: &mut [Listener],
     options: &dyn Fn(&Listener) -> BindOptions,
-    inherited: &mut InheritedFds,
+    (inherited, old_sockets): (&mut InheritedFds, &mut OldSockets),
     verbose: bool,
     diag: &mut Diagnostics,
 ) -> ErrorFlags {
@@ -243,7 +243,14 @@ fn bind_once(
     for listener in all.iter_mut().filter(|l| l.bound.is_none()) {
         let options = options(listener);
         let owned: Option<OwnedFd> = listener.inherited.and_then(|fd| inherited.claim(fd).ok());
-        let (status, receiver) = bind_receiver(&listener.endpoint, owned, &options);
+        // A socket of the old process instead of a new one.
+        let transferred = match listener.inherited {
+            None => old_sockets.take(&listener.endpoint, &options),
+            Some(_) => None,
+        };
+        let taken = transferred.is_some();
+        let (status, receiver) = bind_receiver(&listener.endpoint, owned.or(transferred), &options);
+        let receiver = receiver.map(|r| if taken { r.transferred() } else { r });
         flags |= status.flags;
         let place = (listener.line, listener.protocol, listener.frontend);
         report("Binding", place, &status, verbose, diag);
@@ -305,7 +312,9 @@ pub fn bind_master(
     }
     let options = |listener: &Listener| bind_options(global, listener, None);
     let mut inherited = InheritedFds::default();
-    let flags = bind_once(&mut all, &options, &mut inherited, diag.verbose, diag);
+    let mut none = OldSockets::default();
+    let sources = (&mut inherited, &mut none);
+    let flags = bind_once(&mut all, &options, sources, diag.verbose, diag);
     if flags.intersects(ErrorFlags::all() - ErrorFlags::WARN) {
         return None;
     }
@@ -341,6 +350,7 @@ pub fn environment_list<'a>(receivers: impl IntoIterator<Item = &'a Receiver>) -
 pub fn bind_all(
     global: &Global,
     (proxies, forwards, peers): (&[Proxy], &[LogForward], &[PeersSection]),
+    old_sockets: &mut OldSockets,
     max_conn: u32,
     max_fd: i64,
     old: &mut dyn OldProcesses,
@@ -353,7 +363,8 @@ pub fn bind_all(
     let mut retry = RETRIES;
     let flags = loop {
         let verbose = retry == 0 || !old.any();
-        let flags = bind_once(&mut all, &options, &mut inherited, verbose, diag);
+        let sources = (&mut inherited, &mut *old_sockets);
+        let flags = bind_once(&mut all, &options, sources, verbose, diag);
         let again = flags & (ErrorFlags::RETRYABLE | ErrorFlags::FATAL) == ErrorFlags::RETRYABLE;
         if !again || !old.any() || retry == 0 {
             break flags;

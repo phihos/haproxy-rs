@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, OnceLock};
 
@@ -131,6 +131,18 @@ impl Receiver {
         }
     }
 
+    /// One whose socket an old process has handed over, which is this
+    /// process's own, to be suspended and passed on like one it bound.
+    pub fn transferred(mut self) -> Receiver {
+        self.inherited = false;
+        self
+    }
+
+    /// Whether the parent handed its socket down.
+    pub fn is_inherited(&self) -> bool {
+        self.inherited
+    }
+
     /// Where it listens.
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
@@ -190,10 +202,21 @@ impl Receiver {
     }
 }
 
+impl AsFd for Receiver {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.socket.as_fd()
+    }
+}
+
 impl AsRawFd for Receiver {
     fn as_raw_fd(&self) -> RawFd {
         self.socket.as_raw_fd()
     }
+}
+
+/// Whether IPv6 sockets are for IPv6 only unless told otherwise.
+pub(crate) fn defaults_v6only() -> bool {
+    defaults().v6only
 }
 
 /// The system's defaults, read once (`sock_inet_prepare()`).

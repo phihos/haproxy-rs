@@ -39,6 +39,9 @@ pub(super) enum Reply {
     Follow(Follow),
     /// What answers once a condition holds.
     Wait(wait::Wait),
+    /// The listening sockets, sent to the client as descriptors, after which
+    /// the connection ends.
+    Sockets,
 }
 
 /// What makes a long answer a part at a time.

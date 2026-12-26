@@ -16,6 +16,7 @@ use crate::Owner;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(&["help"], "", help),
+    Command::new(&["_getsocks"], "", getsocks),
     Command::new(
         &["echo"],
         "echo <text>                             : print text to the output",
@@ -315,6 +316,10 @@ fn show_level(client: &mut Client, _: &Args<'_>) -> Answer {
         AccessLevel::Operator => "operator\n",
         AccessLevel::User => "user\n",
     }))
+}
+
+fn getsocks(_: &mut Client, _: &Args<'_>) -> Answer {
+    Ok(Reply::Sockets)
 }
 
 fn show_startup_logs(client: &mut Client, _: &Args<'_>) -> Answer {

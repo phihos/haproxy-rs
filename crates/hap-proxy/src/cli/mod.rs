@@ -25,8 +25,9 @@ mod tables;
 mod wait;
 
 pub(crate) use proxies::announce;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hap_net::Transport;
@@ -71,6 +72,7 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
     let mut chunk = vec![0; bufsize];
     let mut ended = false;
     let mut arrived = false;
+    let mut hand_over = false;
     'connection: loop {
         let limit = client.timeout;
         match input.parse(&mut buffer) {
@@ -137,6 +139,10 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
                                 }
                                 _ => break 'connection,
                             }
+                        }
+                        Reply::Sockets => {
+                            hand_over = true;
+                            break 'connection;
                         }
                         Reply::Silent => Vec::new(),
                         Reply::Message(severity, text) => message(&client, severity, &text),
@@ -205,6 +211,12 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
         }
     }
     client.shared.totals.lock().current_streams -= 1;
+    if hand_over {
+        if client.shared.global.stats.sockets[bind].expose_listeners {
+            send_listeners(&client.shared, reader.unsplit(writer).as_fd());
+        }
+        return;
+    }
     let _ = writer.shutdown().await;
     if ended {
         return;
@@ -220,6 +232,43 @@ pub async fn run(shared: Arc<Shared>, bind: usize, transport: Transport) {
         }
     };
     let _ = timeout(Duration::from_millis(100), drain).await;
+}
+
+/// `_getsocks()`: the sockets a successor can take over. The thread waits for
+/// it, as C's does.
+fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
+    static SENT: AtomicBool = AtomicBool::new(false);
+    let sockets: Vec<_> = shared
+        .listeners
+        .iter()
+        .filter_map(|listener| {
+            let socket = listener.socket.lock();
+            // What the parent handed down is passed on by the parent.
+            let receiver = socket.as_ref().filter(|r| !r.is_inherited())?;
+            let interface = receiver.options().interface.clone();
+            Some((receiver.try_clone().ok()?, interface))
+        })
+        .collect();
+    let warn = |message: &str| {
+        crate::usermsgs::say("WARNING", b"", message.as_bytes(), shared.quiet);
+    };
+    if sockets.is_empty() {
+        if SENT.load(Ordering::Relaxed) {
+            warn(
+                "_getsocks: attempt to get sockets but they were already sent and closed in \
+                 this process!",
+            );
+        }
+        return;
+    }
+    let borrowed: Vec<_> = sockets
+        .iter()
+        .map(|(receiver, interface)| (receiver.as_fd(), interface.as_deref()))
+        .collect();
+    match hap_net::send_sockets(channel, &borrowed) {
+        Ok(()) => SENT.store(true, Ordering::Relaxed),
+        Err(message) => warn(message),
+    }
 }
 
 /// `stats timeout`

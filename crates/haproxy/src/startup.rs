@@ -18,6 +18,7 @@ use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
 use hap_core::features;
+use hap_net::OldSockets;
 use hap_proxy::{Owner, ProcessInfo, Setup, ThreadInfo};
 use nix::unistd::Uid;
 
@@ -175,15 +176,6 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         diag.warning(message);
     }
 
-    if options
-        .old_socket
-        .as_ref()
-        .is_some_and(|s| s != "/dev/null")
-        && worker.is_none()
-    {
-        diag.alert("taking over listeners (-x) is not implemented yet");
-        return 1;
-    }
     let mut old = OldPids::new(&options.old_pids, options.terminate_old);
     // `list_pollers()` and `list_filter_classes()`
     if diag.verbose || options.debug {
@@ -205,10 +197,32 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     };
 
+    // `get_listeners_fd()`: the sockets of the old process, asked for on its
+    // command line.
+    let mut old_sockets = OldSockets::default();
+    if let Some(socket) = options.old_socket.as_ref().filter(|s| *s != "/dev/null") {
+        match OldSockets::receive(socket.as_bytes()) {
+            Ok(sockets) => old_sockets = sockets,
+            Err(messages) => {
+                for message in messages {
+                    // C's last step of passing its end over is an alert.
+                    match message.starts_with("socketpair: ") {
+                        true => diag.alert(message),
+                        false => diag.warning(message),
+                    }
+                }
+                diag.alert("Failed to get the sockets from the old process!");
+                if worker.is_none() {
+                    return 1;
+                }
+            }
+        }
+    }
     let max_conn = u32::try_from(limits.maxconn).unwrap_or(0);
     let Some(bound) = listeners::bind_all(
         &global,
         (&proxies.list, &forwards, &peers.list),
+        &mut old_sockets,
         max_conn,
         limits.maxsock,
         &mut old,
@@ -217,6 +231,8 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     ) else {
         return 1;
     };
+    // Those which no line asks for any more.
+    drop(old_sockets);
     if let Some(worker) = &mut worker {
         worker.forget_old();
     }
