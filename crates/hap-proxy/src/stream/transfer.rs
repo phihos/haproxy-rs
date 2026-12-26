@@ -1780,7 +1780,13 @@ async fn forward<C: Client>(
                 Some(Err(UploadError::ServerGone)) => {
                     stream.both(|c| c.failed_responses += 1);
                     stream.server_abort();
-                    stream.end(b"SL");
+                    // C has the request done by the write which found the
+                    // server gone, or not.
+                    stream.end(if progress.request_sent.get() {
+                        b"SD"
+                    } else {
+                        b"SL"
+                    });
                 }
                 _ => {}
             }
@@ -2385,6 +2391,7 @@ async fn send_request(
                         }
                         // With the response through, nothing else would end the stream.
                         if !server_reads && through {
+                            progress.request_sent.set(writer.is_done());
                             return Err(UploadError::ServerGone);
                         }
                         if writer.is_done() {
@@ -2474,13 +2481,13 @@ async fn send_request(
                     if !server_reads && !progress.response_done.get() {
                         progress.server_failed.set(true);
                     }
-                    if !server_reads && through {
-                        return Err(UploadError::ServerGone);
-                    }
                     if let Sink::H1 { writer, .. } = &server
                         && writer.is_done()
                     {
                         progress.request_sent.set(true);
+                    }
+                    if !server_reads && through {
+                        return Err(UploadError::ServerGone);
                     }
                     continue;
                 }
