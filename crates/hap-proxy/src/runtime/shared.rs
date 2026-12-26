@@ -64,6 +64,9 @@ pub struct ProxyState {
     pub current: Arc<AtomicU32>,
     pub front: Mutex<counters::Frontend>,
     pub back: Mutex<counters::Backend>,
+    /// Of its HTTP/1 connections with clients and with servers.
+    pub h1_front: Arc<counters::H1>,
+    pub h1_back: Arc<counters::H1>,
     /// One per server, in order.
     pub servers: Slots<ServerState>,
     /// Seconds the backend has had no server, without the current time.
@@ -112,6 +115,8 @@ impl ProxyState {
             streams: AtomicU64::new(0),
             current,
             front: Mutex::default(),
+            h1_front: Arc::default(),
+            h1_back: Arc::default(),
             back: Mutex::new(counters::Backend {
                 last_change: counters::epoch_seconds(),
                 ..counters::Backend::default()

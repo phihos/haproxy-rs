@@ -22,6 +22,7 @@ use tokio::io::ReadBuf;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::Notify;
 
+use crate::meter;
 /// The most plaintext one write turns into records.
 const PIECE: usize = 32 * 1024;
 /// How much of a client's first bytes is kept to tell what it spoke.
@@ -80,6 +81,7 @@ impl Write for Recorded<'_> {
             .wire
             .socket
             .send_vectored_with_flags(bufs, self.wire.flags())?;
+        meter::count_sent(written);
         let mut left = written;
         for buf in bufs {
             let taken = left.min(buf.len());
@@ -116,7 +118,9 @@ impl Wire<'_> {
 
 impl Write for Wire<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.socket.send_with_flags(buf, self.flags())
+        let sent = self.socket.send_with_flags(buf, self.flags())?;
+        meter::count_sent(sent);
+        Ok(sent)
     }
 
     fn flush(&mut self) -> io::Result<()> {

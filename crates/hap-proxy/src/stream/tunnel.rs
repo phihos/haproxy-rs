@@ -182,10 +182,13 @@ async fn up(
                     bytes.set(bytes.get() + n as u64);
                     splice.received(shared, n);
                     activity.touch();
-                    shared.states[splice.proxies.0].front.lock().spliced[0] += n as u64;
-                    let back = &shared.states[splice.proxies.1].back;
+                    let (front, back) = (splice.proxies.0, splice.proxies.1);
+                    shared.states[front].front.lock().spliced[0] += n as u64;
+                    shared.states[front].h1_front.received(n as u64);
+                    let back = &shared.states[back];
                     let sent = |n| {
-                        back.lock().spliced[1] += n as u64;
+                        back.back.lock().spliced[1] += n as u64;
+                        back.h1_back.sent(n as u64);
                         activity.touch();
                     };
                     splicing::give(pipe, to, || None, sent)
@@ -254,9 +257,11 @@ async fn down(
                     splice.received(shared, n);
                     activity.arrived();
                     shared.states[splice.proxies.1].back.lock().spliced[0] += n as u64;
-                    let front = &shared.states[splice.proxies.0].front;
+                    shared.states[splice.proxies.1].h1_back.received(n as u64);
+                    let front = &shared.states[splice.proxies.0];
                     let sent = |n| {
-                        front.lock().spliced[1] += n as u64;
+                        front.front.lock().spliced[1] += n as u64;
+                        front.h1_front.sent(n as u64);
                         activity.touch();
                     };
                     splicing::give(pipe, &to, || None, sent)

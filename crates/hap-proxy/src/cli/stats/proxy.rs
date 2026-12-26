@@ -16,7 +16,7 @@ use super::{
 };
 use crate::Owner;
 use crate::checks::health::CheckState;
-use crate::runtime::counters::{Backend, Frontend, epoch_seconds};
+use crate::runtime::counters::{Backend, Frontend, H1, epoch_seconds};
 use crate::runtime::{ProxyState, Shared, Status};
 use crate::server::state::{self, Operational, Settings};
 
@@ -242,21 +242,18 @@ impl Line {
         }
     }
 
-    /// What HTTP/1 has passed through pipes: received and sent.
-    fn spliced(&mut self, counted: [u64; 2]) {
-        let mut at = PROXY.len();
-        for (group, ..) in EXTRA {
-            for &(name, _, _) in group {
-                let value = match name {
-                    "h1_spliced_bytes_in" => Some(counted[0]),
-                    "h1_spliced_bytes_out" => Some(counted[1]),
-                    _ => None,
-                };
-                if let Some(value) = value {
-                    self.put(at, count(value));
-                }
-                at += 1;
-            }
+    /// What HTTP/1 has counted for a frontend or a backend, `spliced` being
+    /// what it has received and sent through pipes. Its group is the last.
+    fn http1(&mut self, counted: &H1, spliced: [u64; 2]) {
+        if !self.wants_extra() {
+            return;
+        }
+        let extra: usize = EXTRA.iter().map(|(group, ..)| group.len()).sum();
+        let first = PROXY.len() + extra - columns::H1.len();
+        let values = counted.values().into_iter().chain(spliced);
+        for (at, (value, &(_, _, gauge))) in values.zip(columns::H1).enumerate() {
+            let tags = if gauge { GAUGE } else { COUNTER };
+            self.put(first + at, Some(Field::u64(tags, value)));
         }
     }
 
@@ -514,7 +511,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64, only: Option<usize>) -> L
     );
     line.stapled(c.ssl_ocsp_staple, c.ssl_failed_ocsp_staple);
     line.http2(&c.h2);
-    line.spliced(c.spliced);
+    line.http1(&state.h1_front, c.spliced);
     line
 }
 
@@ -977,7 +974,7 @@ fn backend_line(
             c.ssl_failed_handshakes,
         );
         line.http2(&c.h2);
-        line.spliced(c.spliced);
+        line.http1(&state.h1_back, c.spliced);
     }
     line
 }

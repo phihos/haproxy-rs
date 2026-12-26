@@ -3,6 +3,7 @@
 //! it.
 //! C: raw_sock.c: raw_sock_to_pipe, raw_sock_from_pipe; pipe.c
 
+use crate::meter;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -240,6 +241,7 @@ impl Pipe {
                 Err(_would_block) => {}
             }
         }
+        meter::count_sent(sent);
         if sent == 0 && self.data > 0 {
             Poll::Pending
         } else {

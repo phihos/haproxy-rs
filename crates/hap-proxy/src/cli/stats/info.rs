@@ -246,8 +246,10 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::FAILED_RESOLUTIONS,
         Field::u32(GAUGE, shared.resolvers.failed_resolutions()),
     );
-    // What goes out is not counted by thread.
-    set(inf::TOTAL_BYTES_OUT, Field::u64(GAUGE, 0));
+    set(
+        inf::TOTAL_BYTES_OUT,
+        Field::u64(GAUGE, hap_net::total_sent()),
+    );
     let spliced = shared.splicing.total_bytes();
     set(inf::TOTAL_SPLICED_BYTES_OUT, Field::u64(GAUGE, spliced));
     set(inf::BYTES_OUT_RATE, Field::u64(RATE, 0));

@@ -372,21 +372,27 @@ fn clear_counters(client: &mut Client, args: &Args<'_>) -> Answer {
         client.require(AccessLevel::Admin)?;
     }
     let shared = &client.shared;
-    let back: fn(&mut Backend) = if all {
-        Backend::reset
-    } else {
-        Backend::reset_max
+    let back = |counters: &mut Backend| {
+        if all {
+            counters.reset();
+        } else {
+            counters.reset_max();
+            counters.reset_protocols();
+        }
     };
     let front = |counters: &mut crate::runtime::counters::Frontend| {
         if all {
             counters.reset();
         } else {
             counters.reset_max();
+            counters.reset_protocols();
         }
     };
     for state in &shared.states {
         back(&mut state.back.lock());
         front(&mut state.front.lock());
+        state.h1_front.reset();
+        state.h1_back.reset();
         for server in &state.servers {
             back(&mut server.counters.lock());
         }

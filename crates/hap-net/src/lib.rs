@@ -6,6 +6,7 @@ mod code;
 mod connect;
 mod inherited;
 mod listen;
+mod meter;
 mod netscaler;
 mod options;
 mod proxy;
@@ -30,6 +31,7 @@ pub use listen::{
     BindOptions, Endpoint, ErrorFlags, Receiver, Status, Suspended, bind_receiver,
     listener_backlog, rebind,
 };
+pub use meter::{Meter, total_sent};
 pub use netscaler::{CipHeader, parse_netscaler_cip, recv_netscaler_cip};
 pub use options::{Probe, SocketOptions, TcpInfo, is_local};
 pub use proxy::{ProxyError, ProxyHeader, Tlv, parse_proxy, recv_proxy};

@@ -450,7 +450,8 @@ fn flush_counts(shared: &Shared, frontend: usize, link: &Link) {
     }
     let mut counters = shared.states[frontend].front.lock();
     for (total, n) in counters.h2.iter_mut().zip(counts) {
-        *total = total.saturating_add_signed(n);
+        // A gauge goes below zero after `clear counters`, as C's does.
+        *total = total.wrapping_add_signed(n);
     }
 }
 

@@ -2,6 +2,8 @@
 //! averages, and the counters of frontends, listeners, backends and servers.
 //! C: freq_ctr.c, counters.c, counters-t.h
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// `TIME_STATS_SAMPLES`
@@ -248,6 +250,18 @@ impl Frontend {
         self.request_rate.max = 0;
     }
 
+    /// The counters of the protocols' modules, which every `clear counters`
+    /// zeroes: HTTP/2, TLS and, of HTTP/1, what was spliced.
+    pub fn reset_protocols(&mut self) {
+        self.h2 = [0; H2_COUNTERS];
+        self.spliced = [0; 2];
+        self.ssl_sessions = 0;
+        self.ssl_reused_sessions = 0;
+        self.ssl_failed_handshakes = 0;
+        self.ssl_ocsp_staple = 0;
+        self.ssl_failed_ocsp_staple = 0;
+    }
+
     pub fn reset(&mut self) {
         *self = Frontend::default();
     }
@@ -271,6 +285,102 @@ pub mod h2 {
 }
 
 pub const H2_COUNTERS: usize = 13;
+
+/// What the HTTP/1 connections of a proxy count on one of its two sides
+/// (`struct h1_counters`). `clear counters` zeroes the gauges too, and they
+/// then go below zero.
+#[derive(Debug, Default)]
+pub struct H1 {
+    pub open_connections: AtomicU64,
+    pub open_streams: AtomicU64,
+    pub connections: AtomicU64,
+    pub streams: AtomicU64,
+    pub bytes_in: AtomicU64,
+    pub bytes_out: AtomicU64,
+}
+
+impl H1 {
+    /// The values in the order of their columns, `spliced` apart.
+    pub fn values(&self) -> [u64; 6] {
+        [
+            &self.open_connections,
+            &self.open_streams,
+            &self.connections,
+            &self.streams,
+            &self.bytes_in,
+            &self.bytes_out,
+        ]
+        .map(|n| n.load(Ordering::Relaxed))
+    }
+
+    pub fn reset(&self) {
+        for n in [
+            &self.open_connections,
+            &self.open_streams,
+            &self.connections,
+            &self.streams,
+            &self.bytes_in,
+            &self.bytes_out,
+        ] {
+            n.store(0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn received(&self, bytes: u64) {
+        self.bytes_in.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    pub fn sent(&self, bytes: u64) {
+        self.bytes_out.fetch_add(bytes, Ordering::Relaxed);
+    }
+}
+
+/// One HTTP/1 connection, from when it gets its mux until it is closed. Given
+/// to its transport, it counts the bytes too.
+#[derive(Debug)]
+pub struct H1Connection(Arc<H1>);
+
+impl H1Connection {
+    pub fn new(counters: &Arc<H1>) -> Box<H1Connection> {
+        counters.open_connections.fetch_add(1, Ordering::Relaxed);
+        counters.connections.fetch_add(1, Ordering::Relaxed);
+        Box::new(H1Connection(counters.clone()))
+    }
+}
+
+impl hap_net::Meter for H1Connection {
+    fn received(&self, bytes: usize) {
+        self.0.received(bytes as u64);
+    }
+
+    fn sent(&self, bytes: usize) {
+        self.0.sent(bytes as u64);
+    }
+}
+
+impl Drop for H1Connection {
+    fn drop(&mut self) {
+        self.0.open_connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// One request of an HTTP/1 connection.
+#[derive(Debug)]
+pub struct H1Stream(Arc<H1>);
+
+impl H1Stream {
+    pub fn new(counters: &Arc<H1>) -> H1Stream {
+        counters.open_streams.fetch_add(1, Ordering::Relaxed);
+        counters.streams.fetch_add(1, Ordering::Relaxed);
+        H1Stream(counters.clone())
+    }
+}
+
+impl Drop for H1Stream {
+    fn drop(&mut self) {
+        self.0.open_streams.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// Of a backend or a server (`struct be_counters`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -339,6 +449,15 @@ impl Backend {
         self.max_sessions = 0;
         self.max_queued = 0;
         self.times.max = [0; 4];
+    }
+
+    /// As [`Frontend::reset_protocols`].
+    pub fn reset_protocols(&mut self) {
+        self.h2 = [0; H2_COUNTERS];
+        self.spliced = [0; 2];
+        self.ssl_sessions = 0;
+        self.ssl_reused_sessions = 0;
+        self.ssl_failed_handshakes = 0;
     }
 
     pub fn reset(&mut self) {

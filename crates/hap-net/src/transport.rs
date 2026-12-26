@@ -20,6 +20,7 @@ use socket2::{SockRef, Socket};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 
+use crate::meter::{self, Meter};
 use crate::connect::{KeepAlive, PortLease};
 use crate::options::{Ending, Probe, SocketOptions};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
@@ -51,6 +52,7 @@ pub struct Detached {
     port: Option<PortLease>,
     tls: Option<Box<Tls>>,
     alive: Option<Arc<Ending>>,
+    meter: Option<Box<dyn Meter>>,
 }
 
 impl Detached {
@@ -63,6 +65,7 @@ impl Detached {
             port: None,
             tls: None,
             alive: None,
+            meter: None,
         }
     }
 
@@ -72,6 +75,7 @@ impl Detached {
         transport.linger_risk = self.linger_risk;
         transport.tls = self.tls;
         transport.alive = self.alive;
+        transport.meter = self.meter;
         Ok(transport)
     }
 }
@@ -94,6 +98,7 @@ pub struct Transport {
     tls: Option<Box<Tls>>,
     /// What it shares with its [`Probe`]s, once there is one.
     alive: Option<Arc<Ending>>,
+    meter: Option<Box<dyn Meter>>,
 }
 
 impl Transport {
@@ -110,6 +115,7 @@ impl Transport {
             _port: None,
             tls: None,
             alive: None,
+            meter: None,
         })
     }
 
@@ -142,6 +148,7 @@ impl Transport {
         let inet = self.inet;
         let tls = self.tls.take();
         let alive = self.alive.take();
+        let meter = self.meter.take();
         // `Drop` has nothing left to do, and the descriptor has to outlive the
         // registration.
         let this = std::mem::ManuallyDrop::new(self);
@@ -157,7 +164,14 @@ impl Transport {
             port,
             tls,
             alive,
+            meter,
         }
+    }
+
+    /// From now on `meter` is told what goes through; `None` drops the one
+    /// there is.
+    pub fn set_meter(&mut self, meter: Option<Box<dyn Meter>>) {
+        self.meter = meter;
     }
 
     /// The server side of a TLS handshake; from then on the transport reads
@@ -449,17 +463,26 @@ impl Transport {
         buf: &[u8],
         more: bool,
     ) -> Poll<io::Result<usize>> {
-        if let Some(tls) = &mut self.tls {
-            return tls.poll_write(cx, &self.io, buf, more);
-        }
-        let flags = libc::MSG_NOSIGNAL | if more { libc::MSG_MORE } else { 0 };
-        loop {
-            let mut guard = ready!(self.io.poll_write_ready(cx))?;
-            match guard.try_io(|io| io.get_ref().send_with_flags(buf, flags)) {
-                Ok(result) => return Poll::Ready(result),
-                Err(_would_block) => continue,
+        let sent = if let Some(tls) = &mut self.tls {
+            ready!(tls.poll_write(cx, &self.io, buf, more))?
+        } else {
+            let flags = libc::MSG_NOSIGNAL | if more { libc::MSG_MORE } else { 0 };
+            loop {
+                let mut guard = ready!(self.io.poll_write_ready(cx))?;
+                match guard.try_io(|io| io.get_ref().send_with_flags(buf, flags)) {
+                    Ok(result) => {
+                        let sent = result?;
+                        meter::count_sent(sent);
+                        break sent;
+                    }
+                    Err(_would_block) => continue,
+                }
             }
+        };
+        if let Some(meter) = &self.meter {
+            meter.sent(sent);
         }
+        Poll::Ready(Ok(sent))
     }
 
     /// Reads what has already arrived, without waiting: `WouldBlock` if there
@@ -472,7 +495,14 @@ impl Transport {
         if read == 0 {
             self.linger_risk = false;
         }
+        self.count_received(read);
         Ok(read)
+    }
+
+    fn count_received(&self, bytes: usize) {
+        if let Some(meter) = &self.meter {
+            meter.received(bytes);
+        }
     }
 
     /// Half-closes the sending side.
@@ -512,9 +542,11 @@ impl AsyncRead for Transport {
         if let Some(tls) = &mut this.tls {
             let before = buf.filled().len();
             ready!(tls.poll_read(cx, &this.io, buf))?;
-            if buf.filled().len() == before {
+            let read = buf.filled().len() - before;
+            if read == 0 {
                 this.linger_risk = false;
             }
+            this.count_received(read);
             return Poll::Ready(Ok(()));
         }
         let read = loop {
@@ -530,6 +562,7 @@ impl AsyncRead for Transport {
             self.linger_risk = false;
         }
         buf.advance(read);
+        self.count_received(read);
         Poll::Ready(Ok(()))
     }
 }

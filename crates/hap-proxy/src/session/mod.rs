@@ -24,6 +24,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::cli::errors as show_errors;
 use crate::errors;
+use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::h1::{Front, ReadError, Reader, Refused, client_modes, client_violations, write_all};
 use crate::h2;
 use crate::log;
@@ -357,6 +358,10 @@ async fn read_request(
             };
         }
         if preface.is_none() && !front.reader.buffer.is_empty() {
+            // The stream of the request begins with its first byte.
+            front
+                .counted
+                .get_or_insert_with(|| H1Stream::new(&shared.states[frontend].h1_front));
             session.idle.get_or_insert_with(|| {
                 session.accepted_at.elapsed().as_millis() as i64 - session.handshake
             });
@@ -653,6 +658,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     }
     let more = transport.more_flag();
     let splice = transport.splice_handle();
+    transport.set_meter(Some(H1Connection::new(
+        &shared.states[session.frontend].h1_front,
+    )));
     let (read, writer) = tokio::io::split(transport);
     let mut front = Front::new(
         Reader::new(read, shared.global.tune.bufsize as usize),
@@ -700,7 +708,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                     session.handshake = 0;
                     session.idle = None;
                 }
-                h2::run(shared, session, front.into_transport(), received).await;
+                let mut transport = front.into_transport();
+                // The connection is HTTP/1's no longer.
+                transport.set_meter(None);
+                h2::run(shared, session, transport, received).await;
                 return;
             }
             Request::Refused {
@@ -780,6 +791,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             stream.upgraded(backend, vars, message_vars, record, captured, counters);
         }
         let outcome = stream.run(&mut front).await;
+        front.counted = None;
         // `h1_report_glitch`
         if let Some(refused) = front.refused_body.take() {
             let backend = front.backend;

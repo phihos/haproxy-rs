@@ -12,12 +12,15 @@ use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
+use crate::runtime::counters::H1Stream;
 use super::{Exchange, ReadError, Reader, Want, WriteError, Writer, announced, write_all};
 use crate::runtime::Shared;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 
 /// The client connection, as sessions and streams use it.
 pub struct Front {
+    /// The stream of the request under way, for `h1_open_streams`.
+    pub(crate) counted: Option<H1Stream>,
     more: Option<Arc<AtomicBool>>,
     /// `option http-no-delay`, or an answer which streams events: every part
     /// goes out at once.
@@ -59,6 +62,7 @@ impl Front {
         limit: usize,
     ) -> Front {
         Front {
+            counted: None,
             ignore_close: false,
             more: None,
             no_delay: false,

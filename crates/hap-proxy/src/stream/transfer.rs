@@ -45,6 +45,7 @@ use crate::h1::{
     write_all,
 };
 use crate::log;
+use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::lua::Wake;
 use crate::server::handle::Handle;
 use crate::server::idle::{Key, Lease, Place};
@@ -793,6 +794,14 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             if let Some(error) = opening.unmade {
                 server::connect::report(&shared, backend, error);
             }
+            // C installs HTTP/1 on a connection before it is made, unless a
+            // handshake has to say what it speaks.
+            let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.alpn.is_some());
+            if speaks_h1 && !matches!(failure, server::Failure::Unreached) {
+                let counted = &shared.states[stream.backend].h1_back;
+                drop(H1Connection::new(counted));
+                drop(H1Stream::new(counted));
+            }
             drop((pending, single));
             return connect_failed(stream, client, failure).await;
         }
@@ -839,6 +848,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let agreed = agreed.as_deref();
     if !fcgi && !server::speaks_h2(backend, server_line, stream.websocket, &transport, agreed) {
         learn(&mut lease);
+        let counted = &shared.states[stream.backend].h1_back;
+        transport.set_meter(Some(H1Connection::new(counted)));
         let upstream = Upstream::Single(Box::new(transport), Box::new(lease));
         return Connected::To(upstream, false);
     }
@@ -1242,6 +1253,7 @@ async fn forward<C: Client>(
                 .as_deref()
                 .map(Into::into);
             Server::H1 {
+                _counted: H1Stream::new(&shared.states[stream.backend].h1_back),
                 reader: Reader::new(read, shared.global.tune.bufsize as usize),
                 writer,
                 splice,
@@ -1813,6 +1825,8 @@ fn retries(on: RetryOn, error: &ResponseError<'_>) -> bool {
 /// The server's side of one exchange.
 enum Server {
     H1 {
+        /// The request the connection carries, for `h1_open_streams`.
+        _counted: H1Stream,
         reader: Reader<ReadHalf<Transport>>,
         writer: WriteHalf<Transport>,
         /// The socket of both, where it can be spliced.
@@ -2355,6 +2369,7 @@ async fn send_request(
                     let through = progress.response_done.get();
                     let at = stream.borrow().session.frontend;
                     shared.states[at].front.lock().spliced[0] += n as u64;
+                    shared.states[at].h1_front.received(n as u64);
                     give_server(shared, backend, pipe, to, progress, &mut server_reads).await?;
                     if !server_reads && !progress.response_done.get() {
                         progress.server_failed.set(true);
@@ -2579,6 +2594,7 @@ async fn give_server(
     let sent = |n| {
         progress.server_wrote();
         shared.states[backend].back.lock().spliced[1] += n as u64;
+        shared.states[backend].h1_back.sent(n as u64);
     };
     match splicing::give(pipe, server, || progress.server_timeout.get(), sent).await {
         Ok(()) => Ok(()),
@@ -3258,9 +3274,11 @@ async fn receive_response<'r>(
                     stream.body_sizes[1] = source.body_len();
                     lane.streamer.received(n, size, filled);
                     shared.states[stream.backend].back.lock().spliced[0] += n as u64;
-                    let front = &shared.states[stream.session.frontend].front;
+                    shared.states[stream.backend].h1_back.received(n as u64);
+                    let client_side = &shared.states[stream.session.frontend];
                     let sent = |n| {
-                        front.lock().spliced[1] += n as u64;
+                        client_side.front.lock().spliced[1] += n as u64;
+                        client_side.h1_front.sent(n as u64);
                         progress.client_took.set(Some(Instant::now()));
                     };
                     let done = source.is_done();
