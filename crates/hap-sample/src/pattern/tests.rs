@@ -272,3 +272,117 @@ fn versions() {
         assert_eq!(refused, Err(message.into()));
     }
 }
+
+#[test]
+fn a_result_is_remembered_until_the_file_changes() {
+    std::thread::spawn(|| {
+        start_cache(100);
+        let fillers: Vec<String> = (0..20).map(|n| format!("filler{n}-")).collect();
+        let fillers: Vec<&str> = fillers.iter().map(String::as_str).collect();
+        let (file, sub) = index(Match::Sub, false, &fillers);
+        let value = "xx-needle";
+        for _ in 0..2 {
+            assert_eq!(found(&sub, value), None);
+        }
+        file.add(b"needle", None, PARSER).expect("pattern");
+        for _ in 0..2 {
+            assert_eq!(found(&sub, value).as_deref(), Some("needle"));
+        }
+        file.delete_key(b"needle");
+        assert_eq!(found(&sub, value), None);
+        let next = file.prepare();
+        file.add_to(next, b"-need", None, PARSER).expect("pattern");
+        assert_eq!(found(&sub, value), None);
+        drop(file.commit(next).expect("committed"));
+        assert_eq!(found(&sub, value).as_deref(), Some("-need"));
+        drop(file.clear(next));
+        assert_eq!(found(&sub, value), None);
+        start_cache(0);
+    })
+    .join()
+    .expect("thread");
+}
+
+#[test]
+fn threads_never_see_the_result_of_a_file_that_has_changed() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let fillers: Vec<String> = (0..25).map(|n| format!("filler{n}-")).collect();
+    let file = PatternStore::default().inline();
+    let indexes = [Match::Sub, Match::End]
+        .map(|method| file.index(kind(method, false), PARSER).expect("index"));
+    let fill = |generation: u32| {
+        for f in &fillers {
+            file.add_to(generation, f.as_bytes(), None, PARSER)
+                .expect("pattern");
+        }
+    };
+    fill(0);
+    let value = "a needle";
+    // Odd while the file changes; the answer of each even one is known.
+    let phase = AtomicUsize::new(0);
+    let done = AtomicBool::new(false);
+    // What the value finds: the needle once it is there, else nothing.
+    let wanted = |phase: usize| (phase / 2 % 2 == 1).then_some("needle");
+    std::thread::scope(|scope| {
+        for reader in 0..3 {
+            let (indexes, phase, done) = (&indexes, &phase, &done);
+            scope.spawn(move || {
+                start_cache(if reader == 0 { 2 } else { 100 });
+                let mut checked = 0;
+                let mut turn = reader;
+                while !done.load(Ordering::Acquire) || checked == 0 {
+                    turn += 1;
+                    let index = &indexes[turn % 2];
+                    let other = format!("other{}", turn % 5);
+                    assert_eq!(found(index, &other), None);
+                    let got = found(index, "x filler3-");
+                    assert!(got.is_none_or(|key| key == "filler3-"));
+                    let before = phase.load(Ordering::SeqCst);
+                    let got = found(index, value);
+                    let after = phase.load(Ordering::SeqCst);
+                    if before == after && before % 2 == 0 {
+                        assert_eq!(got.as_deref(), wanted(before), "phase {before}");
+                        checked += 1;
+                    }
+                }
+            });
+        }
+        let step = |change: &dyn Fn()| {
+            phase.fetch_add(1, Ordering::SeqCst);
+            change();
+            phase.fetch_add(1, Ordering::SeqCst);
+            std::thread::yield_now();
+        };
+        for round in 0..600 {
+            let current = file.versions().0;
+            match round % 3 {
+                0 => {
+                    step(&|| drop(file.add(b"needle", None, PARSER).expect("pattern")));
+                    step(&|| assert!(file.delete_key(b"needle")));
+                }
+                1 => {
+                    step(&|| {
+                        let next = file.prepare();
+                        fill(next);
+                        file.add_to(next, b"needle", None, PARSER).expect("pattern");
+                        drop(file.commit(next).expect("committed"));
+                    });
+                    step(&|| {
+                        let next = file.prepare();
+                        fill(next);
+                        drop(file.commit(next).expect("committed"));
+                    });
+                }
+                _ => {
+                    step(&|| drop(file.add(b"needle", None, PARSER).expect("pattern")));
+                    step(&|| {
+                        drop(file.clear(current));
+                        fill(current);
+                    });
+                }
+            }
+        }
+        done.store(true, Ordering::Release);
+    });
+}

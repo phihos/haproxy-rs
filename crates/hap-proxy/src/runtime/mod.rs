@@ -222,6 +222,7 @@ pub(crate) fn start(
         handles.push(builder.spawn(move || {
             on_thread_start(place.index);
             CURRENT.set(place);
+            hap_sample::pattern::start_cache(shared.global.tune.pattern_cache_size);
             seed(shared.seed ^ (place.index as u64 + 1).wrapping_mul(0x2545_f491_4f6c_dd1d));
             run_thread(shared, place, all, queues, inbox, own);
             drop(alive);

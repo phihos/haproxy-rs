@@ -7,6 +7,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use hap_core::ip;
 use hap_http::method::Method;
 
+use super::cache::{self, Ticket};
 use super::ordered::{Ids, Ordered};
 use super::parse::{Listed, Parsed, Shape, Slot, Value};
 use super::{Entry, IndexKind, Match, Retired, Text};
@@ -174,7 +175,7 @@ impl Tables {
         })
     }
 
-    fn find_text(&self, kind: IndexKind, text: &[u8]) -> Option<u64> {
+    fn find_text(&self, kind: IndexKind, text: &[u8], ticket: Option<Ticket>) -> Option<u64> {
         let method = kind.method;
         if text.is_empty() && method != Match::Len {
             return None;
@@ -193,6 +194,20 @@ impl Tables {
         if indexed.is_some() {
             return indexed;
         }
+        match ticket {
+            Some(ticket) => cache::recall(
+                ticket,
+                text,
+                |id| self.entries.contains(id),
+                || self.search(kind, text),
+            ),
+            None => self.search(kind, text),
+        }
+    }
+
+    /// The first of the patterns matched one by one which matches `text`.
+    fn search(&self, kind: IndexKind, text: &[u8]) -> Option<u64> {
+        let method = kind.method;
         let equals = |a: &[u8], b: &[u8]| {
             if kind.flags.ignore_case {
                 a.eq_ignore_ascii_case(b)
@@ -227,7 +242,12 @@ impl Tables {
         })
     }
 
-    pub(super) fn find(&self, kind: IndexKind, value: &Data) -> Option<u64> {
+    pub(super) fn find(
+        &self,
+        kind: IndexKind,
+        value: &Data,
+        ticket: Option<Ticket>,
+    ) -> Option<u64> {
         match kind.method {
             Match::Found | Match::Bool => None,
             Match::Int => {
@@ -256,7 +276,7 @@ impl Tables {
                     hit.then_some(id)
                 })
             }
-            _ => self.find_text(kind, value.bytes()),
+            _ => self.find_text(kind, value.bytes(), ticket),
         }
     }
 }

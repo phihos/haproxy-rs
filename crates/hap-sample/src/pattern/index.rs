@@ -1,8 +1,10 @@
 //! The entries of one file arranged for one way of matching.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use super::cache::{self, State, Ticket};
 use super::parse::{Listed, Shape, Value};
 use super::tables::Tables;
 use super::{Entry, IndexKind, Match};
@@ -36,11 +38,27 @@ pub struct Index {
     current: RwLock<Tables>,
     /// Of the others, by number.
     others: Mutex<BTreeMap<u32, Tables>>,
+    /// Of the file.
+    state: Arc<State>,
+    /// What the cache knows its class by.
+    pub(super) domain: u64,
+    /// How many patterns of all generations are matched one by one.
+    listed: AtomicUsize,
 }
 
 impl Index {
-    pub(super) fn new(kind: IndexKind, current: Tables, others: BTreeMap<u32, Tables>) -> Index {
+    pub(super) fn new(
+        kind: IndexKind,
+        current: Tables,
+        others: BTreeMap<u32, Tables>,
+        state: Arc<State>,
+        domain: u64,
+    ) -> Index {
+        let listed = others.values().chain([&current]).map(|t| t.listed.len());
         Index {
+            state,
+            domain,
+            listed: AtomicUsize::new(listed.sum()),
             kind,
             current: RwLock::new(current),
             others: Mutex::new(others),
@@ -95,18 +113,40 @@ impl Index {
 
     /// Changes the tables of a generation, `None` for the one in use.
     pub(super) fn change(&self, generation: Option<u32>, apply: impl FnOnce(&mut Tables)) {
+        let apply = |tables: &mut Tables| {
+            let before = tables.listed.len();
+            apply(tables);
+            let now = tables.listed.len();
+            // Wraps for a removal, which the addition undoes.
+            let by = now.wrapping_sub(before);
+            self.listed.fetch_add(by, Ordering::Relaxed);
+        };
         match generation {
             None => apply(&mut self.write()),
             Some(n) => apply(self.others().entry(n).or_default()),
         }
     }
 
+    /// [`Index::change`] that puts an entry in or takes one out.
+    pub(super) fn reindex(&self, generation: Option<u32>, apply: impl FnOnce(&mut Tables)) {
+        self.change(generation, |tables| {
+            apply(tables);
+            self.state.changed();
+        });
+    }
+
     /// Puts the generation `next` in use, and the one that was, `previous`,
-    /// aside if it has entries.
-    pub(super) fn swap(&self, previous: Option<u32>, next: u32) {
+    /// aside if it has entries. `forget`: entries will be removed, which the
+    /// cache must not give out in the meantime.
+    pub(super) fn swap(&self, previous: Option<u32>, next: u32, forget: bool) {
         let mut others = self.others();
         let tables = others.remove(&next).unwrap_or_default();
-        let old = std::mem::replace(&mut *self.write(), tables);
+        let mut current = self.write();
+        let old = std::mem::replace(&mut *current, tables);
+        if forget {
+            self.state.changed();
+        }
+        drop(current);
         if let Some(n) = previous {
             others.insert(n, old);
         }
@@ -114,17 +154,54 @@ impl Index {
 
     /// Removes a generation, `None` for the one in use, and hands it over.
     pub(super) fn take(&self, generation: Option<u32>) -> Tables {
+        let taken = match generation {
+            None => {
+                let mut current = self.write();
+                let taken = std::mem::take(&mut *current);
+                self.state.changed();
+                taken
+            }
+            Some(n) => {
+                let taken = self.others().remove(&n);
+                self.state.changed();
+                taken.unwrap_or_default()
+            }
+        };
+        self.listed.fetch_sub(taken.listed.len(), Ordering::Relaxed);
+        taken
+    }
+
+    /// [`Index::take`] of a generation without entries, which changes nothing
+    /// a cache knows.
+    pub(super) fn take_empty(&self, generation: Option<u32>) -> Tables {
         match generation {
             None => std::mem::take(&mut *self.write()),
             Some(n) => self.others().remove(&n).unwrap_or_default(),
         }
     }
 
+    /// What the lookup of this index may remember, `None` if C's does not.
+    /// The caller holds the tables in use.
+    fn ticket(&self) -> Option<Ticket> {
+        let least = match self.kind.method {
+            Match::Str | Match::Bin | Match::Beg | Match::Sub | Match::End => 20,
+            Match::Reg => 5,
+            _ => return None,
+        };
+        let cached = cache::enabled()
+            && self.listed.load(Ordering::Relaxed) > 0
+            && self.state.entries.load(Ordering::Relaxed) >= least;
+        cached.then(|| Ticket {
+            domain: self.domain,
+            revision: self.state.revision(),
+        })
+    }
+
     /// The first pattern that matches `value`, which must be of the type the
     /// method expects.
     pub fn find(&self, value: &Data) -> Option<Entry> {
         let tables = self.read();
-        let id = tables.find(self.kind, value)?;
+        let id = tables.find(self.kind, value, self.ticket())?;
         tables.entry(id)
     }
 
@@ -139,7 +216,7 @@ impl Index {
             }),
             _ => {
                 let tables = self.read();
-                let id = tables.find(self.kind, value)?;
+                let id = tables.find(self.kind, value, self.ticket())?;
                 let slot = tables.entries.get(id)?;
                 Some(Hit {
                     id: Some(id),

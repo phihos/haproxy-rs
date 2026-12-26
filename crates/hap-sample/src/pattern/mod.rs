@@ -13,12 +13,16 @@
 //! The configuration's rules, scripts and the command line interface all
 //! change entries through [`File`]: that is the one place they share.
 //!
+//! The methods which go through the patterns one by one keep their last
+//! results ([`start_cache`]).
+//!
 //! Locking: updates are serialized by the file's lock. A lookup takes only the
 //! read lock of the tables in use of its own index, which is held for writing
 //! while one entry of that generation changes and while a commit swaps the
 //! tables. Entries of other generations are behind another lock, so preparing
 //! a new version does not delay lookups.
 
+mod cache;
 mod file;
 mod index;
 mod ordered;
@@ -32,6 +36,7 @@ use std::sync::Arc;
 
 use crate::sample::{Data, SmpType};
 
+pub use cache::start_cache;
 pub use file::{File, Line, Listing, Retired, SetError, Usage};
 pub use index::{Hit, Index, IndexError};
 pub use store::{PatternStore, lookup, lookup_name, number_files};

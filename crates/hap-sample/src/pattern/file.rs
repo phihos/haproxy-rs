@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::cache::{State, new_domain};
 use super::ordered::{Ids, Ordered};
 use super::parse::{Parsed, Value, parse_value};
 use super::tables::Tables;
@@ -128,9 +129,8 @@ struct Contents {
     generations: BTreeMap<u32, Generation>,
     /// In the order they were made.
     indexes: Vec<Arc<Index>>,
-    /// C's `entry_cnt`: up by one for each entry and class of index, down by
-    /// one for each entry removed, so it can wrap below zero.
-    entry_count: u64,
+    /// What the caches of lookups ask about, the count of entries included.
+    state: Arc<State>,
     /// Entries ever added and removed (`PatternsAdded`, `PatternsFreed`).
     added: u64,
     freed: u64,
@@ -149,6 +149,28 @@ impl Contents {
             !self.indexes[..at].iter().any(|i| i.kind.class() == class)
         };
         (0..count).filter(|&at| first(at)).count() as u64
+    }
+
+    /// Adds to C's `entry_cnt`, which wraps.
+    fn count(&self, change: u64) {
+        self.state.entries.fetch_add(change, Ordering::Relaxed);
+    }
+
+    /// The generations from `from` to `to`, counting round.
+    fn within(&self, from: u32, to: u32) -> Vec<u32> {
+        let mut wanted = Vec::new();
+        for &n in self.generations.keys() {
+            if n.wrapping_sub(from) > to.wrapping_sub(from) {
+                // C stops at the first one outside, unless the range wraps,
+                // so a lower generation keeps a higher one from being cleared.
+                if from <= to {
+                    break;
+                }
+                continue;
+            }
+            wanted.push(n);
+        }
+        wanted
     }
 
     fn generation_of(&self, id: u64) -> Option<u32> {
@@ -209,15 +231,16 @@ impl Contents {
             // C appends the entry, gives it to one index after the other and
             // removes it again when one refuses.
             self.generations.entry(generation).or_default();
-            self.entry_count = self.entry_count.wrapping_add(classes).wrapping_sub(1);
+            self.count(classes.wrapping_sub(1));
+            self.state.changed();
             self.freed += 1;
             return Err(message);
         }
-        self.entry_count = self.entry_count.wrapping_add(classes);
+        self.count(classes);
         let id = NEXT_ENTRY.fetch_add(1, Ordering::Relaxed);
         let place = self.place(generation);
         for (index, parsed) in self.indexes.iter().zip(parsed) {
-            index.change(place, |tables| tables.insert(id, parsed));
+            index.reindex(place, |tables| tables.insert(id, parsed));
         }
         let line = Line {
             key,
@@ -240,9 +263,9 @@ impl Contents {
         }
         let place = self.place(generation);
         for index in &self.indexes {
-            index.change(place, |tables| tables.remove(id));
+            index.reindex(place, |tables| tables.remove(id));
         }
-        self.entry_count = self.entry_count.wrapping_sub(1);
+        self.count(u64::MAX);
         self.freed += 1;
         true
     }
@@ -250,29 +273,23 @@ impl Contents {
     /// Removes the generations from `from` to `to`, counting round
     /// (`pat_ref_purge_range`).
     fn purge(&mut self, from: u32, to: u32) -> Retired {
-        let mut wanted = Vec::new();
-        for &n in self.generations.keys() {
-            if n.wrapping_sub(from) > to.wrapping_sub(from) {
-                // C stops at the first one outside, unless the range wraps,
-                // so a lower generation keeps a higher one from being cleared.
-                if from <= to {
-                    break;
-                }
-                continue;
-            }
-            wanted.push(n);
-        }
+        let wanted = self.within(from, to);
         let mut retired = Retired(Vec::new());
         for n in wanted {
             let Some(generation) = self.generations.remove(&n) else {
                 continue;
             };
             let count = generation.lines.len() as u64;
-            self.entry_count = self.entry_count.wrapping_sub(count);
+            self.count(count.wrapping_neg());
             self.freed += count;
             let place = self.place(n);
             for index in &self.indexes {
-                index.take(place).retire(&mut retired);
+                let tables = if count > 0 {
+                    index.take(place)
+                } else {
+                    index.take_empty(place)
+                };
+                tables.retire(&mut retired);
             }
             retired.keep(generation.lines.into_values().map(drop));
             retired.keep(generation.by_key.into_values().map(drop));
@@ -402,7 +419,7 @@ impl File {
     }
 
     pub fn entry_count(&self) -> u64 {
-        self.lock().entry_count
+        self.lock().state.entries.load(Ordering::Relaxed)
     }
 
     /// How many entries have been added and removed.
@@ -485,6 +502,9 @@ impl File {
         if let Some(index) = contents.indexes.iter().find(|i| i.kind == kind) {
             return Ok(index.clone());
         }
+        let class = kind.class();
+        let alike = contents.indexes.iter().find(|i| i.kind.class() == class);
+        let domain = alike.map(|i| i.domain);
         let mut current = Tables::default();
         let mut others = BTreeMap::new();
         let mut count = 0;
@@ -507,14 +527,12 @@ impl File {
                 others.insert(n, tables);
             }
         }
-        if !contents
-            .indexes
-            .iter()
-            .any(|i| i.kind.class() == kind.class())
-        {
-            contents.entry_count = contents.entry_count.wrapping_add(count);
+        if domain.is_none() {
+            contents.count(count);
         }
-        let index = Arc::new(Index::new(kind, current, others));
+        let domain = domain.unwrap_or_else(new_domain);
+        let state = contents.state.clone();
+        let index = Arc::new(Index::new(kind, current, others, state, domain));
         contents.indexes.push(index.clone());
         Ok(index)
     }
@@ -637,12 +655,17 @@ impl File {
             .generations
             .contains_key(&current)
             .then_some(current);
+        let last = generation.wrapping_sub(1);
+        let first = last.wrapping_sub(u32::MAX >> 1);
+        let removes = contents.within(first, last).iter().any(|n| {
+            let found = contents.generations.get(n);
+            found.is_some_and(|g| g.lines.len() > 0)
+        });
         for index in &contents.indexes {
-            index.swap(previous, generation);
+            index.swap(previous, generation, removes);
         }
         contents.current = generation;
-        let last = generation.wrapping_sub(1);
-        Some(contents.purge(last.wrapping_sub(u32::MAX >> 1), last))
+        Some(contents.purge(first, last))
     }
 
     /// Removes the entries of one generation (`clear map`).
