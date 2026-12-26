@@ -13,5 +13,5 @@ Key kinds: P-521 and whatever else `keytype`, `bits` and `curves` take in C, for
 Extend compare-acme with a name server (see compare-resolvers) and an https directory.
 Open from the first half: for an answer that is cut C's httpclient gives status 0, ours 200 (case dir-cut); a PEM block of three zero bytes says `wrong tag.` in C, `unexpected eoc.` in ours (cert-garbage, load_payload).
 Never tried: soft stop, reload and master-worker with a task waiting, installation under handshakes on several threads, the second pass of the scheduler after 12 hours.
-Then the messages: about 100 of acme.c, acme_resolvers.c and jws.c are in port/parity/uncompared-messages.json. Give each a case in port/configs (`-c`) or a case of compare-acme and the reason in port/unreachable-messages.toml, as messages-config describes.
+Then the messages: about 100 of acme.c, acme_resolvers.c and jws.c are in port/parity/uncompared-messages.json. Give each a case in port/configs (`-c`) or a case of compare-acme and the reason in the report, in the format of port/unreachable-messages.toml, which belongs to the coordinator.
 """
