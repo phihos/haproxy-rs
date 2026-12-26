@@ -94,6 +94,8 @@ that differs from C only because Rust-only dependencies leave no alternative.
 - This repository is public, and every commit on `main` is published at once. If the reference has a fault that a remote client or server could use (a crash, endless work,
   memory, requests or users mixed up), nothing in the repository describes it: ours does the same without a word about it, or, where it cannot (rule 1), says no more than that it differs there. Put the
   trigger and what you saw into your report. Faults that need a broken configuration may be described.
+- Do not investigate a crash or memory fault of the reference (decision of the owner): leave that input out, put one sentence into the private part of your report and go on. No narrowing
+  down, no reproducing, no reading of its code for the cause. Hardening ours against hostile peers is not meant by this.
 - All agents share 15 GB. A script that may take much memory (hash functions with random settings, large generated inputs, thousands of connections) sets a limit for itself:
   `resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))`. One process with 12 GB got other people's work killed.
 - You are root here, and so is the reference: some settings write at `-c` already. `backing-file` of a ring renames the file it names and makes a new one, which once
