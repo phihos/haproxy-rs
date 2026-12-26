@@ -1,0 +1,146 @@
+//! ECDSA signing on the three curves. Before TLS 1.3 a signature scheme names
+//! only the hash, and OpenSSL signs with a key on any curve; in TLS 1.3 it
+//! names the curve too.
+//! C (OpenSSL 3.5): t1_lib.c: tls_choose_sigalg()
+
+use std::fmt;
+use std::sync::Arc;
+
+use ::p521::ecdsa::signature::Signer as _;
+use graviola::hashing;
+use graviola::signing::ecdsa::{P256, P384, SigningKey as Graviola};
+use rustls::pki_types::PrivateKeyDer;
+use rustls::sign::{Signer, SigningKey};
+use rustls::{Error, SignatureAlgorithm, SignatureScheme};
+use sha2::{Digest, Sha256, Sha384};
+
+use super::p521;
+use crate::store::key::PrivateKey;
+use crate::x509::Curve;
+
+const SCHEMES: [SignatureScheme; 3] = [
+    SignatureScheme::ECDSA_NISTP256_SHA256,
+    SignatureScheme::ECDSA_NISTP384_SHA384,
+    SignatureScheme::ECDSA_NISTP521_SHA512,
+];
+
+enum Secret {
+    P256(Graviola<P256>),
+    P384(Graviola<P384>),
+    P521(::p521::ecdsa::SigningKey),
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Ecdsa")
+    }
+}
+
+/// A key for TLS 1.3, which signs with the scheme of its curve, or for what
+/// came before.
+#[derive(Debug)]
+struct Key {
+    secret: Arc<Secret>,
+    any_hash: bool,
+}
+
+#[derive(Debug)]
+struct Signing {
+    secret: Arc<Secret>,
+    scheme: SignatureScheme,
+}
+
+fn failed() -> Error {
+    Error::General("signing failed".to_string())
+}
+
+macro_rules! graviola_key {
+    ($curve:ident, $key:expr) => {
+        match $key {
+            PrivateKeyDer::Sec1(der) => Graviola::<$curve>::from_sec1_der(der.secret_sec1_der()),
+            PrivateKeyDer::Pkcs8(der) => Graviola::<$curve>::from_pkcs8_der(der.secret_pkcs8_der()),
+            _ => return None,
+        }
+        .ok()?
+    };
+}
+
+/// The signing key of an elliptic curve key on one of the three curves.
+pub(super) fn signing_key(
+    key: &PrivateKey,
+    curve: Curve,
+    tls13: bool,
+) -> Option<Arc<dyn SigningKey>> {
+    let secret = match curve {
+        Curve::P256 => Secret::P256(graviola_key!(P256, key.der()?)),
+        Curve::P384 => Secret::P384(graviola_key!(P384, key.der()?)),
+        Curve::P521 => Secret::P521(p521::private_key(key.scalar()?)?),
+        _ => return None,
+    };
+    Some(Arc::new(Key {
+        secret: Arc::new(secret),
+        any_hash: !tls13,
+    }))
+}
+
+impl SigningKey for Key {
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
+        let own = match *self.secret {
+            Secret::P256(_) => SCHEMES[0],
+            Secret::P384(_) => SCHEMES[1],
+            Secret::P521(_) => SCHEMES[2],
+        };
+        let scheme = *offered
+            .iter()
+            .find(|&&s| s == own || self.any_hash && SCHEMES.contains(&s))?;
+        Some(Box::new(Signing {
+            secret: self.secret.clone(),
+            scheme,
+        }))
+    }
+
+    fn algorithm(&self) -> SignatureAlgorithm {
+        SignatureAlgorithm::ECDSA
+    }
+}
+
+macro_rules! graviola_sign {
+    ($key:expr, $scheme:expr, $message:expr, $into:expr) => {
+        match $scheme {
+            SignatureScheme::ECDSA_NISTP256_SHA256 => {
+                $key.sign_asn1::<hashing::Sha256>(&[$message], &mut $into)
+            }
+            SignatureScheme::ECDSA_NISTP384_SHA384 => {
+                $key.sign_asn1::<hashing::Sha384>(&[$message], &mut $into)
+            }
+            _ => $key.sign_asn1::<hashing::Sha512>(&[$message], &mut $into),
+        }
+        .map(<[u8]>::to_vec)
+        .map_err(|_| failed())
+    };
+}
+
+impl Signer for Signing {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
+        let mut buffer = [0; 160];
+        match &*self.secret {
+            Secret::P256(key) => graviola_sign!(key, self.scheme, message, buffer),
+            Secret::P384(key) => graviola_sign!(key, self.scheme, message, buffer),
+            Secret::P521(key) => {
+                let signature: ::p521::ecdsa::Signature = match self.scheme {
+                    SignatureScheme::ECDSA_NISTP521_SHA512 => key.try_sign(message),
+                    SignatureScheme::ECDSA_NISTP384_SHA384 => {
+                        p521::sign_digest(key, &Sha384::digest(message))
+                    }
+                    _ => p521::sign_digest(key, &Sha256::digest(message)),
+                }
+                .map_err(|_| failed())?;
+                Ok(signature.to_der().as_bytes().to_vec())
+            }
+        }
+    }
+
+    fn scheme(&self) -> SignatureScheme {
+        self.scheme
+    }
+}

@@ -6,7 +6,7 @@ use crate::pem::Reader;
 use crate::server::info::Info;
 use crate::x509::Certificate;
 
-const CASES: &str = include_str!("../server/testdata/certificates/cases.txt");
+const CASES: &str = include_str!("../../server/testdata/certificates/cases.txt");
 
 /// The leaf of the case and the intermediate which signed it.
 fn case(name: &str) -> (Info, Info) {

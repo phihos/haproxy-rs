@@ -10,7 +10,9 @@ use hap_tls::connection::ConnectionData;
 use hap_tls::hello;
 use hap_tls::server::{Chosen, Outcome, Refusal};
 use hap_tls::x509::Certificate;
-use rustls::{AlertDescription, Error, HandshakeKind, PeerIncompatible, ProtocolVersion};
+use rustls::{
+    AlertDescription, Error, HandshakeKind, PeerIncompatible, PeerMisbehaved, ProtocolVersion,
+};
 use std::rc::Rc;
 
 use crate::runtime::Shared;
@@ -107,6 +109,10 @@ fn detail(error: &Error, first: &[u8]) -> Option<String> {
             alert_reason(*alert)?,
         ),
         Error::NoCertificatesPresented => said(0x0A00_00C7, "peer did not return a certificate"),
+        // Ours for a client certificate on a curve which is not in both lists.
+        Error::PeerMisbehaved(PeerMisbehaved::SignedKxWithWrongAlgorithm) => {
+            said(0x0A00_017A, "wrong curve")
+        }
         Error::PeerIncompatible(why) => match why {
             PeerIncompatible::Tls12NotOfferedOrEnabled
             | PeerIncompatible::Tls13RequiredForQuic

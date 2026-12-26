@@ -17,9 +17,10 @@ use rustls::{
 };
 
 use super::hostcheck;
+use crate::crypto::curve_group;
 use crate::server::chain;
 use crate::server::verify::alert;
-use crate::x509::{Algorithm, Certificate, Curve};
+use crate::x509::{Algorithm, Certificate};
 
 /// The bit of `keyUsage` which lets a key sign.
 const DIGITAL_SIGNATURE: u16 = 1;
@@ -58,18 +59,6 @@ pub(super) struct Verifier {
     /// The curves offered, which a TLS 1.2 certificate's key has to be on.
     pub groups: Vec<u16>,
     pub supported: WebPkiSupportedAlgorithms,
-}
-
-/// The number of a curve as a group.
-fn group(curve: Curve) -> Option<u16> {
-    Some(match curve {
-        Curve::P256 => 23,
-        Curve::P384 => 24,
-        Curve::P521 => 25,
-        Curve::Secp256k1 => 22,
-        Curve::P224 => 21,
-        Curve::Other => return None,
-    })
 }
 
 impl Verifier {
@@ -166,7 +155,7 @@ impl ServerCertVerifier for Verifier {
             return Err(Error::InvalidCertificate(CertificateError::InvalidPurpose));
         }
         if let Algorithm::Ec(curve) = key
-            && group(curve).is_none_or(|g| !self.groups.contains(&g))
+            && curve_group(curve).is_none_or(|g| !self.groups.contains(&g))
         {
             return Err(PeerMisbehaved::SignedKxWithWrongAlgorithm.into());
         }

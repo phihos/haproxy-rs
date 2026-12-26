@@ -28,7 +28,9 @@ use rustls::{
 
 use crate::algorithms::{self, support};
 use crate::client::security_level;
+use crate::crypto::{curve_group, curve_scheme, provider, signing_key};
 use crate::store::{CaFile, CertificateData, SniNames};
+use crate::x509::Algorithm;
 
 pub use keys::Keys;
 pub use resume::{ContextId, Sessions, TicketKeys};
@@ -39,8 +41,8 @@ pub use verify::{Found, Outcome, Verification};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its order of signature algorithms, which is also the server's preference.
-const DEFAULT_SIGNATURES: [u16; 9] = [
-    0x0403, 0x0503, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601,
+const DEFAULT_SIGNATURES: [u16; 10] = [
+    0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601,
 ];
 const CHACHA: [u16; 3] = [0x1303, 0xcca8, 0xcca9];
 /// The suites and groups of 128 bits, which levels 4 and 5 refuse.
@@ -173,6 +175,9 @@ struct Context {
     suites: Vec<rustls::SupportedCipherSuite>,
     /// The groups in tuples of equally good ones, the best tuple first.
     groups: Vec<Vec<&'static dyn rustls::crypto::SupportedKxGroup>>,
+    /// All the groups the lists select, whether rustls has them or not: what
+    /// OpenSSL holds the curve of a certificate to before TLS 1.3.
+    curves: Vec<u16>,
     alpn: Vec<Vec<u8>>,
     verify: Verify,
     trust: Option<Arc<chain::Trust>>,
@@ -188,9 +193,10 @@ pub struct Instance {
     /// The certificate itself, which the fetches show.
     certificate: Arc<crate::x509::Certificate>,
     name: Arc<[u8]>,
-    key: Arc<CertifiedKey>,
-    /// When the stapled response expires, and the key without it.
-    expiry: Option<(i64, Arc<CertifiedKey>)>,
+    /// The key for TLS 1.3, and for what came before it.
+    key: [Arc<CertifiedKey>; 2],
+    /// When the stapled response expires, and the keys without it.
+    expiry: Option<(i64, [Arc<CertifiedKey>; 2])>,
     kind: Kind,
     /// What its sessions belong to.
     id: ContextId,
@@ -271,10 +277,6 @@ pub struct Chosen {
     pub name: Arc<[u8]>,
     /// The group which is agreed, if there is one in common.
     pub group: Option<u16>,
-}
-
-fn provider() -> rustls::crypto::CryptoProvider {
-    rustls_graviola::default_provider()
 }
 
 /// OpenSSL takes a certificate with an Ed25519 key under the suites with
@@ -483,6 +485,12 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
         versions,
         suites,
         groups,
+        curves: selected
+            .ids
+            .iter()
+            .copied()
+            .filter(|id| level < 4 || !SMALL_GROUPS.contains(id))
+            .collect(),
         alpn: spec.alpn.to_vec(),
         verify: spec.verify,
         trust,
@@ -493,25 +501,43 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
     })
 }
 
+/// Who signs, which says what of an elliptic curve key's schemes may be used.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Signs {
+    /// A server in TLS 1.3, and in what came before it.
+    Tls13,
+    Tls12,
+    /// A client, which does not learn the version when it is asked: the
+    /// scheme of the curve goes first, which TLS 1.3 takes alone.
+    Client {
+        tls12: bool,
+    },
+}
+
 /// The certificate and its chain with the key to sign with.
 pub(crate) fn certified(
     data: &CertificateData,
     spec: &ContextSpec,
     skip_self_issued_ca: bool,
+    signs: Signs,
 ) -> Result<CertifiedKey, BuildError> {
     if !data.key.can_sign() {
         return Err(BuildError::Key);
     }
-    let key = data.key.der().ok_or(BuildError::Key)?;
-    let key = provider()
-        .key_provider
-        .load_private_key(key)
-        .map_err(|_| BuildError::Key)?;
+    let tls13 = matches!(signs, Signs::Tls13 | Signs::Client { tls12: false });
+    let key = signing_key(&data.key, tls13).map_err(|_| BuildError::Key)?;
     let order = spec.sigalgs.map_or_else(
         || DEFAULT_SIGNATURES.to_vec(),
         |l| algorithms::sigalgs(l).unwrap_or_default(),
     );
-    let order = order.into_iter().map(SignatureScheme::from).collect();
+    let own = match (signs, data.key.algorithm) {
+        (Signs::Client { .. }, Algorithm::Ec(curve)) => curve_scheme(curve),
+        _ => None,
+    };
+    let order = own
+        .into_iter()
+        .chain(order.into_iter().map(SignatureScheme::from))
+        .collect();
     let chain = data.chain.iter().filter(|c| {
         // `ssl_sock_load_cert_chain()`: the self-issued ones are left out.
         !skip_self_issued_ca || c.issuer.der != c.subject.der
@@ -578,11 +604,17 @@ fn unix_time() -> i64 {
 }
 
 fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, BuildError> {
-    let key = certified(spec.data, &spec.context, common.skip_self_issued_ca)?;
+    let skip = common.skip_self_issued_ca;
+    let key = [
+        certified(spec.data, &spec.context, skip, Signs::Tls13)?,
+        certified(spec.data, &spec.context, skip, Signs::Tls12)?,
+    ];
     let expiry = crate::ocsp::staple(spec.data, unix_time()).map(|(_, until)| {
-        let mut unstapled = key.clone();
-        unstapled.ocsp = None;
-        (until, Arc::new(unstapled))
+        let unstapled = key.clone().map(|mut key| {
+            key.ocsp = None;
+            Arc::new(key)
+        });
+        (until, unstapled)
     });
     Ok(Arc::new(Instance {
         context: context(
@@ -591,7 +623,7 @@ fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, Build
         )?,
         certificate: Arc::new(spec.data.certificate.clone()),
         name: spec.name.into(),
-        key: Arc::new(key),
+        key: key.map(Arc::new),
         expiry,
         kind: Kind::of(spec.data.certificate.public_key.algorithm),
         id: context_id(common, spec),
@@ -719,15 +751,28 @@ impl Server {
         )
         .ok_or(Refusal::Name)?;
         let instance = found(at).ok_or(Refusal::Name)?;
-        if instance
-            .key
+        let context = &instance.context;
+        let tls13 = speaks_tls13(context)
+            && hello
+                .cipher_suites()
+                .iter()
+                .any(|&s| is_tls13_suite(u16::from(s)));
+        let older = usize::from(!tls13);
+        if instance.key[older]
             .key
             .choose_scheme(hello.signature_schemes())
             .is_none()
         {
             return Err(Refusal::Signature);
         }
-        let context = &instance.context;
+        // A client which offers nothing older gets its alert for the version.
+        let spoken = hello.cipher_suites().iter().any(|&s| {
+            let id = u16::from(s);
+            !is_tls13_suite(id) && self.line_suites.contains(&id)
+        });
+        if !tls13 && spoken && curve_refused(&instance.certificate, hello) {
+            return Err(Refusal::Signature);
+        }
 
         let mut provider = provider();
         provider.cipher_suites.clone_from(&context.suites);
@@ -776,14 +821,15 @@ impl Server {
                 ignore_crt: self.common.ignore_crt,
                 names: context.names.clone(),
                 schemes: context.client_signatures.clone(),
-                supported: provider_algorithms(),
+                curves: shared_curves(context, hello),
+                supported: crate::crypto::algorithms(),
                 verification: verification.clone(),
             })),
         };
         let key = match &instance.expiry {
             // `ssl_sock_ocsp_stapling_cbk()`
-            Some((until, unstapled)) if *until < unix_time() => unstapled,
-            _ => &instance.key,
+            Some((until, unstapled)) if *until < unix_time() => &unstapled[older],
+            _ => &instance.key[older],
         };
         let mut config = builder.with_cert_resolver(Arc::new(Fixed(key.clone())));
         config.ignore_client_order = !context.prefer_client_ciphers;
@@ -872,6 +918,33 @@ fn group(
     }
 }
 
+/// The curves a client's certificate may be on before TLS 1.3: of the line,
+/// and of the client's if it names any (`tls1_check_group_id()`).
+fn shared_curves(context: &Context, hello: &ClientHello) -> Vec<u16> {
+    let offered = hello.named_groups().unwrap_or_default();
+    context
+        .curves
+        .iter()
+        .copied()
+        .filter(|&id| offered.is_empty() || offered.iter().any(|&g| u16::from(g) == id))
+        .collect()
+}
+
+/// Whether a certificate on a curve the client does not name is out of the
+/// question, as it is for OpenSSL before TLS 1.3.
+fn curve_refused(certificate: &crate::x509::Certificate, hello: &ClientHello) -> bool {
+    let Algorithm::Ec(curve) = certificate.public_key.algorithm else {
+        return false;
+    };
+    hello.named_groups().is_some_and(|offered| {
+        curve_group(curve).is_none_or(|g| !offered.iter().any(|&o| u16::from(o) == g))
+    })
+}
+
+fn is_tls13_suite(suite: u16) -> bool {
+    (0x1301..=0x1305).contains(&suite)
+}
+
 static TLS13_ONLY: [&rustls::SupportedProtocolVersion; 1] = [&rustls::version::TLS13];
 
 /// Whether TLS 1.3 will be spoken, as far as the server's side tells.
@@ -880,8 +953,4 @@ fn speaks_tls13(context: &Context) -> bool {
         .versions
         .iter()
         .any(|v| v.version == rustls::ProtocolVersion::TLSv1_3)
-}
-
-fn provider_algorithms() -> rustls::crypto::WebPkiSupportedAlgorithms {
-    provider().signature_verification_algorithms
 }

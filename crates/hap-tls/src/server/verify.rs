@@ -15,7 +15,8 @@ use rustls::{
 };
 
 use super::chain;
-use crate::x509::Certificate;
+use crate::crypto::curve_group;
+use crate::x509::{Algorithm, Certificate};
 
 /// What verifying a client's certificate came to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -128,6 +129,8 @@ pub(super) struct Verifier {
     pub ignore_crt: u128,
     pub names: Arc<[DistinguishedName]>,
     pub schemes: Vec<SignatureScheme>,
+    /// The curves a TLS 1.2 certificate's key may be on.
+    pub curves: Vec<u16>,
     pub supported: WebPkiSupportedAlgorithms,
     pub verification: Arc<Verification>,
 }
@@ -157,6 +160,13 @@ impl Verifier {
             .iter()
             .find(|(scheme, _)| *scheme == signed.scheme)
             .map_or(&[][..], |(_, algorithms)| algorithms);
+        // C: tls12_check_peer_sigalg()
+        if !tls13
+            && let Algorithm::Ec(curve) = certificate.public_key.algorithm
+            && curve_group(curve).is_none_or(|g| !self.curves.contains(&g))
+        {
+            return Err(PeerMisbehaved::SignedKxWithWrongAlgorithm.into());
+        }
         let count = if tls13 { 1 } else { algorithms.len() };
         let good = algorithms.iter().take(count).any(|a| {
             a.verify_signature(&certificate.public_key.key, message, signed.signature())

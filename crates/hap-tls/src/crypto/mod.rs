@@ -1,158 +1,102 @@
-//! Signatures with SHA-1 on certificates and revocation lists, which OpenSSL
-//! verifies and rustls-graviola has nothing for. Only for those: a handshake
-//! is never verified here. Whether the security level lets such a certificate
-//! be is for the chain to say (`check_sig_level()`); a list is not held to it.
-//! C (OpenSSL 3.5): a_verify.c: ASN1_item_verify_ctx(), rsa_sign.c:
-//! ossl_rsa_verify(), rsa_ossl.c: rsa_ossl_public_decrypt()
+//! What OpenSSL does and rustls-graviola has nothing for, given to rustls from
+//! outside: the provider all connections are made with.
 
-use crypto_bigint::modular::{BoxedMontyForm, BoxedMontyParams};
-use crypto_bigint::{BoxedUint, Odd};
-use p256::ecdsa::signature::hazmat::PrehashVerifier;
-use rustls_pki_types::alg_id;
-use sha1::{Digest, Sha1};
-
-use crate::x509::der::{self, Der, DerError, magnitude};
-
-/// `sha1WithRSAEncryption` and the older `sha1WithRSA`.
-const RSA: [&[u8]; 2] = [
-    b"\x2a\x86\x48\x86\xf7\x0d\x01\x01\x05",
-    b"\x2b\x0e\x03\x02\x1d",
-];
-/// `ecdsa-with-SHA1`
-const ECDSA: &[u8] = b"\x2a\x86\x48\xce\x3d\x04\x01";
-const NULL: u8 = 0x05;
-/// What stands before the digest in a `DigestInfo` of SHA-1.
-const DIGEST_INFO: &[u8] = b"\x30\x21\x30\x09\x06\x05\x2b\x0e\x03\x02\x1a\x05\x00\x04\x14";
-
-/// The algorithm of an `AlgorithmIdentifier`'s content. OpenSSL does not look
-/// at the parameters of these; taken are the usual ones: none, NULL or a
-/// SEQUENCE.
-fn algorithm_of(identifier: &[u8]) -> Result<&[u8], DerError> {
-    let mut fields = Der::new(identifier);
-    let oid = fields.expect(der::OID)?.content;
-    if !fields.is_empty() {
-        let parameters = fields.any()?;
-        let null = parameters.tag == NULL && parameters.content.is_empty();
-        if !null && parameters.tag != der::SEQUENCE {
-            return Err(DerError::WrongTag);
-        }
-        fields.end()?;
-    }
-    Ok(oid)
-}
-
-/// Whether `key`, of the kind `key_algorithm` names, signed `message` with
-/// SHA-1 and the algorithm of `identifier`; false for any other algorithm.
-pub fn sha1_signed(
-    identifier: &[u8],
-    key_algorithm: &[u8],
-    key: &[u8],
-    message: &[u8],
-    signature: &[u8],
-) -> bool {
-    let Ok(oid) = algorithm_of(identifier) else {
-        return false;
-    };
-    if RSA.contains(&oid) {
-        key_algorithm == alg_id::RSA_ENCRYPTION.as_ref() && rsa(key, message, signature)
-    } else if oid == ECDSA {
-        // The digest as a number of the size of the curve's order.
-        let digest = Sha1::digest(message);
-        if key_algorithm == alg_id::ECDSA_P256.as_ref() {
-            p256(key, &pad::<32>(&digest), signature)
-        } else if key_algorithm == alg_id::ECDSA_P384.as_ref() {
-            p384(key, &pad::<48>(&digest), signature)
-        } else {
-            false
-        }
-    } else {
-        false
-    }
-}
-
-fn pad<const N: usize>(digest: &[u8]) -> [u8; N] {
-    let mut out = [0; N];
-    out[N - digest.len()..].copy_from_slice(digest);
-    out
-}
-
-/// The points and signatures taken are those of the other digests: an
-/// uncompressed point, and `r` and `s` in DER.
-fn p256(key: &[u8], digest: &[u8], signature: &[u8]) -> bool {
-    use p256::ecdsa::{Signature, VerifyingKey};
-    key.first() == Some(&4)
-        && VerifyingKey::from_sec1_bytes(key)
-            .ok()
-            .zip(Signature::from_der(signature).ok())
-            .is_some_and(|(key, signature)| key.verify_prehash(digest, &signature).is_ok())
-}
-
-fn p384(key: &[u8], digest: &[u8], signature: &[u8]) -> bool {
-    use p384::ecdsa::{Signature, VerifyingKey};
-    key.first() == Some(&4)
-        && VerifyingKey::from_sec1_bytes(key)
-            .ok()
-            .zip(Signature::from_der(signature).ok())
-            .is_some_and(|(key, signature)| key.verify_prehash(digest, &signature).is_ok())
-}
-
-/// The modulus and exponent of an `RSAPublicKey`.
-fn rsa_key(key: &[u8]) -> Result<(&[u8], &[u8]), DerError> {
-    let mut fields = Der::new(key).enter(der::SEQUENCE)?;
-    let modulus = magnitude(fields.expect(der::INTEGER)?.content);
-    let exponent = magnitude(fields.expect(der::INTEGER)?.content);
-    Ok((modulus, exponent))
-}
-
-/// RSASSA-PKCS1-v1_5 (RFC 8017, 8.2.2). The keys are those graviola takes
-/// for the other digests, 2048 to 8192 bits.
-fn rsa(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
-    if graviola::signing::rsa::VerifyingKey::from_pkcs1_der(key).is_err() {
-        return false;
-    }
-    let Ok((modulus, exponent)) = rsa_key(key) else {
-        return false;
-    };
-    if signature.len() != modulus.len() {
-        return false;
-    }
-    let Some(recovered) = public_operation(modulus, exponent, signature) else {
-        return false;
-    };
-    // The whole block is built and compared: nothing of it is parsed.
-    let digest = Sha1::digest(message);
-    let tail = DIGEST_INFO.len() + digest.len();
-    let Some(padding) = modulus.len().checked_sub(tail + 3).filter(|&n| n >= 8) else {
-        return false;
-    };
-    let mut expected = vec![0, 1];
-    expected.resize(2 + padding, 0xff);
-    expected.push(0);
-    expected.extend_from_slice(DIGEST_INFO);
-    expected.extend_from_slice(&digest);
-    recovered == expected
-}
-
-/// `signature ^ exponent mod modulus`, of the length of the modulus; `None`
-/// when the signature is not below it. All of it is public.
-fn public_operation(modulus: &[u8], exponent: &[u8], signature: &[u8]) -> Option<Vec<u8>> {
-    let bits = u32::try_from(modulus.len()).ok()?.checked_mul(8)?;
-    let number = |bytes: &[u8]| BoxedUint::from_be_slice(bytes, bits).ok();
-    let n: Odd<BoxedUint> = Option::from(Odd::new(number(modulus)?))?;
-    let base = number(signature)?;
-    if base >= *n.as_ref() {
-        return None;
-    }
-    let exponent = number(exponent)?;
-    let params = BoxedMontyParams::new_vartime(n);
-    let result = BoxedMontyForm::new(base, &params)
-        .pow_bounded_exp(&exponent, exponent.bit_width_vartime())
-        .retrieve()
-        .to_be_bytes();
-    // The limbs may hold more bytes than the modulus.
-    let start = result.len().checked_sub(modulus.len())?;
-    Some(result[start..].to_vec())
-}
-
+mod ecdsa;
+mod p521;
+mod sha1;
 #[cfg(test)]
-mod tests;
+mod testing;
+
+use std::sync::{Arc, LazyLock};
+
+use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
+use rustls::pki_types::SignatureVerificationAlgorithm;
+use rustls::sign::SigningKey;
+use rustls::{Error, SignatureScheme};
+
+use crate::store::key::PrivateKey;
+use crate::x509::{Algorithm, Curve};
+
+pub use sha1::sha1_signed;
+
+/// rustls-graviola with what is added to it.
+pub(crate) fn provider() -> CryptoProvider {
+    let mut provider = rustls_graviola::default_provider();
+    provider.kx_groups.push(p521::GROUP);
+    provider.signature_verification_algorithms = *ALGORITHMS;
+    provider
+}
+
+/// What certificates and handshakes are verified with.
+pub(crate) fn algorithms() -> WebPkiSupportedAlgorithms {
+    *ALGORITHMS
+}
+
+static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
+    let base = rustls_graviola::default_provider().signature_verification_algorithms;
+    // Each set is made once, for as long as the process runs.
+    let mut all = base.all.to_vec();
+    all.extend_from_slice(&p521::ALL);
+    let mut mapping: Vec<(
+        SignatureScheme,
+        Vec<&'static dyn SignatureVerificationAlgorithm>,
+    )> = base
+        .mapping
+        .iter()
+        .map(|&(scheme, list)| (scheme, list.to_vec()))
+        .collect();
+    for (scheme, list) in &mut mapping {
+        // In TLS 1.2 a scheme names a hash for a key on any curve.
+        match *scheme {
+            SignatureScheme::ECDSA_NISTP256_SHA256 => list.push(p521::VERIFY_SHA256),
+            SignatureScheme::ECDSA_NISTP384_SHA384 => list.push(p521::VERIFY_SHA384),
+            _ => {}
+        }
+    }
+    mapping.push((
+        SignatureScheme::ECDSA_NISTP521_SHA512,
+        p521::SCHEME_SHA512.to_vec(),
+    ));
+    let mapping: Vec<_> = mapping
+        .into_iter()
+        .map(|(scheme, list)| (scheme, &*list.leak()))
+        .collect();
+    WebPkiSupportedAlgorithms {
+        all: all.leak(),
+        mapping: mapping.leak(),
+    }
+});
+
+/// The number of a curve as a group.
+pub(crate) fn curve_group(curve: Curve) -> Option<u16> {
+    Some(match curve {
+        Curve::P256 => 23,
+        Curve::P384 => 24,
+        Curve::P521 => 25,
+        Curve::Secp256k1 => 22,
+        Curve::P224 => 21,
+        Curve::Other => return None,
+    })
+}
+
+/// The one scheme of TLS 1.3 for a key on `curve`.
+pub(crate) fn curve_scheme(curve: Curve) -> Option<SignatureScheme> {
+    Some(match curve {
+        Curve::P256 => SignatureScheme::ECDSA_NISTP256_SHA256,
+        Curve::P384 => SignatureScheme::ECDSA_NISTP384_SHA384,
+        Curve::P521 => SignatureScheme::ECDSA_NISTP521_SHA512,
+        _ => return None,
+    })
+}
+
+/// What signs with `key` in TLS 1.3, or in what came before it, if something
+/// can.
+pub(crate) fn signing_key(key: &PrivateKey, tls13: bool) -> Result<Arc<dyn SigningKey>, Error> {
+    let unusable = || Error::General("a key which cannot sign".to_string());
+    if let Algorithm::Ec(curve) = key.algorithm {
+        return ecdsa::signing_key(key, curve, tls13).ok_or_else(unusable);
+    }
+    rustls_graviola::default_provider()
+        .key_provider
+        .load_private_key(key.der().ok_or_else(unusable)?)
+}

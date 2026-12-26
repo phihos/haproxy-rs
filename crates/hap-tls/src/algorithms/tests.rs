@@ -88,7 +88,7 @@ fn parameter_files() {
 fn selections_that_leave_nothing() {
     let all = support::Selection {
         ciphers: Some(b"AES128-SHA"),
-        curves: Some(b"secp521r1:?bogus"),
+        curves: Some(b"brainpoolP512r1:?bogus"),
         sigalgs: Some(b"ed25519"),
         tls12: true,
         tls13: true,

@@ -100,12 +100,27 @@ impl PrivateKey {
         })
     }
 
+    /// The private number of an elliptic curve key.
+    pub(crate) fn scalar(&self) -> Option<&[u8]> {
+        let inner = match self.format {
+            Format::Sec1 => &self.der[..],
+            Format::Pkcs8 => {
+                let mut fields = sequence(&self.der).ok()?;
+                integer(&mut fields).ok()?;
+                fields.expect(der::SEQUENCE).ok()?;
+                fields.expect(der::OCTET_STRING).ok()?.content
+            }
+            _ => return None,
+        };
+        Some(sec1(inner).ok()?.0)
+    }
+
     /// Whether the TLS library here can sign with it. OpenSSL takes more: a
     /// configuration with such a key is valid, but it cannot be served.
     pub fn can_sign(&self) -> bool {
         match self.algorithm {
             Algorithm::Rsa => (2048..=8192).contains(&self.bits),
-            Algorithm::Ec(curve) => matches!(curve, Curve::P256 | Curve::P384),
+            Algorithm::Ec(curve) => matches!(curve, Curve::P256 | Curve::P384 | Curve::P521),
             Algorithm::Ed25519 => true,
             _ => false,
         }
@@ -391,6 +406,7 @@ fn on_curve(curve: Curve, point: &[u8]) -> bool {
     match curve {
         Curve::P256 => VerifyingKey::<P256>::from_x962_uncompressed(point).is_ok(),
         Curve::P384 => VerifyingKey::<P384>::from_x962_uncompressed(point).is_ok(),
+        Curve::P521 => p521::PublicKey::from_sec1_bytes(point).is_ok(),
         _ => true,
     }
 }
@@ -408,6 +424,10 @@ fn point(curve: Curve, scalar: &[u8]) -> Option<Vec<u8>> {
         Curve::P384 => p384::StaticPrivateKey::from_bytes(scalar)
             .ok()
             .map(|k| k.public_key_uncompressed().to_vec()),
+        Curve::P521 => {
+            let secret = p521::SecretKey::from_slice(scalar).ok()?;
+            Some(secret.public_key().to_sec1_bytes().into_vec())
+        }
         _ => None,
     }
 }

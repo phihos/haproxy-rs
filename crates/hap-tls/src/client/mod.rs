@@ -18,7 +18,7 @@ use rustls::sign::CertifiedKey;
 use rustls::{CertificateError, SignatureScheme};
 
 use crate::algorithms::{self, support};
-use crate::server::{BuildError, ContextSpec, Keys, certified, chain, trust, with_eddsa};
+use crate::server::{BuildError, ContextSpec, Keys, Signs, certified, chain, trust, with_eddsa};
 use crate::store::{CaFile, CertificateData};
 
 pub use data::{Handshake, Reason};
@@ -27,8 +27,8 @@ pub use data::{Handshake, Reason};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its signature algorithms, in its order.
-const DEFAULT_SIGNATURES: [u16; 9] = [
-    0x0403, 0x0503, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601,
+const DEFAULT_SIGNATURES: [u16; 10] = [
+    0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601,
 ];
 /// The suites and groups of 128 bits, which levels 4 and 5 refuse.
 const SMALL_SUITES: [u16; 4] = [0x1301, 0xc02b, 0xc02f, 0x00a8];
@@ -181,7 +181,7 @@ fn server_name(sample: &[u8]) -> Option<&[u8]> {
 
 impl Client {
     pub fn new(spec: ServerSpec) -> Result<Client, BuildError> {
-        let mut provider = rustls_graviola::default_provider();
+        let mut provider = crate::crypto::provider();
         let level = security_level(spec.ciphers, spec.security_level);
         let mut tls13 = algorithms::ciphersuites(spec.ciphersuites.unwrap_or(DEFAULT_SUITES))
             .unwrap_or_default();
@@ -280,7 +280,10 @@ impl Client {
         };
         let credentials = spec
             .certificate
-            .map(|data| certified(data, &context, spec.skip_self_issued_ca))
+            .map(|data| {
+                let signs = Signs::Client { tls12: spec.tls12 };
+                certified(data, &context, spec.skip_self_issued_ca, signs)
+            })
             .transpose()?
             .map(Arc::new);
         // The verifier is replaced for each server name.
@@ -293,7 +296,7 @@ impl Client {
                 name: None,
                 schemes: schemes.clone(),
                 groups: listed.clone(),
-                supported: rustls_graviola::default_provider().signature_verification_algorithms,
+                supported: crate::crypto::algorithms(),
             }));
         let mut base = match credentials {
             Some(key) => builder.with_client_cert_resolver(Arc::new(Credentials(key))),
@@ -330,7 +333,7 @@ impl Client {
                 name,
                 schemes: self.schemes.clone(),
                 groups: self.groups.clone(),
-                supported: rustls_graviola::default_provider().signature_verification_algorithms,
+                supported: crate::crypto::algorithms(),
             }));
         config.enable_sni = wire.is_some();
         let sessions = Arc::new(sessions::Store::default());
