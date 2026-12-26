@@ -465,14 +465,17 @@ fn set(client: &mut Client, args: &Args<'_>) -> Answer {
 }
 
 /// Frees what was taken out of a file, a part at a time so that the thread's
-/// connections are served meanwhile.
+/// connections are served meanwhile. Then C gives the memory back.
 fn free(mut retired: Retired) {
     if retired.free(1000) {
         spawn_local(async move {
             while retired.free(1000) {
                 yield_now().await;
             }
+            hap_net::trim_heap();
         });
+    } else {
+        hap_net::trim_heap();
     }
 }
 

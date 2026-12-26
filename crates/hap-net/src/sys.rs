@@ -22,6 +22,15 @@ pub fn error_text(error: &io::Error) -> String {
     }
 }
 
+/// Gives the free memory of the heap back to the system (`trim_all_pools`).
+pub fn trim_heap() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: only pages that no allocation uses are released.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 pub(crate) fn errno(error: &io::Error) -> i32 {
     error.raw_os_error().unwrap_or(libc::EINVAL)
 }
