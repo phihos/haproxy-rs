@@ -1,0 +1,15 @@
+title = "TLS algorithms: suites, curves and signatures still missing"
+status = "ready"
+priority = 10
+depends_on = ["tls-algorithms-rest"]
+touches = ["crates/hap-tls/src/crypto/", "crates/hap-tls/src/algorithms/support.rs", "crates/hap-tls/src/server/"]
+subsystems = []
+upstream = ["OpenSSL 3.5: the algorithms the reference offers by default", "docs/DEVIATIONS.md"]
+vtc = []
+details = """
+Left by tls-algorithms-rest, under the conditions tls-algorithms names (no C, a released maintained crate, constant time for secrets, no advisory on the use; rustls as released; no arithmetic of our own on private keys).
+SHA-224 and SHA-1 handshake signatures in TLS 1.2 first (`s_client -tls1_2 -sigalgs RSA+SHA224` completes with C). Then the CCM suites (ccm), secp256k1 (k256), brainpool P-256 and P-384 (bp256, bp384), ML-DSA (ml-dsa), ARIA and Camellia suites, DSA signatures of CAs.
+Not possible today: P-224, Ed448 and X448 (no release), DSS suites, engines.
+Smaller: the key share taken among several groups of a tuple, the hash a TLS 1.2 client signs with, the alert and the log after unusable DH parameters, the DH warnings of `commit ssl cert`; a client certificate on P-256 at level 4 or higher towards a TLS 1.2 server.
+Not tried: RSASSA-PSS with SHA-1 on certificates; security levels over QUIC; on the DHE and P-521 paths peers which stall, close half way or send byte by byte. reg-tests/ssl/ssl_dh.vtc is marked broken upstream: run it by hand on both.
+"""
