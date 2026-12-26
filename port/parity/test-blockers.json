@@ -3,9 +3,9 @@
   "alone": 4,
   "cause": "runs, but behaves differently",
   "examples": [
+   "reg-tests/server/cli_add_check_server.vtc",
    "reg-tests/cli/show_commands.vtc",
-   "reg-tests/quic/ssl_crt-list_ciphersuites.vtc",
-   "reg-tests/server/from_keyword.vtc"
+   "reg-tests/quic/ssl_crt-list_ciphersuites.vtc"
   ],
   "tests": 4
  },
@@ -30,22 +30,6 @@
   "cause": "not served: 'term_events'",
   "examples": [
    "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'server guid'",
-  "examples": [
-   "reg-tests/stats/stats-file.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'stats-file'",
-  "examples": [
-   "reg-tests/stats/stats-file.vtc"
   ],
   "tests": 1
  }
