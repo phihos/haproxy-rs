@@ -6,6 +6,7 @@ mod ecdsa;
 mod p521;
 mod pss;
 mod rsapublic;
+mod rsasize;
 mod sha1;
 #[cfg(test)]
 mod testing;
@@ -40,7 +41,23 @@ pub(crate) fn algorithms() -> WebPkiSupportedAlgorithms {
 static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
     let base = rustls_graviola::default_provider().signature_verification_algorithms;
     // Each set is made once, for as long as the process runs.
-    let mut all = base.all.to_vec();
+    // Those of RSA take keys of every size OpenSSL does.
+    let sized: Vec<(
+        &'static dyn SignatureVerificationAlgorithm,
+        &'static dyn SignatureVerificationAlgorithm,
+    )> = base
+        .all
+        .iter()
+        .filter_map(|&a| Some((a, rsasize::AnySize::of(a)?)))
+        .collect();
+    let widened = |a: &'static dyn SignatureVerificationAlgorithm| {
+        let found = sized.iter().find(|(known, _)| {
+            known.public_key_alg_id() == a.public_key_alg_id()
+                && known.signature_alg_id() == a.signature_alg_id()
+        });
+        found.map_or(a, |(_, sized)| *sized)
+    };
+    let mut all: Vec<_> = base.all.iter().map(|&a| widened(a)).collect();
     all.extend_from_slice(&p521::ALL);
     let mut mapping: Vec<(
         SignatureScheme,
@@ -48,7 +65,7 @@ static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
     )> = base
         .mapping
         .iter()
-        .map(|&(scheme, list)| (scheme, list.to_vec()))
+        .map(|&(scheme, list)| (scheme, list.iter().map(|&a| widened(a)).collect()))
         .collect();
     for (scheme, list) in &mut mapping {
         // In TLS 1.2 a scheme names a hash for a key on any curve.

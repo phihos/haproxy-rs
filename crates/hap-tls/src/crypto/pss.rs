@@ -44,7 +44,7 @@ impl Hash {
         })
     }
 
-    fn size(self) -> usize {
+    pub(super) fn size(self) -> usize {
         match self {
             Hash::Sha1 => 20,
             Hash::Sha224 => 28,
@@ -54,7 +54,7 @@ impl Hash {
         }
     }
 
-    fn digest(self, parts: &[&[u8]]) -> Vec<u8> {
+    pub(super) fn digest(self, parts: &[&[u8]]) -> Vec<u8> {
         fn of<D: Digest>(parts: &[&[u8]]) -> Vec<u8> {
             let mut hash = D::new();
             for part in parts {
@@ -182,6 +182,16 @@ fn verify(key: &[u8], message: &[u8], signature: &[u8], params: Params) -> bool 
     }
     let digest = params.hash.digest(&[message]);
     params.hash.digest(&[&[0; 8], &digest, salt]) == hashed
+}
+
+/// [`verify`] as a handshake has it: the salt is as long as the digest.
+pub(super) fn verify_salted(key: &[u8], message: &[u8], signature: &[u8], hash: Hash) -> bool {
+    let params = Params {
+        hash,
+        mask: hash,
+        salt: hash.size(),
+    };
+    verify(key, message, signature, params)
 }
 
 /// The content of an `AlgorithmIdentifier`, as its OID and the content of the

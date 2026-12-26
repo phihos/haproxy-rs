@@ -12,6 +12,7 @@ use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use rustls_pki_types::alg_id;
 use sha2::Sha224;
 
+use super::pss::Hash;
 use super::rsapublic;
 use crate::x509::der::{self, Der, DerError};
 
@@ -86,6 +87,21 @@ pub(super) fn signed_md5_sha224(
         ECDSA_SHA224 => ecdsa(key_algorithm, key, &Sha224::digest(message), signature),
         _ => false,
     }
+}
+
+/// RSASSA-PKCS1-v1_5 with SHA-256, SHA-384 or SHA-512, whose `DigestInfo`
+/// differ in two bytes and a length.
+pub(super) fn pkcs1(hash: Hash, key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    let (number, size) = match hash {
+        Hash::Sha256 => (1, 32),
+        Hash::Sha384 => (2, 48),
+        Hash::Sha512 => (3, 64),
+        Hash::Sha1 | Hash::Sha224 => return false,
+    };
+    let mut info = vec![0x30, size + 17, 0x30, 0x0d, 0x06, 0x09];
+    info.extend_from_slice(b"\x60\x86\x48\x01\x65\x03\x04\x02");
+    info.extend_from_slice(&[number, 0x05, 0x00, 0x04, size]);
+    rsa(key, &info, &hash.digest(&[message]), signature)
 }
 
 /// The digest as a number of the size of the curve's order.
