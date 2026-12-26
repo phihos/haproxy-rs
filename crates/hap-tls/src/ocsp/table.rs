@@ -64,6 +64,9 @@ pub enum Due {
     Update(Job),
 }
 
+/// The identifier, the path and the response of an entry.
+pub type Shown = (Vec<u8>, Vec<u8>, Arc<[u8]>);
+
 /// What `show ssl ocsp-updates` says of an entry.
 #[derive(Clone, Debug)]
 pub struct UpdateInfo {
@@ -464,7 +467,7 @@ impl Table {
     }
 
     /// The identifier, the path and the response of an entry.
-    pub fn get(&self, key: &Key) -> Option<(Vec<u8>, Vec<u8>, Arc<[u8]>)> {
+    pub fn get(&self, key: &Key) -> Option<Shown> {
         let inner = self.lock();
         let entry = inner.entries.get(key)?;
         Some((
@@ -613,6 +616,14 @@ impl Held {
             response: response.map(Into::into),
             entry: None,
         })))
+    }
+
+    /// Drops the identifier and keeps the hold on its entry, which therefore
+    /// stays for as long as the process does.
+    pub fn forget_entry(&self) {
+        if let Some(entry) = self.lock().entry.take() {
+            std::mem::forget(entry);
+        }
     }
 
     /// Lets the response and the entry go.

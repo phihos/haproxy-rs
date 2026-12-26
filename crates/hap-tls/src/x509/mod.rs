@@ -18,10 +18,11 @@ use der::{Der, DerError, Value, context};
 
 pub(crate) use format::moment;
 pub use format::*;
-pub use list::{crl_identity, crl_text};
+pub use list::{crl_identity, crl_text, integer_text};
 pub use show::{
     cipher_name, key_algorithm_name, policies, signature_algorithm_name, subject_alt_names,
 };
+pub(crate) use show::{object as object_names, print_general_name, print_object};
 
 /// `id-ce-*` of the extensions looked at.
 const SUBJECT_KEY_ID: &str = "2.5.29.14";

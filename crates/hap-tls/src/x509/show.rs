@@ -11,7 +11,7 @@ use super::objects::{CIPHERS, OBJECTS};
 use super::{Certificate, parse_name};
 
 /// The short and long name of the object with this content, `OBJ_obj2nid()`.
-pub(super) fn object(content: &[u8]) -> Option<(&'static str, &'static str)> {
+pub(crate) fn object(content: &[u8]) -> Option<(&'static str, &'static str)> {
     let at = OBJECTS.binary_search_by(|o| o.0.cmp(content)).ok()?;
     Some((OBJECTS[at].1, OBJECTS[at].2))
 }
@@ -89,7 +89,7 @@ fn print_string(out: &mut Vec<u8>, text: &[u8]) {
 }
 
 /// An OID as `i2a_ASN1_OBJECT()` writes it: the long name, else the numbers.
-fn print_object(out: &mut Vec<u8>, content: &[u8]) {
+pub(crate) fn print_object(out: &mut Vec<u8>, content: &[u8]) {
     match object(content) {
         Some((_, long)) => out.extend_from_slice(long.as_bytes()),
         None => out.extend_from_slice(der::oid_text(content).as_bytes()),
@@ -152,7 +152,7 @@ fn print_other_name(out: &mut Vec<u8>, content: &[u8]) -> Option<()> {
 }
 
 /// One `GeneralName`; `None` if it does not decode.
-fn print_general_name(out: &mut Vec<u8>, name: Value) -> Option<()> {
+pub(crate) fn print_general_name(out: &mut Vec<u8>, name: Value) -> Option<()> {
     let constructed = name.tag & 0x20 != 0;
     if name.tag & 0xc0 != 0x80 {
         return None;

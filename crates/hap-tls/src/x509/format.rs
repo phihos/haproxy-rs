@@ -99,6 +99,25 @@ fn print_name(out: &mut Vec<u8>, name: &Name, style: &Style) -> bool {
     true
 }
 
+/// `X509_NAME_oneline()`: `/C=FR/O=...` with what is not printable as `\xHH`.
+pub(crate) fn oneline(out: &mut Vec<u8>, name: &Name) {
+    for attribute in &name.attributes {
+        out.push(b'/');
+        out.extend_from_slice(attribute.name().as_bytes());
+        out.push(b'=');
+        for &byte in &attribute.value {
+            if (b' '..=b'~').contains(&byte) {
+                if matches!(byte, b'/' | b'+') {
+                    out.push(b'\\');
+                }
+                out.push(byte);
+            } else {
+                out.extend_from_slice(format!("\\x{byte:02X}").as_bytes());
+            }
+        }
+    }
+}
+
 /// The DN as LDAP writes it (RFC 2253), `XN_FLAG_RFC2253`.
 pub fn dn_rfc2253(name: &Name) -> Option<Vec<u8>> {
     let style = Style {
@@ -114,7 +133,7 @@ pub fn dn_rfc2253(name: &Name) -> Option<Vec<u8>> {
 
 /// The DN as `C = FR, O = ...`, `XN_FLAG_ONELINE`, as far as it can be
 /// written.
-pub(super) fn dn_spaced(out: &mut Vec<u8>, name: &Name) {
+pub(crate) fn dn_spaced(out: &mut Vec<u8>, name: &Name) {
     let style = Style {
         reversed: false,
         separators: [", ", " + "],

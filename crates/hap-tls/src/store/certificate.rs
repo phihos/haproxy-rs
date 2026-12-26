@@ -826,6 +826,14 @@ impl Store {
     ) -> Result<(), Vec<u8>> {
         // As `ssl_sock_copy_cert_key_and_chain()`, which leaves it out.
         parts.encrypted = false;
+        // C forgets the identifier of a certificate whose parts change, and
+        // does not give up the hold that came with it.
+        if matches!(
+            kind,
+            PayloadKind::Pem | PayloadKind::Key | PayloadKind::Issuer
+        ) {
+            parts.ocsp.forget_entry();
+        }
         match kind {
             PayloadKind::Pem => {
                 let mut said = Vec::new();

@@ -79,7 +79,7 @@ fn parse(list: &[u8]) -> Result<List, DerError> {
 }
 
 /// An `INTEGER` in hexadecimal, `i2a_ASN1_INTEGER()`.
-fn integer(out: &mut Vec<u8>, content: &[u8]) {
+pub fn integer_text(out: &mut Vec<u8>, content: &[u8]) {
     let negative = content.first().is_some_and(|&b| b & 0x80 != 0);
     let mut magnitude = content.to_vec();
     if negative {
@@ -148,7 +148,7 @@ pub fn crl_text(out: &mut Vec<u8>, list: &[u8]) {
     }
     for entry in &list.revoked {
         let mut text = b"    Serial Number: ".to_vec();
-        integer(&mut text, &entry.serial);
+        integer_text(&mut text, &entry.serial);
         text.extend_from_slice(b"\n        Revocation Date: ");
         let Some(date) = date_text(&entry.date) else {
             return;
@@ -167,7 +167,7 @@ mod tests {
     fn integers_are_hexadecimal_in_lines_of_35_bytes() {
         let text = |content: &[u8]| {
             let mut out = Vec::new();
-            integer(&mut out, content);
+            integer_text(&mut out, content);
             String::from_utf8(out).expect("text")
         };
         assert_eq!(text(&[0x10, 0x07]), "1007");

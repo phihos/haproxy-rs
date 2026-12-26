@@ -266,10 +266,17 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
         }
     };
     if response.is_some() {
-        if parts.ocsp.response().is_some() || parts.ocsp.key().is_some() {
-            return Err(refused(&[b"OCSP responses are not decoded yet.\n"]));
-        }
-        return Ok(Reply::Output(Vec::new()));
+        // The transaction's own response, else that of the entry.
+        let response = uncommitted
+            .then(|| parts.ocsp.response())
+            .flatten()
+            .or_else(|| {
+                let (_, _, response) = state.store.ocsp.get(&parts.ocsp.key()?)?;
+                Some(response)
+            });
+        let size = client.shared.global.tls.store.options.buffer_size;
+        let text = response.and_then(|r| hap_tls::ocsp::response_text(&r, size));
+        return Ok(Reply::Output(text.unwrap_or_default()));
     }
     Ok(Reply::Output(show::certificate(
         &state,

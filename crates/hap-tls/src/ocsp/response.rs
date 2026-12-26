@@ -8,7 +8,7 @@ use super::ber::{self, Bad, CONTEXT, Element, Reader, Result, UNIVERSAL};
 use crate::x509::{Attribute, Certificate};
 
 /// `id-pkix-ocsp-basic`
-const BASIC: &[u8] = &[0x2b, 6, 1, 5, 5, 7, 0x30, 1, 1];
+pub const BASIC: &[u8] = &[0x2b, 6, 1, 5, 5, 7, 0x30, 1, 1];
 
 /// `OCSP_RESPONSE`
 pub struct Response<'a> {
@@ -78,6 +78,26 @@ pub fn number(content: &[u8]) -> i64 {
     content
         .iter()
         .fold(start, |n: i64, &b| n << 8 | i64::from(b))
+}
+
+/// `d2i_OCSP_CERTID()`
+pub fn cert_id(der: &[u8]) -> Option<CertIdRead> {
+    let mut outer = Reader(der);
+    cert_id_of(&mut outer).ok()
+}
+
+fn cert_id_of(fields: &mut Reader) -> Result<CertIdRead> {
+    let mut id = fields.sequence()?;
+    let (oid, parameters) = algorithm(&mut id)?;
+    let read = CertIdRead {
+        algorithm: oid.into_owned(),
+        parameters,
+        name_hash: id.primitive(ber::OCTET_STRING)?.into_owned(),
+        key_hash: id.primitive(ber::OCTET_STRING)?.into_owned(),
+        serial: id.primitive(ber::INTEGER)?.into_owned(),
+    };
+    id.end()?;
+    Ok(read)
 }
 
 /// `OCSP_CERTID`
@@ -302,8 +322,11 @@ fn basic(bytes: &[u8]) -> Result<Basic> {
     })
 }
 
-/// `X509_ALGOR`: the content of the OID and the parameters.
-fn algorithm<'a>(fields: &mut Reader<'a>) -> Result<(Cow<'a, [u8]>, Option<Vec<u8>>)> {
+/// The content of an OID and the parameters which go with it.
+type Algorithm<'a> = (Cow<'a, [u8]>, Option<Vec<u8>>);
+
+/// `X509_ALGOR`
+fn algorithm<'a>(fields: &mut Reader<'a>) -> Result<Algorithm<'a>> {
     let mut pair = fields.sequence()?;
     let oid = pair.primitive(ber::OID)?;
     let mut parameters = None;
@@ -406,16 +429,7 @@ fn extensions(fields: &mut Reader, number: u32) -> Result<Option<Vec<Extension>>
 }
 
 fn single(mut fields: Reader) -> Result<Single> {
-    let mut id = fields.sequence()?;
-    let (oid, parameters) = algorithm(&mut id)?;
-    let id_read = CertIdRead {
-        algorithm: oid.into_owned(),
-        parameters,
-        name_hash: id.primitive(ber::OCTET_STRING)?.into_owned(),
-        key_hash: id.primitive(ber::OCTET_STRING)?.into_owned(),
-        serial: id.primitive(ber::INTEGER)?.into_owned(),
-    };
-    id.end()?;
+    let id_read = cert_id_of(&mut fields)?;
     let (status, revoked) = status(&fields.element()?)?;
     let this_update = fields.primitive(ber::GENERALIZED_TIME)?.into_owned();
     let mut next_update = None;

@@ -4,6 +4,8 @@
 //! C: ssl_ocsp.c, ssl_sock.c: ssl_sock_load_ocsp()
 
 mod ber;
+mod certificate;
+mod print;
 mod response;
 mod table;
 #[cfg(test)]
@@ -16,9 +18,12 @@ use crate::server::names;
 use crate::store::{CertificateData, Options, Store};
 use crate::x509::der::{self, Der, DerError, context};
 use crate::x509::{Certificate, Time, moment};
-pub use response::Status;
+pub use print::{certid_text, response_text};
 use response::Response;
-pub use table::{Due, Held, Job, Key, ServeRef, Source, StoreRef, Table, UpdateInfo, key};
+pub use response::Status;
+pub use table::{
+    Due, Held, Job, KEY_LENGTH, Key, ServeRef, Source, StoreRef, Table, UpdateInfo, key,
+};
 
 /// `id-sha1`, the only hash a certificate ID is made with here.
 const SHA1: &[u8] = &[0x2b, 14, 3, 2, 26];

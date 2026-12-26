@@ -8,6 +8,7 @@ mod certificate;
 mod commit;
 mod crtlist;
 mod keys;
+mod ocsp;
 mod show;
 mod sni;
 mod state;
@@ -154,6 +155,26 @@ pub(super) const COMMANDS: &[Command] = &[
         &["show", "ssl", "crt-list"],
         "show ssl crt-list [-n] [<list>]         : show the list of crt-lists or the content of a crt-list file <list>",
         crtlist::show,
+    ),
+    Command::new(
+        &["set", "ssl", "ocsp-response"],
+        "set ssl ocsp-response <resp|payload>       : update a certificate's OCSP Response from a base64-encode DER",
+        ocsp::set,
+    ),
+    Command::new(
+        &["show", "ssl", "ocsp-response"],
+        "show ssl ocsp-response [[text|base64] id]  : display the IDs of the OCSP responses used in memory, or the details of a single OCSP response (in text or base64 format)",
+        ocsp::show,
+    ),
+    Command::new(
+        &["show", "ssl", "ocsp-updates"],
+        "show ssl ocsp-updates                      : display information about the next 'nb' ocsp responses that will be updated automatically",
+        ocsp::updates,
+    ),
+    Command::new(
+        &["update", "ssl", "ocsp-response"],
+        "update ssl ocsp-response <certfile>     : send ocsp request and update stored ocsp response",
+        ocsp::update,
     ),
     Command::new(
         &["show", "tls-keys"],
