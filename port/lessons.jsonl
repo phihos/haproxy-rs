@@ -152,3 +152,4 @@
 {"item": "late-data-details", "refusals": {}, "lesson": "random pieces of late frames differed in 3 of 45 cases until the wait went past the timeout: end a case well after every timer, not on it"}
 {"item": "stick-table-details", "refusals": {"formatting differs": 1}, "lesson": "a report said a keyword was unknown; running it showed that it was accepted and ignored: try what a report says is missing, it may be worse"}
 {"item": "runtime-scorecard", "refusals": {}, "lesson": "a figure capped at 100 let the noise of C make up for differences of ours: count only the cases on which C agrees with itself"}
+{"item": "lua-last", "refusals": {"clippy failed": 1, "formatting differs": 1}, "lesson": "let every verdict run in every rule set and compare the counters: an ignored verdict looks like an accepted one"}

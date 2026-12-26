@@ -1,5 +1,5 @@
 title = "Lua, third portion: what lua-rest leaves"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["lua-rest"]
 touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/"]
