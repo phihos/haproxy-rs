@@ -1,5 +1,5 @@
 title = "Peers: what show peers counts, larger groups"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["peers-runtime", "master-worker"]
 touches = ["crates/hap-proxy/src/peers/"]
