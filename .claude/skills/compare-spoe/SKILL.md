@@ -28,6 +28,9 @@ Run a differing case again, alone, before looking for a cause. These move from r
 - `cD` or `sD` where `timeout client` and `timeout server` are the same;
 - what a `tcp-request` event of `mode tcp` carries when the client has only just connected.
 
+A rate which moves with the machine's load, such as how often `largeframe.vtc` fails, is compared by short runs of both
+in turn, with several at once: two long runs one after the other differ by more than the two proxies do.
+
 ## Behaviour of the reference worth knowing
 
 - An exchange is a stream of its own on the SPOP backend: it has its counters, queue, retries and `timeout server`,
@@ -37,3 +40,7 @@ Run a differing case again, alone, before looking for a cause. These move from r
   event does nothing.
 - An exchange given up (client gone, `send-spoe-group` which may not wait) still connects, and still sends on a
   connection which is ready.
+- A connection holds 31 buffers of `tune.bufsize` to be written. A `NOTIFY` which finds no room stays with its
+  exchange, which counts as sent to for `timeout server`; idle with something left to write, the connection ends
+  without a `DISCONNECT`. To see it, the agent reads nothing and `tune.sndbuf.backend` is small (cases `noread*`).
+- A script which starts haproxy under `timeout` must stop haproxy itself: killing `timeout` leaves it running.
