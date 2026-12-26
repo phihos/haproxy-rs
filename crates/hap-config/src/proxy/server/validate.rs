@@ -172,6 +172,7 @@ pub(in crate::proxy) fn check_servers(
 /// proxy, the filters included.
 pub(in crate::proxy) fn check_modes(
     proxy: &mut Proxy,
+    global: &Global,
     diag: &mut Diagnostics,
 ) -> Result<usize, usize> {
     let mut errors = 0;
@@ -211,6 +212,16 @@ pub(in crate::proxy) fn check_modes(
                 &server.name,
                 name
             ));
+        }
+        let apart = global.no_effect.fd_tables_per_thread_group && global.thread_groups.len() > 1;
+        if apart && server.address.address == Address::Rhttp {
+            diag.alert(msg!(
+                "{}server {} uses reverse HTTP addressing which is incompatible with \
+                 tune.fd.tables per-thread-group.",
+                about,
+                &server.name
+            ));
+            return Err(errors + 1);
         }
         if !http && server.address.address == Address::Rhttp {
             diag.alert(msg!(

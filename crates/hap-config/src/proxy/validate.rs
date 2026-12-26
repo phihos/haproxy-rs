@@ -928,7 +928,7 @@ impl Checks<'_> {
             options::ignored_without_http(self.diag, &mut list[at]);
             connections::ignored_without_http(self.diag, &mut list[at]);
         }
-        let modes = server::check_modes(&mut list[at], self.diag);
+        let modes = server::check_modes(&mut list[at], self.global, self.diag);
         self.default_check(&mut list[at]);
         let (modes, stopped) = match modes {
             Ok(errors) => (errors, false),
