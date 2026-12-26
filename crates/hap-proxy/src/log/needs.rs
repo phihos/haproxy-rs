@@ -203,15 +203,15 @@ pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> Needs {
         });
         evaluated.conditions(section);
     }
-    // So do those of the profiles its `log` lines and `do-log` rules name
-    // (`log_profile_postcheck`).
+    // So do those of the profiles its `do-log` rules name. Those of the
+    // profiles of its `log` lines are checked when the proxy is complete, and
+    // add nothing.
     let of_rules = proxy.rules_from.as_deref().into_iter().chain([proxy]);
     let of_rules = of_rules.flat_map(rules).filter_map(|r| match &r.action {
         Action::DoLog { profile, .. } => profile.as_deref(),
         _ => None,
     });
-    let of_lines = logging.loggers.iter().filter_map(|l| l.profile.as_deref());
-    for name in of_lines.chain(of_rules) {
+    for name in of_rules {
         let Some(profile) = profiles.iter().find(|p| p.name == name) else {
             continue;
         };
