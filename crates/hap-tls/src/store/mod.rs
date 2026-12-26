@@ -39,6 +39,10 @@ pub use security::check as check_certificate;
 pub trait Environment {
     /// Opens a file for reading.
     fn open(&self, path: &[u8]) -> io::Result<Box<dyn Read + '_>>;
+    /// Whether the file can be read again from its start, as a pipe cannot.
+    fn seekable(&self, _path: &[u8]) -> bool {
+        true
+    }
     /// `stat()`: whether `path` is a directory.
     fn is_dir(&self, path: &[u8]) -> io::Result<bool>;
     /// The names in a directory, in any order, without `.` and `..`.

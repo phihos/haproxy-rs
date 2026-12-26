@@ -569,7 +569,9 @@ fn check_quic_context(line: &Line, mode_async: bool, diag: &mut Diagnostics) -> 
         ])
     };
     if mode_async {
-        diag.warning(said("'ssl-mode-async' is not supported with QUIC, ignored."));
+        diag.warning(said(
+            "'ssl-mode-async' is not supported with QUIC, ignored.",
+        ));
     }
     let tls = &line.bind.tls;
     let mut failed = false;

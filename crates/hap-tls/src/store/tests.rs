@@ -44,6 +44,10 @@ impl Environment for Files {
         }
     }
 
+    fn seekable(&self, path: &[u8]) -> bool {
+        path != b"pipe"
+    }
+
     fn is_dir(&self, path: &[u8]) -> io::Result<bool> {
         let end = path.iter().rposition(|&c| c != b'/').map_or(0, |at| at + 1);
         if self.files.contains_key(&self.directory(&path[..end])) {
@@ -116,6 +120,15 @@ fn certificate_with_key() {
     // The key is not printed.
     let printed = format!("{data:?}");
     assert!(!printed.contains("der"), "{printed}");
+}
+
+#[test]
+fn a_pipe_cannot_be_read_twice() {
+    let whole = join(&[LEAF, LEAF_KEY]);
+    assert_eq!(
+        error(&[("pipe", &whole)], "pipe"),
+        "an error occurred while reading the file 'pipe'.\n"
+    );
 }
 
 #[test]

@@ -6,9 +6,9 @@
 use std::io::Read;
 use std::sync::Arc;
 
+use super::crtlist::MAX_PATH;
 use super::generate::{KeyKind, dummy_certificate};
 use super::key::{self, KeyError, PassPhrases, PrivateKey};
-use super::crtlist::MAX_PATH;
 use super::options::{CertificateOptions, check_generation};
 use super::{Environment, Report, Store, text};
 use crate::algorithms::dh_decode;
@@ -243,6 +243,14 @@ impl Store {
         // Errors with the key are not reported: it may be in another file.
         let (key, encrypted) = self.read_key(env, path, content, reports);
         let key = key.ok();
+        // C goes back to the start of the file for what it reads next.
+        if !env.seekable(path) {
+            return Err(text(&[
+                b"an error occurred while reading the file '",
+                path,
+                b"'.\n",
+            ]));
+        }
         let dh_parameters = dh_parameters(content);
 
         let failed = |what: &str, why: &str, end: &[u8]| {

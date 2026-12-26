@@ -61,6 +61,11 @@ pub trait System {
     fn open(&self, path: &Path) -> io::Result<Box<dyn Read + '_>> {
         Ok(Box::new(Cursor::new(self.read_file(path)?)))
     }
+    /// Whether what `path` names can be read again from its start, as a pipe
+    /// cannot.
+    fn seekable(&self, _path: &Path) -> bool {
+        true
+    }
     /// `stat()`: whether `path` is a directory.
     fn is_dir(&self, path: &Path) -> io::Result<bool> {
         match self.read_file(path) {

@@ -191,6 +191,14 @@ impl System for Host {
         Ok(Box::new(std::fs::File::open(path)?))
     }
 
+    fn seekable(&self, path: &Path) -> bool {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::metadata(path).map_or(true, |m| {
+            let kind = m.file_type();
+            !kind.is_fifo() && !kind.is_socket()
+        })
+    }
+
     fn is_dir(&self, path: &Path) -> io::Result<bool> {
         Ok(std::fs::metadata(path)?.is_dir())
     }

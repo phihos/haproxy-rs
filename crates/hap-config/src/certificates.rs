@@ -109,6 +109,10 @@ impl hap_tls::store::Environment for Files<'_> {
         self.system.open(path(name))
     }
 
+    fn seekable(&self, name: &[u8]) -> bool {
+        self.system.seekable(path(name))
+    }
+
     fn is_dir(&self, name: &[u8]) -> io::Result<bool> {
         self.system.is_dir(path(name))
     }
