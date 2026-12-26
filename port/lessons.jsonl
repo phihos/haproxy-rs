@@ -125,3 +125,4 @@
 {"item": "vars-scopes", "refusals": {}, "lesson": "a table of what exists at which place, written before the code, made one list with a scope of its own replace four special cases"}
 {"item": "cli-counters", "refusals": {}, "lesson": "count instructions per request under valgrind where the machine is too loaded to time requests"}
 {"item": "early-answer-details", "refusals": {}, "lesson": "an item which adds internal proxies has to look at everything that lists proxies: the statistics page showed them since http-client, and its comparison said same for two empty answers"}
+{"item": "tls-algorithms-rest", "refusals": {}, "lesson": "where weak certificates are accepted on purpose, compare who gets in at every security level, the default first, with real certificates of each weakness"}

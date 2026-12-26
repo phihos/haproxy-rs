@@ -1,5 +1,5 @@
 title = "TLS algorithms: what tls-algorithms left"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["tls-algorithms", "tls-early-data"]
 touches = ["crates/hap-tls/src/crypto/", "crates/hap-tls/src/algorithms/support.rs", "crates/hap-tls/src/server/"]
