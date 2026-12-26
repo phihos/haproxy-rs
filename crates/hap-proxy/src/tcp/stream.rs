@@ -639,6 +639,9 @@ pub(crate) async fn run(
     .await;
     let next = ran.unwrap_or_else(|cause| {
         stream.shut_down(cause);
+        if let Some(pipe) = &mut stream.pipe {
+            pipe.close_server();
+        }
         Next::End
     });
     if !matches!(next, Next::ToHttp) {

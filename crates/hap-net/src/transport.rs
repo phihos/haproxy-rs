@@ -1,7 +1,9 @@
 //! An established stream connection. TLS sits between [`Transport`] and the
 //! socket ([`Transport::accept_tls`]), so users only see bytes.
 
+use std::cell::Cell;
 use std::io::{self, Read};
+use std::marker::PhantomData;
 use std::net::Shutdown;
 use std::os::fd::{AsRawFd, RawFd};
 use std::pin::Pin;
@@ -478,6 +480,28 @@ impl AsyncWrite for Transport {
     }
 }
 
+thread_local! {
+    static RESET_DROPPED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While this lives, the connections its thread drops are reset: for what is
+/// inside a task which is given up as a whole.
+pub struct ResetDropped(PhantomData<*const ()>);
+
+impl ResetDropped {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> ResetDropped {
+        RESET_DROPPED.set(true);
+        ResetDropped(PhantomData)
+    }
+}
+
+impl Drop for ResetDropped {
+    fn drop(&mut self) {
+        RESET_DROPPED.set(false);
+    }
+}
+
 impl Drop for Transport {
     fn drop(&mut self) {
         // A server is told of the close, however its connection ends.
@@ -485,7 +509,7 @@ impl Drop for Transport {
         if self.tls.as_deref().is_some_and(server) {
             self.close_notify();
         }
-        if self.linger_risk {
+        if self.linger_risk || RESET_DROPPED.get() {
             let _ = sys::set_linger(self.as_raw_fd(), 1, 0);
         }
         // The descriptor is closed after this.

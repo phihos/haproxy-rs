@@ -29,27 +29,14 @@ pub(crate) struct Slot {
     shared: Arc<Shared>,
     backend: usize,
     server: usize,
-    /// Set while a change of state may end the stream for holding it.
-    holder: Option<Arc<Kill>>,
+    /// The stream's place among those which may be ended for holding it.
+    holder: u64,
 }
 
 impl Slot {
     /// The slot of `server`, which has been counted already.
     fn new(shared: &Arc<Shared>, backend: usize, server: usize, kill: &Arc<Kill>) -> Slot {
-        let proxy = &shared.proxies[backend];
-        let settings = &proxy.servers[server].settings;
-        // The `shutdown` of the statistics page ends them too.
-        let ended = shared.stats_admin
-            || settings.shutdown_on_marked_down
-            || settings.backup
-                && proxy
-                    .servers
-                    .iter()
-                    .any(|s| s.settings.shutdown_backups_on_marked_up);
-        let holder = ended.then(|| {
-            shared.states[backend].servers[server].holders.add(kill);
-            kill.clone()
-        });
+        let holder = shared.states[backend].servers[server].holders.add(kill);
         Slot {
             shared: shared.clone(),
             backend,
@@ -62,9 +49,7 @@ impl Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         let state = &self.shared.states[self.backend];
-        if let Some(kill) = &self.holder {
-            state.servers[self.server].holders.remove(kill);
-        }
+        state.servers[self.server].holders.remove(self.holder);
         let mut queues = state.queues.lock();
         state.balancer.give_back(self.server);
         dequeue_after(state, &mut queues, self.server);
@@ -558,8 +543,9 @@ impl Stream<'_> {
         }
     }
 
-    /// The server of the stream has been marked down, or one which takes over
-    /// marked up: the stream ends where it is (`stream_shutdown`).
+    /// The server of the stream has been marked down, one which takes over
+    /// marked up, or the streams of the server are to end: the stream ends
+    /// where it is (`stream_shutdown`).
     pub(crate) fn shut_down(&mut self, cause: u8) {
         self.end(&[cause, b'C']);
         // `stream_shutdown_self` calls `srv_error`, which for an HTTP stream

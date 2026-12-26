@@ -1,7 +1,9 @@
-//! Ending the streams which hold a slot of a server, for `on-marked-down
-//! shutdown-sessions` and `on-marked-up shutdown-backup-sessions`.
+//! Ending the streams which hold a slot of a server, for `shutdown sessions
+//! server`, `on-marked-down shutdown-sessions`, `on-marked-up
+//! shutdown-backup-sessions` and the statistics page.
 //! C: server.c: srv_shutdown_streams
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -27,7 +29,7 @@ impl Kill {
     }
 
     /// Completes with the cause of the termination state: `D` or `U`, and `K`
-    /// for the hard stop, which ends every stream.
+    /// for a command and for the hard stop, which ends every stream.
     pub async fn told(&self) -> u8 {
         tokio::select! {
             cause = self.marked() => cause,
@@ -47,29 +49,52 @@ impl Kill {
     }
 }
 
-/// The streams of a server which a change of state may end.
+/// The streams of a server which a command or a change of state may end, in
+/// the order they came.
 #[derive(Debug, Default)]
-pub struct Holders(Mutex<Vec<Weak<Kill>>>);
+pub struct Holders(Mutex<Held>);
+
+#[derive(Debug, Default)]
+struct Held {
+    next: u64,
+    streams: BTreeMap<u64, Weak<Kill>>,
+}
 
 impl Holders {
-    pub fn add(&self, stream: &Arc<Kill>) {
-        self.0.lock().push(Arc::downgrade(stream));
+    /// Takes the stream in; `remove` is given what comes back.
+    pub fn add(&self, stream: &Arc<Kill>) -> u64 {
+        let mut held = self.0.lock();
+        held.next += 1;
+        let key = held.next;
+        held.streams.insert(key, Arc::downgrade(stream));
+        key
     }
 
-    pub fn remove(&self, stream: &Arc<Kill>) {
-        let mut holders = self.0.lock();
-        if let Some(at) = holders
-            .iter()
-            .position(|h| std::ptr::eq(h.as_ptr(), Arc::as_ptr(stream)))
-        {
-            holders.swap_remove(at);
-        }
+    pub fn remove(&self, key: u64) {
+        self.0.lock().streams.remove(&key);
     }
 
     pub fn end_all(&self, cause: u8) {
-        for stream in self.0.lock().iter().filter_map(Weak::upgrade) {
+        for stream in self.0.lock().streams.values().filter_map(Weak::upgrade) {
             stream.cause.store(cause, Ordering::Release);
             stream.told.notify_one();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_those_still_held_are_told() {
+        let holders = Holders::default();
+        let (gone, held) = (Arc::new(Kill::default()), Arc::new(Kill::default()));
+        let key = holders.add(&gone);
+        holders.add(&held);
+        holders.remove(key);
+        holders.end_all(b'K');
+        assert_eq!(held.told().await, b'K');
+        assert_eq!(gone.cause.load(Ordering::Acquire), 0);
     }
 }

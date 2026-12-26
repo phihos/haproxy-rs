@@ -1122,7 +1122,11 @@ async fn forward<C: Client>(
         client_response.no_delay();
     }
     progress.server_timeout.set(server_timeout);
-    let cell = RefCell::new(&mut *stream);
+    let uploaded = Uploaded {
+        stream: RefCell::new(&mut *stream),
+        progress: &progress,
+    };
+    let cell = &uploaded.stream;
     // The response was through before the request.
     let mut answered_early = false;
     let (request_result, response_result) = {
@@ -1168,7 +1172,7 @@ async fn forward<C: Client>(
             ),
         };
         let request = send_request(
-            (&shared, backend_at, &filters, &cell),
+            (&shared, backend_at, &filters, cell),
             &mut client_request,
             sink,
             &progress,
@@ -1176,7 +1180,7 @@ async fn forward<C: Client>(
         );
         let response = receive_response(
             &shared,
-            &cell,
+            cell,
             &mut source,
             &mut exchange,
             &mut client_response,
@@ -1223,6 +1227,7 @@ async fn forward<C: Client>(
         }
         (request_result, response_result)
     };
+    drop(uploaded);
     if let Server::H1 { reader, .. } = &server
         && let Some(errno) = reader.errno()
         && let Some(connection) = &mut stream.server_conn
@@ -1232,8 +1237,6 @@ async fn forward<C: Client>(
     if let Some(report) = progress.client_hardening.get() {
         stream.hardening[0] = Some(report);
     }
-    stream.record.bytes_in += progress.received.get();
-    stream.sent.req_out += progress.received.get();
     // A tunnel the server has agreed to takes the connection with it; after a
     // `CONNECT` it refused, the connection serves on.
     let tunnelled = sent_method == Method::Connect
@@ -1531,6 +1534,22 @@ impl Server {
                 let _ = transport.shutdown().await;
             }
         }
+    }
+}
+
+/// Adds what has come of the request to the stream's count, also where the
+/// stream is ended in the middle.
+struct Uploaded<'a, 's> {
+    stream: RefCell<&'a mut Stream<'s>>,
+    progress: &'a Progress,
+}
+
+impl Drop for Uploaded<'_, '_> {
+    fn drop(&mut self) {
+        let received = self.progress.received.get();
+        let stream = self.stream.get_mut();
+        stream.record.bytes_in += received;
+        stream.sent.req_out += received;
     }
 }
 
@@ -2401,8 +2420,11 @@ async fn receive_response<'r>(
         let mut went = false;
         if head_done && content.done() && rules.done {
             // With the whole response read and the whole request passed on the
-            // server's slot is free, however slow the client.
-            if source.is_done() && progress.request_done.get() && stream.status != 101 {
+            // server's slot is free, however slow the client. A tunnel, of an
+            // upgrade or of a `CONNECT` agreed to, is not read to its end.
+            let tunnel = stream.status == 101
+                || facts.method == Method::Connect && (200..300).contains(&stream.status);
+            if source.is_done() && progress.request_done.get() && !tunnel {
                 stream.release_server();
             }
             if let Some(filters) = &filters

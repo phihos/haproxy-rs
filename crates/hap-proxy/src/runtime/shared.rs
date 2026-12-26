@@ -259,9 +259,6 @@ pub struct Shared {
     pub max_connections: AtomicU32,
     /// The most `global.maxconn` may be (`hardmaxconn`).
     pub hard_max_connections: u32,
-    /// A statistics page may change servers, so that every stream of one can
-    /// be ended from it.
-    pub stats_admin: bool,
     /// `set rate-limit connections global` and `sessions`, 0 for none.
     pub conn_rate_limit: AtomicU32,
     pub session_rate_limit: AtomicU32,

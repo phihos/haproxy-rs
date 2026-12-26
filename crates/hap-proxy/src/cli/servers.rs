@@ -16,7 +16,7 @@ use crate::checks;
 use crate::runtime::counters::epoch_seconds;
 use crate::runtime::{Shared, Status};
 use crate::server::dynamic;
-use crate::server::state::{Change, Operational};
+use crate::server::state::{self, Change, Operational};
 use crate::stream::queue;
 
 pub(super) const COMMANDS: &[Command] = &[
@@ -53,6 +53,11 @@ pub(super) const COMMANDS: &[Command] = &[
         "enable server  (DEPRECATED)             : enable a disabled server (use 'set server' \
          instead)",
         enable,
+    ),
+    Command::new(
+        &["shutdown", "sessions", "server"],
+        "shutdown sessions server <bk>/<srv>     : kill sessions on a server",
+        shutdown_sessions,
     ),
     Command::new(
         &["set", "maxconn", "server"],
@@ -168,6 +173,18 @@ fn change_weight(client: &Client, at: Target, text: &[u8]) -> Answer {
         ));
     }
     change(client, at, &[Change::Weight(weight)]);
+    Ok(Reply::Silent)
+}
+
+fn shutdown_sessions(client: &mut Client, args: &Args<'_>) -> Answer {
+    client.require(AccessLevel::Admin)?;
+    let at = target(client, args.get(3))?;
+    let shared = &client.shared;
+    state::shut_down_streams(
+        &shared.proxies[at.proxy],
+        &shared.states[at.proxy],
+        at.server,
+    );
     Ok(Reply::Silent)
 }
 

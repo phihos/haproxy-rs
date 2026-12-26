@@ -454,17 +454,43 @@ impl<'a> Stream<'a> {
             log::accepted(&mut self);
         }
         let kill = self.kill.clone();
-        let ran = counted(&kill, async {
-            tokio::select! {
-                outcome = phases::run(&mut self, client) => Ok(outcome),
-                cause = kill.told() => Err(cause),
+        // A server's connection which goes with a stream that is ended is
+        // reset (`SC_FL_NOLINGER`).
+        let mut reset = None;
+        let ran = {
+            let mut served = std::pin::pin!(phases::run(&mut self, client));
+            let ran = counted(&kill, async {
+                tokio::select! {
+                    outcome = &mut served => Ok(outcome),
+                    cause = kill.told() => Err(cause),
+                }
+            })
+            .await;
+            if ran.is_err() {
+                reset = Some(hap_net::ResetDropped::new());
             }
-        })
-        .await;
-        let outcome = ran.unwrap_or_else(|cause| {
-            self.shut_down(cause);
-            Outcome::Close
-        });
+            ran
+        };
+        drop(reset);
+        let outcome = match ran {
+            Ok(outcome) => outcome,
+            Err(cause) => {
+                self.shut_down(cause);
+                // With the response through, the rest of the request is the
+                // connection's to read, which then serves on.
+                use crate::stream::client::Response as _;
+                let left = {
+                    let (request, response) = client.split();
+                    response.complete() && !response.is_tunnel() && !request.complete()
+                };
+                if left && client.drains() && client.keeps_alive() {
+                    self.unread = true;
+                    Outcome::KeepAlive
+                } else {
+                    Outcome::Close
+                }
+            }
+        };
         filtering::end(&mut self).await;
         // What came for a tunnel which did not stand was still received.
         let early = client.split().0.early().min(self.request.free_data());

@@ -232,7 +232,7 @@ fn change(shared: &Arc<Shared>, backend: usize, action: Action, name: &[u8], cho
             let running =
                 !proxy.disabled && shared.states[backend].status() != ProxyStatus::Stopped;
             if running {
-                run.holders.end_all(b'K');
+                crate::server::state::shut_down_streams(proxy, &shared.states[backend], at);
             }
             running
         }

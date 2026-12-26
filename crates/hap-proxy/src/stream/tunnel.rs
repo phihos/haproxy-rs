@@ -232,6 +232,23 @@ async fn down_stream(
     }
 }
 
+/// Adds what has gone through to the stream's count, also where the stream is
+/// ended in the middle.
+struct Counted<'a, 's> {
+    stream: &'a mut Stream<'s>,
+    sent: &'a Cell<u64>,
+    received: &'a Cell<u64>,
+}
+
+impl Drop for Counted<'_, '_> {
+    fn drop(&mut self) {
+        self.stream.record.bytes_in += self.sent.get();
+        self.stream.record.bytes_out += self.received.get();
+        self.stream.sent.req_out += self.sent.get();
+        self.stream.sent.res_out += self.received.get();
+    }
+}
+
 pub(super) async fn run(
     stream: &mut Stream<'_>,
     mut client_request: impl Request,
@@ -253,6 +270,11 @@ pub(super) async fn run(
         parser.set_tunnel();
     }
     let (sent, received) = (Cell::new(0), Cell::new(0));
+    let counted = Counted {
+        stream: &mut *stream,
+        sent: &sent,
+        received: &received,
+    };
     let activity = Activity::new();
     let both = async {
         match &mut server {
@@ -291,10 +313,7 @@ pub(super) async fn run(
         ended = both => ended,
         idle = activity.expired(limit, fin) => Err(idle),
     };
-    stream.record.bytes_in += sent.get();
-    stream.record.bytes_out += received.get();
-    stream.sent.req_out += sent.get();
-    stream.sent.res_out += received.get();
+    drop(counted);
     match ended {
         Ok(()) => {}
         Err(Broken::Client) => stream.end(b"CD"),

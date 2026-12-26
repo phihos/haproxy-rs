@@ -325,6 +325,39 @@ fn kind(proxy: &Proxy) -> &'static str {
     }
 }
 
+/// Lets those who wait for the server `at`, and those who wait for the backend
+/// if it has no server left, choose again (`pendconn_redistribute`). Returns
+/// how many there were.
+fn redistribute(
+    proxy: &Proxy,
+    state: &ProxyState,
+    queues: &mut crate::server::queue::Queues,
+    at: usize,
+    maint: bool,
+) -> u32 {
+    let load = state.balancer.load();
+    let options = proxy.options.on & (Flags::REDISPATCH | Flags::PERSIST);
+    let mut requeued = 0;
+    if maint || options == Flags::REDISPATCH {
+        // With `option redispatch` they keep the server they had.
+        let keep = proxy.options.on.contains(Flags::REDISPATCH).then_some(at);
+        requeued = queues.flush(load, Some(at), keep);
+        state.balancer.load_changed(at);
+    }
+    if state.balancer.usable() == 0 {
+        requeued += queues.flush(load, None, None);
+    }
+    requeued
+}
+
+/// Ends the streams of the server `at`, for a command (`srv_shutdown_streams`).
+pub fn shut_down_streams(proxy: &Proxy, state: &ProxyState, at: usize) {
+    let maint = state.servers[at].settings().maint;
+    let mut queues = state.queues.lock();
+    state.servers[at].holders.end_all(b'K');
+    redistribute(proxy, state, &mut queues, at, maint);
+}
+
 /// `on-marked-down shutdown-sessions` for a server which goes down, and
 /// `on-marked-up shutdown-backup-sessions` for one which comes up and takes
 /// new streams.
@@ -378,18 +411,7 @@ fn requeue(
     // those which are about to be moved.
     let ended = end_sessions(proxy, state, at, before, after);
     let requeued = if goes {
-        let options = proxy.options.on & (Flags::REDISPATCH | Flags::PERSIST);
-        let redispatch = options == Flags::REDISPATCH;
-        let mut requeued = 0;
-        if after.maint || redispatch {
-            // With `option redispatch` they keep the server they had.
-            let keep = proxy.options.on.contains(Flags::REDISPATCH).then_some(at);
-            requeued = queues.flush(load, Some(at), keep);
-            state.balancer.load_changed(at);
-        }
-        if state.balancer.usable() == 0 {
-            requeued += queues.flush(load, None, None);
-        }
+        let requeued = redistribute(proxy, state, &mut queues, at, after.maint);
         // `srv_shutdown_streams` has moved them already.
         if ended { 0 } else { requeued }
     } else if !after.maint && before.operational != after.operational {

@@ -36,5 +36,5 @@ pub use sockaddr::{Peer, to_sockaddr};
 pub use sockpair::{recv_fd, send_fd};
 pub use sys::{error_text, write_line};
 pub use tls::{HandshakeError, Transcript};
-pub use transport::{ClientOptions, Detached, Transport};
+pub use transport::{ClientOptions, Detached, ResetDropped, Transport};
 pub use udp::{Datagrams, Received};
