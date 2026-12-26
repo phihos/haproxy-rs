@@ -119,8 +119,6 @@ fn version(text: &[u8]) -> Option<(u32, u32)> {
     (used > 0 && end > 0 && end == rest.len()).then_some((major, minor))
 }
 
-/// The handshake of a peer which has connected to us: which of the peers it
-/// is and the minor version it speaks, or the status it is refused with.
 /// Ends the connection so that what was said arrives: a socket closed with
 /// unread input is reset. What still comes is read and dropped until the peer
 /// closes too, as the stream of C does, and no longer than it is waited for.
@@ -133,6 +131,8 @@ async fn close(transport: &mut Transport) {
     let _ = timeout(IDLE_TIMEOUT, drain).await;
 }
 
+/// The handshake of a peer which has connected to us: which of the peers it
+/// is and the minor version it speaks, or the status it is refused with.
 async fn hello(
     section: &Section,
     transport: &mut Transport,
