@@ -109,6 +109,19 @@ impl Finality {
     };
 }
 
+/// A rule ends the stream for an error, of ours or of what it looked at (`internal` and `invalid` of
+/// `tcp_inspect_request` and `tcp_inspect_response`). The termination state counts the frontend's internal
+/// errors.
+fn broken(stream: &mut Stream<'_>, rule: &HttpRule, direction: Direction, internal: bool) -> Verdict {
+    match (direction, internal) {
+        (Direction::Request, true) => {}
+        (Direction::Request, false) => stream.front(|c| c.failed_requests += 1),
+        (Direction::Response, true) => stream.both(|c| c.internal_errors += 1),
+        (Direction::Response, false) => stream.both(|c| c.failed_responses += 1),
+    }
+    stream.interrupted(rule, Verdict::Broken { internal })
+}
+
 /// The rules of the `defaults` section and those of the proxy.
 pub type Lists<'r> = [&'r [HttpRule]; 2];
 
@@ -177,10 +190,10 @@ pub fn run(
                         }
                         Some(Step::Deny) => return stream.interrupted(rule, Verdict::Reject),
                         Some(Step::Failed) => {
-                            return stream.interrupted(rule, Verdict::Broken { internal: true });
+                            return broken(stream, rule, direction, true);
                         }
                         Some(Step::Invalid) => {
-                            return stream.interrupted(rule, Verdict::Broken { internal: false });
+                            return broken(stream, rule, direction, false);
                         }
                         Some(Step::Abandon) => return stream.interrupted(rule, Verdict::Abandon),
                         Some(Step::Answer(message)) => {
@@ -192,7 +205,7 @@ pub fn run(
                 }
                 Action::UseService(Service::Lua(name)) => {
                     let Some(service) = crate::lua::service(stream, name) else {
-                        return stream.interrupted(rule, Verdict::Broken { internal: true });
+                        return broken(stream, rule, direction, true);
                     };
                     stream.use_service(service);
                     return stream.interrupted(rule, Verdict::Accept);

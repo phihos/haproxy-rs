@@ -212,3 +212,10 @@ One VTC by hand, much faster than `port.py check`:
 It reads the same counters as `show stat` and `show info`, so a value which differs is first looked for there.
 `scripts/promex_compare.py <ref port> <our port> <seed> 1500` compares random query strings on two running
 processes. Run `vtest` by hand on its VTC with `-b 8M`: the answer overflows the default log buffer and vtest aborts.
+
+## Counters and answers of Lua verdicts
+
+`scripts/lua_verdicts.py <reference haproxy> <ours>` returns every `act.*` value, an error and a failing service
+from every rule set, and diffs status, connection end and counters. It is also the cheapest way to see what a rule
+verdict counts at all. Left differing: after `act.DONE` in `http-response` C forwards without the body analyser
+(the connection stays open), and `req_tot` of a backend after `act.ABORT` in `tcp-response`.

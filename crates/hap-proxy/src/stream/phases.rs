@@ -407,7 +407,9 @@ async fn content_rules<'a, C: Client>(
         Decision::ClientTimeout => Err(Intercept::Abort(*b"cR")),
         Decision::Abandon => {
             stream.count_abandoned(Phase::Request);
-            Ok(())
+            // C: with the analysers gone nothing reads the request: the stream ends without an answer.
+            stream.close_without_status();
+            Err(Intercept::Abort(*b"PR"))
         }
         Decision::Scripted => {
             if stream.backend == stream.session.frontend {
@@ -1154,8 +1156,18 @@ pub(super) fn response_rules<'r>(
                 break;
             }
             verdict => {
+                // C: `act.DENY` answers with the status the server has sent, and a response a rule
+                // finds wrong is a bad gateway.
+                let status = match verdict {
+                    Verdict::Forbid => stream.response.status_line().map(|line| line.status),
+                    Verdict::Invalid => Some(502),
+                    _ => None,
+                };
                 stream.count_verdict(&verdict, Phase::Response);
-                if let Some(end) = intercept(verdict, Phase::Response) {
+                if let Some(mut end) = intercept(verdict, Phase::Response) {
+                    if let (Some(status), Intercept::Error(said, _)) = (status, &mut end) {
+                        *said = status;
+                    }
                     return Err(end);
                 }
             }
