@@ -1,5 +1,5 @@
 title = "ACME, second half: dns-01, the dpapi ring, all key kinds"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["acme", "lua-functions"]
 touches = ["crates/hap-config/src/sections/acme.rs", "crates/hap-proxy/src/acme/", "crates/hap-tls/src/store/generate.rs"]
