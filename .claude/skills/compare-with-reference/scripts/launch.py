@@ -74,6 +74,8 @@ STARTS = [
     ("unix-directory-closed", "@PROXY@ bind @DIR@/roots/s\n", ["-db"], NOBODY),
     ("unix-previous-not-ours", "@PROXY@ bind @DIR@/roots/file\n", ["-db"], NOBODY),
     ("unix-onto-a-directory", "@PROXY@ bind @DIR@/nobodys/taken\n", ["-db"], NOBODY),
+    # A file which may not grow: the backing file of a ring cannot be given its size.
+    ("ring-backing-file-may-not-grow", "ring r\n backing-file @DIR@/ring.file\n@PROXY@", ["-c"], ["sh", "-c", 'trap "" XFSZ; ulimit -f 0; exec "$0" "$@"']),
     ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
 ]
 

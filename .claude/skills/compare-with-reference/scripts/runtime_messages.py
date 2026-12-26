@@ -176,6 +176,7 @@ ring notcp
     bind 127.0.0.1:{p}
     log ring@buf len 900 local0
     log ring@buf len 100 local0
+    log ring@buf len 600 local0
     log ring@nosuch local0
     log 127.0.0.1:1 profile bi local0
     log 127.0.0.1:1 profile sd local0
@@ -224,6 +225,9 @@ CASES["cli-set-var-fmt"] = ("# args: -dD\n" + HEAD + """frontend f
 RING = HEAD + "ring r\n    backing-file {d}/%s\n    size 20000\n    backing-file {d}/other\nfrontend f\n    bind 127.0.0.1:{p}\n"
 CASES["ring-backing-resize"] = (RING % "file", [])
 CASES["ring-backing-fifo"] = (RING % "fifo", [], {"fifo": None})
+
+# sink.c: sink_postcheck(), a sink of `traces` which nothing else mentions
+CASES["start-traces-sink-missing"] = ("traces\n    trace h1 sink nosuch\n" + HEAD + "frontend f\n    bind 127.0.0.1:{p}\n", [])
 
 
 def main():
