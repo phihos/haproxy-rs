@@ -1,6 +1,6 @@
 title = "Capabilities and privilege checks"
 status = "ready"
-priority = 22
+priority = 8
 depends_on = ["process-modes", "runtime-http1"]
 touches = ["crates/haproxy/src/privileges.rs", "crates/hap-config/src/global/process.rs"]
 subsystems = ["process-lifecycle"]
