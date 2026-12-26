@@ -1,0 +1,16 @@
+title = "The dumps of the engine: show dev, fd, activity, threads, tasks, pools, and the rest of show sess"
+status = "ready"
+priority = 8
+depends_on = ["cli-rest", "master-worker"]
+touches = ["crates/hap-proxy/src/cli/", "crates/haproxy/src/master/"]
+subsystems = []
+upstream = ["src/debug.c: show dev", "src/cli.c: show fd, show activity", "src/activity.c", "src/pool.c: show pools", "src/stream.c: strm_dump_to_buffer()"]
+vtc = ["reg-tests/cli/show_commands.vtc"]
+details = """
+Left by cli-rest. show_commands.vtc asks for `show dev`, `show errors` (item cli-errors), `show fd`, `show pools`, `show activity`, `show threads`, `show tasks`: a script which reads them must find the same lines and columns, with the values that exist here, and nothing invented.
+`show sess`: the times (rex, wex, ax, exp) exist here as deadlines and can be told; the state of the request and of the response is `MSG_DONE` and `MSG_DATA` whatever they are: say what is so; the full form leaves out server addresses and descriptors; connections of peers, log-forward and internal clients are not listed.
+`set anon` does not hash the names in show sess and the other dumps.
+`mcli-debug-mode on`: the master runs commands on itself. `ssl` on a `-S` line refuses the start. `add backend` is refused where the defaults section has a statistics page. After a soft stop C leaves a client connection open for a while once its response is out, ours closes it at once.
+limits.py "one idle bind of five, maxconn 1": C answers, ours resets. Not tried: the master CLI over TCP and abstract sockets under load, `-x` with QUIC and UDP sockets.
+What can have no meaning here (memory pools, C's tasks, pointers) goes into docs/DEVIATIONS.md in one sentence each.
+"""

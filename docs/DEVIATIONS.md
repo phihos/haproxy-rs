@@ -69,7 +69,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   tell of errors while data is written, nor, in `mode tcp`, of any after the connection was made.
 - Statistics page (`samples-connection`): the process part always says `maxpipes = 0`, `current pipes = 0/0`, `bit rate = 0.000 kbps`, `Running tasks: 0/0` and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;
   `Kill Sessions` does not move the streams waiting in the server's queue elsewhere; with `tune.bufsize` below the size of the page's parts C cuts them off, ours does not.
-- Health checks (`checks-agent`): `check-reuse-pool`, `set-var-from-map` in check rules, agent and external checks refuse the start, checks over HTTP/2 (`h2-backend`) and FastCGI (`fastcgi`) too. Check connections are not
+- Health checks (`checks-details`): `check-reuse-pool` and `set-var-from-map` in check rules refuse the start, checks over FastCGI (`fastcgi`) too. Check connections are not
   counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
 - `allow-0rtt` never sends early data to servers, over QUIC too (`tls-details`). A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-observe`).
@@ -81,3 +81,5 @@ Differences of today which are not forced. Each has a work item, and a start ref
   stapled response, a key that rustls cannot sign with fails the commit, and `show ssl providers` names only `default`.
 - Stick tables over the CLI: `set table` on the table of a disabled proxy answers `Unable to allocate a new entry`. A second or later data filter whose word is shorter than `data.` is read on into the words after it, and past the end of the line it is an unknown data type. Whether the line of
   `show table <t> key|ptr` fits is decided without earlier answers of the same command line that still wait to be sent.
+- `show sess` (`cli-dumps`): the flags and analysers of the two channels, the times of their reads and writes and the call rate are zero or empty in the short form, and the full form leaves out pointers, buffers, multiplexer and descriptor state and server addresses. `set anon` does not hash its names.
+- `show profiling` prints empty tables of tasks, and `show info` gives 0 for what counts memory pools and C's tasks: neither exists here.
