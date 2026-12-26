@@ -309,6 +309,20 @@ privileges, a start without `-W`.
 A case with `resetenv` keeps `GCOV_PREFIX` (`resetenv PATH GCOV_PREFIX`): without it the instrumented reference writes
 its counts into its own tree and the case counts as reaching nothing.
 
+## Messages no comparison provokes
+
+For a portion of `port/parity/uncompared-messages.json`: write the cases for all messages of a C file at once, then
+`scripts/reached.py <reference dir> <our binary> <work dir> -m acl.c,sample.c port/configs/rules-*.cfg` runs both, shows the
+differences and lists what of those files the cases given in this one call did not reach (the work directory is emptied).
+What only a start, the CLI or traffic says goes into `scripts/runtime_messages.py <reference haproxy> <our haproxy>`, one
+entry of `CASES` each. What helps to get there:
+- A timer "underflow" needs a value which wraps: `18446744073709551000us`.
+- "Missing value" tests of the form `!args[n]` never fire: the words past the last one are empty strings.
+- A directory where a file is wanted gives the read errors (`file /srv`, `acl x src -f /tmp`).
+- While the configuration is read, `tune.bufsize` does not yet size C's trash buffers: limits taken from `trash.size` are the
+  built-in 16384 there.
+- `-c` runs no post check: filter initialization, `errorfile` overruns and fcgi-app checks need a start.
+
 ## What the command line does not show
 
 - Closed output: give both a pipe whose read end is closed as stdout and stderr and compare the exit status (-13 where
