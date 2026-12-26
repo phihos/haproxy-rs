@@ -398,6 +398,13 @@ fn send_line(shared: &Shared, proxy: Option<usize>, level: u8, message: &[u8]) {
     if tune.log_to_loggers {
         send(shared, proxy, level, &line);
     }
+    say_line(shared, proxy, level, message);
+}
+
+/// The part of [`send_line`] which goes to standard error.
+fn say_line(shared: &Shared, proxy: Option<usize>, level: u8, message: &[u8]) {
+    let tune = &shared.global.lua;
+    let size = shared.global.tune.bufsize as usize;
     let has_loggers = match proxy {
         Some(at) => shared.logs.has_targets(at),
         None => !shared.global.loggers.is_empty(),

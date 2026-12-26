@@ -12,7 +12,7 @@ use hap_lua::api::{
 use hap_sample::Direction;
 
 use super::host::{FilterView, StreamHost, change_pattern, proc_var, warning};
-use super::{Engine, send_line, task};
+use super::{Engine, say_line, send_line, task};
 use crate::http_rules::Target;
 use crate::runtime::Shared;
 use hap_sample::pattern::{File, lookup_name};
@@ -20,11 +20,17 @@ use hap_sample::pattern::{File, lookup_name};
 /// What a filter's parsing function asks of the process, which has no stream yet.
 struct StartHost<'a> {
     shared: &'a Arc<Shared>,
+    /// For the state of `lua-load`, whose filters C sets up before the log servers are.
+    early: bool,
 }
 
 impl Host for StartHost<'_> {
     fn log(&mut self, _of_stream: bool, level: u8, message: &[u8]) {
-        send_line(self.shared, None, level, message);
+        if self.early {
+            say_line(self.shared, None, level, message);
+        } else {
+            send_line(self.shared, None, level, message);
+        }
     }
 
     fn warning(&mut self, message: &[u8]) {
@@ -123,7 +129,8 @@ impl Engine {
                 if (self.filter_state(name, state.saturating_sub(1)) == Some(0)) != (state == 0) {
                     continue;
                 }
-                let mut host = StartHost { shared };
+                let early = thread.is_none();
+                let mut host = StartHost { shared, early };
                 let conf = self
                     .lock(state)
                     .ok_or_else(|| b"unknown error".to_vec())
