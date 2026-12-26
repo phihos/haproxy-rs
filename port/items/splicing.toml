@@ -1,5 +1,5 @@
 title = "Splicing and zero-copy forwarding"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["tcp-proxying", "h1-connections"]
 touches = ["crates/hap-net/src/splice.rs"]
