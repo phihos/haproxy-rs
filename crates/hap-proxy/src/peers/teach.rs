@@ -205,6 +205,9 @@ fn lookup(
     state: &mut super::TableState,
 ) -> Option<(u32, EntryRef)> {
     let table = &shared.table;
+    // Read before the order is looked at: a change made meanwhile has a later
+    // number, and must not be taken for one which has been sent.
+    let local = table.local_update();
     let next = table.update_from(state.last_pushed.wrapping_add(1));
     let found = match lesson {
         Lesson::Changes => {
@@ -213,7 +216,6 @@ fn lookup(
                     .first_update()
                     .filter(|(number, _)| *number != state.last_pushed)
             });
-            let local = table.local_update();
             // Further than the last change made here: beyond it.
             let beyond = |number: u32| {
                 number.wrapping_sub(state.last_pushed) > local.wrapping_sub(state.last_pushed)

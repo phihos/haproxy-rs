@@ -8,7 +8,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | Script | What it compares |
 | --- | --- |
 | `peers.py` | Random `set table`/`clear table` on two instances, a recording proxy between them: tables and the decoded streams, per pairing CC, CR, RC, RR (`--bytes`). |
-| `features.py` | Teaching a newcomer, shards, recv-only, write-to, the dictionary of server keys and `show peers dict`. |
+| `features.py` | Teaching a newcomer, shards, recv-only, write-to, the dictionary of server keys, `show peers dict`, and many changes while they are sent (`busy`). |
 | `reload.py` | A process replaced with `-sf`/`-st` teaches its successor; `--remote` with a peer besides. |
 | `hostile.py` | The script is the peer: handshakes and damaged copies of a lesson the reference taught; replies, tables, `proto_err`. `--split` sends in pieces. |
 | `leak.py` | Each way a peer can behave for some seconds, and the growth of VmRSS. |
@@ -22,6 +22,8 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 
 ## Facts which cost time
 
+- Read the last local number of a table before looking in the order of its updates, never after: a change made between the two
+  would count as sent. Only `busy` shows it.
 - A connect refused at start makes the reference try three times, a second apart, and an outgoing session which is replaced meanwhile
   still sends its hello. So `coll=1` is usual when one side starts before the other.
 - A peer sends its local changes only; what it learnt goes out in lessons alone.

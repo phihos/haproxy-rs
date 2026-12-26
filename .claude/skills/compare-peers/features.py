@@ -221,8 +221,35 @@ def dictionary(run, args, rng):
     return out
 
 
+def busy(run, args, rng):
+    """Both change the same entries over and over while they are being sent;
+    each must hold the last value of every one."""
+    body = run.peers("AB") + "".join(table(t, "gpc0") for t in "tuv")
+    run.start("A", body)
+    run.start("B", body)
+    time.sleep(1)
+    end = time.time() + 8
+
+    def writer(side, w):
+        rng = random.Random(w)
+        while time.time() < end:
+            cli(run.sock(side), " ; ".join(
+                f"set table {rng.choice('tuv')} key {side}{w}-{rng.randrange(150)} "
+                f"data.gpc0 {rng.randrange(1000)}" for _ in range(100)))
+
+    writers = [threading.Thread(target=writer, args=(s, w)) for s in "AB" for w in range(2)]
+    for t in writers:
+        t.start()
+    for t in writers:
+        t.join()
+    out = settle(run, lambda: [(run.entries("A", t), run.entries("B", t)) for t in "tuv"], 20)
+    # The values are random, so only the two sides of one run are compared.
+    apart = [f"{t}: {x}" for t, (a, b) in zip("tuv", out) for x in sorted(set(a) ^ set(b))]
+    return {"keys": [r.split()[0] for a, _ in out for r in a], "apart": apart}
+
+
 SCENARIOS = {"newcomer": newcomer, "shards": shards, "recv_only": recv_only,
-             "write_to": write_to, "dictionary": dictionary}
+             "write_to": write_to, "dictionary": dictionary, "busy": busy}
 
 
 def main():
