@@ -16,4 +16,5 @@ limits.py "one idle bind of five, maxconn 1": C answers, ours resets. Not tried:
 From fastcgi: `show sess all` and `show fd` say nothing of a FastCGI connection or stream yet (fcgi_show_fd, fcgi_show_sd).
 The help shown for a command that is not complete: after `set acl virt@ins /a b` (more words than any keyword) C lists `set server <bk>/<srv> [opts]` in the third line, ours `set rate-limit`: which lines C picks and in which order (cli_gen_usage_msg). cli_compare.py -k maps shows it.
 Large maps take twice C's CPU to read: 1M lines of a `str` map at the start 1.07 s against 0.5 s, 100k lines added by payload 0.15 s against 0.08 s. Look at parse_file (byte by byte, two allocations a line) and profile the CLI path.
+`add backend` from a `defaults` section with a statistics page is still refused as "not served yet" (since cli-servers): start it. With a `trace` filter there C prints the per-thread "filter initialized" lines after the notice of the new backend, ours before.
 """
