@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use hap_config::filters::FilterConfig;
 use hap_lua::api::{
+    CertificateUpdate, 
     Callback, FilterError, FilterObject, FilterReturn, Host, PatternError, PatternOp, Scalar,
     StreamContext, Subscribed,
 };
@@ -40,6 +41,10 @@ impl Host for StartHost<'_> {
 
     fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
         lookup_name(&self.shared.patterns, name).cloned()
+    }
+
+    fn set_certificate(&mut self, update: &CertificateUpdate) -> Result<(), Vec<u8>> {
+        super::set_certificate(self.shared, update)
     }
 
     fn bufsize(&mut self) -> usize {

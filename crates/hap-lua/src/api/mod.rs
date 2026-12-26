@@ -7,6 +7,7 @@
 //! configuration is read and the stream while a function runs for one.
 
 mod applet;
+mod certcache;
 mod channel;
 mod concat;
 mod core;
@@ -43,6 +44,7 @@ use crate::system::System;
 use crate::value::Value;
 use crate::vm::{Lua, Ref};
 
+pub use certcache::CertificateUpdate;
 pub use applet::{Applet, RequestHead, ResponseHead, ServiceCall};
 pub use events::{
     AcmeDeploy, AcmeEvent, CheckResult, Detail, ProxyEvent, QUEUE_LIMIT, Queued, ServerEvent,
@@ -347,6 +349,11 @@ pub trait Host {
     /// The pattern file `core.get_patref` names, among those loaded (`pat_ref_lookup`).
     fn pattern_file(&mut self, _name: &[u8]) -> Option<Arc<hap_sample::pattern::File>> {
         None
+    }
+    /// `CertCache.set`: replaces the parts of a certificate, everywhere it is used or nowhere. The error
+    /// is what the script is told.
+    fn set_certificate(&mut self, _certificate: &CertificateUpdate) -> Result<(), Vec<u8>> {
+        Err(core::not_served("CertCache.set at this point").into_bytes())
     }
     /// `tune.bufsize`, which bounds what a regex of a script looks at.
     fn bufsize(&mut self) -> usize {

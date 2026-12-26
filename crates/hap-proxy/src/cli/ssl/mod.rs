@@ -14,6 +14,7 @@ mod show;
 mod sni;
 mod state;
 
+pub(crate) use certificate::set_from_script;
 pub(crate) use state::Certificates;
 
 use hap_config::bind::AccessLevel;

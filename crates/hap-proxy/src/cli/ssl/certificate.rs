@@ -9,8 +9,9 @@ use hap_tls::store::{Parts, PayloadKind, Report, Stored, pem};
 
 use super::commit::{self, What};
 use super::show;
-use super::state::{Certificate, Files, State};
+use super::state::{Certificate, Files, Lock, State};
 use super::{file, level_or_memory, lock, notice, refused};
+use crate::runtime::Shared;
 use crate::cli::command::{Answer, Args, Client, Dump, Reply};
 
 const NOT_FOUND: &str =
@@ -405,5 +406,85 @@ mod tests {
         state.certificate_change = Some((b"b".to_vec(), Parts::default()));
         assert_eq!(found(&state, b"a.crt", PayloadKind::Pem), None);
         assert_eq!(found(&state, b"b", PayloadKind::Pem), Some(b"b".to_vec()));
+    }
+}
+
+/// The suffixes `CertCache.set` knows as field names (`cert_exts`).
+const FIELDS: [(&[u8], PayloadKind); 5] = [
+    (b"", PayloadKind::Pem),
+    (b"key", PayloadKind::Key),
+    (b"ocsp", PayloadKind::Ocsp),
+    (b"sctl", PayloadKind::Sctl),
+    (b"issuer", PayloadKind::Issuer),
+];
+
+/// `CertCache.set`: `set ssl cert` and `commit ssl cert` in one, without a transaction of the command line.
+/// `fields` are the entries of the script's table in the order it gives them.
+/// C: hlua_ckch_set()
+pub(crate) fn set_from_script(
+    shared: &Arc<Shared>,
+    filename: Option<&[u8]>,
+    fields: &[(Vec<u8>, Option<Vec<u8>>)],
+) -> Result<(), Vec<u8>> {
+    let lock = Lock::take(shared).ok_or_else(|| b"CertCache already under lock".to_vec())?;
+    let path = filename.ok_or_else(|| b"No filename specified!".to_vec())?;
+    let mut reports: Vec<Report> = Vec::new();
+    let parts = {
+        let mut state = lock.state();
+        let mut parts = match state.certificates.get(path) {
+            Some(certificate) => certificate.parts.clone(),
+            None => {
+                let why = "Can't replace a certificate which is not referenced by the configuration!";
+                return Err(why.into());
+            }
+        };
+        // A name C does not know is loaded as the one before it was.
+        let mut known = None;
+        for (name, value) in fields {
+            if name == b"filename" {
+                continue;
+            }
+            known = FIELDS.iter().find(|f| f.0 == &name[..]).or(known);
+            let Some(&(suffix, kind)) = known else {
+                return Err([&b"Unsupported field '"[..], name, b"'"].concat());
+            };
+            // C would read through a null pointer for what is no string.
+            let loaded = match value {
+                Some(value) => state.store.load_payload(
+                    &Files,
+                    path,
+                    kind,
+                    value,
+                    &mut parts,
+                    &mut reports,
+                ),
+                None => Err(Vec::new()),
+            };
+            if let Err(mut why) = loaded {
+                why.extend_from_slice(b"Can't load the payload for '");
+                why.extend_from_slice(suffix);
+                why.push(b'\'');
+                return Err(why);
+            }
+        }
+        parts
+    };
+    for report in reports {
+        let text = report.message.strip_suffix(b"\n");
+        commit::warn(shared, text.unwrap_or(&report.message));
+    }
+    // C does not compare the key with the certificate: what does not fit is left out of every context.
+    let unfit = parts.inconsistent();
+    let data = parts.complete().filter(|_| !unfit).map(Arc::new);
+    let what = What::Certificate {
+        path: path.to_vec(),
+        parts: Box::new(parts),
+        data,
+    };
+    if unfit {
+        commit::withdraw(lock, what);
+        Ok(())
+    } else {
+        commit::now(lock, what)
     }
 }

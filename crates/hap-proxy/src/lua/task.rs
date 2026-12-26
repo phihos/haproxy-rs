@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
+    CertificateUpdate, 
     Applet, Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome, PatternError, PatternOp,
     Scalar, Signal, Socket, StreamContext, Subscribed, Wake,
 };
@@ -47,6 +48,10 @@ impl Host for TaskHost<'_> {
 
     fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
         lookup_name(&self.shared.patterns, name).cloned()
+    }
+
+    fn set_certificate(&mut self, update: &CertificateUpdate) -> Result<(), Vec<u8>> {
+        super::set_certificate(self.shared, update)
     }
 
     fn bufsize(&mut self) -> usize {

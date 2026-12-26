@@ -693,6 +693,7 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
     }
     proxy::open(lua, data, core)?;
     events::open(lua, data)?;
+    super::certcache::open(lua, data)?;
     super::util::open(lua, data, core)?;
 
     let table = lua.create_table(0, 9)?;

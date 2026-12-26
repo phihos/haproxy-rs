@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hap_lua::api::CertificateUpdate;
 use hap_lua::api::{FilterConf, KeywordKind, Outcome, RuleKind, State, StreamContext, Subscribed};
 use hap_sample::args::Arg;
 use hap_sample::{Data, Sample, flag, opt};
@@ -437,4 +438,9 @@ fn unable_to_yield(shared: &Shared, proxy: Option<usize>, name: &[u8]) {
     ]
     .concat();
     send_line(shared, proxy, WARNING, &message);
+}
+
+/// `CertCache.set` of a script.
+fn set_certificate(shared: &Arc<Shared>, update: &CertificateUpdate) -> Result<(), Vec<u8>> {
+    crate::cli::ssl::set_from_script(shared, update.filename.as_deref(), &update.fields)
 }
