@@ -264,7 +264,9 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn captured_version(&self) -> Option<&[u8]> {
-        self.client_version.as_deref().filter(|_| self.analysed)
+        self.client_version
+            .as_deref()
+            .filter(|_| self.analysed.get())
     }
 
     fn message(&self, direction: Direction) -> Option<&Message> {
@@ -275,6 +277,9 @@ impl hap_sample::Context for Stream<'_> {
             // Only requests are parsed, and nothing of an invalid one is seen.
             let parsed = self.head != Head::Invalid && direction == Direction::Request;
             return parsed.then_some(&self.request);
+        }
+        if direction == Direction::Request {
+            self.analysed.set(true);
         }
         Some(match direction {
             Direction::Request => &self.request,

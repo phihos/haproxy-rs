@@ -177,8 +177,9 @@ pub struct Stream<'a> {
     client_is_11: bool,
     /// The version it spoke, for `req.ver` after that.
     client_version: Option<Vec<u8>>,
-    /// The request has been looked at (`http_wait_for_request`).
-    analysed: bool,
+    /// The request has been looked at, by `http_wait_for_request` or by a
+    /// fetch before it (`smp_prefetch_htx`).
+    analysed: std::cell::Cell<bool>,
     /// `txn:done` closed without a response, which logs show as status 0.
     pub(crate) no_status: bool,
     /// `act.ABORT` alone has ended the request rules, or the response rules.
@@ -327,7 +328,7 @@ impl<'a> Stream<'a> {
             assigned: false,
             client_is_11,
             client_version,
-            analysed: false,
+            analysed: Default::default(),
             no_status: false,
             abandoned: [false; 2],
             script_reply: None,
