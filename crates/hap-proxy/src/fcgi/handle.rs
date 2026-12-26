@@ -131,7 +131,12 @@ impl Handle {
         loop {
             let notify = {
                 let conn = self.link.borrow();
-                if conn.phase == Phase::Closed || conn.failed_write || conn.listing.is_none() {
+                let unanswered = conn.phase == Phase::Values && conn.ended;
+                if conn.phase == Phase::Closed
+                    || conn.failed_write
+                    || conn.listing.is_none()
+                    || unanswered
+                {
                     return Err(SendError::Gone);
                 }
                 let full = conn.out.len() + conn.writing >= conn.bufsize;
@@ -147,6 +152,23 @@ impl Handle {
                     .map_err(|_| SendError::TimedOut)?,
                 None => notified.await,
             }
+        }
+    }
+
+    /// Waits until the application has said what it can, if it was asked, or
+    /// the connection has ended. False if what it said made no sense: C
+    /// counts that as a connection which failed.
+    pub async fn answered(&self) -> bool {
+        loop {
+            let notify = {
+                let conn = self.link.borrow();
+                let waiting = conn.phase == Phase::Values && !conn.ended && !conn.failed_write;
+                if !waiting || conn.listing.is_none() {
+                    return !conn.garbled;
+                }
+                conn.writable.clone()
+            };
+            notify.notified().await;
         }
     }
 

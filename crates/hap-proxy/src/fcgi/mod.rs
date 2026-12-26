@@ -32,7 +32,7 @@ use crate::session::MuxFacts;
 pub(crate) use filter::attach as attach_filter;
 pub(crate) use handle::probe;
 pub use handle::{Client, Handle, Refusal};
-pub use task::{Parked, Pending, resume, start_check, start_connecting};
+pub use task::{Parked, Pending, resume, start_check};
 
 /// An `fcgi-app` section as the connections of a backend use it.
 #[derive(Debug)]
@@ -139,8 +139,8 @@ pub struct Conn {
     stream_count: u32,
     /// `max-reuse`
     max_reuse: i32,
-    /// The TCP connection is not there yet.
-    unconnected: bool,
+    /// The answer to GET_VALUES made no sense.
+    garbled: bool,
     /// Records waiting to be written, and the bytes of those on their way.
     out: Vec<u8>,
     writing: usize,
@@ -191,7 +191,7 @@ impl Conn {
             attached: 0,
             stream_count: 0,
             max_reuse,
-            unconnected: false,
+            garbled: false,
             out,
             writing: 0,
             ended: false,
@@ -274,6 +274,13 @@ impl Conn {
         }
     }
 
+    /// Ends the protocol on a connection whose answer to GET_VALUES made no
+    /// sense.
+    fn garble(&mut self) {
+        self.garbled = true;
+        self.close();
+    }
+
     /// Ends the protocol on the connection.
     fn close(&mut self) {
         self.phase = Phase::Closed;
@@ -303,7 +310,7 @@ impl Multiplexed for Conn {
     }
 
     fn is_unconnected(&self) -> bool {
-        self.unconnected
+        false
     }
 
     fn fail_silently(&mut self) {

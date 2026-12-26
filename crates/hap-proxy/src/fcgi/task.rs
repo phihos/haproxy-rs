@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hap_net::{Connecting, Detached, DetachedConnecting, Transport};
+use hap_net::{Detached, Transport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep_until};
@@ -31,8 +31,6 @@ pub struct Parked {
 enum Moving {
     Here(Transport),
     Away(Detached),
-    /// Still on its way to the server.
-    Connecting(DetachedConnecting),
 }
 
 impl Parked {
@@ -109,95 +107,10 @@ impl Drop for Pending {
     }
 }
 
-/// A connection which is still being made. As in C requests are written at
-/// once, and a server which cannot be reached fails them as one which closes
-/// does. `first` goes out ahead of the records.
-pub fn start_connecting(
-    shared: &Arc<Shared>,
-    lease: Lease,
-    max_reuse: i32,
-    connecting: Connecting,
-    first: Vec<u8>,
-) -> Option<Rc<Server>> {
-    let mut conn = connection(shared, lease.place, Some(lease), max_reuse)?;
-    conn.unconnected = true;
-    conn.out.splice(0..0, first);
-    let link: Link = Rc::new(RefCell::new(conn));
-    let server = Server::fcgi(shared, link.clone());
-    spawn_local(connect(server.clone(), link, connecting));
-    Some(server)
-}
-
 /// The connection of a health check.
 pub fn start_check(shared: &Arc<Shared>, transport: Transport, place: Place) -> Option<Rc<Server>> {
     let conn = connection(shared, place, None, -1)?;
     Some(spawn(shared, transport, conn, Vec::new(), Vec::new()))
-}
-
-enum Connect {
-    Claimed(Option<Claim>),
-    Done(bool),
-    Woken,
-}
-
-async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting) {
-    let wake = link.borrow().wake.clone();
-    let transport = loop {
-        let (unwanted, mut parked) = {
-            let mut conn = link.borrow_mut();
-            let closing = conn.listing.as_ref().is_none_or(|s| s.closing);
-            (conn.attached == 0 && closing, take_parked(&mut conn))
-        };
-        if unwanted {
-            break None;
-        }
-        let event = tokio::select! {
-            biased;
-            claimed = claimed(&mut parked) => Connect::Claimed(claimed),
-            result = connecting.ready() => Connect::Done(result.is_ok()),
-            () = wake.notified() => Connect::Woken,
-        };
-        let claim = matches!(event, Connect::Claimed(_));
-        if put_back(&link, parked, claim) {
-            continue;
-        }
-        match event {
-            Connect::Claimed(Some(claim)) => {
-                return hand_over(
-                    &link,
-                    Moving::Connecting(connecting.detach()),
-                    claim,
-                    &server,
-                );
-            }
-            // Purged or cleared.
-            Connect::Claimed(None) => break None,
-            Connect::Done(established) => break established.then(|| connecting.into_transport()),
-            Connect::Woken => {}
-        }
-    };
-    let Some(mut transport) = transport else {
-        server.unlist();
-        {
-            let mut conn = link.borrow_mut();
-            conn.ended = true;
-            conn.close();
-            if let Some(listing) = &mut conn.listing {
-                listing.closed = true;
-                listing.closing = true;
-            }
-        }
-        forget(&server, &link, &mut None);
-        return;
-    };
-    {
-        let mut conn = link.borrow_mut();
-        conn.unconnected = false;
-        if let Some(lease) = conn.listing.as_mut().and_then(|s| s.lease.as_mut()) {
-            lease.probe = Some(transport.probe());
-        }
-    }
-    launch(&server, &link, transport, Vec::new(), Vec::new());
 }
 
 /// What the task is to listen for while the connection waits.
@@ -277,11 +190,6 @@ fn give(link: &Link, transport: Moving, input: Vec<u8>, output: Vec<u8>, claim: 
         .send(Handed::Multiplexed(Box::new(mux::Parked::Fcgi(parked))));
 }
 
-fn hand_over(link: &Link, transport: Moving, claim: Claim, server: &Server) {
-    mux::unparked(server.id);
-    give(link, transport, Vec::new(), Vec::new(), claim);
-}
-
 /// Takes up a connection which was waiting; `None` if it cannot be.
 pub fn resume(shared: &Arc<Shared>, parked: Parked) -> Option<Rc<Server>> {
     let Parked {
@@ -293,13 +201,6 @@ pub fn resume(shared: &Arc<Shared>, parked: Parked) -> Option<Rc<Server>> {
     let transport = match transport {
         Moving::Here(transport) => transport,
         Moving::Away(detached) => detached.attach().ok()?,
-        Moving::Connecting(detached) => {
-            let connecting = detached.attach().ok()?;
-            let link: Link = Rc::new(RefCell::new(*conn));
-            let server = Server::fcgi(shared, link.clone());
-            spawn_local(connect(server.clone(), link, connecting));
-            return Some(server);
-        }
     };
     Some(spawn(shared, transport, *conn, input, output))
 }

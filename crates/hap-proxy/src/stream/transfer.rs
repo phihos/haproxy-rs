@@ -583,7 +583,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         && !(!fcgi && stream.websocket && server_line.settings.websocket == Websocket::H1);
     let max_reuse = server_line.settings.max_reuse;
     let (mut pending, mut single) = (None, None);
-    if fixed && !tls_on {
+    // FastCGI sends nothing before it is connected: what fails until then is
+    // a connection which failed.
+    if fixed && !tls_on && !fcgi {
         // Without TLS C has no connect stage for it: the request is taken at
         // once, and what becomes of the connection is learnt as of the
         // response.
@@ -606,9 +608,8 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         stream.server_established();
         let mut lease = lease;
         lease.log_addresses = (stream.record.source_address, stream.record.server_address);
-        let attached =
-            mux::start_connecting(fcgi, &shared, lease, max_reuse, connecting, proxy_header)
-                .and_then(|connection| Some((connection.attach(thread)?, connection)));
+        let attached = mux::start_connecting(&shared, lease, max_reuse, connecting, proxy_header)
+            .and_then(|connection| Some((connection.attach(thread)?, connection)));
         let Some((handle, connection)) = attached else {
             stream.end(b"SC");
             return Connected::Ended(answer(stream, client, Local::Error(503)).await);
@@ -714,7 +715,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             stream.end(b"SC");
             return Connected::Ended(answer(stream, client, Local::Error(503)).await);
         }
-        return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);
+        return opened_stream(stream, client, handle).await;
     }
     let Some(mut lease) = single else {
         stream.end(b"SC");
@@ -735,6 +736,47 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     };
     let negotiated = tls_on && ssl.alpn.is_some();
     list(stream, &connection, negotiated);
+    opened_stream(stream, client, handle).await
+}
+
+/// A stream of a connection which was just made. Over FastCGI with
+/// `option get-values` the request waits for what the application says first,
+/// and to C the connection is not there until then.
+async fn opened_stream<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    handle: Handle,
+) -> Connected {
+    if let Handle::Fcgi(request) = &handle {
+        let limit = stream
+            .timeouts
+            .server(&stream.shared.proxies[stream.backend].timeouts);
+        let wait = async {
+            match limit {
+                Some(limit) => timeout(limit, request.answered()).await.ok(),
+                None => Some(request.answered().await),
+            }
+        };
+        let answered = {
+            let (mut peer, _) = client.split();
+            tokio::select! {
+                answered = wait => answered,
+                () = peer.gone(None) => Some(true),
+            }
+        };
+        match answered {
+            Some(true) => {}
+            Some(false) => {
+                drop(handle);
+                return connect_failed(stream, client, server::Failure::Refused).await;
+            }
+            None => {
+                drop(handle);
+                stream.end(b"sH");
+                return Connected::Ended(answer(stream, client, Local::Error(504)).await);
+            }
+        }
+    }
     Connected::To(Upstream::Multiplexed(Box::new(handle)), false)
 }
 

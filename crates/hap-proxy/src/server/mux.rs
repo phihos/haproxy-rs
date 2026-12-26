@@ -139,19 +139,14 @@ impl Pending {
 
 /// A multiplexed connection which takes requests before it is connected.
 pub fn start_connecting(
-    fcgi: bool,
     shared: &Arc<Shared>,
     lease: Lease,
     max_reuse: i32,
     connecting: Connecting,
     first: Vec<u8>,
 ) -> Option<Rc<Server>> {
-    if fcgi {
-        fcgi::start_connecting(shared, lease, max_reuse, connecting, first)
-    } else {
-        let start = h2::backend::start_connecting;
-        Some(start(shared, lease, max_reuse, connecting, first))
-    }
+    let start = h2::backend::start_connecting;
+    Some(start(shared, lease, max_reuse, connecting, first))
 }
 
 /// A connection without streams on its way to the stream which takes it.

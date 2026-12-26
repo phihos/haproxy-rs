@@ -74,7 +74,7 @@ impl Conn {
                         let answer =
                             matches!(header.kind, kind::GET_VALUES_RESULT | kind::UNKNOWN_TYPE);
                         if header.id != 0 || !answer {
-                            self.close();
+                            self.garble();
                             break;
                         }
                         self.phase = Phase::Open;
@@ -106,7 +106,7 @@ impl Conn {
         match kind {
             kind::GET_VALUES_RESULT => {
                 if total > self.bufsize {
-                    self.close();
+                    self.garble();
                     return false;
                 }
                 if input.len() < total {
@@ -222,7 +222,7 @@ impl Conn {
     fn values(&mut self, mut content: &[u8]) {
         while !content.is_empty() {
             let Some((taken, name, value)) = decode_param(content) else {
-                self.close();
+                self.garble();
                 return;
             };
             content = &content[taken..];
