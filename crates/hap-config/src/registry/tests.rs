@@ -168,10 +168,7 @@ fn crt_list_and_bind_keywords_are_known() {
 fn keywords_left_out_are_noted() {
     let proxy =
         "defaults\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n";
-    for line in [
-        "shm-stats-file f",
-        "tune.quic.interop fe",
-    ] {
+    for line in ["shm-stats-file f", "tune.quic.interop fe"] {
         let config = format!("global\n expose-experimental-directives\n {line}\n");
         let noted = noted(&config).0;
         assert!(!noted.is_empty(), "{line}");
