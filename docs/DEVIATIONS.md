@@ -54,6 +54,8 @@ Differences of today which are not forced. Each has a work item, and a start ref
 
 - TLS algorithms (`tls-algorithms-rest`): CCM, ARIA and Camellia suites; groups other than X25519MLKEM768, x25519, secp256r1, secp384r1, secp521r1 and ffdhe2048 to ffdhe8192; handshake signatures with SHA-1 and SHA-224,
   P-224, secp256k1, brainpool, Ed448, DSA, ML-DSA, and RSA below 2048 or above 8192 bits.
+  Certificates and revocation lists signed with MD5, SHA-224 or RSASSA-PSS with SHA-1 count as badly signed. So do those whose signature algorithm has unusual parameters, which OpenSSL does not look
+  at: anything but NULL after a SHA-256 or larger RSA algorithm, anything at all after an ECDSA one, and with SHA-1 anything but NULL or a SEQUENCE.
 - rustls has no names for `rsa_pss_pss_*`: towards a server, a certificate with an RSA-PSS key works only in TLS 1.3, and so does such a client certificate in either direction. A TLS 1.2 client that offers only these schemes is refused.
 - A TLS 1.2 client takes DHE parameters from a server only if they are ffdhe2048 to ffdhe8192; rustls accepts no others.
 - ACME (`acme`): new account keys are made only for P-256, P-384 and RSA with 2048, 3072, 4096, 6144 or 8192 bits; for other curves and sizes the notice appears and no file is written. `generate-dummy` has the same limits: `-c` takes a 2048 bit RSA key instead, so that a size which C refuses on the `bind` line passes, and a start refuses.

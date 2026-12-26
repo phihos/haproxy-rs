@@ -5,7 +5,7 @@ depends_on = ["tls-algorithms", "tls-early-data"]
 touches = ["crates/hap-tls/src/crypto/", "crates/hap-tls/src/algorithms/support.rs", "crates/hap-tls/src/server/"]
 subsystems = []
 upstream = ["OpenSSL 3.5: the algorithms the reference offers by default", "docs/DEVIATIONS.md"]
-vtc = ["reg-tests/ssl/ssl_dh.vtc"]
+vtc = []
 details = """
 First, handshakes which C refuses and ours completes: the security level of a context (`@SECLEVEL=n` in its ciphers, ssl-security-level 4 and 5 towards servers with `verify none`) against the size of the certificate's key and its signatures, in
 both versions; and in TLS 1.3 the signature algorithms a client offers, which must have one for the server's certificate and for the key.
@@ -13,5 +13,5 @@ Then, under the conditions tls-algorithms names (no C, a released maintained cra
 OpenSSL ignores, secp256k1 (k256), brainpool P-256 and P-384 (bp256, bp384), ML-DSA (ml-dsa), ARIA and Camellia suites, RSA below 2048 and above 8192 bits (rsa 0.10), RSA client keys of 1024 bits with crt-ignore-err. DSA signatures of CAs.
 Not possible today: P-224, Ed448 and X448 (no release), DSS suites, engines.
 Smaller: the key share taken among several groups of a tuple, the hash a TLS 1.2 client signs with, the alert and the log after unusable DH parameters, the DH warnings of `commit ssl cert`.
-Not tried on the DHE and P-521 paths: peers which stall, close half way or send byte by byte; QUIC.
+Not tried on the DHE and P-521 paths: peers which stall, close half way or send byte by byte; QUIC. reg-tests/ssl/ssl_dh.vtc is marked broken upstream: run it by hand on both.
 """
