@@ -24,7 +24,7 @@ mod tests;
 
 use std::sync::Arc;
 
-pub(crate) use directives::{KEYWORDS, listed};
+pub(crate) use directives::{FILTERS, KEYWORDS};
 pub(crate) use instances::{Instance, Sequence, Toggle, finalize};
 
 /// The classes of the reference, in their global order.

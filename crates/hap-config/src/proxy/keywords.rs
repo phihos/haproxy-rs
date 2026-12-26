@@ -134,7 +134,7 @@ fn handler(name: &[u8]) -> Option<Handler> {
 
 /// Keywords which are read as C reads them, but with which nothing starts: each use is noted as not served,
 /// so `-dK` does not list them.
-const UNSERVED: &[&str] = &["quic-initial", "source", "use-fcgi-app"];
+pub(crate) const UNSERVED: &[&str] = &["quic-initial", "source"];
 
 /// Every keyword of the reference in its registration order, which decides
 /// between equally good suggestions. Those no family handles are unknown.

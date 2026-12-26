@@ -28,8 +28,8 @@ pub(crate) const KEYWORDS: Table = &[
     ("filter-sequence", sequence),
 ];
 
-/// The filters of the reference with their scopes, in the order it lists them.
-const FILTERS: &[(&str, &str)] = &[
+/// The filters with their scopes, in the order the reference lists them.
+pub(crate) const FILTERS: &[(&str, &str)] = &[
     ("BWLIM", "bwlim-in"),
     ("BWLIM", "bwlim-out"),
     ("CACHE", "cache"),
@@ -42,12 +42,6 @@ const FILTERS: &[(&str, &str)] = &[
     ("SPOE", "spoe"),
     ("TRACE", "trace"),
 ];
-
-/// Those `-dK` lists: nothing starts with `filter fcgi-app`.
-pub(crate) fn listed() -> impl Iterator<Item = (&'static str, &'static str)> {
-    let served = FILTERS.iter().filter(|(_, name)| *name != "fcgi-app");
-    served.copied()
-}
 
 /// The keywords of `filter`, with those of the scripts in their place (`flt_dump_kws`).
 fn registered(scripts: &[(Vec<u8>, FilterClassInfo)]) -> Vec<u8> {

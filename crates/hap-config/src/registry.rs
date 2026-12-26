@@ -210,7 +210,9 @@ pub fn configuration_keywords(lua: Option<&States>) -> Vec<KeywordList> {
 
 /// The names `filter` takes, with their scopes, as C orders them (`flt_dump_kws`).
 pub fn filter_keywords(lua: Option<&States>) -> Vec<(&'static str, String)> {
-    let built_in = filters::listed().map(|(scope, name)| (scope, name.to_string()));
+    let built_in = filters::FILTERS
+        .iter()
+        .map(|&(scope, name)| (scope, name.to_string()));
     let scripts = lua.map(States::filter_names).unwrap_or_default();
     let scripts = scripts
         .into_iter()

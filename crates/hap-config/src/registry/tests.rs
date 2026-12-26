@@ -201,8 +201,19 @@ fn keywords_left_out_are_noted() {
     ] {
         assert!(!noted(&bind(option)).0.is_empty(), "{option}");
     }
-    let backend = format!("{proxy}backend b\n source 127.0.0.1\n");
-    assert_eq!(noted(&backend).0, ["source"]);
+    for &name in proxy::keywords::UNSERVED {
+        let line = match name {
+            "source" => "source 127.0.0.1",
+            "quic-initial" => "quic-initial reject",
+            _ => panic!("a line for {name}"),
+        };
+        let config = format!("{proxy}listen l\n bind quic4@:443 ssl\n bind :80\n {line}\n");
+        let (noted, messages) = noted(&config);
+        assert!(
+            noted.iter().any(|n| n.starts_with(name)),
+            "{name}: {messages:?}"
+        );
+    }
     let option = |name: &str| format!("{proxy}listen l\n bind :80\n option {name}\n");
     let listed = lines("listen");
     for (table, name) in proxy::options::all_names().enumerate() {
