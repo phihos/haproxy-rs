@@ -200,6 +200,48 @@ impl Parts {
         message.set_eom();
         Some(message)
     }
+
+    /// The request as C has it before a multiplexer makes something of it,
+    /// which FastCGI passes on: the fields as they were given, then
+    /// `connection: close` unless one of them is a `connection`, whatever the
+    /// version.
+    pub fn message_as_given(&self, capacity: usize) -> Option<Message> {
+        let mut message = self.message(capacity)?;
+        let line = message.request_line()?.clone();
+        let mut given = Message::new(capacity);
+        given.push(Block::Request(line)).ok()?;
+        let mut named = false;
+        let mut field = |name: &[u8], value: &[u8]| {
+            let name = name.to_ascii_lowercase();
+            let value = value.to_vec();
+            given.push(Block::Header(Field { name, value })).ok()
+        };
+        for (name, value) in &self.headers {
+            if name.eq_ignore_ascii_case(b"content-length")
+                || name.eq_ignore_ascii_case(b"transfer-encoding")
+            {
+                continue;
+            }
+            named |= name.eq_ignore_ascii_case(b"connection");
+            field(name, value)?;
+        }
+        if !named {
+            field(b"connection", b"close")?;
+        }
+        while let Some(block) = message.pop_front() {
+            if let Block::Header(header) = &block
+                && header.name == b"content-length"
+            {
+                field(&header.name, &header.value)?;
+            }
+        }
+        given.push(Block::EndOfHeaders).ok()?;
+        if !self.body.is_empty() && given.push_data(&self.body, false) != self.body.len() {
+            return None;
+        }
+        given.set_eom();
+        Some(given)
+    }
 }
 
 #[cfg(test)]

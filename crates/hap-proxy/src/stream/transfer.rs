@@ -1057,6 +1057,7 @@ async fn forward<C: Client>(
                     source: stream.client.source,
                     destination: stream.client.destination,
                     https: crate::tls::on_line(&shared, stream.session),
+                    check: false,
                 });
             }
             Server::H2(handle)

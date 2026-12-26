@@ -154,6 +154,8 @@ pub struct Run<'a, R: Recorder> {
     connection: Option<Transport>,
     /// In its place for a check over HTTP/2, and the stream of the request.
     h2: Option<(Rc<Server>, Option<Handle>)>,
+    /// The connection of `h2` speaks FastCGI.
+    check_over_fcgi: bool,
     /// The connection was over QUIC, which carries nothing for a check: it
     /// is up once its handshake is over.
     quic: bool,
@@ -251,6 +253,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             recorder,
             connection: None,
             h2: None,
+            check_over_fcgi: false,
             quic: false,
             stage: Stage::Connecting,
             secure: false,
@@ -493,10 +496,26 @@ impl<'a, R: Recorder> Run<'a, R> {
         // The stream before has had its answer.
         *stream = None;
         let thread = self.ctx.thread;
-        let mut message = parts.message(self.shared.message_capacity());
+        let capacity = self.shared.message_capacity();
+        let fcgi = self.check_over_fcgi;
+        let mut message = if fcgi {
+            parts.message_as_given(capacity)
+        } else {
+            parts.message(capacity)
+        };
         let sent = match (server.attach(thread), &mut message) {
             (Some(handle), Some(message)) => {
                 let handle = stream.insert(handle);
+                if let Handle::Fcgi(request) = &*handle {
+                    // There is no client: the parameters tell of the
+                    // connection to the server.
+                    request.describe(crate::fcgi::Client {
+                        source: None,
+                        destination: self.ctx.peer,
+                        https: false,
+                        check: true,
+                    });
+                }
                 let send = async {
                     handle.send_head(message, None, max_headers, None).await?;
                     handle.send_body(message, false, max_headers, None).await
@@ -807,6 +826,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             backend: self.ctx.backend,
             server: self.ctx.server,
         };
+        self.check_over_fcgi = fcgi;
         if fcgi && self.http() {
             let check = crate::fcgi::start_check(shared, connection, place);
             self.h2 = check.map(|server| (server, None));

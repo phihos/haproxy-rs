@@ -33,6 +33,8 @@ pub struct Client {
     pub source: Option<SocketAddr>,
     pub destination: Option<SocketAddr>,
     pub https: bool,
+    /// A health check, which has no client.
+    pub check: bool,
 }
 
 pub struct Handle {
@@ -202,7 +204,7 @@ impl Handle {
                 .is_some()
                 .then_some(&captures as &dyn Fn(&[u8]) -> Option<Captures>),
             server_name: name.as_deref().zip(server_name.map(|(_, server)| server)),
-            source: Some(end(client.source)),
+            source: (!client.check).then(|| end(client.source)),
             destination: Some(end(client.destination)),
             https: client.https,
             software: &software,
