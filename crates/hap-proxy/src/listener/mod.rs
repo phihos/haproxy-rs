@@ -537,6 +537,9 @@ pub async fn run(
             slot,
             arriving,
         };
+        if let Some(activity) = shared.activity.get(thread.index) {
+            activity.accepted.fetch_add(1, Ordering::Relaxed);
+        }
         dispatch(&shared, thread, &places, &queues, handed);
         // Others get their turn after `tune.maxaccept` connections.
         burst += 1;
@@ -566,7 +569,12 @@ fn dispatch(
         handed
     } else {
         match queues.send(thread, handed) {
-            Ok(()) => return,
+            Ok(()) => {
+                if let Some(activity) = shared.activity.get(thread) {
+                    activity.pushed.fetch_add(1, Ordering::Relaxed);
+                }
+                return;
+            }
             Err(handed) => *handed,
         }
     };

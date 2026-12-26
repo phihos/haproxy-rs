@@ -32,6 +32,20 @@ fn target() -> &'static str {
     }
 }
 
+/// The lines of `-vv` about how the program was built, which `show dev` has
+/// too.
+pub fn build_options() -> Vec<&'static str> {
+    vec![
+        concat!("Built with Rust compiler version ", env!("BUILD_RUSTC")),
+        "Built with the Prometheus exporter as a service",
+        "Built with libslz for stateless compression.",
+        "Compression algorithms supported : identity(\"identity\"), deflate(\"deflate\"), \
+         raw-deflate(\"deflate\"), gzip(\"gzip\")",
+        "Built with PCRE2 version : 10.42 2022-12-11",
+        "PCRE2 library supports JIT : no (USE_PCRE2_JIT not set)",
+    ]
+}
+
 /// What `-vv` adds to `-v`. Only what works is listed.
 pub fn build_text(detected: &[&str]) -> String {
     let features = features::list();
@@ -44,19 +58,14 @@ pub fn build_text(detected: &[&str]) -> String {
          Detected feature list :{detected}\n\n\
          Default settings :\n  \
          bufsize = {BUFSIZE}, maxrewrite = {MAXREWRITE}, maxpollevents = {MAXPOLLEVENTS}\n\n\
-         Built with Rust compiler version {compiler}\n\
-         Built with the Prometheus exporter as a service\n\
-         Built with libslz for stateless compression.\n\
-         Compression algorithms supported : identity(\"identity\"), deflate(\"deflate\"), \
-         raw-deflate(\"deflate\"), gzip(\"gzip\")\n\
-         Built with PCRE2 version : 10.42 2022-12-11\n\
-         PCRE2 library supports JIT : no (USE_PCRE2_JIT not set)\n\n\
+         {options}\n\n\
          {pollers}\n\
          Available multiplexer protocols :\n\
          (protocols marked as <default> cannot be specified using 'proto' keyword)\n\n\
          Available services : prometheus-exporter\n\n\
          Available filter classes :\n\thttp-comp-req, http-comp-res\n\n",
         target(),
+        options = build_options().join("\n"),
         pollers = poller_text(features::has),
     )
 }

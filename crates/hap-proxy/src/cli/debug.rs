@@ -6,10 +6,16 @@ use std::time::Instant;
 
 use hap_config::bind::AccessLevel;
 use hap_config::global::TaskProfiling;
+use hap_core::anon::hash_word;
 
-use super::command::{Answer, Args, Client, Command, Reply, Restriction, error};
+use super::command::{Answer, Args, Client, Command, Reply, Restriction, error, info};
 
 pub(super) const COMMANDS: &[Command] = &[
+    Command::new(
+        &["show", "dev"],
+        "show dev                                : show debug info for developers",
+        show_dev,
+    ),
     Command {
         words: &["debug", "dev", "log"],
         usage: "debug dev log    [msg] ...              : send this msg to global logs",
@@ -27,6 +33,27 @@ pub(super) const COMMANDS: &[Command] = &[
         show_profiling,
     ),
 ];
+
+fn show_dev(client: &mut Client, args: &Args<'_>) -> Answer {
+    if !args.get(2).is_empty() {
+        return Ok(error("This command takes no argument.\n"));
+    }
+    let report = &client.shared.developer;
+    let mut out = report.head.clone();
+    for (name, value) in [
+        ("node name", &report.node_name),
+        ("distro pretty name", &report.distro),
+    ] {
+        if value.is_empty() {
+            continue;
+        }
+        out.extend_from_slice(format!("  {name}: ").as_bytes());
+        out.extend_from_slice(&hash_word(client.anon_key, value, "", ""));
+        out.push(b'\n');
+    }
+    out.extend_from_slice(&report.tail);
+    Ok(info(out))
+}
 
 /// `LOG_INFO`
 const INFO: u8 = 6;
@@ -60,6 +87,10 @@ pub(crate) struct Measured {
 }
 
 impl Measured {
+    pub(crate) fn tasks(&self) -> TaskProfiling {
+        self.tasks
+    }
+
     pub(crate) fn new(tasks: TaskProfiling) -> Measured {
         Measured {
             tasks,

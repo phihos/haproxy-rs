@@ -235,6 +235,8 @@ pub struct Shared {
     pub startup_log: Arc<OnceLock<StartupLog>>,
     /// The group of each thread and the percentage of its time it slept.
     pub idle: Box<[(usize, AtomicU8)]>,
+    /// What each thread counts for `show activity` and `show threads`.
+    pub(crate) activity: Box<[crate::cli::engine::Activity]>,
     /// `worker_id`
     pub worker_id: Vec<u8>,
     /// `-d` has each stream written about.
@@ -317,6 +319,7 @@ pub struct Shared {
     /// The `peers` sections at work.
     pub(crate) peers: crate::peers::Peers,
     pub process: ProcessInfo,
+    pub(crate) developer: crate::Developer,
     /// Connections accepted in one go.
     pub max_accept: u32,
     /// `global.maxsock`

@@ -218,6 +218,7 @@ impl Proxying {
             log_sections: Default::default(),
             fcgi_apps: Default::default(),
             process: crate::ProcessInfo::default(),
+            developer: crate::Developer::default(),
             global: std::mem::take(&mut parser.global),
             default_filters: Vec::new(),
             proxies: std::mem::take(&mut parser.proxies.list),

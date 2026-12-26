@@ -122,6 +122,16 @@ pub enum Owner {
     Peers { section: usize, bind: usize },
 }
 
+/// What `show dev` answers, gathered at start: the text before the two names
+/// which `set anon` hashes, and what follows them.
+#[derive(Debug, Clone, Default)]
+pub struct Developer {
+    pub head: Vec<u8>,
+    pub node_name: Vec<u8>,
+    pub distro: Vec<u8>,
+    pub tail: Vec<u8>,
+}
+
 /// What start-up knows of the process, which `show info` reports.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProcessInfo {
@@ -147,6 +157,7 @@ pub type ChildSetup = Arc<dyn Fn(&mut std::process::Command) + Send + Sync>;
 /// Everything start-up hands over.
 pub struct Setup {
     pub process: ProcessInfo,
+    pub developer: Developer,
     /// TLS of the `bind` lines.
     pub tls: tls::Tls,
     pub global: Global,
@@ -364,6 +375,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
             .iter()
             .map(|t| (t.group, AtomicU8::new(100)))
             .collect(),
+        activity: threads.iter().map(|_| Default::default()).collect(),
         worker_id: match &setup.global.worker_id {
             Some(id) => id.clone(),
             None => {
@@ -427,6 +439,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         clock: Clock::new(),
         tables,
         process: setup.process,
+        developer: std::mem::take(&mut setup.developer),
         max_accept,
         max_fd: setup.max_fd,
         limits,

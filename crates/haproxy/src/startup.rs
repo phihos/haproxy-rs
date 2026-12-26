@@ -28,6 +28,7 @@ use crate::limits::{self, Input};
 use crate::listeners::{self, OldProcesses};
 use crate::master::Worker;
 use crate::output;
+use crate::postmortem;
 use crate::privileges::{self, OldPids, Root};
 use crate::process::{self, OpenFiles, Readiness, Restrictions};
 use hap_config::bind::BindLine;
@@ -82,6 +83,7 @@ pub struct Start<'a> {
 /// Starts, in C's order, and serves. Returns the exit code.
 pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let booting = std::time::Instant::now();
+    let mut post_mortem = postmortem::Boot::take();
     let Start {
         invoked,
         program,
@@ -428,6 +430,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         warnings: diag.warnings(),
         boot_ms: booting.elapsed().as_millis() as u64,
     };
+    let developer = post_mortem.report();
     tls.connections
         .limit
         .store(limits.max_ssl_conn, Ordering::Relaxed);
@@ -481,6 +484,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         master_id,
         startup_log,
         process: info,
+        developer,
         tls,
         global,
         vars,

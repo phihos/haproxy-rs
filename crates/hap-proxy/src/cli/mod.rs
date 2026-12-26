@@ -11,6 +11,7 @@ mod cache;
 pub(crate) mod command;
 pub(crate) mod debug;
 mod dynamic;
+pub(crate) mod engine;
 pub(crate) mod errors;
 mod events;
 mod filters;

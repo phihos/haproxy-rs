@@ -9,6 +9,7 @@ mod lua;
 mod master;
 mod memdebug;
 mod output;
+mod postmortem;
 mod privileges;
 mod process;
 mod startup;
