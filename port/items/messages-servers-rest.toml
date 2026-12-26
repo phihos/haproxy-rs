@@ -1,0 +1,16 @@
+title = "Rest of the messages of servers and checks"
+status = "ready"
+priority = 7
+depends_on = ["messages-servers"]
+touches = ["port/configs/servers-*", "crates/hap-proxy/src/checks/", "crates/hap-config/src/proxy/server/"]
+subsystems = []
+upstream = ["src/extcheck.c (9)", "src/resolvers.c (4)", "src/server.c (13)"]
+vtc = []
+details = """
+The 26 messages messages-servers left, in port/parity/uncompared-messages.json:
+extcheck.c, all of them (external-check with insecure-fork-wanted: a missing or not executable command, one that cannot fork, resource limits).
+resolvers.c: the socket failures of resolvers_finalize_config, and "unable to prepare SSL" of cfg_post_check_resolvers (a bad CA file).
+server.c: server_atomic_sync, srv_dump_kws, server_set_inetaddr_warn, `set server ... ssl` that fails, and of `add server` the two "incompatible ... transport", the bare message, "no id left", "Failed to initialize load-balancing data" and "System might be unstable", srv_apply_track of a server added at run time.
+For each: a case in port/configs, a place that compares it, or proof in the C code that nothing prints it. port/unreachable-messages.toml belongs to the coordinator: write the reasons in its format to a file outside the tree and name it in the report. One pattern never covers a message that was not looked at.
+Then read `observable_surface` of the subsystems servers, health-checks, resolvers, peers and mailers in docs/analysis/subsystems.json, and name in the report what ours lacks and no open item has.
+"""

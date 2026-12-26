@@ -75,3 +75,6 @@ requests (run `compare-http-exchanges/scripts/queues.py` after any change to ser
   same way. Run the check without `TMPDIR` of your own.
 - A `REGRESSION` on `port/configs/lua-keywords.cfg` whose outputs differ only in the clock of Lua's `[info]` line is chance
   (the two runs fell into different seconds): run the gates again.
+
+`scripts/admin_states.py` changes states, weights and health of tracked and tracking servers at random over the CLI and compares the answer and the
+warnings of every step: run a few seeds side by side, each with a directory of its own, after any change of server states.
