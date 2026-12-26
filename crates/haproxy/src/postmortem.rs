@@ -172,7 +172,7 @@ fn processor(cpuinfo: &str, hardware_vendor: &str) -> Processor {
     };
     let [implementer, architecture, variant, part, revision] = arm;
     if implementer != 0 {
-        add(format!("Impl {implementer:#02x}"));
+        add(format!("Impl {implementer:#x}"));
     }
     if x86[0] != 0 {
         add(format!("Fam {}", x86[0]));
@@ -187,7 +187,7 @@ fn processor(cpuinfo: &str, hardware_vendor: &str) -> Processor {
         add(format!("Arch {architecture}"));
     }
     if part != 0 {
-        add(format!("Part {part:#03x}"));
+        add(format!("Part {part:#x}"));
     }
     if variant != 0 || revision != 0 {
         add(format!("r{variant}p{revision}"));
