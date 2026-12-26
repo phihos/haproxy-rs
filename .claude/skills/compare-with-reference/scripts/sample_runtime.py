@@ -9,9 +9,10 @@ Each area runs the random comparison of a compare-* skill twice on the same seed
 Every such script ends with `SAMPLE {"cases": [...], "reached": [...], "differ": [...], "crashed": [...]}`.
   cases    how many ran, those on which the reference ended by a signal taken out (crashed)
   reached  in how many the reference got to the point the area is about (each script says which, next to its SAMPLE)
-  ours     of the reached ones, how many ours answered as C
-  C        the same with C in the place of ours: what the comparison can tell apart at all
-The figure of an area is `ours` against `C`, at most 100. An area where fewer than half the cases reach the point, or
+  C        of the reached ones, on how many C agreed with itself: only these can say anything about ours
+  ours     on how many of those ours answered as C
+The figure of an area is `ours` against `C`. A case which goes by timing now and then still counts against ours, so the
+figure is rather too low than too high. An area where fewer than half the cases reach the point, or
 where C agrees with itself on fewer than half of them, has no figure. The total is the mean of the figures, each area
 weighing the same. Nothing is masked here, nothing is left out for differing, and nothing is a gate.
 
@@ -231,8 +232,9 @@ def area(name, by_clock, sources, runs, args, lanes, deadline, result):
         reached = set(ours["reached"]) - crashed
         sums["cases"] += len(set(ours["cases"]) - crashed)
         sums["reached"] += len(reached)
-        sums["ours"] += len(reached - set(ours["differ"]))
-        sums["C"] += len(set(own["reached"]) - crashed - set(own["differ"]))
+        steady = reached & set(own["reached"]) - set(own["differ"])
+        sums["C"] += len(steady)
+        sums["ours"] += len(steady - set(ours["differ"]))
         sums["crashed"] += len(crashed)
         script_name = Path(source.argv(runs[1][1], seed, count)[2]).name
         differ += ["%s seed %d case %s%s" % (script_name, seed, case, "" if case in reached else " (not reached)")
@@ -245,7 +247,7 @@ def area(name, by_clock, sources, runs, args, lanes, deadline, result):
     elif not sums["C"] or sums["C"] * 2 < sums["reached"]:
         note = "C does not agree with itself"
     else:
-        figure = round(min(100.0, 100.0 * sums["ours"] / sums["C"]), 1)
+        figure = round(100.0 * sums["ours"] / sums["C"], 1)
     result[name] = dict(sums, figure=figure, note=note, differ=differ)
     if args.keep:
         Path(args.keep, name + ".log").write_text("\n".join(outputs))
