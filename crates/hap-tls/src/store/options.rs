@@ -218,6 +218,11 @@ impl CertificateOptions {
 /// How a certificate in the store was described.
 pub type Stored = CertificateOptions;
 
+/// `RSA_MIN_MODULUS_BITS`
+const MIN_RSA_BITS: i32 = 512;
+/// The longest number `bn_expand_internal()` makes room for.
+const MAX_BIGNUM_BITS: i32 = i32::MAX / (4 * 64) * 64;
+
 /// What `crt` itself checks of the keywords that make up a certificate, and
 /// the key to make one with `generate-dummy`.
 pub(super) fn check_generation(options: &CertificateOptions) -> Result<Option<KeyKind>, Vec<u8>> {
@@ -239,9 +244,14 @@ pub(super) fn check_generation(options: &CertificateOptions) -> Result<Option<Ke
     if !elliptic {
         let bits = match options.key_bits as i32 {
             0 => 2048,
+            // What OpenSSL says of sizes it has no key for.
+            1..MIN_RSA_BITS => return Err(b"Can't set the bits on the new private key.\n".to_vec()),
+            bits if !(0..=MAX_BIGNUM_BITS).contains(&bits) => {
+                return Err(b"Can't generate a private key.\n".to_vec());
+            }
             bits => bits,
         };
-        return Ok(Some(KeyKind::Rsa(u32::try_from(bits).unwrap_or(0))));
+        return Ok(Some(KeyKind::Rsa(bits.unsigned_abs())));
     }
     match x509::curve_group(curves) {
         Some(group) => Ok(Some(KeyKind::Ec(group))),
