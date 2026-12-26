@@ -101,6 +101,10 @@ pub struct Transport {
     meter: Option<Box<dyn Meter>>,
     /// Nothing has been read yet.
     fresh: bool,
+    /// `option nolinger`.
+    nolinger: bool,
+    /// The end of the peer's data has been read.
+    read_all: bool,
 }
 
 impl Transport {
@@ -119,6 +123,8 @@ impl Transport {
             alive: None,
             meter: None,
             fresh: true,
+            nolinger: false,
+            read_all: false,
         })
     }
 
@@ -294,7 +300,11 @@ impl Transport {
                 keepalive.apply(fd);
             }
             if options.nolinger {
+                // On the socket at once, so that it is reset whoever has
+                // closed first.
+                let _ = sys::set_linger(fd, 1, 0);
                 self.linger_risk = true;
+                self.nolinger = true;
             }
             if options.mss < 0
                 && let Ok(mss) = sys::get_int(fd, TCP, libc::TCP_MAXSEG)
@@ -559,6 +569,7 @@ impl AsyncRead for Transport {
                 Ok(n) => {
                     if n == 0 {
                         this.linger_risk = false;
+                        this.read_all = true;
                     }
                     buf.advance(n);
                     this.count_received(n);
@@ -588,6 +599,7 @@ impl AsyncRead for Transport {
         if read == 0 {
             // The peer closed first, so there is no risk in closing normally.
             self.linger_risk = false;
+            self.read_all = true;
         }
         buf.advance(read);
         self.count_received(read);
@@ -617,6 +629,11 @@ impl AsyncWrite for Transport {
     /// Half-closes the sending side.
     fn poll_shutdown(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.close_notify();
+        // No FIN goes before the reset to a peer which has closed
+        // (`conn_sock_shutw`).
+        if self.nolinger && self.read_all {
+            return Poll::Ready(Ok(()));
+        }
         match self.socket().shutdown(Shutdown::Write) {
             Err(e) if e.kind() != io::ErrorKind::NotConnected => Poll::Ready(Err(e)),
             _ => Poll::Ready(Ok(())),
