@@ -7,6 +7,7 @@
 //! the backend side; h3.c
 
 mod host;
+mod qmux;
 mod stream;
 
 use crate::session::MuxFacts;
@@ -35,9 +36,11 @@ use tokio::sync::Notify;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until};
 
+pub(crate) use qmux::{connect as connect_qmux, speaks as speaks_qmux};
 pub use stream::Handle;
 
 use super::conn::{now, transmit};
+use super::qmux::Wire;
 use super::{BURST, DATAGRAM_LIMIT, tx_memory};
 use crate::filters::load;
 use crate::runtime::{Shared, ThreadInfo};
@@ -105,7 +108,10 @@ impl Exchange {
 
 /// A connection to a server as its task and the streams which use it share it.
 pub(crate) struct Conn {
-    quic: Connection<Mux, host::Host>,
+    /// What carries the streams.
+    quic: Wire<host::Host>,
+    /// To ask the system about a TCP connection (`bc_rtt`).
+    probe: Option<hap_net::Probe>,
     h3: h3::Connection,
     /// By stream ID. A held one is removed by [`Handle`]'s drop, one of the
     /// server's own once the mux has forgotten it ([`Conn::forget_freed`]).
@@ -141,7 +147,7 @@ pub(crate) struct Conn {
 impl Conn {
     /// Whether further streams may ever be opened (`qcc_be_is_reusable`).
     fn reusable(&self) -> bool {
-        self.quic.phase() == Phase::Open
+        self.quic.is_open()
             && !self.gone
             && self.closing.is_none()
             && !self.shutting
@@ -293,7 +299,11 @@ impl Conn {
     fn flush(&mut self, time: hap_quic::recovery::Time) {
         let freed = &mut self.freed;
         let streams = &mut self.streams;
-        self.pace = transmit(&mut self.quic, &mut self.out, time, |mux| {
+        // Records leave as the socket takes them (`qmux::run`).
+        let Some(quic) = self.quic.quic() else {
+            return;
+        };
+        self.pace = transmit(quic, &mut self.out, time, |mux| {
             *freed = mux.freed();
             streams.retain(|&id, s| s.held || mux.has(id));
         });
@@ -408,7 +418,7 @@ impl Made {
 
     /// What TLS has to say of the connection.
     pub(crate) fn tls(&self) -> Option<&rustls::CommonState> {
-        self.conn.quic.tls()
+        self.conn.quic.quic_ref().and_then(Connection::tls)
     }
 
     /// Lists the connection with `lease` and starts its task.
@@ -445,7 +455,7 @@ pub(crate) struct Shaken {
 impl Shaken {
     /// What TLS has to say of the connection.
     pub(crate) fn tls(&self) -> Option<&rustls::CommonState> {
-        self.conn.quic.tls()
+        self.conn.quic.quic_ref().and_then(Connection::tls)
     }
 
     /// The address of our end.
@@ -455,9 +465,12 @@ impl Shaken {
 
     /// Closes the connection, which was made for its handshake only.
     pub(crate) async fn close(mut self, shared: &Arc<Shared>) {
-        let peer = self.conn.quic.peer_address();
+        let Some(quic) = self.conn.quic.quic() else {
+            return;
+        };
+        let peer = quic.peer_address();
         let code = Code::H3_NO_ERROR.0;
-        self.conn.quic.close(ConnectionError::application(code));
+        quic.close(ConnectionError::application(code));
         self.conn.flush(now(shared));
         send(
             shared,
@@ -467,6 +480,18 @@ impl Shaken {
         )
         .await;
     }
+}
+
+/// Our control stream with SETTINGS, on a connection whose server lets us
+/// open `peer_uni` unidirectional streams (`h3_finalize()`).
+fn start_h3(conn: &mut Conn, peer_uni: u64) -> Option<u64> {
+    let settings = conn.h3.start(peer_uni).ok()?;
+    let mux = conn.quic.streams();
+    let id = mux.open(false).ok()?;
+    mux.set_unrestricted(id);
+    mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
+    mux.write(id, &settings, false);
+    Some(id)
 }
 
 /// A connection to a server for the proxy's streams: the handshake, and
@@ -496,24 +521,20 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
         socket,
         transcript,
     } = shaken;
-    if let Some(failure) = tls.quic_done(transcript, conn.quic.tls(), None) {
+    let Some(quic) = conn.quic.quic() else {
+        return Err(Failure::Refused.into());
+    };
+    if let Some(failure) = tls.quic_done(transcript, quic.tls(), None) {
         return Err(Refused {
             failure,
             error: tls.error(),
         });
     }
-    let alpn = conn.quic.tls().and_then(|t| t.alpn_protocol());
+    let alpn = quic.tls().and_then(|t| t.alpn_protocol());
     // HTTP/3 is what there is for QUIC here.
-    let peer_uni = conn.quic.peer_parameters().initial_max_streams_uni;
     let control = if alpn == Some(b"h3") {
-        conn.h3.start(peer_uni).ok().and_then(|settings| {
-            let mux = conn.quic.streams();
-            let id = mux.open(false).ok()?;
-            mux.set_unrestricted(id);
-            mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
-            mux.write(id, &settings, false);
-            Some(id)
-        })
+        let peer_uni = quic.peer_parameters().initial_max_streams_uni;
+        start_h3(&mut conn, peer_uni)
     } else {
         None
     };
@@ -522,7 +543,9 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
     };
     let time = now(shared);
     conn.flush(time);
-    let peer = conn.quic.peer_address();
+    let Some(peer) = conn.quic.quic().map(|quic| quic.peer_address()) else {
+        return Err(Failure::Refused.into());
+    };
     let out = std::mem::take(&mut conn.out);
     if !send(shared, &socket, peer, out).await {
         return Err(Failure::Refused.into());
@@ -625,7 +648,13 @@ pub(crate) async fn shake(
         mux,
         now(shared),
     );
-    let relaxed = false;
+    let conn = new_conn(shared, place, Wire::Quic(Box::new(quic)));
+    handshake(shared, place, conn, socket).await
+}
+
+/// A connection to the server of `place` on what `wire` carries.
+fn new_conn(shared: &Shared, place: Place, wire: Wire<host::Host>) -> Conn {
+    let global = &shared.global;
     let server = &shared.proxies[place.backend].servers[place.server];
     let h3 = h3::Connection::new(
         true,
@@ -637,18 +666,19 @@ pub(crate) async fn shake(
                 global,
             ),
             max_rewrite: global.tune.max_rewrite.max(0) as usize,
-            relaxed,
+            relaxed: false,
         },
     );
-    let conn = Conn {
-        quic,
+    Conn {
+        quic: wire,
+        probe: None,
         h3,
         streams: HashMap::new(),
         listing: Listing::new(place, None),
         attached: 0,
         stream_count: 0,
         max_reuse: server.settings.max_reuse,
-        max_concurrent: tune.max_concurrent_streams as usize,
+        max_concurrent: global.quic.be.max_concurrent_streams as usize,
         capacity: shared.message_capacity(),
         wake: Rc::default(),
         gone: false,
@@ -659,8 +689,7 @@ pub(crate) async fn shake(
         pace: None,
         freed: 0,
         active: Instant::now(),
-    };
-    handshake(shared, place, conn, socket).await
+    }
 }
 
 /// Takes in what has arrived on `socket`. `false` if the server's host says
@@ -668,9 +697,12 @@ pub(crate) async fn shake(
 fn read(shared: &Shared, conn: &mut Conn, socket: &Datagrams) -> bool {
     let mut buffer = [0; DATAGRAM_LIMIT];
     let time = now(shared);
+    let Some(quic) = conn.quic.quic() else {
+        return true;
+    };
     for _ in 0..BURST {
         match socket.try_receive(&mut buffer) {
-            Ok(Some(got)) => conn.quic.receive(&buffer[..got.length], got.from, time),
+            Ok(Some(got)) => quic.receive(&buffer[..got.length], got.from, time),
             Err(error) if error.kind() == ErrorKind::ConnectionRefused => return false,
             Ok(None) | Err(_) => break,
         }
@@ -682,15 +714,17 @@ fn read(shared: &Shared, conn: &mut Conn, socket: &Datagrams) -> bool {
 /// handshake is complete.
 fn advance(shared: &Shared, place: Place, conn: &mut Conn) -> bool {
     let time = now(shared);
-    if conn
-        .quic
+    let Some(quic) = conn.quic.quic() else {
+        return true;
+    };
+    if quic
         .timeout()
         .is_some_and(|at| tick::is_expired(at, time.ms))
     {
-        conn.quic.on_timeout(time);
+        quic.on_timeout(time);
     }
     let mut complete = false;
-    while let Some(event) = conn.quic.poll_event() {
+    while let Some(event) = quic.poll_event() {
         match event {
             Event::Complete => complete = true,
             Event::NewToken(token) => TOKENS.with_borrow_mut(|tokens| {
@@ -699,13 +733,14 @@ fn advance(shared: &Shared, place: Place, conn: &mut Conn) -> bool {
             Event::PeerClosed(_) | Event::TimedOut => {}
         }
     }
-    complete || conn.quic.state() >= Handshake::Complete
+    complete || quic.state() >= Handshake::Complete
 }
 
 /// When the transport wants to be looked at again.
 fn timer(shared: &Shared, conn: &Conn) -> Option<Instant> {
     let time = now(shared);
     conn.quic
+        .quic_ref()?
         .timeout()
         .map(|at| Instant::now() + Duration::from_millis(tick::remain(time.ms, at).max(0) as u64))
 }
@@ -733,12 +768,23 @@ async fn handshake(
     mut conn: Conn,
     socket: Datagrams,
 ) -> Result<Shaken, Broken> {
-    let peer = conn.quic.peer_address();
-    let broken = |conn: &mut Conn, unreachable: bool| Broken {
-        transcript: std::mem::take(&mut conn.quic.host().transcript),
-        tls: conn.quic.tls_error().cloned(),
-        unreachable,
-        socket: None,
+    let Some(peer) = conn.quic.quic().map(|quic| quic.peer_address()) else {
+        return Err(Broken::default());
+    };
+    let broken = |conn: &mut Conn, unreachable: bool| {
+        let quic = conn.quic.quic();
+        let (transcript, tls) = quic.map_or_else(Default::default, |quic| {
+            (
+                std::mem::take(&mut quic.host().transcript),
+                quic.tls_error().cloned(),
+            )
+        });
+        Broken {
+            transcript,
+            tls,
+            unreachable,
+            socket: None,
+        }
     };
     loop {
         let done = advance(shared, place, &mut conn);
@@ -748,7 +794,7 @@ async fn handshake(
         if !send(shared, &socket, peer, out).await {
             return Err(broken(&mut conn, false));
         }
-        if conn.quic.phase() != Phase::Open {
+        if !conn.quic.is_open() {
             return Err(broken(&mut conn, false));
         }
         if done {
@@ -766,7 +812,11 @@ async fn handshake(
             () = sleep_to(deadline) => {}
         }
     }
-    let transcript = std::mem::take(&mut conn.quic.host().transcript);
+    let transcript = conn
+        .quic
+        .quic()
+        .map(|quic| std::mem::take(&mut quic.host().transcript))
+        .unwrap_or_default();
     Ok(Shaken {
         conn,
         socket,
@@ -793,9 +843,12 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
         let conn = link.borrow();
         (
             conn.listing.place,
-            conn.quic.peer_address(),
+            conn.quic.quic_ref().map(Connection::peer_address),
             conn.wake.clone(),
         )
+    };
+    let Some(peer) = peer else {
+        return;
     };
     let proxy = &shared.proxies[place.backend];
     let idle = millis(proxy.timeouts.server);
@@ -806,7 +859,7 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
             let mut conn = link.borrow_mut();
             let conn = &mut *conn;
             advance(&shared, place, conn);
-            if conn.quic.phase() == Phase::Open
+            if conn.quic.is_open()
                 && let Err(code) = conn.process()
             {
                 conn.closing.get_or_insert(code);
@@ -842,13 +895,15 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
             let time = now(&shared);
             if !conn.silent {
                 conn.flush(time);
-                if let Some(code) = conn.closing.take() {
-                    conn.quic.close(ConnectionError::application(code.0));
+                if let Some(code) = conn.closing.take()
+                    && let Some(quic) = conn.quic.quic()
+                {
+                    quic.close(ConnectionError::application(code.0));
                     conn.flush(time);
                 }
             }
             let out = std::mem::take(&mut conn.out);
-            let phase = conn.quic.phase();
+            let phase = conn.quic.quic_ref().map_or(Phase::Dead, Connection::phase);
             if phase != Phase::Open && !conn.gone {
                 conn.abandon();
             }
@@ -937,7 +992,15 @@ pub(crate) fn facts(link: &Link, id: u64) -> Option<MuxFacts> {
 }
 
 /// What `TCP_INFO` would say of a QUIC connection to a server.
-pub(crate) fn info(link: &Link, what: ConnInfo) -> Option<i64> {
-    let mut conn = link.try_borrow_mut().ok()?;
-    crate::quic::figure(conn.quic.recovery(), what)
+pub(crate) fn info(link: &Link, what: ConnInfo) -> Option<Option<i64>> {
+    let Ok(mut conn) = link.try_borrow_mut() else {
+        return Some(None);
+    };
+    let quic = conn.quic.quic()?;
+    Some(crate::quic::figure(quic.recovery(), what))
+}
+
+/// The socket of a connection over TCP.
+pub(crate) fn probe(link: &Link) -> Option<hap_net::Probe> {
+    link.try_borrow().ok()?.probe.clone()
 }

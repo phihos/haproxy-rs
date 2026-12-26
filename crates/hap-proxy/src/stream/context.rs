@@ -383,8 +383,10 @@ impl hap_sample::Context for Stream<'_> {
     fn connection_info(&self, server: bool, what: ConnInfo) -> Option<i64> {
         let probe = if server {
             let connection = self.server_conn.as_ref()?;
-            if let ServerMux::Quic(link, ..) = &connection.mux {
-                return crate::quic::backend::info(link, what);
+            if let ServerMux::Quic(link, ..) = &connection.mux
+                && let Some(figure) = crate::quic::backend::info(link, what)
+            {
+                return figure;
             }
             // A multiplexed connection may be made after the stream has
             // got it.

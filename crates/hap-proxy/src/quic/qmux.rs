@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_net::Transport;
-use hap_quic::connection::{Connection, Host, Streams};
+use hap_quic::connection::{Connection, Host, Phase, Streams};
 use hap_quic::frame::Frame;
 use hap_quic::qmux::{self, Invalid};
 use hap_quic::streams::Mux;
@@ -54,6 +54,30 @@ impl<H: Host> Wire<H> {
         }
     }
 
+    /// Whether the transport still takes streams; TCP's task says it itself
+    /// when it does not.
+    pub(super) fn is_open(&self) -> bool {
+        match self {
+            Wire::Quic(quic) => quic.phase() == Phase::Open,
+            Wire::Qmux(_) => true,
+        }
+    }
+
+    pub(super) fn quic_ref(&self) -> Option<&Connection<Mux, H>> {
+        match self {
+            Wire::Quic(quic) => Some(quic),
+            Wire::Qmux(_) => None,
+        }
+    }
+
+    /// The QUIC connection, for what only that has.
+    pub(super) fn quic(&mut self) -> Option<&mut Connection<Mux, H>> {
+        match self {
+            Wire::Quic(quic) => Some(quic),
+            Wire::Qmux(_) => None,
+        }
+    }
+
     pub(super) fn streams_ref(&self) -> &Mux {
         match self {
             Wire::Quic(quic) => quic.streams_ref(),
@@ -64,14 +88,14 @@ impl<H: Host> Wire<H> {
 
 /// The records which are taken for the socket before it has taken the last
 /// ones.
-const BATCH: usize = 64 * 1024;
+pub(super) const BATCH: usize = 64 * 1024;
 
 /// What the transport parameters of both sides have been exchanged with: the
 /// peer's, and what it has sent behind its own.
 pub(crate) struct Opened {
-    peer: TransportParameters,
+    pub(super) peer: TransportParameters,
     /// Records, the rest of the first one as one of its own.
-    input: Vec<u8>,
+    pub(super) input: Vec<u8>,
 }
 
 /// The streams a client may open at once.
@@ -86,7 +110,11 @@ fn client_streams(shared: &Shared) -> u64 {
 /// Says who we are and waits for the peer to (`xprt_qmux_io_cb()`), with
 /// `bidi` streams for it to open. The caller sets the time this may take:
 /// a peer which closes its side is waited for like a silent one.
-async fn exchange(transport: &mut Transport, bufsize: u32, bidi: u64) -> Result<Opened, Invalid> {
+pub(super) async fn exchange(
+    transport: &mut Transport,
+    bufsize: u32,
+    bidi: u64,
+) -> Result<Opened, Invalid> {
     let mut hello = Vec::new();
     qmux::put_parameters(&mut hello, bufsize, &qmux::local_parameters(bufsize, bidi));
     transport.write_all(&hello).await.map_err(|_| Invalid)?;
@@ -120,7 +148,7 @@ pub(crate) async fn accept(shared: &Shared, transport: &mut Transport) -> Result
 
 /// Gives the frames of the records which have arrived whole to the streams
 /// (`qcc_qmux_recv()`). Those before a bad one have taken effect.
-fn receive(mux: &mut Mux, input: &mut Vec<u8>, bufsize: usize) -> Result<(), Invalid> {
+pub(super) fn receive(mux: &mut Mux, input: &mut Vec<u8>, bufsize: usize) -> Result<(), Invalid> {
     let mut at = 0;
     loop {
         let data = input.get(at..).unwrap_or_default();
@@ -155,7 +183,7 @@ fn receive(mux: &mut Mux, input: &mut Vec<u8>, bufsize: usize) -> Result<(), Inv
 
 /// Takes records of what the mux has to say into `out`, as long as there is
 /// little of it (`qcc_qmux_send_frames()`). True if there was something.
-fn fill(mux: &mut Mux, out: &mut Vec<u8>, frame: &mut Vec<u8>, bufsize: usize) -> bool {
+pub(super) fn fill(mux: &mut Mux, out: &mut Vec<u8>, frame: &mut Vec<u8>, bufsize: usize) -> bool {
     let start = out.len();
     let mut records = Vec::new();
     while out.len() < BATCH {

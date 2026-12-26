@@ -90,6 +90,7 @@ impl ServerMux {
     pub fn probe(&self) -> Option<hap_net::Probe> {
         match self {
             ServerMux::H2(link, ..) => crate::h2::backend::probe(link),
+            ServerMux::Quic(link, ..) => crate::quic::backend::probe(link),
             _ => None,
         }
     }

@@ -630,6 +630,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         single = Some(lease);
     }
     stream.count_connection(false);
+    let began = tokio::time::Instant::now();
     // A client's time which has run out before the server is connected
     // (`set-timeout client` with what becomes no time at all): the connection
     // is begun and given up.
@@ -664,7 +665,6 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let mut transport = match opened {
         Ok(transport) => {
             stream.server_fd = Some(transport.as_raw_fd());
-            stream.server_established();
             transport
         }
         Err(failure) => {
@@ -672,6 +672,10 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             return connect_failed(stream, client, failure).await;
         }
     };
+    let qmux = crate::quic::backend::speaks_qmux(backend, server_line, &transport);
+    if !qmux {
+        stream.server_established();
+    }
     if opening.tls.is_none() && !proxy_header.is_empty() {
         let limit = stream.timeouts.connect();
         if write_all(&mut transport, &proxy_header, limit)
@@ -681,6 +685,11 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
             stream.end(b"SC");
             return Connected::Ended(answer(stream, client, Local::Error(503)).await);
         }
+    }
+    if qmux && let Some(lease) = single.take() {
+        let limit = stream.timeouts.connect();
+        let limit = limit.map(|limit| limit.saturating_sub(began.elapsed()));
+        return connected_over_qmux(stream, client, lease, transport, limit).await;
     }
     let addresses = (stream.record.source_address, stream.record.server_address);
     let probe = transport.probe();
@@ -814,6 +823,61 @@ async fn connected_over_quic<C: Client>(
     let connection = made.launch(&shared, lease);
     let attached = connection.and_then(|c| Some((c.attach(thread)?, c)));
     let Some((handle, connection)) = attached else {
+        stream.end(b"SC");
+        return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+    };
+    list(stream, &connection, true);
+    Connected::To(Upstream::Multiplexed(Box::new(handle)), false)
+}
+
+/// The greetings of QMux on a connection to a server, which are part of the
+/// attempt. The server is found by others once they are over.
+async fn connected_over_qmux<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    mut lease: Lease,
+    mut transport: Transport,
+    limit: Option<Duration>,
+) -> Connected {
+    let shared = stream.shared.clone();
+    let thread = stream.session.thread;
+    let probe = transport.probe();
+    let made = {
+        let (mut request, _) = client.split();
+        let attempt = async {
+            let attempt = crate::quic::backend::connect_qmux(&shared, lease.place, transport);
+            match limit {
+                Some(limit) => timeout(limit, attempt)
+                    .await
+                    .unwrap_or(Err(server::Failure::Timeout)),
+                None => attempt.await,
+            }
+        };
+        tokio::select! {
+            biased;
+            made = attempt => made,
+            // abortonclose, which HTTP has unless told otherwise
+            () = request.gone(None) => Err(server::Failure::Aborted),
+        }
+    };
+    let made = match made {
+        Ok(made) => made,
+        Err(failure) => {
+            if let Some(connection) = &mut stream.server_conn {
+                connection.error = Some(ErrorCode::Qmux);
+            }
+            return connect_failed(stream, client, failure).await;
+        }
+    };
+    stream.server_established();
+    stream.observe(Observed::Connected);
+    lease.probe = Some(probe);
+    lease.tls = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
+    lease.log_addresses = (stream.record.source_address, stream.record.server_address);
+    // Its task stays on this thread.
+    lease.bound = true;
+    let connection = made.launch(&shared, lease);
+    let Some(handle) = connection.attach(thread) else {
         stream.end(b"SC");
         return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     };
