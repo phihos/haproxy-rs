@@ -1,5 +1,5 @@
 title = "show errors"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["cli-rest"]
 touches = ["crates/hap-proxy/src/cli/errors.rs", "crates/hap-http/src/h1/"]
