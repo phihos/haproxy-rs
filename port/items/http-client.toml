@@ -1,5 +1,5 @@
 title = "The internal HTTP client and its CLI command"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["h1-connections", "tls-backend"]
 touches = ["crates/hap-proxy/src/httpclient/"]
