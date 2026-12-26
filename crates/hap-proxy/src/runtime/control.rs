@@ -69,7 +69,8 @@ fn name(shared: &Shared, member: Member) -> &[u8] {
 /// `proxy_cap_str`
 fn kind(shared: &Shared, member: Member) -> &'static str {
     match member {
-        Member::Cli | Member::Forward(_) | Member::Peers(_) => "frontend",
+        Member::Cli | Member::Forward(_) => "frontend",
+        Member::Peers(_) => "proxy",
         Member::Proxy(at) => {
             let caps = shared.proxies[at].caps;
             if caps.contains(Caps::LISTEN) {
