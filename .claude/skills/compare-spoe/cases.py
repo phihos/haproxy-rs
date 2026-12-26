@@ -324,6 +324,14 @@ spoe-message m
 case("two-engines", more=SECOND, steps=GETS2, options=ERRS,
      filter="filter spoe engine e config ROOT/spoe.conf\n    filter spoe engine f config ROOT/spoe.conf",
      sort=True)
-case("threads", global_=None, nbthread=4, steps=parallel(20), options=ERRS, processing="3s", sort=True)
+case("threads", nbthread=4, steps=parallel(20), options=ERRS, processing="3s", sort=True)
 case("vars-registered", agent={"acks": [("act", ACTS)]}, steps=GETS2[:1], options=ERRS + ["register-var-names score new ip"],
      force="", show="http-request set-header x-v " + VARS)
+
+# An agent which says HELLO and reads nothing more: what finds no room waits
+# with its stream, and an idle connection ends without a DISCONNECT.
+BIG = get("v" * 8000)
+for name, srv_timeout, processing in [("noread", "1s", "20ms"), ("noread-server", "20ms", "1s")]:
+    case(name, agent={"noread": True}, agent_server=srv_timeout, processing=processing, options=ERRS,
+         steps=[("many", 80, BIG), ("sleep", 1.3), ("resume",)], quiet=True,
+         show="", **{"global": ["tune.sndbuf.backend 4096"]}, format="%ST err=%[var(txn.spoe.err)]")

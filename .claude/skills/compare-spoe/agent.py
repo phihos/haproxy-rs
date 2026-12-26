@@ -4,6 +4,8 @@ Used by drive.py; `Agent(script)` listens on a free port. The script is a dict:
   hello: how AGENT-HELLO answers (see HELLO below), default "ok"
   acks:  one entry per NOTIFY, in the order they arrive on any connection,
          the last one serving the rest (see ACK below), default ["ok"]
+  noread: after AGENT-HELLO nothing is read until `resume` is set; then all
+         that has come is taken and only its end is noted
 """
 import socket
 import struct
@@ -153,8 +155,12 @@ class Agent:
         self.notifies = 0
         self.conns = 0
         self.closing = False
+        self.resume = threading.Event()
         self.sock = socket.socket()
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if script.get("noread"):
+            # So that the proxy is the one which holds what is not read.
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(64)
         self.port = self.sock.getsockname()[1]
@@ -216,6 +222,10 @@ class Agent:
                     self.note("c%d HELLO %d %d/%d %s" % (number, flags, sid, fid, decode_kv(payload)))
                     if not self.hello(c, lock, number, payload):
                         return
+                    if self.script.get("noread"):
+                        self.resume.wait()
+                        self.drain(c, number)
+                        return
                 elif kind == 3:
                     with self.lock:
                         index = self.notifies
@@ -241,6 +251,15 @@ class Agent:
                 c.close()
             except OSError:
                 pass
+
+    def drain(self, c, number):
+        """How much had left the proxy is the kernel's: only how it ends."""
+        last = 0
+        try:
+            while True:
+                last = self.frames(c)[0]
+        except (EOFError, OSError):
+            self.note("c%d drained, DISCONNECT %s" % (number, "last" if last == 2 else "not seen"))
 
     def hello(self, c, lock, number, payload):
         """HELLO: "ok", "never", "close", ("late", seconds), ("split", n), ("raw", bytes),

@@ -202,6 +202,15 @@ def run(binary, name, case):
                 t.start()
                 running.append(t)
                 time.sleep(0.05)
+            elif step[0] == "many":
+                seen = []
+                for _ in range(step[1]):
+                    client(fe, step[2], seen)
+                seen = [re.sub(r" after=\S+", "", line) for line in seen]
+                out.extend("%d times %s" % (seen.count(line), line) for line in sorted(set(seen)))
+            elif step[0] == "resume":
+                ag.resume.set()
+                time.sleep(0.3)
             elif step[0] == "wait":
                 for t in running:
                     t.join()
@@ -226,6 +235,8 @@ def run(binary, name, case):
         ag.stop()
         server.sock.close()
         shutil.rmtree(root)
+    if case.get("quiet"):
+        server.events = []
     events = sorted(events, key=lambda e: e.split()[0]) if case.get("sort") else events
     lines = ["== " + name] + out + server.events + [normalise(e) for e in events]
     logs = [normalise(l.replace(root, "DIR")) for l in log if l and not l.startswith("[NOTICE]") and "started as the root user" not in l]

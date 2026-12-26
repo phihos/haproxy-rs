@@ -32,6 +32,8 @@ ACK = lambda s, f: A.frame(103, A.set_var("sess", "score", A.typed("uint32", 1))
 KINDS = {
     "ok": {"acks": ["ok"]},
     "never": {"acks": ["never"]},
+    "noread": {"noread": True},            # HELLO, then nothing is read
+    "noread-hello": {"hello": "never", "noread": True},
     "abort": {"acks": ["never"]},          # the clients reset at once
     "abort-hello": {"hello": "never"},
     "hello-never": {"hello": "never"},
@@ -79,12 +81,12 @@ async def aborting(port, until, done):
             done[1] += 1
 
 
-async def client(port, until, done):
+async def client(port, until, done, value):
     while time.time() < until:
         try:
             reader, writer = await asyncio.open_connection("127.0.0.1", port)
             for _ in range(20):
-                writer.write(b"GET / HTTP/1.1\r\nhost: a\r\nx-beh: b\r\n\r\n")
+                writer.write(b"GET / HTTP/1.1\r\nhost: a\r\nx-beh: %s\r\n\r\n" % value)
                 await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
                 done[0] += 1
                 if time.time() >= until:
@@ -119,6 +121,7 @@ spoe-message m
         f.write("""global
     stats socket %s/cli level admin
     maxconn 2000
+    %s
 defaults
     mode http
     timeout connect 1s
@@ -137,7 +140,7 @@ backend agents
     timeout connect 500ms
     timeout server 1s
     server a 127.0.0.1:%d
-""" % (root, port, root, srv.sockets[0].getsockname()[1], agent.port))
+""" % (root, "tune.sndbuf.backend 4096" if kind.startswith("noread") else "", port, root, srv.sockets[0].getsockname()[1], agent.port))
     proc = subprocess.Popen([binary, "-db", "-f", root + "/h.cfg"],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     statuses = collections.Counter()
@@ -152,7 +155,9 @@ backend agents
         done = [0, 0]
         until = time.time() + secs
         run_one = aborting if kind.startswith("abort") else client
-        work = asyncio.gather(*[run_one(port, until, done) for _ in range(clients)])
+        # Large messages fill what waits for an agent which reads nothing.
+        more = [b"v" * 8000 if kind.startswith("noread") else b"b"] if run_one is client else []
+        work = asyncio.gather(*[run_one(port, until, done, *more) for _ in range(clients)])
         await asyncio.sleep(secs / 3)
         early = rss(proc.pid)
         await asyncio.sleep(secs * 2 / 3 - 0.2)

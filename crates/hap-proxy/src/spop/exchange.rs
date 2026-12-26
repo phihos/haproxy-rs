@@ -252,7 +252,7 @@ async fn attempts(
                         () = expired => None,
                     };
                     match event {
-                        Some(Event::Sent) => sent = true,
+                        Some(Event::Ready) => sent = true,
                         Some(Event::Ack(actions)) => return Ok(actions),
                         Some(Event::Error(code)) if sent => {
                             stream.both(|c| c.failed_responses += 1);

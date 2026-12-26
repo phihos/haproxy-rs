@@ -4,6 +4,7 @@
 //! C: mux_spop.c
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -12,7 +13,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use hap_net::Transport;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::spawn_local;
 use tokio::time::Instant;
@@ -24,12 +25,15 @@ use crate::server::idle::{self, Claim, Key, Lease, Place};
 /// `SPOP_MAX_STREAMS` of a connection whose agent may pipeline.
 const MAX_STREAMS: u32 = 20;
 
+/// The buffers of what is to be written (`SPOP_C_MBUF_CNT` less the root).
+const BUFFERS: usize = 31;
+
 /// What the connection has to say to one of its streams.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Event {
-    /// The `NOTIFY` is on its way: until then a failure is one of the attempt
-    /// to connect.
-    Sent,
+    /// The connection is ready for the `NOTIFY`, which goes as soon as there
+    /// is room: until then a failure is one of the attempt to connect.
+    Ready,
     /// The actions of the `ACK`, empty for none.
     Ack(Vec<u8>),
     /// The stream is in error, with the code of the connection or its own.
@@ -69,9 +73,11 @@ enum Phase {
 
 struct Slot {
     token: u64,
-    /// The stream id, 0 until the `NOTIFY` is made.
+    /// The stream id, 0 until the `NOTIFY` is first made.
     id: u64,
-    /// The messages of the `NOTIFY`, until then.
+    /// The stream has been told that the connection is ready.
+    ready: bool,
+    /// The messages of the `NOTIFY`, until there is room for it.
     messages: Vec<u8>,
     /// The actions which have come, and whether an `ACK` has.
     acked: Option<Vec<u8>>,
@@ -92,8 +98,10 @@ struct State {
     last_id: u64,
     next_token: u64,
     slots: Vec<Slot>,
-    /// What is to be written.
-    out: Vec<u8>,
+    /// What is to be written, in buffers of `bufsize` bytes. A `NOTIFY` which
+    /// finds none with room stays with its stream.
+    out: VecDeque<Vec<u8>>,
+    bufsize: usize,
     /// Among those any stream of the thread may join.
     available: bool,
     /// While it waits without streams: its name on the idle list and what
@@ -174,7 +182,8 @@ pub(crate) fn open(
             last_id: 0,
             next_token: 0,
             slots: Vec::new(),
-            out,
+            out: VecDeque::from([out]),
+            bufsize: shared.global.tune.bufsize as usize,
             available: false,
             parked: None,
             lease,
@@ -259,6 +268,7 @@ impl Conn {
             state.slots.push(Slot {
                 token,
                 id: 0,
+                ready: false,
                 messages,
                 acked: None,
                 events: sender,
@@ -336,29 +346,67 @@ impl Conn {
     }
 }
 
+/// Whether a frame of `length` bytes fits the last buffer, or there is one
+/// more to be had.
+fn has_room(out: &VecDeque<Vec<u8>>, bufsize: usize, length: usize) -> bool {
+    out.back()
+        .is_some_and(|last| last.len() + length <= bufsize)
+        || out.len() < BUFFERS
+}
+
 impl State {
     /// Makes the `NOTIFY`s which are due (`spop_snd_buf`).
     fn send(&mut self) {
         if self.phase != Phase::Running {
             return;
         }
-        for slot in &mut self.slots {
-            if slot.id != 0 || slot.messages.is_empty() {
+        let mut full = false;
+        for at in 0..self.slots.len() {
+            let slot = &mut self.slots[at];
+            if slot.messages.is_empty() {
                 continue;
             }
-            let id = (self.last_id + 1) | 1;
-            let messages = std::mem::take(&mut slot.messages);
-            match frame::notify(id, 1, &messages, self.max_frame) {
+            if !slot.ready {
+                slot.ready = true;
+                let _ = slot.events.send(Event::Ready);
+            }
+            // Those behind one which has no room wait their turn.
+            if full {
+                continue;
+            }
+            if slot.id == 0 {
+                self.last_id = (self.last_id + 1) | 1;
+                slot.id = self.last_id;
+            }
+            match frame::notify(slot.id, 1, &slot.messages, self.max_frame) {
+                Some(frame) if !has_room(&self.out, self.bufsize, frame.len()) => full = true,
                 Some(frame) => {
-                    self.last_id = id;
-                    slot.id = id;
-                    self.out.extend_from_slice(&frame);
-                    let _ = slot.events.send(Event::Sent);
+                    self.slots[at].messages = Vec::new();
+                    self.queue(frame);
                 }
                 None => {
-                    let _ = slot.events.send(Event::Sent);
+                    slot.messages = Vec::new();
                     let _ = slot.events.send(Event::Error(error::TOO_BIG));
                 }
+            }
+        }
+    }
+
+    fn queue(&mut self, frame: Vec<u8>) {
+        match self.out.back_mut() {
+            Some(last) if last.len() + frame.len() <= self.bufsize => {
+                last.extend_from_slice(&frame);
+            }
+            _ => self.out.push_back(frame),
+        }
+    }
+
+    /// `written` bytes of the first buffer are gone.
+    fn sent(&mut self, written: usize) {
+        if let Some(head) = self.out.front_mut() {
+            head.drain(..written);
+            if head.is_empty() {
+                self.out.pop_front();
             }
         }
     }
@@ -372,7 +420,8 @@ impl State {
         if matches!(self.phase, Phase::Closing) {
             return;
         }
-        self.out.extend_from_slice(&frame::disconnect(self.code));
+        // There is one only, with or without room.
+        self.queue(frame::disconnect(self.code));
         self.phase = Phase::Closing;
     }
 
@@ -523,16 +572,15 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
     let size = conn.state.borrow().max_frame as usize + 4 + frame::HEADER_ROOM;
     let mut input = Vec::with_capacity(1024);
     let mut scratch = vec![0; size];
-    let mut writing = Vec::new();
     // `timeout server-fin` has been applied.
     let mut shutting = false;
     // A frame has closed it, and only its time is left.
     let mut held = false;
     loop {
-        let (deadline, done) = {
+        let (deadline, done, writing) = {
             let mut state = conn.state.borrow_mut();
-            writing.append(&mut state.out);
-            if state.phase == Phase::Closing && state.slots.is_empty() && !shutting {
+            let writing = !state.out.is_empty();
+            if state.phase == Phase::Closing && state.slots.is_empty() && !shutting && !writing {
                 shutting = true;
                 if let Some(limit) = conn.timeouts.shut {
                     let end = Instant::now() + limit;
@@ -540,7 +588,7 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
                 }
             }
             let idle = state.slots.is_empty();
-            (state.deadline.filter(|_| idle), state.done)
+            (state.deadline.filter(|_| idle), state.done, writing)
         };
         if done {
             break;
@@ -550,7 +598,10 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
             () = conn.wake.notified() => Woken::Told,
             // The buffers of a held one are gone.
             read = reader.read(scratch.get_mut(..room).unwrap_or_default()), if room > 0 && !held => Woken::Read(read),
-            written = writer.write(&writing), if !writing.is_empty() => Woken::Written(written),
+            written = poll_fn(|context| match conn.state.borrow().out.front() {
+                Some(head) => Pin::new(&mut writer).poll_write(context, head),
+                None => Poll::Pending,
+            }), if writing => Woken::Written(written),
             () = poll_fn(|context| {
                 let mut state = conn.state.borrow_mut();
                 match &mut state.parked {
@@ -597,7 +648,11 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
                     input = Vec::new();
                 }
             }
-            Woken::Written(Ok(written)) if written > 0 => drop(writing.drain(..written)),
+            Woken::Written(Ok(written)) if written > 0 => {
+                let mut state = conn.state.borrow_mut();
+                state.sent(written);
+                state.send();
+            }
             Woken::Read(Err(_)) | Woken::Written(_) => {
                 conn.state.borrow_mut().end(true);
                 break;
@@ -610,9 +665,11 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
             Woken::Expired => {
                 // `spop_timeout_task`: a last word, without insisting.
                 let mut state = conn.state.borrow_mut();
-                if state.phase < Phase::Closing {
+                // None is said behind what the agent has not taken.
+                if !state.out.is_empty() {
+                    state.out.clear();
+                } else if state.phase < Phase::Closing {
                     state.disconnect();
-                    writing.append(&mut state.out);
                 }
                 state.phase = Phase::Closed;
                 break;
@@ -620,9 +677,9 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
         }
     }
     conn.unlist();
-    writing.append(&mut conn.state.borrow_mut().out);
-    if !writing.is_empty() {
-        let _ = tokio::time::timeout(Duration::from_millis(100), writer.write_all(&writing)).await;
+    let rest: Vec<u8> = conn.state.borrow_mut().out.drain(..).flatten().collect();
+    if !rest.is_empty() {
+        let _ = tokio::time::timeout(Duration::from_millis(100), writer.write_all(&rest)).await;
     }
     // What has arrived is taken, so that the end is not one more reset than it
     // has to be.
