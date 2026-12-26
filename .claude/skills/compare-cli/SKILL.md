@@ -31,7 +31,9 @@ What differs for a reason:
 - `h1_bytes_in` and `h1_bytes_out` with bodies beyond a buffer: C counts what its zero-copy forwarding passes twice.
   With `tune.disable-fast-forward` in the reference's configuration they match.
 - `smax` on a loaded machine: C may accept the next connection before it has let go of the last one.
-- `option contstats` is read with connections held open; without it bytes are counted when a stream ends.
+- `option contstats` is read with connections held open; without it bytes are counted when a stream ends. A running
+  stream is counted only when C's stream is woken, which data alone does not do: `scripts/contstats.py` shows when.
+  Expect steps of five seconds, and earlier ones at timeouts set before (`timeout connect`), not one per piece.
 
 ## The statistics page
 
@@ -110,6 +112,10 @@ decays over the second after the start, so compare within a tenth), `lastsess` a
 loaded value wraps round at the next second). Bind `unix@{dir}/...` lines, then many pairs can run side by side.
 
 ## Stick tables
+
+An entry noted by `stick store-request` is counted (`used`, `table_cnt`) from the request on, before it is listed, and a
+full table evicts for it then. Which entries a full table drops is a random bucket's choice: compare two runs of the
+reference before looking for a fault. The sandbox has no IPv6 sockets.
 
 `scripts/tables_random.py <reference haproxy> target/debug/haproxy <seed> 60` does random `show`, `set` and `clear
 table` with keys, filters and `ptr` over tables of every key type, about 4,000 commands a second.
