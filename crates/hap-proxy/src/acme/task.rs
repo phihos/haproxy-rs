@@ -3,6 +3,7 @@
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_core::base64::encode_url;
@@ -11,6 +12,7 @@ use hap_tls::jose::SigningKey;
 use hap_tls::store::Parts;
 
 use super::dns::Pending;
+use super::fits::fits;
 use super::messages::{Response, problem, refused, starts, string, value};
 use super::progress::{Progress, Readiness, Section};
 use super::{NOTICE, Running, jws, log};
@@ -24,6 +26,9 @@ const RETRIES: i32 = 5;
 /// What the server is waited for after the challenges and the request for
 /// the certificate, unless it says.
 const PAUSE: i32 = 5;
+
+/// What the two buffers of an answer keep for themselves besides its headers.
+const HEAD_OVERHEAD: usize = 153;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum State {
@@ -94,6 +99,13 @@ pub(super) struct Task {
     finalize: Vec<u8>,
     certificate: Option<Vec<u8>>,
     retry_after: i32,
+}
+
+/// The stream of an answer which does not fit reads nothing more.
+/// C: `httpclient_applet_io_handler()`
+async fn unread(shared: &Shared) {
+    shared.jobs.fetch_add(1, Ordering::AcqRel);
+    std::future::pending::<()>().await;
 }
 
 /// Seconds as C makes a timer of them: what does not fit is now.
@@ -242,6 +254,9 @@ impl Task {
         let client = Client::new(at, &shared.proxies[at]);
         let mut request = Request::new(method, url);
         if let Some(message) = message {
+            if !fits(url, &message, shared.message_capacity()) {
+                return None;
+            }
             let header = (b"Content-Type".to_vec(), b"application/jose+json".to_vec());
             request.headers.push(header);
             // C sends it chunked.
@@ -252,22 +267,36 @@ impl Task {
         let mut exchange = client.start(shared, current_thread(), request).ok()?;
         let limit = shared.global.tune.bufsize as usize;
         let mut response = Response::default();
+        // What a stream of C has room for: the buffer the body is collected
+        // in, which nothing empties, and the one behind it, less what the head
+        // of the answer and their own bookkeeping take.
+        let mut room = 2 * limit;
+        let mut received = 0;
         while let Some(event) = exchange.next().await {
             match event {
                 Event::Head(head) => {
                     response.status = head.status;
                     response.headers = head.headers;
+                    let fields = response.headers.iter();
+                    let head_size: usize = fields.map(|(n, v)| n.len() + v.len() + 8).sum();
+                    room = room.saturating_sub(HEAD_OVERHEAD + head_size);
                     // As below, where nothing follows.
-                    let empty = response.header(b"content-length") == Some(b"0");
-                    if method == b"HEAD" || empty {
+                    let length = response.header(b"content-length");
+                    if method == b"HEAD" || length == Some(b"0") {
                         break;
+                    }
+                    let length = length.and_then(|l| std::str::from_utf8(l).ok()?.parse().ok());
+                    if length.is_some_and(|l: usize| l > room) {
+                        unread(shared).await;
                     }
                 }
                 Event::Body { data, last } => {
-                    if response.body.len() + data.len() > limit {
-                        std::future::pending::<()>().await;
+                    received += data.len();
+                    if received > room {
+                        unread(shared).await;
                     }
-                    response.body.extend(data);
+                    let kept = data.len().min(limit - response.body.len());
+                    response.body.extend_from_slice(&data[..kept]);
                     // Waiting for more would let the request be logged before
                     // anything is done about its answer.
                     if last {

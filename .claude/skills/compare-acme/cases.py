@@ -54,7 +54,8 @@ def other_pem(d):
 def account_key(algorithm, option):
     def make(d):
         import subprocess
-        subprocess.run(["openssl", "genpkey", "-algorithm", algorithm, "-pkeyopt", option,
+        options = ["-pkeyopt", option] if option else []
+        subprocess.run(["openssl", "genpkey", "-algorithm", algorithm, *options,
                         "-out", d + "/own.key"], capture_output=True, check=True)
     return make
 
@@ -70,7 +71,10 @@ def config(case, d, acme, http, https, srv, ns=0):
             f.write(content)
     if "setup" in case:
         case["setup"](d)
-    url = case.get("url", f"http://127.0.0.1:{acme}{directory}")
+    scheme = "https" if case.get("tls") else "http"
+    url = case.get("url", f"{scheme}://127.0.0.1:{acme}{directory}")
+    if case.get("tls"):
+        glob += "\n  " + case.get("trust", "httpclient.ssl.ca-file ca.crt")
     serve = case.get("serve", "%[path,field(-1,/)].%[path,field(-1,/),map(virt@acme)]\\n")
     case = dict(case, also=case.get("also", "").replace("$D", d))
     resolvers = ""
@@ -254,6 +258,126 @@ def persist(name, section="", dns=None, commands=(), count=2, **more):
 
 
 QUICK = "dns-delay 1\n  dns-timeout 3\n  "
+
+def later(*commands, then=1.0, limit=60):
+    """A script: renew, and `commands` while the server delays an answer."""
+    def script(ctx):
+        ctx.cli(f"acme renew {ctx.dir}/site.pem")
+        time.sleep(then)
+        for command in commands:
+            ctx.cli(command.replace("$S", f"{ctx.dir}/site.pem").replace("$D", ctx.dir))
+        ctx.wait(limit, quiet=True)
+        ctx.cli("acme status")
+        ctx.served()
+    return script
+
+
+def until(what, *commands, then=1.0, limit=20):
+    """As `later`, for a task which `acme status` no longer shows."""
+    def script(ctx):
+        ctx.cli(f"acme renew {ctx.dir}/site.pem")
+        time.sleep(then)
+        for command in commands:
+            ctx.cli(command.replace("$S", f"{ctx.dir}/site.pem").replace("$D", ctx.dir))
+        ctx.logged(what, 1, limit)
+    return script
+
+
+def once_only(on, set, **more):
+    return dict({"rules": [{"on": on, "do": "patch", "set": set, "add": SOON, "times": 99}]}, **more)
+
+
+def named(name, case):
+    return dict(case, name=name)
+
+
+# A URL which makes a signed message longer than a buffer.
+LONG = "http://127.0.0.1:1/" + "a" * 12100
+# The first message of an account carries its public key, and has less room.
+LONG_NEW = LONG[:11600]
+CHALL = [{"type": "http-01", "url": "x", "token": "t"}]
+
+# URLs no request can be made of, and what else only odd answers bring about.
+CASES += [
+    named("url-new-nonce", once_only("directory", {"newNonce": "x"})),
+    named("url-new-account", once_only("directory", {"newAccount": "x"})),
+    named("url-new-order", once_only("directory", {"newOrder": "x"})),
+    named("url-authz", once_only("new-order", {"authorizations": ["x"]})),
+    named("url-authz-long", once_only("new-order", {"authorizations": [LONG]})),
+    named("url-account-long", once_only("directory", {"newAccount": LONG_NEW})),
+    named("url-challenge", once_only("authz", {"challenges": CHALL})),
+    named("url-challenge-long", once_only("authz", {"challenges": [dict(CHALL[0], url=LONG)]})),
+    named("url-finalize", once_only("new-order", {"finalize": "x"})),
+    named("url-certificate", once_only("new-order", {"certificate": "x"})),
+    named("order-no-status", once_only("order", {"status": None})),
+    patch("chall-error-unnamed", "chall", {"status": "invalid", "error": {}}, nth=3),
+    # The map takes no token: it is read with another kind of match.
+    {"name": "map-refuses-token", "serve": "%[path,map_ip(virt@acme)]"},
+    {"name": "ips-bad", "store": 'domains "a.example.com" ips "not-an-address"'},
+    {"name": "account-ed25519", "setup": account_key("ED25519", ""), "section":
+     "account-key own.key"},
+    # `acme renew` without a name keeps the certificates locked for good.
+    {"name": "locked-meanwhile", "rules": [{"on": "cert", "do": "delay", "delay": 3}],
+     "script": until("retrying", "acme renew")},
+    {"name": "deleted-meanwhile", "setup": other_pem,
+     "also": 'load crt "$D/other.pem" acme test domains "c.example.com"',
+     "rules": [{"on": "cert", "do": "delay", "delay": 3}],
+     "script": lambda ctx: (ctx.cli(f"acme renew {ctx.dir}/other.pem"), time.sleep(1.5),
+                            ctx.cli(f"del ssl cert {ctx.dir}/other.pem"),
+                            ctx.logged("retrying", 1, 20))},
+    {"name": "cli-unknown", "setup": other_pem, "also": 'load crt "$D/other.pem"',
+     "script": lambda ctx: (ctx.cli("acme renew nothing"),
+                            ctx.cli(f"acme renew {ctx.dir}/other.pem"))},
+    # Problems without a word about them.
+    status("order-bare", "order", 500, body="x"),
+    status("finalize-bare", "finalize", 500, body="x"),
+    status("authz-bare", "authz", 500, body="x"),
+    named("authz-identifier-empty", once_only("authz", {"identifier": {"type": "dns"}})),
+    named("authz-chall-no-type", once_only("authz", {"challenges": [{}]})),
+    named("authz-chall-no-url", once_only("authz", {"challenges": [{"type": "http-01"}]})),
+    named("order-many-authz", once_only("new-order", {"authorizations": ["x"] * 1001})),
+] + [
+    named(f"dir-{how}-{key}", once_only("directory", {key: value}))
+    for how, value in (("empty", ""), ("missing", None))
+    for key in ("newNonce", "newAccount", "newOrder")
+] + [
+    # The first name is the subject, which takes 64 bytes: the long one is second.
+    {"name": f"name-{what}", "dns": {}, "section": "challenge dns-01\n  challenge-ready dns",
+     "store": f'domains "a.example.com,{name}"', "script": until("Aborting", limit=20)}
+    for what, name in (("too-long", ".".join(["a" * 60] * 4) + ".com"),
+                       ("bad-label", "a..example.com"))
+] + [
+    # No `resolvers default` exists where /etc/resolv.conf names no server.
+    {"name": "no-default-resolvers", "empty_resolv_conf": True,
+     "section": "challenge dns-01\n  challenge-ready dns", "script": until("Aborting")},
+    {"name": "no-resolvers", "global": "acme.scheduler off\n  httpclient.resolvers.disabled on",
+     "section": "challenge dns-01\n  challenge-ready dns", "script": lambda ctx: once(ctx, 30)},
+]
+
+# A directory over HTTPS, with a certificate of the run's own CA.
+def https(name, how="ok", **more):
+    return dict(more, name="https-" + name, tls=how)
+
+
+CASES += [
+    https("plain"),
+    https("no-alpn", "no-alpn"),
+    https("twice", script=twice),
+    https("verify-none", trust="httpclient.ssl.verify none"),
+    https("untrusted", trust="httpclient.ssl.verify required"),
+    https("other-name", "other-name"),
+    https("ip-only", "ip-only"),
+    https("expired", "expired"),
+    https("expired-verify-none", "expired", trust="httpclient.ssl.verify none"),
+    https("close", "close"),
+    https("garbage", "garbage"),
+    https("silent", "silent", script=lambda ctx: renew(ctx, 100)),
+    https("late", rules=[{"on": "directory", "do": "delay", "delay": 7}]),
+    https("cut", rules=[{"on": "directory", "do": "cut"}]),
+    https("close-after", rules=[{"on": "new-order", "do": "close"}]),
+    https("conn-close", rules=[{"on": "authz", "do": "headers", "times": 9,
+                                "headers": [["Connection", "close"]], "close": True}]),
+]
 
 DNS_CASES = [
     dns01("dns-cli"),

@@ -1,4 +1,4 @@
-"""A scripted ACME server (RFC 8555) on 127.0.0.1, plain HTTP.
+"""A scripted ACME server (RFC 8555) on 127.0.0.1, over HTTP or HTTPS.
 
 It checks every JWS with openssl, issues certificates with a CA of its own,
 fetches http-01 challenges from the proxy and prints what it got and sent.
@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -89,9 +90,33 @@ def make_ca(workdir, name="ca"):
          "-subj", f"/CN=Test {name}", "-days", "3650"])
 
 
+def make_tls(workdir, how):
+    """A server certificate for 127.0.0.1 signed by the CA of the run (ca.crt)."""
+    # haproxy compares the name of a URL with the dNSName entries, as OpenSSL's
+    # X509_check_host does, so an address alone does not match.
+    name = {"other-name": "DNS:other.example", "ip-only": "IP:127.0.0.1"}.get(
+        how, "DNS:127.0.0.1,IP:127.0.0.1")
+    with open(workdir + "/tls.ext", "w") as f:
+        f.write(f"subjectAltName={name}\n")
+    run(["openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+         "-nodes", "-keyout", workdir + "/tls.key", "-out", workdir + "/tls.csr",
+         "-subj", "/CN=acme server"])
+    days = ["-days", "-1" if how == "expired" else "30"]
+    done = run(["openssl", "x509", "-req", "-in", workdir + "/tls.csr", "-CA", workdir + "/ca.crt",
+                "-CAkey", workdir + "/ca.key", "-set_serial", "7", "-extfile",
+                workdir + "/tls.ext", "-out", workdir + "/tls.crt"] + days)
+    if done.returncode:
+        raise ValueError(done.stderr.decode())
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(workdir + "/tls.crt", workdir + "/tls.key")
+    if how != "no-alpn":
+        context.set_alpn_protocols(["http/1.1"])
+    return context
+
+
 class Server:
     def __init__(self, workdir, port, challenge_port, rules=(), days=90, say=print,
-                 eab_key=None, issuers=("ca.example",)):
+                 eab_key=None, issuers=("ca.example",), tls=None):
         self.workdir, self.port, self.challenge_port = workdir, port, challenge_port
         self.rules, self.days, self.say, self.eab_key = list(rules), days, say, eab_key
         self.issuers = list(issuers)
@@ -107,7 +132,13 @@ class Server:
         self.last = self.start
         self.connections = 0
         make_ca(workdir)
-        self.base = f"http://127.0.0.1:{port}"
+        # None for plain HTTP, else "ok", "no-alpn", "other-name", "expired",
+        # "silent" (no handshake), "close" (at once) or "garbage".
+        self.tls = tls
+        self.context = None
+        if tls:
+            self.context = make_tls(workdir, tls)
+        self.base = f"{'https' if tls else 'http'}://127.0.0.1:{port}"
         self.listener = socket.socket()
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.listener.bind(("127.0.0.1", port))
@@ -131,7 +162,9 @@ class Server:
         data = b""
         sock.settimeout(120)
         try:
-            while True:
+            if self.tls:
+                sock = self.handshake(sock, number)
+            while sock:
                 while b"\r\n\r\n" not in data:
                     more = sock.recv(65536)
                     if not more:
@@ -169,7 +202,32 @@ class Server:
         except (OSError, ValueError):
             pass
         finally:
+            if sock:
+                sock.close()
+
+    def handshake(self, sock, number):
+        if self.tls == "silent":
+            self.say(f"--- connection {number}: silent")
+            while sock.recv(65536):
+                pass
+            self.say(f"--- connection {number}: the client closed")
             sock.close()
+            return None
+        if self.tls in ("close", "garbage"):
+            self.say(f"--- connection {number}: {self.tls}")
+            sock.recv(65536)
+            if self.tls == "garbage":
+                sock.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+            sock.close()
+            return None
+        try:
+            tls = self.context.wrap_socket(sock, server_side=True)
+        except (OSError, ssl.SSLError) as e:
+            self.say(f"--- connection {number}: handshake failed: {getattr(e, 'reason', None)}")
+            sock.close()
+            return None
+        self.say(f"--- connection {number}: {tls.version()} alpn {tls.selected_alpn_protocol()}")
+        return tls
 
     # What a request is called in rules.
     def kind(self, path):
@@ -213,6 +271,13 @@ class Server:
                     return self.broken(sock, rule)
         if rule and rule.get("delay"):
             time.sleep(rule["delay"])
+        if rule and rule["do"] == "silent":
+            # Nothing is said and nothing closed: until the client goes.
+            sock.settimeout(None)
+            while sock.recv(65536):
+                pass
+            self.say("< (the client closed)")
+            return False
         if isinstance(reply, (dict, list)):
             reply = json.dumps(reply, indent=1).encode()
         elif isinstance(reply, str):
@@ -271,7 +336,7 @@ class Server:
             extra = [x for x in extra if x[0] != rule.get("header", "Location")]
         elif how == "cert":
             reply = self.other_cert(rule["cert"], reply)
-        elif how != "delay":
+        elif how not in ("delay", "silent"):
             raise ValueError(how)
         return status, reply, extra + [tuple(x) for x in rule.get("add", [])]
 
@@ -298,7 +363,7 @@ class Server:
             payload = unb64(jws["payload"])
             signature = unb64(jws["signature"])
         except Exception as e:  # the request is shown as it came
-            self.say(f">   bad JWS: {e!r}: {body[:200]!r}")
+            self.say(f">   bad JWS: {e!r}: {body[:40]!r}")
             return None
         raw_protected = unb64(jws["protected"]).decode()
         shape = list(protected)

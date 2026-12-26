@@ -19,11 +19,12 @@
 //! authorizations for each of five tries. Its lookups leave the resolver when
 //! they have all ended, or with the task.
 //!
-//! A task may wait for good: for `acme challenge_ready`, or where its
-//! conditions can no longer all hold. That is one task for a certificate.
+//! A task waits as long as C's does, for instance for `acme challenge_ready`.
+//! That is one task and one stream at most for a certificate. A soft stop waits for the streams and not for the tasks.
 
 mod challenge;
 mod dns;
+mod fits;
 mod jws;
 mod messages;
 mod progress;

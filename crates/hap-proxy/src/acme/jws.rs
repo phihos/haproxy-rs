@@ -50,7 +50,8 @@ pub(super) fn signed(
     let signature = key.sign(&[&protected[..], b".", &payload].concat());
     let message = flattened(&protected, &payload, &encode_url(&signature));
     if message.len() >= size {
-        return Err("");
+        // C has no text for this, and its library prints none as this.
+        return Err("(null)");
     }
     Ok(message)
 }

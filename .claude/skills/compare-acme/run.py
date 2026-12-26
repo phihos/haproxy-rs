@@ -94,7 +94,7 @@ def one(binary, side, case, keep):
     say = out.append
     srv = server.Server(d, acme_port, http_port, rules=case.get("rules", ()),
                         days=case.get("days", 90), say=say, eab_key=case.get("eab_key"),
-                        issuers=case.get("issuers", ("ca.example",)))
+                        issuers=case.get("issuers", ("ca.example",)), tls=case.get("tls"))
     asked = set()
     ns = names(srv, case["dns"], asked) if "dns" in case else None
     proc = None
@@ -103,7 +103,13 @@ def one(binary, side, case, keep):
                               ns.port if ns else 0)
         with open(d + "/haproxy.cfg", "w") as f:
             f.write(config)
-        proc = subprocess.Popen([binary, "-f", "haproxy.cfg", "-db"], cwd=d,
+        command = [binary, "-f", "haproxy.cfg", "-db"]
+        if case.get("empty_resolv_conf"):
+            # In a mount namespace of its own, which needs root.
+            open(d + "/resolv.conf", "w").close()
+            command = ["unshare", "-m", "sh", "-c",
+                       'mount --bind resolv.conf /etc/resolv.conf && exec "$@"', "sh", *command]
+        proc = subprocess.Popen(command, cwd=d,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
         def read():
@@ -123,7 +129,10 @@ def one(binary, side, case, keep):
     finally:
         if proc:
             if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
+                # A coverage build (../upstream/ref-cov) writes its counts
+                # only where it exits by itself.
+                stop = signal.SIGUSR1 if "GCOV_PREFIX" in os.environ else signal.SIGTERM
+                proc.send_signal(stop)
                 try:
                     proc.wait(5)
                 except subprocess.TimeoutExpired:
@@ -197,6 +206,7 @@ def normal(text, d, *ports):
     text = re.sub(r"\[\d\d/\w{3}/\d{4}:[\d:.]+\]", "[<date>]", text)
     text = re.sub(r"(?<= )-?\d+/-?\d+/-?\d+/-?\d+/\+?\d+(?= )", "<timers>", text)
     text = re.sub(r"\(\d+\) : ", "(pid) : ", text)
+    text = re.sub(r"at position \d+ is empty", "at position <n> is empty", text)
     text = re.sub(r"(<timers> \d+) \d+ (.*/cert/)", r"\1 <size> \2", text)
     text = re.sub(r"after [01]s$", "after ~0s", text, flags=re.M)
     text = re.sub(r'((?:thumbprint |dns-01-record "|TXT record to "|expected "))[\w-]{43}',
