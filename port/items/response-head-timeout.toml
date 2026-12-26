@@ -1,0 +1,14 @@
+title = "timeout server over the head of a response"
+status = "ready"
+priority = 4
+depends_on = ["http-client"]
+touches = ["crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/stream/transfer.rs"]
+subsystems = []
+upstream = ["src/http_ana.c: http_wait_for_response()", "src/stream.c: process_stream(), analyse_exp and rex", "src/stconn.c: sc_conn_recv(), read activity"]
+vtc = []
+details = """
+A server which sends its response head in pieces: with `timeout server 2s` C answers 504 `sH` two seconds after the request, however many pieces have come; ours starts the timeout anew with each piece and answers 200 (head complete after 4.5 s, or in two pieces 1.5 s apart). In the body both start it anew.
+Find in the code what does and does not count as activity, and do the same for: HTTP/1, HTTP/2, FastCGI and QUIC servers; interim responses (1xx) before the head; the first bytes; an upload which is still under way (each write counts?); chunk sizes and trailers in pieces; `timeout tunnel` after a switch; the same question on the client's side
+(`timeout http-request`, `timeout client`, `timeout http-keep-alive`, HTTP/2 HEADERS in pieces); health checks, the internal HTTP client and SPOP agents.
+Proof: one scripted server and client with all patterns side by side in under a minute, statuses, termination states and times compared, kept as a script of compare-http-exchanges.
+"""

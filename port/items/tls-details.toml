@@ -18,4 +18,5 @@ in mode tcp after the connect; more kinds of failed handshakes in ssl_bc_err. Re
 From cli-ssl: add ssl crt-list refuses npn and ktls.
 QUIC to servers: rustls builds no QUIC ClientHello without TLS_AES_128_GCM_SHA256, because it takes the keys of Initial packets from that suite. Ours offers it last and refuses a connection that agrees on it, so a server which prefers it fails a
 line that leaves it out (quic/ssl_crt-list_ciphersuites.vtc). hap-quic makes its own Initial keys: find out whether a crypto provider of ours, through the public interface, takes it off the offer. rustls itself is not patched (see tls-static-rsa).
+From ocsp-runtime: not tried are QUIC and stalled handshakes while an OCSP response is replaced, a CLI peer that never reads `show ssl ocsp-response`, a reload or hard-stop-after with updates under way, speed. Responses signed with DSA are not verified. `show ssl ocsp-response` prints some rare extensions and key types as raw bytes (SCT list, CrlID, restricted RSA-PSS keys, explicit EC parameters).
 """
