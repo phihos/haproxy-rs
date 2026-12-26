@@ -450,3 +450,20 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/logs.py \
   cases), and where the compressed output is cut. 
 - `silentdrop.py`, the cases dropped by `tcp-request connection` and `session`: the client's first bytes race the drop,
   and whether it then sees a reset or silence varies from run to run in both.
+
+## Reverse HTTP (`bind rhttp@`, `attach-srv`)
+
+```sh
+python3 -B .claude/skills/compare-http-exchanges/scripts/rhttp.py ../upstream/ref target/debug/haproxy   # 3 min
+python3 -B .claude/skills/compare-http-exchanges/scripts/rhttp_hostile.py target/debug/haproxy 15       # once per proxy
+```
+
+`rhttp.py` runs two proxies in each pairing (CC, CO, OC, OO), plain and over TLS, with a relay which cuts and breaks off the
+first bytes of the connections `dev` makes. Every line is to equal CC's.
+
+- The retry delay is per `bind` line: to try many failing preconnects quickly, use several lines.
+- A server which closes or sends GOAWAY in the same packet as its SETTINGS is one which failed (a second's wait); later, it is
+  replaced at once. Which of the two a script gets depends on its timing: repeat before calling it a difference.
+- Over one reversed connection most of 100 requests at once get 503, on both sides.
+- Scripts with many threads: limit `RLIMIT_DATA`, not `RLIMIT_AS`, which the threads' arenas use up.
+

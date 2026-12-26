@@ -26,7 +26,8 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from exchange import free_port  # noqa: E402
 
-resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
+resource.setrlimit(resource.RLIMIT_DATA, (2 << 30, 2 << 30))  # not RLIMIT_AS: threads reserve
+threading.stack_size(256 * 1024)
 TMP = tempfile.mkdtemp(prefix="rhttp-")
 
 
