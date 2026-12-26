@@ -362,6 +362,8 @@ impl client::Response for CallerResponse<'_> {
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
         let ended = message.eom();
+        // What one receive brought goes to the caller in one piece.
+        let mut body = Vec::new();
         while let Some(block) = message.pop_front() {
             match block {
                 Block::Response(line) => {
@@ -384,11 +386,20 @@ impl client::Response for CallerResponse<'_> {
                     let head = std::mem::take(self.head);
                     self.give(Event::Head(head), inactivity).await?;
                 }
-                Block::Data(data) | Block::Tunnel(data) if !data.is_empty() => {
-                    self.give(Event::Body(data), inactivity).await?;
+                Block::Data(data) | Block::Tunnel(data) => {
+                    if body.is_empty() {
+                        body = data;
+                    } else {
+                        body.extend_from_slice(&data);
+                    }
                 }
                 _ => {}
             }
+        }
+        if !body.is_empty() {
+            let last = ended && !*self.interim;
+            self.give(Event::Body { data: body, last }, inactivity)
+                .await?;
         }
         *self.done |= ended && !*self.interim;
         Ok(())

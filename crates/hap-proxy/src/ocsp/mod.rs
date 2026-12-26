@@ -120,9 +120,13 @@ async fn update(shared: &Arc<Shared>, client: Client, at: usize, table: &Table, 
     // What has arrived is taken, so that only an answer which goes on counts
     // as given up (the `CD` of its stream).
     if unwanted {
-        let rest = async { while exchange.next().await.is_some() {} };
-        let _ = tokio::time::timeout(ARRIVED, rest).await;
+        take_rest(&mut exchange).await;
     }
+}
+
+async fn take_rest(exchange: &mut crate::httpclient::Exchange) {
+    let rest = async { while exchange.next().await.is_some() {} };
+    let _ = tokio::time::timeout(ARRIVED, rest).await;
 }
 
 /// How long what has arrived of an unwanted answer is taken for.
@@ -183,7 +187,7 @@ async fn answer(
                     return Err((Status::Header, None));
                 }
             }
-            Event::Body(piece) => body.add(&piece).await,
+            Event::Body { data, .. } => body.add(&data).await,
         }
     }
     if body.data.is_empty() {

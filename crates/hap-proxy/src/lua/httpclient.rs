@@ -124,7 +124,7 @@ async fn receive(mut exchange: Exchange, call: Arc<HttpCall>, room: usize) {
                     state.reason = head.reason;
                     state.headers = head.headers;
                 }
-                Some(Event::Body(data)) => state.body.extend_from_slice(&data),
+                Some(Event::Body { data, .. }) => state.body.extend_from_slice(&data),
                 None => state.ended = true,
             }
         }

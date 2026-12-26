@@ -82,7 +82,7 @@ where
         };
         let part = match event {
             Some(Event::Head(head)) => head_text(&head),
-            Some(Event::Body(data)) => data,
+            Some(Event::Body { data, .. }) => data,
             None => return Ok(()),
         };
         write_all(writer, &part, limit).await.map_err(drop)?;

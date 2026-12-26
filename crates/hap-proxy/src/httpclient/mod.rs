@@ -97,7 +97,11 @@ pub(crate) struct Head {
 #[derive(Debug)]
 pub(crate) enum Event {
     Head(Head),
-    Body(Vec<u8>),
+    Body {
+        data: Vec<u8>,
+        /// The response ends with it.
+        last: bool,
+    },
 }
 
 /// Why a request cannot be made.

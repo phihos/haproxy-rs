@@ -94,9 +94,8 @@ pub(crate) fn start(shared: &Arc<Shared>, context: &dyn Context, backend: usize)
     let found = Arc::new(Mutex::new(None));
     let wake = Arc::new(Notify::new());
     let (to, told) = (found.clone(), wake.clone());
-    let limit = store.options.buffer_size;
     let task = spawn_local(async move {
-        let asked = ask(exchange, issuer, id, limit);
+        let asked = ask(exchange, issuer, id);
         let verdict = if timeout == 0 {
             asked.await
         } else {
@@ -115,26 +114,28 @@ pub(crate) fn start(shared: &Arc<Shared>, context: &dyn Context, backend: usize)
 }
 
 /// `ssl_ocsp_check_ocsp_response()`
-async fn ask(mut exchange: Exchange, issuer: Certificate, id: CertId, limit: usize) -> Verdict {
+async fn ask(mut exchange: Exchange, issuer: Certificate, id: CertId) -> Verdict {
     let none = ("unknown", code::NO_RESPONSE);
     let mut typed = false;
-    let mut body = super::Collected::new(limit);
+    let mut body = Vec::new();
     while let Some(event) = exchange.next().await {
         match event {
             Event::Head(head) => {
                 if head.status != 200 {
+                    super::take_rest(&mut exchange).await;
                     return none;
                 }
                 typed = super::is_response(&head.headers);
             }
-            Event::Body(piece) => body.add(&piece).await,
+            Event::Body { data, last: true } if body.is_empty() => body = data,
+            Event::Body { .. } => std::future::pending().await,
         }
     }
     if !typed {
         return none;
     }
     let mut status = None;
-    let checked = check_client_response(&body.data, &issuer, &id, unix_time(), &mut status);
+    let checked = check_client_response(&body, &issuer, &id, unix_time(), &mut status);
     let status = match status {
         Some(CertStatus::Good) => "good",
         Some(CertStatus::Revoked) => "revoked",

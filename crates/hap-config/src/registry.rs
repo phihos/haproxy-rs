@@ -70,7 +70,7 @@ const ACTION_SETS: &[ActionSet] = &[
     ActionSet {
         prefix: "tcp-request content",
         all: tcp::CONTENT,
-        unserved: &["do-ocsp-request"],
+        unserved: &[],
         lua: Some(RuleKind::TcpRequest),
     },
     ActionSet {
@@ -82,7 +82,7 @@ const ACTION_SETS: &[ActionSet] = &[
     ActionSet {
         prefix: "http-request",
         all: http::REQUEST,
-        unserved: &["do-ocsp-request"],
+        unserved: &[],
         lua: Some(RuleKind::HttpRequest),
     },
     ActionSet {
