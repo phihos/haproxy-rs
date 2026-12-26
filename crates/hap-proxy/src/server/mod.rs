@@ -226,11 +226,11 @@ pub fn speaks_h2(backend: &Proxy, server: &Server, websocket: bool, transport: &
 }
 
 /// Whether a connection made for other requests serves a WebSocket too
-/// (`srv_check_reuse_ws`).
-pub fn reuses_for_websocket(server: &Server) -> bool {
+/// (`srv_check_reuse_ws`). `tls` is whether TLS is used to the server now,
+/// which `set server ... ssl` switches.
+pub fn reuses_for_websocket(server: &Server, tls: bool) -> bool {
     let settings = &server.settings;
-    let ssl = &settings.ssl;
-    let alpn = ssl.alpn.as_deref().filter(|_| ssl.enabled == 1);
+    let alpn = settings.ssl.alpn.as_deref().filter(|_| tls);
     let mux = settings.mux.map(|m| m.name);
     match alpn.filter(|_| mux.is_none()) {
         Some(alpn) => match settings.websocket {

@@ -519,7 +519,11 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         first: stream.first,
     };
     stream.websocket = is_websocket(&stream.request);
-    let found = if !stream.websocket || server::reuses_for_websocket(&backend.servers[server]) {
+    let found = if !stream.websocket
+        || server::reuses_for_websocket(
+            &backend.servers[server],
+            state.servers[server].use_ssl() == 1,
+        ) {
         reuse::acquire(&shared, &mut stream.session.private, demand).await
     } else {
         None
