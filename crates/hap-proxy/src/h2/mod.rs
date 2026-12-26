@@ -480,8 +480,9 @@ async fn time_out<R, W>(
         })
     };
     if let Some(goaway) = first {
-        // With bytes of the client at hand it is over at once.
-        if demux.in_frame() {
+        // With bytes of a frame at hand it is over at once; part of a preface
+        // is waited out as no bytes are.
+        if demux.in_frame() && link.borrow().preface_seen {
             drop(last_words(writer, goaway).await);
             return;
         }
