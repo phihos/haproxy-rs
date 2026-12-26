@@ -55,7 +55,7 @@ backend be
     %(back)s
 backend agents
     mode %(spop_mode)s
-    timeout connect 1s
+    timeout connect %(agent_connect)s
     timeout server %(agent_server)s
     %(spop)s
     server a 127.0.0.1:%(agent_port)s %(srv)s
@@ -71,6 +71,7 @@ backend agents
         "show": show if c.get("mode", "http") == "http" else "",
         "spop_mode": c.get("spop_mode", "spop"),
         "agent_server": c.get("agent_server", "3s"),
+        "agent_connect": c.get("agent_connect", "1s"),
         "spop": "\n    ".join(c.get("spop", [])),
         "srv": c.get("srv", ""), "agent_port": c.get("agent_port", agent),
     }
@@ -188,6 +189,33 @@ case("hello-never-long", agent={"hello": "never"}, steps=GETS2[:1], options=ERRS
      spop=["retries 1"])
 case("hello-never-server", agent={"hello": "never"}, steps=GETS2[:1], options=ERRS, processing="6s",
      agent_server="400ms")
+
+# which time limit runs: `timeout server` of the agents' backend is 1s
+SCORE = set_var("sess", "score", typed("int32", 7))
+for name, hello, ack in [
+    ("late-both", ("late", 0.7), ("late", 0.7, SCORE)),
+    ("late-hello", ("late", 0.7), ("late", 0.2, SCORE)),
+    ("late-ack", "ok", ("late", 1.4, SCORE)),
+    ("drip-short", "ok", ("drip", 4, 0.2, SCORE)),
+    ("drip-long", "ok", ("drip", 4, 0.4, SCORE)),
+    ("noise", "ok", ("noise", 3, 0.4, SCORE)),
+    ("hello-drip", ("split", 1), ("late", 0.8, SCORE)),
+]:
+    case("time-" + name, agent={"hello": hello, "acks": [ack, "ok"]}, options=ERRS, steps=GETS2,
+         processing="5s", agent_server="1s")
+# Before the connection is ready `timeout connect` runs, then `timeout server`,
+# anew from the `NOTIFY` also with independent streams; a connection taken
+# over runs under `timeout server` at once.
+for name, connect, hello, ack in [
+    ("indep", "1s", ("late", 0.7), ("late", 0.7, SCORE)),
+    ("hello-over-server", "3s", ("late", 1.4), ("late", 0.1, SCORE)),
+    ("hello-over-connect", "1s", ("late", 1.4), ("late", 0.1, SCORE)),
+    ("ack-never", "3s", ("late", 0.5), "never"),
+    ("hello-never", "3s", "never", "never"),
+]:
+    case("time-" + name, agent={"hello": hello, "acks": [ack, "ok"]}, options=ERRS, steps=GETS2,
+         processing="9s", agent_server="1s", agent_connect=connect,
+         spop=["option independent-streams"] if name == "indep" else [])
 
 # events at the analysers
 TCPMSG = "spoe-message m\n    args x=src\n    event on-%s\n"

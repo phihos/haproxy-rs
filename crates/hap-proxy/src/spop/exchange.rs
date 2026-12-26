@@ -216,29 +216,36 @@ async fn attempts(
             return Err(status(error::IO));
         }
     };
-    // `timeout server` counts from the first connection which took the stream,
-    // over the attempts which follow.
-    let mut limit = None;
-    let mut timed_out = false;
     loop {
         // The stream of an attempt which has failed stays on its connection
         // until the next one begins, after the turnaround.
         drop(held.take());
         progress.connecting.set(true);
+        // `timeout connect` is for the whole attempt on a new connection, the
+        // agent's `HELLO` included.
+        let connect_end = stream
+            .timeouts
+            .connect()
+            .map(|limit| Instant::now() + limit);
         let attempt = connect(stream, server, settings, messages).await;
         progress.connecting.set(false);
         if progress.stopped.get() {
-            *held = attempt.ok();
+            *held = attempt.ok().map(|(call, _)| call);
             return Err(status(error::IO));
         }
         let failure = match attempt {
-            Ok(call) => {
+            Ok((call, reused)) => {
                 let call = held.insert(call);
-                let timeouts = &shared.proxies[stream.backend].timeouts;
-                let end = *limit.get_or_insert_with(|| {
+                let server_end = || {
+                    let timeouts = &shared.proxies[stream.backend].timeouts;
                     millis(timeouts.server).map(|limit| Instant::now() + limit)
-                });
-                let mut sent = false;
+                };
+                let mut ready = false;
+                // Once ready, `timeout server`: from then, and anew from the
+                // `NOTIFY`. What the agent sends is no activity until its
+                // `ACK` is whole. A connection kept from before counts as
+                // established, ready or not.
+                let mut end = if reused { server_end() } else { connect_end };
                 loop {
                     let expired = async {
                         match end {
@@ -252,9 +259,13 @@ async fn attempts(
                         () = expired => None,
                     };
                     match event {
-                        Some(Event::Ready) => sent = true,
+                        Some(Event::Ready) => {
+                            ready = true;
+                            end = server_end();
+                        }
+                        Some(Event::Sent) => end = server_end(),
                         Some(Event::Ack(actions)) => return Ok(actions),
-                        Some(Event::Error(code)) if sent => {
+                        Some(Event::Error(code)) if ready => {
                             stream.both(|c| c.failed_responses += 1);
                             return Err(status(code));
                         }
@@ -263,11 +274,8 @@ async fn attempts(
                             stream.both(|c| c.failed_responses += 1);
                             return Err(status(error::IO));
                         }
-                        None if sent || timed_out => return Err(status(error::IO)),
-                        None => {
-                            timed_out = true;
-                            break Failure::Refused;
-                        }
+                        None if ready || reused => return Err(status(error::IO)),
+                        None => break Failure::Timeout,
                     }
                 }
             }
@@ -294,13 +302,14 @@ async fn attempts(
     }
 }
 
-/// A stream of a connection to `server`, one kept from before or a new one.
+/// A stream of a connection to `server`, one kept from before, which it says
+/// with true, or a new one.
 async fn connect(
     stream: &mut Stream<'_>,
     server: usize,
     settings: &Settings,
     messages: &[u8],
-) -> Result<conn::Stream, Failure> {
+) -> Result<(conn::Stream, bool), Failure> {
     let shared = stream.shared.clone();
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
@@ -328,7 +337,7 @@ async fn connect(
     if let Some(found) = conn::find(place, &key) {
         stream.count_connection(true);
         stream.server_established();
-        return Ok(found.attach(messages.to_vec()));
+        return Ok((found.attach(messages.to_vec()), true));
     }
     if !state.servers[server].may_connect(line) {
         return Err(Failure::Refused);
@@ -371,5 +380,5 @@ async fn connect(
     let made = conn::open(
         &shared, thread, lease, transport, settings, max_reuse, timeouts,
     );
-    Ok(made.attach(messages.to_vec()))
+    Ok((made.attach(messages.to_vec()), false))
 }

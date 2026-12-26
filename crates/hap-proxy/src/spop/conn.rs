@@ -34,6 +34,8 @@ pub(crate) enum Event {
     /// The connection is ready for the `NOTIFY`, which goes as soon as there
     /// is room: until then a failure is one of the attempt to connect.
     Ready,
+    /// The `NOTIFY` is among what is to be written.
+    Sent,
     /// The actions of the `ACK`, empty for none.
     Ack(Vec<u8>),
     /// The stream is in error, with the code of the connection or its own.
@@ -381,7 +383,8 @@ impl State {
             match frame::notify(slot.id, 1, &slot.messages, self.max_frame) {
                 Some(frame) if !has_room(&self.out, self.bufsize, frame.len()) => full = true,
                 Some(frame) => {
-                    self.slots[at].messages = Vec::new();
+                    slot.messages = Vec::new();
+                    let _ = slot.events.send(Event::Sent);
                     self.queue(frame);
                 }
                 None => {

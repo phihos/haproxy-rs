@@ -291,6 +291,7 @@ class Agent:
 
     def ack(self, c, lock, how, sid, fid):
         """ACK: "ok", "never", "close", ("act", actions), ("late", s, actions), ("split", n, actions),
+        ("drip", pieces, gap, actions), ("noise", count, gap, actions),
         ("raw", function(sid, fid) -> bytes), ("rawclose", function), ("disconnect", code)."""
         split, close, actions = None, False, b""
         if how == "never":
@@ -306,6 +307,20 @@ class Agent:
             data = frame(103, how[2], sid, fid)
         elif how[0] == "split":
             data, split = frame(103, how[2], sid, fid), how[1]
+        elif how[0] == "drip":
+            data = frame(103, how[3], sid, fid)
+            size = max(1, (len(data) + how[1] - 1) // how[1])
+            for at in range(0, len(data), size):
+                time.sleep(how[2])
+                self.send(c, lock, data[at:at + size])
+            return
+        elif how[0] == "noise":
+            # Frames of an unknown type before the answer.
+            for _ in range(how[1]):
+                time.sleep(how[2])
+                self.send(c, lock, frame(9, b"", sid, fid))
+            time.sleep(how[2])
+            data = frame(103, how[3], sid, fid)
         elif how[0] in ("raw", "rawclose"):
             data, close = how[1](sid, fid), how[0] == "rawclose"
         elif how[0] == "disconnect":
