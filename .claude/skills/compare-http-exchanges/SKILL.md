@@ -17,6 +17,10 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/stuck.py          # slo
 python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # maxconn, CPU at the limit
 ```
 
+**Several files or builds:** `scripts/cases.sh OUT_DIR "BUILD..." FILE...` runs all of them at the same time and prints per file and build
+which cases differ. 24 files take 3 minutes instead of 17, with the machine at a load below 2. Give it your build and the one you
+started from in one call: what differs in both is not yours. Repeat a case that differs only there alone, by name: a few race.
+
 ## Options that change headers
 
 `exchange.py cases_options.py` (address headers, `except`, header name restrictions, `http-send-name-header`,
@@ -210,7 +214,7 @@ hangs has no log line: log every request with a path of its own and look for the
 each end saw the connection end, and when. `cases_tcp.py` (half-closes, timeouts, big transfers), `cases_tcp_connect.py`,
 `cases_tcprules.py`, `cases_tcprules_http.py`, `cases_tcp_http.py` (HTTP fetches on raw bytes), `cases_proxy.py` (headers
 split at every byte, TLVs, `send-proxy`). `SHOW=1` prints what the reference does, which is the fastest way to learn a
-behaviour before writing it. Run the files one after another: `for f in cases_tcp*.py cases_proxy.py; do ...; done`.
+behaviour before writing it. Run the files with `cases.sh` (below).
 
 - A case that only differs when data races the first look at a connection (content rules without `inspect-delay`) is
   no case: add the delay or send later.

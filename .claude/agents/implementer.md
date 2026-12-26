@@ -34,7 +34,8 @@ only the CPU it may burn there is not.
   such a crate through a trait or function of the caller; the configuration's variables are not those of the process.
 - Four cores are shared by everyone. A script that starts one process after another uses a pool of two workers. Limit fuzzers and
   stress runs by time: about a minute per command, several seeds side by side in one call rather than one long run, and as many
-  cases in total as the behaviour needs. What really takes longer (a build of everything, constant garbage collection) goes to the
+  cases in total as the behaviour needs. Scripts that mostly wait (clients, servers, pauses) run ten at a time: a loop over case files
+  is `cases.sh` of compare-http-exchanges. What really takes longer (a build of everything, constant garbage collection) goes to the
   background while you work on; never sleep a fixed time for a command of your own. Start it with
   `run_in_background` and go on, its end is reported to you; or wait in a loop that ends with it and has a limit:
   `for i in $(seq 280); do grep -q "all gates pass\|failed\|error" log && break; sleep 2; done`. Ten fixed sleeps cost an hour in one day. Unit tests run in every item's gates: a crate's tests take seconds. A test that
