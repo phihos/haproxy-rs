@@ -33,7 +33,8 @@ make those inputs yourself and try them on both proxies: random mutations of goo
 
 Ask of every collection that a peer can add to who removes the entry when the request never comes about: reset, refused, timed out. HTTP/3 kept such streams for as long as the
 connection lived, although all gates and the author's tests passed. For changes of the runtime run the same random cases on the build of `main`: it separates what the branch
-brought (send it back) from what was there (an item).
+brought (send it back) from what was there (an item). And before differences are called timing, run the reference against itself with the same seeds: 8% of the damaged TLS peers
+cases differed there and 28% against ours, so most of what a report had put down to timing was real.
 
 At every new `await` and `select!` ask what is lost if the future is dropped there: a slot, permit or grant already received but owned by nothing, bytes taken from one side and not
 yet handed to the other. One diff had both, a load run of 14,000 requests saw neither; polling the future once and dropping it is the test.

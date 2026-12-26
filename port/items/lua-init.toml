@@ -1,0 +1,12 @@
+title = "Lua: what register_init may do"
+status = "ready"
+priority = 10
+depends_on = ["lua-rest"]
+touches = ["crates/haproxy/src/startup.rs", "crates/hap-proxy/src/lib.rs", "crates/hap-proxy/src/lua/"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_post_init, hlua_ckch_set", "src/haproxy.c: step_init_2 and later"]
+vtc = []
+details = """
+In `core.register_init` functions C runs the Server and Proxy commands, `get_stats` and `CertCache.set`; ours refuses them, because the hook runs in crates/haproxy/src/startup.rs before the runtime exists, which serve() makes after chroot and the change of user. Find where C runs them (what is bound, which user, which root, what `-c` does), and move the hook or make the runtime's state earlier, without changing the order of messages at start.
+The certificate lock stays taken after a successful `CertCache.set` there: compare what the CLI says afterwards, and do the same.
+"""

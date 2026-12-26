@@ -10,5 +10,6 @@ details = """
 On a soft stop C empties the stick tables of its stopped proxies once no peers section holds them (`refcnt` 0), tables without peers too; ours keeps the entries, which `@!<pid> show table` of an old worker shows. Compare what is left, and when, with and without `nopurge`.
 A burst of more than 4 KiB: C reads up to 16 KiB in one session turn, ours 4 KiB, so other entries can be left out of a lesson that is asked for within the burst.
 About one run in ten or so of learning 100,000 entries takes 1.5 s instead of 0.1 s when ours learns (speed.py of compare-peers; the worst of C with C was 0.43 s): find what it waits for.
-Never tried: hostile.py --tls --split.
+Damaged messages over TLS in small pieces (hostile.py --tls --split --seed 5 --seconds 70 --keep-going 100): 74 of 269 cases differ, of C against itself 33 of 412. In the one looked at C resets the connection where ours ends it with a TLS alert, that is, closes in order. Find when C closes with input unread and do the same.
+Then plain --split: 6 of 345 differ, against how many of C with itself?
 """

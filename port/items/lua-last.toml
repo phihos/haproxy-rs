@@ -1,0 +1,16 @@
+title = "Lua, third portion: what lua-rest leaves"
+status = "ready"
+priority = 9
+depends_on = ["lua-rest"]
+touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/"]
+subsystems = ["lua"]
+upstream = ["src/hlua.c", "src/hlua_fcn.c", "examples/lua/"]
+vtc = []
+details = """
+Seen by users, in this order: `show sess` lists the streams of Lua sockets (`proto=?`); internal_errors and failed_req; ours logs `flt-parse true nil` for a filter; a TCP `use-service` with unread client bytes logs SD, C `--`; `http-request return lf-string` with a variable of about 16K gives an empty 200 in C, 500 in ours; a Lua converter reached through a built-in fetch inside a running script.
+In a command of register_cli `applet.f` and `set_var` raise "used outside of its stream", C does not. C prints `[ALERT] ... hlua_error() ... truncated` for messages over 255 bytes. `core.concat` objects have one more userdata entry in C, `__gc` entries are not shown.
+At script load C runs set_weight and set_maxconn (a message or nil) and stop and pause (nothing); ours refuses.
+Sockets: the pause between connect attempts with different `settimeout`; with 70 sockets at maxconn 20 fewer connect than in C (46 against 57).
+Never tried: soft stop, reload and -W with open sockets, commands and subscriptions; TLS from a Lua socket to IPv6 or split byte by byte; add and del server while scripts call methods; SERVER_INETADDR from resolvers; events of ACL references; events under load on several threads; the scripts of examples/lua beyond loading (trisdemo as a TCP service, mailers, event_handler, acme-gandi-livedns).
+Speed, with a release build and the load of the machine stated: registered fetches (3 times C's time), get_stats (twice).
+"""

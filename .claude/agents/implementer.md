@@ -58,7 +58,7 @@ only the CPU it may burn there is not.
   let one connection do each of them for 15 seconds and compare the growth of VmRSS with the reference (`runtime/leak.py` of compare-quic-interop shows how).
   The same for what waits to be written: a peer that accepts and never reads, while others come and go.
 - Changing what runs already: keep a build from before your change, and run your random comparison on it with the same seed. Only what is new is yours to fix;
-  the rest goes into the report, by cause.
+  the rest goes into the report, by cause. "Only timing" is a finding too: show it by comparing the reference with itself on the same seeds.
 - No C file enters the tree, not even in an intermediate commit. End the processes you start: killing a `timeout` or shell around haproxy leaves it running, so keep
   haproxy's own pid and kill that; look with `pgrep -af` before you hand in.
 - Never special-case a test. Fix the behaviour the test shows.
