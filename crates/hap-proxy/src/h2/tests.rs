@@ -351,3 +351,29 @@ fn trailers_of_a_tunnel_do_not_wait_for_its_data_to_be_forwarded() {
     assert_eq!(conn.streams[&1].state, State::Closed);
     assert!(frames(&conn.out).contains(&(frame_type::RST_STREAM, 0, 1, vec![0, 0, 0, 1])));
 }
+
+/// C: mux_h2.c compares `htx_free_space`, which counts no further block,
+/// with `tune.maxrewrite`.
+#[test]
+fn a_request_may_fill_all_but_the_rewrite_room() {
+    let largest = (14000..16000)
+        .rev()
+        .find_map(|length| {
+            let (mut conn, mut demux) = open(config());
+            let mut fields = block("GET");
+            fields.extend_from_slice(b"\x00\x01x\x7f");
+            let mut rest = length - 127;
+            while rest >= 128 {
+                fields.push(rest as u8 | 0x80);
+                rest >>= 7;
+            }
+            fields.push(rest as u8);
+            fields.extend(std::iter::repeat_n(b'v', length));
+            let flags = flag::END_HEADERS | flag::END_STREAM;
+            let head = frame(frame_type::HEADERS, flags, 1, &fields);
+            let mut events = feed(&mut conn, &mut demux, &head);
+            events.new.pop()
+        })
+        .unwrap();
+    assert_eq!(largest.message.free(), 1024);
+}
