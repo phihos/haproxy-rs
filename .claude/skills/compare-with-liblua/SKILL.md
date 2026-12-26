@@ -116,6 +116,17 @@ There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
 - Lines a script logs while the file is read reach no `log` server; those of `register_init` and later do. A UDP
   socket as `log` target shows which.
 
+## Events and CertCache
+
+- A script which subscribes with a named function per list (server, `PROXY`, `get_patref("virt@map")`) and logs name,
+  argument types and fields, driven by CLI commands (`add map`, `add backend`, `set server addr`) and by actions
+  which use `Patref`. Use `nbthread 1`: the order of handler lines and notices then differs only where two
+  functions of one event interleave, so compare them sorted. A `virt@` map must be named by a rule.
+- `CertCache.set` is best called from a `core.register_task` for every bad argument in turn, then from an
+  action and a fetch, with `openssl s_client` after each. A successful call in `register_init` leaves the
+  reference's certificate lock taken (the function unlocks twice), so keep that call out of a script which
+  asks anything afterwards. `CertCache.set(5, {...})` crashes it.
+
 ## Where the reference itself fails: do not reproduce, do not build a test on it
 
 - `txn.f:lua_x()` from a function of the same state: "cannot resume non-suspended coroutine", and the calling
