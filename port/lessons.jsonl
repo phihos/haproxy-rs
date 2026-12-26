@@ -132,3 +132,4 @@
 {"item": "regex-backtracking", "refusals": {"VTC fail": 1}, "lesson": "fresh seeds of the comparison in the review found the one pair of rules the implementer's seeds had not met; after it every pair was compared instead of random ones"}
 {"item": "maps-memory", "refusals": {}, "lesson": "measuring lookups against the reference showed a cache of C nobody had planned: a setting which parses and does nothing needs a line in DEVIATIONS when it is parsed"}
 {"item": "cookie-runtime-details", "refusals": {}, "lesson": "both findings were reproduced on the day's main before any cause was looked for, and the size at which each side stops retrying was measured to the byte instead of guessed"}
+{"item": "server-state", "refusals": {}, "lesson": "writing the file with one program and reading it with the other, in all four pairs, checked the format and the use of it in one test"}
