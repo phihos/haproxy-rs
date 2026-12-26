@@ -12,7 +12,7 @@ use hap_stick::Later;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use super::teach::{Output, Stop, Teaching};
 use super::wire::{self, Framed};
@@ -639,9 +639,10 @@ async fn messages(
     let mut heard = Instant::now();
     let mut written = Instant::now();
     let mut closed = false;
-    // TLS may keep what a write has taken until it is flushed.
-    let mut unflushed = false;
     let ending = loop {
+        if out.bytes.is_empty() {
+            written = Instant::now();
+        }
         match turn(shared, section, at, id, &mut input, &mut out) {
             Turn::End(end) => break end,
             Turn::Again => {
@@ -652,7 +653,7 @@ async fn messages(
                     {
                         out.bytes.drain(..n);
                         written = Instant::now();
-                        unflushed = timeout(Duration::ZERO, writer.flush()).await.is_err();
+                        let _ = timeout(Duration::ZERO, writer.flush()).await;
                     }
                     if written.elapsed() < IDLE_TIMEOUT {
                         continue;
@@ -662,14 +663,10 @@ async fn messages(
                 continue;
             }
             // What has arrived has been taken, and no more will come.
-            Turn::Wait if closed && out.bytes.is_empty() && !unflushed => break End::Close,
+            Turn::Wait if closed && out.bytes.is_empty() => break End::Close,
             // The section's task has yet to take note of the session, also
             // of one which has sent all it will.
             Turn::Wait | Turn::Held => {}
-        }
-        let pending = !out.bytes.is_empty() || unflushed;
-        if !pending {
-            written = Instant::now();
         }
         let space = input.space();
         tokio::select! {
@@ -680,21 +677,15 @@ async fn messages(
                     closed = true;
                 }
             }
-            // What was written, or nothing for a flush.
-            sent = async {
-                if out.bytes.is_empty() {
-                    writer.flush().await.map(|()| None)
-                } else {
-                    writer.write(&out.bytes).await.map(Some)
-                }
-            }, if pending => {
+            sent = writer.write(&out.bytes), if !out.bytes.is_empty() => {
                 match sent {
-                    Ok(None) => unflushed = false,
-                    Ok(Some(n @ 1..)) => {
+                    Ok(n @ 1..) => {
                         out.bytes.drain(..n);
                         written = Instant::now();
-                        if out.bytes.is_empty() {
-                            unflushed = timeout(Duration::ZERO, writer.flush()).await.is_err();
+                        if out.bytes.is_empty()
+                            && !matches!(timeout(IDLE_TIMEOUT, writer.flush()).await, Ok(Ok(())))
+                        {
+                            break End::Close;
                         }
                     }
                     _ => break End::Close,
@@ -702,7 +693,7 @@ async fn messages(
             }
             () = notify.notified() => {}
             () = sleep_until(heard + IDLE_TIMEOUT) => break End::Expired,
-            () = sleep_until(written + IDLE_TIMEOUT), if pending => {
+            () = sleep_until(written + IDLE_TIMEOUT), if !out.bytes.is_empty() => {
                 break End::Expired;
             }
         }
@@ -722,18 +713,26 @@ async fn messages(
             section.deinit(peer);
         }
     }
-    if let Some(kind) = message {
-        out.bytes
-            .extend_from_slice(&wire::control(wire::ERROR, kind));
-        let last = async {
-            writer.write_all(&out.bytes).await?;
-            writer.shutdown().await
-        };
-        let _ = timeout(IDLE_TIMEOUT, last).await;
-    }
-    if matches!(ending, End::Expired) {
-        return;
-    }
-    let _ = AsyncWriteExt::flush(&mut writer).await;
-    close(&mut reader.unsplit(writer)).await;
+    // While something does not go out, the write timeout of the stream runs
+    // on, whatever else ends the session.
+    let limit = if out.bytes.is_empty() {
+        Instant::now() + 2 * IDLE_TIMEOUT
+    } else {
+        written + IDLE_TIMEOUT
+    };
+    let last = async {
+        if let Some(kind) = message {
+            out.bytes
+                .extend_from_slice(&wire::control(wire::ERROR, kind));
+            let said = async {
+                writer.write_all(&out.bytes).await?;
+                writer.shutdown().await
+            };
+            let _ = timeout(IDLE_TIMEOUT, said).await;
+        }
+        if !matches!(ending, End::Expired) {
+            close(&mut reader.unsplit(writer)).await;
+        }
+    };
+    let _ = timeout_at(limit, last).await;
 }

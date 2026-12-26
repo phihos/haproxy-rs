@@ -11,7 +11,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `features.py` | Teaching a newcomer, shards, recv-only, write-to, the dictionary of server keys, `show peers dict`, and many changes while they are sent (`busy`). |
 | `reload.py` | A process replaced with `-sf`/`-st` teaches its successor; `--remote` with a peer besides. |
 | `hostile.py` | The script is the peer: handshakes and damaged copies of a lesson the reference taught; replies, tables, `proto_err`. `--split` sends in pieces, `--tls` speaks and damages inside TLS. |
-| `leak.py` | Each way a peer can behave for some seconds, and the growth of VmRSS. |
+| `leak.py` | Each way a peer can behave for some seconds, and the growth of VmRSS. `--stuck`: how long a session whose peer reads nothing is held after each way of ending it. |
 | `mesh.py` | Five nodes of four threads written at once, one killed and started again: what each holds in the end (`--mix CRCRC`, `--no-kill`). |
 | `master.py` | A master-worker reloaded while written; `show peers` and tables of a worker which an open stream keeps. |
 | `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load). |
@@ -38,6 +38,8 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 - With `grace`, a peers section is told of the stop when the grace ends, and runs no resync meanwhile.
 - A stream timeout (the hello, a silent session) closes at once; a status line which refuses is followed by a wait for the
   peer's close, and the connection holds its slot of the frontend's `maxconn` (3 per `peer` line) until then.
+- While output does not go, the stream's write timeout runs from the last byte that went, however the session ends.
+- `Transport::poll_flush` does nothing: a TLS write returns only once it is on the socket.
 - An old worker shows `refcnt=0` and, in the reference, an emptied table once it has taught its successor.
 - A peer sends its local changes only; what it learnt goes out in lessons alone.
 - The expiry a peer sends may be shorter than the table's, down to a millisecond: such an entry is gone before anyone looks.
