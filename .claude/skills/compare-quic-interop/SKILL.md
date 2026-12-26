@@ -95,3 +95,13 @@ To see what the client thinks of a connection, give its `global` a `stats socket
 
 For speed, build one side with `--release` and count the server's CPU ticks (`/proc/<pid>/stat`) beside the time: a
 response which waits a round trip shows as a p99 of the PTO's order, losses as `RcvbufErrors` in `/proc/net/snmp`.
+
+## QMux (`proto qmux`: the same HTTP/3 over TCP)
+
+- `runtime/qmux.py`: a peer of one's own in a few lines, for hostile cases against either side.
+- `runtime/qmux_pairs.py`: the four pairings reference and ours, in clear and over TLS with ALPN h3.
+- The reference has no `show quic` entry, no packets and no `CONNECTION_CLOSE` for these; `fc_http_major` is 1.
+- It does not get an HTTP check through (`option httpchk` with `proto qmux` in clear does not even survive the check).
+- Python threads and `RLIMIT_AS` of the script do not go together: set the limit on the child with `resource.prlimit`.
+- Thousands of short connections a second to 127.0.0.1 can stall `connect()` for seconds with either binary, the
+  proxy idle: look at its descriptors and CPU before looking for a leak or a hang.
