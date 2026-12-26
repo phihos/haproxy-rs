@@ -13,6 +13,7 @@ use hap_sample::SmpType;
 use hap_sample::pattern::{File, IndexKind, Map, Match, MatchFlags, Parser, PatternStore, Usage};
 
 use super::internals::switch;
+use super::lua_world::Parsed;
 use super::ssl::TlsDefaults;
 use super::tune::time;
 use super::{Global, KeywordError, KeywordResult, System, alert, too_many};
@@ -349,6 +350,8 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
     let Some(states) = context.lua.as_mut() else {
         return Ok(());
     };
+    let bufsize = context.global.tune.bufsize;
+    states.set_world(Parsed::of(&context.proxies.list, bufsize));
     let mut loader = Loader::new(
         context.diag,
         context.system,

@@ -11,6 +11,7 @@ mod internals;
 mod jwt;
 mod limits;
 mod lua;
+mod lua_world;
 mod network;
 mod ocsp;
 mod path;

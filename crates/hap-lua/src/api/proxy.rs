@@ -166,7 +166,7 @@ fn proxy_name(lua: &mut Lua, data: &Shared) -> Outcome {
 fn proxy_uuid(lua: &mut Lua, data: &Shared) -> Outcome {
     let proxy: Proxy = held(lua, "Proxy")?;
     match world(data).proxy(proxy.0) {
-        Some(info) => string(lua, info.uuid.to_string().as_bytes()),
+        Some(info) => string(lua, info.uuid.cast_signed().to_string().as_bytes()),
         None => returns(lua, Value::Nil),
     }
 }
