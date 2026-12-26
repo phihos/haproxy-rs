@@ -1,13 +1,13 @@
 [
  {
-  "alone": 12,
+  "alone": 10,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/checks/tcp-check_min-recv.vtc",
-   "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc"
+   "reg-tests/cli/show_commands.vtc",
+   "reg-tests/connection/tcp_md5_signature.vtc",
+   "reg-tests/quic/show_ssl_ocspresponse.vtc"
   ],
-  "tests": 12
+  "tests": 10
  },
  {
   "alone": 1,
@@ -55,14 +55,6 @@
   "cause": "not served: 'term_events'",
   "examples": [
    "reg-tests/log/txn_state.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "refused: Lua task: [state-id 0] runtime error: #: attempt to call a nil value (field 'httpclient') from #: in function line 20.",
-  "examples": [
-   "reg-tests/lua/lua_httpclient.vtc"
   ],
   "tests": 1
  },

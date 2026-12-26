@@ -227,6 +227,7 @@ port/configs/http-default-messages-bufsize.cfg
 port/configs/http-default-messages-maxhdr.cfg
 port/configs/httpclient-ca-unused.cfg
 port/configs/httpclient-resolvers-unknown.cfg
+port/configs/httpclient-timeout-bad.cfg
 port/configs/jwt-global-bad.cfg
 port/configs/jwt-jwk-curves.cfg
 port/configs/keyword-out-of-section.cfg
