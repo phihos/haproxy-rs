@@ -10,6 +10,7 @@ use super::super::parse::{
 use super::super::set::{self, Mode, Set};
 use super::super::tree;
 use super::super::ucp;
+use super::risk;
 use super::{
     Assert, Atom, CharSet, Greed, Group, KetKind, Look, NONE, Op, Open, Program, PropKind, Repeat,
     Single, Test, Type, possess, study,
@@ -1362,6 +1363,7 @@ pub(crate) fn compile(pattern: &[u8], parsed: &Parsed) -> Option<Program> {
         names: compiler.names,
         lists: compiler.lists,
         start: Default::default(),
+        choices: Default::default(),
         newline: settings.newline,
         utf: mode.utf,
         ucp: mode.ucp,
@@ -1412,5 +1414,6 @@ pub(crate) fn compile(pattern: &[u8], parsed: &Parsed) -> Option<Program> {
         duplicate_numbers: parsed.duplicated_numbers,
     };
     program.start = study::study(&program, &notes);
+    program.choices = risk::Choices::of(&program.ops);
     Some(program)
 }

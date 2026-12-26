@@ -39,17 +39,28 @@ def pcre(code, subject, notbol):
     return ','.join('u' if i >= r or o[2*i] == unset else '%d:%d' % (o[2*i], max(o[2*i+1], o[2*i])) for i in range(10))
 
 LIMITED = float(os.environ.get('LIMITED', '.15'))
+# Fewer letters and longer subjects, so that there is much to go back over.
+DEEP = 'DEEP' in os.environ
+# How often a pattern has (*UTF), and (*UCP).
+WIDE = float(os.environ.get('WIDE', '.08'))
 
 class Gen:
     def __init__(s, r):
         s.r = r
-        s.utf = r.random() < .08
-        s.ucp = r.random() < .08
+        s.utf = r.random() < WIDE
+        s.ucp = r.random() < WIDE
         s.groups = 0
-        s.hard = r.random() < .35
+        s.names = []
+        s.dup = r.random() < .1
+        s.hard = DEEP or r.random() < .35
+        if DEEP:
+            s.utf = r.random() < .1
+            s.ucp = r.random() < .05
 
     def lit(s):
         r = s.r
+        if DEEP and r.random() < .9:
+            return r.choice('aaabbc')
         c = r.choice('aabbAB01_ -./x:=')
         k = r.random()
         if k < .06:
@@ -66,7 +77,7 @@ class Gen:
         l = ['\\d', '\\D', '\\w', '\\W', '\\s', '\\S', '\\h', '\\H', '\\v', '\\V', '\\N', '.', '.', '\\R']
         if s.ucp or s.utf:
             l += ['\\p{L}', '\\P{L}', '\\p{Lu}', '\\p{Ll}', '\\p{Nd}', '\\p{Greek}', '\\p{Latin}', '\\pL', '\\p{Xan}', '\\p{Xwd}', '\\p{Xsp}', '\\p{Xuc}', '\\p{L&}', '\\p{Any}', '\\p{Zs}', '\\p{sc:Latin}']
-        if not s.utf:
+        if not s.utf or DEEP:
             l += ['\\C']
         return s.r.choice(l)
 
@@ -106,7 +117,9 @@ class Gen:
             if kind in ('(', '(?<n%d>'):
                 s.groups += 1
                 if '%d' in kind:
-                    kind = kind % s.groups
+                    n = 'n%d' % (r.randint(1, s.groups) if s.dup else s.groups)
+                    s.names.append(n)
+                    kind = '(?<%s>' % n
             if s.hard and r.random() < .4:
                 kind = r.choice(['(?>', '(?=', '(?!', '(?<=', '(?<!'])
             if kind in ('(?<=', '(?<!'):
@@ -118,6 +131,9 @@ class Gen:
             return r.choice(['(?i)', '(?-i)', '(?m)', '(?s)', '(?x)', '(?-x)', '(?U)', '(?xx)', '(?^)', '(?n)', '(?#c)', ' ', '#c\n', '\\Qa.b\\E', '\\E', '(*MARK:m)']), False
         if k < .89:
             return '\\K', False
+        if s.hard and s.names and k < .91:
+            n = r.choice(s.names)
+            return r.choice(['\\k<%s>' % n, '(?P=%s)' % n, '(?&%s)' % n, '(?(<%s>)a|b)' % n, '(?(%s)a)' % n, '(?(R&%s)a|b)' % n, '\\g{%s}' % n]), True
         if s.hard and s.groups and k < .93:
             n = r.randint(1, s.groups)
             return r.choice(['\\%d' % n, '\\%d' % n, '\\g{%d}' % n, '(?(%d)a|b)' % n, '(?(%d)a)' % n, '(?%d)' % n, '(?%d)' % n, '\\g<%d>' % n, '(?(R%d)a|b)' % n]), True
@@ -159,6 +175,8 @@ class Gen:
                                '(*LIMIT_DEPTH=%d)' % r.choice([0, 1, 2, 3, 5, 8, 12, 20]),
                                '(*LIMIT_HEAP=%d)' % r.choice([0, 1, 2, 5]),
                                '(*LIMIT_MATCH=100000)']) + prefix
+        if s.dup:
+            prefix += '(?J)'
         return (prefix + s.alt(0)).encode('utf-8', 'surrogateescape')
 
 def subject(r, utf):
@@ -170,6 +188,9 @@ def subject(r, utf):
     else:
         alpha += [b'\xe9', b'\xc9', b'\x85', b'\xa0', b'\xff', b'\x0b', b'\x0c', b'\0', b'\xc3', b'\xa9']
     n = r.choice([0, 1, 2, 2, 3, 3, 4, 5, 6, 8, 12])
+    if DEEP:
+        alpha = [b'a'] * 6 + [b'b'] * 4 + [b'c', b'x', b'\n', b'\r', b' ', b'A']
+        n = r.choice([3, 6, 8, 12, 16, 20, 30, 60])
     return b''.join(r.choice(alpha) for _ in range(n))
 
 def build(D):

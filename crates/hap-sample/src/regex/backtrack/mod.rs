@@ -11,6 +11,7 @@
 mod compile;
 mod grapheme;
 mod possess;
+mod risk;
 mod run;
 mod study;
 
@@ -289,6 +290,7 @@ pub(super) struct Program {
     /// The groups of each name which several have.
     lists: Vec<Vec<u32>>,
     start: Start,
+    choices: risk::Choices,
     newline: Newline,
     utf: bool,
     ucp: bool,

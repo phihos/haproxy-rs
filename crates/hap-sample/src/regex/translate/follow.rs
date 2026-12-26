@@ -1,6 +1,7 @@
 //! What can follow an item, which decides how `$` and possessive repeats are
 //! written.
 
+use super::super::parse::Greed;
 use super::super::set::{self, Set};
 use super::super::tree::{Assert, Node};
 
@@ -81,7 +82,8 @@ impl Follow {
                 let mut ends = Follow::end();
                 ends.takes = self.takes || *assert == Assert::End;
                 // Then an item before `$` may take what comes after it.
-                if ends.takes {
+                // As it may with `(?m)`, where a line ends inside the text.
+                if ends.takes || matches!(assert, Assert::Dollar { multiline: true }) {
                     ends.first = set::span(0, 0x10ffff);
                 }
                 ends
@@ -139,9 +141,18 @@ pub(super) fn one_way(node: &Node) -> bool {
 /// Whether giving back characters of a repeat can never help what follows it.
 pub(super) fn keeps_all(node: &Node, follow: &Follow) -> bool {
     match node {
-        Node::Repeat { node, min, max, .. } => match &**node {
+        Node::Repeat {
+            node,
+            min,
+            max,
+            greed,
+        } => match &**node {
+            // A lazy one keeps as little as it may, not all.
             Node::Char(set) => {
-                Some(*min) == *max || (!follow.unknown && set::disjoint(set, &follow.first))
+                Some(*min) == *max
+                    || (*greed != Greed::Lazy
+                        && !follow.unknown
+                        && set::disjoint(set, &follow.first))
             }
             _ => false,
         },
