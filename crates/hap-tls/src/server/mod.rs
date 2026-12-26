@@ -690,11 +690,15 @@ pub(crate) fn certified(
         (Signs::Client { .. }, Algorithm::Ec(curve)) => curve_scheme(curve),
         _ => None,
     };
+    // Only `CertCache.set` puts a key with a certificate it does not fit, and leaves it to each
+    // handshake to find nothing to sign with.
+    let fits = data.key.matches(&data.certificate.public_key);
     let order = own
         .into_iter()
         .chain(order.into_iter().map(SignatureScheme::from))
         .filter(|&s| support::signature_allowed(s.into(), level))
         .filter(|&s| !tls13 || support::signs_tls13(s.into()))
+        .filter(|_| fits)
         .collect();
     let certificates = std::iter::once(&data.certificate)
         .chain(sent_chain(data, skip_self_issued_ca))

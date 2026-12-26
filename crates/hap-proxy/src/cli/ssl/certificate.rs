@@ -440,20 +440,15 @@ pub(crate) fn set_from_script(
         let text = report.message.strip_suffix(b"\n");
         commit::warn(shared, text.unwrap_or(&report.message));
     }
-    // C does not compare the key with the certificate: what does not fit is left out of every context.
-    let unfit = parts.inconsistent();
-    let data = parts.complete().filter(|_| !unfit).map(Arc::new);
+    // C does not compare the key with the certificate here. A `server` line does when it is made anew;
+    // a `bind` line takes what does not fit and fails its handshakes.
+    let data = parts.complete().map(Arc::new);
     let what = What::Certificate {
         path: path.to_vec(),
         parts: Box::new(parts),
         data,
     };
-    if unfit {
-        commit::withdraw(lock, what);
-        Ok(())
-    } else {
-        commit::now(lock, what)
-    }
+    commit::now(lock, what)
 }
 
 #[cfg(test)]

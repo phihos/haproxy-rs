@@ -275,6 +275,25 @@ fn a_line_is_built_and_refuses_what_rustls_cannot_do() {
         Server::new(spec(Some(b"AES128-SHA"), false)).err(),
         Some(BuildError::Selection)
     );
+
+    // What `CertCache.set` may leave: a key with the certificate of another.
+    let offered = [
+        rustls::SignatureScheme::RSA_PSS_SHA256,
+        rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
+    ];
+    let signs = |data: &crate::store::CertificateData| {
+        let context = ContextSpec {
+            tls12: true,
+            tls13: true,
+            ..ContextSpec::default()
+        };
+        let made = certified(data, &context, false, Signs::Tls13, 1).expect("made");
+        made.key.choose_scheme(&offered).is_some()
+    };
+    assert!(signs(&data));
+    let mut unfit = (*data).clone();
+    unfit.certificate.public_key.algorithm = crate::x509::Algorithm::RsaPss;
+    assert!(!signs(&unfit));
 }
 
 /// A store's environment with one file for every name ending in `.pem`.

@@ -170,6 +170,13 @@ pub(super) fn server(
         }
         if let Some(data) = files.data(path) {
             check_certificate(data, path, state.store.options.security_level)?;
+            if !data.key.matches(&data.certificate.public_key) {
+                return Err(message(&[
+                    b"inconsistencies between private key and certificate loaded from PEM file '",
+                    path,
+                    b"'.\n",
+                ]));
+            }
         }
     }
     shared

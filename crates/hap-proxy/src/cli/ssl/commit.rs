@@ -319,19 +319,6 @@ pub(super) fn now(lock: Lock, what: What) -> Result<(), Vec<u8>> {
     made
 }
 
-/// Puts a certificate in place of which no context can be made: the lines which served it answer to
-/// its names no more. Servers keep what they have.
-pub(super) fn withdraw(lock: Lock, what: What) {
-    let mut commit = prepared(lock, what);
-    commit.over = true;
-    for task in &commit.tasks {
-        if let &Task::Instance(bind, number) = task {
-            commit.instances.insert((bind, number), None);
-        }
-    }
-    commit.apply();
-}
-
 /// The answer of a commit, which holds the lock. The certificate or CA file
 /// is that of the transaction.
 pub(super) fn run(lock: Lock, what: What) -> Reply {
