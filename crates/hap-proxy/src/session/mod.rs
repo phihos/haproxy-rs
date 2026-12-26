@@ -469,7 +469,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     // The mux of a connection which was switched to HTTP.
     let mut switched = None;
     if shared.proxies[session.frontend].mode == Mode::Tcp {
-        let next = tcp::stream::run(shared.clone(), &mut session, transport, negotiated).await;
+        let line = &shared.proxies[session.frontend].binds[bind];
+        let fixed = line.mux.is_some_and(|m| m.name == "none");
+        let next =
+            tcp::stream::run(shared.clone(), &mut session, transport, negotiated, fixed).await;
         let Some(next) = next else {
             return;
         };

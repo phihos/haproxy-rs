@@ -124,6 +124,8 @@ struct Held {
 enum Next {
     Go,
     ToHttp,
+    /// To HTTP because the backend which was chosen is of that mode.
+    ToHttpBackend,
     End,
 }
 
@@ -581,7 +583,7 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     let backend = &shared.proxies[stream.backend];
     // The upgrade comes with the choice of an HTTP backend, before its rules.
     if backend.mode == Mode::Http {
-        return Next::ToHttp;
+        return Next::ToHttpBackend;
     }
     stream.assign_backend();
     if !filtering::set_backend(stream).await {
@@ -669,6 +671,22 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     Next::End
 }
 
+/// `proto none` leaves the connection a multiplexer which cannot be upgraded
+/// (`MX_FL_NO_UPG`), and the stream ends without a word to the client.
+fn refuse_upgrade(stream: &mut Stream<'_>, for_backend: bool) {
+    if for_backend {
+        // C: `stream_set_backend`, `sw_failed`: the backend has counted the
+        // stream, and is not told when it ends.
+        stream.assign_backend();
+        stream.status = 500;
+        stream.end(b"RR");
+    } else {
+        // C: `stream_set_http_mode` had made the transaction already.
+        stream.http_seen.set(true);
+        stream.end(b"PR");
+    }
+}
+
 /// Serves a connection of a `mode tcp` frontend, on which HTTP/2 was
 /// `negotiated` or not. Returns what goes on as HTTP.
 pub(crate) async fn run(
@@ -676,6 +694,7 @@ pub(crate) async fn run(
     session: &mut Session,
     client: Transport,
     negotiated: bool,
+    fixed: bool,
 ) -> Option<Upgrade> {
     let frontend = &shared.proxies[session.frontend];
     let bufsize = shared.global.tune.bufsize as usize;
@@ -712,7 +731,11 @@ pub(crate) async fn run(
         }
         Next::End
     });
-    if !matches!(next, Next::ToHttp) {
+    let switches = matches!(next, Next::ToHttp | Next::ToHttpBackend);
+    if switches && fixed {
+        refuse_upgrade(&mut stream, matches!(next, Next::ToHttpBackend));
+    }
+    if !switches || fixed {
         crate::stream::end_filters(&mut stream).await;
         if let Some(pipe) = &mut stream.pipe {
             pipe.abort();
@@ -726,7 +749,9 @@ pub(crate) async fn run(
         let client_first = !matches!(stream.termination[0], b'S' | b's');
         crate::stream::debug::ended(&stream, client_first);
         stream.count_end();
-        stream.release_backend();
+        if !(fixed && matches!(next, Next::ToHttpBackend)) {
+            stream.release_backend();
+        }
         drop(held);
         log::stream_ended(&mut stream);
         stream.count_stream(false);

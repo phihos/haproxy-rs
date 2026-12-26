@@ -705,7 +705,8 @@ impl BindLine {
                 "bind crt with a key that rustls cannot sign with",
             ),
             (
-                self.mux.is_some_and(|m| !matches!(m.name, "h1" | "h2")),
+                self.mux
+                    .is_some_and(|m| !matches!(m.name, "h1" | "h2" | "none")),
                 "bind proto",
             ),
             (self.idle_ping != 0, "bind idle-ping"),
