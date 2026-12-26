@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::Path;
 
 use hap_config::diag::Diagnostics;
 use hap_config::global::{
@@ -13,7 +14,8 @@ use hap_config::global::{
     MAX_THREADS_PER_GROUP, POLICIES, ThreadGroup,
 };
 
-use crate::topology::Topology;
+use crate::process;
+use crate::topology::{self, Topology};
 
 const GROUPS: usize = MAX_GROUPS as usize;
 const THREADS: usize = MAX_THREADS as usize;
@@ -477,6 +479,28 @@ impl Threads {
             ));
         }
     }
+}
+
+/// What `-dc` prints in the master, which has one thread.
+pub fn master_dump(config: &CpuConfig) -> String {
+    let bound = process::affinity();
+    let cpus = process::configured_cpus();
+    let topology = Topology::detect(Path::new(topology::SYSFS), cpus, &bound, config);
+    let usable = topology.usable();
+    let threads = Threads {
+        count: 1,
+        groups: 1,
+        sizes: Vec::new(),
+        map: BTreeMap::new(),
+        everywhere: Some(usable),
+        bound,
+        assignments: Assignments::default(),
+        per_group: PER_GROUP,
+    };
+    let mut text = topology.dump();
+    text.push_str(&threads.dump_bindings(&[(0, 0)]));
+    text.push('\n');
+    text
 }
 
 /// `print_cpu_set()`: `0-3,5`.

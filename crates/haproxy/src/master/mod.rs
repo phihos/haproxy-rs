@@ -291,6 +291,9 @@ pub fn fork(
         Ok(ForkResult::Parent { child }) => {
             close(pair[1]);
             diag.notice(format!("Initializing new worker ({child})"));
+            if settings.options.dump_cpus {
+                diag.print_out(crate::threads::master_dump(&parser.global.cpu));
+            }
             let mut worker = Proc::new(Kind::Worker, child.as_raw(), now());
             worker.init = true;
             worker.ipc[0] = pair[0];
