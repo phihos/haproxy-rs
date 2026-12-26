@@ -8,7 +8,7 @@ case, the server, the counters of its resolvers section and its log lines.
 Each case is a `resolvers` section and a backend of its own, so that what
 differs is found. `--only N` runs case N of the seed alone and prints both
 sides."""
-import argparse, concurrent.futures, difflib, os, random, re, resource, shutil, struct, sys, tempfile, time
+import argparse, concurrent.futures, difflib, os, random, re, shutil, struct, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dns import *
@@ -45,7 +45,7 @@ def odd_name(rng, name):
     return labels(rng.choice(["other.test", name + ".x", "", name[1:]]))
 
 
-def records(rng, query):
+def records(rng, query, mode):
     """A well formed answer: its three sections."""
     name, kind = query.name, query.kind
     answers, additional, authority = [], [], []
@@ -57,7 +57,11 @@ def records(rng, query):
             port = rng.choice([0, 1, 80, 81, 65535])
             data = struct.pack(">HHH", rng.randrange(3), weight, port) + labels(target)
             answers.append(record(odd_name(rng, name), SRV, data, ttl))
-            if rng.random() < 0.4:
+            # In a sequence every target comes with its address: more than
+            # one resolution of a case would race with each other.
+            if mode == "sequence":
+                additional.append(a(target, address(rng)))
+            elif rng.random() < 0.4:
                 extra = rng.choice([a(target, address(rng)), aaaa(target, v6(rng)),
                                     a("t9.test", address(rng))])
                 additional.append(extra)
@@ -117,7 +121,7 @@ def damage(rng, message):
 
 
 def build(rng, query, mode):
-    answers, authority, additional = records(rng, query)
+    answers, authority, additional = records(rng, query, mode)
     flags, rcode, question, qdcount = 0x8180, 0, None, 1
     r = rng.random()
     if r < 0.06:
@@ -275,7 +279,8 @@ def compare(args, round_number, cases, directory):
 
 
 def main():
-    resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
+    # A thread for each TCP connection of 200 sections, several times.
+    threading.stack_size(512 * 1024)
     p = argparse.ArgumentParser()
     p.add_argument("reference")
     p.add_argument("ours")
@@ -283,10 +288,12 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--cases", type=int, default=200, help="per round")
     p.add_argument("--rounds", type=int, default=5)
-    p.add_argument("--jobs", type=int, default=5)
+    p.add_argument("--jobs", type=int, help="rounds at once; 5, and 1 over TCP")
     p.add_argument("--wait", type=float)
     p.add_argument("--only", type=int)
     args = p.parse_args()
+    # More sessions than one interpreter serves in time make outcomes chance.
+    args.jobs = args.jobs or (1 if args.mode == "tcp" else 5)
     args.wait = args.wait or {"damaged": 3.0, "tcp": 4.0, "sequence": 5.0}[args.mode]
     directory = tempfile.mkdtemp(prefix="compare-resolvers-")
     try:

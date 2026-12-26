@@ -70,6 +70,12 @@ impl World for Servers<'_> {
     }
 
     fn set_target(&mut self, server: ServerId, target: Target, by: Updater) {
+        // C publishes what differs from what the server has now; its task
+        // applies it later. What says nothing new is not to come after what
+        // is waiting there, such as an address being taken away.
+        if differences(self.shared, server, target).is_none() {
+            return;
+        }
         say(self.shared, server, target, &by);
         self.addresses.push((server, target, by != Updater::None));
     }

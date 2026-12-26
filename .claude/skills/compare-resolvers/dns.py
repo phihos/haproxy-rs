@@ -75,7 +75,7 @@ class Server:
                     self.tcp = socket.socket()
                     self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     self.tcp.bind(("127.0.0.1", self.port if udp else port))
-                    self.tcp.listen(64)
+                    self.tcp.listen(1024)
                     self.port = self.tcp.getsockname()[1]
                 break
             except OSError:
