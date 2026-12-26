@@ -1,5 +1,6 @@
 title = "QUIC to servers without TLS_AES_128_GCM_SHA256"
-status = "active"
+status = "blocked"
+note = "rustls 0.23.49 takes the Initial suite from the offered list (crypto/mod.rs quic_initial(), client/hs.rs cipher_suites). Waits for https://github.com/rustls/rustls/pull/3554 (CryptoProvider::quic_initial_suite) in a release. No patch, no fork, no ticket of ours."
 priority = 5
 depends_on = ["quic-recovery"]
 touches = ["crates/hap-quic/src/tls/"]
