@@ -3,6 +3,7 @@
 //! C: server.c
 
 use std::net::{IpAddr, ToSocketAddrs};
+use std::sync::Arc;
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::Caps;
@@ -137,17 +138,17 @@ pub(super) fn target(client: &Client, text: &[u8]) -> Result<Target, Reply> {
 }
 
 /// Changes the state of a server and says what follows.
-fn change(client: &Client, target: Target, changes: &[Change]) {
+pub(crate) fn change(shared: &Arc<Shared>, server: (usize, usize), changes: &[Change]) {
     let states = |c: &Change| matches!(c, Change::Maint(_) | Change::Drain(_));
     if changes.iter().any(states) {
-        dynamic::cancel_purge(&client.shared, (target.proxy, target.server));
+        dynamic::cancel_purge(shared, server);
     }
-    checks::command(&client.shared, (target.proxy, target.server), changes);
+    checks::command(shared, server, changes);
 }
 
-const READY: [Change; 2] = [Change::Drain(false), Change::Maint(false)];
-const MAINT: [Change; 2] = [Change::Maint(true), Change::Drain(false)];
-const DRAIN: [Change; 2] = [Change::Drain(true), Change::Maint(false)];
+pub(crate) const READY: [Change; 2] = [Change::Drain(false), Change::Maint(false)];
+pub(crate) const MAINT: [Change; 2] = [Change::Maint(true), Change::Drain(false)];
+pub(crate) const DRAIN: [Change; 2] = [Change::Drain(true), Change::Maint(false)];
 
 /// The new weight `text` asks for (`server_parse_weight_change_request`).
 pub(crate) fn weight(text: &[u8], initial: u16) -> Result<u16, &'static str> {
@@ -173,17 +174,26 @@ pub(crate) fn weight(text: &[u8], initial: u16) -> Result<u16, &'static str> {
     Ok(value as u16)
 }
 
-fn change_weight(client: &Client, at: Target, text: &[u8]) -> Answer {
-    let proxy = &client.shared.proxies[at.proxy];
-    let initial = proxy.servers[at.server].settings.weight;
-    let weight = weight(text, initial).map_err(error)?;
-    let balancer = &client.shared.states[at.proxy].balancer;
+/// `server_parse_weight_change_request`
+pub(crate) fn new_weight(
+    shared: &Arc<Shared>,
+    (proxy, server): (usize, usize),
+    text: &[u8],
+) -> Result<(), &'static str> {
+    let initial = shared.proxies[proxy].servers[server].settings.weight;
+    let weight = weight(text, initial)?;
+    let balancer = &shared.states[proxy].balancer;
     if weight != 0 && weight != initial && !balancer.takes_any_weight() {
-        return Err(error(
+        return Err(
             "Backend is using a static LB algorithm and only accepts weights '0%' and '100%'.\n",
-        ));
+        );
     }
-    change(client, at, &[Change::Weight(weight)]);
+    change(shared, (proxy, server), &[Change::Weight(weight)]);
+    Ok(())
+}
+
+fn change_weight(client: &Client, at: Target, text: &[u8]) -> Answer {
+    new_weight(&client.shared, (at.proxy, at.server), text).map_err(error)?;
     Ok(Reply::Silent)
 }
 
@@ -507,38 +517,47 @@ fn new_port(text: &[u8]) -> Result<u16, &'static str> {
 fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let at = target(client, args.get(2))?;
-    change(client, at, &READY);
+    change(&client.shared, (at.proxy, at.server), &READY);
     Ok(Reply::Silent)
 }
 
 fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let at = target(client, args.get(2))?;
-    change(client, at, &MAINT);
+    change(&client.shared, (at.proxy, at.server), &MAINT);
     Ok(Reply::Silent)
 }
 
 fn set_maxconn(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let at = target(client, args.get(3))?;
-    let text = args.get(4);
+    new_max_conn(&client.shared, (at.proxy, at.server), args.get(4)).map_err(error)?;
+    Ok(Reply::Silent)
+}
+
+/// `server_parse_maxconn_change_request`
+pub(crate) fn new_max_conn(
+    shared: &Shared,
+    (proxy, server): (usize, usize),
+    text: &[u8],
+) -> Result<(), &'static str> {
     if text.is_empty() {
-        return Err(error("Require <maxconn>.\n"));
+        return Err("Require <maxconn>.\n");
     }
     let (value, used) = strtol(text, 10);
     if used == 0 {
-        return Err(error("maxconn string empty or preceded by garbage\n"));
+        return Err("maxconn string empty or preceded by garbage\n");
     }
     if used != text.len() {
-        return Err(error("Trailing garbage in maxconn string\n"));
+        return Err("Trailing garbage in maxconn string\n");
     }
-    let state = &client.shared.states[at.proxy];
+    let state = &shared.states[proxy];
     let load = state.balancer.load();
-    state.servers[at.server].change(|settings| settings.max_conn = value as u32);
-    load.set_max_conn(at.server, value as u32);
+    state.servers[server].change(|settings| settings.max_conn = value as u32);
+    load.set_max_conn(server, value as u32);
     // More may be waiting than the server could take.
-    queue::dequeue(state, &mut state.queues.lock(), at.server);
-    Ok(Reply::Silent)
+    queue::dequeue(state, &mut state.queues.lock(), server);
+    Ok(())
 }
 
 /// An address as messages write it.
@@ -551,9 +570,17 @@ fn address_text(address: &Address) -> String {
 }
 
 /// `srv_update_addr_port`: changes the address, the port or both and says
-/// what changed.
-fn update_address(client: &Client, at: Target, address: &[u8], port: Option<&[u8]>) -> Vec<u8> {
-    let run = &client.shared.states[at.proxy].servers[at.server];
+/// what changed, `by` whom. With `later` it changes once the caller has let go of the thread, as C does it
+/// by an event.
+pub(crate) fn update_address(
+    shared: &Arc<Shared>,
+    server: (usize, usize),
+    address: &[u8],
+    port: Option<&[u8]>,
+    by: &str,
+    later: bool,
+) -> Vec<u8> {
+    let run = &shared.states[server.0].servers[server.1];
     let before = run.settings();
     if !matches!(before.address, Address::V4(_) | Address::V6(_)) {
         return b"Update for the current server address family is only supported through \
@@ -577,12 +604,18 @@ fn update_address(client: &Client, at: Target, address: &[u8], port: Option<&[u8
         port: new_port,
         mapped: map,
     };
-    let server = (at.proxy, at.server);
-    let Some(changes) = resolvers::differences(&client.shared, server, target) else {
+    let Some(changes) = resolvers::differences(shared, server, target) else {
         return b"nothing changed".to_vec();
     };
-    resolvers::change_address(&client.shared, server, target, false);
-    format!("{changes} by 'stats socket command'").into_bytes()
+    if later {
+        let shared = shared.clone();
+        tokio::task::spawn_local(async move {
+            resolvers::change_address(&shared, server, target, false);
+        });
+    } else {
+        resolvers::change_address(shared, server, target, false);
+    }
+    format!("{changes} by '{by}'").into_bytes()
 }
 
 /// `srv_update_check_addr_port`: where the checks of a server go.
@@ -666,7 +699,7 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
                     ));
                 }
             };
-            change(client, at, &changes);
+            change(&client.shared, (at.proxy, at.server), &changes);
         }
         b"health" => {
             let proxy = &client.shared.proxies[at.proxy];
@@ -683,7 +716,7 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
                     ));
                 }
             };
-            change(client, at, &[Change::Health(to)]);
+            change(&client.shared, (at.proxy, at.server), &[Change::Health(to)]);
         }
         b"agent" | b"agent-send" => {
             let run = &client.shared.states[at.proxy].servers[at.server];
@@ -725,7 +758,14 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
         b"addr" => {
             needs("set server <b>/<s> addr requires an address and optionally a port.\n")?;
             let port = (args.get(5) == b"port").then(|| args.get(6));
-            let message = update_address(client, at, value, port);
+            let message = update_address(
+                &client.shared,
+                (at.proxy, at.server),
+                value,
+                port,
+                "stats socket command",
+                false,
+            );
             return Ok(Reply::Message(Severity::Warning, message));
         }
         b"fqdn" => {

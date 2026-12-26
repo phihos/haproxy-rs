@@ -14,6 +14,69 @@ pub trait World: Send + Sync {
     fn server(&self, proxy: usize, server: usize) -> Option<ServerInfo>;
     /// What `email-alert` says of a proxy, if it names a `mailers` section.
     fn mailers(&self, proxy: usize) -> Option<Arc<MailersInfo>>;
+    /// Where the server is, as `get_addr` writes it. `None` if this world cannot say.
+    fn server_address(&self, _proxy: usize, _server: usize) -> Option<Vec<u8>> {
+        None
+    }
+    /// The statistics of a proxy or of what belongs to it, by column; `None` if this world cannot say.
+    fn stats(&self, _proxy: usize, _object: Object) -> Option<Vec<(&'static str, Stat)>> {
+        None
+    }
+    /// The listeners of a proxy, by the names a script finds them under, and their numbers.
+    fn listeners(&self, _proxy: usize) -> Vec<(Vec<u8>, usize)> {
+        Vec::new()
+    }
+    /// Changes a server. The message is what is wrong, or what has changed. `None` where the world cannot
+    /// change anything, `Some(None)` for silence.
+    fn command(
+        &self,
+        _proxy: usize,
+        _server: usize,
+        _command: ServerCommand<'_>,
+    ) -> Option<Option<Vec<u8>>> {
+        None
+    }
+}
+
+/// What has statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Object {
+    Proxy,
+    Server(usize),
+    Listener(usize),
+}
+
+/// A value of the statistics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stat {
+    Signed(i64),
+    Unsigned(u64),
+    Text(Vec<u8>),
+}
+
+/// What the methods of `Server` ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerCommand<'a> {
+    MaxConn(&'a [u8]),
+    Weight(&'a [u8]),
+    /// The address and the port as written.
+    Address(&'a [u8], Option<&'a [u8]>),
+    ShutSessions,
+    Drain,
+    Maintenance,
+    Ready,
+    CheckEnable(bool),
+    CheckForce(Forced),
+    AgentEnable(bool),
+    /// Up or down.
+    AgentForce(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forced {
+    Up,
+    NoLb,
+    Down,
 }
 
 #[derive(Debug, Clone, Default)]

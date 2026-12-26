@@ -4,8 +4,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::c_bytes;
 use super::core::{Outcome, add, not_served, nothing};
-use super::{MailersInfo, ProxyInfo, ServerInfo, Shared, World, events, lock, trace};
+use super::{
+    Forced, MailersInfo, Object, ProxyInfo, ServerCommand, ServerInfo, Shared, Stat, World, events,
+    lock, trace,
+};
 use crate::error::LuaError;
 use crate::value::{TableRef, Value};
 use crate::vm::{Action, Lua};
@@ -252,26 +256,174 @@ unserved!(
     pause => (Proxy, "Proxy", "Proxy:pause"),
     resume => (Proxy, "Proxy", "Proxy:resume"),
     stop => (Proxy, "Proxy", "Proxy:stop"),
-    shut_bcksess => (Proxy, "Proxy", "Proxy:shut_bcksess"),
-    proxy_stats => (Proxy, "Proxy", "Proxy:get_stats"),
-    set_maxconn => (Server, "Server", "Server:set_maxconn"),
-    set_weight => (Server, "Server", "Server:set_weight"),
-    set_addr => (Server, "Server", "Server:set_addr"),
-    get_addr => (Server, "Server", "Server:get_addr"),
-    server_stats => (Server, "Server", "Server:get_stats"),
-    shut_sess => (Server, "Server", "Server:shut_sess"),
-    set_drain => (Server, "Server", "Server:set_drain"),
-    set_maint => (Server, "Server", "Server:set_maint"),
-    set_ready => (Server, "Server", "Server:set_ready"),
-    check_enable => (Server, "Server", "Server:check_enable"),
-    check_disable => (Server, "Server", "Server:check_disable"),
-    check_up => (Server, "Server", "Server:check_force_up"),
-    check_nolb => (Server, "Server", "Server:check_force_nolb"),
-    check_down => (Server, "Server", "Server:check_force_down"),
-    agent_enable => (Server, "Server", "Server:agent_enable"),
-    agent_disable => (Server, "Server", "Server:agent_disable"),
-    agent_up => (Server, "Server", "Server:agent_force_up"),
-    agent_down => (Server, "Server", "Server:agent_force_down")
+    shut_bcksess => (Proxy, "Proxy", "Proxy:shut_bcksess")
+);
+
+/// The table of `get_stats`.
+fn stats(lua: &mut Lua, data: &Shared, proxy: usize, object: Object, name: &str) -> Outcome {
+    let Some(columns) = world(data).stats(proxy, object) else {
+        return Err(lua.error_from_host(not_served(name)));
+    };
+    let table = lua.create_table(0, 0)?;
+    for (name, value) in columns {
+        let value = match value {
+            Stat::Signed(v) => Value::Int(v),
+            Stat::Unsigned(v) => match i64::try_from(v) {
+                Ok(v) => Value::Int(v),
+                Err(_) => Value::Float(v as f64),
+            },
+            Stat::Text(text) => lua.new_string(c_bytes(&text))?,
+        };
+        lua.set_field(table, name, value)?;
+    }
+    returns(lua, Value::Table(table))
+}
+
+fn server_stats(lua: &mut Lua, data: &Shared) -> Outcome {
+    let Some((server, _)) = present(lua, data)? else {
+        return returns(lua, Value::Nil);
+    };
+    stats(
+        lua,
+        data,
+        server.0,
+        Object::Server(server.1),
+        "Server:get_stats",
+    )
+}
+
+fn proxy_stats(lua: &mut Lua, data: &Shared) -> Outcome {
+    let proxy: Proxy = held(lua, "Proxy")?;
+    stats(lua, data, proxy.0, Object::Proxy, "Proxy:get_stats")
+}
+
+#[derive(Clone, Copy)]
+struct Listener(usize, usize);
+
+fn listener_stats(lua: &mut Lua, data: &Shared) -> Outcome {
+    let listener: Listener = held(lua, "Listener")?;
+    let object = Object::Listener(listener.1);
+    stats(lua, data, listener.0, object, "Listener:get_stats")
+}
+
+/// `hlua_fcn_new_listener`
+fn new_listener(
+    lua: &mut Lua,
+    data: &Shared,
+    proxy: usize,
+    number: usize,
+) -> Result<Value, LuaError> {
+    let class = class(lua, "Listener", |_, _| Ok(()))?;
+    let object = object(lua, class, Listener(proxy, number))?;
+    add(lua, data, object, "get_stats", listener_stats)?;
+    Ok(Value::Table(object))
+}
+
+/// Gives the command to the world; `name` is what is refused where the world cannot take it.
+fn command(
+    data: &Shared,
+    server: Server,
+    command: ServerCommand<'_>,
+    name: &str,
+    lua: &mut Lua,
+) -> Result<Option<Vec<u8>>, LuaError> {
+    world(data)
+        .command(server.0, server.1, command)
+        .ok_or_else(|| lua.error_from_host(not_served(name)))
+}
+
+/// `hlua_pushstrippedstring`, or `nil` for no message.
+fn message(lua: &mut Lua, message: Option<Vec<u8>>) -> Outcome {
+    let Some(message) = message else {
+        return returns(lua, Value::Nil);
+    };
+    let blank = |c: &u8| matches!(c, b' ' | b'\t' | b'\r' | b'\n');
+    let text = c_bytes(&message);
+    let start = text.iter().position(|c| !blank(c)).unwrap_or(text.len());
+    let end = text
+        .iter()
+        .rposition(|c| !blank(c))
+        .map_or(start, |at| at + 1);
+    string(lua, &text[start..end])
+}
+
+/// The setters which answer with a message.
+fn set_text(
+    lua: &mut Lua,
+    data: &Shared,
+    name: &str,
+    make: impl for<'a> FnOnce(&'a [u8]) -> ServerCommand<'a>,
+) -> Outcome {
+    let Some((server, _)) = present(lua, data)? else {
+        return returns(lua, Value::Nil);
+    };
+    let text = super::core::c_string(lua, 2)?;
+    let answer = command(data, server, make(&text), name, lua)?;
+    message(lua, answer)
+}
+
+fn set_maxconn(lua: &mut Lua, data: &Shared) -> Outcome {
+    set_text(lua, data, "Server:set_maxconn", |text| {
+        ServerCommand::MaxConn(text)
+    })
+}
+
+fn set_weight(lua: &mut Lua, data: &Shared) -> Outcome {
+    set_text(lua, data, "Server:set_weight", |text| {
+        ServerCommand::Weight(text)
+    })
+}
+
+fn set_addr(lua: &mut Lua, data: &Shared) -> Outcome {
+    let Some((server, _)) = present(lua, data)? else {
+        return returns(lua, Value::Nil);
+    };
+    let address = super::core::c_string(lua, 2)?;
+    let port = match lua.top() {
+        0..=2 => None,
+        _ => Some(super::core::c_string(lua, 3)?),
+    };
+    let set = ServerCommand::Address(&address, port.as_deref());
+    let answer = command(data, server, set, "Server:set_addr", lua)?;
+    message(lua, answer)
+}
+
+fn get_addr(lua: &mut Lua, data: &Shared) -> Outcome {
+    let Some((server, _)) = present(lua, data)? else {
+        return returns(lua, Value::Nil);
+    };
+    match world(data).server_address(server.0, server.1) {
+        Some(address) => string(lua, c_bytes(&address)),
+        None => Err(lua.error_from_host(not_served("Server:get_addr"))),
+    }
+}
+
+/// The commands which give nothing back.
+macro_rules! server_commands {
+    ($($function:ident => ($command:expr, $name:literal)),*) => {
+        $(fn $function(lua: &mut Lua, data: &Shared) -> Outcome {
+            if let Some((server, _)) = present(lua, data)? {
+                command(data, server, $command, $name, lua)?;
+            }
+            nothing()
+        })*
+    };
+}
+
+server_commands!(
+    shut_sess => (ServerCommand::ShutSessions, "Server:shut_sess"),
+    set_drain => (ServerCommand::Drain, "Server:set_drain"),
+    set_maint => (ServerCommand::Maintenance, "Server:set_maint"),
+    set_ready => (ServerCommand::Ready, "Server:set_ready"),
+    check_enable => (ServerCommand::CheckEnable(true), "Server:check_enable"),
+    check_disable => (ServerCommand::CheckEnable(false), "Server:check_disable"),
+    check_up => (ServerCommand::CheckForce(Forced::Up), "Server:check_force_up"),
+    check_nolb => (ServerCommand::CheckForce(Forced::NoLb), "Server:check_force_nolb"),
+    check_down => (ServerCommand::CheckForce(Forced::Down), "Server:check_force_down"),
+    agent_enable => (ServerCommand::AgentEnable(true), "Server:agent_enable"),
+    agent_disable => (ServerCommand::AgentEnable(false), "Server:agent_disable"),
+    agent_up => (ServerCommand::AgentForce(true), "Server:agent_force_up"),
+    agent_down => (ServerCommand::AgentForce(false), "Server:agent_force_down")
 );
 
 fn proxy_index(lua: &mut Lua, data: &Shared) -> Outcome {
@@ -316,7 +468,25 @@ pub(super) fn new_proxy(lua: &mut Lua, data: &Shared, proxy: usize) -> Result<Va
     }
     let servers = server_list(lua, data, proxy)?;
     lua.set_field(object, "servers", servers)?;
+    let listeners = lua.create_table(0, 0)?;
+    for (name, number) in world(data).listeners(proxy) {
+        let name = lua.new_string(c_bytes(&name))?;
+        let listener = new_listener(lua, data, proxy, number)?;
+        lua.raw_set(listeners, name, listener)?;
+    }
+    lua.set_field(object, "listeners", Value::Table(listeners))?;
     Ok(Value::Table(object))
+}
+
+/// `hlua_check_server`: a server which has been removed is none.
+fn present(lua: &mut Lua, data: &Shared) -> Result<Option<(Server, ServerInfo)>, LuaError> {
+    let server: Server = held(lua, "Server")?;
+    let info = world(data).server(server.0, server.1);
+    Ok(info.filter(|info| info.present).map(|info| (server, info)))
+}
+
+fn server_info(lua: &mut Lua, data: &Shared) -> Result<Option<ServerInfo>, LuaError> {
+    Ok(present(lua, data)?.map(|(_, info)| info))
 }
 
 fn server_name(lua: &mut Lua, data: &Shared) -> Outcome {
@@ -325,11 +495,6 @@ fn server_name(lua: &mut Lua, data: &Shared) -> Outcome {
         Some(info) => string(lua, &info.name),
         None => returns(lua, Value::Nil),
     }
-}
-
-fn server_info(lua: &mut Lua, data: &Shared) -> Result<Option<ServerInfo>, LuaError> {
-    let server: Server = held(lua, "Server")?;
-    Ok(world(data).server(server.0, server.1))
 }
 
 macro_rules! server_getters {
@@ -360,13 +525,18 @@ server_getters!(
 );
 
 fn server_proxy(lua: &mut Lua, data: &Shared) -> Outcome {
-    let server: Server = held(lua, "Server")?;
+    let Some((server, _)) = present(lua, data)? else {
+        return returns(lua, Value::Nil);
+    };
     let proxy = new_proxy(lua, data, server.0)?;
     returns(lua, proxy)
 }
 
 fn tracking(lua: &mut Lua, data: &Shared) -> Outcome {
-    match server_info(lua, data)?.and_then(|info| info.tracking) {
+    let Some(info) = server_info(lua, data)? else {
+        return nothing();
+    };
+    match info.tracking {
         Some((proxy, server)) => {
             let tracked = new_server(lua, data, proxy, server)?;
             returns(lua, tracked)
@@ -376,7 +546,9 @@ fn tracking(lua: &mut Lua, data: &Shared) -> Outcome {
 }
 
 fn get_trackers(lua: &mut Lua, data: &Shared) -> Outcome {
-    let server: Server = held(lua, "Server")?;
+    let Some((server, _)) = present(lua, data)? else {
+        return nothing();
+    };
     let world = world(data);
     let mut trackers = Vec::new();
     for proxy in world.proxies() {
@@ -397,7 +569,9 @@ fn get_trackers(lua: &mut Lua, data: &Shared) -> Outcome {
 }
 
 fn server_event_sub(lua: &mut Lua, data: &Shared) -> Outcome {
-    let server: Server = held(lua, "Server")?;
+    let Some((server, _)) = present(lua, data)? else {
+        return nothing();
+    };
     let target = events::Target::Server(server.0, server.1);
     events::subscribe(lua, data, target, true)
 }

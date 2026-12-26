@@ -1147,3 +1147,62 @@ fn connect_ssl_leaves_the_socket_one_of_tls() {
     let (_state, _task, _stream, socket) = connecting(script);
     assert!(socket.lock().tls);
 }
+
+/// A server which has been removed, and one which answers a command with a line.
+struct Commanded;
+
+impl World for Commanded {
+    fn proxies(&self) -> Vec<usize> {
+        vec![0]
+    }
+    fn proxy(&self, _: usize) -> Option<ProxyInfo> {
+        OneServer.proxy(0)
+    }
+    fn servers(&self, _: usize) -> Vec<usize> {
+        vec![0, 1]
+    }
+    fn server(&self, proxy: usize, server: usize) -> Option<ServerInfo> {
+        let mut info = OneServer.server(proxy, server)?;
+        if server == 1 {
+            info.name = b"gone".to_vec();
+            info.present = false;
+        }
+        Some(info)
+    }
+    fn mailers(&self, _: usize) -> Option<Arc<MailersInfo>> {
+        None
+    }
+    fn command(&self, _: usize, _: usize, command: ServerCommand<'_>) -> Option<Option<Vec<u8>>> {
+        match command {
+            ServerCommand::Weight(text) => Some(Some([b" \t", text, b"\r\n\n"].concat())),
+            _ => Some(None),
+        }
+    }
+}
+
+#[test]
+fn servers_answer_commands_with_stripped_messages_and_removed_ones_with_nil() {
+    let script = "
+        core.register_init(function()
+            local s = core.backends.be.servers
+            core.Info(s.s1:set_weight('50 %') .. '|' .. tostring(s.s1:set_maxconn(3)))
+            core.Info(select('#', s.s1:set_drain()) .. '')
+            local gone = s.gone
+            core.Info(tostring(gone:get_name()) .. tostring(gone:set_weight('1')))
+            core.Info(select('#', gone:set_drain()) .. select('#', gone:get_trackers()) .. select('#', gone:tracking()))
+        end)
+    ";
+    let (states, mut stream, _) = load(script, Settings::default());
+    let mut states = states.expect("loads");
+    states.set_world(Arc::new(Commanded));
+    states.post_init(1, &mut stream).expect("starts");
+    assert_eq!(
+        stream.logs,
+        [
+            "false 6 50 %|nil",
+            "false 6 0",
+            "false 6 nilnil",
+            "false 6 000"
+        ]
+    );
+}

@@ -52,7 +52,7 @@ pub use load::LoadError;
 pub use run::{Call, Callback, Coroutine, KeywordKind, Outcome, StreamContext, Wake, act};
 pub use socket::{Phase, RECEIVE_LIMIT, Socket, SocketState};
 pub use states::{PostInit, States};
-pub use world::{MailersInfo, ProxyInfo, ServerInfo, World};
+pub use world::{Forced, MailersInfo, Object, ProxyInfo, ServerCommand, ServerInfo, Stat, World};
 
 /// What the states need of the process.
 pub trait Platform: Send + Sync {

@@ -1,16 +1,26 @@
 //! The proxies and servers as scripts ask about them: from the configuration while the scripts are loaded,
 //! from what the threads share once they run.
 
+use std::cell::RefCell;
+use std::net::IpAddr;
 use std::sync::{Arc, Weak};
 
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Proxy, Server};
 use hap_config::sections::mailers::MailerSection;
 use hap_core::addr::Address;
-use hap_lua::api::{MailersInfo, ProxyInfo, ServerInfo, World};
+use hap_core::ip::format_ip;
+use hap_lua::api::{
+    Forced, MailersInfo, Object, ProxyInfo, ServerCommand, ServerInfo, Stat, World,
+};
 
+use crate::Owner;
+use crate::checks;
+use crate::cli::servers::{self, DRAIN, MAINT, READY};
+use crate::cli::stats::columns::PROXY;
+use crate::cli::stats::proxy as stats;
 use crate::runtime::Shared;
-use crate::server::state::{self, ServerState};
+use crate::server::state::{self, Change, Operational, ServerState};
 
 /// What `get_mailers` says of each proxy.
 pub type Mailers = Vec<Option<Arc<MailersInfo>>>;
@@ -134,6 +144,12 @@ impl World for Configured {
     }
 }
 
+thread_local! {
+    /// The buffer of the thread into which the statistics of a script are filled, column by column: what
+    /// one line does not write is still there for the next (`hlua_fcn.c`: `stats`).
+    static BUFFER: RefCell<Vec<Option<stats::Named>>> = const { RefCell::new(Vec::new()) };
+}
+
 /// The world while the threads run.
 pub(super) struct Running {
     pub shared: Weak<Shared>,
@@ -177,5 +193,155 @@ impl World for Running {
 
     fn mailers(&self, proxy: usize) -> Option<Arc<MailersInfo>> {
         self.mailers.get(proxy)?.clone()
+    }
+
+    fn stats(&self, at: usize, object: Object) -> Option<Vec<(&'static str, Stat)>> {
+        let shared = self.shared.upgrade()?;
+        shared.proxies.get(at)?;
+        let object = match object {
+            Object::Proxy => stats::Object::Proxy,
+            Object::Server(number) => stats::Object::Server(number),
+            Object::Listener(number) => stats::Object::Listener(number),
+        };
+        // A listener without `option socket-stats` has no counters, and nothing is written for it.
+        let counted = shared.proxies[at].options.on.contains(Flags::SOCKET_STATS);
+        let line = match object {
+            stats::Object::Listener(_) if !counted => None,
+            _ => Some(stats::line_of(&shared, at, object)),
+        };
+        BUFFER.with_borrow_mut(|buffer| {
+            buffer.resize(PROXY.len(), None);
+            for (column, value) in line.iter().flat_map(stats::written) {
+                buffer[column] = value;
+            }
+            let columns = PROXY.iter().zip(buffer.iter());
+            let held = columns.filter_map(|(column, value)| {
+                let value = match value.clone()? {
+                    stats::Named::Number(v) => match i64::try_from(v) {
+                        Ok(v) => Stat::Signed(v),
+                        Err(_) => Stat::Unsigned(v as u64),
+                    },
+                    stats::Named::Text(text) => Stat::Text(text),
+                };
+                Some((column.name, value))
+            });
+            Some(held.collect())
+        })
+    }
+
+    fn listeners(&self, at: usize) -> Vec<(Vec<u8>, usize)> {
+        let Some(shared) = self.shared.upgrade() else {
+            return Vec::new();
+        };
+        let own = shared
+            .listeners
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| matches!(l.owner, Owner::Frontend { proxy, .. } if proxy == at));
+        let mut unnamed = 0;
+        let named = own.map(|(number, listener)| {
+            let bind = match listener.owner {
+                Owner::Frontend { bind, .. } => shared.proxies[at].binds.get(bind),
+                _ => None,
+            };
+            // `option socket-stats` names them all, by their numbers.
+            let counted = shared.proxies[at].options.on.contains(Flags::SOCKET_STATS);
+            let name = match bind.and_then(|b| b.name.clone()) {
+                Some(name) => name,
+                None if counted => format!("sock-{}", listener.number).into_bytes(),
+                None => {
+                    unnamed += 1;
+                    format!("sock-{unnamed}").into_bytes()
+                }
+            };
+            (name, number)
+        });
+        named.collect()
+    }
+
+    fn server_address(&self, at: usize, number: usize) -> Option<Vec<u8>> {
+        let shared = self.shared.upgrade()?;
+        let settings = shared.states.get(at)?.servers.get(number)?.settings();
+        let port = settings.port;
+        Some(match &settings.address {
+            Address::V4(ip) => format!("{ip}:{port}").into_bytes(),
+            Address::V6(ip) => format!("{}:{port}", format_ip(IpAddr::V6(*ip))).into_bytes(),
+            Address::Unix(path) => path.clone(),
+            Address::Abns(_) | Address::Abnsz(_) => Vec::new(),
+            _ => b"<unknown>".to_vec(),
+        })
+    }
+
+    fn command(
+        &self,
+        at: usize,
+        number: usize,
+        command: ServerCommand<'_>,
+    ) -> Option<Option<Vec<u8>>> {
+        let shared = self.shared.upgrade()?;
+        let server = (at, number);
+        let state = &shared.states.get(at)?.servers[number];
+        let message = |result: Result<(), &str>| result.err().map(|why| why.as_bytes().to_vec());
+        const BY: &[u8] = b", changed from Lua script";
+        Some(match command {
+            ServerCommand::MaxConn(text) => message(servers::new_max_conn(&shared, server, text)),
+            ServerCommand::Weight(text) => message(servers::new_weight(&shared, server, text)),
+            ServerCommand::Address(address, port) => Some(servers::update_address(
+                &shared,
+                server,
+                address,
+                port,
+                "Lua script",
+                true,
+            )),
+            ServerCommand::ShutSessions => {
+                let proxy = &shared.proxies[at];
+                state::shut_down_streams(proxy, &shared.states[at], number);
+                None
+            }
+            ServerCommand::Drain => {
+                servers::change(&shared, server, &DRAIN);
+                None
+            }
+            ServerCommand::Maintenance => {
+                servers::change(&shared, server, &MAINT);
+                None
+            }
+            ServerCommand::Ready => {
+                servers::change(&shared, server, &READY);
+                None
+            }
+            ServerCommand::CheckEnable(on) => {
+                let mut check = state.health.lock();
+                if check.configured {
+                    check.enabled = on;
+                }
+                None
+            }
+            ServerCommand::AgentEnable(on) => {
+                let mut agent = state.agent.lock();
+                if agent.configured {
+                    agent.enabled = on;
+                }
+                None
+            }
+            ServerCommand::CheckForce(to) => {
+                if shared.proxies[at].servers[number].tracked.is_none() {
+                    let to = match to {
+                        Forced::Up => Operational::Running,
+                        Forced::NoLb => Operational::Stopping,
+                        Forced::Down => Operational::Stopped,
+                    };
+                    checks::web_command(&shared, server, &[Change::Health(to)], BY);
+                }
+                None
+            }
+            ServerCommand::AgentForce(up) => {
+                if state.agent.lock().enabled {
+                    checks::force_agent(&shared, server, up, BY);
+                }
+                None
+            }
+        })
     }
 }

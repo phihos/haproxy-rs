@@ -21,7 +21,7 @@ mod peers;
 mod persistence;
 pub(crate) mod proxies;
 mod resolvers;
-mod servers;
+pub(crate) mod servers;
 mod sessions;
 pub(crate) use servers::weight;
 pub(crate) mod ssl;

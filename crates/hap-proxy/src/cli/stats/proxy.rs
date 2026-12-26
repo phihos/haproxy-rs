@@ -851,6 +851,77 @@ fn hidden_down(shared: &Shared, at: usize, server: usize, settings: &Settings) -
         || check.enabled && check.health == 0
 }
 
+/// The columns, apart from those of counters, which `stats_fill_*_line` of C writes for each kind of line.
+/// What it does not write stays in the buffer which `get_stats` of the scripts reads.
+const FRONTEND_WRITES: &[usize] = &[0, 1, 4, 5, 6, 17, 26, 27, 28, 32, 34, 35, 47, 75, 78, 104];
+const LISTENER_WRITES: &[usize] = &[0, 1, 4, 5, 6, 17, 26, 27, 28, 32, 73, 75, 112];
+const SERVER_WRITES: &[usize] = &[
+    0, 1, 2, 3, 4, 5, 6, 17, 18, 19, 20, 24, 25, 26, 27, 28, 29, 31, 32, 35, 36, 37, 38, 56, 57,
+    58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 88, 89, 90, 91, 92, 93,
+    95, 96, 97, 98, 99, 103, 113,
+];
+const BACKEND_WRITES: &[usize] = &[
+    0, 1, 2, 3, 4, 5, 6, 17, 18, 19, 20, 24, 26, 27, 28, 32, 35, 58, 59, 60, 61, 74, 75, 76, 90,
+    91, 92, 93, 99, 100, 101, 102,
+];
+
+/// What filling `line` puts into the buffer of a script: a number or a text, or nothing, which is also what
+/// a floating point number gives (`hlua_fcn_pushfield`).
+pub(crate) fn written(line: &Line) -> impl Iterator<Item = (usize, Option<Named>)> {
+    let writes = match line.kind {
+        TYPE_FE => FRONTEND_WRITES,
+        TYPE_BE => BACKEND_WRITES,
+        TYPE_SO => LISTENER_WRITES,
+        _ => SERVER_WRITES,
+    };
+    let columns = PROXY.iter().zip(&line.fields).enumerate();
+    columns
+        .filter(move |(at, (column, _))| column.counted != 0 || writes.contains(at))
+        .map(|(at, (_, field))| {
+            let value = field.as_ref().and_then(|field| match &field.value {
+                Value::S32(v) => Some(Named::Number((*v).into())),
+                Value::U32(v) => Some(Named::Number((*v).into())),
+                Value::U64(v) => Some(Named::Number((*v).into())),
+                Value::Str(v) => Some(Named::Text(v.clone())),
+                Value::Float(_) => None,
+            });
+            (at, value)
+        })
+}
+
+#[derive(Clone)]
+pub(crate) enum Named {
+    Number(i128),
+    Text(Vec<u8>),
+}
+
+/// The line of a frontend, backend, server or listener as `get_stats` of a script wants it.
+pub(crate) fn line_of(shared: &Shared, at: usize, object: Object) -> Line {
+    let now = shared.clock.now();
+    match object {
+        Object::Proxy if shared.proxies[at].caps.contains(Caps::BE) => {
+            let selection = Selection {
+                bound: None,
+                hide_maintenance: false,
+                hide_down: false,
+                legends: true,
+            };
+            backend_line(shared, at, now, &selection)
+        }
+        Object::Proxy => frontend_line(shared, at, now),
+        Object::Server(number) => server_line(shared, at, number, now, true),
+        Object::Listener(number) => listener_line(shared, at, number, now, true),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Object {
+    Proxy,
+    Server(usize),
+    /// Its place among the listeners.
+    Listener(usize),
+}
+
 pub(crate) fn write_line(out: &mut Vec<u8>, line: &Line, form: Form, size: usize) {
     let letter = match line.kind {
         TYPE_FE => 'F',
