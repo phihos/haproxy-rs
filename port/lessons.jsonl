@@ -107,3 +107,4 @@
 {"item": "reverse-http", "refusals": {"VTC fail": 1}, "lesson": "Four pairings of the two programs with the first bytes cut at every place, in one run, proved a protocol with two ends quickly: use the shape for every item where both ends are ours."}
 {"item": "spoe-runtime", "refusals": {}, "lesson": "A flaky test of upstream is no excuse until its failure rate is measured beside C's: ours failed twice as often, and that was a real difference in timing."}
 {"item": "splicing", "refusals": {}, "lesson": "Forcing a new option into the defaults of all existing case files found the one real difference: do that for every option which must not change what is seen."}
+{"item": "tls-early-data", "refusals": {}, "lesson": "Six tests in one item hid that three needed another feature: run each test's first failing step before planning, and split by what the step needs."}

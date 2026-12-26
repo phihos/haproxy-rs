@@ -1,5 +1,5 @@
 title = "TLS early data, generated certificates and the secrets of a session"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["tls-backend", "checks-agent"]
 touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/"]

@@ -401,9 +401,12 @@ reg-tests/ssl/ssl_curves.vtc
 reg-tests/ssl/ssl_curves_selection.vtc
 reg-tests/ssl/ssl_default_server.vtc
 reg-tests/ssl/ssl_frontend_samples.vtc
+reg-tests/ssl/ssl_generate_certificate.vtc
 reg-tests/ssl/ssl_server_samples.vtc
 reg-tests/ssl/ssl_simple_crt-list.vtc
 reg-tests/ssl/ssl_sni_auto.vtc
+reg-tests/ssl/tls12_0rtt_stateful.vtc
+reg-tests/ssl/tls12_0rtt_stateless.vtc
 reg-tests/ssl/tls12_resume_stateful.vtc
 reg-tests/ssl/tls12_resume_stateless.vtc
 reg-tests/ssl/tls13_resume_stateful.vtc
