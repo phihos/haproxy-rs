@@ -143,13 +143,18 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
         context: [b"'server ", &proxy.name[..], b"/", name, b"' : "].concat(),
     };
     messages.all(&said);
+    // A server which is not made gives up the `guid` its line has taken.
+    let drop_server = |runtime: &mut hap_config::dynamic::Runtime, why: Reply| {
+        runtime.forget_server(&proxy.name, name);
+        why
+    };
     let Some(mut server) = server else {
-        return Err(error(usermsgs::take()));
+        return Err(drop_server(runtime, error(usermsgs::take())));
     };
     if server.id == 0 {
         server.id = dynamic::free_id(proxy);
     }
-    server.tracked = tracked(client, at, &server)?;
+    server.tracked = tracked(client, at, &server).map_err(|why| drop_server(runtime, why))?;
     let number = proxy.servers.len();
     let made = shared.tls.servers.add(
         &shared.global,
@@ -158,13 +163,9 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
         &server,
         runtime.store(),
     );
-    if let Err(why) = made {
+    if let Err(why) = made.and_then(|()| checks::refusal_of(proxy, &server)) {
         messages.say("ALERT", why.as_bytes());
-        return Err(error(usermsgs::take()));
-    }
-    if let Err(why) = checks::refusal_of(proxy, &server) {
-        messages.say("ALERT", why.as_bytes());
-        return Err(error(usermsgs::take()));
+        return Err(drop_server(runtime, error(usermsgs::take())));
     }
     let tls = &shared.tls.certificates;
     tls.state().add_server(&shared.global, at, number, &server);

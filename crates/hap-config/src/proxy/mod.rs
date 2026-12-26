@@ -216,6 +216,8 @@ pub struct ServerRule {
 #[derive(Debug)]
 pub struct Proxy {
     /// Empty for a `defaults` section without a name.
+    /// What `guid` has named it.
+    pub guid: Option<Vec<u8>>,
     pub name: Vec<u8>,
     pub caps: Caps,
     pub file: Vec<u8>,
@@ -400,6 +402,7 @@ impl Proxy {
             binds: Vec::new(),
             servers: Slots::new(),
             server_defaults: ServerSettings::default(),
+            guid: None,
             named_defaults: Vec::new(),
             unnamed_defaults: false,
             default_backend: None,
@@ -705,7 +708,21 @@ impl Proxies {
             .map(|d| d.proxy.name.as_slice())
     }
 
-    /// Gives up the `guid` of a proxy which is gone.
+    /// Says anew what has `guid`.
+    pub(crate) fn own_guid(&mut self, guid: &[u8], owner: Vec<u8>) {
+        if let Some((_, held)) = self.guids.iter_mut().find(|(g, _)| g == guid) {
+            *held = owner;
+        }
+    }
+
+    /// Says anew what has the `guid` of `owner`, which has another name now.
+    pub(crate) fn rename_guid_owner(&mut self, owner: &[u8], to: Vec<u8>) {
+        if let Some((_, held)) = self.guids.iter_mut().find(|(_, o)| o == owner) {
+            *held = to;
+        }
+    }
+
+    /// Gives up the `guid` of what is gone.
     pub(crate) fn forget_guid(&mut self, owner: &[u8]) {
         self.guids.retain(|(_, o)| o != owner);
     }

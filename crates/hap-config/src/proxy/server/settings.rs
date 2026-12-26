@@ -299,9 +299,8 @@ pub struct Congestion {
 /// What the options of `server` and `default-server` lines set.
 #[derive(Debug, Clone)]
 pub struct ServerSettings {
-    /// Where its `guid` is among those taken; a second one on the line
-    /// replaces it.
-    pub guid: Option<usize>,
+    /// Its `guid`, which copies of the settings do not get.
+    pub guid: Option<Vec<u8>>,
     /// Some option has been written (`SRV_F_UMODIFIED`).
     pub modified: bool,
     pub weight: u16,
@@ -495,6 +494,7 @@ impl ServerSettings {
     pub(crate) fn inherit(&self) -> Self {
         let mut copy = self.clone();
         copy.pin_family();
+        copy.guid = None;
         copy.check.mux = None;
         copy.idle_ping = 0;
         copy.shard = 0;

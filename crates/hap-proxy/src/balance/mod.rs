@@ -203,6 +203,7 @@ fn identity(server: &Server) -> Identity {
     Identity {
         id: server.id,
         hash_key: server.settings.hash_key,
+        guid: server.settings.guid.as_deref().map(Into::into),
         address: server.resolved.or_else(|| server.address.address.ip()),
         port: server.address.port as u16,
     }

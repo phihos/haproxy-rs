@@ -34,6 +34,11 @@ pub(crate) fn said(diag: &Diagnostics) -> Vec<Said> {
         .collect()
 }
 
+/// What `guid_name()` calls a server.
+fn server_owner(backend: &[u8], name: &[u8]) -> Vec<u8> {
+    [b"server ", backend, b"/", name].concat()
+}
+
 pub struct Runtime {
     pub(crate) facts: Facts,
     pub(crate) env: Environment,
@@ -178,6 +183,18 @@ impl Runtime {
     /// A backend of this name is gone.
     pub fn forget_backend(&mut self, name: &[u8]) {
         self.proxies.forget_guid(&[b"backend ", name].concat());
+    }
+
+    /// The server `name` of `backend` is gone, or was never made: its
+    /// `guid` is free again.
+    pub fn forget_server(&mut self, backend: &[u8], name: &[u8]) {
+        self.proxies.forget_guid(&server_owner(backend, name));
+    }
+
+    /// A server of `backend` is called `to` now.
+    pub fn rename_server(&mut self, backend: &[u8], from: &[u8], to: &[u8]) {
+        let (from, to) = (server_owner(backend, from), server_owner(backend, to));
+        self.proxies.rename_guid_owner(&from, to);
     }
 
     /// The numbers of the proxies of `log-forward` sections, which `add

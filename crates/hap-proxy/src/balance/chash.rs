@@ -26,6 +26,7 @@ const WEIGHT_RANGE: u32 = 4096;
 pub(super) struct Identity {
     pub id: u32,
     pub hash_key: HashKey,
+    pub guid: Option<std::sync::Arc<[u8]>>,
     pub address: Option<IpAddr>,
     pub port: u16,
 }
@@ -36,8 +37,8 @@ impl Identity {
     fn key(&self) -> u32 {
         let by_id = self.id.wrapping_mul(WEIGHT_RANGE);
         match self.hash_key {
-            // A start refuses `guid`, and without one C goes by the id.
-            HashKey::Id | HashKey::Guid => by_id,
+            HashKey::Id => by_id,
+            HashKey::Guid => self.guid.as_ref().map_or(by_id, |guid| xxh32(guid, 0)),
             HashKey::Id32 => full_hash(self.id.to_be()),
             HashKey::Address | HashKey::AddressPort => {
                 let seed = match self.hash_key {
@@ -314,6 +315,7 @@ mod tests {
         Identity {
             id,
             hash_key,
+            guid: None,
             address: Some([127, 0, 0, 1].into()),
             port: 80,
         }

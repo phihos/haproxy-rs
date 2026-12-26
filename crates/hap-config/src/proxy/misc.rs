@@ -304,16 +304,19 @@ pub(super) fn guid(line: &mut Line) -> Outcome {
     }
     let owner = guid_owner(line.proxy);
     let guids = &mut line.context.proxies.guids;
+    let proxy = &mut *line.proxy;
     // A proxy that has one already gets the new one in its place, and C does
     // not look whether another has it.
     if let Some((guid, _)) = guids.iter_mut().find(|(_, o)| *o == owner) {
         *guid = value.to_vec();
+        proxy.guid = Some(value.to_vec());
         return Ok(());
     }
     if let Some((_, other)) = guids.iter().find(|(g, _)| g == value) {
         return failed(&[b"duplicate entry with ", other]);
     }
     guids.push((value.to_vec(), owner));
+    proxy.guid = Some(value.to_vec());
     Ok(())
 }
 

@@ -170,6 +170,9 @@ pub fn rename(shared: &Shared, server: (usize, usize), to: &[u8]) -> Result<(), 
     }
     let old = current.to_vec();
     proxy.servers[at].name.rename(to.to_vec());
+    if let Some(runtime) = shared.runtime.lock().as_mut() {
+        runtime.rename_server(&proxy.name, &old, to);
+    }
     crate::lua::events::altered(shared, server, hap_lua::api::kind::SERVER_NAME);
     notice(
         shared,
@@ -220,6 +223,10 @@ pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
     if let Some((p, s)) = tracked {
         let trackers = &shared.states[p].servers[s].trackers;
         trackers.lock().retain(|&t| t != (backend, at));
+    }
+    if let Some(runtime) = shared.runtime.lock().as_mut() {
+        let proxy = &shared.proxies[backend];
+        runtime.forget_server(&proxy.name, &proxy.servers[at].name);
     }
     shared.proxies[backend].servers.remove(at);
     shared.states[backend].servers.remove(at);

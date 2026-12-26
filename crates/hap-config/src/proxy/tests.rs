@@ -247,3 +247,25 @@ fn an_unnamed_default_server_without_an_option_is_dropped() {
         .collect();
     assert_eq!(listed, [0, 0, 0, 1]);
 }
+
+#[test]
+fn guids_of_servers() {
+    let (parser, _, _) = load(
+        "defaults\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n\
+         backend b\n guid first\n guid second\n server a 127.0.0.1:1 guid g\n\
+         server c 127.0.0.1:1 from srv:a\n server-template t 2 127.0.0.1:1 guid h\n",
+    );
+    let backend = &parser.proxies.list[0];
+    assert_eq!(backend.guid.as_deref(), Some(&b"second"[..]));
+    let guids: Vec<Option<&[u8]>> = backend
+        .servers
+        .iter()
+        .map(|s| s.settings.guid.as_deref())
+        .collect();
+    // Copies of the settings have none, nor does the template's second.
+    assert_eq!(guids, [Some(&b"g"[..]), None, Some(&b"h"[..]), None]);
+    let taken = |guid: &[u8]| parser.proxies.guid_refusal(guid);
+    assert_eq!(taken(b"g"), b"duplicate entry with server b/a");
+    assert_eq!(taken(b"h"), b"duplicate entry with server b/t1");
+    assert_eq!(taken(b"second"), b"duplicate entry with backend b");
+}

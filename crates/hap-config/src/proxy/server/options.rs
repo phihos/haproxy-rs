@@ -122,7 +122,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("enabled", 0, enabled).served(),
     keyword("error-limit", 1, error_limit).served(),
     keyword("from", 1, from),
-    keyword("guid", 1, guid).not_in_default_server(),
+    keyword("guid", 1, guid).served().not_in_default_server(),
     keyword("ws", 1, websocket).served(),
     keyword("hash-key", 1, hash_key).served(),
     keyword("id", 1, id).served().not_in_default_server(),
@@ -322,12 +322,11 @@ fn guid(t: &mut Target) -> Result<(), Problem> {
         ));
     }
     // C does not look whether another has the new one.
-    if let Some((taken, _)) = t
-        .settings
-        .guid
-        .and_then(|at| t.context.proxies.guids.get_mut(at))
+    if let Some(old) = &t.settings.guid
+        && let Some((taken, _)) = t.context.proxies.guids.iter_mut().find(|(g, _)| g == old)
     {
-        *taken = guid;
+        taken.clone_from(&guid);
+        t.settings.guid = Some(guid);
         return Ok(());
     }
     if let Some((_, owner)) = t.context.proxies.guids.iter().find(|(g, _)| *g == guid) {
@@ -342,7 +341,7 @@ fn guid(t: &mut Target) -> Result<(), Problem> {
         t.name.unwrap_or(t.statement.arg(1)),
     ]
     .concat();
-    t.settings.guid = Some(t.context.proxies.guids.len());
+    t.settings.guid = Some(guid.clone());
     t.context.proxies.guids.push((guid, owner));
     Ok(())
 }

@@ -1005,6 +1005,15 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             let message = already_defined(&name, other);
             return Err(reject(line, prefix, &message));
         }
+        // A template's `guid` is its first server's, whose name is known
+        // only now.
+        if number == 0
+            && kind == Kind::Template
+            && let Some(guid) = &parsed.settings.guid
+        {
+            let owner = [b"server ", &line.proxy.name[..], b"/", &name].concat();
+            line.context.proxies.own_guid(guid, owner);
+        }
         line.proxy.servers.push(Server {
             name: name.into(),
             id: if number == 0 { parsed.id } else { 0 },
@@ -1019,6 +1028,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
                 let mut settings = parsed.settings.clone();
                 settings.resolve.written = true;
                 if number > 0 {
+                    settings.guid = None;
                     settings.starts_at_rise = true;
                     settings.added_health = 0;
                     settings.starts_down = false;
