@@ -316,7 +316,7 @@ async fn connect(
         port,
         name,
         proxy: proxy.clone(),
-        source,
+        source: source.and_then(|s| s.0),
         mark: None,
         tos: None,
     };
@@ -334,7 +334,7 @@ async fn connect(
     }
     let tls = server::tls::attempt(&shared, stream, server, &proxy);
     let lease = Lease::new(&shared, place, key, false);
-    let options = connect_options(stream, server, source);
+    let options = connect_options(stream, server, source.and_then(|s| s.0));
     stream.count_connection(false);
     let mut opening = server::Opening::new(tls);
     let limit = stream.timeouts.connect();

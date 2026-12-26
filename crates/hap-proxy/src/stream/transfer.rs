@@ -493,7 +493,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         // What the server is told of the client is part of what the
         // connection is.
         proxy: header,
-        source,
+        source: source.and_then(|s| s.0),
         mark: stream.bc_mark,
         tos: stream.bc_tos,
     };
@@ -580,7 +580,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
     let lease = Lease::new(&shared, place, key, private);
-    let options = connect_options(stream, server, source);
+    let options = connect_options(stream, server, source.and_then(|s| s.0));
     if backend.servers[server].settings.quic {
         return connected_over_quic(stream, client, lease, tls, &options).await;
     }
@@ -679,6 +679,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         )
         .await
     };
+    if let Some(taken) = source {
+        stream.record.source_address = Some(taken.logged());
+    }
     if expired && matches!(opened, Ok(_) | Err(server::Failure::Aborted)) {
         stream.end(b"cC");
         stream.status = 400;

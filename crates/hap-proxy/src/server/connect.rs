@@ -12,6 +12,7 @@ use hap_config::proxy::{Mode, Proxy, Server};
 use hap_core::addr::{Address, ParsedAddr};
 use hap_core::ip::parse_ipv4_unchecked;
 use hap_net::{ConnectError, ConnectOptions, PortRange, Priority, SourceBind, Transparent};
+use hap_sample::logformat::LogAddress;
 
 use super::state::ServerState;
 use crate::runtime::Shared;
@@ -60,6 +61,17 @@ pub(crate) fn port_range(settings: &ServerSettings) -> Option<Arc<PortRange>> {
     Some(PortRange::new(low, high))
 }
 
+/// What `usesrc` puts in place of our address; `None` inside for one which is
+/// no internet address, such as that of a client of a UNIX socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TakenOver(pub Option<SocketAddr>);
+
+impl TakenOver {
+    pub(crate) fn logged(self) -> LogAddress {
+        self.0.map_or(LogAddress::Unix, LogAddress::Ip)
+    }
+}
+
 /// An address that `usesrc` needs and the request does not give
 /// (`SRV_STATUS_INTERNAL`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,22 +101,24 @@ fn inet(address: &ParsedAddr) -> Option<SocketAddr> {
 }
 
 /// The address the connection is to be made from in place of ours, which is
-/// part of what the connection is. `None` without `usesrc`, and where the
-/// address is no internet address.
+/// part of what the connection is and what `bc_src` and `%Bi` say of it, also
+/// if the socket is bound to another one. `None` without `usesrc`.
 pub fn taken_over(
     backend: &Proxy,
     server: &Server,
     request: &Request<'_>,
-) -> Result<Option<SocketAddr>, NoAddress> {
+) -> Result<Option<TakenOver>, NoAddress> {
     let Some(source) = source(Some(backend), &server.settings) else {
         return Ok(None);
     };
     Ok(match source.usesrc {
         None => None,
-        Some(UseSource::Address(address)) => inet(address),
-        Some(UseSource::Client) => request.client,
+        Some(UseSource::Address(address)) => Some(TakenOver(inet(address))),
+        Some(UseSource::Client) => Some(TakenOver(request.client)),
         // The port is always zero, or it would be part of the key.
-        Some(UseSource::ClientIp) => request.client.map(|a| SocketAddr::new(a.ip(), 0)),
+        Some(UseSource::ClientIp) => Some(TakenOver(
+            request.client.map(|a| SocketAddr::new(a.ip(), 0)),
+        )),
         Some(UseSource::Header { .. }) => {
             let Some((name, occurrence)) = source.header.filter(|h| h.1 != 0 && request.http)
             else {
@@ -112,7 +126,7 @@ pub fn taken_over(
             };
             let value = (request.header)(name, occurrence).ok_or(NoAddress)?;
             let ip = Ipv4Addr::from(parse_ipv4_unchecked(&value));
-            Some(SocketAddr::new(ip.into(), 0))
+            Some(TakenOver(Some(SocketAddr::new(ip.into(), 0))))
         }
     })
 }
@@ -217,7 +231,7 @@ pub(crate) fn report(shared: &Shared, backend: &Proxy, error: ConnectError) {
 pub(crate) fn taken_over_from(
     stream: &Stream<'_>,
     server: usize,
-) -> Result<Option<SocketAddr>, NoAddress> {
+) -> Result<Option<TakenOver>, NoAddress> {
     let backend = &stream.shared.proxies[stream.backend];
     let request = &stream.request;
     let header = |name: &[u8], occurrence| {
@@ -246,7 +260,7 @@ mod tests {
     use super::*;
     use crate::tests::TestSystem;
 
-    fn taken(text: &str, client: &str, header: &str) -> Result<Option<SocketAddr>, NoAddress> {
+    fn taken(text: &str, client: &str, header: &str) -> Result<Option<TakenOver>, NoAddress> {
         let config = format!("defaults\n mode http\nbackend b\n {text}\n");
         let mut parser = Parser::new(
             Facts::of_this_build(Default::default()),
@@ -278,7 +292,7 @@ mod tests {
 
     #[test]
     fn what_usesrc_takes_over() {
-        let at = |a: &str| Ok(a.parse().ok());
+        let at = |a: &str| Ok(Some(TakenOver(a.parse().ok())));
         let line = "server a 127.0.0.1:80 source 0.0.0.0 usesrc client";
         assert_eq!(taken(line, "10.0.0.1:4000", ""), at("10.0.0.1:4000"));
         let line = "server a 127.0.0.1:80 source 0.0.0.0 usesrc clientip";

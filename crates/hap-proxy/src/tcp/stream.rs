@@ -458,7 +458,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             stream.count_no_address();
             return Next::End;
         };
-        let options = connect_options(stream, server, source);
+        let options = connect_options(stream, server, source.and_then(|s| s.0));
         let settings = state.servers[server].settings();
         stream.count_connection(false);
         let destination = stream.client.destination;
@@ -470,7 +470,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             port,
             name: None,
             proxy: header,
-            source,
+            source: source.and_then(|s| s.0),
             mark: stream.bc_mark,
             tos: stream.bc_tos,
         };
@@ -513,6 +513,9 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                 }
             }
         };
+        if let Some(taken) = source {
+            stream.record.source_address = Some(taken.logged());
+        }
         stream.server_conn = opening.connection(opened.as_ref().ok());
         if let Some(connection) = &mut stream.server_conn {
             connection.mux = crate::server::ServerMux::Raw;
