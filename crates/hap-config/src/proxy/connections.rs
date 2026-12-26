@@ -525,12 +525,14 @@ fn source(line: &mut Line) -> Outcome {
                     UseSource::Address(address)
                 };
                 line.proxy.connections.source.usesrc = Some(from);
+                line.context.global.net_admin_needed = true;
             }
             b"interface" => {
                 if value.is_empty() {
                     return Err(alert(&[b"'", keyword, b"' : missing interface name."]));
                 }
                 line.proxy.connections.source.interface = Some(value.to_vec());
+                line.context.global.net_admin_needed = true;
             }
             _ => {
                 return Err(alert(&[
