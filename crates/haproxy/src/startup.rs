@@ -148,6 +148,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         threads,
         listening,
     );
+    // The sessions of the peers of a section do not count against `maxconn`,
+    // and have their descriptors besides.
+    let of_sections = peers.list.iter().filter(|p| p.frontend.is_some());
+    input.sockets += of_sections.map(|p| 3 * p.peers.len() as i64).sum::<i64>();
     let enabled = || proxies.list.iter().filter(|p| !p.disabled);
     let binds = enabled().any(|p| p.binds.iter().any(|b| b.tls.enabled));
     let servers = enabled().any(|p| p.servers.iter().any(|s| s.settings.ssl.enabled == 1));

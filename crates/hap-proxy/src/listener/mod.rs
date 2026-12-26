@@ -327,10 +327,7 @@ fn count(shared: &Shared, socket: &Socket) {
             section.accepted.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        Owner::Peers { .. } => {
-            totals.conn_rate.count(now);
-            return;
-        }
+        Owner::Peers { .. } => return,
     };
     totals.conn_rate.count(now);
     drop(totals);

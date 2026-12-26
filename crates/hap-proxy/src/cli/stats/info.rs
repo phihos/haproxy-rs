@@ -223,12 +223,19 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     set(inf::STOPPING, Field::u32(GAUGE, shared.stopping().into()));
     let listeners = shared.listeners.len() as u64;
     // C counts one job of its own besides (a subscription to events).
-    let jobs = load(&shared.jobs) + listeners + 1;
+    let jobs = load(&shared.jobs) + listeners + 1 + load(&shared.peers.counts.outgoing);
     set(inf::JOBS, Field::u32(GAUGE, jobs));
     set(inf::UNSTOPPABLE_JOBS, Field::u32(GAUGE, 0));
     set(inf::LISTENERS, Field::u32(GAUGE, listeners));
-    set(inf::ACTIVE_PEERS, Field::u32(GAUGE, 0));
-    set(inf::CONNECTED_PEERS, Field::u32(GAUGE, 0));
+    let peers = &shared.peers.counts;
+    set(
+        inf::ACTIVE_PEERS,
+        Field::u32(GAUGE, load(&peers.active).into()),
+    );
+    set(
+        inf::CONNECTED_PEERS,
+        Field::u32(GAUGE, load(&peers.connected).into()),
+    );
     set(
         inf::DROPPED_LOGS,
         Field::u32(GAUGE, shared.logs.dropped.load(Ordering::Relaxed)),

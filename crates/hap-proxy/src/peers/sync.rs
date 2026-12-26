@@ -192,6 +192,7 @@ fn create(section: &Section, peer: &mut Peer, at: usize, stopping: bool, now: u3
         tls: false,
     });
     section.counts.active.fetch_add(1, Ordering::Relaxed);
+    section.counts.outgoing.fetch_add(1, Ordering::Relaxed);
     Connect { at, id, notify }
 }
 

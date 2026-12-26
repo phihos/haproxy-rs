@@ -16,6 +16,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use super::teach::{Output, Stop, Teaching};
 use super::wire::{self, Framed};
 use super::{AppState, LearnState, Peer, Section, SessionRef, flag, learn};
+use crate::log::receive::Stream;
 use crate::runtime::Shared;
 
 /// The timeouts C gives its frontend of peers.
@@ -172,6 +173,7 @@ pub(crate) async fn accepted(
     mut transport: Transport,
     tls: bool,
 ) {
+    let _stream = Stream::new(&shared);
     let mut input = Input::new(shared.global.tune.bufsize as usize);
     let Ok(found) = hello(&section, &mut transport, &mut input).await else {
         close(&mut transport).await;
@@ -262,6 +264,9 @@ pub(super) async fn outgoing(
     id: u64,
     notify: Arc<Notify>,
 ) {
+    // What C connects with is a stream, and counts as a connection made.
+    let _stream = Stream::new(&shared);
+    shared.totals.lock().connections += 1;
     let current = || is_current(&section.state.lock().peers[at], id);
     // One which is replaced meanwhile still connects and says hello: C has
     // written it into the buffer of the stream, which outlives its applet.

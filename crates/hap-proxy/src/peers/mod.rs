@@ -200,6 +200,9 @@ pub(crate) struct Counts {
     pub active: AtomicU32,
     /// Those past the handshake (`connected_peers`).
     pub connected: AtomicU32,
+    /// Those this process has made, which `show info` counts among its jobs
+    /// (those accepted are counted as connections).
+    pub outgoing: AtomicU32,
 }
 
 /// One `peers` section.
@@ -497,6 +500,9 @@ impl Section {
         let Some(session) = peer.session.take() else {
             return;
         };
+        if !session.accepted {
+            self.counts.outgoing.fetch_sub(1, Ordering::Relaxed);
+        }
         if session.connected {
             self.counts.connected.fetch_sub(1, Ordering::Relaxed);
         }

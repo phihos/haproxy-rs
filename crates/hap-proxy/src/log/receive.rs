@@ -366,10 +366,10 @@ async fn messages(
 }
 
 /// The place of a connection among the streams, which `show info` counts.
-struct Stream<'a>(&'a Shared);
+pub(crate) struct Stream<'a>(&'a Shared);
 
 impl Stream<'_> {
-    fn new(shared: &Shared) -> Stream<'_> {
+    pub(crate) fn new(shared: &Shared) -> Stream<'_> {
         let mut totals = shared.totals.lock();
         totals.streams += 1;
         totals.current_streams += 1;
