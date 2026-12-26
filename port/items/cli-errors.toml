@@ -11,4 +11,5 @@ Left by cli-rest. `show errors [backend|frontend] [request|response]`: the H1 pa
 Counters nobody feeds or nobody has compared: h1_* columns (total connections and streams, bytes in and out), qcur, qmax, idle connections, comp_*, cache_*, ssl_*, TotalBytesOut of show info. Compare `show stat` and `show info` after traffic of each kind, field by field, and name what differs.
 `option contstats`: bytes counted while a stream runs. Health checks use the built-in trusted profile, so `set http-hardening trusted` does not reach them.
 Proof: compare-cli under traffic; requests a second before and after with release builds.
+From fastcgi: `show errors` has to capture invalid FastCGI responses too (mux_fcgi.c: fcgi_strm_capture_bad_message).
 """
