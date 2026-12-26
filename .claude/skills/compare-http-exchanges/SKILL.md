@@ -235,7 +235,8 @@ and across `core.httpclient` calls). A script's local variable which still refer
 ## What a request costs
 
 `scripts/reqcost.py <haproxy> keep|close` prints processor time per request, which holds still on a shared machine
-where requests a second do not. To measure an older commit, `git archive <commit> | tar -x` into a scratch directory
+where requests a second do not, and with `ir` instructions per request under valgrind, which hold still to a
+fraction of a percent under any load. To measure an older commit, `git archive <commit> | tar -x` into a scratch directory
 and build there with a `CARGO_TARGET_DIR` of your own; `touch` every `.rs` file of each tree first, or cargo takes the
 build of the tree before for fresh (the files carry the commit's time).
 
