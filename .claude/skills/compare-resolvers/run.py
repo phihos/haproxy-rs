@@ -1,5 +1,5 @@
 """Starts a proxy against the scripted name server and asks its stats socket."""
-import os, socket, subprocess, time
+import atexit, os, socket, subprocess, time
 
 
 def free_port():
@@ -22,6 +22,7 @@ class Proxy:
             [os.path.abspath(binary), "-f", path, "-db", *args],
             stdout=open(os.path.join(directory, "stdout"), "w"),
             stderr=open(self.stderr, "w"))
+        atexit.register(self.stop)  # also where the script dies
         for _ in range(200):
             if os.path.exists(self.socket) or self.process.poll() is not None:
                 break
