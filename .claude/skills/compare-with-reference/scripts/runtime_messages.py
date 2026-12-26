@@ -10,9 +10,11 @@ error are compared with ports, pointers and times masked.
 import subprocess, sys, socket, time, tempfile, os, re, difflib
 def port():
     s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); return p
-def run(exe, cfg, reqs):
+def run(exe, cfg, reqs, files={}):
     d=tempfile.mkdtemp(prefix="rules-rt-")
     p,p2=port(),port()
+    for name, text in files.items():
+        open(d+"/"+name,"w").write(text)
     open(d+"/c.cfg","w").write(cfg.replace("{d}",d).replace("{p2}",str(p2)).replace("{p}",str(p)))
     out=open(d+"/out","w+")
     h=subprocess.Popen([exe,"-db","-f",d+"/c.cfg"],stdout=out,stderr=out)
@@ -80,15 +82,22 @@ backend t
     stick-table type ip size 10 store gpc(2),gpt(3)
 """, ["GET / HTTP/1.0\\r\\n\\r\\n", "GET / HTTP/1.0\\r\\nx: 3\\r\\ny: 4\\r\\n\\r\\n", "cli:show table t"])
 
+# http_htx.c: post_check_errors(), which -c does not get to
+CASES["errorfile-overruns"] = (HEAD + """frontend f
+    bind 127.0.0.1:{p}
+    errorfile 500 {d}/big.http
+    http-request return status 200
+""", ["GET / HTTP/1.0\\r\\n\\r\\n"], {"big.http": "HTTP/1.1 500 x\r\n\r\n" + "a" * 15800})
+
 
 def main():
     args = [a for a in sys.argv[1:] if a != "-v"]
     ref, ours, names = args[0], args[1], args[2:]
     differ = 0
-    for name, (cfg, reqs) in CASES.items():
+    for name, (cfg, reqs, *files) in CASES.items():
         if names and name not in names:
             continue
-        a, b = run(os.path.abspath(ref), cfg, reqs), run(os.path.abspath(ours), cfg, reqs)
+        a, b = (run(os.path.abspath(exe), cfg, reqs, *files) for exe in (ref, ours))
         d = list(difflib.unified_diff(a.split("\n"), b.split("\n"), "ref", "ours", lineterm="", n=2))
         differ += bool(d)
         print(name, "DIFFERS" if d else "same")
