@@ -1,5 +1,5 @@
 title = "Regular expressions with recursion and backtracking verbs"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["regex-translate"]
 touches = ["crates/hap-sample/src/regex/"]
