@@ -34,6 +34,8 @@ const QUERY_LIFE: Duration = Duration::from_secs(5);
 const IDLE_PERIOD: Duration = Duration::from_secs(5);
 /// Before a session which broke connects again.
 const RECONNECT: Duration = Duration::from_secs(1);
+/// What the queries waiting for room to be sent may take (`dns_ring_new()`).
+const WAITING: usize = 2 * (MAX_MESSAGE + 5);
 
 /// An address a name server is reached at.
 #[derive(Debug, Clone)]
@@ -141,6 +143,19 @@ impl Socket {
             Socket::Unix(socket) => socket.try_recv(into),
         }
     }
+}
+
+/// Keeps a query for later, at the cost of the oldest where the room is used
+/// up (`dns_ring_write()`).
+fn keep_waiting(waiting: &mut VecDeque<Vec<u8>>, query: &[u8]) {
+    let mut taken: usize = waiting.iter().map(Vec::len).sum();
+    while taken + query.len() > WAITING {
+        let Some(oldest) = waiting.pop_front() else {
+            break;
+        };
+        taken -= oldest.len();
+    }
+    waiting.push_back(query.to_vec());
 }
 
 /// Sends the queries which found no room, in order.
@@ -316,13 +331,13 @@ impl<D: Deliver> Net<D> {
             }
         };
         if !datagram.waiting.borrow().is_empty() {
-            datagram.waiting.borrow_mut().push_back(query.to_vec());
+            keep_waiting(&mut datagram.waiting.borrow_mut(), query);
             return true;
         }
         match socket.send(query) {
             Ok(_) => count(&counters.sent),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                datagram.waiting.borrow_mut().push_back(query.to_vec());
+                keep_waiting(&mut datagram.waiting.borrow_mut(), query);
                 spawn_local(flush(socket, datagram.clone(), counters.clone()));
             }
             Err(_) => {
@@ -625,5 +640,23 @@ impl<D: Deliver> Connection<D> {
                 .borrow_mut()
                 .release_slots(self.id, expired);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_waits_is_bounded() {
+        let mut waiting = VecDeque::new();
+        for i in 0..10_000u32 {
+            keep_waiting(&mut waiting, &[i as u8; 100]);
+        }
+        assert_eq!(waiting.len(), WAITING / 100);
+        assert_eq!(
+            waiting.back().and_then(|q| q.first()),
+            Some(&(9999u32 as u8))
+        );
     }
 }
