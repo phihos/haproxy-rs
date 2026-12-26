@@ -155,8 +155,9 @@ struct Dump {
     item: usize,
     /// The next series of the metric is to be preceded by its help and type.
     header: bool,
-    /// The listeners with counters of each proxy, for the part about them.
-    listeners: Vec<Vec<usize>>,
+    /// The listeners with counters and their proxies, in the order of the proxies, for the part
+    /// about them.
+    listeners: Vec<(usize, usize)>,
     /// The fields of `show info`, as they were when the answer began.
     info: Vec<Option<Field>>,
     /// The modules to show, and what the one at hand is about.
@@ -278,6 +279,8 @@ impl Dump {
     /// Makes ready for `self.part`, which has no metrics if it is not asked for.
     fn enter(&mut self, shared: &Shared) {
         self.metrics.clear();
+        // What a part has read for itself is not kept through the others.
+        (self.info, self.listeners) = (Vec::new(), Vec::new());
         (self.metric, self.proxy, self.item, self.header) = (0, 0, 0, true);
         if self.query.scopes & self.part.scope() == 0 {
             return;
@@ -299,15 +302,14 @@ impl Dump {
             }
             Part::Frontend => self.proxy_metrics(FE),
             Part::Listener => {
-                self.listeners = vec![Vec::new(); shared.proxies.len()];
                 for (at, listener) in shared.listeners.iter().enumerate() {
                     if let crate::Owner::Frontend { proxy, .. } = listener.owner
-                        && let Some(found) = self.listeners.get_mut(proxy)
                         && counted_listeners(shared, proxy)
                     {
-                        found.push(at);
+                        self.listeners.push((proxy, at));
                     }
                 }
+                self.listeners.sort_unstable();
                 self.proxy_metrics(LI);
             }
             Part::Backend => self.proxy_metrics(BE),
@@ -550,9 +552,16 @@ impl Dump {
             && !proxy.disabled
             && proxy.uuid != 0
             && proxy.caps.contains(cap);
+        let first = match self.part {
+            Part::Listener => self.listeners.partition_point(|&(proxy, _)| proxy < at),
+            _ => 0,
+        };
         let items = match self.part {
             _ if !shown => 0,
-            Part::Listener => self.listeners.get(at).map_or(0, Vec::len),
+            Part::Listener => self.listeners[first..]
+                .iter()
+                .take_while(|&&(proxy, _)| proxy == at)
+                .count(),
             Part::Server => proxy.servers.len(),
             _ => 1,
         };
@@ -627,7 +636,7 @@ impl Dump {
                 Side::Server(item)
             }
             _ => {
-                let listener = self.listeners[at][item];
+                let (_, listener) = self.listeners[first + item];
                 listener_name = listener_name_of(shared, proxy, listener);
                 labels.push(("listener", &listener_name));
                 Side::Listener(listener)
