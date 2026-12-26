@@ -8,7 +8,7 @@ case, the server, the counters of its resolvers section and its log lines.
 Each case is a `resolvers` section and a backend of its own, so that what
 differs is found. `--only N` runs case N of the seed alone and prints both
 sides."""
-import argparse, concurrent.futures, difflib, os, random, re, shutil, struct, sys, tempfile, threading, time
+import argparse, concurrent.futures, difflib, json, os, random, re, shutil, struct, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dns import *
@@ -307,14 +307,25 @@ def main():
             return
         rounds = [list(range(i * args.cases, (i + 1) * args.cases)) for i in range(args.rounds)]
         total = []
+        sample = {"cases": [], "reached": [], "differ": [], "crashed": []}
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            for differ, _ in pool.map(lambda r: compare(args, r[0], r[1], directory), enumerate(rounds)):
+            for round_, (differ, sides) in enumerate(pool.map(lambda r: compare(args, r[0], r[1], directory), enumerate(rounds))):
                 total += differ
+                for case in rounds[round_]:
+                    sample["cases"].append(case)
+                    # The point: the reference counted an answer of its name server.
+                    if any(re.search(r"(valid|update|cname|cname_error|any_err|nx|refused|other|invalid|too_big|truncated|outdated):\s+[1-9]", line)
+                           for line in sides[0].get(case, [])):
+                        sample["reached"].append(case)
+                    if "dead" in sides[0]:
+                        sample["crashed"].append(case)
+                sample["differ"] += [key for key, _ in differ if key != "dead"]
         for key, text in total[:8]:
             print("== case", key)
             print(text)
         print("%d of %d cases differ: %s" % (len(total), args.cases * args.rounds,
                                              [k for k, _ in total][:40]))
+        print("SAMPLE " + json.dumps(sample))
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 

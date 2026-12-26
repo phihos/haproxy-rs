@@ -111,10 +111,13 @@ if __name__=="__main__":
     transports=sys.argv[5:] or ["udp","tcp"]
     end=time.time()+seconds; seed=first; bad=0
     count=collections.Counter()
+    sample=Sample()
     while True:
         t=transports[seed%len(transports)]
         a,algo=run(ref,seed,f"a{seed}",t); b,_=run(ours,seed,f"b{seed}",t)
         messages=[x for x in a if len(x)==3]
+        # The point: a server of the reference got a message.
+        sample.add(seed, any(x[2] for x in messages), a!=b)
         count[(t,algo,"sent")]+=len(messages); count[(t,algo,"arrived")]+=sum(1 for x in messages if x[2])
         if a!=b:
             bad+=1
@@ -125,6 +128,7 @@ if __name__=="__main__":
             else: print("  lengths",len(a),len(b),repr((a[len(b):] or b[len(a):])[0])[:600])
         shutil.rmtree(f"{D}/a{seed}",True); shutil.rmtree(f"{D}/b{seed}",True)
         seed+=1
-        if time.time()>=end or bad>=4: break
+        if sample.over(seed-first, end, bad): break
     for k in sorted(count,key=str): print(*k,count[k])
     print(seed-first,"runs,",bad,"differ")
+    sample.print()

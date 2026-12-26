@@ -1,5 +1,5 @@
 """Proxies, the CLI and the masking of what changes from run to run."""
-import atexit, os, re, resource, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import atexit, json, os, re, resource, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 sys.dont_write_bytecode = True
 resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
 # A directory of this run: unix socket paths have to be short.
@@ -43,3 +43,18 @@ def mask(b):
     b=re.sub(rb"(mytag|haproxy) \d+ ",rb"\1 PID ",b)
     b=re.sub(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\n",b"ISODATE.\n",b)
     return b
+
+class Sample:
+    """The last line of a run, for compare-with-reference/scripts/sample_runtime.py. `ROUNDS=n` in the
+    environment: so many seeds, whatever differs, instead of a time."""
+    def __init__(self):
+        self.rounds=int(os.environ.get("ROUNDS","0"))
+        self.lines={"cases":[],"reached":[],"differ":[],"crashed":[]}
+    def add(self, seed, reached, differs):
+        self.lines["cases"].append(seed)
+        if reached: self.lines["reached"].append(seed)
+        if differs: self.lines["differ"].append(seed)
+    def over(self, done, end, bad):
+        return done>=self.rounds if self.rounds else time.time()>=end or bad>=4
+    def print(self):
+        if self.rounds: print("SAMPLE "+json.dumps(self.lines))

@@ -11,7 +11,7 @@ those messages to one instance of each. With --tls the section listens with
 TLS, the messages are damaged the same way inside it, and now and then a byte
 of a record is damaged too.
 """
-import argparse, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, time
+import argparse, json, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -348,6 +348,7 @@ def main():
     ap.add_argument("--split", action="store_true", help="send in pieces")
     ap.add_argument("--tls", action="store_true", help="speak to them through TLS")
     ap.add_argument("--keep-going", type=int, default=3)
+    ap.add_argument("--cases", type=int, default=0, help="so many connections instead of a time, and a SAMPLE line")
     args = ap.parse_args()
     reference, ours = os.path.abspath(args.reference), os.path.abspath(args.ours)
     keys = tempfile.mkdtemp(prefix="peers-hostile-keys-")
@@ -358,10 +359,13 @@ def main():
     rng = random.Random(args.seed)
     pair = [Instance(reference), Instance(ours)]
     failed = cases = 0
-    end = time.time() + args.seconds
+    end = time.time() + (600 if args.cases else args.seconds)
+    if args.cases:
+        args.keep_going = args.cases
+    sample = {"cases": [], "reached": [], "differ": [], "crashed": []}
     try:
         time.sleep(0.3)
-        while time.time() < end and failed < args.keep_going:
+        while time.time() < end and failed < args.keep_going and not (args.cases and cases >= args.cases):
             data = case(corpus, rng)
             chunks = [data]
             if args.split:
@@ -374,17 +378,23 @@ def main():
                 results.append((normalise(reply), how, instance.state()))
                 instance.clear()
             cases += 1
+            sample["cases"].append(cases)
+            # The point: the reference took the handshake, so the messages were read.
+            if results[0][0].startswith(b"200\n"):
+                sample["reached"].append(cases)
             if not pair[1].alive():
                 print("ours ended", open(f"{pair[1].d}/log").read()[-2000:], data.hex())
                 failed = 99
                 break
             if not pair[0].alive():
+                sample["crashed"].append(cases)
                 print(f"case {cases}: the reference ended; input {data.hex()[:4000]}")
                 pair[0].stop()
                 pair[0] = Instance(reference)
                 time.sleep(0.3)
                 continue
             if results[0] != results[1]:
+                sample["differ"].append(cases)
                 failed += 1
                 a, b = results
                 print(f"case {cases} differs, input {data.hex()[:600]}")
@@ -405,6 +415,8 @@ def main():
             instance.stop()
         shutil.rmtree(keys, ignore_errors=True)
     print(f"seed {args.seed}: {cases} cases, {failed} differ")
+    if args.cases:
+        print("SAMPLE " + json.dumps(sample))
     sys.exit(1 if failed else 0)
 
 

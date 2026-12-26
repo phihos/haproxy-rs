@@ -98,11 +98,14 @@ def run(b,seed,tag):
 if __name__=="__main__":
     ref,ours=sys.argv[1:3]; base=int(sys.argv[3]); secs=float(sys.argv[4])
     bad=0; n=0; t=time.time()
-    while time.time()-t<secs:
+    sample=Sample()
+    while not sample.over(n, t+secs, 0):
         seed=base+n; n+=1
         a={}
         th=threading.Thread(target=lambda: a.__setitem__(0,run(ref,seed,"r"))); th.start()
         b=run(ours,seed,"o"); th.join(); a=a[0]
+        # The point: something the reference was sent came out again.
+        sample.add(seed, any(isinstance(x,tuple) and x[1] or isinstance(x,list) and x for x in a[:-2]), a!=b)
         if a!=b:
             bad+=1
             if bad<=2:
@@ -113,3 +116,4 @@ if __name__=="__main__":
                         print(" step",i,"\n  ref",repr(x)[:900],"\n  our",repr(y)[:900])
                         break
     print("bad",bad,"of",n)
+    sample.print()

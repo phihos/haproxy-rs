@@ -148,6 +148,7 @@ def run(binary,seed,tag):
 if __name__=="__main__":
     ref,ours,first,seconds=sys.argv[1],sys.argv[2],int(sys.argv[3]),float(sys.argv[4])
     end=time.time()+seconds; seed=first; bad=0; count=collections.Counter()
+    sample=Sample()
     while True:
         a,cfg=run(ref,seed,f"a{seed}"); b,_=run(ours,seed,f"b{seed}")
         for x in a:
@@ -156,6 +157,8 @@ if __name__=="__main__":
                     m=re.search(rb"([pq])\.([a-z-]+) ",line)
                     count[m[2].decode() if m else "no profile step"]+=1
             elif not isinstance(x,tuple): count["refused"]+=1
+        # The point: the reference sent a log line.
+        sample.add(seed, any(isinstance(x,tuple) and len(x)==3 and x[2] for x in a), a!=b)
         if a!=b:
             bad+=1
             print("seed",seed,"DIFFERS"); print(cfg)
@@ -164,6 +167,7 @@ if __name__=="__main__":
             else: print("  lengths",len(a),len(b))
         shutil.rmtree(f"{D}/a{seed}",True); shutil.rmtree(f"{D}/b{seed}",True)
         seed+=1
-        if time.time()>=end or bad>=4: break
+        if sample.over(seed-first, end, bad): break
     print(dict(count))
     print(seed-first,"runs,",bad,"differ")
+    sample.print()
