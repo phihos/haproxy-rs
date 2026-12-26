@@ -127,6 +127,8 @@ pub(crate) struct SpoeContext {
     total: i64,
     /// `timeout processing` of the messages at hand.
     deadline: Option<Instant>,
+    /// The stream has ended while it waited.
+    aborted: bool,
 }
 
 const PASSED_CLIENT: u32 = 1;
@@ -154,6 +156,7 @@ pub(super) fn attach(
         time: -1,
         total: 0,
         deadline: None,
+        aborted: false,
     }))
 }
 
@@ -240,6 +243,21 @@ impl SpoeContext {
         });
     }
 
+    /// The variable and the state which an error leaves
+    /// (`spoe_handle_processing_error`).
+    fn fail(&mut self, target: &mut dyn Target) {
+        self.agent.errors.fetch_add(1, Ordering::Relaxed);
+        let agent = self.agent.clone();
+        let agent = &agent.config.agent;
+        if let Some(name) = &agent.var_on_error {
+            let status = Data::Bool(self.status.into());
+            self.set_var("txn", name, Some(status), target);
+        }
+        if !agent.continue_on_error {
+            self.state = State::Over;
+        }
+    }
+
     /// The end of a processing (`spoe_stop_processing`).
     fn stop(&mut self) {
         self.agent.processed.fetch_add(1, Ordering::Relaxed);
@@ -263,14 +281,7 @@ impl SpoeContext {
         }
         self.stop();
         if self.status != 0 {
-            self.agent.errors.fetch_add(1, Ordering::Relaxed);
-            if let Some(name) = &agent.var_on_error {
-                let status = Data::Bool(self.status.into());
-                self.set_var("txn", name, Some(status), target);
-            }
-            if !agent.continue_on_error {
-                self.state = State::Over;
-            }
+            self.fail(target);
         }
     }
 
@@ -404,8 +415,7 @@ impl SpoeContext {
         if !last {
             return Step::Wait;
         }
-        self.status = INTERRUPT;
-        self.end(target);
+        self.interrupted(target);
         Step::Done
     }
 
@@ -489,12 +499,22 @@ impl Filter for SpoeContext {
         Ok(Step::Done)
     }
 
+    fn interrupted(&mut self, target: &mut dyn Target) {
+        if matches!(self.state, State::Waiting(_)) {
+            // Its analysis is not ended then, which would forget the error.
+            self.aborted = true;
+            self.status = INTERRUPT;
+            self.stop();
+            self.fail(target);
+        }
+    }
+
     fn wants_body(&self, _: Direction) -> bool {
         false
     }
 
     fn end_analyze(&mut self, _: Direction, _: &mut dyn Target) -> Result<Step, Failed> {
-        if !matches!(self.state, State::Waiting(_)) {
+        if !matches!(self.state, State::Waiting(_)) && !self.aborted {
             // `spoe_reset_context`
             self.state = State::Ready;
             self.started = None;

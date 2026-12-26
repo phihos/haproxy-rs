@@ -82,7 +82,7 @@ GETS2 = [get("one"), get("two")]
 ERRS = ["option set-on-error err", "option set-process-time pt", "option set-total-time tt"]
 
 case("ok", steps=GETS2, options=ERRS,
-     show="http-request set-header x-v %[var(sess.spoe.score)],%[var(txn.spoe.pt),iif(y,n)]")
+     show="http-request set-header x-v %[var(sess.spoe.score)],%[var(txn.spoe.pt),div(1000000),add(1)]")
 
 # HELLO answers
 for name, hello in [

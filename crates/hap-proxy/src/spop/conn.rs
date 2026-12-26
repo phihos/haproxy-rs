@@ -106,6 +106,8 @@ struct State {
     jammed: bool,
     /// It is to be closed, with what there still is to write.
     done: bool,
+    /// The agent has said `DISCONNECT` to a running connection.
+    left: bool,
 }
 
 pub(crate) struct Conn {
@@ -179,6 +181,7 @@ pub(crate) fn open(
             deadline: None,
             jammed: false,
             done: false,
+            left: false,
         }),
         wake: Notify::new(),
     });
@@ -198,13 +201,13 @@ pub(crate) fn find(place: Place, key: &Key) -> Option<Rc<Conn>> {
             .iter()
             .filter(fits)
             .find(|c| c.state.borrow().available);
-        available
-            .or_else(|| {
-                list.iter()
-                    .filter(fits)
-                    .find(|c| c.state.borrow().parked.is_some() && c.unpark())
-            })
-            .cloned()
+        available.cloned().or_else(|| {
+            // Of those which wait, the one which has for the longest.
+            let since = |c: &&Rc<Conn>| c.state.borrow().parked.as_ref().map(|p| p.1);
+            let oldest = list.iter().filter(fits).filter(|c| since(c).is_some());
+            let oldest = oldest.min_by_key(since)?;
+            oldest.unpark().then(|| oldest.clone())
+        })
     })
 }
 
@@ -290,13 +293,32 @@ impl Conn {
         }
         state.deadline = self.timeouts.idle.map(|t| Instant::now() + t);
         if state.phase == Phase::Closed {
-            state.done = true;
+            // It stays open for that long, which nothing but the time bounds.
+            state.done = state.deadline.is_none();
         } else if state.phase < Phase::Error {
             state.parked = idle::park(&self.shared, self.thread, &mut state.lease);
             state.done = state.parked.is_none();
         }
         drop(state);
         self.wake.notify_one();
+    }
+
+    /// A frame has closed it: the streams are told, and C neither reads it
+    /// any more nor closes it before its time (`spop_recv_allowed`,
+    /// `spop_conn_is_dead`).
+    fn hold(&self) {
+        let parked = {
+            let mut state = self.state.borrow_mut();
+            state.available = false;
+            state.end(false);
+            if state.slots.is_empty() {
+                state.done |= state.deadline.is_none();
+            }
+            state.parked.take()
+        };
+        if let Some((_, id)) = parked {
+            idle::unpark(&self.shared, self.place, id);
+        }
     }
 
     /// The connection takes no more streams and is off all lists.
@@ -435,6 +457,8 @@ impl State {
                 }
                 frame::AGENT_DISCONNECT if head.stream == 0 => {
                     let code = frame::agent_disconnect(payload);
+                    // One which says so while it runs is left at once.
+                    self.left = self.phase == Phase::Running;
                     self.fail(code.unwrap_or(error::INVALID), Phase::Closed);
                 }
                 frame::AGENT_ACK => {
@@ -502,6 +526,8 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
     let mut writing = Vec::new();
     // `timeout server-fin` has been applied.
     let mut shutting = false;
+    // A frame has closed it, and only its time is left.
+    let mut held = false;
     loop {
         let (deadline, done) = {
             let mut state = conn.state.borrow_mut();
@@ -522,7 +548,8 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
         let room = size.saturating_sub(input.len());
         let woken = tokio::select! {
             () = conn.wake.notified() => Woken::Told,
-            read = reader.read(&mut scratch[..room]), if room > 0 => Woken::Read(read),
+            // The buffers of a held one are gone.
+            read = reader.read(scratch.get_mut(..room).unwrap_or_default()), if room > 0 && !held => Woken::Read(read),
             written = writer.write(&writing), if !writing.is_empty() => Woken::Written(written),
             () = poll_fn(|context| {
                 let mut state = conn.state.borrow_mut();
@@ -554,12 +581,20 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
                 state.receive(&mut input);
                 state.answer();
                 state.send();
-                if state.phase == Phase::Closed {
+                if state.phase >= Phase::Error {
+                    state.available = false;
+                }
+                if state.left {
                     state.end(false);
                     break;
                 }
-                if state.phase >= Phase::Error {
-                    state.available = false;
+                if state.phase == Phase::Closed {
+                    held = true;
+                    drop(state);
+                    conn.hold();
+                    // Nothing more is read, and what is held is small.
+                    scratch = Vec::new();
+                    input = Vec::new();
                 }
             }
             Woken::Written(Ok(written)) if written > 0 => drop(writing.drain(..written)),
@@ -591,7 +626,8 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
     }
     // What has arrived is taken, so that the end is not one more reset than it
     // has to be.
-    let _ = tokio::time::timeout(Duration::ZERO, reader.read(&mut scratch)).await;
+    let mut rest = [0; 1024];
+    let _ = tokio::time::timeout(Duration::ZERO, reader.read(&mut rest)).await;
 }
 
 /// Polls a claim without taking it.

@@ -50,23 +50,35 @@ pub(crate) fn call(
     deadline: Option<Instant>,
     poke: Rc<Notify>,
 ) -> Call {
-    let session = apart(origin);
+    let task = Task {
+        backend,
+        settings,
+        messages,
+        deadline,
+        poke,
+    };
     let (answer_in, answer) = oneshot::channel();
     let (cancel, cancelled) = oneshot::channel();
     spawn_local(run(
         shared.clone(),
-        session,
-        backend,
-        settings,
-        messages,
+        apart(origin),
+        task,
         answer_in,
         cancelled,
-        (deadline, poke),
     ));
     Call {
         answer,
         _cancel: cancel,
     }
+}
+
+/// What an exchange is given to do.
+struct Task {
+    backend: usize,
+    settings: Arc<Settings>,
+    messages: Vec<u8>,
+    deadline: Option<Instant>,
+    poke: Rc<Notify>,
 }
 
 /// The session of an exchange: on the thread of the client's, and with nothing
@@ -96,13 +108,17 @@ fn apart(origin: &Session) -> Session {
 async fn run(
     shared: Arc<Shared>,
     mut session: Session,
-    backend: usize,
-    settings: Arc<Settings>,
-    messages: Vec<u8>,
+    task: Task,
     answer: oneshot::Sender<Answer>,
     cancelled: oneshot::Receiver<()>,
-    (deadline, poke): (Option<Instant>, Rc<Notify>),
 ) {
+    let Task {
+        backend,
+        settings,
+        messages,
+        deadline,
+        poke,
+    } = task;
     let mut stream = Stream::new(shared.clone(), &mut session, Message::new(0), true);
     stream.count_stream(true);
     stream.backend = backend;
@@ -124,7 +140,8 @@ async fn run(
     };
     if reached {
         let mut bytes = stream.sent;
-        bytes.req_in = messages.len() as u64;
+        // C counts the frame's type with what it sends.
+        bytes.req_in = messages.len() as u64 + 1;
         // An `ACK` with nothing in it is handed on as one `NOOP`.
         bytes.res_in = match &result {
             Some(Ok(actions)) => actions.len().max(1) as u64,
@@ -162,8 +179,12 @@ async fn attempts(
     // over the attempts which follow.
     let mut limit = None;
     let mut timed_out = false;
+    // The stream of an attempt which has failed stays on its connection until
+    // the next one begins, after the turnaround.
+    let mut last: Option<conn::Stream> = None;
     loop {
         *reached = true;
+        drop(last.take());
         let failure = match connect(stream, server, settings, messages).await {
             Ok(mut call) => {
                 let timeouts = &shared.proxies[stream.backend].timeouts;
@@ -171,7 +192,7 @@ async fn attempts(
                     millis(timeouts.server).map(|limit| Instant::now() + limit)
                 });
                 let mut sent = false;
-                loop {
+                let failure = loop {
                     let expired = async {
                         match end {
                             Some(end) => sleep_until(end).await,
@@ -201,7 +222,9 @@ async fn attempts(
                             break Failure::Refused;
                         }
                     }
-                }
+                };
+                last = Some(call);
+                failure
             }
             Err(failure) => failure,
         };

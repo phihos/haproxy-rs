@@ -55,7 +55,11 @@ async fn wait(stream: &mut Stream<'_>, direction: Direction) -> bool {
         _ = pipe.step(wake) => {}
         () = filters::poked(poke) => {}
     }
-    !pipe.closed(Side::Client)
+    let open = !pipe.closed(Side::Client);
+    if !open && let Some(filters) = stream.filters.clone() {
+        filters.interrupt(stream);
+    }
+    open
 }
 
 /// What the filters do before the analyser `bit` (`flt_pre_analyze`). False if

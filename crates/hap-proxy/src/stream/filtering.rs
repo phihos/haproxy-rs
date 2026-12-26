@@ -49,11 +49,16 @@ async fn wait<'a, C: Client>(
     deadline: &mut Option<Instant>,
 ) -> Result<(), Intercept<'a>> {
     let wake = wake(stream, Direction::Request);
-    match phases::lua_wait(stream, client, wake, deadline).await? {
-        Woken::Turn => Ok(()),
-        Woken::Gone => Err(Intercept::Abort(*b"CR")),
-        Woken::Late => Err(Intercept::Abort(*b"cR")),
+    let end = match phases::lua_wait(stream, client, wake, deadline).await {
+        Ok(Woken::Turn) => return Ok(()),
+        Ok(Woken::Gone) => Intercept::Abort(*b"CR"),
+        Ok(Woken::Late) => Intercept::Abort(*b"cR"),
+        Err(end) => end,
+    };
+    if let Some(filters) = stream.filters.clone() {
+        filters.interrupt(stream);
     }
+    Err(end)
 }
 
 /// What the filters do before the analyser `bit` (`flt_pre_analyze`).

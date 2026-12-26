@@ -179,7 +179,7 @@ def run(binary, name, case):
             f.write(text)
     proc = subprocess.Popen([binary, "-db", "-f", os.path.join(root, "haproxy.cfg")],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    log = []
+    log, events = [], []
     reader = threading.Thread(target=lambda: log.extend(proc.stdout.read().decode("latin1").split("\n")))
     reader.start()
     try:
@@ -212,6 +212,9 @@ def run(binary, name, case):
         for line in stats(os.path.join(root, "cli")):
             out.append(line)
         out.append("alive %s" % (proc.poll() is None))
+        # What the agent saw while the proxy ran: what its end closes is not.
+        with ag.lock:
+            events = list(ag.events)
     finally:
         proc.terminate()
         try:
@@ -222,8 +225,8 @@ def run(binary, name, case):
         ag.stop()
         server.sock.close()
         shutil.rmtree(root)
-    events = sorted(ag.events, key=lambda e: e.split()[0]) if case.get("sort") else ag.events
-    lines = ["== " + name] + out + server.events + events
+    events = sorted(events, key=lambda e: e.split()[0]) if case.get("sort") else events
+    lines = ["== " + name] + out + server.events + [normalise(e) for e in events]
     logs = [normalise(l.replace(root, "DIR")) for l in log if l and not l.startswith("[NOTICE]") and "started as the root user" not in l]
     lines += ["log " + l for l in (sorted(logs) if case.get("sort") else logs)]
     return "\n".join(lines)

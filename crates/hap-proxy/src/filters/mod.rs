@@ -215,6 +215,10 @@ pub(crate) trait Filter {
         Ok(Step::Done)
     }
 
+    /// The stream ends while it waits (`ret == 0` with an error of a
+    /// channel).
+    fn interrupted(&mut self, _: &mut dyn Target) {}
+
     /// The request is about to go to a server (`AN_REQ_HTTP_INNER`).
     fn request_selected(&mut self, _request: &mut Message) {}
 
