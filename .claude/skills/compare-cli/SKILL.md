@@ -159,6 +159,17 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
 - Without `log` settings which need it, C does not keep the request line, and `show-uri` prints no `uri=`.
 - A reference started through a wrapper such as `strace` survives killing the wrapper: end it by its process id.
 
+## The dumps of the engine
+
+`show fd`, `show activity`, `show threads`, `show tasks`, `show pools` and `show dev` differ in their contents by
+design (no descriptor table, tasks or pools here); only their refusals and line layout are compared (`-k engine`).
+Look at both with `ask.py`, masking pointers: `sed 's/0x[0-9a-f]\{6,\}/P/g'`. C's idle server connections and
+poller pipes are in its `show fd` and not in ours. `show sess` lists no idle HTTP connection in either, `show fd`
+lists it in both.
+
+One VTC by hand, much faster than `port.py check`:
+`HAPROXY_PROGRAM=$PWD/target/debug/haproxy <vtest> -Dhaproxy_version=<x.y> <file.vtc>`.
+
 ## The Prometheus exporter
 
 It reads the same counters as `show stat` and `show info`, so a value which differs is first looked for there.

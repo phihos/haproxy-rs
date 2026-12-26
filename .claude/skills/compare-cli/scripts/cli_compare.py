@@ -814,6 +814,13 @@ CASES["sessions"] = [
     cli("shutdown session;shutdown session zz;shutdown session 0x123;kill;kill x;kill unintr;kill unintr x\n"),
 ]
 
+CASES["engine"] = [
+    cli("show dev x;show pools x;show pools match;show fd x;show fd -z;show fd 9/\n"),
+    cli("show activity -2;show activity 999\n", "op"),
+    cli("show activity;show activity 999;show fd;show fd x\n", "usr"),
+    cli("show fd 99999\n", "op"),
+]
+
 CASES["lists"] = [
     cli("show backend;show defaults;show default-server;show default-server be;show default-server x\n"),
 ]
