@@ -1,5 +1,5 @@
 title = "SPOE at run time"
-status = "ready"
+status = "active"
 priority = 3
 depends_on = ["config-spoe", "compression", "server-connections"]
 touches = ["crates/hap-proxy/src/filters/spoe.rs", "crates/hap-proxy/src/spop/"]
