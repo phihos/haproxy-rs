@@ -1,5 +1,5 @@
 title = "What the runtime sample shows of HTTP/2 and the other areas"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = []
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/balance/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/server/"]
