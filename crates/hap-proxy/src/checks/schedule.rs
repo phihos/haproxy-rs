@@ -17,7 +17,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use super::context::CheckContext;
 use super::run::{Recorder, Run};
 use super::status::{Outcome, Status, append_info};
-use super::{Kind, agent, pass_on};
+use super::{Kind, agent, external, pass_on};
 use crate::log;
 use crate::runtime::{Shared, ThreadInfo, random};
 use crate::server::state::{self, Change, Operational};
@@ -203,23 +203,27 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
             None => return,
         },
     };
-    let CheckTarget::Rules(rules) = &check.target else {
-        return;
-    };
     health.lock().start();
     health.lock().in_progress = true;
-    let mut ctx = CheckContext::new(shared, at, number, thread);
-    ctx.preset(&check.vars);
-    let recorder = Records {
-        shared: shared.clone(),
-        server,
-        kind,
+    let outcome = match &check.target {
+        CheckTarget::Rules(rules) => {
+            let mut ctx = CheckContext::new(shared, at, number, thread);
+            ctx.preset(&check.vars);
+            let recorder = Records {
+                shared: shared.clone(),
+                server,
+                kind,
+            };
+            let mut run = Run::new(check, rules, ctx, recorder);
+            if let Some(to) = to {
+                run = run.for_agent(to);
+            }
+            run.run().await.0
+        }
+        CheckTarget::External { command, path } => {
+            external::check(shared, server, command.as_deref(), path.as_deref()).await
+        }
     };
-    let mut run = Run::new(check, rules, ctx, recorder);
-    if let Some(to) = to {
-        run = run.for_agent(to);
-    }
-    let (outcome, _) = run.run().await;
     // C changes the server's state in a later turn of the check, so a handler of its events runs first.
     if shared.lua.events.wanted() {
         tokio::task::yield_now().await;
@@ -347,7 +351,10 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
             wait = wait.min(most);
         }
         let first = now + Duration::from_millis(wait * position / count.max(1));
-        let task = task(shared.clone(), server, kind, thread, first, running.clone());
+        let limit = running
+            .clone()
+            .filter(|_| !runs_command(shared, server, kind));
+        let task = task(shared.clone(), server, kind, thread, first, limit);
         spawn_local(task);
     }
 }
@@ -364,6 +371,16 @@ fn running(shared: &Shared) -> Option<Rc<Semaphore>> {
             .get_or_init(|| (limit != 0).then(|| Rc::new(Semaphore::new(limit as usize))))
             .clone()
     })
+}
+
+/// Whether it is the health check of `option external-check`, which
+/// `tune.max-checks-per-thread` does not count.
+fn runs_command(shared: &Shared, (at, number): (usize, usize), kind: Kind) -> bool {
+    let check = &shared.proxies[at].servers[number].check;
+    kind == Kind::Health
+        && check
+            .as_ref()
+            .is_some_and(|c| matches!(c.target, CheckTarget::External { .. }))
 }
 
 /// Asks for the task of a server added at run time.
@@ -387,7 +404,7 @@ pub async fn added(shared: Arc<Shared>, thread: ThreadInfo) {
             for (_, kind) in kinds.into_iter().filter(|&(has, _)| has) {
                 let wait = Duration::from_millis(interval(&shared, server, kind).into());
                 let first = Instant::now() + wait;
-                let limit = running(&shared);
+                let limit = running(&shared).filter(|_| !runs_command(&shared, server, kind));
                 spawn_local(task(shared.clone(), server, kind, thread, first, limit));
             }
         }

@@ -474,6 +474,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         max_conn,
         max_fd: i32::try_from(limits.maxsock).ok(),
         local_time: process::local_time,
+        child_setup: Arc::new(process::child_setup(
+            input.boot,
+            diag.quiet && !diag.verbose,
+        )),
         lua,
         quiet: diag.quiet && !diag.verbose,
         traces: options.debug && (!diag.quiet || diag.verbose),

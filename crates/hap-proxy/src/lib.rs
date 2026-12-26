@@ -128,6 +128,9 @@ pub struct ProcessInfo {
     pub boot_ms: u64,
 }
 
+/// Prepares a command of the runtime before it is started.
+pub type ChildSetup = Arc<dyn Fn(&mut std::process::Command) + Send + Sync>;
+
 /// Everything start-up hands over.
 pub struct Setup {
     pub process: ProcessInfo,
@@ -150,6 +153,9 @@ pub struct Setup {
     pub max_fd: Option<i32>,
     /// Converts to local time, which needs the system.
     pub local_time: fn(i64) -> LocalTime,
+    /// What only the binary may do to the command of an external check: the
+    /// descriptors and limits it starts with.
+    pub child_setup: ChildSetup,
     /// Run first in every thread: what only the binary may do to it.
     pub on_thread_start: Arc<dyn Fn(usize) + Send + Sync>,
     /// Run in the main thread once all threads run.
@@ -381,6 +387,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         env: std::mem::take(&mut setup.env),
         hostname: std::mem::take(&mut setup.hostname),
         local_time: setup.local_time,
+        child_setup: setup.child_setup.clone(),
         started: Instant::now(),
         seed: setup.seed,
         tls: std::mem::take(&mut setup.tls),

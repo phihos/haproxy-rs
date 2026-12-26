@@ -510,7 +510,6 @@ fn own_option(line: &mut Line, mut state: Line2) -> Outcome {
         b"external-check" => {
             line.proxy.checks.method = Some(Method::External);
             at_most(line, 0)?;
-            served_not(line, "external-check");
             state.outcome()
         }
         b"forwardfor" | b"originalto" => address_header(line, state),

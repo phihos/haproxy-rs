@@ -226,6 +226,7 @@ impl Proxying {
             max_conn,
             max_fd: None,
             local_time: utc,
+            child_setup: std::sync::Arc::new(|_| {}),
             on_thread_start: Arc::new(|_| {}),
             on_threads_started: Box::new(|| {}),
             patterns: Vec::new(),

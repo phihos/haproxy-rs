@@ -10,6 +10,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs, UdpSocket};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::net::UnixDatagram;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -458,6 +459,45 @@ impl Restrictions {
                  'insecure-fork-wanted' in the 'global' section."
             );
         }
+    }
+}
+
+/// What `connect_proc_chk()` does between `fork()` and `exec()`: the program
+/// gets no descriptor but the standard three, and `quiet` not even those; a
+/// descriptor limit below the one the process started with, `boot`, is raised
+/// back to it.
+pub fn child_setup(boot: (u64, u64), quiet: bool) -> impl Fn(&mut std::process::Command) {
+    let first: libc::c_uint = if quiet { 0 } else { 3 };
+    move |command| {
+        let prepare = move || {
+            if let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE)
+                && (soft < boot.0 || hard < boot.1)
+            {
+                // C warns when this fails, which only the child could do.
+                let _ = setrlimit(Resource::RLIMIT_NOFILE, boot.0, boot.1);
+            }
+            // Marked rather than closed: the descriptor which carries the
+            // error of `exec()` back has to live until then.
+            // SAFETY: a system call which touches no memory.
+            unsafe {
+                libc::syscall(
+                    libc::SYS_close_range,
+                    first,
+                    libc::c_uint::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                );
+            }
+            // C leaves these ignored for the program.
+            // SAFETY: ignoring a signal installs no handler.
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+                libc::signal(libc::SIGUSR2, libc::SIG_IGN);
+            }
+            Ok(())
+        };
+        // SAFETY: the closure only makes system calls, which may be made
+        // between `fork()` and `exec()` of a process with threads.
+        unsafe { command.pre_exec(prepare) };
     }
 }
 

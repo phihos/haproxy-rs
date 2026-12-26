@@ -15,6 +15,8 @@ A case file defines CASES, a list of dicts:
     requests [(seconds, path)], or with a body to POST a third item, sent to {fe}, the address of a frontend the config binds; what
              the client gets is compared
     options  extra lines of `defaults` (default: log-health-checks)
+    args     more arguments of the proxy
+    before   called before each run
     global   extra lines of `global`
 
 Steps: ('recv',)            until a quiet moment (0.05s) or a blank line
@@ -186,7 +188,10 @@ def run(case, binary):
         with open(tmp + '/c.cfg', 'w') as f:
             f.write(config)
         log = open(tmp + '/err', 'w+b')
-        proc = subprocess.Popen([binary, '-f', tmp + '/c.cfg', '-db'], stdout=log, stderr=log)
+        if 'before' in case:
+            case['before']()
+        proc = subprocess.Popen([binary, '-f', tmp + '/c.cfg', '-db'] + case.get('args', []),
+                                stdout=log, stderr=log)
         answers = []
         acts = [(at, 'cli', text) for at, text in case.get('cli', [])]
         acts += [(at, 'get', request) for at, *request in case.get('requests', [])]
@@ -214,6 +219,9 @@ def run(case, binary):
             for port, name in ports.items():
                 text = text.replace(port, name)
             text = re.sub(r'\(\d+\)', '(PID)', text)
+            text = re.sub(r'\) : kill \d+', ') : kill PID', text)
+            text = re.sub(r'[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}', 'UUID',
+                          text)
             return re.sub(r'duration: \d+ms', 'duration: Nms', text)
 
         lines = [plain(l) for l in said.splitlines()

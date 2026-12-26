@@ -1,0 +1,111 @@
+# External checks: arguments, environment, exit codes, signals, timeouts. See checks.py.
+import atexit, os, shutil, tempfile
+
+DIR = tempfile.mkdtemp(prefix='checks-external-')
+atexit.register(shutil.rmtree, DIR, True)
+CASES = []
+STAT = 'show stat b 4 -1'
+STATE = 'show servers state b'
+
+
+def script(name, text, head='#!/bin/sh\n', mode=0o755):
+    path = DIR + '/' + name
+    with open(path, 'w') as f:
+        f.write(head + text + '\n')
+    os.chmod(path, mode)
+    return path
+
+
+# What the command is given, on the standard error it shares with the proxy. Only the first run
+# says it, so the number of runs does not matter.
+TELL = script('tell', '''if mkdir "$0.once" 2>/dev/null; then
+  { echo "args: $0 $*"; env | grep -v '^\\(PWD\\|SHLVL\\|_\\|OLDPWD\\)=' | sort
+    echo "cwd: $(pwd)"; echo "fds: $(ls /proc/$$/fd | tr '\\n' ' ')"
+    grep '^Sig[BIC]' /proc/self/status; echo "nofile: $(ulimit -Sn) $(ulimit -Hn)"; } >&2
+fi
+rmdir_later=1''')
+
+
+def case(name, command, server='', globals_='', backend='', seconds=0.8, cli=None, more='',
+         config=None, path=None, check='check inter 5s', **extra):
+    text = config or ('backend b\n  option external-check\n  external-check command %s\n%s%s'
+                      '  server s {s1} %s %s\n' % (
+                          command, '' if path is None else '  external-check path %s\n' % path,
+                          backend, check, server))
+    text = text + more
+    extra.setdefault('global', '  external-check\n  insecure-fork-wanted\n  chroot /\n' + globals_)
+
+    def forget():
+        shutil.rmtree(DIR + '/tell.once', ignore_errors=True)
+    CASES.append(dict(name=name, config=text, servers={'s1': [('hang',)]}, seconds=seconds,
+                      before=forget,
+                      cli=list(cli if cli is not None else [(0.4, STAT), (0.5, STATE)]), **extra))
+
+
+case('tell', TELL)
+case('tell-preserve', TELL, globals_='  external-check preserve-env\n  setenv FOO bar\n'
+     '  unsetenv HOME\n  setenv HAPROXY_SERVER_NAME mine\n')
+case('tell-path', 'tell', path=DIR + ':/usr/bin:/bin')
+case('tell-listen', TELL, config='listen b\n  bind 127.0.0.1:18641\n  bind 127.0.0.2:18642\n'
+     '  option external-check\n  external-check command %s\n  maxconn 5\n'
+     '  server s {s1} check inter 5s maxconn 7 ssl verify none id 9\n' % TELL)
+case('tell-listen-unix', TELL, config='listen b\n  bind unix@%s/u.sock\n  mode tcp\n'
+     '  option external-check\n  external-check command %s\n'
+     '  server s unix@/nowhere check inter 5s\n' % (DIR, TELL))
+case('tell-listen-abns', TELL, config='listen b\n  bind abns@checks-external\n'
+     '  bind 127.0.0.1:18643-18645\n  option external-check\n  external-check command %s\n'
+     '  server s [::1]:80 check inter 5s proto h1\n' % TELL)
+case('tell-h2', TELL, server='proto h2 id 300', backend='  id 77\n')
+case('tell-ulimit', TELL, globals_='  ulimit-n 100\n  maxconn 20\n')
+case('tell-quiet', script('quiet', 'ls /proc/$$/fd > %s/quiet.out; exit $(wc -l < %s/quiet.out)'
+                          % (DIR, DIR)), args=['-q'])
+for code in (0, 1, 2, 126, 127, 200, 255):
+    case('exit-%d' % code, script('exit%d' % code, 'exit %d' % code),
+         seconds=1.2, check='check inter 300ms rise 2 fall 2',
+         cli=[(0.4, STAT), (1.0, STAT), (1.05, STATE)])
+for sig in ('TERM', 'KILL', 'SEGV'):
+    case('signal-' + sig, script('sig' + sig, 'kill -%s $$' % sig))
+case('missing', DIR + '/missing')
+case('not-executable', script('noexec', 'exit 0', mode=0o644))
+case('directory', DIR)
+case('no-shebang', script('noshebang', 'exit 3', head=''))
+case('bad-interpreter', script('badinterp', 'exit 0', head='#!/nowhere/sh\n'))
+case('not-on-path', 'nowhere', path='/usr/bin')
+case('empty-path', 'true', path='""')
+# Without `chroot` the proxy started by root shuts itself into an empty directory.
+case('default-chroot', script('jailed', 'exit 0'))
+CASES[-1]['global'] = '  external-check\n  insecure-fork-wanted\n'
+# Time.
+SLOW = script('slow', 'exec sleep 3')
+case('timeout', SLOW, check='check inter 300ms fall 2', seconds=1.1,
+     cli=[(0.15, STAT), (0.45, STAT), (0.5, STATE), (0.95, STAT)])
+case('timeout-connect-alone', SLOW, check='check inter 900ms',
+     backend='  timeout connect 100ms\n', seconds=0.6, cli=[(0.3, STAT)])
+case('timeout-connect-check', SLOW, check='check inter 900ms',
+     backend='  timeout connect 100ms\n  timeout check 5s\n', seconds=0.6, cli=[(0.3, STAT)])
+case('timeout-check-alone', SLOW, check='check inter 300ms',
+     backend='  timeout check 50ms\n', seconds=0.6, cli=[(0.15, STAT), (0.45, STAT)])
+case('ignores-term', script('stubborn', "trap '' TERM; sleep 0.5; echo done >&2"),
+     check='check inter 200ms', seconds=1.0, cli=[(0.3, STAT)])
+case('exits-on-term', script('polite', "trap 'echo term >&2; exit 0' TERM; sleep 1 & wait"),
+     check='check inter 300ms', seconds=0.5, cli=[(0.4, STAT)])
+FLIP = script('flip', 'if mkdir "%s/flip.d" 2>/dev/null; then exit 0; else rmdir "%s/flip.d"; '
+                      'exit 1; fi' % (DIR, DIR))
+case('flip', FLIP, check='check inter 200ms rise 1 fall 1', seconds=1.1)
+case('flip-rise', FLIP, check='check inter 200ms fastinter 100ms downinter 500ms rise 3 fall 3',
+     seconds=1.6)
+# Commands.
+cmd = lambda *l: [(0.3 + i * 0.1, c) for i, c in enumerate(l)]
+case('cli', script('ok', 'exit 0'), check='check inter 30s', seconds=1.4, cli=cmd(
+    STAT, 'disable health b/s', STAT, STATE, 'enable health b/s', 'set server b/s health down',
+    STAT, 'set server b/s check-port 1', 'set server b/s check-addr 127.0.0.1', STATE))
+case('cli-addr', script('addr', 'echo "$*" "$HAPROXY_SERVER_ADDR:$HAPROXY_SERVER_PORT" >&2'),
+     check='check inter 400ms', seconds=1.4,
+     cli=[(0.2, 'set server b/s addr 127.0.0.9 port 99'), (0.6, STATE)])
+case('disabled', script('loud', 'echo ran >&2'), check='check inter 200ms', server='disabled',
+     seconds=0.7)
+case('maint-cli', script('loud2', 'echo ran >&2'), check='check inter 250ms', seconds=1.0,
+     cli=[(0.35, 'set server b/s state maint'), (0.9, 'set server b/s state ready')])
+# With an agent beside it.
+case('with-agent', script('ok2', 'exit 0'), server='agent-check agent-port 1 agent-inter 300ms',
+     check='check inter 300ms', seconds=1.0)

@@ -508,7 +508,11 @@ fn check_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
     };
     line.set(px::CHECK_STATUS, output(status.as_bytes()));
     if own.status.has_code() {
-        line.set(px::CHECK_CODE, Field::u32(OUTPUT, own.code.max(0) as u64));
+        // C writes its `short`, so -1 shows as a large number.
+        line.set(
+            px::CHECK_CODE,
+            Field::u32(OUTPUT, u64::from(own.code as u32)),
+        );
     }
     if !matches!(own.status, crate::checks::status::Status::Initializing) {
         let duration = own.duration.max(0) as u64;
@@ -537,7 +541,10 @@ fn agent_columns(shared: &Shared, at: usize, server: usize, line: &mut Line) {
     };
     line.set(px::AGENT_STATUS, output(status.as_bytes()));
     if agent.status.has_code() {
-        line.set(px::AGENT_CODE, Field::u32(OUTPUT, agent.code.max(0) as u64));
+        line.set(
+            px::AGENT_CODE,
+            Field::u32(OUTPUT, u64::from(agent.code as u32)),
+        );
     }
     let duration = agent.duration.max(0) as u64;
     line.set(px::AGENT_DURATION, Field::u64(DURATION, duration));

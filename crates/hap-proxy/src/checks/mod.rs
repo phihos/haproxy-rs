@@ -10,6 +10,7 @@ pub mod agent;
 mod context;
 mod custom;
 mod expect;
+mod external;
 pub mod health;
 mod observe;
 mod request;

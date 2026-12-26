@@ -307,6 +307,8 @@ pub struct Shared {
     pub env: Environment,
     pub hostname: Vec<u8>,
     pub local_time: fn(i64) -> LocalTime,
+    /// Prepares the command of an external check.
+    pub child_setup: crate::ChildSetup,
     pub started: Instant,
     pub seed: u64,
     /// What the `bind` lines with TLS serve.
