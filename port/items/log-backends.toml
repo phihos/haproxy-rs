@@ -1,5 +1,5 @@
 title = "Log backends, profiles, log-steps, do-log to and profile"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["log-runtime"]
 touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/http_rules/", "crates/hap-proxy/src/server/"]

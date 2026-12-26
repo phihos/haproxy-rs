@@ -238,12 +238,14 @@ reg-tests/jwt/jwt_decrypt_direct_cek.vtc
 reg-tests/jwt/jwt_verify_ecdsa_sig_len.vtc
 reg-tests/log/last_rule.vtc
 reg-tests/log/load_balancing.vtc
+reg-tests/log/log_backend.vtc
 reg-tests/log/log_cbor.vtc
 reg-tests/log/log_escaping.vtc
 reg-tests/log/log_filtering.vtc
 reg-tests/log/log_forward.vtc
 reg-tests/log/log_forward_tcp_close.vtc
 reg-tests/log/log_json.vtc
+reg-tests/log/log_profiles.vtc
 reg-tests/log/log_uri.vtc
 reg-tests/log/ring_sanitize.vtc
 reg-tests/log/ring_unix_log_forward.vtc
