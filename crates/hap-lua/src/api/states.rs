@@ -63,6 +63,8 @@ pub struct States {
     prepend: Vec<(&'static str, Vec<u8>)>,
     /// Whether a `lua-load` has been seen.
     pub(crate) loaded: bool,
+    /// Whether one of them was a `lua-load`, whose state all threads use (`hlua_gload`).
+    gload: bool,
     /// The fetches and converters registered so far.
     keywords: Keywords,
     /// The proxies, for the states of the other threads.
@@ -116,8 +118,14 @@ impl States {
             world: None,
             prepend: Vec::new(),
             loaded: false,
+            gload: false,
             keywords,
         })
+    }
+
+    /// Whether a `lua-load` has been seen.
+    pub fn shares_a_state(&self) -> bool {
+        self.gload
     }
 
     pub fn loaded(&self) -> bool {
@@ -141,6 +149,7 @@ impl States {
     /// `lua-load <file> [args...]`
     pub fn load(&mut self, words: &[Vec<u8>], host: &mut dyn Host) -> Result<(), LoadError> {
         self.loaded = true;
+        self.gload = true;
         let result = self.shared.load(words, host);
         note_keywords(&mut self.keywords, &self.shared);
         result

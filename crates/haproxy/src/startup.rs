@@ -608,6 +608,16 @@ fn start_lua(
     let Some(mut states) = states else {
         return Some(Vec::new());
     };
+    // `lua-load` has one state for every thread, which needs one table of descriptors.
+    if states.shares_a_state()
+        && global.no_effect.fd_tables_per_thread_group
+        && global.thread_groups.len() > 1
+    {
+        diag.alert(
+            "tune.fd.tables per-thread-groups is incompatible with lua-load, please use lua-load-per-thread",
+        );
+        return None;
+    }
     crate::lua::set_environment(env);
     states.set_settings(global.lua.settings());
     let mut loader = hap_config::global::Loader::new(diag, &process::Host, global, patterns);
