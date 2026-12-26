@@ -17,6 +17,12 @@ struct Chunk<V> {
 /// Values by id, in the order of the ids. Ids are given out in order, so a
 /// value is almost always appended, and the chunks stay full: a tree would
 /// leave its nodes half empty.
+///
+/// Every chunk but a first one is given its whole room at once and keeps it,
+/// so that the allocator can put a new one where an old one was: shrinking
+/// them left holes which none fitted. Two neighbours together always hold more
+/// than one chunk can once something was removed from either, so at most half
+/// the room is empty.
 #[derive(Debug)]
 pub(super) struct Ordered<V> {
     chunks: VecDeque<Chunk<V>>,
@@ -78,7 +84,13 @@ impl<V> Ordered<V> {
             self.len += 1;
             match self.chunks.back_mut() {
                 Some(last) if last.items.len() < CHUNK => last.items.push((id, value)),
-                _ => self.chunks.push_back(Chunk {
+                Some(_) => {
+                    let mut items = Vec::with_capacity(CHUNK);
+                    items.push((id, value));
+                    self.chunks.push_back(Chunk { low: id, items });
+                }
+                // Small files are many: the first chunk grows as it fills.
+                None => self.chunks.push_back(Chunk {
                     low: id,
                     items: vec![(id, value)],
                 }),
@@ -110,12 +122,28 @@ impl<V> Ordered<V> {
         self.len -= 1;
         if items.is_empty() {
             self.chunks.remove(chunk);
-        } else if items.len() * 4 < items.capacity() {
-            // What deletions leave behind must not keep the room of all that
-            // was there.
-            items.shrink_to(items.len() * 2);
+        } else if items.len() <= CHUNK / 2 && !self.join(chunk) && chunk > 0 {
+            self.join(chunk - 1);
         }
         Some(value)
+    }
+
+    /// Moves the chunk after `first` into it, if both fit into one.
+    fn join(&mut self, first: usize) -> bool {
+        let length = |at: usize| self.chunks.get(at).map(|chunk| chunk.items.len());
+        let (Some(one), Some(other)) = (length(first), length(first + 1)) else {
+            return false;
+        };
+        if one + other > CHUNK {
+            return false;
+        }
+        let Some(mut next) = self.chunks.remove(first + 1) else {
+            return false;
+        };
+        if let Some(chunk) = self.chunks.get_mut(first) {
+            chunk.items.append(&mut next.items);
+        }
+        true
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (u64, &V)> {
@@ -211,6 +239,7 @@ mod tests {
             .filter(|&id| id >= 600 || id % 5 == 0)
             .collect();
         assert_eq!(ordered.len(), expected.len());
+        assert!(ordered.chunks.len() <= 2 * expected.len() / CHUNK + 1);
         assert_eq!(ordered.iter().map(|x| x.0).collect::<Vec<_>>(), expected);
         let from: Vec<u64> = ordered.starting_at(301).map(|x| x.0).collect();
         let wanted: Vec<u64> = expected.iter().copied().filter(|&id| id >= 301).collect();

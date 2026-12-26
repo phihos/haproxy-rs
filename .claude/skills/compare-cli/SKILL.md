@@ -86,6 +86,18 @@ The groups `maps*` have their own configuration (`MAPS_CONFIG`, files written fr
 look up. `scripts/maps_random.py <reference dir> <ours> [seed [seconds]]` does random commands and requests until
 an answer differs (`HISTORY=300` prints the whole sequence); run several seeds side by side.
 
+`scripts/maps_measure.py <reference haproxy> <our release haproxy> [mem start lookup replace hold]` gives bytes per
+entry, start time, lookups per second and what replacing and clearing large maps costs. Give it two builds of ours to
+compare before and after. What to know:
+
+- C keeps the last 10,000 answers of a list match (`end`, `sub`, `dir`, `dom`, `reg`, long `str`; per value, per
+  thread, `tune.pattern.cache-size`): a benchmark which repeats a value, or has two lookup rules in a request,
+  measures the cache.
+- A payload beyond `tune.cli.max-payload-size` ends the connection while it is still being sent.
+- A map which only `set-map` or `del-map` rules name is not in the list of `show map`.
+- Memory: many vectors of one size that shrink in place leave holes which the next one does not fit; RSS then grows
+  with every entry ever added. Count it with entries added and removed for 30 s, some staying, not with a load alone.
+
 ## Counters from a `stats-file`
 
 To compare what every counter column is fed from, run the same traffic on both and diff `dump stats-file` column by

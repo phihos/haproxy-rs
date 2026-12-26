@@ -4,6 +4,9 @@ time to start, lookups per second and the replacement of a map.
 
     python3 -B maps_measure.py <reference haproxy> <our release haproxy> [part...]
 
+On a loaded machine a figure for lookups varies up to threefold from one run
+to the next.
+
 Parts: mem, start, lookup, replace, hold (default: all but hold). `mem` runs
 several processes at once; the others time something and run one process at a
 time, so run nothing else beside them. The load of the machine is printed.
@@ -71,6 +74,7 @@ global
     stats socket {self.sock} level admin
     stats timeout 2m
     nbthread 1
+    tune.cli.max-payload-size 8m
 defaults
     mode http
     timeout client 60s
@@ -191,12 +195,18 @@ def starting(binaries, d):
             print(f"  {kind:3} {n:>8}  " + "  ".join(out))
 
 
+def rate(seconds):
+    """Lookups per second, unless the cost is too small to be told from none."""
+    return f"{1 / seconds:10.0f}/s" if seconds > 5e-8 else "  too cheap"
+
+
 def lookups(binaries, d):
     print("lookups: per second of one thread (hits for str, ip, beg; misses, which look at every")
-    print("entry in a list, for end, sub, reg)")
+    print("entry in a list, of values not asked before, for end, sub, reg)")
     cases = [(k, n, 100) for k in ("str", "ip", "beg") for n in (100_000, 1_000_000)]
-    cases += [("end", 1000, 20), ("end", 100_000, 1), ("sub", 1000, 20), ("sub", 100_000, 1),
-              ("reg", 100, 20), ("reg", 1000, 2)]
+    # One rule for a list: C keeps the answers, and a second rule would ask again.
+    cases += [(k, n, 1) for k, n in (("end", 1000), ("end", 100_000), ("sub", 1000),
+                                     ("sub", 100_000), ("reg", 100), ("reg", 1000))]
     for kind, n, rules in cases:
         path = f"{d}/{kind}{n}.map"
         write_map(path, "str" if kind == "beg" else kind, n)
@@ -206,7 +216,10 @@ def lookups(binaries, d):
         elif kind == "ip":
             asked = [address(i * 7919 % n) for i in range(512)]
         else:
-            asked = ["/nothing/of/the/kind/in.this.host.example.org"] * 64
+            # C keeps the last 10000 answers of a list: twice as many values
+            # in turn never find theirs, one value always does.
+            asked = [f"/nothing/{i}/of-the-kind.in.this.host.example.org" for i in range(20000)]
+        same = kind in ("end", "sub", "reg")
         out = []
         for name, binary in binaries:
             costs = []
@@ -216,8 +229,14 @@ def lookups(binaries, d):
                 server.load(asked, 0.2)
                 costs.append(server.load(asked, 1.0))
                 server.stop()
-            each = max(costs[0] - costs[1], 1e-9) / rules
-            out.append(f"{name} {1 / each:10.0f}/s")
+            out.append(f"{name} {rate((costs[0] - costs[1]) / rules)}")
+            if same:
+                again = ["/nothing/of/the/kind.in.this.host.example.org"] * 64
+                server = Server(binary, d, f"    http-request set-var(txn.r) url_param(k),map_{kind}({path})\n" * rules)
+                server.load(again, 0.2)
+                cost = server.load(again, 1.0)
+                server.stop()
+                out.append(f"(one value again and again {rate((cost - costs[1]) / rules)})")
         print(f"  {kind:3} {n:>8}  " + "  ".join(out))
 
 
