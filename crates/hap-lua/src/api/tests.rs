@@ -1265,3 +1265,40 @@ fn stick_tables_are_dumped_by_the_first_byte_of_an_integer_key_and_filtered() {
         ]
     );
 }
+
+#[test]
+fn address_date_and_regex_helpers_answer_as_c() {
+    let (loaded, _, fake) = load(
+        r#"
+        local mask = core.parse_addr("10.0.0.0/8")
+        local _, re = Regex.new("(a+)(b)?(c)", false)
+        print(core.match_addr(core.parse_addr("10.1.2.3"), mask), core.match_addr(core.parse_addr("11.0.0.1"), mask))
+        print(core.parse_addr("nonsense/99"), core.http_date("nonsense"))
+        print(core.imf_date("Sun, 06 Nov 1994 08:49:37 GMT"))
+        local ok, found = re:match("xAACx")
+        print(ok, #found, (Regex.new("(", true)))
+        "#,
+        Settings::default(),
+    );
+    loaded.expect("loads");
+    assert_eq!(
+        String::from_utf8_lossy(&fake.printed.lock().expect("lock")),
+        "true\tfalse\nnil\tnil\n784111777\ntrue\t2\tfalse\n"
+    );
+}
+
+#[test]
+fn a_command_of_the_cli_is_kept_once() {
+    let (loaded, _, _) = load(
+        r#"
+        core.register_cli({"a", "b"}, "first", function() end)
+        core.register_cli({"a", "b"}, "second", function() end)
+        core.register_cli({"c"}, "", function() end)
+        "#,
+        Settings::default(),
+    );
+    let states = loaded.expect("loads");
+    let commands = states.post_init(1, &mut Stream::default()).expect("starts")[0].commands();
+    let words: Vec<_> = commands.iter().map(|(words, _)| words.len()).collect();
+    assert_eq!(words, [2, 1]);
+}
