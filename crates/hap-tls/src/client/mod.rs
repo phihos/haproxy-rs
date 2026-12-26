@@ -279,7 +279,10 @@ impl Client {
         // As on a `bind` line, a level which refuses them all fails the
         // connections, not the start.
         let no_group = provider.kx_groups.is_empty()
-            && selected_groups.ids.iter().any(|g| support::GROUPS.contains(g));
+            && selected_groups
+                .ids
+                .iter()
+                .any(|g| support::GROUPS.contains(g));
         if no_group {
             provider.kx_groups = crate::crypto::provider().kx_groups;
         }
@@ -353,9 +356,8 @@ impl Client {
                     let silent = match data.key.algorithm {
                         Algorithm::Ec(curve) => {
                             spec.tls13
-                                && curve_scheme(curve).is_some_and(|s| {
-                                    !support::signature_allowed(s.into(), level)
-                                })
+                                && curve_scheme(curve)
+                                    .is_some_and(|s| !support::signature_allowed(s.into(), level))
                         }
                         _ => false,
                     };

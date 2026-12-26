@@ -332,6 +332,8 @@ pub enum Refusal {
     /// The key of the certificate, or with `ca` of one of its chain, is too
     /// small for the security level of the context.
     KeySize { ca: bool },
+    /// The certificate is signed with nothing the client takes for one.
+    CertificateSignature,
     /// The security level refuses all the groups.
     Group,
     /// There is no signature algorithm to ask a client's certificate with.
@@ -343,7 +345,7 @@ impl Refusal {
     pub fn alert(self) -> u8 {
         match self {
             Self::Name => 112,
-            Self::Signature | Self::Group => 40,
+            Self::Signature | Self::CertificateSignature | Self::Group => 40,
             Self::Version => 70,
             Self::SessionContext | Self::KeySize { .. } | Self::Request => 80,
         }
@@ -685,6 +687,7 @@ pub(crate) fn certified(
         .into_iter()
         .chain(order.into_iter().map(SignatureScheme::from))
         .filter(|&s| support::signature_allowed(s.into(), level))
+        .filter(|&s| !tls13 || support::signs_tls13(s.into()))
         .collect();
     let certificates = std::iter::once(&data.certificate)
         .chain(sent_chain(data, skip_self_issued_ca))
@@ -739,10 +742,21 @@ fn context_id(common: &Common, instance: &InstanceSpec) -> ContextId {
     id
 }
 
-/// Whether the ClientHello of the records in `received` asks for a stapled
-/// response.
-fn asked_status(received: &[u8]) -> bool {
-    crate::hello::client_hello(received).is_some_and(|hello| crate::hello::asks_status(&hello))
+/// What a ClientHello says which rustls does not pass on.
+#[derive(Default)]
+struct Asked {
+    /// A stapled response.
+    status: bool,
+    certificate_signatures: Option<Vec<u16>>,
+}
+
+impl Asked {
+    fn of(received: &[u8]) -> Asked {
+        crate::hello::client_hello(received).map_or_else(Asked::default, |hello| Asked {
+            status: crate::hello::asks_status(&hello),
+            certificate_signatures: crate::hello::certificate_signatures(&hello),
+        })
+    }
 }
 
 fn unix_time() -> i64 {
@@ -938,7 +952,7 @@ impl Server {
         hello: &ClientHello,
         server_name: Option<&[u8]>,
     ) -> Result<Chosen, Refusal> {
-        self.choose_for(hello, server_name, false, None, false)
+        self.choose_for(hello, server_name, false, None, Asked::default())
             .map(|(chosen, _)| chosen)
     }
 
@@ -950,7 +964,7 @@ impl Server {
         server_name: Option<&[u8]>,
         received: &[u8],
     ) -> Result<Chosen, Refusal> {
-        let asked = asked_status(received);
+        let asked = Asked::of(received);
         self.choose_for(hello, server_name, false, Some(received), asked)
             .map(|(chosen, _)| chosen)
     }
@@ -965,7 +979,7 @@ impl Server {
         server_name: Option<&[u8]>,
         received: &[u8],
     ) -> Result<(Chosen, bool), Refusal> {
-        self.choose_for(hello, server_name, true, None, asked_status(received))
+        self.choose_for(hello, server_name, true, None, Asked::of(received))
     }
 
     fn choose_for(
@@ -974,7 +988,7 @@ impl Server {
         server_name: Option<&[u8]>,
         quic: bool,
         received: Option<&[u8]>,
-        asked_status: bool,
+        asked: Asked,
     ) -> Result<(Chosen, bool), Refusal> {
         let found = |at: usize| self.instances.get(at).and_then(Option::as_ref);
         let kind = |at: usize| found(at).map_or(Kind::Other, |i| i.kind);
@@ -1027,6 +1041,7 @@ impl Server {
                 .iter()
                 .copied()
                 .filter(|&s| support::signature_allowed(s, context.level))
+                .filter(|&s| !tls13 || support::signs_tls13(s))
                 .map(Into::into)
                 .collect();
             let key = Preferred {
@@ -1039,12 +1054,20 @@ impl Server {
         // A generated certificate is signed with whatever the level of the
         // process takes.
         let chosen_key = generated_key.as_ref().unwrap_or(&instance.key[older]);
-        let Some(signer) = chosen_key
-            .key
-            .choose_scheme(hello.signature_schemes())
-        else {
+        let Some(signer) = chosen_key.key.choose_scheme(hello.signature_schemes()) else {
             return Err(Refusal::Signature);
         };
+        // `signature_algorithms_cert` says what the certificate itself may be
+        // signed with.
+        let certificate = match &generated_one {
+            Some((_, made, _)) => &made.certificate,
+            None => &instance.certificate,
+        };
+        if let Some(taken) = &asked.certificate_signatures
+            && !signed_among(certificate, taken)
+        {
+            return Err(Refusal::CertificateSignature);
+        }
         // A client which offers nothing older gets its alert for the version.
         let spoken = hello.cipher_suites().iter().any(|&s| {
             let id = u16::from(s);
@@ -1124,9 +1147,10 @@ impl Server {
         // The CertificateRequest of TLS 1.3 needs a signature that may sign
         // a handshake of it, and comes before the certificates.
         let requested = context.trust.is_some()
-            && !context.client_signatures.iter().any(|&s| {
-                !tls13 || !matches!(u16::from(s).to_be_bytes(), [_, 1] | [2 | 3, _])
-            });
+            && !context
+                .client_signatures
+                .iter()
+                .any(|&s| !tls13 || support::signs_tls13(s.into()));
         if requested && tls13 {
             return Err(Refusal::Request);
         }
@@ -1179,7 +1203,7 @@ impl Server {
         let ocsp = instance
             .ocsp
             .as_ref()
-            .filter(|_| generated_key.is_none() && asked_status);
+            .filter(|_| generated_key.is_none() && asked.status);
         let stapled = ocsp.map(|o| o.key(&instance.key, older));
         let ocsp_staple = stapled.as_ref().map(Option::is_some);
         let mut key = match &generated_key {
@@ -1354,6 +1378,23 @@ fn curve_refused(certificate: &Certificate, hello: &ClientHello, level: u8) -> b
 
 fn is_tls13_suite(suite: u16) -> bool {
     (0x1301..=0x1305).contains(&suite)
+}
+
+/// `check_cert_usable()`: whether the certificate is signed with one of the
+/// schemes, by hash and kind of signature.
+fn signed_among(certificate: &Certificate, schemes: &[u16]) -> bool {
+    info::signature_scheme(certificate).is_some_and(|(hash, signature)| {
+        schemes.iter().any(|&s| {
+            let [first, second] = s.to_be_bytes();
+            match (first, second) {
+                (8, 4..=6) => signature == 0x0a && hash == second,
+                (8, 9..=0xb) => signature == 0x0a && hash == second - 5,
+                (8, 7 | 8) => signature == second,
+                (8, 0x1a..=0x1c) => signature == 3 && hash == second - 0x16,
+                _ => hash == first && signature == second,
+            }
+        })
+    })
 }
 
 static TLS13_ONLY: [&rustls::SupportedProtocolVersion; 1] = [&rustls::version::TLS13];

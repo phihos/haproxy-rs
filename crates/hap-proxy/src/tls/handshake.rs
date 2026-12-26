@@ -183,10 +183,17 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
                 }
             }
         }
-        HandshakeError::Refused if offer.refusal == Some(Refusal::Request) => Failure {
-            code: ErrorCode::SslHandshake,
-            detail: Some(openssl(0x0A00_0076, "no suitable signature algorithm")),
-        },
+        HandshakeError::Refused
+            if matches!(
+                offer.refusal,
+                Some(Refusal::Request | Refusal::CertificateSignature)
+            ) =>
+        {
+            Failure {
+                code: ErrorCode::SslHandshake,
+                detail: Some(openssl(0x0A00_0076, "no suitable signature algorithm")),
+            }
+        }
         HandshakeError::Refused if offer.refusal == Some(Refusal::Group) => Failure {
             code: ErrorCode::SslHandshake,
             detail: Some(if offer.tls13 {

@@ -42,6 +42,12 @@ pub fn signature_allowed(scheme: u16, level: u8) -> bool {
     bits >= crate::store::security::LEVELS[usize::from(level.min(5))]
 }
 
+/// Whether a scheme may sign a handshake of TLS 1.3: not RSA with the old
+/// padding, SHA-1 or SHA-224.
+pub fn signs_tls13(scheme: u16) -> bool {
+    !matches!(scheme.to_be_bytes(), [_, 1] | [2 | 3, _])
+}
+
 /// Whether a client of TLS 1.3 has a group to send a key share for, without
 /// which it cannot say hello.
 /// C (OpenSSL 3.5): extensions_clnt.c: tls_construct_ctos_key_share()

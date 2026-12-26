@@ -145,6 +145,14 @@ fn client_extension(hello: &[u8], kind: u16) -> Option<&[u8]> {
     extension(rest, kind)
 }
 
+/// The schemes of `signature_algorithms_cert`, which rustls does not pass
+/// on.
+pub fn certificate_signatures(hello: &[u8]) -> Option<Vec<u16>> {
+    let list = vector(client_extension(hello, 50)?, 2)?;
+    let pairs = list.chunks_exact(2);
+    Some(pairs.map(|p| u16::from_be_bytes([p[0], p[1]])).collect())
+}
+
 /// The first name of the `server_name` extension, as it was written.
 pub fn server_name(hello: &[u8]) -> Option<Vec<u8>> {
     let content = client_extension(hello, 0)?;

@@ -105,6 +105,37 @@ pub struct Signature {
     pub bytes: Vec<u8>,
 }
 
+/// The hash and the kind of signature a certificate is signed with, as the
+/// bytes of a handshake scheme number them: a hash from 1 (MD5) to 6
+/// (SHA-512), and RSA 1, DSA 2, ECDSA 3, RSA-PSS 10, Ed25519 7, Ed448 8.
+pub fn signature_scheme(certificate: &Certificate) -> Option<(u8, u8)> {
+    let mut outer = Der::new(&certificate.der);
+    let mut fields = Der::new(outer.expect(der::SEQUENCE).ok()?.content);
+    // What is signed, then the algorithm of the signature.
+    fields.expect(der::SEQUENCE).ok()?;
+    let algorithm = fields.expect(der::SEQUENCE).ok()?.content;
+    let (keys, bits) = signature_kind(algorithm)?;
+    let signature = match keys {
+        [Algorithm::Rsa] => 1,
+        [Algorithm::Rsa, Algorithm::RsaPss] => 10,
+        [Algorithm::Dsa] => 2,
+        [Algorithm::Ec(_)] => 3,
+        [Algorithm::Ed25519] => return Some((8, 7)),
+        [Algorithm::Ed448] => return Some((8, 8)),
+        _ => return None,
+    };
+    let hash = match bits {
+        39 => 1,
+        63 => 2,
+        112 => 3,
+        128 => 4,
+        192 => 5,
+        256 => 6,
+        _ => return None,
+    };
+    Some((hash, signature))
+}
+
 /// The kinds of keys that make a signature of an algorithm, and its security
 /// bits. `None` when OpenSSL knows nothing of it.
 pub fn signature_kind(algorithm: &[u8]) -> Option<(&'static [Algorithm], u32)> {
