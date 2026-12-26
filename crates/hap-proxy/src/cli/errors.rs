@@ -73,7 +73,7 @@ const CONN_IS_BACK: u32 = 0x8000_0000;
 
 /// What C keeps of a buffer for the header of its messages and two blocks
 /// (`HTX_BUF_OVERHEAD`).
-const BUFFER_OVERHEAD: usize = 56;
+pub(crate) const BUFFER_OVERHEAD: usize = 56;
 
 /// Which multiplexer refused the message, and its flags.
 #[derive(Debug, Clone, Copy)]
@@ -119,6 +119,8 @@ pub(crate) enum Other {
     /// The frontend C makes up for health checks (`checks_fe`), which have no
     /// client.
     Checks,
+    /// A health check as C's mux of FastCGI sees it, which finds no stream.
+    BareCheck,
 }
 
 /// What a proxy at the other end, or a server, is called.
@@ -175,7 +177,7 @@ pub(crate) fn capture(shared: &Shared, report: &Report<'_>) {
         let owner = match report.other {
             _ if report.response => Some(report.proxy),
             Other::Proxy(backend) => Some(backend),
-            Other::None | Other::Checks => None,
+            Other::None | Other::Checks | Other::BareCheck => None,
         }?;
         let server = shared.proxies[owner].servers.get(at)?;
         Some(Named {
@@ -188,7 +190,7 @@ pub(crate) fn capture(shared: &Shared, report: &Report<'_>) {
         event,
         when: crate::session::now(),
         other: match report.other {
-            Other::None => None,
+            Other::None | Other::BareCheck => None,
             Other::Proxy(at) => Some(named(at)),
             Other::Checks => Some(Named {
                 name: b"CHECKS-FE".to_vec(),
@@ -196,7 +198,7 @@ pub(crate) fn capture(shared: &Shared, report: &Report<'_>) {
                 backend: true,
             }),
         },
-        checks: report.other == Other::Checks,
+        checks: matches!(report.other, Other::Checks | Other::BareCheck),
         server,
         source: report.source,
         data: data.into(),

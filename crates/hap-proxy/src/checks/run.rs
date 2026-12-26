@@ -558,7 +558,31 @@ impl<'a, R: Recorder> Run<'a, R> {
             return Err(self.expired());
         }
         match stream.take(message, false, usize::MAX) {
-            Taken::Invalid => self.invalid = true,
+            Taken::Invalid => {
+                self.invalid = true;
+                if let Some(invalid) = stream.take_invalid() {
+                    use crate::cli::errors;
+                    errors::capture(
+                        self.shared,
+                        &errors::Report {
+                            response: true,
+                            proxy: self.ctx.backend,
+                            // C's mux of FastCGI finds no stream behind
+                            // a check.
+                            other: errors::Other::BareCheck,
+                            server: Some(self.ctx.server),
+                            source: None,
+                            data: &invalid.data,
+                            head: invalid.head,
+                            at: invalid.error.at,
+                            mux: errors::Mux::Fcgi {
+                                connection: invalid.connection,
+                                stream: invalid.stream,
+                            },
+                        },
+                    );
+                }
+            }
             Taken::Failed => self.ctx.ended = true,
             Taken::Something | Taken::Nothing => {}
         }

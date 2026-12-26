@@ -31,7 +31,7 @@ use crate::session::MuxFacts;
 
 pub(crate) use filter::attach as attach_filter;
 pub(crate) use handle::probe;
-pub use handle::{Client, Handle, Refusal};
+pub use handle::{Client, Handle, Invalid, Refusal};
 pub use task::{Parked, Pending, resume, start_check};
 
 /// An `fcgi-app` section as the connections of a backend use it.
@@ -102,6 +102,9 @@ enum Phase {
 struct Stream {
     /// What the application wrote and the stream has not taken yet.
     rx: Vec<u8>,
+    /// Bytes the parser has taken since `rx` was last empty, which C's buffer
+    /// keeps in front of the rest (`show errors`).
+    taken: usize,
     /// Something has happened since the stream last looked, or it has more
     /// than it could take.
     news: bool,

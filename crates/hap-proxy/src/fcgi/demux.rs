@@ -200,6 +200,9 @@ impl Conn {
             self.held_up = room == 0;
             return false;
         }
+        if stream.rx.is_empty() {
+            stream.taken = 0;
+        }
         stream.rx.extend_from_slice(&input[..taken]);
         stream.news = true;
         input.drain(..taken);

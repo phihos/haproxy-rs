@@ -12,7 +12,7 @@ use std::time::Duration;
 use hap_http::fcgi::{
     Captures, MAX_CONTENT, Request, kind, put_begin_request, put_record, request_params, status,
 };
-use hap_http::h1::{Hardening, MsgFlags, Parser};
+use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
@@ -20,6 +20,8 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use super::{Conn, Link, Phase, Stream};
+use crate::cli::errors::BUFFER_OVERHEAD;
+use crate::h1::BUFFER_HEADER;
 use crate::h2::backend::Taken;
 use crate::runtime::ThreadInfo;
 use crate::server::ServerMux;
@@ -52,6 +54,48 @@ pub struct Handle {
     refused: Cell<Option<Refusal>>,
     /// What came of the response so far.
     seen: Cell<(MsgFlags, u64)>,
+    /// The response which was just refused.
+    invalid: RefCell<Option<Box<Invalid>>>,
+}
+
+/// A response which could not be parsed, as `show errors` has it.
+#[derive(Debug)]
+pub struct Invalid {
+    pub error: ParseError,
+    /// What waited to be parsed.
+    pub data: Vec<u8>,
+    /// Where in the buffer of C it starts.
+    pub head: usize,
+    /// `FCGI_CF_*` and `FCGI_SF_*`.
+    pub connection: u32,
+    pub stream: u32,
+}
+
+impl Conn {
+    /// `FCGI_CF_*` of C's connection when a response on it is refused, but
+    /// for what says why the demultiplexer waits.
+    fn show_flags(&self) -> u32 {
+        let on = |set: bool, bit: u32| if set { bit } else { 0 };
+        // FCGI_CF_MPXS_CONNS, _KEEP_CONN, _GET_VALUES, _EOS and _END_REACHED
+        on(self.mpxs, 0x100)
+            | on(self.keep_conn, 0x1000)
+            | on(self.app.get_values, 0x2000)
+            | on(self.ended, 0x4000 | 0x4_0000)
+    }
+}
+
+impl Stream {
+    /// What the demultiplexer of C waits for, and `FCGI_SF_*` of the stream.
+    fn show_flags(&self, bufsize: usize) -> (u32, u32) {
+        let on = |set: bool, bit: u32| if set { bit } else { 0 };
+        // FCGI_CF_DEM_SFULL or _DEM_SHORT_READ
+        let full = self.rx.len() >= bufsize.saturating_sub(BUFFER_OVERHEAD);
+        let waits = if full { 0x40 } else { 0x2_0000 };
+        // FCGI_SF_ES_RCVD, _ES_SENT, then _EP_SENT, _BEGIN_SENT and
+        // _OUTGOING_DATA which every request has set
+        let stream = on(self.received_end, 0x1) | on(self.sent_end, 0x2) | 0x304;
+        (waits, stream)
+    }
 }
 
 /// Why the head of a request has not gone out.
@@ -84,6 +128,7 @@ impl Handle {
             sent: Notify::new(),
             refused: Cell::new(None),
             seen: Cell::new((MsgFlags(0), 0)),
+            invalid: RefCell::default(),
         }
     }
 
@@ -267,6 +312,7 @@ impl Handle {
         }
         let options = options(&self.server, conn);
         let stream = Stream {
+            taken: 0,
             rx: Vec::new(),
             news: false,
             parser: Parser::fcgi_response(options, method, version_11),
@@ -359,7 +405,7 @@ impl Handle {
         }
         let mut conn = self.link.borrow_mut();
         let conn = &mut *conn;
-        let over = conn.over();
+        let (over, connection, bufsize) = (conn.over(), conn.show_flags(), conn.bufsize);
         let Some(stream) = conn.streams.get_mut(&id) else {
             return Taken::Failed;
         };
@@ -367,10 +413,24 @@ impl Handle {
         stream.news = false;
         if !stream.parser.is_done() && !stream.rx.is_empty() {
             let room = limit.saturating_sub(held);
-            let Ok(parsed) = stream.parser.parse(&mut stream.rx, message, room) else {
-                return Taken::Invalid;
+            let parsed = match stream.parser.parse(&mut stream.rx, message, room) {
+                Ok(parsed) => parsed,
+                Err(mut error) => {
+                    // C's mux reads these heads with `H1_MF_NO_PHDR` set.
+                    error.at.flags.0 |= 0x800;
+                    let (waits, flags) = stream.show_flags(bufsize);
+                    *self.invalid.borrow_mut() = Some(Box::new(Invalid {
+                        error,
+                        data: stream.rx.clone(),
+                        head: BUFFER_HEADER + stream.taken,
+                        connection: connection | waits,
+                        stream: flags,
+                    }));
+                    return Taken::Invalid;
+                }
             };
             stream.rx.drain(..parsed.consumed);
+            stream.taken += parsed.consumed;
             let stuck = parsed.consumed == 0 && !parsed.congested;
             stream.news = !stuck && !stream.rx.is_empty();
             if parsed.consumed != 0 {
@@ -397,6 +457,11 @@ impl Handle {
         } else {
             Taken::Nothing
         }
+    }
+
+    /// What `take` has just refused, once.
+    pub fn take_invalid(&self) -> Option<Box<Invalid>> {
+        self.invalid.borrow_mut().take()
     }
 
     /// Whether something of the response waits to be taken, or nothing more

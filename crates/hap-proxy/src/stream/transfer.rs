@@ -2620,9 +2620,12 @@ fn errors_of_response(
                 data: captured.data,
                 head: captured.head,
                 at: captured.at,
-                mux: show_errors::Mux::H1 {
-                    stream: flags | refused,
-                },
+                mux: captured.fcgi.map_or(
+                    show_errors::Mux::H1 {
+                        stream: flags | refused,
+                    },
+                    |(connection, stream)| show_errors::Mux::Fcgi { connection, stream },
+                ),
             },
         );
     }

@@ -29,6 +29,7 @@ fn conn(get_values: bool) -> Conn {
     };
     let mut conn = Conn::new(app, BUFSIZE, -1, Listing::new(place, None));
     let stream = Stream {
+        taken: 0,
         rx: Vec::new(),
         news: false,
         parser: Parser::fcgi_response(Options::default(), Method::Get, true),

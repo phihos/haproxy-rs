@@ -137,6 +137,15 @@ impl Handle {
         }
     }
 
+    /// What `take` has just refused, for `show errors`, which only FastCGI
+    /// keeps.
+    pub fn take_invalid(&self) -> Option<Box<crate::fcgi::Invalid>> {
+        match self {
+            Handle::H2(_) | Handle::Quic(_) => None,
+            Handle::Fcgi(h) => h.take_invalid(),
+        }
+    }
+
     /// Waits until there is something to take.
     pub async fn readable(&self) {
         each!(self, h => h.readable().await)

@@ -61,6 +61,8 @@ pub(super) struct Captured<'a> {
     pub overtaken: u32,
     pub data: &'a [u8],
     pub head: usize,
+    /// The flags of the connection and of the stream, if FastCGI read it.
+    pub fcgi: Option<(u32, u32)>,
 }
 
 /// What one look for more of the response took.
@@ -92,6 +94,7 @@ impl Source<'_> {
                         overtaken,
                         data: &reader.buffer,
                         head: reader.head(),
+                        fcgi: None,
                     });
                 }
                 let parsed = parsed.map_err(|_| ())?;
@@ -111,7 +114,19 @@ impl Source<'_> {
                 let taken = match stream.take(message, false, room) {
                     Taken::Something => 1,
                     Taken::Nothing => 0,
-                    Taken::Invalid => return Err(()),
+                    Taken::Invalid => {
+                        if let Some(invalid) = stream.take_invalid() {
+                            record(&Captured {
+                                at: invalid.error.at,
+                                refused: Some(invalid.error),
+                                overtaken: invalid.error.overtaken,
+                                data: &invalid.data,
+                                head: invalid.head,
+                                fcgi: Some((invalid.connection, invalid.stream)),
+                            });
+                        }
+                        return Err(());
+                    }
                     Taken::Failed => {
                         *failed = true;
                         0
