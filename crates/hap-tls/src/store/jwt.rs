@@ -53,8 +53,7 @@ impl Store {
         tree
     }
 
-    /// The name of a key for tokens which signatures cannot be judged with
-    /// here.
+    /// The name of a key for tokens which cannot be computed with here.
     pub fn jwt_unsupported(&self) -> Option<&[u8]> {
         let public = self
             .public_keys
@@ -62,10 +61,11 @@ impl Store {
             .find(|(_, key)| VerifyKey::from_spki(key).is_some_and(|k| !k.supported()));
         let certificate = || {
             self.certificates.keys().find(|name| {
-                let (certificate, _) = self.jwt_parts(name);
+                let (certificate, key) = self.jwt_parts(name);
                 certificate
                     .and_then(|c| VerifyKey::from_certificate(&c.der))
                     .is_some_and(|k| !k.supported())
+                    || key.is_some_and(|k| !DecryptKey::from_private(k).supported())
             })
         };
         public

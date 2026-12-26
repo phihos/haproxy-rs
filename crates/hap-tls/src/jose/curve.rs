@@ -9,7 +9,7 @@
 mod table;
 
 use crypto_bigint::modular::{FixedMontyForm, FixedMontyParams};
-use crypto_bigint::{Choice, CtAssign, NonZero, Odd, U256, U384, U512, U576, U704, Uint};
+use crypto_bigint::{NonZero, Odd, U256, U384, U512, U576, U704, Uint};
 
 use crate::x509::der::{self, Der, Value};
 
@@ -269,24 +269,6 @@ impl<const L: usize> Field<L> {
         Point { x, y, z }
     }
 
-    /// `scalar` times `point`, over `bits` bits of the scalar.
-    fn multiply(&self, point: &Point<L>, scalar: &U704, bits: u32) -> Point<L> {
-        let mut sum = self.infinity();
-        for at in (0..bits).rev() {
-            sum = self.add(&sum, &sum);
-            let added = self.add(&sum, point);
-            let one = Choice::from_u8_lsb(u8::from(scalar.bit(at).to_bool()));
-            for (to, from) in [
-                (&mut sum.x, &added.x),
-                (&mut sum.y, &added.y),
-                (&mut sum.z, &added.z),
-            ] {
-                to.as_montgomery_mut().ct_assign(from.as_montgomery(), one);
-            }
-        }
-        sum
-    }
-
     /// `u * g + v * q` of public numbers, with one row of doublings.
     fn combine(&self, g: &Point<L>, u: &U704, q: &Point<L>, v: &U704, bits: u32) -> Point<L> {
         let both = self.add(g, q);
@@ -518,22 +500,6 @@ impl Params {
     /// the order, in [`Params::scalar_size`] bytes.
     pub fn reduce(&self, scalar: &[u8]) -> Option<Vec<u8>> {
         super::fixed(&modulo(scalar, &self.n)?.to_be_bytes(), self.scalar_size())
-    }
-
-    /// The x coordinate of `scalar` times the point of a peer, which has been
-    /// checked to be on the curve.
-    pub fn agree(&self, scalar: &[u8], peer: &[u8]) -> Option<Vec<u8>> {
-        let scalar = number(scalar)?;
-        if scalar == U704::ZERO || scalar >= self.n {
-            return None;
-        }
-        let (x, y) = self.decode(peer)?;
-        let bits = self.n.bit_width_vartime();
-        let shared = with_field!(self, field => {
-            let shared = field.multiply(&field.point(&x, &y), &scalar, bits);
-            field.affine(&shared)?.0.resize::<{ U704::LIMBS }>()
-        });
-        self.bytes(&shared)
     }
 }
 

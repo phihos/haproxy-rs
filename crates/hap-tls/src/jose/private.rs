@@ -12,7 +12,7 @@ use sha1::Sha1;
 use sha2::Sha256;
 
 use super::EcCurve;
-use super::curve::{self, Parameters, Params};
+use super::curve::{self, Parameters};
 use crate::store::key::PrivateKey;
 use crate::x509::Algorithm;
 use crate::x509::der::{self, Der, Value, context};
@@ -40,12 +40,10 @@ enum Kind {
         curve: EcCurve,
         scalar: Vec<u8>,
     },
-    Weierstrass {
-        curve: Box<Params>,
-        scalar: Vec<u8>,
-    },
     /// A key with which nothing here can decrypt.
     Other,
+    /// A key of an elliptic curve that no curve crate has.
+    Curve,
 }
 
 /// A private key.
@@ -59,7 +57,7 @@ impl std::fmt::Debug for DecryptKey {
 
 impl Drop for DecryptKey {
     fn drop(&mut self) {
-        if let Kind::Ec { scalar, .. } | Kind::Weierstrass { scalar, .. } = &mut self.0 {
+        if let Kind::Ec { scalar, .. } = &mut self.0 {
             scalar.fill(0);
             std::hint::black_box(scalar);
         }
@@ -124,10 +122,7 @@ fn elliptic(parameters: Value, scalar: &[u8]) -> Option<Kind> {
             curve,
             scalar: params.reduce(scalar)?,
         },
-        _ => Kind::Weierstrass {
-            scalar: params.reduce(scalar)?,
-            curve: Box::new(params),
-        },
+        _ => Kind::Curve,
     })
 }
 
@@ -196,20 +191,21 @@ impl DecryptKey {
     /// The key of a JSON web key of type `EC`. `d` is absent in a public key.
     pub fn from_ec(curve: EcCurve, d: Option<&[u8]>) -> Option<DecryptKey> {
         let kind = match d {
-            Some(d) => {
-                let params = curve.params()?;
-                let scalar = params.reduce(d)?;
-                match curve {
-                    EcCurve::Other(_) => Kind::Weierstrass {
-                        curve: Box::new(params),
-                        scalar,
-                    },
-                    _ => Kind::Ec { curve, scalar },
-                }
-            }
+            Some(d) => match curve {
+                EcCurve::Other(_) => Kind::Curve,
+                _ => Kind::Ec {
+                    curve,
+                    scalar: curve.params()?.reduce(d)?,
+                },
+            },
             None => Kind::Other,
         };
         Some(DecryptKey(kind))
+    }
+
+    /// Whether this key can be used here, if it is of a kind that decrypts.
+    pub fn supported(&self) -> bool {
+        !matches!(self.0, Kind::Curve)
     }
 
     pub fn is_rsa(&self) -> bool {
@@ -237,12 +233,6 @@ impl DecryptKey {
 
     /// `EVP_PKEY_derive()` with the uncompressed point of the peer.
     pub fn ecdh(&self, peer_curve: EcCurve, point: &[u8]) -> Option<Vec<u8>> {
-        if let Kind::Weierstrass { curve, scalar } = &self.0 {
-            if peer_curve.params()? != **curve {
-                return None;
-            }
-            return curve.agree(scalar, point);
-        }
         let Kind::Ec { curve, scalar } = &self.0 else {
             return None;
         };

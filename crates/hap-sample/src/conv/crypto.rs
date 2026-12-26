@@ -189,7 +189,12 @@ fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
             let curve = field("$.crv").map(|c| c_str(&c).to_vec());
             let built = match &curve {
                 Some(name) if EcCurve::by_name(name).is_some() => {
-                    jwe::elliptic(jwk, env.bufsize).is_some()
+                    let key = jwe::elliptic(jwk, env.bufsize);
+                    if key.as_ref().is_some_and(|k| !k.0.private_supported()) {
+                        env.unanswered
+                            .push("jwt_decrypt_jwk with this elliptic curve");
+                    }
+                    key.is_some()
                 }
                 // The key of a binary curve cannot be tried here.
                 Some(name) if BINARY_CURVES.split(' ').any(|c| c.as_bytes() == name) => {

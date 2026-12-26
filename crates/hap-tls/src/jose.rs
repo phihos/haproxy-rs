@@ -33,6 +33,11 @@ impl EcCurve {
         Named::by_name(name).map(Self::of)
     }
 
+    /// Whether a private key on this curve can be used here.
+    pub fn private_supported(self) -> bool {
+        !matches!(self, Self::Other(_))
+    }
+
     pub(crate) fn of(named: &'static Named) -> Self {
         match named.name() {
             Some("prime256v1") => Self::P256,
