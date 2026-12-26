@@ -28,6 +28,6 @@ xxhash-rust = { version = "0.8", features = ["xxh64"] }
 thiserror = "2"
 sha2 = "0.11.3"
 getrandom = { version = "0.4", features = ["sys_rng"] }
-rsa = { version = "0.10", features = ["pkcs1v15", "getrandom"] }
+rsa = { version = "0.10", features = ["pkcs1v15", "getrandom", "hazmat"] }
 p521 = { version = "0.14", features = ["ecdsa", "ecdh"] }
 k256 = { version = "0.14", features = ["ecdsa", "ecdh"] }

@@ -75,7 +75,9 @@ fn number(bytes: &[u8]) -> BoxedUint {
 fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
     let (n, e, d) = (number(numbers.n), number(numbers.e), number(numbers.d));
     let primes = vec![number(numbers.p), number(numbers.q)];
-    let key = rsa::PrivateKey::from_components(n.clone(), e.clone(), d.clone(), primes.clone())
+    // OpenSSL has no bound of its own on the public exponent.
+    let build = rsa::PrivateKey::from_components_with_large_exponent;
+    let key = build(n.clone(), e.clone(), d.clone(), primes.clone())
         .ok()
         .or_else(|| {
             let [p, q] = <[BoxedUint; 2]>::try_from(primes).ok()?;
@@ -83,7 +85,7 @@ fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
             let size = key.as_ref().n().bits_precision();
             (key.as_ref().n().as_ref() == &n.clone().try_resize(size)?).then_some(key)
         })
-        .or_else(|| rsa::PrivateKey::from_components(n, e, d, Vec::new()).ok());
+        .or_else(|| build(n, e, d, Vec::new()).ok());
     Some(Kind::Rsa(Box::new(key?)))
 }
 
