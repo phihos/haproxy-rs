@@ -161,13 +161,15 @@ impl Collected {
         }
     }
 
-    async fn add(&mut self, piece: &[u8]) {
+    /// False once the answer is larger than what is taken of one.
+    fn add(&mut self, piece: &[u8]) -> bool {
         self.total += piece.len();
         if self.total > 2 * self.limit - BEYOND {
-            std::future::pending::<()>().await;
+            return false;
         }
         let room = self.limit - self.data.len();
         self.data.extend_from_slice(&piece[..piece.len().min(room)]);
+        true
     }
 }
 
@@ -187,7 +189,11 @@ async fn answer(
                     return Err((Status::Header, None));
                 }
             }
-            Event::Body { data, .. } => body.add(&data).await,
+            Event::Body { data, .. } => {
+                if !body.add(&data) {
+                    return Err((Status::Http, None));
+                }
+            }
         }
     }
     if body.data.is_empty() {
