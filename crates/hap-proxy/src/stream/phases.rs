@@ -393,8 +393,6 @@ async fn content_rules<'a, C: Client>(
         Decision::Reject => {
             client.kill();
             stream.count_content_refusal(false);
-            // No status was decided, which counts as one of no class.
-            stream.frontend(|c| c.responses[0] += 1);
             Err(Intercept::Abort(*b"PR"))
         }
         Decision::Drop(ttl) => {

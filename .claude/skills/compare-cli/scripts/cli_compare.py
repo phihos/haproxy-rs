@@ -748,10 +748,7 @@ VOLATILE_INFO = (
 )
 VOLATILE_COLUMNS = set(
     "lastchg lastsess qtime ctime rtime ttime qtime_max ctime_max rtime_max ttime_max "
-    "rate rate_max req_rate req_rate_max conn_rate conn_rate_max "
-    # Nothing counts for the multiplexers.
-    "h1_open_connections h1_open_streams h1_total_connections h1_total_streams h1_bytes_in "
-    "h1_bytes_out".split()
+    "rate rate_max req_rate req_rate_max conn_rate conn_rate_max".split()
 )
 
 M, A = "{dir}/a.map", "{dir}/a.acl"
