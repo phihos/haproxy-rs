@@ -896,16 +896,18 @@ async fn accept(master: Rc<Master>, receiver: Receiver, source: Source) {
     };
     let counted = preload.is_empty();
     loop {
-        let permit = match counted {
-            true => master.clients.clone().acquire_owned().await.ok(),
-            false => None,
-        };
         let pending = tokio::select! {
             pending = listener.pending() => pending,
             () = stop.notified() => return,
         };
         let Ok(pending) = pending else {
             return;
+        };
+        // A place is taken only for a client which is there, so that the
+        // lines share the whole `maxconn`.
+        let permit = match counted {
+            true => master.clients.clone().acquire_owned().await.ok(),
+            false => None,
         };
         match pending.accept_detached(&options) {
             Some(Ok((connection, _))) => {
