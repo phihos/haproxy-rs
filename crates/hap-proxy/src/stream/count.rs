@@ -250,11 +250,9 @@ impl Stream<'_> {
                     });
                 }
             }
-            Verdict::Failed => {
-                // The frontend's is counted by the termination state, `I`.
-                if self.assigned {
-                    self.both(|c| c.internal_errors += 1);
-                }
+            // The frontend's is counted by the termination state, `I`.
+            Verdict::Failed if self.assigned => {
+                self.both(|c| c.internal_errors += 1);
             }
             _ => {}
         }

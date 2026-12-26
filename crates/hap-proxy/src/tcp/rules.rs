@@ -112,7 +112,12 @@ impl Finality {
 /// A rule ends the stream for an error, of ours or of what it looked at (`internal` and `invalid` of
 /// `tcp_inspect_request` and `tcp_inspect_response`). The termination state counts the frontend's internal
 /// errors.
-fn broken(stream: &mut Stream<'_>, rule: &HttpRule, direction: Direction, internal: bool) -> Verdict {
+fn broken(
+    stream: &mut Stream<'_>,
+    rule: &HttpRule,
+    direction: Direction,
+    internal: bool,
+) -> Verdict {
     match (direction, internal) {
         (Direction::Request, true) => {}
         (Direction::Request, false) => stream.front(|c| c.failed_requests += 1),

@@ -30,10 +30,10 @@ use parking_lot::{Mutex, MutexGuard};
 pub(crate) use action::{Pending, Step, run_action};
 pub(crate) use events::Waker;
 pub use hap_lua::api::Wake;
-pub(crate) use socket::STREAM_FRONTEND;
 use host::StreamHost;
 pub(crate) use host::{FilterView, pipe_side};
 pub(crate) use service::service;
+pub(crate) use socket::STREAM_FRONTEND;
 pub use world::{Mailers, config_world, mailers};
 
 use crate::http_rules::Target;

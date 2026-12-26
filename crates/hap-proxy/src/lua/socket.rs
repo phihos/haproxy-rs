@@ -179,10 +179,11 @@ pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr)
         let entry = &counted.listing.entry;
         let stream = async {
             if let Some(transport) = established(&shared, entry, &socket, &waker, to).await {
-                let mut doing = entry.doing.lock();
-                doing.server_side = ServerSide::Established;
-                doing.server_fd = Some(transport.as_raw_fd());
-                drop(doing);
+                {
+                    let mut doing = entry.doing.lock();
+                    doing.server_side = ServerSide::Established;
+                    doing.server_fd = Some(transport.as_raw_fd());
+                }
                 entry.kill.ran();
                 drive(&shared, &socket, &waker, transport, to).await;
             }

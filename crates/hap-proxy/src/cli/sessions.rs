@@ -291,7 +291,8 @@ impl<'a> Described<'a> {
     fn backend(&self) -> Option<usize> {
         let identity = &self.entry.identity;
         let at = self.doing.backend.unwrap_or(identity.frontend);
-        (!identity.cli && !self.of_script() && self.shared.proxies[at].caps.contains(Caps::BE)).then_some(at)
+        (!identity.cli && !self.of_script() && self.shared.proxies[at].caps.contains(Caps::BE))
+            .then_some(at)
     }
 
     fn server(&self) -> Option<(&'a [u8], u32)> {
