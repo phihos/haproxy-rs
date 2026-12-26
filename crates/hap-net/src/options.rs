@@ -129,8 +129,14 @@ mod local_tests {
 
     #[test]
     fn addresses_of_this_machine() {
-        assert_eq!(is_local(None, "127.0.0.1".parse().expect("address")), Some(true));
+        assert_eq!(
+            is_local(None, "127.0.0.1".parse().expect("address")),
+            Some(true)
+        );
         // Of documentation: no machine has it.
-        assert_eq!(is_local(None, "192.0.2.1".parse().expect("address")), Some(false));
+        assert_eq!(
+            is_local(None, "192.0.2.1".parse().expect("address")),
+            Some(false)
+        );
     }
 }

@@ -13,8 +13,8 @@ use hap_core::netns::Netns;
 use socket2::{Domain, SockAddr, Socket, Type};
 
 use crate::code::ErrorCode;
-use crate::netns;
 use crate::listen::{make_foreign, mptcp_protocol};
+use crate::netns;
 use crate::sockaddr::Peer;
 use crate::sockaddr::to_sockaddr;
 use crate::sockpair::send_fd;

@@ -403,6 +403,12 @@ impl Master {
         let options = settings.options;
         let global = &parser.global;
         let program = String::from_utf8_lossy(&start.invoked).into_owned();
+        // A `-S` socket may name a namespace (`netns_init()`).
+        if hap_net::netns::open(&parser.sections.namespaces.entries).is_err() {
+            diag.alert("Failed to open the default namespace.");
+            diag.alert("Failed to initialize namespace support.");
+            return 1;
+        }
         let listeners = match crate::listeners::bind_master(&lines, global, diag) {
             Some(listeners) => listeners,
             None => {
