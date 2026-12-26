@@ -1,0 +1,14 @@
+title = "Stick tables of a stopping process, and long peers bursts"
+status = "ready"
+priority = 9
+depends_on = ["peers-details"]
+touches = ["crates/hap-proxy/src/peers/", "crates/hap-proxy/src/stick/", "crates/hap-proxy/src/runtime/"]
+subsystems = ["peers"]
+upstream = ["src/proxy.c: manage_proxy", "src/stick_table.c: stktable_trash_oldest", "src/peers.c"]
+vtc = []
+details = """
+On a soft stop C empties the stick tables of its stopped proxies once no peers section holds them (`refcnt` 0), tables without peers too; ours keeps the entries, which `@!<pid> show table` of an old worker shows. Compare what is left, and when, with and without `nopurge`.
+A burst of more than 4 KiB: C reads up to 16 KiB in one session turn, ours 4 KiB, so other entries can be left out of a lesson that is asked for within the burst.
+About one run in ten or so of learning 100,000 entries takes 1.5 s instead of 0.1 s when ours learns (speed.py of compare-peers; the worst of C with C was 0.43 s): find what it waits for.
+Never tried: hostile.py --tls --split.
+"""
