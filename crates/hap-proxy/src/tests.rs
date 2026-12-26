@@ -205,6 +205,7 @@ impl Proxying {
         let mut setup = Setup {
             master_id: None,
             startup_log: Default::default(),
+            resolvers: Default::default(),
             mailers: Vec::new(),
             tls: Default::default(),
             lua,

@@ -209,7 +209,7 @@ fn pass_on(
         return;
     }
     let inherited = match change {
-        Change::Maint(on) => Change::InheritedMaint(on),
+        Change::Maint(on) | Change::ResolveMaint(on) => Change::InheritedMaint(on),
         Change::Drain(on) => Change::InheritedDrain(on),
         other => other,
     };
@@ -256,7 +256,8 @@ pub fn force_agent(shared: &Arc<Shared>, server: (usize, usize), up: bool, reaso
     pass_on(shared, server, Change::Health(to), reason, Kind::Health);
 }
 
-/// The same from the statistics page, whose `reason` the message says.
+/// The same from the statistics page or the resolver, whose `reason` the
+/// message says.
 pub fn web_command(
     shared: &Arc<Shared>,
     server: (usize, usize),

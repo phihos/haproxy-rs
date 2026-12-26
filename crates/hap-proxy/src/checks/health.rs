@@ -73,15 +73,19 @@ impl CheckState {
         // What `srv_settings_cpy()` and the keywords have left
         // (`srv_set_init_state()`): a server which took nothing from a
         // `default-server` starts at none, and `init-state none` undoes
-        // nothing.
-        let health = settings.added_health;
+        // nothing. One whose name has no address yet is down.
+        let health = if server.unresolved {
+            0
+        } else {
+            settings.added_health
+        };
         CheckState {
             agent: false,
             address: None,
             send: None,
             configured: server.check.is_some(),
             enabled: server.check.is_some(),
-            paused: settings.disabled,
+            paused: settings.disabled || server.unresolved && server.check.is_some(),
             in_progress: false,
             fast: false,
             health,

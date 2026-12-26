@@ -1,0 +1,652 @@
+//! The sockets of one `resolvers` section: datagrams to each name server and
+//! the sessions of those reached over TCP. Everything here runs on the thread
+//! of the section.
+//! C: dns.c
+
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::net::SocketAddr;
+use std::os::linux::net::SocketAddrExt;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_core::addr::Address;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
+use tokio::net::{TcpStream, UdpSocket, UnixDatagram, UnixStream};
+use tokio::sync::mpsc;
+use tokio::task::{AbortHandle, spawn_local};
+use tokio::time::Instant;
+
+use super::engine::{Counters, Transmit, count};
+use super::wire::MAX_MESSAGE;
+
+/// `DNS_STREAM_MAX_PIPELINED_REQ`
+const PIPELINED: usize = 4;
+/// `DNS_MAX_DSS_CONSECUTIVE_ERRORS`
+const ERRORS: u32 = 100;
+/// How long a query sent over a session waits for its answer.
+const QUERY_LIFE: Duration = Duration::from_secs(5);
+/// How often idle sessions are closed.
+const IDLE_PERIOD: Duration = Duration::from_secs(5);
+/// Before a session which broke connects again.
+const RECONNECT: Duration = Duration::from_secs(1);
+
+/// An address a name server is reached at.
+#[derive(Debug, Clone)]
+pub enum Peer {
+    Inet(SocketAddr),
+    Unix(Vec<u8>),
+    Abstract(Vec<u8>),
+}
+
+impl Peer {
+    pub fn new(address: &Address, port: i32) -> Option<Peer> {
+        Some(match address {
+            Address::V4(ip) => Peer::Inet((*ip, port as u16).into()),
+            Address::V6(ip) => Peer::Inet((*ip, port as u16).into()),
+            Address::Unix(path) => Peer::Unix(path.clone()),
+            Address::Abns(name) | Address::Abnsz(name) => Peer::Abstract(name.clone()),
+            _ => return None,
+        })
+    }
+
+    fn unix(&self) -> io::Result<std::os::unix::net::SocketAddr> {
+        use std::os::unix::ffi::OsStrExt;
+        match self {
+            Peer::Unix(path) => {
+                std::os::unix::net::SocketAddr::from_pathname(std::ffi::OsStr::from_bytes(path))
+            }
+            Peer::Abstract(name) => std::os::unix::net::SocketAddr::from_abstract_name(name),
+            Peer::Inet(_) => Err(io::ErrorKind::InvalidInput.into()),
+        }
+    }
+}
+
+/// Where the answers go.
+pub trait Deliver: Clone + 'static {
+    fn deliver(&self, nameserver: usize, stream: bool, messages: &[Vec<u8>]);
+}
+
+/// The socket of a name server: the standard one sends, as a new one must at
+/// once, and tokio's of the same socket tells when to read.
+struct Socket {
+    raw: Raw,
+    ready: Ready,
+}
+
+enum Raw {
+    Inet(std::net::UdpSocket, SocketAddr),
+    Unix(std::os::unix::net::UnixDatagram),
+}
+
+enum Ready {
+    Inet(UdpSocket),
+    Unix(UnixDatagram),
+}
+
+impl Socket {
+    async fn readable(&self) -> io::Result<()> {
+        match &self.ready {
+            Ready::Inet(socket) => socket.readable().await,
+            Ready::Unix(socket) => socket.readable().await,
+        }
+    }
+
+    async fn writable(&self) -> io::Result<()> {
+        match &self.ready {
+            Ready::Inet(socket) => socket.writable().await,
+            Ready::Unix(socket) => socket.writable().await,
+        }
+    }
+
+    /// Runs an operation of the standard socket, and notes when there is
+    /// nothing for it to do.
+    fn run<T>(
+        &self,
+        interest: Interest,
+        work: impl FnOnce(&Raw) -> io::Result<T>,
+    ) -> io::Result<T> {
+        match &self.ready {
+            Ready::Inet(socket) => socket.try_io(interest, || work(&self.raw)),
+            Ready::Unix(socket) => socket.try_io(interest, || work(&self.raw)),
+        }
+    }
+}
+
+fn open_socket(peer: &Peer) -> io::Result<Socket> {
+    Ok(match peer {
+        Peer::Inet(to) => {
+            let from: SocketAddr = if to.is_ipv4() {
+                (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+            } else {
+                (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
+            };
+            let socket = std::net::UdpSocket::bind(from)?;
+            socket.set_nonblocking(true)?;
+            let ready = Ready::Inet(UdpSocket::from_std(socket.try_clone()?)?);
+            Socket {
+                raw: Raw::Inet(socket, *to),
+                ready,
+            }
+        }
+        _ => {
+            let socket = std::os::unix::net::UnixDatagram::unbound()?;
+            socket.connect_addr(&peer.unix()?)?;
+            socket.set_nonblocking(true)?;
+            let ready = Ready::Unix(UnixDatagram::from_std(socket.try_clone()?)?);
+            Socket {
+                raw: Raw::Unix(socket),
+                ready,
+            }
+        }
+    })
+}
+
+impl Raw {
+    fn send(&self, query: &[u8]) -> io::Result<usize> {
+        match self {
+            Raw::Inet(socket, to) => socket.send_to(query, to),
+            Raw::Unix(socket) => socket.send(query),
+        }
+    }
+
+    /// The next datagram of the name server; others are dropped.
+    fn receive(&self, into: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Raw::Inet(socket, to) => loop {
+                let (length, from) = socket.recv_from(into)?;
+                if from.ip() == to.ip() && from.port() == to.port() {
+                    return Ok(length);
+                }
+            },
+            Raw::Unix(socket) => socket.recv(into),
+        }
+    }
+}
+
+/// Sends the queries which found no room, in order.
+async fn flush(socket: Rc<Socket>, datagram: Rc<Datagram>, counters: Arc<Counters>) {
+    loop {
+        if socket.writable().await.is_err() {
+            break;
+        }
+        loop {
+            let Some(query) = datagram.waiting.borrow().front().cloned() else {
+                return;
+            };
+            match socket.run(Interest::WRITABLE, |raw| raw.send(&query)) {
+                Ok(_) => count(&counters.sent),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => count(&counters.send_error),
+            }
+            datagram.waiting.borrow_mut().pop_front();
+        }
+    }
+    datagram.waiting.borrow_mut().clear();
+}
+
+/// The datagram socket of a name server, opened by its first query.
+struct Datagram {
+    peer: Peer,
+    open: RefCell<Option<(Rc<Socket>, AbortHandle)>>,
+    /// Queries the socket had no room for; they go when it has.
+    waiting: RefCell<VecDeque<Vec<u8>>>,
+}
+
+impl Datagram {
+    fn close(&self) {
+        if let Some((_, reader)) = self.open.borrow_mut().take() {
+            reader.abort();
+        }
+    }
+}
+
+struct Session {
+    /// Queries it has and no answer to (`nb_queries`).
+    queries: usize,
+    /// Dropped to tell it to close.
+    send: mpsc::UnboundedSender<Vec<u8>>,
+}
+
+/// The sessions with one name server (`struct dns_stream_server`).
+#[derive(Default)]
+struct Pool {
+    sessions: HashMap<u64, Session>,
+    /// Those with room for another query.
+    free: VecDeque<u64>,
+    idle: VecDeque<u64>,
+    numbers: u64,
+    errors: u32,
+    most_active: usize,
+}
+
+impl Pool {
+    fn unlist(&mut self, id: u64) {
+        self.free.retain(|&s| s != id);
+        self.idle.retain(|&s| s != id);
+    }
+
+    /// Lists a session again after `answered` of its queries are over.
+    fn release_slots(&mut self, id: u64, answered: usize) {
+        let Some(session) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        session.queries = session.queries.saturating_sub(answered);
+        let idle = session.queries == 0;
+        self.unlist(id);
+        if idle {
+            self.idle.push_front(id);
+        } else {
+            self.free.push_front(id);
+        }
+    }
+
+    fn remove(&mut self, id: u64) {
+        self.unlist(id);
+        self.sessions.remove(&id);
+    }
+}
+
+struct Stream {
+    peer: Peer,
+    /// The server's `maxconn`; 0 is no limit.
+    max: usize,
+    pool: RefCell<Pool>,
+}
+
+struct Nameserver {
+    datagram: Option<Rc<Datagram>>,
+    stream: Option<Rc<Stream>>,
+    counters: Arc<Counters>,
+}
+
+/// What a name server line gives.
+pub struct Endpoints {
+    pub datagram: Option<Peer>,
+    pub stream: Option<(Peer, u32)>,
+}
+
+pub struct Net<D> {
+    nameservers: Vec<Nameserver>,
+    /// `timeout resolve`, which connecting may take.
+    connect: Duration,
+    deliver: D,
+}
+
+impl<D: Deliver> Net<D> {
+    pub fn new(
+        addresses: &[Endpoints],
+        counters: impl Iterator<Item = Arc<Counters>>,
+        connect: Duration,
+        deliver: D,
+    ) -> Net<D> {
+        let nameservers: Vec<Nameserver> = addresses
+            .iter()
+            .zip(counters)
+            .map(|(address, counters)| Nameserver {
+                datagram: address.datagram.clone().map(|peer| {
+                    Rc::new(Datagram {
+                        peer,
+                        open: RefCell::new(None),
+                        waiting: RefCell::default(),
+                    })
+                }),
+                stream: address.stream.clone().map(|(peer, max)| {
+                    Rc::new(Stream {
+                        peer,
+                        max: max as usize,
+                        pool: RefCell::default(),
+                    })
+                }),
+                counters,
+            })
+            .collect();
+        for stream in nameservers.iter().filter_map(|n| n.stream.clone()) {
+            spawn_local(close_idle(stream));
+        }
+        Net {
+            nameservers,
+            connect,
+            deliver,
+        }
+    }
+
+    fn datagram(&self, number: usize, query: &[u8]) -> bool {
+        let nameserver = &self.nameservers[number];
+        let Some(datagram) = &nameserver.datagram else {
+            return false;
+        };
+        let counters = &nameserver.counters;
+        let open = datagram.open.borrow().as_ref().map(|(s, _)| s.clone());
+        let socket = match open {
+            Some(socket) => socket,
+            None => {
+                let Ok(socket) = open_socket(&datagram.peer) else {
+                    return false;
+                };
+                let socket = Rc::new(socket);
+                let reader = spawn_local(read_datagrams(
+                    socket.clone(),
+                    Rc::downgrade(datagram),
+                    number,
+                    self.deliver.clone(),
+                ))
+                .abort_handle();
+                *datagram.open.borrow_mut() = Some((socket.clone(), reader));
+                socket
+            }
+        };
+        if !datagram.waiting.borrow().is_empty() {
+            datagram.waiting.borrow_mut().push_back(query.to_vec());
+            return true;
+        }
+        match socket.raw.send(query) {
+            Ok(_) => count(&counters.sent),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                datagram.waiting.borrow_mut().push_back(query.to_vec());
+                spawn_local(flush(socket, datagram.clone(), counters.clone()));
+            }
+            Err(_) => {
+                count(&counters.send_error);
+                datagram.close();
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Gives the query to a session with room, or to a new one.
+    fn session(&self, number: usize, query: &[u8]) -> bool {
+        let nameserver = &self.nameservers[number];
+        let Some(stream) = &nameserver.stream else {
+            return false;
+        };
+        let counters = &nameserver.counters;
+        let mut pool = stream.pool.borrow_mut();
+        let chosen = if let Some(&id) = pool.free.front() {
+            Some(id)
+        } else if let Some(id) = pool.idle.pop_front() {
+            pool.free.push_back(id);
+            let active = pool.sessions.len() - pool.idle.len();
+            pool.most_active = pool.most_active.max(active);
+            Some(id)
+        } else if (stream.max == 0 || pool.sessions.len() < stream.max) && pool.errors < ERRORS {
+            pool.numbers += 1;
+            let id = pool.numbers;
+            let (send, queries) = mpsc::unbounded_channel();
+            pool.sessions.insert(id, Session { queries: 0, send });
+            pool.free.push_front(id);
+            spawn_local(
+                Connection {
+                    stream: stream.clone(),
+                    id,
+                    number,
+                    connect: self.connect,
+                    deliver: self.deliver.clone(),
+                    queries,
+                    unsent: VecDeque::new(),
+                    sent: HashMap::new(),
+                    counter: 0,
+                }
+                .run(),
+            );
+            Some(id)
+        } else {
+            None
+        };
+        let Some((id, session)) = chosen.and_then(|id| Some((id, pool.sessions.get_mut(&id)?)))
+        else {
+            count(&counters.send_error);
+            // C has taken the query, and counts it as sent to this server.
+            return true;
+        };
+        session.queries += 1;
+        let full = session.queries >= PIPELINED;
+        // It only fails for a session which ends.
+        let _ = session.send.send(query.to_vec());
+        if full {
+            pool.free.retain(|&s| s != id);
+        }
+        count(&counters.sent);
+        true
+    }
+}
+
+impl<D: Deliver> Transmit for Rc<Net<D>> {
+    fn send(&mut self, nameserver: usize, stream: bool, query: &[u8]) -> bool {
+        if stream {
+            self.session(nameserver, query)
+        } else {
+            self.datagram(nameserver, query)
+        }
+    }
+}
+
+async fn read_datagrams(
+    socket: Rc<Socket>,
+    of: std::rc::Weak<Datagram>,
+    number: usize,
+    deliver: impl Deliver,
+) {
+    let mut buffer = vec![0; MAX_MESSAGE];
+    loop {
+        if socket.readable().await.is_err() {
+            break;
+        }
+        // All that has arrived, so that addresses change once for it.
+        let mut messages = Vec::new();
+        let mut broken = false;
+        while messages.len() < 64 {
+            match socket.run(Interest::READABLE, |raw| raw.receive(&mut buffer)) {
+                Ok(length) => messages.push(buffer[..length].to_vec()),
+                Err(error) => {
+                    broken = error.kind() != io::ErrorKind::WouldBlock;
+                    break;
+                }
+            }
+        }
+        deliver.deliver(number, false, &messages);
+        if broken {
+            break;
+        }
+    }
+    // The next query opens another.
+    if let Some(datagram) = of.upgrade() {
+        datagram.open.borrow_mut().take();
+    }
+}
+
+/// Closes the idle sessions once fewer are needed than before
+/// (`dns_process_idle_exp()`).
+async fn close_idle(stream: Rc<Stream>) {
+    loop {
+        tokio::time::sleep(IDLE_PERIOD).await;
+        let mut pool = stream.pool.borrow_mut();
+        let active = pool.sessions.len() - pool.idle.len();
+        pool.most_active = pool.most_active.max(active);
+        if (pool.most_active - active) / 2 != 0 {
+            // All of them, not only that many.
+            for id in std::mem::take(&mut pool.idle) {
+                pool.remove(id);
+            }
+        }
+        pool.most_active = active;
+    }
+}
+
+trait Duplex: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Duplex for T {}
+
+async fn connect(peer: &Peer) -> io::Result<Box<dyn Duplex>> {
+    Ok(match peer {
+        Peer::Inet(to) => Box::new(TcpStream::connect(to).await?),
+        _ => {
+            let socket = std::os::unix::net::UnixStream::connect_addr(&peer.unix()?)?;
+            socket.set_nonblocking(true)?;
+            Box::new(UnixStream::from_std(socket)?)
+        }
+    })
+}
+
+/// One TCP session and the queries it has.
+struct Connection<D> {
+    stream: Rc<Stream>,
+    id: u64,
+    number: usize,
+    connect: Duration,
+    deliver: D,
+    queries: mpsc::UnboundedReceiver<Vec<u8>>,
+    unsent: VecDeque<Vec<u8>>,
+    /// The queries waiting for an answer, by the id they were sent with: the
+    /// one they had and when they are given up.
+    sent: HashMap<u16, ([u8; 2], Instant)>,
+    counter: u16,
+}
+
+/// Why a session ends.
+enum End {
+    /// Told to, or nothing will take it up again.
+    Closed,
+    Broken,
+}
+
+impl<D: Deliver> Connection<D> {
+    async fn run(mut self) {
+        while matches!(self.serve().await, End::Broken) && self.keep() {
+            tokio::time::sleep(RECONNECT).await;
+        }
+    }
+
+    /// Whether a session which broke connects again: it does for the queries
+    /// it could not send (`dns_session_release()`).
+    fn keep(&mut self) -> bool {
+        let mut pool = self.stream.pool.borrow_mut();
+        let Some(session) = pool.sessions.get_mut(&self.id) else {
+            return false;
+        };
+        // One with nothing to send again goes.
+        if session.queries == 0 || self.sent.len() >= session.queries {
+            pool.remove(self.id);
+            return false;
+        }
+        session.queries -= self.sent.len();
+        let room = session.queries < PIPELINED;
+        self.sent.clear();
+        pool.errors = (pool.errors + 1).min(ERRORS);
+        pool.unlist(self.id);
+        if room {
+            pool.free.push_front(self.id);
+        }
+        true
+    }
+
+    /// Connects and carries queries until the connection ends.
+    async fn serve(&mut self) -> End {
+        let mut connection = None;
+        // Once again, as `retries 1` of the server's proxy.
+        for _ in 0..2 {
+            let attempt = tokio::time::timeout(self.connect, connect(&self.stream.peer));
+            match attempt.await {
+                Ok(Ok(made)) => {
+                    connection = Some(made);
+                    break;
+                }
+                _ => tokio::time::sleep(self.connect.min(RECONNECT)).await,
+            }
+        }
+        let Some(connection) = connection else {
+            return End::Broken;
+        };
+        let (mut from, mut to) = tokio::io::split(connection);
+        let mut input = Vec::new();
+        let mut output = Vec::new();
+        loop {
+            while let Some(query) = self.unsent.pop_front() {
+                self.frame(&query, &mut output);
+            }
+            let expire = self.sent.values().map(|&(_, at)| at).min();
+            tokio::select! {
+                query = self.queries.recv() => match query {
+                    Some(query) => self.unsent.push_back(query),
+                    None => return End::Closed,
+                },
+                written = to.write(&output), if !output.is_empty() => match written {
+                    Ok(length) if length > 0 => { output.drain(..length); }
+                    _ => return End::Broken,
+                },
+                read = from.read_buf(&mut input) => match read {
+                    Ok(length) if length > 0 => self.take(&mut input),
+                    _ => return End::Broken,
+                },
+                () = tokio::time::sleep_until(expire.unwrap_or_else(Instant::now)),
+                    if expire.is_some() => self.expire(),
+            }
+            if input.capacity() - input.len() < 4096 {
+                input.reserve(4096);
+            }
+        }
+    }
+
+    /// Puts a query on the wire under an id of this session.
+    fn frame(&mut self, query: &[u8], output: &mut Vec<u8>) {
+        let Some(&[high, low]) = query.first_chunk::<2>() else {
+            return;
+        };
+        self.counter = self.counter.wrapping_add(1);
+        output.extend_from_slice(&(query.len() as u16).to_be_bytes());
+        output.extend_from_slice(&self.counter.to_be_bytes());
+        output.extend_from_slice(&query[2..]);
+        self.sent
+            .insert(self.counter, ([high, low], Instant::now() + QUERY_LIFE));
+        self.stream.pool.borrow_mut().errors = 0;
+    }
+
+    /// Hands on the whole messages among what has been read.
+    fn take(&mut self, input: &mut Vec<u8>) {
+        let mut at = 0;
+        let mut messages = Vec::new();
+        while let Some(&[high, low]) = input[at..].first_chunk::<2>() {
+            let length = usize::from(u16::from_be_bytes([high, low]));
+            let Some(message) = input.get(at + 2..at + 2 + length) else {
+                break;
+            };
+            at += 2 + length;
+            // One of no length, or of an id nothing waits for, is passed by.
+            let id = message.first_chunk::<2>();
+            let Some((original, _)) = id.and_then(|&id| self.sent.remove(&u16::from_be_bytes(id)))
+            else {
+                continue;
+            };
+            let mut message = message.to_vec();
+            message[..2].copy_from_slice(&original);
+            messages.push(message);
+        }
+        input.drain(..at);
+        if messages.is_empty() {
+            return;
+        }
+        self.stream
+            .pool
+            .borrow_mut()
+            .release_slots(self.id, messages.len());
+        for message in messages {
+            self.deliver
+                .deliver(self.number, true, std::slice::from_ref(&message));
+        }
+    }
+
+    fn expire(&mut self) {
+        let now = Instant::now();
+        let before = self.sent.len();
+        self.sent.retain(|_, &mut (_, at)| at > now);
+        let expired = before - self.sent.len();
+        if expired != 0 {
+            self.stream
+                .pool
+                .borrow_mut()
+                .release_slots(self.id, expired);
+        }
+    }
+}

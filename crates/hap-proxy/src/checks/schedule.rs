@@ -51,6 +51,10 @@ pub fn record(
     {
         run.health.lock().consecutive_errors = 0;
     }
+    // The server may have moved.
+    if matches!(status, Status::L4Connection | Status::L4Timeout) {
+        shared.resolvers.trigger((at, number));
+    }
     if recorded.report {
         crate::lua::events::checked(shared, (at, number), kind);
     }

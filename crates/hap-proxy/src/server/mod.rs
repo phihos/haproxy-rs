@@ -243,6 +243,7 @@ pub fn destination(server: &Settings, client_destination: Option<SocketAddr>) ->
     }
     // An unspecified address is that of the client's connection.
     let unspecified = match address {
+        Address::Unresolved(_) => true,
         Address::V4(ip) => ip.is_unspecified(),
         Address::V6(ip) => ip.is_unspecified(),
         _ => false,

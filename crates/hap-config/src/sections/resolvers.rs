@@ -359,7 +359,6 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
     }
     let section = Resolvers::new(name, context.file, context.line);
     context.sections.resolvers.list.push(section);
-    context.not_served(b"resolvers");
     ErrorCode::empty()
 }
 

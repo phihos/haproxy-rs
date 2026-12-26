@@ -1151,8 +1151,10 @@ impl Server {
         let Some(name) = self.address.fqdn.clone() else {
             return true;
         };
-        // An SRV name is only ever resolved by a `resolvers` section.
-        if name.starts_with(b"_") {
+        // An SRV name is only ever resolved by a `resolvers` section: without
+        // one the server is none of its business.
+        let service = name.starts_with(b"_");
+        if service && self.settings.resolvers.is_none() {
             return true;
         }
         let family = match self.address.address {
@@ -1176,6 +1178,8 @@ impl Server {
             match method {
                 // No state file is loaded, so there is no last address.
                 InitAddr::Last => {}
+                // There is no host to look up before a record names one.
+                InitAddr::Libc if service => {}
                 InitAddr::Libc => {
                     // `str2ip2()`, which does not look up what no host name is.
                     self.resolved = valid_hostname(&name)

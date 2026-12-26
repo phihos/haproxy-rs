@@ -960,10 +960,24 @@ pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8
     out
 }
 
-/// The statistics of name servers, of which there are none.
-pub(super) fn no_resolvers(form: Form, size: usize) -> Vec<u8> {
+/// The statistics of the name servers.
+pub(super) fn resolvers(shared: &Shared, form: Form) -> Vec<u8> {
+    let size = shared.global.tune.bufsize as usize;
+    let lines = shared.resolvers.counters();
     match form.format {
-        Format::Plain => header(RESOLVER_COLUMNS.into_iter(), 0, size),
+        Format::Plain => {
+            let mut out = header(RESOLVER_COLUMNS.into_iter(), 0, size);
+            for line in lines {
+                let mut row = Row::new(size);
+                row.append(&[&line.nameserver[..], b",", &line.section, b","].concat());
+                for value in line.values {
+                    row.append(format!("{value},").as_bytes());
+                }
+                row.append(b"\n");
+                out.extend_from_slice(&row.data);
+            }
+            out
+        }
         Format::Json => b"[]\n".to_vec(),
         Format::Typed => Vec::new(),
     }

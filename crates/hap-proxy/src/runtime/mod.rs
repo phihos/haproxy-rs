@@ -259,6 +259,7 @@ fn run_thread(
         shared.lua.start_tasks(&shared, place.index);
         let forwarders = crate::log::forward::start(&shared, place.index, places.len());
         crate::checks::start(&shared, place);
+        crate::resolvers::start(&shared, place.index, places.len());
         // One thread looks after the tables, which all share.
         if place.index == 0 {
             shared.tables.start_expiry(shared.clock);

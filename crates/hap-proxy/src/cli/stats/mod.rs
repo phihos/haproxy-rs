@@ -322,7 +322,7 @@ fn show_stat(client: &mut Client, args: &Args<'_>) -> Answer {
         }
     }
     Ok(Reply::Output(if resolvers {
-        proxy::no_resolvers(form, shared.global.tune.bufsize as usize)
+        proxy::resolvers(shared, form)
     } else {
         proxy::dump(shared, &selection, form)
     }))
@@ -372,6 +372,9 @@ fn clear_counters(client: &mut Client, args: &Args<'_>) -> Answer {
         for server in &state.servers {
             back(&mut server.counters.lock());
         }
+    }
+    if all {
+        shared.resolvers.clear_counters();
     }
     for listener in &shared.listeners {
         front(&mut listener.counters.lock());

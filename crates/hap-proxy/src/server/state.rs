@@ -45,6 +45,10 @@ pub struct Settings {
     /// What commands said (`FMAINT`, `FDRAIN`).
     pub forced_maint: bool,
     pub forced_drain: bool,
+    /// What the resolver says (`RMAINT`): its name gives no address.
+    pub resolve_maint: bool,
+    /// Its name is not the configured one (`FQDN_CHANGED`).
+    pub renamed: bool,
     /// What the tracked server passes on (`IMAINT`, `IDRAIN`).
     pub inherited_maint: bool,
     pub inherited_drain: bool,
@@ -123,6 +127,7 @@ impl ServerState {
             None => server.address.address.clone(),
         };
         let disabled = server.settings.disabled;
+        let unresolved = server.unresolved;
         // `init-state none` leaves what an inherited one had said.
         let down = server.settings.starts_down;
         ServerState {
@@ -132,14 +137,16 @@ impl ServerState {
                 map_ports: server.map_ports,
                 weight: server.settings.weight,
                 max_conn: server.settings.max_conn,
-                maint: disabled,
+                maint: disabled || unresolved,
+                resolve_maint: unresolved,
+                renamed: false,
                 drain: false,
                 forced_maint: disabled,
                 forced_drain: false,
                 inherited_maint: false,
                 inherited_drain: false,
                 warming: None,
-                operational: if disabled || down {
+                operational: if disabled || unresolved || down {
                     Operational::Stopped
                 } else {
                     Operational::Running
@@ -281,6 +288,8 @@ pub enum Change {
     /// Maintenance forced by a command.
     Maint(bool),
     Drain(bool),
+    /// Maintenance for what the resolver says.
+    ResolveMaint(bool),
     /// Maintenance and drain passed on by the tracked server.
     InheritedMaint(bool),
     InheritedDrain(bool),
@@ -455,6 +464,7 @@ fn changed(
         // Setting what is set, and clearing what is not, is nothing.
         Change::Maint(on) if before.forced_maint != on => after.forced_maint = on,
         Change::InheritedMaint(on) if before.inherited_maint != on => after.inherited_maint = on,
+        Change::ResolveMaint(on) if before.resolve_maint != on => after.resolve_maint = on,
         Change::Drain(on) if before.forced_drain != on => after.forced_drain = on,
         Change::InheritedDrain(on) if before.inherited_drain != on => after.inherited_drain = on,
         Change::Health(to) if !before.maint && before.operational != to => {
@@ -464,7 +474,7 @@ fn changed(
         Change::Weight(weight) => after.weight = weight,
         _ => return None,
     }
-    after.maint = after.forced_maint || after.inherited_maint;
+    after.maint = after.forced_maint || after.inherited_maint || after.resolve_maint;
     after.drain = after.forced_drain || after.inherited_drain;
     if !before.maint && after.maint {
         after.operational = Operational::Stopped;
@@ -488,6 +498,14 @@ fn changed(
     Some(after)
 }
 
+/// Whether a maintenance other than the one `change` ends remains.
+fn held(before: &Settings, change: Change) -> bool {
+    let ends = |kind: Change| change == kind;
+    before.forced_maint && !ends(Change::Maint(false))
+        || before.inherited_maint && !ends(Change::InheritedMaint(false))
+        || before.resolve_maint && !ends(Change::ResolveMaint(false))
+}
+
 /// Makes `change` to the server at `at` and returns what is to be said about
 /// it, and whether the trackers are to be told. The caller holds
 /// [`Shared::changes`](crate::runtime::Shared).
@@ -506,7 +524,9 @@ pub fn apply(
         match change {
             // Maintenance stops the checks, and leaving it starts them as
             // good as they may be to be run at once.
-            Change::Maint(true) | Change::InheritedMaint(true) if !before.maint => {
+            Change::Maint(true) | Change::InheritedMaint(true) | Change::ResolveMaint(true)
+                if !before.maint =>
+            {
                 if check.enabled {
                     check.paused = true;
                 }
@@ -515,10 +535,8 @@ pub fn apply(
                     check.health = 0;
                 }
             }
-            Change::Maint(false) | Change::InheritedMaint(false)
-                if before.maint
-                    && !(change == Change::Maint(false) && before.inherited_maint
-                        || change != Change::Maint(false) && before.forced_maint) =>
+            Change::Maint(false) | Change::InheritedMaint(false) | Change::ResolveMaint(false)
+                if before.maint && !held(&before, change) =>
             {
                 // Checks which do not run are left as they are.
                 if check.enabled {
@@ -562,6 +580,7 @@ pub fn apply(
         settings.forced_drain = after.forced_drain;
         settings.inherited_maint = after.inherited_maint;
         settings.inherited_drain = after.inherited_drain;
+        settings.resolve_maint = after.resolve_maint;
         settings.operational = after.operational;
         settings.warming = after.warming;
         settings.weight = after.weight;
@@ -654,7 +673,9 @@ pub fn apply(
                 format!("{name} {what}{reason}{via}{}", more(stopped)),
             );
         }
-        Change::Maint(true) | Change::InheritedMaint(true) if !before.maint => {
+        Change::Maint(true) | Change::InheritedMaint(true) | Change::ResolveMaint(true)
+            if !before.maint =>
+        {
             let forced = after.forced_maint;
             if before.operational == Operational::Stopped {
                 let via = tracked(forced);
@@ -687,6 +708,24 @@ pub fn apply(
             say(
                 NOTICE,
                 format!("{name} is {up}/{} (leaving maintenance)", mode(after.drain)),
+            );
+        }
+        // The cause of these two is the name of the host.
+        Change::ResolveMaint(false) if !after.maint => {
+            say(
+                NOTICE,
+                format!(
+                    "{} ('{reason}') is {up}/{} (resolves again)",
+                    name,
+                    mode(after.drain)
+                ),
+            );
+        }
+        Change::ResolveMaint(false) => {
+            let via = tracked(false);
+            say(
+                NOTICE,
+                format!("{name} ('{reason}') resolves again but remains in maintenance{via}"),
             );
         }
         Change::Maint(false) => {
@@ -748,7 +787,9 @@ pub fn apply(
     // Trackers follow a change of state, or one of the flags which hold them.
     let passed = match change {
         Change::Health(_) => before.operational != after.operational,
-        Change::Maint(_) | Change::InheritedMaint(_) => before.maint != after.maint,
+        Change::Maint(_) | Change::InheritedMaint(_) | Change::ResolveMaint(_) => {
+            before.maint != after.maint
+        }
         Change::Drain(_) | Change::InheritedDrain(_) => before.drain != after.drain,
         Change::Weight(_) => false,
     };

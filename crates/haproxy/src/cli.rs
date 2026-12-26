@@ -29,6 +29,8 @@ pub struct Options {
     pub debug: bool,
     /// `-dr`: server addresses that do not resolve are no error.
     pub resolve_dontfail: bool,
+    /// `-4`: names are only ever given IPv4 addresses.
+    pub ipv4_only: bool,
     /// `-db`
     pub foreground: bool,
     /// `-D`
@@ -196,8 +198,7 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
             (b'c', b'c') => {
                 options.check_condition = Some(args.next().map(|a| a.as_bytes().to_vec()));
             }
-            // Only resolvers care about the address family.
-            (b'4', _) => {}
+            (b'4', _) => options.ipv4_only = true,
             (b'c', _) => options.check = true,
             (b'D', _) => options.daemon = true,
             (b'W', second) => {

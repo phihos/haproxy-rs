@@ -387,6 +387,14 @@ fn finish(
     if !parser.post_check(diag) {
         return 1;
     }
+    if options.ipv4_only {
+        // Whatever `dns-accept-family` says.
+        parser.global.dns_families = hap_config::global::DnsFamilies {
+            ipv4: true,
+            ipv6: false,
+            auto: false,
+        };
+    }
     let start = startup::Start {
         invoked,
         program: &program(invoked),
@@ -403,6 +411,7 @@ fn finish(
         loggers: std::mem::take(&mut parser.sections.loggers.list),
         mailers: std::mem::take(&mut parser.sections.mailers.sections),
         peers: std::mem::take(&mut parser.sections.peers),
+        resolvers: std::mem::take(&mut parser.sections.resolvers),
         env,
         unserved: &parser.unserved,
         lua: parser.lua.take(),

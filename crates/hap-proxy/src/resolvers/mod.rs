@@ -1,0 +1,389 @@
+//! Names resolved while the process runs: `resolvers` sections, the servers
+//! whose addresses and ports follow DNS, and what commands and rules ask of
+//! it. C: resolvers.c, dns.c
+//!
+//! - [`wire`], [`answer`]: the messages and the records kept.
+//! - [`engine`], [`members`]: one section's resolutions and what they do to
+//!   servers, without I/O.
+//! - [`apply`], [`net`]: the servers of the proxy and the sockets.
+
+mod answer;
+mod apply;
+mod engine;
+mod members;
+mod net;
+mod show;
+mod wire;
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use hap_config::global::Global;
+use hap_config::proxy::{Caps, Proxy};
+use hap_config::sections::resolvers::ResolversSections;
+use hap_core::slots::Slots;
+use parking_lot::Mutex;
+use tokio::sync::Notify;
+use tokio::task::spawn_local;
+
+pub use answer::Families;
+use answer::{Preference, ServerId};
+use apply::Servers;
+pub use apply::{change_address, differences};
+pub use engine::Target;
+use engine::{Config, Counters, Engine, Nameserver};
+use members::Member;
+use net::{Deliver, Endpoints, Net, Peer};
+
+use crate::runtime::Shared;
+
+/// One `resolvers` section.
+struct Section {
+    name: Vec<u8>,
+    engine: Mutex<Engine>,
+    /// Something was asked of its task.
+    wake: Notify,
+    endpoints: Vec<Endpoints>,
+}
+
+/// All sections of the configuration.
+pub struct Resolvers {
+    sections: Vec<Section>,
+    /// The section of each server which has one.
+    members: HashMap<ServerId, usize>,
+    /// The `SRV` name of each server which has one.
+    services: HashMap<ServerId, Vec<u8>>,
+    started: Instant,
+    families: DnsFamilies,
+}
+
+/// `dns-accept-family`
+#[derive(Debug, Clone, Copy)]
+pub struct DnsFamilies {
+    pub auto: bool,
+    pub ipv4: bool,
+    pub ipv6: bool,
+}
+
+impl DnsFamilies {
+    /// The families answers may bring now.
+    fn active(self) -> Families {
+        if self.auto {
+            Families {
+                ipv4: true,
+                ipv6: ipv6_reachable(),
+            }
+        } else {
+            Families {
+                ipv4: self.ipv4,
+                ipv6: self.ipv6,
+            }
+        }
+    }
+}
+
+/// Whether there is a route to IPv6 addresses of the internet
+/// (`is_inet6_reachable()`). Nothing is sent.
+fn ipv6_reachable() -> bool {
+    let to = std::net::SocketAddr::from(([0x2001, 0, 0, 0, 0, 0, 0, 0], 53));
+    std::net::UdpSocket::bind("[::]:0").is_ok_and(|socket| socket.connect(to).is_ok())
+}
+
+impl Resolvers {
+    pub fn new(config: &ResolversSections, proxies: &Slots<Proxy>, global: &Global) -> Resolvers {
+        let families = DnsFamilies {
+            auto: global.dns_families.auto,
+            ipv4: global.dns_families.ipv4,
+            ipv6: global.dns_families.ipv6,
+        };
+        let active = families.active();
+        let mut sections: Vec<Section> = config
+            .list
+            .iter()
+            .map(|section| {
+                let engine = Engine::new(
+                    Config {
+                        name: section.name.clone(),
+                        hold: section.hold,
+                        timeout_resolve: section.timeout_resolve,
+                        timeout_retry: section.timeout_retry,
+                        retries: section.retries,
+                        payload: section.accepted_payload_size,
+                        bufsize: global.tune.bufsize as usize,
+                        families: active,
+                    },
+                    section
+                        .nameservers
+                        .iter()
+                        .map(|n| Nameserver {
+                            name: n.name.clone(),
+                            datagram: n.datagram.is_some(),
+                            stream: n.stream.is_some() || n.tcp_fallback,
+                            counters: Arc::new(Counters::default()),
+                        })
+                        .collect(),
+                );
+                let endpoints = section
+                    .nameservers
+                    .iter()
+                    .map(|n| {
+                        let datagram = n
+                            .datagram
+                            .as_ref()
+                            .and_then(|a| Peer::new(&a.address, a.port));
+                        let stream = n.stream.as_ref().and_then(|server| {
+                            let peer = Peer::new(&server.address.address, server.address.port)?;
+                            Some((peer, server.settings.max_conn))
+                        });
+                        let fallback = datagram.clone().filter(|_| n.tcp_fallback);
+                        Endpoints {
+                            stream: stream.or_else(|| fallback.map(|peer| (peer, 0))),
+                            datagram,
+                        }
+                    })
+                    .collect();
+                Section {
+                    name: section.name.clone(),
+                    engine: Mutex::new(engine),
+                    wake: Notify::new(),
+                    endpoints,
+                }
+            })
+            .collect();
+        let mut members = HashMap::new();
+        let mut services = HashMap::new();
+        let mut srvrqs: HashMap<(usize, Vec<u8>), (usize, usize)> = HashMap::new();
+        for (at, proxy) in proxies.iter().enumerate() {
+            if proxy.disabled || !proxy.caps.contains(Caps::BE) {
+                continue;
+            }
+            for (number, server) in proxy.servers.iter().enumerate() {
+                let Some(name) = &server.settings.resolvers else {
+                    continue;
+                };
+                // The configuration's checks have refused unknown names.
+                let Some(section) = sections.iter().position(|s| &s.name == name) else {
+                    continue;
+                };
+                let id = (at, number);
+                members.insert(id, section);
+                let fqdn = server.address.fqdn.as_ref();
+                let record = fqdn.filter(|f| f.starts_with(b"_"));
+                let resolve = &server.settings.resolve;
+                let engine = sections[section].engine.get_mut();
+                engine.members.insert(
+                    id,
+                    Member {
+                        hostname: fqdn.filter(|_| record.is_none()).cloned(),
+                        preference: Preference {
+                            ipv4: resolve.prefer_ipv4,
+                            networks: resolve.preferred_nets.clone(),
+                            duplicates: resolve.allow_duplicate_ip,
+                        },
+                        ignore_weight: resolve.ignore_weight,
+                        ..Member::default()
+                    },
+                );
+                let Some(record) = record else {
+                    engine.link_server(id, 0);
+                    continue;
+                };
+                services.insert(id, record.clone());
+                // The configuration's checks keep them to one section.
+                let &mut (of, srvrq) = srvrqs
+                    .entry((at, record.clone()))
+                    .or_insert_with(|| (section, engine.add_srvrq(at, record, 0)));
+                if of == section {
+                    sections[of].engine.get_mut().offer(srvrq, id);
+                }
+            }
+        }
+        Resolvers {
+            sections,
+            members,
+            services,
+            started: Instant::now(),
+            families,
+        }
+    }
+
+    fn now(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// The name a server with a resolver has now; `None` if it has none.
+    pub fn hostname(&self, server: ServerId) -> Option<Option<Vec<u8>>> {
+        let section = &self.sections[*self.members.get(&server)?];
+        let engine = section.engine.lock();
+        Some(engine.members.get(&server)?.hostname.clone())
+    }
+
+    /// Whether the server has a `resolvers` section, which keeps it from being
+    /// removed.
+    pub fn uses(&self, server: ServerId) -> bool {
+        self.members.contains_key(&server)
+    }
+
+    /// The `SRV` name the server is filled from.
+    pub fn service(&self, server: ServerId) -> Option<&[u8]> {
+        self.services.get(&server).map(Vec::as_slice)
+    }
+
+    /// A check could not reach the server: its name may have moved
+    /// (`resolv_trigger_resolution()`).
+    pub fn trigger(&self, server: ServerId) {
+        let Some(&section) = self.members.get(&server) else {
+            return;
+        };
+        let section = &self.sections[section];
+        let now = self.now();
+        let Some(mut engine) = section.engine.try_lock() else {
+            return;
+        };
+        if let Some(request) = engine.members.get(&server).and_then(|m| m.request) {
+            engine.trigger(request, now);
+        }
+        if std::mem::take(&mut engine.wake) {
+            section.wake.notify_one();
+        }
+    }
+}
+
+/// Lets `work` on the engine of a section, then moves the servers it has given
+/// new addresses.
+fn with_engine<R>(
+    shared: &Arc<Shared>,
+    section: usize,
+    work: impl FnOnce(&mut Engine, &mut Servers<'_>, u64) -> R,
+) -> R {
+    let resolvers = &shared.resolvers;
+    let now = resolvers.now();
+    let mut world = Servers {
+        shared,
+        addresses: Vec::new(),
+    };
+    let this = &resolvers.sections[section];
+    let result = work(&mut this.engine.lock(), &mut world, now);
+    for (server, target, resolved) in world.addresses {
+        change_address(shared, server, target, resolved);
+    }
+    if std::mem::take(&mut this.engine.lock().wake) {
+        this.wake.notify_one();
+    }
+    result
+}
+
+/// What [`set_fqdn`] refuses.
+pub enum Refused {
+    /// The server has no `resolvers` section.
+    NoResolution,
+    /// An `SRV` record gives it its name.
+    Service,
+}
+
+/// `set server <b>/<s> fqdn`: what is to be said.
+pub fn set_fqdn(shared: &Arc<Shared>, server: ServerId, name: &[u8]) -> Result<String, Refused> {
+    let resolvers = &shared.resolvers;
+    let Some(&section) = resolvers.members.get(&server) else {
+        return Err(Refused::NoResolution);
+    };
+    if resolvers.services.contains_key(&server) {
+        return Err(Refused::Service);
+    }
+    Ok(with_engine(shared, section, |engine, world, now| {
+        if let Some(member) = engine.members.get_mut(&server) {
+            member.no_resolution = false;
+        }
+        let message = engine.update_fqdn(world, server, name, "stats socket command", now);
+        engine.wake = true;
+        message
+    }))
+}
+
+#[derive(Clone)]
+struct Inbox {
+    shared: Arc<Shared>,
+    section: usize,
+    net: Rc<std::cell::OnceCell<std::rc::Weak<Net<Inbox>>>>,
+}
+
+impl Deliver for Inbox {
+    fn deliver(&self, nameserver: usize, stream: bool, messages: &[Vec<u8>]) {
+        let Some(mut net) = self.net.get().and_then(std::rc::Weak::upgrade) else {
+            return;
+        };
+        with_engine(&self.shared, self.section, |engine, world, now| {
+            for message in messages {
+                engine.response(world, &mut net, (nameserver, stream), message, now);
+            }
+            engine.update_expire(now);
+            engine.wake = true;
+        });
+    }
+}
+
+/// The task of one section (`process_resolvers()`).
+async fn run(shared: Arc<Shared>, section: usize) {
+    let this = &shared.resolvers.sections[section];
+    let inbox = Inbox {
+        shared: shared.clone(),
+        section,
+        net: Rc::default(),
+    };
+    let (counters, connect) = {
+        let engine = this.engine.lock();
+        let counters: Vec<_> = engine
+            .nameservers
+            .iter()
+            .map(|n| n.counters.clone())
+            .collect();
+        (counters, engine.config.timeout_resolve)
+    };
+    let net = Rc::new(Net::new(
+        &this.endpoints,
+        counters.into_iter(),
+        Duration::from_millis(connect.into()),
+        inbox.clone(),
+    ));
+    let _ = inbox.net.set(Rc::downgrade(&net));
+    let auto = shared.resolvers.families.auto;
+    let mut checked = Instant::now();
+    loop {
+        // How well IPv6 works is looked at again now and then.
+        let families = (auto && checked.elapsed() >= Duration::from_secs(30)).then(|| {
+            checked = Instant::now();
+            shared.resolvers.families.active()
+        });
+        let (expire, now) = with_engine(&shared, section, |engine, world, now| {
+            if let Some(families) = families {
+                engine.config.families = families;
+            }
+            let mut net = net.clone();
+            engine.process(world, &mut net, now);
+            (engine.expire, now)
+        });
+        let sleep = async {
+            match expire {
+                Some(at) => {
+                    tokio::time::sleep(Duration::from_millis(at.saturating_sub(now).max(1))).await;
+                }
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = sleep => {}
+            () = this.wake.notified() => {}
+        }
+    }
+}
+
+/// Starts the sections which thread `thread` of `threads` looks after.
+pub fn start(shared: &Arc<Shared>, thread: usize, threads: usize) {
+    for section in 0..shared.resolvers.sections.len() {
+        if section % threads.max(1) == thread {
+            spawn_local(run(shared.clone(), section));
+        }
+    }
+}

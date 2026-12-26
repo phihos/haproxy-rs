@@ -13,6 +13,7 @@ use hap_core::number::{atol, strtol};
 use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
 use super::proxies::find;
 use crate::checks;
+use crate::resolvers;
 use crate::runtime::counters::epoch_seconds;
 use crate::runtime::{Shared, Status};
 use crate::server::dynamic;
@@ -254,6 +255,8 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             (server.settings.disabled && !server.file.is_empty(), 0x04),
             (settings.forced_drain, 0x08),
             (settings.inherited_drain, 0x10),
+            (settings.resolve_maint, 0x20),
+            (settings.renamed, 0x40),
         ]
         .into_iter()
         .filter(|&(set, _)| set)
@@ -282,7 +285,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
         let configured = server.settings.check.address.as_ref().map(|a| &a.address);
         let line = format!(
             "{} {} {} {} {} {operational} {admin} {} {} {} {} {} {} {check_state} {agent_state} \
-             {} {} {} {} - {} {} {} {} {}\n",
+             {} {} {} {} {} {} {} {} {} {}\n",
             proxy.uuid,
             String::from_utf8_lossy(&proxy.name),
             server.id,
@@ -296,11 +299,19 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             check.health,
             u8::from(proxy.forced_uuid),
             u8::from(server.forced_id),
-            server.address.fqdn.as_ref().map_or_else(
-                || "-".to_string(),
-                |n| String::from_utf8_lossy(n).into_owned()
-            ),
+            shared
+                .resolvers
+                .hostname((at, number))
+                .unwrap_or_else(|| server.address.fqdn.clone())
+                .map_or_else(
+                    || "-".to_string(),
+                    |n| String::from_utf8_lossy(&n).into_owned()
+                ),
             settings.port,
+            shared
+                .resolvers
+                .service((at, number))
+                .map_or("-".into(), String::from_utf8_lossy),
             run.use_ssl(),
             check.port,
             dumped(configured),
@@ -552,10 +563,6 @@ fn update_address(client: &Client, at: Target, address: &[u8], port: Option<&[u8
     let Some(ip) = parse_ip(address, None, None) else {
         return [b"Invalid addr '", address, b"'"].concat();
     };
-    let new = match ip {
-        IpAddr::V4(ip) => Address::V4(ip),
-        IpAddr::V6(ip) => Address::V6(ip),
-    };
     let (mut new_port, mut map) = (before.port, before.map_ports);
     if let Some(text) = port {
         let (value, used) = strtol(text, 10);
@@ -565,42 +572,17 @@ fn update_address(client: &Client, at: Target, address: &[u8], port: Option<&[u8
         map = matches!(text.first(), Some(b'-' | b'+'));
         new_port = value as u16;
     }
-    let sign = |map: bool| if map { "+" } else { "" };
-    let mut changes = Vec::new();
-    if new != before.address {
-        changes.push(format!(
-            "IP changed from '{}' to '{}'",
-            address_text(&before.address),
-            address_text(&new)
-        ));
-    }
-    if map != before.map_ports || new_port != before.port {
-        changes.push(format!(
-            "port changed from '{}{}' to '{}{new_port}'",
-            sign(before.map_ports),
-            before.port,
-            sign(map)
-        ));
-    }
-    if changes.is_empty() {
-        return b"nothing changed".to_vec();
-    }
-    run.change(|settings| {
-        settings.address = new;
-        settings.port = new_port;
-        settings.map_ports = map;
-        settings.generation = settings.generation.wrapping_add(1);
-    });
-    client.shared.states[at.proxy]
-        .balancer
-        .set_address(at.server, Some(ip), new_port);
-    let proxy = &client.shared.proxies[at.proxy];
-    client.shared.states[at.proxy]
-        .cookies
-        .moved(proxy, at.server, ip, new_port.into());
+    let target = resolvers::Target {
+        address: Some(ip),
+        port: new_port,
+        mapped: map,
+    };
     let server = (at.proxy, at.server);
-    crate::lua::events::altered(&client.shared, server, hap_lua::api::kind::SERVER_INETADDR);
-    format!("{} by 'stats socket command'", changes.join(", ")).into_bytes()
+    let Some(changes) = resolvers::differences(&client.shared, server, target) else {
+        return b"nothing changed".to_vec();
+    };
+    resolvers::change_address(&client.shared, server, target, false);
+    format!("{changes} by 'stats socket command'").into_bytes()
 }
 
 /// `srv_update_check_addr_port`: where the checks of a server go.
@@ -748,9 +730,16 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
         }
         b"fqdn" => {
             needs("set server <b>/<s> fqdn requires a FQDN.\n")?;
-            return Err(error(
-                "set server <b>/<s> fqdn failed because no resolution is configured.\n",
-            ));
+            let server = (at.proxy, at.server);
+            return match resolvers::set_fqdn(&client.shared, server, value) {
+                Ok(message) => Ok(Reply::Message(Severity::Warning, message.into())),
+                Err(resolvers::Refused::NoResolution) => Err(error(
+                    "set server <b>/<s> fqdn failed because no resolution is configured.\n",
+                )),
+                Err(resolvers::Refused::Service) => Err(error(
+                    "set server <b>/<s> fqdn failed because SRV resolution is configured.\n",
+                )),
+            };
         }
         b"ssl" => return set_ssl(client, at, value),
         b"name" => {

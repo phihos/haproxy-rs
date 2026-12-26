@@ -182,7 +182,8 @@ pub fn rename(shared: &Shared, server: (usize, usize), to: &[u8]) -> Result<(), 
 pub fn removable(shared: &Shared, server: (usize, usize), purging: bool) -> Result<(), Refusal> {
     let (backend, at) = server;
     let run = &shared.states[backend].servers[at];
-    if referred(shared, server) {
+    // One with a `resolvers` section stays (`SRV_F_NON_PURGEABLE`).
+    if referred(shared, server) || shared.resolvers.uses(server) {
         return Err(Refusal::Never(REFERRED_SERVER));
     }
     let maint = run.settings().maint;

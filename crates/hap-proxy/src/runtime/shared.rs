@@ -34,6 +34,7 @@ use crate::filters::Rates;
 use crate::filters::cache::Caches;
 use crate::log::Logs;
 use crate::persistence;
+use crate::resolvers::Resolvers;
 use crate::server::queue::Queues;
 use crate::server::state::ServerState;
 use crate::{Owner, ProcessInfo};
@@ -203,6 +204,8 @@ pub struct Totals {
 }
 
 pub struct Shared {
+    /// Names resolved at run time.
+    pub resolvers: Resolvers,
     /// What the QUIC listeners share.
     pub(crate) quic: crate::quic::Quic,
     /// Held while the state of a server changes: of that one and, in the same

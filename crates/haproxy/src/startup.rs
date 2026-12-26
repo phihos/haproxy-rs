@@ -55,6 +55,8 @@ pub struct Start<'a> {
     pub loggers: Vec<hap_config::sections::loggers::LoggerSection>,
     /// The `peers` sections.
     pub peers: hap_config::sections::peers::PeersSections,
+    /// The `resolvers` sections.
+    pub resolvers: hap_config::sections::resolvers::ResolversSections,
     /// The `mailers` sections.
     pub mailers: Vec<hap_config::sections::mailers::MailerSection>,
     /// The environment as the configuration left it.
@@ -90,6 +92,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         log_profiles,
         loggers,
         peers,
+        resolvers,
         mailers,
         env,
         unserved,
@@ -483,6 +486,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         traces: options.debug && (!diag.quiet || diag.verbose),
         log_sections,
         peers,
+        resolvers,
         old_processes: options.old_pids.len(),
         on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
         on_threads_started,

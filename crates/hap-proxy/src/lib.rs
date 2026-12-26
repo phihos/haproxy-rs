@@ -49,6 +49,7 @@ mod peers;
 pub use lua::{Mailers, config_world, mailers};
 mod persistence;
 mod quic;
+mod resolvers;
 mod ring;
 mod runtime;
 mod server;
@@ -192,6 +193,8 @@ pub struct Setup {
     pub peers: hap_config::sections::peers::PeersSections,
     /// The processes which this one replaces (`nb_oldpids`).
     pub old_processes: usize,
+    /// The `resolvers` sections.
+    pub resolvers: hap_config::sections::resolvers::ResolversSections,
 }
 
 /// What the configuration declares for logs besides the `log` lines of the
@@ -275,6 +278,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .collect();
     set_full_conn(&proxies, &mut states, setup.max_conn);
     checks::prepare(&proxies, &mut states);
+    let resolvers = resolvers::Resolvers::new(&setup.resolvers, &proxies, &global);
     let max_rewrite = global.tune.max_rewrite.max(0) as usize;
     let limits = Limits {
         buffer_size: global.tune.bufsize as usize,
@@ -311,6 +315,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         keys: std::sync::RwLock::new(global.tls.store.jwt_tree()),
     };
     Shared {
+        resolvers,
         peers,
         jwt,
         quic: quic::Quic::new(&global),

@@ -157,7 +157,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("resolve-net", 1, network::resolve_net).served(),
     keyword("resolve-opts", 1, network::resolve_opts).served(),
     keyword("resolve-prefer", 1, network::resolve_prefer).served(),
-    keyword("resolvers", 1, network::resolvers),
+    keyword("resolvers", 1, network::resolvers).served(),
     keyword("send-proxy", 0, network::send_proxy).served(),
     keyword("send-proxy-v2", 0, network::send_proxy_v2).served(),
     // With the value it consumes on its own.
