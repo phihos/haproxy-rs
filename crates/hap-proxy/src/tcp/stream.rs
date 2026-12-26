@@ -69,9 +69,23 @@ pub(crate) struct Upgrade {
 pub(crate) struct Pending {
     shared: Option<Arc<Shared>>,
     backend: Option<usize>,
+    frontend: usize,
+    listener: usize,
+    /// HTTP/1 was to take over, and the stream ends without it: C counts a
+    /// failed request then, and the backend a client which gave up
+    /// (`sess_set_term_flags`, `process_stream`).
+    failed: bool,
+    /// The stream had seen its client end before the switch, so that no
+    /// request is counted as failed.
+    ended: bool,
 }
 
 impl Pending {
+    /// HTTP/2 takes the connection: nothing has failed.
+    pub fn replaced(mut self) {
+        self.failed = false;
+    }
+
     /// An HTTP stream goes on in its place.
     pub fn taken_over(mut self) {
         self.shared = None;
@@ -84,9 +98,19 @@ impl Drop for Pending {
             return;
         };
         shared.totals.lock().current_streams -= 1;
+        if self.failed && !self.ended {
+            shared.states[self.frontend].front.lock().failed_requests += 1;
+            shared.listeners[self.listener]
+                .counters
+                .lock()
+                .failed_requests += 1;
+        }
         if let Some(backend) = self.backend {
             let state = &shared.states[backend];
             state.current.fetch_sub(1, Ordering::Relaxed);
+            if self.failed {
+                state.back.lock().client_aborts += 1;
+            }
         }
     }
 }
@@ -723,7 +747,12 @@ pub(crate) async fn run(
     let pending = Pending {
         shared: Some(shared.clone()),
         backend: chosen,
+        frontend: stream.session.frontend,
+        listener: stream.session.socket,
+        failed: true,
+        ended: false,
     };
+    let mut pending = pending;
     let pipe = stream.pipe.take()?;
     // C: `http_wait_for_request`: a client which has already ended or failed
     // leaves a stream which says nothing.
@@ -739,6 +768,7 @@ pub(crate) async fn run(
     let record = stream.record;
     let (client, received) = pipe.into_client();
     let client = client?;
+    pending.ended = gone;
     if gone && !h2 {
         crate::session::count_mux(&shared, session, 1);
         return None;

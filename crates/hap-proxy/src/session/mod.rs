@@ -479,7 +479,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             count_mux(&shared, &session, 2);
             // All the stream held is let go before the connection is served.
             let received = next.received;
-            drop((next.pending, next.counters, next.vars, next.message_vars));
+            next.pending.replaced();
+            drop((next.counters, next.vars, next.message_vars));
             drop((next.record, next.captured));
             h2::run(shared, session, transport, received).await;
             return;
@@ -542,8 +543,16 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             Request::Preface => {
                 let received = std::mem::take(&mut front.reader.buffer);
                 count_mux(&shared, &session, 2);
-                // The stream of the switch makes way.
-                drop(upgrade.take());
+                // The stream of the switch makes way, and as its HTTP/1
+                // stream is destroyed the session's times start again
+                // (`h1s_destroy`).
+                if let Some((pending, ..)) = upgrade.take() {
+                    pending.replaced();
+                    session.accepted = now();
+                    session.accepted_at = Instant::now();
+                    session.handshake = 0;
+                    session.idle = None;
+                }
                 h2::run(shared, session, front.into_transport(), received).await;
                 return;
             }
