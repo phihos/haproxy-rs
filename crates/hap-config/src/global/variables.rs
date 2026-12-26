@@ -5,7 +5,7 @@
 
 use hap_core::msg;
 use hap_sample::expr::{ArgContext, Expr};
-use hap_sample::logformat::{self, LogContext};
+use hap_sample::logformat::{self, LogContext, LogProxy};
 use hap_sample::place::{source_names, val};
 use hap_sample::vars::{Scope, VarDesc, VarLimits, VarScopes, Vars};
 use hap_sample::{Context as SampleContext, Data, LocalTime, Measure, Names, Sample, opt};
@@ -98,6 +98,24 @@ fn parsing<'a>(context: &'a mut Context) -> Parsing<'a> {
     }
 }
 
+/// `lf_expr_postcheck()`, which C runs at once for its stand-in proxy of mode
+/// TCP.
+fn check_format(
+    context: &mut Context,
+    proxy: &mut Proxy,
+    format: &mut logformat::LogFormat,
+    from: ArgContext,
+    id: &[u8],
+) -> Result<(), String> {
+    let about = LogProxy {
+        http: false,
+        defaults: false,
+        kind: "proxy",
+        id,
+    };
+    with_env(context, proxy, from, |env| format.check_late(about, env))
+}
+
 /// What `set var` of the command line asks for.
 pub struct CliVariable {
     pub var: VarDesc,
@@ -141,10 +159,12 @@ pub(crate) fn cli_variable(
     context.proxies.sample.vars = Vars::default();
     let mut proxy = Proxy::of_cli();
     let value = if formatted {
-        let format = with_env(context, &mut proxy, ArgContext::Cli, |env| {
+        let mut format = with_env(context, &mut proxy, ArgContext::Cli, |env| {
             logformat::compile(value, env, 0, val::CLI_PARSER)
         })
         .map_err(|error| Some(error.as_slice().to_vec()))?;
+        check_format(context, &mut proxy, &mut format, ArgContext::Cli, b"CLI")
+            .map_err(|error| Some(error.into_bytes()))?;
         VarValue::Format(Box::new(format))
     } else {
         let expr = with_env(context, &mut proxy, ArgContext::Cli, |env| {
@@ -232,10 +252,12 @@ pub(super) fn set_var(context: &mut Context, statement: &Statement) -> KeywordRe
         None => proxy.without_acls = true,
     }
     let value = if formatted {
-        let format = with_env(context, &mut proxy, ArgContext::Cfg, |env| {
+        let mut format = with_env(context, &mut proxy, ArgContext::Cfg, |env| {
             logformat::compile(value, env, 0, val::CFG_PARSER)
         })
         .map_err(|error| alert(&[error.as_slice()]))?;
+        check_format(context, &mut proxy, &mut format, ArgContext::Cfg, b"CFG")
+            .map_err(|error| alert(&[error.as_bytes()]))?;
         VarValue::Format(Box::new(format))
     } else {
         let words: Vec<&[u8]> = statement.args_from(2).collect();

@@ -37,6 +37,8 @@ pub struct Startup {
     pub resolve_dontfail: bool,
     /// `-d`
     pub debug: bool,
+    /// `-dD`
+    pub diagnose: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

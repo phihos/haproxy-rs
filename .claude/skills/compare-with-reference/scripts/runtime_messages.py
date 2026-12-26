@@ -14,10 +14,15 @@ def run(exe, cfg, reqs, files={}):
     d=tempfile.mkdtemp(prefix="rules-rt-")
     p,p2=port(),port()
     for name, text in files.items():
-        open(d+"/"+name,"w").write(text)
+        if text is None:
+            os.mkfifo(d+"/"+name)
+        else:
+            open(d+"/"+name,"w").write(text)
     open(d+"/c.cfg","w").write(cfg.replace("{d}",d).replace("{p2}",str(p2)).replace("{p}",str(p)))
     out=open(d+"/out","w+")
-    h=subprocess.Popen([exe,"-db","-f",d+"/c.cfg"],stdout=out,stderr=out)
+    first=cfg.split("\n",1)[0]
+    extra=first[len("# args:"):].split() if first.startswith("# args:") else []
+    h=subprocess.Popen([exe,"-db",*extra,"-f",d+"/c.cfg"],stdout=out,stderr=out)
     for i in range(200):
         try: socket.create_connection(("127.0.0.1",p),0.2).close(); break
         except OSError:
@@ -151,6 +156,74 @@ CASES["cli-httpclient"] = (HEAD + """frontend f
     http-request return status 200
 """, ["cli:expert-mode on; httpclient --zzz GET http://127.0.0.1:{p}/", "cli:expert-mode on; httpclient GET",
       "cli:expert-mode on; httpclient GET nourl", "cli:expert-mode on; httpclient WAT http://127.0.0.1:{p}/"])
+
+# log.c, sink.c: postresolve_loggers(), which -c does not get to. What it finds wrong is a diagnostic warning alone.
+LOGGERS = """# args: -dD
+global
+    nbthread 1
+    log ring@nosuch local0
+    log ring@buf len 6000 local0
+log-profile bi
+    on any format "%bi %bp"
+log-profile sd
+    on accept sd "%bi"
+ring buf
+    size 1000
+    maxlen 500
+ring notcp
+    size 20000
+""" + HEAD + """frontend f
+    bind 127.0.0.1:{p}
+    log ring@buf len 900 local0
+    log ring@buf len 100 local0
+    log ring@nosuch local0
+    log 127.0.0.1:1 profile bi local0
+    log 127.0.0.1:1 profile sd local0
+    log 127.0.0.1:1 profile nosuch local0
+    log backend@nosuch local0
+    log backend@f local0
+    log backend@b local0
+    http-request return status 200
+frontend t
+    mode tcp
+    bind 127.0.0.1:{p2}
+    log 127.0.0.1:1 profile bi local0
+backend b
+    server s 127.0.0.1:1
+log-forward lf
+    log ring@nosuch2 local0
+    log ring@notcp len 50000 local0
+"""
+CASES["start-loggers"] = (LOGGERS, ["GET / HTTP/1.0\\r\\n\\r\\n"])
+CASES["start-loggers-without-dD"] = (LOGGERS.replace("# args: -dD", "# args:"), [])
+
+# sink.c: a ring which is none, and a sink of `traces` which no section makes
+CASES["start-sinks"] = ("""traces
+    trace h1 sink nosuch
+    trace h2 sink nosuch2 start now
+global
+    log ring@stdout local0
+    log ring@stderr local0
+""" + HEAD + "frontend f\n    bind 127.0.0.1:{p}\n    log ring@buf0 len 90 local0\n", [])
+
+# log.c: a datagram logger whose socket is not there, said once on standard error
+CASES["logger-send-fails"] = (HEAD.replace("    log stdout format raw local0\n", "    log {d}/nosuch.sock local0\n") + """frontend f
+    bind 127.0.0.1:{p}
+    http-request return status 200
+""", ["GET / HTTP/1.0\\r\\n\\r\\n", "GET / HTTP/1.0\\r\\n\\r\\n"])
+
+# log.c: lf_expr_postcheck() on a format given to the CLI, after the proxies were checked
+CASES["cli-set-var-fmt"] = ("# args: -dD\n" + HEAD + """frontend f
+    bind 127.0.0.1:{p}
+    http-request return status 200
+""", ["cli:experimental-mode on; set var proc.a fmt %bi", "cli:experimental-mode on; set var proc.a fmt %[req.hdr(x)]",
+      "cli:experimental-mode on; set var proc.a fmt %HM%ci", "cli:experimental-mode on; set var proc.a fmt %[path]",
+      "cli:get var proc.a"])
+
+# sink.c: a backing file which cannot be given a size, and `size` after it
+RING = HEAD + "ring r\n    backing-file {d}/%s\n    size 20000\n    backing-file {d}/other\nfrontend f\n    bind 127.0.0.1:{p}\n"
+CASES["ring-backing-resize"] = (RING % "file", [])
+CASES["ring-backing-fifo"] = (RING % "fifo", [], {"fifo": None})
 
 
 def main():

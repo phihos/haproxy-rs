@@ -121,6 +121,7 @@ impl Runtime {
     ) -> (Result<CliVariable, Option<Vec<u8>>>, Vec<Said>) {
         let mut diag = Diagnostics::captured().0;
         diag.quiet = true;
+        diag.diag = self.global.startup.diagnose;
         let made = self.with_context(&mut diag, |context| {
             context.file = b"CLI";
             crate::global::variables::cli_variable(context, name, value, formatted, declare)

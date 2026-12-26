@@ -452,6 +452,26 @@ impl LogFormat {
     /// Finishes the options once the proxy is known and says what it has to
     /// provide (`lf_expr_postcheck`).
     pub fn check(&mut self, proxy: LogProxy<'_>, env: &mut ParseEnv) -> Requirements {
+        self.walk(proxy, env, false).unwrap_or_default()
+    }
+
+    /// `check` for a proxy which has been checked already, as C's stand-ins
+    /// of `set-var-fmt` are: the source address of the server side can no
+    /// longer be asked for (`prepare_addrsource`). The error is what C says.
+    pub fn check_late(&mut self, proxy: LogProxy<'_>, env: &mut ParseEnv) -> Result<(), String> {
+        self.walk(proxy, env, true)
+            .map(|_| ())
+            .map_err(|alias| format!("error while configuring format alias '{alias}'"))
+    }
+
+    /// With `late`, stops at the first alias which is too late for, and
+    /// returns its name.
+    fn walk(
+        &mut self,
+        proxy: LogProxy<'_>,
+        env: &mut ParseEnv,
+        late: bool,
+    ) -> Result<Requirements, &'static str> {
         let mut needs = Requirements::default();
         self.options = resolve(self.options, 0);
         let global = self.options;
@@ -479,6 +499,9 @@ impl LogFormat {
                     {
                         env.diag(msg!("parsing [{}:{}]: format alias '{}' used from {} '{}' may not work as expected (item depends on HTTP proxy mode).\n", file, line, alias.name, proxy.kind, proxy.id));
                     }
+                    if late && alias.lw & lw::BCKIP != 0 {
+                        return Err(alias.name);
+                    }
                     needs.source_address |= alias.lw & lw::BCKIP != 0;
                     needs.response |= alias.lw & lw::RESP != 0;
                     needs.complete |= alias.lw & lw::BYTES != 0;
@@ -494,6 +517,6 @@ impl LogFormat {
             }
             format.options = resolve(format.options, global);
         }
-        needs
+        Ok(needs)
     }
 }
