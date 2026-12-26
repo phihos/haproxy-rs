@@ -11,7 +11,7 @@ use hap_http::h1::Hardening;
 use hap_http::h2::{
     ResponseState, Room, flag, frame_type, response_frames, response_status, trailer_frames,
 };
-use hap_http::message::{Block, Message};
+use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
 use tokio::time::timeout;
@@ -42,10 +42,50 @@ pub struct H2Client {
     tunnel: bool,
     length: Option<u64>,
     received: u64,
+    early: Early,
     hardening: (Hardening, Hardening),
     response: Sent,
     /// A rule rejected the request: the connection goes with the stream.
     kill: bool,
+}
+
+/// What of the body had arrived when the request was taken up. C has it in one
+/// buffer of the multiplexer with the head, and moves what fits beside the head
+/// first, the rest of one buffer next (`h2_rcv_buf`).
+#[derive(Debug, Default, Clone, Copy)]
+enum Early {
+    /// Beside the head, which takes this much room.
+    Head(usize),
+    /// At most this many bytes more.
+    Rest(usize),
+    #[default]
+    No,
+}
+
+impl Early {
+    /// The room of an empty message which the next piece may take.
+    fn room(self, message: &Message) -> usize {
+        match self {
+            // C leaves room for one more block than it needs.
+            Early::Head(used) if message.is_empty() => {
+                message.free_data().saturating_sub(used + BLOCK_OVERHEAD)
+            }
+            Early::Rest(left) => left,
+            _ => usize::MAX,
+        }
+    }
+
+    /// What is left of it once `moved` bytes have gone into `message`.
+    fn taken(self, moved: usize, message: &Message) -> Early {
+        match self {
+            // The multiplexer held one buffer of data.
+            Early::Head(_) if moved != 0 => {
+                Early::Rest(message.capacity().saturating_sub(BLOCK_OVERHEAD + moved))
+            }
+            Early::Head(used) => Early::Head(used),
+            _ => Early::No,
+        }
+    }
 }
 
 /// How far the response is.
@@ -72,6 +112,7 @@ impl H2Client {
             tunnel: false,
             length,
             received: 0,
+            early: Early::No,
             hardening: head.hardening,
             response: Sent::default(),
             kill: false,
@@ -92,6 +133,7 @@ impl Client for H2Client {
             reserve: 0,
             length: self.length,
             received: &mut self.received,
+            early: &mut self.early,
             hardening: self.hardening,
         };
         let response = H2Response {
@@ -155,6 +197,7 @@ pub struct H2Request<'a> {
     tunnel: &'a mut bool,
     length: Option<u64>,
     received: &'a mut u64,
+    early: &'a mut Early,
     /// Room which data leaves free in a message.
     reserve: usize,
     hardening: (Hardening, Hardening),
@@ -195,8 +238,12 @@ impl H2Request<'_> {
             return Taken::Failed(RequestError::Reset);
         }
         let mut moved = 0;
+        let limit = self.early.room(message);
         while let Some(chunk) = stream.rx.data.front_mut() {
-            let room = message.free_data().saturating_sub(self.reserve);
+            let room = message
+                .free_data()
+                .saturating_sub(self.reserve)
+                .min(limit - moved);
             let offered = &chunk[..chunk.len().min(room)];
             let taken = message.push_data(offered, *self.tunnel);
             moved += taken;
@@ -206,6 +253,7 @@ impl H2Request<'_> {
             }
             stream.rx.data.pop_front();
         }
+        *self.early = self.early.taken(moved, message);
         if moved != 0 {
             stream.rx.length = stream.rx.length.saturating_sub(moved);
             conn.held = conn.held.saturating_sub(moved);
@@ -727,6 +775,10 @@ pub async fn serve(
             }
         }
     }
+    let waits = link.borrow().streams.get(&sid).is_some_and(|s| !s.rx.data.is_empty());
+    if waits {
+        client.early = Early::Head(head.message.used());
+    }
     let complete = head.message.eom();
     // A request which turned out bad before it was looked at is refused as
     // one which could not be read.
@@ -804,4 +856,21 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome) {
     conn.closed_streams = true;
     conn.wake_sender();
     conn.wake.notify_one();
+}
+
+#[cfg(test)]
+mod early_tests {
+    use super::Early;
+    use hap_http::message::Message;
+
+    #[test]
+    fn what_waited_is_moved_as_c_moves_it() {
+        let message = Message::new(16344);
+        // Beside a head of 71 bytes, then the rest of one buffer of data.
+        let early = Early::Head(71);
+        assert_eq!(early.room(&message), 16257);
+        let early = early.taken(16257, &message);
+        assert_eq!(early.room(&message), 79);
+        assert_eq!(early.taken(79, &message).room(&message), usize::MAX);
+    }
 }
