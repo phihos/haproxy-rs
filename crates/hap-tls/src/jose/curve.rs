@@ -3,8 +3,10 @@
 //!
 //! The formulas are complete for curves of prime order (Renes, Costello and
 //! Batina, "Complete addition formulas for prime order elliptic curves",
-//! algorithm 1), and every step with a private scalar is the same whatever its
-//! bits are.
+//! algorithm 1).
+//!
+//! This arithmetic is for public values only: by the owner's decision, nothing
+//! of our own computes with a private key, which is left to the curve crates.
 
 mod table;
 
@@ -110,7 +112,7 @@ pub enum Parameters {
     Sm2(Params),
 }
 
-/// `bytes` of any length modulo `modulus`, whose value only is public.
+/// `bytes` of any length modulo `modulus`, all of them public.
 fn modulo(bytes: &[u8], modulus: &U704) -> Option<U704> {
     let modulus = Option::<NonZero<U704>>::from(NonZero::new(*modulus))?;
     // One byte at a time: the number may be longer than any here.
@@ -494,12 +496,6 @@ impl Params {
         });
         let modulus = Option::<NonZero<U704>>::from(NonZero::new(self.n))?;
         Some(x.rem_vartime(&modulus) == r)
-    }
-
-    /// A private scalar, which OpenSSL takes at any length and uses modulo
-    /// the order, in [`Params::scalar_size`] bytes.
-    pub fn reduce(&self, scalar: &[u8]) -> Option<Vec<u8>> {
-        super::fixed(&modulo(scalar, &self.n)?.to_be_bytes(), self.scalar_size())
     }
 }
 

@@ -57,6 +57,23 @@ impl System for FakeSystem {
                 8Z3LU/btrGPZ7OHiTfGPiyDIwpWf7kjFxl7ayQmKXt1L9/weqlgfG5UiWg==\n\
                 -----END PUBLIC KEY-----\n"
                 .to_vec()),
+            // A certificate and its key on secp224r1.
+            Some("/etc/ha/p224.pem") => Ok(b"-----BEGIN CERTIFICATE-----\n\
+                MIIBWzCCAQqgAwIBAgIUa/SJKpDt5dO7FeeE5Qy5gVIyUKcwCgYIKoZIzj0EAwIw\n\
+                DDEKMAgGA1UEAwwBYTAgFw0yNjEyMjYxMzUwMzFaGA8yMTI2MTIwMjEzNTAzMVow\n\
+                DDEKMAgGA1UEAwwBYTBOMBAGByqGSM49AgEGBSuBBAAhAzoABDp5HzuRi8UtLrGH\n\
+                kAtTCDZ8B+Mpd6N0Zdo0l8zwiuaXUkrN80R8EvMihmQ5Zd4W6NZ07nQUh8OFo1Mw\n\
+                UTAdBgNVHQ4EFgQUkevsK7hexGhRT79jT/AXJu6hChgwHwYDVR0jBBgwFoAUkevs\n\
+                K7hexGhRT79jT/AXJu6hChgwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgM/\n\
+                ADA8AhwxEufbOzLw/A4jsET3bLr4kbKnCrZgu9k61ZpEAhxThKCk4SPfow8Hvxc7\n\
+                2sizxwZ4Mb4nnE472grs\n\
+                -----END CERTIFICATE-----\n\
+                -----BEGIN EC PRIVATE KEY-----\n\
+                MGgCAQEEHDlXc1VZuzTM97fALiUkGUWh56UK0Svg+fredG2gBwYFK4EEACGhPAM6\n\
+                AAQ6eR87kYvFLS6xh5ALUwg2fAfjKXejdGXaNJfM8Irml1JKzfNEfBLzIoZkOWXe\n\
+                FujWdO50FIfDhQ==\n\
+                -----END EC PRIVATE KEY-----\n"
+                .to_vec()),
             _ => Err(io::Error::from_raw_os_error(2)),
         }
     }

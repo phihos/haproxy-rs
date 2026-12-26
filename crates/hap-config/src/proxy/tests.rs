@@ -292,3 +292,21 @@ fn keys_named_in_late_expressions() {
         assert_eq!(key, hap_tls::store::JwtKey::Unavailable, "{body}");
     }
 }
+
+/// No crate computes with a private key on this curve, so a `jwt on`
+/// certificate with one refuses the start, at the line which loads it.
+#[test]
+fn key_on_a_curve_without_a_crate() {
+    let config = "crt-store\n load crt /etc/ha/p224.pem jwt on\n";
+    let (parser, status, messages) = load(config);
+    assert!(!status.contains(ErrorCode::FATAL), "{messages:?}");
+    let refused: Vec<_> = parser
+        .unserved
+        .settings()
+        .iter()
+        .chain(parser.proxies.sample.unserved.settings())
+        .map(|s| (String::from_utf8_lossy(&s.keyword).into_owned(), s.line))
+        .collect();
+    let what = "the elliptic curve of the JWT key of /etc/ha/p224.pem";
+    assert_eq!(refused, [(what.to_owned(), 2)]);
+}

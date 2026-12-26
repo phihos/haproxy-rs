@@ -5,6 +5,8 @@
 
 use crypto_bigint::{BoxedUint, Integer, Resize};
 use getrandom::SysRng;
+use p256::elliptic_curve::ff::{Field, PrimeField};
+use p256::elliptic_curve::{CurveArithmetic, Scalar};
 use rsa::traits::PublicKeyParts;
 use rsa::{Oaep, Pkcs1v15Encrypt};
 use rustls_pki_types::PrivateKeyDer;
@@ -64,6 +66,27 @@ impl Drop for DecryptKey {
     }
 }
 
+/// The private number modulo the order of its curve, which OpenSSL takes it by,
+/// in the arithmetic of the curve crate. `None` if no crate has the curve.
+fn reduce(curve: EcCurve, number: &[u8]) -> Option<Vec<u8>> {
+    fn modulo_order<C: CurveArithmetic>(number: &[u8]) -> Vec<u8> {
+        let shift = Scalar::<C>::from(256_u64);
+        let sum = number.iter().fold(Scalar::<C>::ZERO, |sum, &byte| {
+            sum * shift + Scalar::<C>::from(u64::from(byte))
+        });
+        sum.to_repr().to_vec()
+    }
+    Some(match curve {
+        EcCurve::P256 => modulo_order::<p256::NistP256>(number),
+        EcCurve::P384 => modulo_order::<p384::NistP384>(number),
+        EcCurve::P521 => modulo_order::<p521::NistP521>(number),
+        EcCurve::Secp256k1 => modulo_order::<k256::Secp256k1>(number),
+        EcCurve::BrainpoolP256 => modulo_order::<bp256::BrainpoolP256r1>(number),
+        EcCurve::BrainpoolP384 => modulo_order::<bp384::BrainpoolP384r1>(number),
+        EcCurve::Other(_) => return None,
+    })
+}
+
 fn number(bytes: &[u8]) -> BoxedUint {
     BoxedUint::from_be_slice_vartime(bytes)
 }
@@ -112,18 +135,18 @@ fn pkcs1(data: &[u8]) -> Option<Kind> {
     })
 }
 
+/// The key of a private number on the curve, if it is one of a crate.
+fn private(curve: Option<EcCurve>, number: &[u8]) -> Kind {
+    let scalar = curve.and_then(|curve| Some((curve, reduce(curve, number)?)));
+    scalar.map_or(Kind::Curve, |(curve, scalar)| Kind::Ec { curve, scalar })
+}
+
 /// The private key of a curve given by its parameters.
 fn elliptic(parameters: Value, scalar: &[u8]) -> Option<Kind> {
-    let Parameters::Prime { named, params } = curve::parameters(parameters)? else {
+    let Parameters::Prime { named, .. } = curve::parameters(parameters)? else {
         return None;
     };
-    Some(match named.map(EcCurve::of) {
-        Some(curve) if !matches!(curve, EcCurve::Other(_)) => Kind::Ec {
-            curve,
-            scalar: params.reduce(scalar)?,
-        },
-        _ => Kind::Curve,
-    })
+    Some(private(named.map(EcCurve::of), scalar))
 }
 
 /// An `ECPrivateKey`, with the curve it may or may not name.
@@ -191,13 +214,7 @@ impl DecryptKey {
     /// The key of a JSON web key of type `EC`. `d` is absent in a public key.
     pub fn from_ec(curve: EcCurve, d: Option<&[u8]>) -> Option<DecryptKey> {
         let kind = match d {
-            Some(d) => match curve {
-                EcCurve::Other(_) => Kind::Curve,
-                _ => Kind::Ec {
-                    curve,
-                    scalar: curve.params()?.reduce(d)?,
-                },
-            },
+            Some(d) => private(Some(curve), d),
             None => Kind::Other,
         };
         Some(DecryptKey(kind))

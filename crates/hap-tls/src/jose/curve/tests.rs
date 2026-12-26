@@ -74,3 +74,39 @@ fn brainpool() {
         assert_eq!(key.ecdh(curve, &base), Some(x));
     }
 }
+
+/// A private number is taken modulo the order, whatever its size.
+#[test]
+fn reduced() {
+    for name in [
+        &b"P-256"[..],
+        b"P-384",
+        b"P-521",
+        b"secp256k1",
+        b"brainpoolP256r1",
+        b"brainpoolP384r1",
+    ] {
+        let curve = EcCurve::by_name(name).unwrap();
+        let params = curve.params().unwrap();
+        let x = params.bytes(&params.gx).unwrap();
+        let base = params.encode(&params.gx, &params.gy).unwrap();
+        // The order plus one, after some zeros.
+        let above = params.n.wrapping_add(&U704::ONE).to_be_bytes();
+        let above = [&[0; 40][..], &above].concat();
+        let key = DecryptKey::from_ec(curve, Some(&above)).unwrap();
+        assert_eq!(key.ecdh(curve, &base), Some(x));
+    }
+}
+
+/// A private key on a curve which only public values are computed with is
+/// known as such, and decrypts nothing.
+#[test]
+fn private_key_without_a_crate() {
+    let curve = EcCurve::by_name(b"P-224").unwrap();
+    assert!(!curve.private_supported());
+    let params = curve.params().unwrap();
+    let base = params.encode(&params.gx, &params.gy).unwrap();
+    let key = DecryptKey::from_ec(curve, Some(&[1])).unwrap();
+    assert!(!key.supported());
+    assert_eq!(key.ecdh(curve, &base), None);
+}
