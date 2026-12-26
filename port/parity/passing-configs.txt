@@ -55,6 +55,7 @@ port/configs/auth-crypt-methods.cfg
 port/configs/auth-stats-accounts.cfg
 port/configs/auth-userlist-resolve.cfg
 port/configs/bind-certificates-bad.cfg
+port/configs/bind-generate-certificates.cfg
 port/configs/bind-guid-invalid.cfg
 port/configs/bind-guid.cfg
 port/configs/bind-h2-bufsize.cfg

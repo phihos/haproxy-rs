@@ -1,23 +1,13 @@
 [
  {
-  "alone": 9,
+  "alone": 12,
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/httpclient_no_headers.vtc",
    "reg-tests/cli/show_commands.vtc",
    "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 9
- },
- {
-  "alone": 4,
-  "cause": "not served: 'bind allow-0rtt'",
-  "examples": [
-   "reg-tests/ssl/tls12_0rtt_stateful.vtc",
-   "reg-tests/ssl/tls12_0rtt_stateless.vtc",
-   "reg-tests/ssl/tls13_0rtt_stateful.vtc"
-  ],
-  "tests": 4
+  "tests": 12
  },
  {
   "alone": 2,
@@ -50,14 +40,6 @@
   "cause": "feature TPROXY",
   "examples": [
    "reg-tests/connection/http_reuse_be_transparent.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "not served: 'bind generate-certificates'",
-  "examples": [
-   "reg-tests/ssl/ssl_generate_certificate.vtc"
   ],
   "tests": 1
  },
@@ -138,38 +120,6 @@
   "cause": "not served: 'server proto qmux'",
   "examples": [
    "reg-tests/qmux/h3_clr.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_bc_session_key'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_bc_unique_id'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_session_key'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 0,
-  "cause": "not served: 'ssl_fc_unique_id'",
-  "examples": [
-   "reg-tests/ssl/ssl_conn_samples.vtc"
   ],
   "tests": 1
  },
