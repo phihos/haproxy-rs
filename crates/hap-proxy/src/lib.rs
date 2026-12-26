@@ -546,6 +546,18 @@ fn guid_of(
     Some(guid)
 }
 
+/// The number of a frontend's listener: its line's `id`, else the first after
+/// the listener before it which no line of the frontend asks for.
+fn luid(binds: &[hap_config::bind::BindLine], bind: usize, previous: u32) -> u32 {
+    binds[bind].id.unwrap_or_else(|| {
+        let mut number = previous.saturating_add(1);
+        while binds.iter().any(|line| line.id == Some(number)) {
+            number = number.saturating_add(1);
+        }
+        number
+    })
+}
+
 /// The shared state and the sockets as the threads take them.
 fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String> {
     let mut global = std::mem::take(&mut setup.global);
@@ -553,7 +565,7 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
     let half = i32::try_from(global.tune.bufsize / 2).unwrap_or(i32::MAX);
     global.tune.max_rewrite = global.tune.max_rewrite.min(half);
     let mut shared = shared(setup, global, threads);
-    let mut numbers = vec![0; shared.proxies.len()];
+    let mut numbers = vec![0_u32; shared.proxies.len()];
     let mut command_sockets = 0;
     let mut sockets = Vec::new();
     let load: rhttp::Load = threads.iter().map(|_| AtomicU32::new(0)).collect();
@@ -563,9 +575,9 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
         let accepting = accepting_threads(&shared, owner, threads);
         let (limit, number) = match owner {
             Owner::Frontend { proxy, bind } => {
-                numbers[proxy] += 1;
-                let line = &shared.proxies[proxy].binds[bind];
-                (line.max_conn, line.id.unwrap_or(numbers[proxy]))
+                let binds = &shared.proxies[proxy].binds;
+                numbers[proxy] = luid(binds, bind, numbers[proxy]);
+                (binds[bind].max_conn, numbers[proxy])
             }
             Owner::Cli { bind } => {
                 command_sockets += 1;

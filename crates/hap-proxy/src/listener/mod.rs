@@ -634,8 +634,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
         }
         Owner::Frontend { proxy, bind } => {
             // The number of a socket within its frontend (`luid`).
-            let line = &shared.proxies[proxy].binds[bind];
-            let number = line.id.map_or(bind as i64 + 1, i64::from);
+            let number = i64::from(shared.listeners[socket.at].number);
             transport.apply_client_options(&ClientOptions {
                 nolinger: shared.proxies[proxy].options.on.contains(Flags::NOLINGER),
                 sndbuf: size(shared.global.tune.client_sndbuf),

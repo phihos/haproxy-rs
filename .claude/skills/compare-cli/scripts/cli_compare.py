@@ -55,6 +55,38 @@ listen li
 """
 
 
+# The `dynamic` group's own: a default proxy for each refusal of `add backend`.
+DYNAMIC_CONFIG = """
+global
+    stats socket {dir}/adm.sock level admin
+    stats socket {dir}/op.sock
+    stats socket {dir}/usr.sock level user severity-output number
+    tune.bufsize {bufsize}
+
+defaults d1
+    mode http
+    timeout client 3s
+    timeout server 3s
+    timeout connect 500ms
+
+listen li
+    bind 127.0.0.1:{li}
+    guid taken
+    server x 127.0.0.1:{s1}
+
+frontend fe
+    bind 127.0.0.1:{fe}
+    default_backend li
+
+defaults nomode
+    timeout client 3s
+    timeout server 3s
+    timeout connect 500ms
+
+defaults logm
+    mode log
+"""
+
 # The `tcp` group's own: one section per way a `mode tcp` connection can go.
 TCP_CONFIG = """
 global
@@ -948,6 +980,13 @@ CASES["maps levels"] = [
 ]
 
 
+CASES["dynamic"] = [
+    cli("add backend a/b from d1\nadd backend x from zz\nadd backend x from nomode\nadd backend x from logm\n"),
+    cli("add backend li from d1\nadd backend y from d1 guid taken\nadd backend y from d1 guid 'a b'\n"),
+    cli("add backend z from d1\nadd backend z from d1\nadd backend y from d1 mode foo\nadd backend\n"),
+    ("said",),
+]
+
 CASES.update(ssl_steps(cli))
 
 
@@ -1123,6 +1162,8 @@ def main():
             config = MAPS_CONFIG
         if name.startswith("ssl"):
             config = SSL_CONFIG
+        if name == "dynamic":
+            config = DYNAMIC_CONFIG
         if name == "tcp":
             ports.update(zip(TCP_PORTS, free_ports(len(TCP_PORTS))))
             config = TCP_CONFIG

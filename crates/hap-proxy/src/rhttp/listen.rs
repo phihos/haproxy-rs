@@ -385,7 +385,7 @@ fn new_session(shared: &Arc<Shared>, thread: ThreadInfo, listener: &Listener) ->
         idle: None,
         client_socket: None,
         client_fd: None,
-        listener: line.id.map_or(listener.bind as i64 + 1, i64::from),
+        listener: i64::from(shared.listeners[listener.socket.place()].number),
         socket: listener.socket.place(),
         vars: Default::default(),
         counters: Rc::new(shared.tables.slots()),

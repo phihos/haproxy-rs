@@ -44,6 +44,8 @@ struct Listener<'a> {
     /// The descriptor `fd@` or `sockpair@` names.
     inherited: Option<i32>,
     bound: Option<Listening>,
+    /// Its place among the listeners in the order of the configuration.
+    declared: usize,
 }
 
 /// What listening has come to.
@@ -105,6 +107,7 @@ fn add<'a>(
                 },
                 inherited,
                 bound: None,
+                declared: all.len(),
             });
         }
     }
@@ -422,6 +425,8 @@ pub fn bind_all(
         }
         return None;
     }
+    // A frontend numbers and shows its listeners as its lines name them.
+    all.sort_by_key(|l| l.declared);
     Some(
         all.into_iter()
             .filter_map(|l| {

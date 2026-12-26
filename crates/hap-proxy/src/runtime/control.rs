@@ -296,6 +296,12 @@ fn rebind(shared: &Shared, at: usize) -> bool {
     true
 }
 
+/// Whether the listener at `at` is in C's `LI_PAUSED`: suspended, and its socket
+/// kept. One whose socket the suspension closed is only `LI_ASSIGNED`.
+pub(crate) fn is_socket_paused(shared: &Shared, at: usize) -> bool {
+    is_suspended(shared, at) && shared.listeners[at].unbound.lock().is_none()
+}
+
 /// Listens again on a suspended listener (`resume_listener`). False if it
 /// cannot.
 pub(crate) fn resume_listener(shared: &Shared, at: usize) -> bool {
@@ -323,10 +329,34 @@ pub(crate) fn resume_listener(shared: &Shared, at: usize) -> bool {
     true
 }
 
+/// The listeners as C's protocols hold them: one protocol after another, in the
+/// order it registers them.
+fn by_protocol(shared: &Shared) -> Vec<usize> {
+    const ORDER: [&str; 11] = [
+        "quic6",
+        "quic4",
+        "rev",
+        "mptcpv6",
+        "mptcpv4",
+        "tcpv6",
+        "tcpv4",
+        "abnsz_stream",
+        "abns_stream",
+        "unix_stream",
+        "sockpair",
+    ];
+    let mut all: Vec<usize> = (0..shared.listeners.len()).collect();
+    all.sort_by_key(|&at| {
+        let protocol = shared.listeners[at].protocol();
+        ORDER.iter().position(|&p| p == protocol)
+    });
+    all
+}
+
 /// `SIGTTOU` (`protocol_pause_all`). False if a listener would not.
 pub(crate) fn pause_all(shared: &Shared) -> bool {
     let mut all = true;
-    for at in 0..shared.listeners.len() {
+    for at in by_protocol(shared) {
         all &= suspend_listener(shared, at);
     }
     wake(shared);
@@ -345,7 +375,7 @@ pub(crate) fn refused_pause(shared: &Shared) {
 /// frontend` has paused.
 pub(crate) fn resume_all(shared: &Shared) {
     let mut all = true;
-    for at in 0..shared.listeners.len() {
+    for at in by_protocol(shared) {
         all &= resume_listener(shared, at);
     }
     wake(shared);

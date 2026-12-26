@@ -223,6 +223,11 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
 
 /// `resume_proxy` for one which is paused: `false` if a port is taken, which is said.
 pub(crate) fn resume(shared: &Shared, at: usize) -> bool {
+    // C: resume_proxy does nothing for one with no paused listener, which the
+    // closed abstract sockets of a paused frontend are not.
+    if !sockets(shared, at).any(|socket| control::is_socket_paused(shared, socket)) {
+        return true;
+    }
     let proxy = &shared.proxies[at];
     let name = String::from_utf8_lossy(&proxy.name);
     for socket in sockets(shared, at) {
