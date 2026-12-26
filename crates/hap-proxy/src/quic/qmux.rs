@@ -55,8 +55,6 @@ impl<H: Host> Wire<H> {
         }
     }
 
-    /// Whether the transport still takes streams; TCP's task says it itself
-    /// when it does not.
     /// `smp_fetch_fc_http_major()` knows HTTP/3 by the name of the QUIC
     /// multiplexer, so what goes over TCP counts as 1.
     pub(super) fn http_major(&self) -> u8 {
@@ -66,6 +64,8 @@ impl<H: Host> Wire<H> {
         }
     }
 
+    /// Whether the transport still takes streams; TCP's task says it itself
+    /// when it does not.
     pub(super) fn is_open(&self) -> bool {
         match self {
             Wire::Quic(quic) => quic.phase() == Phase::Open,
@@ -239,7 +239,6 @@ enum Event {
     Read(Option<usize>),
     Wrote(Option<usize>),
     Woken,
-    /// The state of the process changed; false once it cannot again.
     TimedOut,
 }
 
