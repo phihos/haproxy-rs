@@ -1,5 +1,5 @@
 title = "Patterns: the cache of results, speed of sub, start and CLI of large maps"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["maps-memory"]
 touches = ["crates/hap-sample/src/pattern/"]
