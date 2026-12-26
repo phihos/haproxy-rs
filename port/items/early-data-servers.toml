@@ -1,5 +1,5 @@
 title = "Early data to servers and over QUIC, and what tls-early-data left"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["tls-early-data"]
 touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/client/", "crates/hap-tls/src/server/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-proxy/src/tls/"]
