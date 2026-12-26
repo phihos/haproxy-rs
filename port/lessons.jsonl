@@ -103,3 +103,4 @@
 {"item": "resolvers-runtime", "refusals": {}, "lesson": "One batch of the reference against itself proves nothing when its results vary with the load: three batches each, in turn, showed that C differs from itself as often as from ours."}
 {"item": "frontend-modes", "refusals": {"REGRESSION": 1}, "lesson": "Cutting the first bytes of a connection at every place found more than any scenario: do it for every item that decides by what has arrived so far."}
 {"item": "cli-rest", "refusals": {}, "lesson": "An item with ten small parts hands in what is proven and names the rest: its reviewer finds the parts that are guesses, such as a state always shown as done, by reading the dump code against C's struct."}
+{"item": "tls-algorithms", "refusals": {}, "lesson": "Before an item takes a VTC into its list, look whether the library has a hook for what it uses: two of three tests needed a key exchange rustls cannot be given, which one grep would have shown."}

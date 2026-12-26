@@ -1,5 +1,5 @@
 title = "TLS algorithms beyond what graviola has"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["tls-frontend", "tls-backend"]
 touches = ["crates/hap-tls/src/algorithms/support.rs", "crates/hap-tls/src/crypto/"]

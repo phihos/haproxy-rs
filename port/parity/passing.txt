@@ -388,6 +388,7 @@ reg-tests/ssl/ssl_crt-list_ciphers.vtc
 reg-tests/ssl/ssl_crt-list_ciphersuites.vtc
 reg-tests/ssl/ssl_crt-list_curves.vtc
 reg-tests/ssl/ssl_curve_name.vtc
+reg-tests/ssl/ssl_curves.vtc
 reg-tests/ssl/ssl_curves_selection.vtc
 reg-tests/ssl/ssl_default_server.vtc
 reg-tests/ssl/ssl_frontend_samples.vtc
