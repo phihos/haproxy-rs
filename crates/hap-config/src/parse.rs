@@ -293,7 +293,7 @@ impl Parser {
         let gai = self.global.getaddrinfo;
         self.sections
             .resolvers
-            .create_default(self.system.as_ref(), gai);
+            .create_default(self.system.as_ref(), gai, diag);
         self.proxies.http_clients = self.make_http_clients(diag);
         let mut loader = spoe::Loader {
             facts: &mut self.facts,

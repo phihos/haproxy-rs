@@ -59,3 +59,5 @@ build them. `run.py` starts a proxy and asks its stats socket.
 - C never reaches a datagram name server at an `abns@` or `abnsz@` address and
   says `can't connect socket` for each query, to the global log.
 - This machine has no IPv6 sockets.
+- `parse-resolv-conf` messages: `unshare -m sh -c 'mount --bind FILE
+  /etc/resolv.conf; haproxy -c -f CFG'` gives each side a file of its own.

@@ -134,7 +134,12 @@ impl ResolversSections {
 
     /// Makes the section `default` from `/etc/resolv.conf` if there is none
     /// and the file has a nameserver. Nothing is said about it.
-    pub(crate) fn create_default(&mut self, system: &dyn System, gai: bool) {
+    pub(crate) fn create_default(
+        &mut self,
+        system: &dyn System,
+        gai: bool,
+        diag: &mut Diagnostics,
+    ) {
         if self.find(b"default").is_some() {
             return;
         }
@@ -143,8 +148,12 @@ impl ResolversSections {
         };
         let mut section = Resolvers::new(b"default", b"<internal>", 0);
         section.implicit = true;
-        add_from_file(&mut section, &content, system, gai);
-        if !section.nameservers.is_empty() {
+        // Its warnings are kept back, but not what the server's line says.
+        let (_, bad) = add_from_file(&mut section, &content, system, gai);
+        if let Some(bad) = &bad {
+            diag.alert(bad.complaint());
+        }
+        if bad.is_none() && !section.nameservers.is_empty() {
             self.list.push(section);
         }
     }
@@ -470,14 +479,22 @@ fn read_resolv_conf(system: &dyn System) -> std::io::Result<Vec<u8>> {
     }
 }
 
+/// A nameserver of the file whose address no server may be named after, which
+/// ends the reading.
+struct BadName {
+    line: u32,
+    address: Vec<u8>,
+    at: usize,
+}
+
 /// Adds the nameservers of the file (`parse_resolve_conf()`) and returns what
-/// there is to warn about.
+/// there is to warn about, and the address it stopped at.
 fn add_from_file(
     section: &mut Resolvers,
     content: &[u8],
     system: &dyn System,
     gai: bool,
-) -> Vec<Vec<u8>> {
+) -> (Vec<Vec<u8>>, Option<BadName>) {
     let resolve = |name: &[u8], family: Option<IpFamily>| system.resolve(name, family, gai);
     let mut warnings = Vec::new();
     let space = |c: &u8| b"\r\n\t ".contains(c);
@@ -527,6 +544,15 @@ fn add_from_file(
             warnings.push([&b"p"[..], &message].concat());
             continue;
         };
+        // The server of the TCP fallback is named after the address.
+        if let Some(at) = invalid_name_char(address) {
+            let bad = BadName {
+                line: number,
+                address: address.to_vec(),
+                at,
+            };
+            return (warnings, Some(bad));
+        }
         section.nameservers.push(Nameserver {
             name: address.to_vec(),
             file: RESOLV_CONF.into(),
@@ -536,7 +562,7 @@ fn add_from_file(
             tcp_fallback: true,
         });
     }
-    warnings
+    (warnings, None)
 }
 
 fn dns_address(ip: IpAddr) -> ParsedAddr {
@@ -565,19 +591,52 @@ fn parse_resolv_conf(context: &mut Context, section: &mut Resolvers) -> ErrorCod
         return ErrorCode::ALERT_FATAL;
     };
     let gai = context.global.getaddrinfo;
-    let warnings = add_from_file(section, &content, context.system, gai);
-    match warnings.as_slice() {
-        [] => return ErrorCode::empty(),
-        [one] => context.warning(&[b": ", one]),
+    let (warnings, bad) = add_from_file(section, &content, context.system, gai);
+    // The server's line complains first, the warnings come after it.
+    if let Some(bad) = &bad {
+        context.diag.alert(bad.complaint());
+    }
+    let status = match warnings.as_slice() {
+        [] => ErrorCode::empty(),
+        [one] => {
+            context.warning(&[b": ", one]);
+            ErrorCode::WARN
+        }
         several => {
             let lines: Vec<u8> = several
                 .iter()
                 .flat_map(|w| [b"\n        ", w.as_slice()].concat())
                 .collect();
             context.warning(&[b": ", &lines]);
+            ErrorCode::WARN
         }
+    };
+    let Some(bad) = bad else {
+        return status;
+    };
+    let place = msg!(": parsing [{}:{}] : ", RESOLV_CONF, bad.line);
+    context.alert(&[
+        place.as_slice(),
+        b"failed to initialize TCP fallback for nameserver '",
+        &bad.address,
+        b"'.",
+    ]);
+    status | ErrorCode::ALERT_FATAL | ErrorCode::ABORT
+}
+
+impl BadName {
+    fn complaint(&self) -> Vec<u8> {
+        let place = msg!("[{}:{}] : ", RESOLV_CONF, self.line);
+        [
+            place.as_slice(),
+            b"character '",
+            self.address.get(self.at..=self.at).unwrap_or_default(),
+            b"' is not permitted in nameserver name '",
+            &self.address,
+            b"'.",
+        ]
+        .concat()
     }
-    ErrorCode::WARN
 }
 
 /// The time of a `hold` or `timeout` line, or what is wrong with it, `named`
@@ -769,7 +828,7 @@ mod tests {
         let mut section = Resolvers::new(b"r", b"t.cfg", 1);
         let content = b"nameserver 10.0.0.1\n nameserver 10.0.0.2\nnameserver10.0.0.3\n\
                         nameserver\t10.0.0.4 x\nnameserver 10.0.0.1\nnameserver\nnameserver z\n";
-        let warnings = add_from_file(&mut section, content, &FakeSystem::default(), true);
+        let (warnings, _) = add_from_file(&mut section, content, &FakeSystem::default(), true);
         let names: Vec<_> = section.nameservers.iter().map(|n| n.name.clone()).collect();
         assert_eq!(names, [b"10.0.0.1".to_vec(), b"10.0.0.4".to_vec()]);
         let lines: Vec<_> = warnings
@@ -783,5 +842,18 @@ mod tests {
             "parsing [/etc/resolv.conf:6] : nameserver line is missing address."
         );
         assert!(lines[2].contains("address 'z' could not be recognized"));
+    }
+
+    #[test]
+    fn an_address_which_cannot_name_a_server_ends_the_reading() {
+        let mut section = Resolvers::new(b"r", b"t.cfg", 1);
+        let file = b"nameserver\nnameserver 10.0.0.1\nnameserver *\nnameserver 10.0.0.2\n";
+        let (warnings, bad) = add_from_file(&mut section, file, &FakeSystem::default(), false);
+        assert_eq!((warnings.len(), section.nameservers.len()), (1, 1));
+        let said = bad.expect("a bad name").complaint();
+        assert_eq!(
+            said,
+            b"[/etc/resolv.conf:3] : character '*' is not permitted in nameserver name '*'."
+        );
     }
 }
