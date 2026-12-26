@@ -82,7 +82,7 @@ def run(binary,out):
     with tempfile.TemporaryDirectory() as d:
         FP=port()
         open(d+"/c.cfg","w").write(CFG.format(d=d,EXTRA="compression algo gzip" if MODE=="comp" else os.environ.get("EXTRA",""),CT=os.environ.get("CT","1s"),FP=FP,SP=SP,mode="tcp" if MODE=="tcp" else "http"))
-        p=subprocess.Popen([binary,"-db","-f",d+"/c.cfg"],stdout=subprocess.DEVNULL)
+        p=subprocess.Popen([binary,"-db","-f",d+"/c.cfg"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             for _ in range(200):
                 if os.path.exists(d+"/s.sock"): break
