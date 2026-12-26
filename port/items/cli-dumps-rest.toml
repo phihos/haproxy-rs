@@ -14,4 +14,6 @@ Left by cli-dumps.
 limits.py "one idle bind of five, maxconn 1": C answers, ours resets. Not tried: the master CLI over TCP and abstract sockets under load, `-x` with QUIC and UDP sockets.
 `show fd` (cli/engine/descriptors.rs) looks at every number up to maxsock: measure with a million, and see QUIC, peers and log-forward sockets in it. `show dev` lacks the CPU clusters and thread bindings, and was not compared under `-W`.
 From fastcgi: `show sess all` and `show fd` say nothing of a FastCGI connection or stream yet (fcgi_show_fd, fcgi_show_sd).
+The help shown for a command that is not complete: after `set acl virt@ins /a b` (more words than any keyword) C lists `set server <bk>/<srv> [opts]` in the third line, ours `set rate-limit`: which lines C picks and in which order (cli_gen_usage_msg). cli_compare.py -k maps shows it.
+Large maps take twice C's CPU to read: 1M lines of a `str` map at the start 1.07 s against 0.5 s, 100k lines added by payload 0.15 s against 0.08 s. Look at parse_file (byte by byte, two allocations a line) and profile the CLI path.
 """
