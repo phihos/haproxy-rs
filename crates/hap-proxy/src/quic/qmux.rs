@@ -240,7 +240,6 @@ enum Event {
     Wrote(Option<usize>),
     Woken,
     /// The state of the process changed; false once it cannot again.
-    Stopping(bool),
     TimedOut,
 }
 
@@ -336,7 +335,8 @@ impl Task {
             }
             return turn;
         }
-        // A frontend which stops says so once.
+        // A frontend which stops says so once. C does not wake the connection
+        // for it: it is noticed with what next happens on it.
         if shared.closing(self.proxy) {
             self.spread_end = shared.close_spread_end.lock().map(Into::into);
             if shared.closes_now() {
@@ -446,8 +446,6 @@ pub(crate) async fn serve(
     // A record and the longest length of one.
     let limit = task.bufsize + 8;
     let (mut reader, mut writer) = tokio::io::split(transport);
-    let mut state = shared.state.subscribe();
-    let mut watching = true;
     let end = loop {
         let turn = task.turn();
         for (head, mut session) in turn.requests {
@@ -478,7 +476,6 @@ pub(crate) async fn serve(
             read = limited.read_buf(&mut task.input), if reading => {
                 Event::Read(read.ok().filter(|&n| n != 0))
             }
-            changed = state.changed(), if watching => Event::Stopping(changed.is_ok()),
             () = async {
                 match deadline {
                     Some(at) => sleep_until(at).await,
@@ -501,7 +498,6 @@ pub(crate) async fn serve(
                 }
             }
             Event::Read(Some(_)) | Event::Woken | Event::TimedOut => {}
-            Event::Stopping(open) => watching = open,
         }
     };
     let (silent, ttl) = {
