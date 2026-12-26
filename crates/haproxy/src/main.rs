@@ -16,6 +16,7 @@ mod startup;
 mod threads;
 mod topology;
 
+use hap_config::sections::traces;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, stderr, stdout};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -190,6 +191,9 @@ fn start(
             None => 1,
         };
     }
+    if let Some(code) = check_traces(&options.traces, diag) {
+        return code;
+    }
     diag.prefix = None;
 
     if !options.master_cli.is_empty() && !options.master_worker {
@@ -262,6 +266,25 @@ fn start(
         (readiness, worker),
         diag,
     )
+}
+
+/// `trace_parse_cmds()`: the `-dt` arguments are read after the configuration,
+/// and the first which is not taken ends the process with the returned status.
+fn check_traces(specs: &[Vec<u8>], diag: &mut Diagnostics) -> Option<u8> {
+    for spec in specs {
+        match traces::check_command(spec) {
+            Ok(()) => {}
+            Err(traces::CommandError::Help(text)) => {
+                diag.print_out(format!("{text}\n"));
+                return Some(0);
+            }
+            Err(traces::CommandError::Unknown(why)) => {
+                diag.alert([&b"-dt: "[..], &why, b"."].concat());
+                return Some(1);
+            }
+        }
+    }
+    None
 }
 
 /// A reloaded master which cannot `what` its configuration stays with the
@@ -407,6 +430,11 @@ fn finish(
     }
     if options.dump_config.is_some() {
         return 0;
+    }
+    // Nothing writes traces yet.
+    if !options.traces.is_empty() {
+        diag.alert("-dt is not implemented yet");
+        return 1;
     }
     if !parser.post_check(diag) {
         return 1;

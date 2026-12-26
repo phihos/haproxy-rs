@@ -58,6 +58,8 @@ pub struct Options {
     pub dump_cpus: bool,
     /// `-dK`
     pub dump_keywords: Option<Vec<u8>>,
+    /// The arguments of `-dt`.
+    pub traces: Vec<Vec<u8>>,
     /// `-L`
     pub local_peer: Option<Vec<u8>>,
     /// `-n`
@@ -204,7 +206,15 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
             (b'd', b'c') => options.dump_cpus = true,
             // Printed at once, before anything is read.
             (b'd', b'H') => diag.print_out(hardening::dump_settings(value)),
-            (b'd', b't') => return Err(unimplemented(diag, "-dt")),
+            // The next word too, unless it looks like an option.
+            (b'd', b't') => {
+                let next = match value.is_empty() {
+                    true => args.next_if(|a| !a.as_bytes().starts_with(b"-")),
+                    false => None,
+                };
+                let spec = next.map_or(value, |a| a.as_bytes());
+                options.traces.push(spec.to_vec());
+            }
             (b'd', b'K') => options.dump_keywords = Some(value.to_vec()),
             (b'd', b'r') => options.resolve_dontfail = true,
             (b'd', _) => options.debug = true,
@@ -268,11 +278,6 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
         }
     }
     Ok(options)
-}
-
-fn unimplemented(diag: &mut Diagnostics, what: &str) -> Stop {
-    diag.alert(format!("{what} is not implemented yet"));
-    Stop::Exit(1)
 }
 
 /// One process id of `-sf` or `-st`.

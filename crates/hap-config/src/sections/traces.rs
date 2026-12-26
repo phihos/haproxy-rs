@@ -574,6 +574,92 @@ impl Traces {
     }
 }
 
+/// What the argument of `-dt` which is not taken gets.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CommandError {
+    /// `help`: to standard output, and the process ends well.
+    Help(&'static str),
+    Unknown(Vec<u8>),
+}
+
+const COMMAND_HELP: &str = concat!(
+    "-dt activates traces on stderr output via the command-line.\n",
+    "Without argument, all registered trace sources are activated with error level as filter.\n",
+    "A list can be specified as argument to configure several trace sources with comma as separator.\n",
+    "Each entry can contains the trace name, a log level and a verbosity using colon as separator.\n",
+    "Every fields are optional and can be left empty, or with a colon to specify the next one.\n\n",
+    "An empty name or the alias 'all' will activate all registered sources.\n",
+    "Verbosity cannot be configured in this case except 'quiet' as their values are specific to each source.\n\n",
+    "Examples:\n",
+    "-dt           activate every sources on error level\n",
+    "-dt all:user  activate every sources on user level\n",
+    "-dt h1        activate HTTP/1 traces on error level\n",
+    "-dt h2:data   activate HTTP/2 traces on data level\n",
+    "-dt quic::clean,qmux::minimal\n    activate both QUIC transport and MUX traces on error level with their custom verbosity\n",
+);
+
+/// Whether `-dt <spec>` is taken: a list of `source:level:verbosity`, where
+/// each part may be empty. C: trace.c: trace_parse_cmd()
+pub fn check_command(spec: &[u8]) -> Result<(), CommandError> {
+    if spec == b"help" {
+        return Err(CommandError::Help(COMMAND_HELP));
+    }
+    let unknown = |parts: &[&[u8]]| Err(CommandError::Unknown(parts.concat()));
+    for entry in spec.split(|&c| c == b',').filter(|e| !e.is_empty()) {
+        let mut fields = entry.splitn(3, |&c| c == b':');
+        let name = fields.next().unwrap_or_default();
+        let source = match name {
+            b"" | b"all" => None,
+            _ => match find_source(name) {
+                Some(source) => Some(&sources::SOURCES[source]),
+                None => return unknown(&[b"unknown trace source '", name, b"'"]),
+            },
+        };
+        let level = fields.next().unwrap_or_default();
+        if !level.is_empty() && !LEVELS.iter().any(|(name, _)| name.as_bytes() == level) {
+            return unknown(&[
+                b"no such trace level '",
+                level,
+                b"', available levels are 'error', 'user', 'proto', 'state', 'data', and \
+                  'developer'",
+            ]);
+        }
+        let Some(verbosity) = fields.next().filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        if verbosity.contains(&b':') {
+            return unknown(&[b"too many colon separators in trace definition"]);
+        }
+        if verbosity == b"quiet" {
+            continue;
+        }
+        let Some(source) = source else {
+            return unknown(&[b"trace source must be specified for verbosity other than 'quiet'"]);
+        };
+        let names = source.verbosities;
+        let found = match names.is_empty() {
+            true => verbosity == b"default",
+            false => names.iter().any(|(n, _)| n.as_bytes() == verbosity),
+        };
+        if !found {
+            let mut list = String::new();
+            for (at, (known, _)) in names.iter().enumerate() {
+                let and = if at + 1 == names.len() { "and " } else { "" };
+                list.push_str(&format!(", {and}'{known}'"));
+            }
+            return unknown(&[
+                b"no such trace verbosity '",
+                verbosity,
+                b"' for source '",
+                name,
+                b"', available verbosities for this source are: 'quiet'",
+                list.as_bytes(),
+            ]);
+        }
+    }
+    Ok(())
+}
+
 fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
     let keyword = statement.arg(0);
     if keyword == b"traces" {
@@ -619,4 +705,43 @@ fn unknown(context: &mut Context, keyword: &[u8]) -> ErrorCode {
         None => context.alert(&[b" : unknown keyword '", keyword, b"' in 'global' section"]),
     }
     ErrorCode::ALERT_FATAL
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(spec: &str) -> String {
+        match check_command(spec.as_bytes()) {
+            Ok(()) => String::new(),
+            Err(CommandError::Unknown(text)) => String::from_utf8_lossy(&text).into_owned(),
+            Err(CommandError::Help(_)) => "help".into(),
+        }
+    }
+
+    #[test]
+    fn command_line_specifications() {
+        for spec in [
+            "",
+            ",,",
+            "h1",
+            "all:user",
+            ":data:quiet",
+            "h1::clean",
+            "h1:",
+        ] {
+            assert_eq!(said(spec), "", "{spec}");
+        }
+        assert_eq!(said("help"), "help");
+        assert_eq!(said("h1,zz"), "unknown trace source 'zz'");
+        assert_eq!(
+            said("all::clean"),
+            "trace source must be specified for verbosity other than 'quiet'"
+        );
+        assert_eq!(
+            said("h1:user:a:b"),
+            "too many colon separators in trace definition"
+        );
+        assert!(said("h1:user:zz").ends_with(", 'advanced', and 'complete'"));
+    }
 }
