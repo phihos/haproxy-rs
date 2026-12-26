@@ -123,10 +123,8 @@ impl ServerState {
             None => server.address.address.clone(),
         };
         let disabled = server.settings.disabled;
-        let down = matches!(
-            server.settings.init_state,
-            InitState::Down | InitState::FullyDown
-        );
+        // `init-state none` leaves what an inherited one had said.
+        let down = server.settings.starts_down;
         ServerState {
             settings: Mutex::new(Settings {
                 address,

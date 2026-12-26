@@ -317,6 +317,8 @@ pub struct ServerSettings {
     /// The health a server added at run time starts with, which follows the
     /// order of its keywords.
     pub added_health: i32,
+    /// It starts out as DOWN, by the same order of the keywords.
+    pub starts_down: bool,
 
     pub observe: Observe,
     pub on_error: OnError,
@@ -384,6 +386,7 @@ impl ServerSettings {
             InitState::Down => i64::from(rise) - 1,
             InitState::FullyDown => 0,
         };
+        self.starts_down = matches!(self.init_state, InitState::Down | InitState::FullyDown);
         self.added_health = i32::try_from(health).unwrap_or(i32::MAX);
     }
 }
@@ -407,6 +410,7 @@ impl Default for ServerSettings {
             fast_open: false,
             starts_at_rise: false,
             added_health: 0,
+            starts_down: false,
             observe: Observe::default(),
             on_error: OnError::default(),
             error_limit: 10,

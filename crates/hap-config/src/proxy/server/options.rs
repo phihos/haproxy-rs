@@ -238,6 +238,7 @@ fn disabled(t: &mut Target) -> Result<(), Problem> {
 fn enabled(t: &mut Target) -> Result<(), Problem> {
     t.settings.disabled = false;
     t.settings.starts_at_rise = true;
+    t.settings.starts_down = false;
     t.settings.added_health = t.settings.check.rise;
     t.settings.init_added_health();
     Ok(())

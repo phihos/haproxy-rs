@@ -7,7 +7,6 @@ use std::net::IpAddr;
 use std::time::Instant;
 
 use hap_config::proxy::Server;
-use hap_config::proxy::server::InitState;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 
@@ -71,23 +70,11 @@ impl CheckState {
         let settings = &server.settings;
         let check = &settings.check;
         let (rise, fall) = (check.rise, check.fall);
-        // A server which took nothing from a `default-server` starts at none.
-        let mut health = if settings.starts_at_rise { rise } else { 0 };
-        // One added at run time, which has no file, has what its keywords
-        // left.
-        if server.file.is_empty() {
-            health = settings.added_health;
-        } else if settings.disabled {
-            health = 0;
-        } else {
-            match settings.init_state {
-                InitState::None => {}
-                InitState::FullyUp => health = rise + fall - 1,
-                InitState::Up => health = rise,
-                InitState::Down => health = rise - 1,
-                InitState::FullyDown => health = 0,
-            }
-        }
+        // What `srv_settings_cpy()` and the keywords have left
+        // (`srv_set_init_state()`): a server which took nothing from a
+        // `default-server` starts at none, and `init-state none` undoes
+        // nothing.
+        let health = settings.added_health;
         CheckState {
             agent: false,
             address: None,

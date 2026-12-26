@@ -272,10 +272,11 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
     }
     next = from(line, kind, &mut prefix, named, next, &mut parsed)?;
 
-    if kind == Kind::Dynamic {
+    if kind != Kind::Default {
         // Nothing, unless `from` copied settings (`srv_settings_cpy`).
         let settings = &mut parsed.settings;
         settings.added_health = 0;
+        settings.starts_down = false;
         if settings.starts_at_rise && !settings.disabled {
             settings.added_health = settings.check.rise;
             settings.init_added_health();
@@ -979,7 +980,15 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             // one which took from a `default-server` is (`srv_settings_cpy`).
             settings: {
                 let mut settings = parsed.settings.clone();
-                settings.starts_at_rise |= number > 0;
+                if number > 0 {
+                    settings.starts_at_rise = true;
+                    settings.added_health = 0;
+                    settings.starts_down = false;
+                    if !settings.disabled {
+                        settings.added_health = settings.check.rise;
+                        settings.init_added_health();
+                    }
+                }
                 settings
             },
             resolved: None,
