@@ -268,6 +268,7 @@ port/configs/lua-actions.cfg
 port/configs/lua-filters-bad.cfg
 port/configs/lua-keywords.cfg
 port/configs/lua-load-errors.cfg
+port/configs/lua-load-world.cfg
 port/configs/maps-converter-errors.cfg
 port/configs/master-cli-without-master.cfg
 port/configs/master-worker-arguments.cfg

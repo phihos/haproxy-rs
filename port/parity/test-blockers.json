@@ -10,15 +10,6 @@
   "tests": 12
  },
  {
-  "alone": 2,
-  "cause": "refused: Lua applet http '<lua.fakeserv>#tcp#get', #: in function line 165.",
-  "examples": [
-   "reg-tests/lua/txn_get_priv-thread.vtc",
-   "reg-tests/lua/txn_get_priv.vtc"
-  ],
-  "tests": 2
- },
- {
   "alone": 1,
   "cause": "not served: 'fcgi-app'",
   "examples": [
