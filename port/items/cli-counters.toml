@@ -1,5 +1,5 @@
 title = "Counters which are always zero, option contstats"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["cli-errors"]
 touches = ["crates/hap-proxy/src/runtime/counters.rs", "crates/hap-proxy/src/cli/stats/"]
