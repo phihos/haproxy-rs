@@ -33,6 +33,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use super::client::{Client, Request, RequestError, Response, SendError};
+use super::count::counting;
 use super::debug;
 use super::phases::{self, Intercept, ResponseRules};
 use super::queue::{self, Refusal, Retry};
@@ -45,8 +46,8 @@ use crate::h1::{
     write_all,
 };
 use crate::log;
-use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::lua::Wake;
+use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::server::handle::Handle;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::mux;
@@ -1468,6 +1469,7 @@ async fn forward<C: Client>(
             compressing: false,
         };
         let backend_at = cell.borrow().backend;
+        let contstats = cell.borrow().counts_running();
         let (sink, mut source) = match &mut server {
             Server::H1 {
                 reader,
@@ -1521,32 +1523,41 @@ async fn forward<C: Client>(
         );
         tokio::pin!(request, response);
         let mut request_result = None;
-        let response_result = loop {
-            tokio::select! {
-                biased;
-                result = &mut response => break Some(result),
-                result = &mut request, if request_result.is_none() => {
-                    let cause = match result {
-                        Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
-                        Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
-                        _ => None,
-                    };
-                    if let Some(cause) = cause
-                        && progress.script_waits.get()
-                    {
-                        progress.client_left.set(Some(cause));
-                        progress.changed.notify_one();
+        let running = || {
+            // Held only while something is done to the stream.
+            if let Ok(mut stream) = cell.try_borrow_mut() {
+                stream.count_running(progress.received.get(), 0);
+            }
+        };
+        let response_result = async {
+            loop {
+                tokio::select! {
+                    biased;
+                    result = &mut response => break Some(result),
+                    result = &mut request, if request_result.is_none() => {
+                        let cause = match result {
+                            Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
+                            Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
+                            _ => None,
+                        };
+                        if let Some(cause) = cause
+                            && progress.script_waits.get()
+                        {
+                            progress.client_left.set(Some(cause));
+                            progress.changed.notify_one();
+                            request_result = Some(result);
+                            continue;
+                        }
+                        let failed = result.is_err();
                         request_result = Some(result);
-                        continue;
-                    }
-                    let failed = result.is_err();
-                    request_result = Some(result);
-                    if failed {
-                        break None;
+                        if failed {
+                            break None;
+                        }
                     }
                 }
             }
         };
+        let response_result = counting(response_result, contstats, running).await;
         if matches!(response_result, Some(Ok(()))) {
             progress.response_done.set(true);
             if !progress.request_done.get() && request_result.is_none() {
@@ -1554,7 +1565,7 @@ async fn forward<C: Client>(
                 request_result = Some(if progress.server_failed.get() {
                     Err(UploadError::ServerGone)
                 } else {
-                    request.await
+                    counting(request, contstats, running).await
                 });
             }
         }

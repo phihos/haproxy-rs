@@ -24,10 +24,10 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::cli::errors as show_errors;
 use crate::errors;
-use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::h1::{Front, ReadError, Reader, Refused, client_modes, client_violations, write_all};
 use crate::h2;
 use crate::log;
+use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::runtime::{Shared, ThreadInfo, is_untrusted};
 use crate::server::{idle, millis};
 use crate::stick;

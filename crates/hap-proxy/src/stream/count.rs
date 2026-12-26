@@ -3,9 +3,11 @@
 //! C: stream.c: stream_process_counters, stream_update_time_stats and the end
 //! of process_stream; http_ana.c; backend.c: connect_server
 
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Mode};
 use hap_stick::Event;
 
@@ -14,6 +16,7 @@ use super::registry::{Doing, Identity, Listing, ServerSide};
 use crate::http_rules::{Phase, Verdict};
 use crate::persistence::ClientCookie;
 use crate::runtime::counters::{self, epoch_seconds};
+use crate::tcp::pipe::Side;
 
 /// The class of a status, 0 for one outside 100 to 599.
 pub(crate) fn class(status: u16) -> usize {
@@ -411,26 +414,72 @@ impl Stream<'_> {
             res_in: self.record.bytes_out,
             ..self.sent
         };
-        if bytes.req_in != 0 {
-            self.count_tracked(Event::BytesIn(bytes.req_in));
-        }
-        if bytes.res_in != 0 {
-            self.count_tracked(Event::BytesOut(bytes.res_in));
-        }
-        self.front(|c| c.bytes += bytes);
-        if assigned {
-            self.both(|c| c.bytes += bytes);
-        } else if self.backend == self.session.frontend
-            && shared.proxies[self.backend].caps.contains(Caps::BE)
-        {
-            // A stream belongs to a `listen` section's backend from the start,
-            // and to the server its cookie has named, although the request
-            // was denied.
-            self.both(|c| c.bytes += bytes);
-        }
+        // A stream belongs to a `listen` section's backend from the start,
+        // and to the server its cookie has named, although the request was
+        // denied.
+        let listen = self.backend == self.session.frontend
+            && shared.proxies[self.backend].caps.contains(Caps::BE);
+        self.count_bytes(bytes, assigned || listen);
         self.count_failure();
         self.count_times();
         self.release_server();
+    }
+
+    /// Tells the counters what has passed of `total` since they were last
+    /// told (`stream_process_counters`).
+    fn count_bytes(&mut self, total: counters::Bytes, backend: bool) {
+        let new = total.since(self.counted);
+        if new == counters::Bytes::default() {
+            return;
+        }
+        self.counted += new;
+        if new.req_in != 0 {
+            self.count_tracked(Event::BytesIn(new.req_in));
+        }
+        if new.res_in != 0 {
+            self.count_tracked(Event::BytesOut(new.res_in));
+        }
+        self.front(|c| c.bytes += new);
+        if backend {
+            self.both(|c| c.bytes += new);
+        }
+    }
+
+    /// Whether bytes are counted while the stream runs (`option contstats`).
+    pub(crate) fn counts_running(&self) -> bool {
+        let frontend = &self.shared.proxies[self.session.frontend];
+        frontend.options.on.contains(Flags::CONTSTATS)
+    }
+
+    /// With `option contstats`: counts what has passed so far, `up` and
+    /// `down` being bytes of the two directions which are not in the
+    /// stream's record yet.
+    pub(crate) fn count_running(&mut self, up: u64, down: u64) {
+        if self.assigned && self.counts_running() {
+            let total = counters::Bytes {
+                req_in: self.record.bytes_in + up,
+                req_out: self.sent.req_out + up,
+                res_in: self.record.bytes_out + down,
+                res_out: self.sent.res_out + down,
+            };
+            self.count_bytes(total, true);
+        }
+    }
+
+    /// The same of a `mode tcp` stream, whose pipe knows what has passed.
+    pub(crate) fn count_piped(&mut self) {
+        if self.assigned
+            && self.counts_running()
+            && let Some(pipe) = &self.pipe
+        {
+            let total = counters::Bytes {
+                req_in: pipe.total(Side::Client),
+                req_out: pipe.written(Side::Server),
+                res_in: pipe.total(Side::Server),
+                res_out: pipe.written(Side::Client),
+            };
+            self.count_bytes(total, true);
+        }
     }
 
     /// Aborts and errors, as the termination state tells them.
@@ -507,4 +556,18 @@ impl Stream<'_> {
             counters.times.add(samples, times);
         });
     }
+}
+
+/// Runs `work`, calling `count` each time it has run, which is each time it
+/// may have moved something (`on` is `option contstats`).
+pub(crate) async fn counting<F: Future>(work: F, on: bool, mut count: impl FnMut()) -> F::Output {
+    let mut work = std::pin::pin!(work);
+    std::future::poll_fn(|cx| {
+        let done = work.as_mut().poll(cx);
+        if on {
+            count();
+        }
+        done
+    })
+    .await
 }

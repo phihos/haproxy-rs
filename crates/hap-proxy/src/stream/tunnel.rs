@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
 
 use super::client::{Request, RequestError, Response};
+use super::count::counting;
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
 use crate::h2::backend::Taken;
@@ -366,6 +367,7 @@ pub(super) async fn run(
         parser.set_tunnel();
     }
     let (sent, received) = (Cell::new(0), Cell::new(0));
+    let contstats = stream.counts_running();
     let counted = Counted {
         stream: &mut *stream,
         sent: &sent,
@@ -419,11 +421,17 @@ pub(super) async fn run(
             .map(|_| ()),
         }
     };
-    let ended = tokio::select! {
-        biased;
-        ended = both => ended,
-        idle = activity.expired(limit, fin) => Err(idle),
+    let ended = async {
+        tokio::select! {
+            biased;
+            ended = both => ended,
+            idle = activity.expired(limit, fin) => Err(idle),
+        }
     };
+    let ended = counting(ended, contstats, || {
+        counted.stream.count_running(sent.get(), received.get());
+    })
+    .await;
     drop(counted);
     match ended {
         Ok(()) => {}

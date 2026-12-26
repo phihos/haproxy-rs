@@ -204,6 +204,9 @@ pub struct Stream<'a> {
     pub(crate) persist: persistence::Transaction,
     /// What has been passed on, to the server and to the client.
     pub(crate) sent: counters::Bytes,
+    /// What of the bytes the counters have been told (`s->logs.req_in` and
+    /// the like).
+    counted: counters::Bytes,
     /// Whether the server counts a connection of the stream.
     connected: bool,
     /// The server's response ties its connection to this session.
@@ -331,6 +334,7 @@ impl<'a> Stream<'a> {
             response_refused: false,
             persist: persistence::Transaction::default(),
             sent: counters::Bytes::default(),
+            counted: counters::Bytes::default(),
             connected: false,
             server_private: false,
             filters: None,

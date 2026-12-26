@@ -277,6 +277,13 @@ def contstats(c):
     c.answer(s)
     c.later(b"POST /slow/9000 HTTP/1.1\r\nhost: a\r\ncontent-length: 1000\r\n\r\n" + b"z" * 1000, port="cont")
     c.held.append(s)
+    # A tunnel which stays open, of a `mode tcp` frontend and of an upgrade.
+    c.later(b"GET /big/300 HTTP/1.1\r\nhost: a\r\n\r\n", port="conttcp")
+    s = c.open("cont")
+    s.sendall(b"CONNECT a:1 HTTP/1.1\r\nhost: a\r\n\r\n")
+    time.sleep(0.2)
+    s.sendall(b"GET /big/200 HTTP/1.1\r\nhost: a\r\n\r\n")
+    c.held.append(s)
     time.sleep(5.3)
 
 
@@ -451,7 +458,17 @@ frontend cont
     option socket-stats
     default_backend be
 
+frontend conttcp
+    mode tcp
+    bind 127.0.0.1:{conttcp}
+    option contstats
+    default_backend contbe
+
 backend be
+    server s1 127.0.0.1:{origin}
+
+backend contbe
+    mode tcp
     server s1 127.0.0.1:{origin}
 """,
     "checks": """

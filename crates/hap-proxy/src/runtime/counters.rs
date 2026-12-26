@@ -178,6 +178,18 @@ pub struct Bytes {
     pub res_out: u64,
 }
 
+impl Bytes {
+    /// What has passed since `before` was counted.
+    pub fn since(self, before: Bytes) -> Bytes {
+        Bytes {
+            req_in: self.req_in.saturating_sub(before.req_in),
+            req_out: self.req_out.saturating_sub(before.req_out),
+            res_in: self.res_in.saturating_sub(before.res_in),
+            res_out: self.res_out.saturating_sub(before.res_out),
+        }
+    }
+}
+
 impl std::ops::AddAssign for Bytes {
     fn add_assign(&mut self, other: Bytes) {
         self.req_in += other.req_in;
@@ -374,7 +386,9 @@ impl hap_net::Meter for H1Connection {
 
 impl Drop for H1Connection {
     fn drop(&mut self) {
-        self.counters.open_connections.fetch_sub(1, Ordering::Relaxed);
+        self.counters
+            .open_connections
+            .fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -482,6 +496,7 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hap_net::Meter;
 
     #[test]
     fn a_rate_slides_over_the_last_second() {
@@ -504,5 +519,51 @@ mod tests {
         times.add(2, [3, 0, 0, 0]);
         assert_eq!(times.average(2)[0], 3);
         assert_eq!(times.max[0], 3);
+    }
+
+    #[test]
+    fn only_what_is_new_is_told() {
+        let told = Bytes {
+            req_in: 10,
+            req_out: 8,
+            res_in: 5,
+            res_out: 5,
+        };
+        let total = Bytes {
+            req_in: 15,
+            req_out: 8,
+            res_in: 0,
+            res_out: 9,
+        };
+        let new = total.since(told);
+        assert_eq!(
+            new,
+            Bytes {
+                req_in: 5,
+                res_out: 4,
+                ..Bytes::default()
+            }
+        );
+    }
+
+    #[test]
+    fn an_h1_connection_leaves_the_open_ones_when_it_goes() {
+        let counters = Arc::new(H1::default());
+        let connection = H1Connection::with_stream(&counters);
+        connection.received(3);
+        connection.sent(4);
+        assert_eq!(counters.values()[..4], [1, 1, 1, 1]);
+        assert_eq!(counters.values()[4..], [3, 4]);
+        drop(connection);
+        assert_eq!(counters.values(), [0, 0, 1, 1, 3, 4]);
+    }
+
+    #[test]
+    fn clearing_h1_counters_lets_the_gauges_wrap() {
+        let counters = Arc::new(H1::default());
+        let connection = H1Connection::new(&counters);
+        counters.reset();
+        drop(connection);
+        assert_eq!(counters.values()[0], u64::MAX);
     }
 }

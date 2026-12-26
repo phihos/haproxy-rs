@@ -12,9 +12,9 @@ use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
-use crate::runtime::counters::H1Stream;
 use super::{Exchange, ReadError, Reader, Want, WriteError, Writer, announced, write_all};
 use crate::runtime::Shared;
+use crate::runtime::counters::H1Stream;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 
 /// The client connection, as sessions and streams use it.

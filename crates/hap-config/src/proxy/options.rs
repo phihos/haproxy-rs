@@ -182,6 +182,7 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::INDEPENDENT_STREAMS)
     // served by `show stat`
     .union(Flags::SOCKET_STATS)
+    .union(Flags::CONTSTATS)
     .union(Flags::HTTP_NO_DELAY)
     // served by the streams and the listeners
     .union(Flags::CHECKCACHE)

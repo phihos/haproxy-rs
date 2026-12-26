@@ -20,8 +20,8 @@ use socket2::{SockRef, Socket};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 
-use crate::meter::{self, Meter};
 use crate::connect::{KeepAlive, PortLease};
+use crate::meter::{self, Meter};
 use crate::options::{Ending, Probe, SocketOptions};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
 use crate::splice::SpliceHandle;

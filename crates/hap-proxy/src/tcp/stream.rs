@@ -732,13 +732,17 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     if let Some(chain) = stream.filters.clone() {
         filtering::run(stream, chain).await;
     }
-    if let Some(pipe) = pipe(stream) {
-        while !pipe.finished() {
-            pipe.step(None).await;
+    loop {
+        stream.count_piped();
+        match pipe(stream) {
+            Some(pipe) if !pipe.finished() => {
+                pipe.step(None).await;
+            }
+            _ => break,
         }
-        if let Some(cause) = pipe.cause() {
-            end(stream, cause, b'D');
-        }
+    }
+    if let Some(cause) = pipe(stream).and_then(|pipe| pipe.cause()) {
+        end(stream, cause, b'D');
     }
     Next::End
 }

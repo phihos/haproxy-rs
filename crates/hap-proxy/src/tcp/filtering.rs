@@ -266,6 +266,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
             .into_iter()
             .filter_map(|direction| chain.wake(direction))
             .min();
+        stream.count_piped();
         let Some(pipe) = &mut stream.pipe else {
             return;
         };

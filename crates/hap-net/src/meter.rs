@@ -43,3 +43,17 @@ pub fn total_sent() -> u64 {
     let threads = SENT.lock().unwrap_or_else(PoisonError::into_inner);
     threads.iter().map(|own| own.load(Ordering::Relaxed)).sum()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_each_thread_sends_adds_up() {
+        let before = total_sent();
+        count_sent(3);
+        std::thread::spawn(|| count_sent(4)).join().unwrap();
+        // Other tests of the crate send too.
+        assert!(total_sent() >= before + 7);
+    }
+}
