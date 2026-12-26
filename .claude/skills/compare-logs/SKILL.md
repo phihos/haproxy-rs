@@ -46,3 +46,8 @@ python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/ha
 - More than a handful of unix connections to the stats socket block in `connect()`: give the socket `stats maxconn` and
   the client a timeout. A ring takes 254 watchers.
 - Unix datagrams and UDP datagrams are two queues: sleep around a change from one to the other, or compare sorted batches.
+
+## A gate that fails beside another run
+
+`reg-tests/log/log_backend.vtc` listens on the fixed port 127.0.0.1:1514. While another checkout runs it (the gates of
+another item), its syslog expectations fail, with the reference too. Run it alone before looking for a cause in your change.
