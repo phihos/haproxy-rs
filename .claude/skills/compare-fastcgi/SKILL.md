@@ -40,7 +40,8 @@ python3 -B .claude/skills/compare-fastcgi/scripts/hostile.py ref 15 ok,big,split
 ```
 
 `diff.py` writes `ref.out` and `ours.out`; `summ.py` shows which requests each
-application connection got. Which of several equally free idle connections is
+application connection got. `bodies.py ref|ours one|mpx` checks bodies of random
+sizes in both directions under load. Which of several equally free idle connections is
 chosen differs, so compare statuses and log fields with sorted lines then.
 
 ## What C does that surprises
