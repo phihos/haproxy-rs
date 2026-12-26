@@ -3,7 +3,7 @@
 //! Nothing here says why an operation failed.
 //! C: jwe.c: do_decrypt_cek_rsa(), derive_ecdh_secret()
 
-use crypto_bigint::{BoxedUint, Resize};
+use crypto_bigint::{BoxedUint, Integer, Resize};
 use getrandom::SysRng;
 use rsa::traits::PublicKeyParts;
 use rsa::{Oaep, Pkcs1v15Encrypt};
@@ -75,6 +75,17 @@ fn number(bytes: &[u8]) -> BoxedUint {
 fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
     let (n, e, d) = (number(numbers.n), number(numbers.e), number(numbers.d));
     let primes = vec![number(numbers.p), number(numbers.q)];
+    // OpenSSL computes with the primes first and gives up where it cannot: a
+    // modulus of Montgomery's method is odd, and no number is longer than `n`.
+    let longest = n.bit_width_vartime();
+    if primes.iter().any(|p| !bool::from(Integer::is_odd(p)))
+        || primes
+            .iter()
+            .chain([&d])
+            .any(|x| x.bit_width_vartime() > longest)
+    {
+        return None;
+    }
     // OpenSSL has no bound of its own on the public exponent.
     let build = rsa::PrivateKey::from_components_with_large_exponent;
     let key = build(n.clone(), e.clone(), d.clone(), primes.clone())
@@ -246,4 +257,33 @@ fn fixed_left(data: &[u8], size: usize) -> Option<Vec<u8>> {
     let mut out = vec![0; fill];
     out.extend_from_slice(data);
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A prime which OpenSSL cannot compute with makes the key useless, though
+    /// the private exponent alone would do.
+    #[test]
+    fn useless_primes() {
+        let n = [0xc5; 256];
+        let odd = [0x0b; 128];
+        let long = [1; 300];
+        for (p, d) in [
+            (&[][..], &odd[..]),
+            (&[2], &odd),
+            (&long, &odd),
+            (&odd, &long),
+        ] {
+            let numbers = RsaNumbers {
+                n: &n,
+                e: &[1, 0, 1],
+                d,
+                p,
+                q: &odd,
+            };
+            assert!(DecryptKey::from_rsa(&numbers).is_none());
+        }
+    }
 }
