@@ -1,0 +1,14 @@
+title = "QUIC to servers without TLS_AES_128_GCM_SHA256"
+status = "ready"
+priority = 5
+depends_on = ["quic-recovery"]
+touches = ["crates/hap-quic/src/tls/"]
+subsystems = []
+upstream = ["src/quic_ssl.c", "src/quic_tls.c", "src/ssl_sock.c: ssl_sock_prepare_srv_ssl_ctx()"]
+vtc = ["reg-tests/quic/ssl_crt-list_ciphersuites.vtc"]
+details = """
+Split from tls-details. rustls builds no QUIC ClientHello without TLS_AES_128_GCM_SHA256, because it takes the keys of Initial packets from that suite. Ours offers it last and refuses a connection that agrees on it, so a server which prefers it fails a line that leaves it out.
+hap-quic makes its own Initial keys: find out whether a crypto provider of ours, through the public interface of rustls alone, can meet that need without the suite being on offer (for instance a provider whose suite serves only the Initial keys and whose place in the ClientHello is one the server cannot choose).
+rustls is not patched, vendored or replaced by a fork: a decision of the owner, see tls-static-rsa. Rewriting bytes of the ClientHello after rustls made them breaks the transcript and is no way either. If the public interface gives none, report that as BLOCKED with the lines of rustls which show it.
+Proof: the VTC; the suites on the wire as C's server sees them for each list of the reference's `ciphersuites`, with resumption, 0-RTT and Retry.
+"""
