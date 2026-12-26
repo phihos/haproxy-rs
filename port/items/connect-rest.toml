@@ -1,0 +1,15 @@
+title = "Namespaces and connects to servers: what is left"
+status = "ready"
+priority = 11
+depends_on = ["namespaces", "stream-details"]
+touches = ["crates/hap-net/src/connect.rs", "crates/hap-proxy/src/server/connect.rs", "crates/hap-proxy/src/log/forward.rs", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/"]
+subsystems = []
+upstream = ["src/namespace.c, src/proto_tcp.c: tcp_connect_server(), src/backend.c: connect_server()", "src/stream.c, src/cs_utils: sc_conn_ready(), back_handle_st_con()"]
+vtc = []
+details = """
+A socket for a server which cannot be made for an internal reason (SF_ERR_INTERNAL, such as EINVAL for a file of /run/netns that is no namespace): C ends the stream at once with `500 IC`, ours retries and answers `503 SC` (case not_a_namespace of compare-namespaces). Needs a failure kind of its own in stream/ and tcp/.
+A log backend whose `source` cannot be bound: C alerted 8 times in 1.4 s, ours twice (retry pacing in log/forward.rs).
+QUIC servers: the report of a failed connect and transparent binding; the reference kept QUIC connection sockets slightly longer around the idle timeout in one run.
+`usesrc` with SPOE and `proto fcgi` servers; `tcp-md5sig` and `source` on checks, peers and rings; L7 retries with `tfo`; IPv6 (this machine has none: unit tests).
+Namespaces never tried with: SPOE and FastCGI servers, Lua, `bind rhttp@`, -x with `interface`. Descriptors and memory over many connections (leak.py for each way of ending), and the cost of two setns per connection with a release build.
+"""

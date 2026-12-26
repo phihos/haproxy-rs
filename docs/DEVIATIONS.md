@@ -106,3 +106,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Ours differs in the value of a variable whose new content does not fit `tune.vars.*-max-size`: here it is the boolean false.
 - The last-resort 500 answer: whether `http-after-response` rules and `req` variables apply to it was not compared (`stream-details`).
 - Counters (`counters-details`): `h1_bytes_in` and `h1_bytes_out` count each byte once, C counts what its zero-copy forwarding passes on twice; `BytesOutRate` is 0 and `TotalBytesOut` leaves out QUIC. Handshakes of rustls and OpenSSL differ in size, so `TotalBytesOut` differs with TLS.
+- Namespaces (`connect-rest`): a server socket that fails for an internal reason is retried and answered with 503 instead of 500 at once.
+- If a thread cannot return to its own network namespace after it made a socket in another one, the process ends. C carries on in the wrong namespace.
+- The first `is DOWN` line of a check that could not make its socket may name an unrelated error in C, left over from its own printing (`Inappropriate ioctl for device`). Ours names the error of the socket.
