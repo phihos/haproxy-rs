@@ -443,6 +443,11 @@ HAPROXY_PROGRAM=<worktree>/target/debug/haproxy <vtest, same> -t 10 reg-tests/ht
 
 A test that sends two requests to one `rxreq; txresp; rxreq` server needs the server connection to be kept.
 
+- `logs.py` gives up on its client 0.3 s (`wait`) after the last step, and a `"RESET"` step ends the run at once: a
+  server which answers near that time races the client's close. Set `wait`, or count 30 runs a side.
+- Without `timeout tunnel` a tunnel has two clocks: `timeout client` ends it (`cD`); a shorter `timeout server` only ends
+  what the client is sent, and the stream is logged `sD` when the client's time is over.
+
 ## A driver of your own
 
 - Both proxies bind with `SO_REUSEPORT`, so a server left behind by a run which crashed keeps the port and answers part

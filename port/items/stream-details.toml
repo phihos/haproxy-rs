@@ -7,51 +7,47 @@ subsystems = ["http"]
 upstream = ["src/stream.c, src/http_ana.c, src/tcp_rules.c, src/backend.c, src/stconn.c"]
 vtc = []
 details = """
-Collected from earlier items. Each was run again on both binaries (first portion); what is gone was deleted. Then the comparison
-scripts of compare-http-exchanges with new seeds.
+Collected from earlier items. The first portion ran each again on both binaries, deleted what was gone and did what clients see
+of retries, TCP services, HTTP tunnels, incomplete preface and queues. Then the comparison scripts of compare-http-exchanges
+with new seeds.
 
-Still there, what a client or server sees:
-When the server resets or closes while `tcp-response content` rules still hold its data, C drops the data and ours forwards it.
-`tcp-response content` rules run for TCP services (`use-service`) in C (`reject`: nothing reaches the client, `PD`), not in ours.
+What a client or server sees:
+When the server resets while `tcp-response content` rules still hold its data (`res.len ge 100` under `inspect-delay`, a
+reset some time after the data), C drops the data and ours forwards it. A reset which comes with the data is a close to C
+(it logs `--` and waits for `timeout client`), where ours logs `SD` at once: ours cannot tell the two apart by what tokio
+says, so a fix needs both.
 With `-dF` C drops the last 1 to 13 KB of a long HTTP/1 response which ends with the connection (12 of 12, `mode http` only),
 ours delivers it whole. See whether it happens with `tune.disable-fast-forward` and other ends of a body.
-With `proto h2` and an incomplete or wrong preface ours closes after `timeout client`, C after twice that.
-An idle HTTP/2 CONNECT tunnel with `timeout client` 1s and `timeout server` 3s ends after 1s in C (`cD`), after 3s in ours; the
-server sees a FIN from C, a reset from ours.
-A client being served and a queued one leave at the same time, the served one first: C aborts the queued request (21 of 40 reach
-the server), ours sends it.
+`tcp-response content` rules over a TCP service run once, before it has said anything: under `inspect-delay` a rule which
+waits for its bytes should hold them back.
 
-Still there, what is logged:
-CONNECT with data and a half-close in the same write: C logs `----`, ours `CD` (93 of 100; without data both vary alike).
+What is logged:
+CONNECT with data and a half-close, the client gone before the server's response, the server closing after it: C logs `----`,
+ours `CD` (30 of 30). C probably writes head and data at once; ours writes twice and the second write fails.
 CONNECT over HTTP/2 with data and trailers in one packet: C logs `CD` and counts the server's cli_abrt twice, ours `CH`, once.
-`PRI * HTTP/1.1` is logged `<BADREQ>` by C, with the request line by ours.
-In a `do-log` at `tcp-request content` and in the line at the end of the same stream, capture.req.ver differs: C `-` then
-HTTP/1.1, ours HTTP/1.1 then `-` (fetch/txn.rs).
-A server that never reads an upload is `SH` in the log of C and `sH` in ours; a client that stalls in a download is `cD` in C
-and `CD` in ours.
 `tcp-response content reject` in front of `stats`: C logs -1 and 0 bytes (no hrsp_2xx, no bout), ours 200 and the page's size.
+`tcp-response content reject` over a TCP service: C counts no bytes of the client (bin), ours does.
 
-Still there, counters:
-A client that leaves while the server connection is being made counts cli_abrt 1 in ours, 0 in C.
-When the constant last-resort
-500 is sent after a server's response C does not count eresp, ours does. After `http-request return` with failing
-`http-after-response` rules, ours counts `intercepted`, C does not. When a stream still waiting for its head after `switch-mode
-http` times out, C counts the backend's cli_abrt, ours does not.
+Counters:
+When the constant last-resort 500 is sent after a server's response C does not count eresp, ours does. After
+`http-request return` with failing `http-after-response` rules, ours counts `intercepted`, C does not. When a stream still
+waiting for its head after `switch-mode http` times out, C counts the backend's cli_abrt, ours does not. In `mode tcp`, a
+client which leaves while the server connection is made was not compared.
 
-Not run again in the first portion:
-When several queued streams wake at once %ac and %fc are higher than C's. `%ST`, `%U` and `%B` with `option contstats` while the
-stream runs. After a response fails for too much data (ID) C keeps the client connection until its timeout. With
-`http-reuse never`, an HTTP/1 client and an HTTP/2 server, a stream that is ended sends RST_STREAM before the reset, C only resets.
-After a client's half close a write which fails, in HTTP. A 502 which follows a response head already received logs 0 bytes,
-C 56 to 73 (FastCGI: HEAD with a body, a body longer than `content-length`, status 204 or 304). Large request bodies are cut into
-FastCGI STDIN records of other sizes than C's. cpu_calls (4 and 4 against 3 and 2 for the first requests of a connection), and
-with -d the order of clicls, srvcls and srvrep and the descriptors of reused and HTTP/2 server connections. `shutdown sessions
-server` also resets the connection of a log server in C.
+Not run again:
+When several queued streams wake at once %ac and %fc are higher than C's (queues.py seed 67 shows it). `%ST`, `%U` and `%B`
+with `option contstats` while the stream runs. After a response fails for too much data (ID) C keeps the client connection
+until its timeout. With `http-reuse never`, an HTTP/1 client and an HTTP/2 server, a stream that is ended sends RST_STREAM
+before the reset, C only resets. After a client's half close a write which fails, in HTTP. A 502 which follows a response head
+already received logs 0 bytes, C 56 to 73 (FastCGI: HEAD with a body, a body longer than `content-length`, status 204 or
+304). Large request bodies are cut into FastCGI STDIN records of other sizes than C's. cpu_calls (4 and 4 against 3 and 2 for
+the first requests of a connection), and with -d the order of clicls, srvcls and srvrep and the descriptors of reused and
+HTTP/2 server connections. `shutdown sessions server` also resets the connection of a log server in C.
 
-Not this item's files: a running check shows code 0 where C keeps the last; the internal HTTP client's status of a server whose
-response is cut after the head, and `http://[::1]:...` without IPv6.
+Not this item's files: a running check shows code 0 where C keeps the last; the internal HTTP client's status of a server
+whose response is cut after the head, and `http://[::1]:...` without IPv6.
 
-Left for the item about speed: the CPU per request at two threads (327,000 against 485,000 requests a second without logging, one
-thread 127,000 against 105,000), the lock of the server's list of streams, what the counting and positioned writes to a backing
-file cost. About QUIC (not run): dst_conn of a QUIC client, pausing and resuming QUIC listeners.
+Left for the item about speed: the CPU per request at two threads (327,000 against 485,000 requests a second without logging,
+one thread 127,000 against 105,000), the lock of the server's list of streams, what the counting and positioned writes to a
+backing file cost. About QUIC (not run): dst_conn of a QUIC client, pausing and resuming QUIC listeners.
 """
