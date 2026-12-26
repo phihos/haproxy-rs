@@ -689,11 +689,11 @@ impl BindLine {
                 self.quic_transport && self.tls_asks(|t| t.early_data),
                 "bind allow-0rtt",
             ),
-            (self.tls_asks(|t| t.ktls), "bind ktls"),
             (
-                self.tls.enabled && self.tls.generate_certificates,
+                self.quic_transport && self.tls.enabled && self.tls.generate_certificates,
                 "bind generate-certificates",
             ),
+            (self.tls_asks(|t| t.ktls), "bind ktls"),
             (
                 self.tls.enabled
                     && self.tls.instances.iter().any(|i| {

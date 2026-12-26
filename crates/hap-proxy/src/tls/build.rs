@@ -9,7 +9,8 @@ use hap_config::bind::{BindLine, BindTls, ClientVerify};
 use hap_config::global::Global;
 use hap_config::proxy::{Mode, Proxy};
 use hap_tls::server::{
-    BuildError, ContextSpec, Instance, InstanceSpec, LineSpec, Server, Sessions, TicketKeys, Verify,
+    Authority, BuildError, ContextSpec, Generated, Generator, Instance, InstanceSpec, LineSpec,
+    Server, Sessions, TicketKeys, Verify,
 };
 use hap_tls::store::{CaFile, CertificateData};
 
@@ -165,6 +166,7 @@ fn line(
     sessions: &Arc<Sessions>,
     keys: &Arc<TicketKeys>,
     ticket_files: &[(Vec<u8>, Arc<TicketKeys>)],
+    generated: &Arc<Generated>,
 ) -> Result<Server, String> {
     let tls = &bind.tls;
     let store = &global.tls.store;
@@ -220,6 +222,23 @@ fn line(
             let rewrite = global.tune.max_rewrite.max(0) as u32;
             global.tune.bufsize.saturating_sub(rewrite)
         }),
+        generator: match tls
+            .ca_sign_file
+            .as_ref()
+            .filter(|_| tls.generate_certificates)
+        {
+            Some(path) => {
+                let authority = store.signing_ca(path).and_then(|ca| Authority::new(ca));
+                let authority = authority.ok_or("a CA key rustls cannot sign with")?;
+                Some(Generator::new(
+                    Arc::new(authority),
+                    generated.clone(),
+                    ssl.default_dh_param,
+                    store.options.security_level,
+                ))
+            }
+            None => None,
+        },
         security_level: store.options.security_level,
         dh_parameters: ssl.dh_parameters.clone(),
         default_dh_param: ssl.default_dh_param,
@@ -252,6 +271,7 @@ impl Tls {
                     &self.sessions,
                     &keys,
                     &self.ticket_files,
+                    &self.generated,
                 )
                 .map_err(|why| {
                     format!(
@@ -279,7 +299,9 @@ impl Tls {
     ) -> Result<Tls, String> {
         let ssl = &global.ssl;
         let sessions = Arc::new(Sessions::new(ssl.cache_size as usize, ssl.lifetime_s));
+        let generated = Arc::new(Generated::new(ssl.ctx_cache_size as usize));
         let mut tls = Tls {
+            generated: generated.clone(),
             sessions: sessions.clone(),
             ..Tls::default()
         };
@@ -315,7 +337,8 @@ impl Tls {
                     }
                 };
                 let files = &tls.ticket_files;
-                let server = line(global, proxy, bind, &sessions, &keys, files).map_err(|why| {
+                let made = line(global, proxy, bind, &sessions, &keys, files, &generated);
+                let server = made.map_err(|why| {
                     format!(
                         "Proxy '{}': cannot serve bind '{}' at [{}:{}]: {why}.",
                         String::from_utf8_lossy(&proxy.name),

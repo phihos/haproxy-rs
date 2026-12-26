@@ -125,7 +125,7 @@ impl Sessions {
         true
     }
 
-    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+    pub(super) fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.lookups.fetch_add(1, Ordering::Relaxed);
         let found = self
             .lock()
@@ -160,7 +160,7 @@ impl Kept {
         [&self.context[..], &self.group.to_be_bytes(), value].concat()
     }
 
-    fn open(&self, value: &[u8]) -> Option<Vec<u8>> {
+    pub(super) fn open(&self, value: &[u8]) -> Option<Vec<u8>> {
         let (context, rest) = value.split_first_chunk::<8>()?;
         let (group, rest) = rest.split_first_chunk::<2>()?;
         if *context != self.context {

@@ -4,6 +4,7 @@
 //! ssl_sock_load_pem_into_ckch()
 
 use std::io::Read;
+use std::sync::Arc;
 
 use super::generate::{KeyKind, dummy_certificate};
 use super::key::{self, KeyError, PassPhrases, PrivateKey};
@@ -624,15 +625,17 @@ impl Store {
         Ok(content)
     }
 
-    /// Whether `ca-sign-file` holds a certificate with its key, loaded as any
-    /// certificate is and not kept: `ssl_sock_gencert_load_ca()`.
+    /// Loads `ca-sign-file`, which holds a certificate with its key, as any
+    /// certificate is loaded: `ssl_sock_gencert_load_ca()`.
     pub fn check_signing_ca(
         &mut self,
         env: &dyn Environment,
         path: &[u8],
         reports: &mut Vec<Report>,
     ) -> Result<(), Vec<u8>> {
-        self.load_files(env, path, reports).map(drop)
+        let data = self.load_files(env, path, reports)?;
+        self.signing.insert(path.to_vec(), Arc::new(data));
+        Ok(())
     }
 
     /// Forgets the chains of an earlier `issuers-chain-path`.

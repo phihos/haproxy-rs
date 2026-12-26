@@ -6,6 +6,7 @@
 pub mod chain;
 mod constraints;
 mod crl;
+mod generate;
 pub(crate) mod info;
 mod keys;
 mod name;
@@ -19,7 +20,9 @@ pub(crate) mod verify;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rustls::server::{ClientHello, ResolvesServerCert, ServerConfig, VerifierBuilderError};
+use rustls::server::{
+    ClientHello, ProducesTickets, ResolvesServerCert, ServerConfig, VerifierBuilderError,
+};
 use rustls::sign::{CertifiedKey, Signer, SigningKey};
 use rustls::{
     CipherSuite, CipherSuiteCommon, DistinguishedName, SignatureAlgorithm, SignatureScheme,
@@ -34,6 +37,7 @@ use crate::crypto::{curve_group, curve_scheme, provider, signing_key};
 use crate::store::{CaFile, CertificateData, SniNames};
 use crate::x509::Algorithm;
 
+pub use generate::{Authority, Generated, Generator};
 pub use keys::Keys;
 pub use resume::{ContextId, Sessions, TicketKeys};
 pub use select::Kind;
@@ -107,6 +111,8 @@ pub struct LineSpec<'a> {
     pub max_record: u32,
     /// With `allow-0rtt`, the most early data a client may send.
     pub early_data: Option<u32>,
+    /// With `generate-certificates`.
+    pub generator: Option<Generator>,
     /// `ssl-security-level`
     pub security_level: u8,
     /// Of `ssl-dh-param-file`, and `tune.ssl.default-dh-param`.
@@ -228,6 +234,8 @@ pub struct Instance {
     kind: Kind,
     /// What its sessions belong to.
     id: ContextId,
+    /// The key, without the line's order of signatures.
+    signer: [Arc<dyn SigningKey>; 2],
 }
 
 impl std::fmt::Debug for Instance {
@@ -261,6 +269,7 @@ pub struct Server {
     common: Common,
     max_fragment: Option<usize>,
     early_data: Option<u32>,
+    generator: Option<Generator>,
     sessions: Arc<Sessions>,
     ticket_keys: Arc<TicketKeys>,
 }
@@ -281,6 +290,9 @@ pub enum Refusal {
     Signature,
     /// The line does not speak TLS 1.3, which QUIC needs.
     Version,
+    /// A session is taken up under a generated certificate on a line which
+    /// verifies clients: OpenSSL has no `sid_ctx` to hold it against.
+    SessionContext,
 }
 
 impl Refusal {
@@ -290,6 +302,7 @@ impl Refusal {
             Self::Name => 112,
             Self::Signature => 40,
             Self::Version => 70,
+            Self::SessionContext => 80,
         }
     }
 }
@@ -308,6 +321,9 @@ pub struct Chosen {
     pub name: Arc<[u8]>,
     /// The group which is agreed, if there is one in common.
     pub group: Option<u16>,
+    /// The handshake fails once the server's flight has been sent: the
+    /// certificate was made for it with parameters OpenSSL refuses.
+    pub fails: bool,
 }
 
 /// OpenSSL takes a certificate with an Ed25519 key under the suites with
@@ -554,6 +570,11 @@ pub(crate) enum Signs {
     },
 }
 
+/// The key of a certificate, without the line's order of signatures.
+fn signer(data: &CertificateData, tls13: bool) -> Result<Arc<dyn SigningKey>, BuildError> {
+    signing_key(&data.key, &data.certificate.public_key, tls13).map_err(|_| BuildError::Key)
+}
+
 /// The certificate and its chain with the key to sign with.
 pub(crate) fn certified(
     data: &CertificateData,
@@ -679,7 +700,63 @@ fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, Build
         expiry,
         kind: Kind::of(spec.data.certificate.public_key.algorithm),
         id: context_id(common, spec),
+        signer: [signer(spec.data, true)?, signer(spec.data, false)?],
     }))
+}
+
+/// The context OpenSSL is left with once a generated certificate has its own:
+/// no ALPN, no CA to verify a client with or to name to it, and the lists of
+/// ciphers and signature algorithms of a new `SSL_CTX`. What was copied to
+/// the connection before stays: versions, TLS 1.3 suites, groups and the
+/// verify mode.
+fn generated(base: &Context, certificate: &crate::x509::Certificate, common: &Common) -> Context {
+    let level = common.security_level;
+    let mut selected =
+        algorithms::ciphers(b"DEFAULT").map_or_else(Vec::new, |c| c.iter().map(|c| c.id).collect());
+    if level >= 4 {
+        selected.retain(|id| !SMALL_SUITES.contains(id));
+    }
+    let provider = provider();
+    let tls12 = ids(&support::of(selected, &support::TLS12_SUITES));
+    let tls13 = base.suites.iter().filter(|s| s.tls13().is_some()).copied();
+    let tls12 = if base.versions.contains(&&rustls::version::TLS12) {
+        tls12
+    } else {
+        Vec::new()
+    };
+    let tls12 = tls12.into_iter().filter_map(|id| {
+        let found = provider.cipher_suites.iter().find(|s| s.suite() == id);
+        found.copied().map(with_more_schemes)
+    });
+    let trust = base.trust.as_ref().map(|trust| {
+        Arc::new(chain::Trust {
+            certificates: Vec::new(),
+            revocation_lists: None,
+            algorithms: trust.algorithms,
+            level: trust.level,
+            purpose: trust.purpose,
+        })
+    });
+    let signatures = support::of(DEFAULT_SIGNATURES.to_vec(), &support::SIGNATURES);
+    Context {
+        versions: base.versions.clone(),
+        suites: tls13.chain(tls12).collect(),
+        groups: base.groups.clone(),
+        curves: base.curves.clone(),
+        alpn: Vec::new(),
+        verify: base.verify,
+        trust,
+        names: Arc::new([]),
+        client_signatures: signatures.into_iter().map(SignatureScheme::from).collect(),
+        prefer_client_ciphers: base.prefer_client_ciphers,
+        tickets: base.tickets,
+        // Those for the key alone, whatever files say.
+        dh: Some(dhe::for_generated(
+            &certificate.public_key,
+            common.default_dh_param,
+        ))
+        .filter(|dh| dh.allowed(level)),
+    }
 }
 
 impl Server {
@@ -714,6 +791,7 @@ impl Server {
             max_fragment: (spec.max_record > 0)
                 .then(|| (spec.max_record as usize).clamp(27, 16384) + 5),
             early_data: spec.early_data,
+            generator: spec.generator,
             sessions: spec.sessions,
             ticket_keys: spec.ticket_keys,
         })
@@ -810,14 +888,33 @@ impl Server {
     ) -> Result<(Chosen, bool), Refusal> {
         let found = |at: usize| self.instances.get(at).and_then(Option::as_ref);
         let kind = |at: usize| found(at).map_or(Kind::Other, |i| i.kind);
-        let at = select::choose(
-            &self.names,
-            &kind,
-            server_name,
-            self.client(hello),
-            self.strict_sni,
-        )
-        .ok_or(Refusal::Name)?;
+        let client = self.client(hello);
+        // `generate-certificates`, for a name that no certificate has. The
+        // key is that of the default one, whichever the client can use.
+        // Not on QUIC, where the configuration is refused at the start.
+        let generated_one = self
+            .generator
+            .as_ref()
+            .filter(|_| !quic)
+            .zip(server_name)
+            .map(|(generator, name)| (generator, name.to_ascii_lowercase()))
+            .filter(|(_, name)| !select::named(&self.names, &kind, name, client))
+            .and_then(|(generator, name)| {
+                let both = select::Client {
+                    ecdsa: true,
+                    rsa: true,
+                };
+                let at = select::choose(&self.names, &kind, None, both, false)?;
+                let base = found(at)?;
+                let (made, new) = generator.certificate(&name, &base.certificate, unix_time())?;
+                let fails = new && generator.fails_when_made(&base.certificate);
+                Some((at, made, fails))
+            });
+        let at = match &generated_one {
+            Some((at, ..)) => *at,
+            None => select::choose(&self.names, &kind, server_name, client, self.strict_sni)
+                .ok_or(Refusal::Name)?,
+        };
         let instance = found(at).ok_or(Refusal::Name)?;
         let context = &instance.context;
         let tls13 = speaks_tls13(context)
@@ -826,7 +923,27 @@ impl Server {
                 .iter()
                 .any(|&s| is_tls13_suite(u16::from(s)));
         let older = usize::from(!tls13);
-        let Some(signer) = instance.key[older]
+        let made_context;
+        let context = match &generated_one {
+            Some(_) => {
+                made_context = generated(&instance.context, &instance.certificate, &self.common);
+                &made_context
+            }
+            None => &instance.context,
+        };
+        let generated_key = generated_one.as_ref().map(|(_, made, _)| {
+            let chain = made.chain.iter().map(|der| der.clone().into()).collect();
+            let order = DEFAULT_SIGNATURES.iter().copied().map(Into::into).collect();
+            let key = Preferred {
+                key: instance.signer[older].clone(),
+                order,
+            };
+            Arc::new(CertifiedKey::new(chain, Arc::new(key)))
+        });
+        let fails = generated_one.as_ref().is_some_and(|(.., fails)| *fails);
+        let Some(signer) = generated_key
+            .as_ref()
+            .unwrap_or(&instance.key[older])
             .key
             .choose_scheme(hello.signature_schemes())
         else {
@@ -929,9 +1046,10 @@ impl Server {
                 verification: verification.clone(),
             })),
         };
-        let key = match &instance.expiry {
+        let key = match (&generated_key, &instance.expiry) {
+            (Some(key), _) => key,
             // `ssl_sock_ocsp_stapling_cbk()`
-            Some((until, unstapled)) if *until < unix_time() => &unstapled[older],
+            (None, Some((until, unstapled))) if *until < unix_time() => &unstapled[older],
             _ => &instance.key[older],
         };
         let mut key = key.clone();
@@ -968,7 +1086,10 @@ impl Server {
         let keys = Arc::new(Keys::default());
         config.key_log = keys.clone();
         let kept = resume::Kept {
-            context: instance.id,
+            // Of a generated certificate the context is empty.
+            context: generated_key
+                .as_ref()
+                .map_or(instance.id, |_| ContextId::default()),
             group: agreed.unwrap_or(0),
             found: verification.clone(),
         };
@@ -993,18 +1114,45 @@ impl Server {
         if context.tickets && early.is_none() {
             config.ticketer = Arc::new(resume::Tickets {
                 keys: self.ticket_keys.clone(),
-                kept,
+                kept: kept.clone(),
                 lifetime: self.sessions.lifetime(),
                 allowed,
             });
         }
+        let verifies = context.verify != Verify::None;
+        if let Some(hello) = received.and_then(crate::hello::client_hello)
+            && generated_key.is_some()
+            && verifies
+        {
+            let tickets = resume::Tickets {
+                keys: self.ticket_keys.clone(),
+                kept: kept.clone(),
+                lifetime: self.sessions.lifetime(),
+                allowed: Arc::new(|| true),
+            };
+            // One of another context is passed over before that shows.
+            let known = crate::hello::offered_sessions(&hello).into_iter().any(|o| {
+                let cached = self.sessions.get(o).and_then(|s| kept.open(&s));
+                cached.is_some() || tickets.decrypt(o).is_some()
+            });
+            if known {
+                return Err(Refusal::SessionContext);
+            }
+        }
         let chosen = Chosen {
+            fails,
             config: Arc::new(config),
             instance: at,
             verification,
             keys,
-            certificate: instance.certificate.clone(),
-            name: instance.name.clone(),
+            certificate: match &generated_one {
+                Some((_, made, _)) => made.certificate.clone(),
+                None => instance.certificate.clone(),
+            },
+            name: match generated_key {
+                Some(_) => Arc::from(&[][..]),
+                None => instance.name.clone(),
+            },
             group: agreed,
         };
         Ok((chosen, without_aes128))

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use hap_config::proxy::Mode;
-use hap_net::{ErrorCode, HandshakeError, Transcript, Transport};
+use hap_net::{Choice, ErrorCode, HandshakeError, Transcript, Transport};
 use hap_tls::client::Reason;
 use hap_tls::connection::{ConnectionData, Early};
 use hap_tls::hello;
@@ -182,9 +182,19 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
                 }
             }
         }
+        HandshakeError::Refused if offer.refusal == Some(Refusal::SessionContext) => Failure {
+            code: ErrorCode::SslHandshake,
+            detail: Some(openssl(0x0A00_0115, "session id context uninitialized")),
+        },
         HandshakeError::Refused => Failure {
             code: ErrorCode::SslHandshake,
             detail: Some(openssl(0x0A00_00EA, "callback failed")),
+        },
+        // A certificate generated with parameters OpenSSL refuses: the error
+        // is found when the first flight is done.
+        HandshakeError::Abandoned => Failure {
+            code: ErrorCode::SslHandshake,
+            detail: Some(openssl(0x0A00_018A, "dh key too small")),
         },
         HandshakeError::OldVersion => Failure {
             code: ErrorCode::SslHandshake,
@@ -258,7 +268,8 @@ pub(crate) fn data(
             .and_then(|h| hello::capture(h, ssl.capture_buffer_size as usize))
             .map(Box::new),
         own: chosen.map(|c| c.certificate.clone()),
-        certificate_name: chosen.map(|c| c.name.clone()),
+        // A generated certificate has no file.
+        certificate_name: chosen.map(|c| c.name.clone()).filter(|n| !n.is_empty()),
         master_secret: chosen.and_then(|c| c.keys.master()),
         secrets: chosen
             .filter(|_| ssl.keylog)
@@ -378,9 +389,12 @@ pub async fn accept(
             let name = hello.server_name().map(str::as_bytes);
             match server.choose_received(hello, name, received) {
                 Ok(found) => {
-                    let config = found.config.clone();
+                    let choice = Choice {
+                        config: found.config.clone(),
+                        abandon: found.fails,
+                    };
                     chosen = Some(found);
-                    Ok(config)
+                    Ok(choice)
                 }
                 Err(refusal) => {
                     offer.refusal = Some(refusal);

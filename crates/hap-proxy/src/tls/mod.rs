@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use hap_tls::server::{Server, Sessions, TicketKeys};
+use hap_tls::server::{Generated, Server, Sessions, TicketKeys};
 use parking_lot::RwLock;
 
 use crate::Owner;
@@ -68,6 +68,8 @@ pub struct Tls {
     /// Those of the `server` lines.
     pub(crate) servers: crate::server::tls::Clients,
     pub sessions: Arc<Sessions>,
+    /// The certificates of `generate-certificates`, of all lines.
+    generated: Arc<Generated>,
     pub connections: Arc<Connections>,
 }
 
@@ -79,6 +81,7 @@ impl Default for Tls {
             certificates: Default::default(),
             servers: Default::default(),
             sessions: Arc::new(Sessions::new(0, 0)),
+            generated: Arc::new(Generated::new(0)),
             connections: Arc::default(),
         }
     }

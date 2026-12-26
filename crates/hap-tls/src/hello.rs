@@ -155,6 +155,24 @@ pub fn offers_tls13(hello: &[u8]) -> bool {
         .is_some_and(|list| list.chunks_exact(2).any(|v| v == [3, 4]))
 }
 
+/// What a ClientHello offers to take up a session by: its session id, the
+/// ticket of TLS 1.2 and the identities of TLS 1.3.
+pub fn offered_sessions(hello: &[u8]) -> Vec<&[u8]> {
+    let mut offered = Vec::new();
+    offered.extend(hello.get(38..).and_then(|rest| vector(rest, 1)));
+    offered.extend(client_extension(hello, 35));
+    let mut identities = client_extension(hello, 41)
+        .and_then(|list| vector(list, 2))
+        .unwrap_or_default();
+    while let Some(identity) = vector(identities, 2) {
+        offered.push(identity);
+        // Its age follows.
+        identities = identities.get(identity.len() + 6..).unwrap_or_default();
+    }
+    offered.retain(|o| !o.is_empty());
+    offered
+}
+
 /// The `obfuscated_ticket_age` of the first identity of `pre_shared_key`.
 pub fn ticket_age(hello: &[u8]) -> Option<u32> {
     let identities = vector(client_extension(hello, 41)?, 2)?;

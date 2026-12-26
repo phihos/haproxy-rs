@@ -13,9 +13,9 @@ use std::task::{Context, Poll, ready};
 
 use nix::errno::Errno;
 use nix::sys::socket::{MsgFlags, recv};
+use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use rustls::server::ClientHello;
-use rustls::{ClientConfig, ServerConfig};
 use socket2::{SockRef, Socket};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
@@ -163,11 +163,11 @@ impl Transport {
     /// The server side of a TLS handshake; from then on the transport reads
     /// and writes the data inside. See [`HandshakeError`], and `tls::accept`
     /// for early data.
-    pub async fn accept_tls(
+    pub async fn accept_tls<C: Into<tls::Choice>>(
         &mut self,
         transcript: &mut tls::Transcript,
         fixed_protocol: bool,
-        choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<Arc<ServerConfig>, u8>,
+        choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<C, u8>,
     ) -> Result<(), HandshakeError> {
         let tls = tls::accept(&self.io, transcript, fixed_protocol, choose).await?;
         self.tls = Some(Box::new(tls));

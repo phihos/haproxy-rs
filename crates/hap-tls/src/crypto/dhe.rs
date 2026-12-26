@@ -19,7 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::algorithms::{DhParameters, dh_decode};
 use crate::store::CertificateData;
 use crate::store::security::{LEVELS, factoring_strength};
-use crate::x509::Algorithm;
+use crate::x509::{Algorithm, PublicKey};
 
 /// `DH_MAX_MODULUS_BITS`
 const MAX_BITS: u32 = 10_000;
@@ -397,6 +397,26 @@ pub fn for_certificate(
         _ => of_1024(),
     };
     Ok(usable(dh))
+}
+
+/// The parameters OpenSSL is given for a certificate made with this key,
+/// `ssl_get_tmp_dh()`: 1024 bits where `tune.ssl.default-dh-param` says
+/// nothing larger.
+pub(crate) fn for_generated(key: &PublicKey, default_size: u32) -> &'static Dh {
+    let size = match key.algorithm {
+        Algorithm::Rsa | Algorithm::Dsa => key.bits,
+        Algorithm::Ec(_) => default_size,
+        _ => 0,
+    };
+    match size.min(default_size) {
+        4096.. => KNOWN[2].1,
+        2048.. => KNOWN[0].1,
+        _ => Dh::of(&DhParameters {
+            p: hex(PRIME_1024),
+            g: vec![2],
+            length: 0,
+        }),
+    }
 }
 
 fn hex(digits: &str) -> Vec<u8> {

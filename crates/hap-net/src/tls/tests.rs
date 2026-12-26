@@ -140,7 +140,9 @@ fn a_refused_hello_and_garbage_fail_the_handshake() {
             stream.write_all(b"x").expect_err("refused")
         });
         let refused = transport
-            .accept_tls(&mut Default::default(), false, |_, _| Err(112))
+            .accept_tls(&mut Default::default(), false, |_, _| {
+                Err::<Arc<ServerConfig>, _>(112)
+            })
             .await;
         assert!(matches!(refused, Err(crate::HandshakeError::Refused)));
         let error = client.join().expect("client");

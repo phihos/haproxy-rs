@@ -261,6 +261,7 @@ fn a_line_is_built_and_refuses_what_rustls_cannot_do() {
             ignore_crt: 0,
             max_record: 1,
             early_data: None,
+            generator: None,
             security_level: 2,
             dh_parameters: None,
             default_dh_param: 0,

@@ -95,7 +95,7 @@ pub(super) fn dummy_certificate(kind: KeyKind, now: i64) -> Option<(Certificate,
 }
 
 /// A DER value of the parts.
-fn tlv(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn tlv(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     let length: usize = parts.iter().map(|p| p.len()).sum();
     let mut out = vec![tag];
     match length {
@@ -109,7 +109,7 @@ fn tlv(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-fn utc_time(seconds: i64) -> Vec<u8> {
+pub(crate) fn utc_time(seconds: i64) -> Vec<u8> {
     let tm = hap_core::time::gmtime(seconds);
     let text = format!(
         "{:02}{:02}{:02}{:02}{:02}{:02}Z",

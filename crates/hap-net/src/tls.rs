@@ -496,6 +496,25 @@ pub enum HandshakeError {
     Refused,
     /// The ClientHello is of a version before TLS 1.2.
     OldVersion,
+    /// The server's flight was sent and the caller gave up there.
+    Abandoned,
+}
+
+/// What a ClientHello is answered with.
+pub struct Choice {
+    pub config: Arc<ServerConfig>,
+    /// The handshake ends with [`HandshakeError::Abandoned`] once the flight
+    /// which answers the ClientHello has been sent.
+    pub abandon: bool,
+}
+
+impl From<Arc<ServerConfig>> for Choice {
+    fn from(config: Arc<ServerConfig>) -> Choice {
+        Choice {
+            config,
+            abandon: false,
+        }
+    }
 }
 
 /// Whether a ClientHello is of TLS 1.1 or earlier, by its `legacy_version`
@@ -522,11 +541,11 @@ fn plain_alert(socket: &Socket, description: u8) {
 /// arrived and the protocol is known, by ALPN or because `fixed_protocol` says
 /// that the caller does not ask: the handshake then ends with the reads and
 /// writes that follow. C: ssl_sock_io_cb()
-pub(crate) async fn accept(
+pub(crate) async fn accept<C: Into<Choice>>(
     io: &AsyncFd<Socket>,
     transcript: &mut Transcript,
     fixed_protocol: bool,
-    choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<Arc<ServerConfig>, u8>,
+    choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<C, u8>,
 ) -> Result<Tls, HandshakeError> {
     let socket = io.get_ref();
     let mut acceptor = Acceptor::default();
@@ -589,13 +608,14 @@ pub(crate) async fn accept(
         plain_alert(socket, 70);
         return Err(HandshakeError::OldVersion);
     }
-    let config = match choose(&accepted.client_hello(), &transcript.received) {
-        Ok(config) => config,
+    let choice = match choose(&accepted.client_hello(), &transcript.received) {
+        Ok(choice) => choice.into(),
         Err(alert) => {
             plain_alert(socket, alert);
             return Err(HandshakeError::Refused);
         }
     };
+    let Choice { config, abandon } = choice;
     let conn = match accepted.into_connection(config) {
         Ok(conn) => conn,
         Err((error, mut alert)) => {
@@ -611,6 +631,10 @@ pub(crate) async fn accept(
     if let Err(error) = tls.conn.process_new_packets() {
         let _ = tls.try_flush(socket);
         return Err(HandshakeError::Tls { error, first });
+    }
+    if abandon {
+        let _ = tls.try_flush(socket);
+        return Err(HandshakeError::Abandoned);
     }
     tls.take_early();
     finish(io, &mut tls, first, transcript, Some(fixed_protocol)).await?;

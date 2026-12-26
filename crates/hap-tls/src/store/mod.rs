@@ -28,6 +28,7 @@ pub use cafile::{CaFile, CaKind, CaObject, system_ca_file};
 pub use certificate::{Bases, CertificateData, ExtraFiles, Parts, PayloadKind};
 pub use crtlist::{BindOptions, CliLine, Entry, Failed, Keyword, Named, parse_cli_line};
 pub use generate::{KeyKind, private_key as generate_private_key};
+pub(crate) use generate::{tlv, utc_time};
 pub use jwt::{JwtKey, keys as jwt_keys};
 pub use names::{SniEntry, SniNames, certificate_names};
 pub use options::Stored;
@@ -138,6 +139,8 @@ pub struct Store {
     /// The `acme` sections that lines loading a certificate named, with the
     /// place of the line, for the caller to take.
     pub acme_uses: Vec<(Vec<u8>, Vec<u8>, u32)>,
+    /// The files of `ca-sign-file`, by path.
+    signing: BTreeMap<Vec<u8>, Arc<CertificateData>>,
 }
 
 /// A PEM block of `data`.
@@ -195,6 +198,11 @@ impl Store {
 
     pub fn ca_file(&self, path: &[u8]) -> Option<&Arc<CaFile>> {
         self.ca_files.get(path)
+    }
+
+    /// What `ca-sign-file` named holds.
+    pub fn signing_ca(&self, path: &[u8]) -> Option<&Arc<CertificateData>> {
+        self.signing.get(path)
     }
 
     pub fn ca_files(&self) -> impl Iterator<Item = (&[u8], &Arc<CaFile>)> {

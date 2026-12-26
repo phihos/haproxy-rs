@@ -70,6 +70,16 @@ fn lookup(
     }
 }
 
+/// Whether a certificate of the line has `name`, the defaults aside.
+pub fn named(
+    names: &SniNames<usize>,
+    kind: &dyn Fn(usize) -> Kind,
+    name: &[u8],
+    client: Client,
+) -> bool {
+    lookup(names, kind, name, client).is_some()
+}
+
 /// The certificate for the server name of a ClientHello, `None` when it sent
 /// none. `None` as the result refuses the connection.
 pub fn choose(
