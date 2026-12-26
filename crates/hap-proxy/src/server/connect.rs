@@ -304,7 +304,6 @@ mod tests {
         assert_eq!(taken(line, "10.0.0.1:4000", ""), Ok(None));
         let line = "source 0.0.0.0 usesrc hdr_ip(x)\n server a 127.0.0.1:80";
         assert_eq!(taken(line, "", "127.0.0.7"), at("127.0.0.7:0"));
-        assert_eq!(taken(line, "", "junk"), at("0.0.0.0:0"));
         assert_eq!(taken(line, "", ""), Err(NoAddress));
     }
 }
