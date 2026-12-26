@@ -56,6 +56,7 @@ reg-tests/checks/unique_id.vtc
 reg-tests/cli/cmdline_full_buffer.vtc
 reg-tests/cli/levels.vtc
 reg-tests/cli/payload_parsing.vtc
+reg-tests/cli/runtime_settings.vtc
 reg-tests/cli/unintr.vtc
 reg-tests/compression/basic.vtc
 reg-tests/compression/etags_conversion.vtc
@@ -189,6 +190,7 @@ reg-tests/http-messaging/http_bodyless_response.vtc
 reg-tests/http-messaging/http_fail_cnt_body.vtc
 reg-tests/http-messaging/http_hardening_h1.vtc
 reg-tests/http-messaging/http_hardening_h2.vtc
+reg-tests/http-messaging/http_hardening_profiles.vtc
 reg-tests/http-messaging/http_hardening_report.vtc
 reg-tests/http-messaging/http_hardening_trailers.vtc
 reg-tests/http-messaging/http_no_delay.vtc
@@ -267,6 +269,7 @@ reg-tests/lua/lua_socket.vtc
 reg-tests/lua/set_var.vtc
 reg-tests/lua/wrong_types_usage.vtc
 reg-tests/mailers/healthcheckmail.vtc
+reg-tests/mcli/mcli_debug_dev.vtc
 reg-tests/mcli/mcli_proc_ids.vtc
 reg-tests/mcli/mcli_show_info.vtc
 reg-tests/peers/basic_sync.vtc
@@ -341,6 +344,7 @@ reg-tests/sample_fetches/tcpinfo_counters.vtc
 reg-tests/sample_fetches/tcpinfo_rtt.vtc
 reg-tests/sample_fetches/tlvs.vtc
 reg-tests/sample_fetches/ubase64.vtc
+reg-tests/sample_fetches/vars.vtc
 reg-tests/seamless-reload/abns_socket.vtc
 reg-tests/server/abnsz.vtc
 reg-tests/server/cli_add_check_server.vtc

@@ -1,5 +1,5 @@
 title = "Runtime API: sessions, errors and the counters nobody feeds"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["cli-core", "server-queues", "http-options", "master-worker"]
 touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/hap-proxy/src/cli/errors.rs"]
