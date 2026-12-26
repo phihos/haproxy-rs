@@ -38,6 +38,8 @@ brought (send it back) from what was there (an item).
 At every new `await` and `select!` ask what is lost if the future is dropped there: a slot, permit or grant already received but owned by nothing, bytes taken from one side and not
 yet handed to the other. One diff had both, a load run of 14,000 requests saw neither; polling the future once and dropping it is the test.
 
+Reasons for `port/unreachable-messages.toml` come in a file with the report; you add them. List with fnmatch what each pattern takes in, try to provoke the ones called dead branches, and run every script a reason names: a pattern for 13 messages had 4 that nothing compared.
+
 Every comparison of yours prints how many cases got to the point in question (accepted configurations, logins that succeed, cache hits, filters called, states seen).
 Count per kind (each algorithm, method, keyword), not in all: one kind that is off by default never succeeded and hid behind the sum.
 "0 differences" among cases which a rule, a typing error or an early refusal answered says nothing; it happened in six reviews.

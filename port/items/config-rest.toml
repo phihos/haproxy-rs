@@ -1,0 +1,16 @@
+title = "Rest of messages-config: seven messages, listen in mode syslog, settings without effect"
+status = "ready"
+priority = 10
+depends_on = ["messages-config"]
+touches = ["crates/hap-config/src/global/", "crates/haproxy/src/startup.rs", "crates/haproxy/src/listeners.rs"]
+subsystems = []
+upstream = ["src/proxy.c: cli_parse_add_backend()", "src/pool.c", "src/namespace.c", "src/haproxy.c", "src/activity.c, src/fd.c"]
+vtc = []
+details = """
+Messages neither reached nor excused yet: `add backend` with a defaults section whose filters cannot be finalized or initialized, with no proxy id left, and `New backend registered (no support for dynamic servers: ...)`; `Namespace '%s' is already added` (a case in compare-namespaces, then its reason); `Failed to create pool ... overflow`; `Running with a replaced memory allocator` (-vv with an allocator from LD_PRELOAD).
+A plain `listen` in `mode syslog` starts in C, ours refuses it as not served: find out what it does there.
+With two thread groups C counts one socket per shard for maxsock, ours one per bind line ("No polling mechanism available": 20000 against 19999 descriptors; 224 against 223 with -n 100): check `maxsock` and the automatic maxconn too.
+After `disable frontend` C has closed an abstract socket before the CLI answers, ours a moment later.
+Accepted without effect, probably: busy-polling, noepoll and nopoll, tune.fail-alloc, no-memory-trimming, -dM. For each: what a user can see of it in C (`show info`, -vv, `show pools`, warnings, CPU use), and ours the same where it can be seen.
+The pause and listener changes of messages-config had no run under load: reload and `disable`/`enable frontend` with traffic, descriptors before and after.
+"""
