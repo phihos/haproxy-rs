@@ -350,6 +350,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         txn: vars.transaction.into(),
         reqres: vars.request_response.into(),
         check: vars.check.into(),
+        large: global.tune.bufsize_large.into(),
     };
     let max_accept = global
         .tune

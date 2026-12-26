@@ -186,6 +186,8 @@ pub struct VarLimits {
     pub txn: u64,
     pub reqres: u64,
     pub check: u64,
+    /// `tune.bufsize.large`: what a fetched copy may take beyond a buffer.
+    pub large: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -534,6 +536,18 @@ impl VarScopes<'_> {
     }
 }
 
+/// Whether there is a buffer for the copy C's `smp_dup` makes, which wants a byte behind a string.
+fn copy_fits(data: &Data, limits: &VarLimits, bufsize: usize) -> bool {
+    let large = limits.large as usize;
+    match data {
+        // A string one byte over a buffer goes to a large one, one which just fills it nowhere.
+        Data::Str(text) if text.len() > bufsize => text.len() < large,
+        Data::Str(text) => text.len() < bufsize,
+        Data::Bin(bytes) => bytes.len() <= bufsize.max(large),
+        _ => true,
+    }
+}
+
 /// Fills `smp` with a variable, or with `default` as a string if it is not set
 /// (`vars_get_by_desc`).
 pub fn fetch(
@@ -548,11 +562,15 @@ pub fn fetch(
     if desc.parent {
         return false;
     }
-    ctx.with_vars(&mut |scopes, _| {
+    let bufsize = ctx.bufsize();
+    ctx.with_vars(&mut |scopes, limits| {
         if scopes.list(desc.scope).is_none() {
             return;
         }
         if let Some(data) = scopes.get(desc) {
+            if !copy_fits(&data, limits, bufsize) {
+                return;
+            }
             smp.data = data;
             found = true;
         } else if let Some(default) = default {
@@ -566,6 +584,19 @@ pub fn fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_takes_a_buffer() {
+        let fits = |len: usize, large: u64| {
+            let limits = VarLimits {
+                large,
+                ..VarLimits::default()
+            };
+            copy_fits(&Data::Str(vec![b'x'; len]), &limits, 16384)
+        };
+        assert!(fits(16383, 0) && !fits(16384, 0) && !fits(20000, 0));
+        assert!(!fits(16384, 65536) && fits(16385, 65536) && !fits(65536, 65536));
+    }
 
     #[test]
     fn names() {
