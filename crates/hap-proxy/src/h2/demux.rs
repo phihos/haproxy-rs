@@ -165,8 +165,6 @@ impl Demux {
             }
             let settings = conn.config.settings();
             conn.out.extend_from_slice(&settings);
-            // The first SETTINGS is counted ahead of its frame too.
-            conn.count(h2::SETTINGS_RECEIVED);
             conn.preface_seen = true;
             conn.phase = Phase::Settings;
             at = PREFACE.len();
@@ -251,6 +249,8 @@ impl Demux {
                 events.logs += 1;
                 return Step::Stop;
             }
+            // The first SETTINGS is counted ahead of its frame too.
+            conn.count(h2::SETTINGS_RECEIVED);
         } else {
             if header.len as usize > conn.config.bufsize {
                 conn.glitch(1);
