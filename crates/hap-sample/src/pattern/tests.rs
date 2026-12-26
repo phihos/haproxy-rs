@@ -358,7 +358,9 @@ fn threads_never_see_the_result_of_a_file_that_has_changed() {
             let current = file.versions().0;
             match round % 3 {
                 0 => {
-                    step(&|| drop(file.add(b"needle", None, PARSER).expect("pattern")));
+                    step(&|| {
+                        file.add(b"needle", None, PARSER).expect("pattern");
+                    });
                     step(&|| assert!(file.delete_key(b"needle")));
                 }
                 1 => {
@@ -375,7 +377,9 @@ fn threads_never_see_the_result_of_a_file_that_has_changed() {
                     });
                 }
                 _ => {
-                    step(&|| drop(file.add(b"needle", None, PARSER).expect("pattern")));
+                    step(&|| {
+                        file.add(b"needle", None, PARSER).expect("pattern");
+                    });
                     step(&|| {
                         drop(file.clear(current));
                         fill(current);
