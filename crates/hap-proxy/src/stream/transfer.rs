@@ -604,9 +604,13 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         // response.
         stream.count_connection(false);
         let connecting = hap_net::connect(&lease.key.address, lease.key.port, &options);
-        let Ok(connecting) = connecting else {
-            drop(lease);
-            return connect_failed(stream, client, server::Failure::Refused).await;
+        let connecting = match connecting {
+            Ok(connecting) => connecting,
+            Err(error) => {
+                drop(lease);
+                server::connect::report(&shared, backend, error);
+                return connect_failed(stream, client, server::Failure::Unreached).await;
+            }
         };
         let server_address = match lease.key.address {
             Address::V4(ip) => LogAddress::Ip((ip, lease.key.port).into()),
@@ -617,6 +621,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         if let Ok(local) = connecting.local_address() {
             stream.record.source_address =
                 Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
+        }
+        if let Some(taken) = source {
+            stream.record.source_address = Some(taken.logged());
         }
         stream.server_established();
         let mut lease = lease;
