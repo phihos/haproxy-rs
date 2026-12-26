@@ -41,7 +41,8 @@ left (TLS, then QUIC), at least two on what the proxy does, at most two on confi
   the last item that adds one of them. If an item cannot complete a group, move the group to one that can, never just drop it.
 - `port/parity/uncompared-messages.json` lists messages of the C code that no comparison provokes yet. An item that implements
   the function named there also adds the cases, as new files in `port/configs/`. Only what `-c` can never print goes into
-  `port/unreachable-messages.toml`, with the reason; read the C code before you claim that.
+  `port/unreachable-messages.toml`, with the reason; read the C code before you claim that. An item never tells its implementer to
+  write what `protected` in `port/config.toml` lists: three hand-ins in a row were refused for that.
 - Behaviour that no upstream test covers (messages, limits, CLI output) gets a case in `port/configs/*.cfg`, or a precise check
   in `details`. Tests alone do not make it equal to HAProxy.
 

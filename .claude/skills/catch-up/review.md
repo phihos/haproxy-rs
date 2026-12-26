@@ -37,6 +37,7 @@ brought (send it back) from what was there (an item).
 
 At every new `await` and `select!` ask what is lost if the future is dropped there: a slot, permit or grant already received but owned by nothing, bytes taken from one side and not
 yet handed to the other. One diff had both, a load run of 14,000 requests saw neither; polling the future once and dropping it is the test.
+At every new wait for a peer ask which time limit C has there, and try it with one that connects and stays silent: a script's command on the CLI waited for ever.
 
 Reasons for `port/unreachable-messages.toml` come in a file with the report; you add them. List with fnmatch what each pattern takes in, try to provoke the ones called dead branches, and run every script a reason names: a pattern for 13 messages had 4 that nothing compared.
 
