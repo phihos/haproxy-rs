@@ -219,6 +219,8 @@ pub struct Setup {
     pub master_id: Option<Vec<u8>>,
     /// What `show startup-logs` answers, known once the threads run.
     pub startup_log: Arc<OnceLock<StartupLog>>,
+    /// What scripts logged before there were loggers.
+    pub early_logs: Vec<(u8, Vec<u8>)>,
     /// `-q`, or running in the background.
     pub quiet: bool,
     /// `-d` without `-q`, or with `-V`.
@@ -666,6 +668,10 @@ pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
             return 1;
         }
     };
+    for (level, line) in std::mem::take(&mut setup.early_logs) {
+        let cut = &line[..line.len().min(shared.logs.size.saturating_sub(1))];
+        shared.logs.send_global(level, cut, shared.local_time);
+    }
     shared
         .lua
         .attach(&shared, std::mem::take(&mut setup.mailers));

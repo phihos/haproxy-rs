@@ -248,6 +248,10 @@ impl Host for Loader<'_> {
     }
 
     fn log(&mut self, _: bool, level: u8, message: &[u8]) {
+        if self.tune.log_to_loggers && self.has_loggers {
+            let line = cut_line(message, self.buffer_size);
+            self.diag.held_logs.push((level, line.to_vec()));
+        }
         if let Some(line) = stderr_line(
             self.tune,
             self.has_loggers,

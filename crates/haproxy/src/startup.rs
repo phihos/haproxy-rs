@@ -233,6 +233,8 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let patterns = &mut proxies.sample.patterns;
     let hostname = process::host_name();
     let mailers = hap_proxy::mailers(&proxies.list, &mailers, &hostname);
+    // C has no buffers for loggers while it reads the configuration, so what the scripts logged there is gone.
+    diag.held_logs.clear();
     let mut lua = lua;
     if let Some(states) = &mut lua {
         states.set_world(hap_proxy::config_world(&proxies.list, mailers.clone()));
@@ -536,6 +538,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         acme,
         master_id,
         startup_log,
+        early_logs: std::mem::take(&mut diag.held_logs),
         process: info,
         developer,
         tls,

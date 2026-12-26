@@ -95,6 +95,8 @@ impl Write for Capture {
 pub struct Diagnostics {
     stdout: Box<dyn Write>,
     stderr: Box<dyn Write>,
+    /// What scripts have logged while there were no loggers to take it yet, with the level of each line.
+    pub held_logs: Vec<(u8, Vec<u8>)>,
     /// Path of the executable, named once before the first problem.
     exec_path: Option<Vec<u8>>,
     /// `-q`
@@ -133,6 +135,7 @@ impl Diagnostics {
             context: None,
             exec_path_shown: false,
             unterminated: false,
+            held_logs: Vec::new(),
             warned: false,
             warnings: 0,
             log: StartupLog::default(),
