@@ -8,6 +8,7 @@ first answer that differs.
 The configuration is cli_compare.py's MAPS_CONFIG. An entry is named by its
 place in a listing, since its address is not the same on both sides."""
 
+import json
 import os
 import random
 import re
@@ -99,13 +100,23 @@ def apply(run, step):
     return out
 
 
+def report(seed, cases, changed, differ, runs):
+    if cases:
+        # The point: the reference changed an entry.
+        print("SAMPLE " + json.dumps({"cases": [seed], "reached": [seed] if changed else [], "differ": differ,
+                                      "crashed": [seed] if runs and (runs[0].process.poll() or 0) < 0 else []}))
+
+
 def main():
     reference, ours = sys.argv[1] + "/haproxy", os.path.abspath(sys.argv[2])
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     seconds = float(sys.argv[4]) if len(sys.argv) > 4 else 50
     end, total, rounds = time.time() + seconds, 0, 0
     server = c.backend()
-    while time.time() < end:
+    # One case of a sample: one round.
+    cases = int(os.environ.get("ROUNDS", "0"))
+    changed = 0
+    while rounds < cases if cases else time.time() < end:
         rng = random.Random(f"{seed}/{rounds}")
         # A port each: both would take connections on a shared one.
         runs = [c.Run(b, dict(fe=fe, s1=server), 16384, c.MAPS_CONFIG)
@@ -117,17 +128,21 @@ def main():
                 done.append(step)
                 theirs, mine = (apply(run, step) for run in runs)
                 total += 1
+                if step[0] == "cli" and step[1].split()[0] in ("add", "del", "set", "commit", "clear") and not theirs.strip():
+                    changed += 1
                 if theirs != mine:
                     print(f"seed {seed}/{rounds}, step {len(done)} differs: {step!r}")
                     for earlier in done[-int(os.environ.get("HISTORY", 30)):]:
                         print("   ", repr(earlier)[:160])
                     print("--- reference", theirs[-1500:], "--- ours", mine[-1500:], sep="\n")
+                    report(seed, cases, changed, [seed], runs)
                     return 1
         finally:
             for run in runs:
                 run.stop()
         rounds += 1
     print(f"seed {seed}: {total} steps in {rounds} rounds, no difference")
+    report(seed, cases, changed, [], [])
     return 0
 
 

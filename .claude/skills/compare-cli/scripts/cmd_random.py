@@ -10,6 +10,7 @@ the differences: add such words to the lists to see that nothing gets through.
 Directories are made below TMPDIR and removed.
 """
 import collections
+import json
 import os
 import random
 import re
@@ -82,7 +83,9 @@ def norm(c,s):
     if "servers state" in c: s="\n".join(" ".join(f for i,f in enumerate(l.split(" ")) if i not in(9,14)) for l in s.splitlines())
     return s
 end=time.time()+T; n=bad=refused=runs=0; kinds=collections.Counter()
-while time.time()<end:
+# One case of a sample: so many sessions instead of a time.
+rounds=int(os.environ.get("ROUNDS", "0")); changed=0; crashed=False
+while runs<rounds if rounds else time.time()<end:
     runs+=1; P=[];S=[]
     for i,b in enumerate(BIN):
         d=tempfile.mkdtemp(prefix="cr"); p=d+"/s"; open(d+"/c","w").write(CFG.replace("THREADS", THREADS)%(p,19000+seed%100*2+i)); P.append(subprocess.Popen([b,"-db","-f",d+"/c"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)); S.append(p)
@@ -92,6 +95,7 @@ while time.time()<end:
         try: a,o=[norm(c,ask(p,c)) for p in S]
         except OSError as e: print("LOST",e,[q.poll() for q in P],hist[-3:]); bad+=1; break
         n+=1
+        changed+=any(w in a for w in ("registered", "deleted", "Server removed", "IP changed"))
         if a!=o and "is not served yet" in o:
             refused+=1; break
         if a!=o:
@@ -99,6 +103,10 @@ while time.time()<end:
             if kinds[key]==1 and len(kinds)<=14:
                 x,y=a.splitlines(),o.splitlines(); print("CMD",c[:150],"\n  C   ",[l[:200] for l in x if l not in y][:3],"\n  ours",[l[:200] for l in y if l not in x][:3])
             break
+    crashed=crashed or (P[0].poll() or 0)<0
     for q in P: q.kill(); q.wait()
     for p in S: shutil.rmtree(os.path.dirname(p), ignore_errors=True)
 print("seed",seed,"runs",runs,"commands",n,"different",bad,"refused",refused)
+if rounds:
+    # The point: a command of the session changed something in the reference.
+    print("SAMPLE "+json.dumps({"cases":[seed],"reached":[seed] if changed else [],"differ":[seed] if bad or refused else [],"crashed":[seed] if crashed else []}))

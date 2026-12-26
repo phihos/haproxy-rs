@@ -6,7 +6,7 @@ tables_random.py <reference haproxy> <ours> <seed> <seconds>
 Addresses and remaining times are masked, rates count over a day. `COUNTS=1` prints how many commands of each
 action, form and key type succeeded, `HISTORY=n` the commands before a difference. Run several seeds side by side.
 """
-import socket, sys, random, subprocess, time, re, os, collections, tempfile, shutil
+import json, socket, sys, random, subprocess, time, re, os, collections, tempfile, shutil
 def cli(path, c):
     s=socket.socket(socket.AF_UNIX);s.settimeout(3);s.connect(path);s.sendall(c.encode()+b"\n");d=b''
     try:
@@ -75,7 +75,9 @@ ptrs = [{}, {}]
 count = collections.Counter(); hist = []
 end = time.time() + secs
 ok = True
-while time.time() < end:
+# One case of a sample: so many commands instead of a time.
+steps = int(os.environ.get("STEPS", "0"))
+while len(hist) < steps if steps else time.time() < end:
     t = r.choice(list(TABLES) * 4 + ["off", "none", "nosuch"])
     act = r.choice(["show", "show", "set", "set", "set", "clear"])
     form = r.choice(["all", "plain", "key", "key", "key", "ptr", "data", "data", "junk"])
@@ -133,9 +135,15 @@ while time.time() < end:
         print("ref ", out[0][:1500]); print("ours", out[1][:1500])
         for h in hist[-int(os.environ.get("HISTORY", "4")):-1]: print("  before:", h[0], h[1], h[2][:80])
         break
+crashed = (procs[0].poll() or 0) < 0
 for p in procs: p.terminate(); p.wait()
 shutil.rmtree(d, ignore_errors=True)
 print("seed", seed, "commands", len(hist), "ok" if ok else "DIFF")
+if steps:
+    # The point: the reference changed or listed an entry at least once.
+    worked = any(a != "none" and w == "ok" and c for (a, f, _, w), c in count.items() if a in ("set", "clear"))
+    print("SAMPLE " + json.dumps({"cases": [seed], "reached": [seed] if worked else [],
+                                  "differ": [] if ok else [seed], "crashed": [seed] if crashed else []}))
 if os.environ.get("COUNTS"):
     types = [v[0].split()[0] for v in TABLES.values()] + ["off", "none", "nosuch"]
     forms = sorted({(a, f) for a, f, _, _ in count})
