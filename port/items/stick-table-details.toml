@@ -1,5 +1,5 @@
 title = "Stick tables: counters while a stream runs, glitches, store-request in time"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["stick-table-cli"]
 touches = ["crates/hap-proxy/src/stick/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-stick/"]
