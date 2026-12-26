@@ -177,6 +177,17 @@ fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
     if shared.states[at].status() == Status::Paused || sockets(shared, at).next().is_none() {
         return Ok(notice("All sockets are already disabled.\n"));
     }
+    if !pause(shared, at) {
+        return Err(error(
+            "Failed to pause frontend, check logs for precise cause.
+",
+        ));
+    }
+    Ok(Reply::Silent)
+}
+
+/// `pause_proxy` for one which may be paused: `false` if a socket would not stop, which is said.
+pub(crate) fn pause(shared: &Shared, at: usize) -> bool {
     // What cannot be stopped goes on accepting.
     let mut all = true;
     for socket in sockets(shared, at) {
@@ -188,12 +199,8 @@ fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
         let name = String::from_utf8_lossy(&proxy.name);
         let message = format!("{} {name} failed to enter pause mode.", kind(proxy));
         announce(shared, proxy, false, log::WARNING, &message, None);
-        return Err(error(
-            "Failed to pause frontend, check logs for precise cause.
-",
-        ));
     }
-    Ok(Reply::Silent)
+    all
 }
 
 fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -206,6 +213,16 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
     if shared.states[at].status() == Status::Open {
         return Ok(notice("All sockets are already enabled.\n"));
     }
+    if !resume(shared, at) {
+        return Err(error(
+            "Failed to resume frontend, check logs for precise cause (port conflict?).\n",
+        ));
+    }
+    Ok(Reply::Silent)
+}
+
+/// `resume_proxy` for one which is paused: `false` if a port is taken, which is said.
+pub(crate) fn resume(shared: &Shared, at: usize) -> bool {
     let proxy = &shared.proxies[at];
     let name = String::from_utf8_lossy(&proxy.name);
     for socket in sockets(shared, at) {
@@ -224,13 +241,11 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
                 control::suspend_listener(shared, socket);
             }
             control::wake(shared);
-            return Err(error(
-                "Failed to resume frontend, check logs for precise cause (port conflict?).\n",
-            ));
+            return false;
         }
     }
     control::wake(shared);
-    Ok(Reply::Silent)
+    true
 }
 
 fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -240,6 +255,13 @@ fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
     if stopped(shared, at) {
         return Ok(notice("Frontend was already shut down.\n"));
     }
+    stop(shared, at);
+    Ok(Reply::Silent)
+}
+
+/// `stop_proxy` for one which runs: its listeners go, and with the last of them it is said to have stopped.
+pub(crate) fn stop(shared: &Shared, at: usize) {
+    let listening = sockets(shared, at).next().is_some();
     shared.states[at].set_status(Status::Stopped);
     // The threads drop their descriptors, and with this one the socket goes.
     for socket in sockets(shared, at) {
@@ -247,6 +269,10 @@ fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
         shared.listeners[socket].socket.lock().take();
     }
     control::wake(shared);
+    // One without a listener stops in silence.
+    if !listening {
+        return;
+    }
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let message = format!(
@@ -256,7 +282,6 @@ fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
         state.back.lock().sessions,
     );
     announce(shared, proxy, false, log::WARNING, &message, None);
-    Ok(Reply::Silent)
 }
 
 /// `atoi()`

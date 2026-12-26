@@ -11,15 +11,16 @@ use hap_config::sections::mailers::MailerSection;
 use hap_core::addr::Address;
 use hap_core::ip::format_ip;
 use hap_lua::api::{
-    Forced, MailersInfo, Object, ProxyInfo, ServerCommand, ServerInfo, Stat, World,
+    Forced, MailersInfo, Object, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, Stat, World,
 };
 
 use crate::Owner;
 use crate::checks;
+use crate::cli::proxies;
 use crate::cli::servers::{self, DRAIN, MAINT, READY};
 use crate::cli::stats::columns::PROXY;
 use crate::cli::stats::proxy as stats;
-use crate::runtime::Shared;
+use crate::runtime::{Shared, Status};
 use crate::server::state::{self, Change, Operational, ServerState};
 
 /// What `get_mailers` says of each proxy.
@@ -257,6 +258,35 @@ impl World for Running {
             (name, number)
         });
         named.collect()
+    }
+
+    fn proxy_command(&self, at: usize, command: ProxyCommand) -> bool {
+        let Some(shared) = self.shared.upgrade() else {
+            return false;
+        };
+        let (Some(proxy), Some(state)) = (shared.proxies.get(at), shared.states.get(at)) else {
+            return false;
+        };
+        // A disabled or stopped proxy stays as it is, and only a frontend can be paused.
+        let gone = proxy.disabled || state.status() == Status::Stopped;
+        match command {
+            ProxyCommand::Pause if !gone && proxy.caps.contains(Caps::FE) => {
+                proxies::pause(&shared, at);
+            }
+            ProxyCommand::Resume if !gone && state.status() == Status::Paused => {
+                proxies::resume(&shared, at);
+            }
+            ProxyCommand::Stop if !gone => proxies::stop(&shared, at),
+            ProxyCommand::ShutBackupSessions => {
+                for (number, server) in proxy.servers.live() {
+                    if server.settings.backup {
+                        state::shut_down_streams(proxy, state, number);
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     fn server_address(&self, at: usize, number: usize) -> Option<Vec<u8>> {

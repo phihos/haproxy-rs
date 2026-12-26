@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::c_bytes;
 use super::core::{Outcome, add, not_served, nothing};
 use super::{
-    Forced, MailersInfo, Object, ProxyInfo, ServerCommand, ServerInfo, Shared, Stat, World, events,
-    lock, trace,
+    Forced, MailersInfo, Object, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, Shared, Stat,
+    World, events, lock, trace,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Value};
@@ -243,20 +243,25 @@ fn proxy_event_sub(lua: &mut Lua, data: &Shared) -> Outcome {
     events::subscribe(lua, data, events::Target::Proxy(proxy.0), true)
 }
 
-macro_rules! unserved {
-    ($($function:ident => ($held:ty, $class:literal, $name:literal)),*) => {
-        $(fn $function(lua: &mut Lua, _: &Shared) -> Outcome {
-            held::<$held>(lua, $class)?;
-            Err(lua.error_from_host(not_served($name)))
+/// The methods of `Proxy` which change it. A proxy which has been deleted is left alone.
+macro_rules! proxy_commands {
+    ($($function:ident => ($command:expr, $name:literal)),*) => {
+        $(fn $function(lua: &mut Lua, data: &Shared) -> Outcome {
+            let proxy: Proxy = held(lua, "Proxy")?;
+            let world = world(data);
+            if world.proxy(proxy.0).is_some() && !world.proxy_command(proxy.0, $command) {
+                return Err(lua.error_from_host(not_served($name)));
+            }
+            nothing()
         })*
     };
 }
 
-unserved!(
-    pause => (Proxy, "Proxy", "Proxy:pause"),
-    resume => (Proxy, "Proxy", "Proxy:resume"),
-    stop => (Proxy, "Proxy", "Proxy:stop"),
-    shut_bcksess => (Proxy, "Proxy", "Proxy:shut_bcksess")
+proxy_commands!(
+    pause => (ProxyCommand::Pause, "Proxy:pause"),
+    resume => (ProxyCommand::Resume, "Proxy:resume"),
+    stop => (ProxyCommand::Stop, "Proxy:stop"),
+    shut_bcksess => (ProxyCommand::ShutBackupSessions, "Proxy:shut_bcksess")
 );
 
 /// The table of `get_stats`.

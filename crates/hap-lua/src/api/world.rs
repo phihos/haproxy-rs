@@ -26,6 +26,11 @@ pub trait World: Send + Sync {
     fn listeners(&self, _proxy: usize) -> Vec<(Vec<u8>, usize)> {
         Vec::new()
     }
+    /// Pauses, resumes or stops a proxy, or ends the streams of its backup servers; `false` if this world
+    /// cannot.
+    fn proxy_command(&self, _proxy: usize, _command: ProxyCommand) -> bool {
+        false
+    }
     /// Changes a server. The message is what is wrong, or what has changed. `None` where the world cannot
     /// change anything, `Some(None)` for silence.
     fn command(
@@ -36,6 +41,15 @@ pub trait World: Send + Sync {
     ) -> Option<Option<Vec<u8>>> {
         None
     }
+}
+
+/// What the methods of `Proxy` ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyCommand {
+    Pause,
+    Resume,
+    Stop,
+    ShutBackupSessions,
 }
 
 /// What has statistics.
