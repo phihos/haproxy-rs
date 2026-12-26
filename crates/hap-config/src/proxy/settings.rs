@@ -70,6 +70,12 @@ pub(super) fn mode(line: &mut Line) -> Outcome {
                   200' instead.",
             ]));
         }
+        // `haterm` is not served, so only its own refusal is known.
+        b"haterm" if !line.proxy.caps.contains(Caps::FE) => {
+            return Err(alert(&[
+                b"mode haterm is only applicable on proxies with frontend capability.",
+            ]));
+        }
         _ => return Err(alert(&[b"unknown proxy mode '", value, b"'."])),
     };
     if matches!(mode, Mode::Log | Mode::Spop) && !line.proxy.caps.contains(Caps::BE) {

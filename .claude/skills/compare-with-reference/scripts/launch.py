@@ -29,6 +29,14 @@ CASES = [
     ("master-worker-without-W", "master-worker no-exit-on-failure", [], None, False),
 ]
 
+# The same, started in `hidden/in`, which nobody may stay in but not come back to: `hidden` cannot be searched.
+HIDDEN = [
+    ("cwd-gone-for-the-second-pass", "maxconn 10", ["-c"]),
+    ("default-path-parent-denied", "default-path parent", ["-c"]),
+    ("default-path-origin-denied", "default-path origin @DIR@/hidden", ["-c"]),
+    ("default-path-current-denied", "default-path current", ["-c"]),
+]
+
 
 def launch(argv, cwd, environment):
     """(status, output). `execve()` itself, for entries subprocess cannot express."""
@@ -54,6 +62,57 @@ def launch(argv, cwd, environment):
     return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), output
 
 
+def hidden(binaries, top):
+    """(name, what each side says) for the cases of `HIDDEN`."""
+    inside = top / "hidden/in"
+    inside.mkdir(parents=True)
+    (top / "hidden").chmod(0o700)
+    for name, lines, args in HIDDEN:
+        (inside / "case.cfg").write_text(f"global\n {lines}\n{PROXY}".replace("@DIR@", str(top)))
+        seen = []
+        for binary in binaries.values():
+            status, output = launch([*NOBODY, str(binary), *args, "-f", "case.cfg"], inside, None)
+            output = output.replace(str(binary).encode(), b"HAPROXY")
+            seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output)))
+        yield name, seen
+
+
+def paths(binaries, top):
+    """A configuration which cannot be opened or named, and a working directory which is gone."""
+    gone, long = top / "gone", top / "long"
+    long.mkdir()
+    for directory, mode in ((long, "parent"), (top, "config")):
+        (directory / ("p" if mode == "parent" else "p.cfg")).write_text(f"global\n default-path {mode}\n{PROXY}")
+    (top / "closed.cfg").write_text(PROXY)
+    (top / "closed.cfg").chmod(0o000)
+    # 4095 bytes, the longest a path can be: with "/.." the directory no longer fits.
+    for name, cwd, path, words in (
+        ("default-path-parent-long", long, "./" * 2046 + "//p", []),
+        ("config-unreadable", top, "closed.cfg", NOBODY),
+        ("cwd-removed", gone, str(top / "p.cfg"), []),
+    ):
+        seen = []
+        for binary in binaries.values():
+            gone.mkdir(exist_ok=True)
+            # The shell stands in a directory which is removed under it.
+            leave = ["sh", "-c", 'rmdir "$PWD" && exec "$0" "$@"'] if name == "cwd-removed" else []
+            status, output = launch([*words, *leave, str(binary), "-c", "-f", path], cwd, None)
+            output = output.replace(str(binary).encode(), b"HAPROXY")
+            seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output)))
+        yield name, seen
+
+
+def report(name, seen):
+    """Whether the two differ."""
+    same = seen[0] == seen[1]
+    # A case both binaries accept without a word compares nothing.
+    print(name, "same" if same else "DIFF", f"exit={seen[0][0]}", *[x.decode(errors="replace")[-200:] for x in seen[0][1].split(b"config : ")[1:2]])
+    if not same:
+        print("--- reference", seen[0][1].decode(errors="replace")[:1000], sep="\n")
+        print("--- ours", seen[1][1].decode(errors="replace")[:1000], sep="\n")
+    return not same
+
+
 def main():
     # Not below a home or a session directory: nobody has to reach it.
     top = Path(tempfile.mkdtemp(prefix="haproxy-launch."))
@@ -77,13 +136,9 @@ def main():
                 status, output = launch(argv, top, environment)
                 output = output.replace(str(binary).encode(), b"HAPROXY")
                 seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output)))
-            same = seen[0] == seen[1]
-            differ += not same
-            # A case both binaries accept without a word compares nothing.
-            print(name, "same" if same else "DIFF", f"exit={seen[0][0]}", *[x.decode(errors="replace")[:90] for x in seen[0][1].split(b"config : ")[1:2]])
-            if not same:
-                print("--- reference", seen[0][1].decode(errors="replace")[:1000], sep="\n")
-                print("--- ours", seen[1][1].decode(errors="replace")[:1000], sep="\n")
+            differ += report(name, seen)
+        for name, seen in [*hidden(binaries, top), *paths(binaries, top)]:
+            differ += report(name, seen)
     finally:
         shutil.rmtree(top, ignore_errors=True)
     print(differ, "differ")
