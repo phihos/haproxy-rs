@@ -128,3 +128,4 @@
 {"item": "tls-algorithms-rest", "refusals": {}, "lesson": "where weak certificates are accepted on purpose, compare who gets in at every security level, the default first, with real certificates of each weakness"}
 {"item": "jwt-curves", "refusals": {}, "lesson": "ask the owner how far cryptography of our own may go before an implementer writes it; the answer is in ARCHITECTURE.md now"}
 {"item": "term-events", "refusals": {}, "lesson": "150 places which report in C became one function which tells it from how a stream ended, checked with a script that runs every kind of end against both"}
+{"item": "capabilities", "refusals": {}, "lesson": "a small systems item with one script that prints the state of every thread for both programs needed one round and no revision"}
