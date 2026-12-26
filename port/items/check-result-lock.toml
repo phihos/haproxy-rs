@@ -1,5 +1,5 @@
 title = "The result of a check and the server's state change in one hold"
-status = "active"
+status = "done"
 priority = 2
 depends_on = ["cli-servers"]
 touches = ["crates/hap-proxy/src/checks/schedule.rs", "crates/hap-proxy/src/checks/external.rs"]
