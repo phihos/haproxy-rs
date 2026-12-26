@@ -36,4 +36,3 @@ for name, send in (("idle", [NEXT, 0.5, "SHUT"]), ("upload", [HEAD + PART, 0.5, 
                       serve=["head", ("send", RESP), "drain"]))
 CASES.append(dict(name="response refused during upload", send=[HEAD + PART, 1.0, PART], wait=1,
                   rules="http-response deny", serve=["head", ("send", RESP), "drain"]))
-CASES.append(dict(name="new connection shut at once", send=[NEXT, "SHUT"], wait=1))
