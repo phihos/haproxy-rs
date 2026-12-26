@@ -18,6 +18,11 @@ NOISE = [(re.compile(r"\(\d+\) : "), "(PID) : "), (re.compile(r"/\S*/haproxy\b")
          (re.compile(r"(this password takes )\d+( milliseconds to verify)"), r"\1N\2"),
          (re.compile(r"(?m)^(\[\w+\] +)\d{3}/\d{6} (?=\()"), r"\1DAY/TIME ")]
 
+# Its warning about a slow password hash appears only when a hash takes longer than about 10 ms, so a busy machine can show it on
+# one side alone. By decision of the owner: where this case is all that differs, it is run again, both sides, and has to be equal once.
+SLOW_HASH = "port/configs/auth-crypt-methods.cfg"
+SLOW_HASH_REPEATS = 5
+
 
 def cases(upstream: Path, root: Path) -> dict[str, Path]:
     found = sorted((upstream / "tests/conf").glob("*.cfg")) + sorted((upstream / "examples").glob("*.cfg"))
@@ -50,4 +55,9 @@ def compare(names: list[str] | None, reference: Path, ours: Path, upstream: Path
         return name, "" if want == got else f"--- reference\n{want[:1500]}\n--- ours\n{got[:1500]}"
 
     with ThreadPoolExecutor(4) as pool:
-        return dict(pool.map(one, todo.items()))
+        found = dict(pool.map(one, todo.items()))
+    for _ in range(SLOW_HASH_REPEATS):
+        if [name for name, diff in found.items() if diff] != [SLOW_HASH]:
+            break
+        found[SLOW_HASH] = one((SLOW_HASH, todo[SLOW_HASH]))[1]
+    return found
