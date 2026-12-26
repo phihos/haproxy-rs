@@ -216,6 +216,7 @@ impl Proxying {
             peers: Default::default(),
             old_processes: 0,
             log_sections: Default::default(),
+            fcgi_apps: Default::default(),
             process: crate::ProcessInfo::default(),
             global: std::mem::take(&mut parser.global),
             default_filters: Vec::new(),
