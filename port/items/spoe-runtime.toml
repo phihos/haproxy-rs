@@ -5,7 +5,7 @@ depends_on = ["config-spoe", "compression", "server-connections"]
 touches = ["crates/hap-proxy/src/filters/spoe.rs", "crates/hap-proxy/src/spop/"]
 subsystems = []
 upstream = ["src/flt_spoe.c, src/mux_spop.c, src/spoe.c"]
-vtc = ["reg-tests/spoe/groupframe.vtc", "reg-tests/spoe/largeframe.vtc", "reg-tests/spoe/switching_rules.vtc"]
+vtc = ["reg-tests/spoe/groupframe.vtc", "reg-tests/spoe/largeframe.vtc", "reg-tests/spoe/switching_rules.vtc", "reg-tests/spoe/wrong_init.vtc", "reg-tests/checks/spop-check.vtc"]
 details = """
 Messages to agents over SPOP with pipelining, variables set by the answers, timeouts and errors, spoe.engine-id, mode spop. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 Reading and checking is done (config-spoe: hap-config/src/filters/spoe.rs). Missing there: spoe_postcheck_spop_proxy(), which gives every server of an SPOP backend `pool-conn-name spoe.engine-id`. Take the four words off the unserved list.

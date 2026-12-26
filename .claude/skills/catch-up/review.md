@@ -69,3 +69,4 @@ have the implementer write the test you describe. A child process whose output n
 The file of an item that is being worked on is changed only once its branch is handed in, and its branch rebased then: both sides changing it refused a merge.
 Right before a merge is queued, `git rebase main` in the worktree and a `cargo check`: small conflicts take you a minute, a refused merge and its round take twenty.
 `port merge` fails at its end if `main` has moved meanwhile. Commits and `port start` go between two merges, never into one.
+- For anything that writes to a peer: let the peer accept and never read, while clients come and go. Queues for writing without a limit show only then.

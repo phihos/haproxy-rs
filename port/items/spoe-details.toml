@@ -1,0 +1,12 @@
+title = "SPOE: idle connections shared between threads, and what was not compared"
+status = "ready"
+priority = 10
+depends_on = ["spoe-runtime"]
+touches = ["crates/hap-proxy/src/spop/"]
+subsystems = []
+upstream = ["src/mux_spop.c: spop_takeover()", "src/flt_spoe.c"]
+vtc = []
+details = """
+Left by spoe-runtime. An idle connection to an agent is used only by the thread that made it: with several threads ours opens more of them than C, and `connect` and `reuse` differ. C moves it with the takeover of the mux.
+Compare with compare-spoe: TLS, unix sockets, PROXY protocol and socks4 to agents, a reload with exchanges under way, HTTP/2 and QUIC clients, `smax` of the agent's backend, requests a second with an agent which answers at once (release builds, one and four threads).
+"""
