@@ -22,8 +22,8 @@ defaults
     timeout connect 500ms
 
 frontend fe
-    bind 127.0.0.1:{fe} ssl crt {dir}/a.pem crt-list {dir}/list ca-file root.crt verify optional
-    bind 127.0.0.1:{li} ssl crt {dir}/b.pem crt {dir}/certdir tls-ticket-keys {dir}/keys
+    bind 127.0.0.1:{fe} ssl crt {dir}/a.pem crt-list {dir}/list ca-file root.crt crl-file empty.crl verify optional
+    bind 127.0.0.1:{li} ssl crt {dir}/certdir crt {dir}/b.pem tls-ticket-keys {dir}/keys
 
 backend be
     server s1 127.0.0.1:{s1} ssl crt {dir}/c.pem ca-file {dir}/sca.crt verify required
@@ -241,6 +241,14 @@ def steps(cli):
         text(add, "  "),
         text(add, "{dir}/c.pem\n"),
         *one("show ssl crt-list -n {dir}/certdir", "show ssl crt-list -n {dir}/list", "show ssl sni"),
+        *one("set ssl tls-key {dir}/keys AAAA", "new ssl cert @empty", "add ssl crt-list {dir}/list @empty",
+             "del ssl crt-list {dir}/list @empty", "del ssl crt-list {dir}/certdir {dir}/b.pem",
+             "add ssl crt-list {dir}/certdir {dir}/b.pem", "del ssl crt-list {dir}/certdir {dir}/a.pem",
+             "del ssl crl-file {dir}/empty.crl"),
+        payload("set ssl crl-file zzz.crl", "empty.crl"),
+        payload("set ssl ca-file {dir}/sca.crt", "root.crt"),
+        payload("set ssl ca-file {dir}/sca.crt", "other.crt"),
+        *one("abort ssl ca-file {dir}/sca.crt"),
         ("said",),
     ]
     levels = [cli(f"{c}\n", who) for who in ("usr", "op") for c in (
