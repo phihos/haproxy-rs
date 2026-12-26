@@ -3,6 +3,7 @@
 use p256::ecdsa::signature::hazmat::PrehashSigner;
 
 use super::*;
+use crate::jose::{DecryptKey, EcCurve};
 
 fn scalar(at: u8) -> [u8; 48] {
     let mut out = [0x5a; 48];
@@ -73,5 +74,20 @@ fn table() {
         .concat();
         let decoded = params.decode(&compressed);
         assert_eq!(decoded, Some((params.gx, params.gy)), "{}", named.oid);
+    }
+}
+
+/// The brainpool crates take the points of the table: one times the base point
+/// is the base point.
+#[test]
+fn brainpool() {
+    for name in [&b"brainpoolP256r1"[..], b"brainpoolP384r1"] {
+        let curve = EcCurve::by_name(name).unwrap();
+        assert!(!matches!(curve, EcCurve::Other(_)));
+        let params = curve.params().unwrap();
+        let x = params.bytes(&params.gx).unwrap();
+        let base = params.encode(&params.gx, &params.gy).unwrap();
+        let key = DecryptKey::from_ec(curve, Some(&[1])).unwrap();
+        assert_eq!(key.ecdh(curve, &base), Some(x));
     }
 }

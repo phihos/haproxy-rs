@@ -539,6 +539,20 @@ macro_rules! verify_with {
     }};
 }
 
+/// The curves whose crates have no names of their own for the key and the
+/// signature.
+macro_rules! verify_brainpool {
+    ($curve:ty, $point:expr, $digest:expr, $signature:expr) => {{
+        let Ok(key) = ::ecdsa::VerifyingKey::<$curve>::from_sec1_bytes($point) else {
+            return false;
+        };
+        let Ok(signature) = ::ecdsa::Signature::<$curve>::from_slice($signature) else {
+            return false;
+        };
+        key.verify_prehash($digest, &signature).is_ok()
+    }};
+}
+
 fn ecdsa(curve: EcCurve, point: &[u8], digest: &[u8], signature: &[u8]) -> bool {
     let (r, s) = signature.split_at(signature.len() / 2);
     // Numbers too large for the curve are not below its order.
@@ -552,6 +566,12 @@ fn ecdsa(curve: EcCurve, point: &[u8], digest: &[u8], signature: &[u8]) -> bool 
         EcCurve::P384 => verify_with!(p384, point, digest, signature),
         EcCurve::P521 => verify_with!(p521, point, digest, signature),
         EcCurve::Secp256k1 => verify_with!(k256, point, digest, signature),
+        EcCurve::BrainpoolP256 => {
+            verify_brainpool!(bp256::BrainpoolP256r1, point, digest, signature)
+        }
+        EcCurve::BrainpoolP384 => {
+            verify_brainpool!(bp384::BrainpoolP384r1, point, digest, signature)
+        }
         EcCurve::Other(_) => false,
     }
 }

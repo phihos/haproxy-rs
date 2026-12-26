@@ -159,6 +159,15 @@ fn pkcs8(data: &[u8]) -> Option<Kind> {
 }
 
 /// The shared secret of `scalar` and the point of a peer of one curve.
+macro_rules! ecdh_brainpool {
+    ($curve:ty, $scalar:expr, $point:expr) => {{
+        let scalar = p256::elliptic_curve::NonZeroScalar::<$curve>::try_from($scalar).ok()?;
+        let peer = p256::elliptic_curve::PublicKey::<$curve>::from_sec1_bytes($point).ok()?;
+        let shared = p256::elliptic_curve::ecdh::diffie_hellman(scalar, peer.as_affine());
+        shared.raw_secret_bytes().to_vec()
+    }};
+}
+
 macro_rules! ecdh_with {
     ($curve:ident, $scalar:expr, $point:expr) => {{
         let scalar = $curve::NonZeroScalar::try_from($scalar).ok()?;
@@ -246,6 +255,8 @@ impl DecryptKey {
             EcCurve::P384 => ecdh_with!(p384, scalar, point),
             EcCurve::P521 => ecdh_with!(p521, scalar, point),
             EcCurve::Secp256k1 => ecdh_with!(k256, scalar, point),
+            EcCurve::BrainpoolP256 => ecdh_brainpool!(bp256::BrainpoolP256r1, scalar, point),
+            EcCurve::BrainpoolP384 => ecdh_brainpool!(bp384::BrainpoolP384r1, scalar, point),
             EcCurve::Other(_) => return None,
         })
     }

@@ -21,6 +21,8 @@ pub enum EcCurve {
     P384,
     P521,
     Secp256k1,
+    BrainpoolP256,
+    BrainpoolP384,
     /// One no curve crate has, computed with from its numbers.
     Other(&'static Named),
 }
@@ -37,6 +39,8 @@ impl EcCurve {
             Some("secp384r1") => Self::P384,
             Some("secp521r1") => Self::P521,
             Some("secp256k1") => Self::Secp256k1,
+            Some("brainpoolP256r1") => Self::BrainpoolP256,
+            Some("brainpoolP384r1") => Self::BrainpoolP384,
             _ => Self::Other(named),
         }
     }
@@ -47,6 +51,8 @@ impl EcCurve {
             Self::P384 => b"secp384r1",
             Self::P521 => b"secp521r1",
             Self::Secp256k1 => b"secp256k1",
+            Self::BrainpoolP256 => b"brainpoolP256r1",
+            Self::BrainpoolP384 => b"brainpoolP384r1",
             Self::Other(named) => return Some(named.params()),
         };
         Some(Named::by_name(name)?.params())
@@ -55,8 +61,8 @@ impl EcCurve {
     /// The bytes of a coordinate or a scalar of those of the curve crates.
     fn size(self) -> usize {
         match self {
-            Self::P256 | Self::Secp256k1 => 32,
-            Self::P384 => 48,
+            Self::P256 | Self::Secp256k1 | Self::BrainpoolP256 => 32,
+            Self::P384 | Self::BrainpoolP384 => 48,
             Self::P521 => 66,
             Self::Other(named) => named.params().scalar_size(),
         }

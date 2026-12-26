@@ -17,6 +17,9 @@ hap-core = { path = "../hap-core" }
 md-5 = "0.11"
 p256 = { version = "0.14", features = ["ecdsa", "ecdh"] }
 p384 = { version = "0.14", features = ["ecdsa", "ecdh"] }
+bp256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
+bp384 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
+ecdsa = { version = "0.17", default-features = false, features = ["algorithm"] }
 pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "3des", "des-insecure", "sha1-insecure"] }
 rustls-pki-types = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
@@ -28,6 +31,7 @@ xxhash-rust = { version = "0.8", features = ["xxh64"] }
 thiserror = "2"
 sha2 = "0.11.3"
 getrandom = { version = "0.4", features = ["sys_rng"] }
+# `hazmat`: keys with a public exponent above 2^33.
 rsa = { version = "0.10", features = ["pkcs1v15", "getrandom", "hazmat"] }
 p521 = { version = "0.14", features = ["ecdsa", "ecdh"] }
 k256 = { version = "0.14", features = ["ecdsa", "ecdh"] }
