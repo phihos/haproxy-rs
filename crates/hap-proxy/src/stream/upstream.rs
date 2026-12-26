@@ -182,6 +182,27 @@ impl Source<'_> {
         }
     }
 
+    /// Reads what has arrived behind a rest which a message had no room for,
+    /// up to `room` bytes of both, without waiting. C reads them into the
+    /// multiplexer's buffer in one go (`h1_fastfwd`), so they make one DATA
+    /// frame. False if the connection has ended.
+    pub async fn top_up(&mut self, room: usize) -> bool {
+        let Source::H1 { reader, .. } = self else {
+            return true;
+        };
+        let rest = reader.buffer.len();
+        if rest == 0 || rest >= room {
+            return true;
+        }
+        reader.read_at_most(room - rest);
+        let read = tokio::select! {
+            biased;
+            read = reader.fill() => read,
+            () = std::future::ready(()) => return true,
+        };
+        read.is_ok()
+    }
+
     /// Whether a stream of HTTP/2 holds what the message had no room for.
     pub fn left_over(&self) -> bool {
         match self {

@@ -3008,18 +3008,34 @@ async fn receive_response<'r>(
                 Err(failed) => return Err(ResponseError::Filter(failed, Stage::Start)),
             }
         }
+        // Past the head, C passes the body from the server's socket into the
+        // multiplexer of the client, whole buffers at a time.
+        let forwarded = head_done
+            && !source.is_application()
+            && rules.done
+            && filters
+                .as_ref()
+                .is_none_or(|f| !f.filters_data(Direction::Response))
+            && stream.response.is_empty()
+            && client.multiplexed()
+            && !closed
+            && !source.is_done();
+        if forwarded && !source.top_up(stream.response.free_data()).await {
+            closed = true;
+        }
         let held_back = filters.as_ref().map_or(0, |f| f.held(Direction::Response));
         let used = stream.response.used() + held_back;
         let held = log::payload(&stream.response);
         source.set_held(held_back > 0);
         // Once a response of a FastCGI application is on its way nothing is
         // kept free for rules any more.
-        let limit = if source.is_application() && source.body_len() > 0 && used == 0 {
-            shared.message_capacity().saturating_sub(APPLICATION_KEEPS)
+        let room = if source.is_application() && source.body_len() > 0 && used == 0 {
+            (shared.message_capacity() + stream.response.grown()).saturating_sub(APPLICATION_KEEPS)
+        } else if forwarded {
+            stream.response.free_data()
         } else {
-            shared.payload_limit()
+            (shared.payload_limit() + stream.response.grown()).saturating_sub(used)
         };
-        let room = (limit + stream.response.grown()).saturating_sub(used);
         let record = errors_of_response(stream, progress, back);
         let (before, was_done) = (stream.response.used(), source.is_done());
         let parsed = source.parse(&mut stream.response, room, record);
