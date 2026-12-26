@@ -1,5 +1,5 @@
 title = "Dump options: -dC with a key, -dH, -dL, -dA, -dc"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["core-values", "process-modes"]
 touches = ["crates/haproxy/", "crates/hap-config/src/parse.rs"]
