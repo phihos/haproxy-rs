@@ -6,6 +6,7 @@
 
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::server::LogProto;
@@ -25,6 +26,7 @@ use super::sink::Sinks;
 use crate::ring::{Reader, Took};
 use crate::runtime::{Shared, State};
 use crate::server::millis;
+use crate::server::state::ServerState;
 
 /// The time between a connection's end and the next one.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -219,6 +221,7 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
             opened = open(shared, peer) => opened,
         };
         if let Some(transport) = opened {
+            let _counted = peer.of.map(|of| Connected::count(shared, of));
             send(
                 shared,
                 peer,
@@ -234,6 +237,31 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
             () = stopping(&mut state) => return,
             () = sleep(AGAIN) => {}
         }
+    }
+}
+
+/// The connection of a log backend's server, which the statistics count as a
+/// session of that server and which `del server` waits for.
+struct Connected<'a>(&'a ServerState);
+
+impl<'a> Connected<'a> {
+    fn count(shared: &'a Shared, (proxy, server): (usize, usize)) -> Option<Connected<'a>> {
+        let run = shared.states.get(proxy)?.servers.get(server)?;
+        let current = run.current.fetch_add(1, Ordering::Relaxed) + 1;
+        let now = shared.clock.now();
+        let mut counters = run.counters.lock();
+        counters.max_sessions = counters.max_sessions.max(current.into());
+        counters.sessions += 1;
+        counters.session_rate.count(now);
+        counters.last_session = crate::runtime::counters::epoch_seconds();
+        drop(counters);
+        Some(Connected(run))
+    }
+}
+
+impl Drop for Connected<'_> {
+    fn drop(&mut self) {
+        self.0.current.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
