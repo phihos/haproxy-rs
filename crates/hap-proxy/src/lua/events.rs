@@ -355,6 +355,7 @@ pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
             let mut host = TaskHost {
                 shared: &shared,
                 waker: &waker,
+                applet: None,
             };
             state.resume(coroutine, &mut context, &mut host, true)
         };

@@ -216,6 +216,22 @@ async fn serve(
                             }
                             Vec::new()
                         }
+                        Reply::Script(found) => {
+                            let connection = crate::lua::command::Connection {
+                                reader: &mut reader,
+                                writer: &mut writer,
+                                buffer: &mut buffer,
+                                chunk: &mut chunk,
+                                ended: &mut ended,
+                                size: bufsize,
+                                limit: client.timeout,
+                            };
+                            let done = crate::lua::command::run(&client.shared, found, connection);
+                            if done.await.is_err() {
+                                break 'connection;
+                            }
+                            Vec::new()
+                        }
                         Reply::Sockets => {
                             hand_over = true;
                             break 'connection;

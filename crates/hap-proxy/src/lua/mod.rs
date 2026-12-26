@@ -5,6 +5,7 @@
 //! own for `lua-load-per-thread`. No lock is held while a function waits.
 
 mod action;
+pub(crate) mod command;
 pub(crate) mod events;
 mod filter;
 mod host;
@@ -64,6 +65,8 @@ struct Slot {
     keywords: Vec<(KeywordKind, Vec<u8>)>,
     /// The filters registered in it, without `lua.`.
     filters: Vec<Vec<u8>>,
+    /// The words and `help` lines of its commands of the command line.
+    commands: Vec<(Vec<Vec<u8>>, Vec<u8>)>,
 }
 
 /// A number no other running thread has, which is not 0.
@@ -126,6 +129,7 @@ impl Engine {
         let slot = |state: State| Slot {
             keywords: state.keywords(),
             filters: state.filter_names(),
+            commands: state.commands(),
             state: Mutex::new(state),
             owner: AtomicUsize::new(0),
         };

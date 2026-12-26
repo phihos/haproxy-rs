@@ -310,6 +310,30 @@ impl State {
         Some(self.coroutine(function, call, false, Limit::Service))
     }
 
+    /// The words and the `help` line of each command of the command line, in the order of registration.
+    pub fn commands(&self) -> Vec<(Vec<Vec<u8>>, Vec<u8>)> {
+        let data = lock(&self.data);
+        let commands = data.commands.iter();
+        commands
+            .map(|c| (c.words.clone(), c.usage.clone()))
+            .collect()
+    }
+
+    /// The call of the function of the command named `words`, whose argument `call` has as an `AppletTCP`
+    /// followed by every word of the line.
+    pub fn start_command(
+        &mut self,
+        words: &[Vec<u8>],
+        call: Call,
+    ) -> Option<Result<Coroutine, Outcome>> {
+        let function = {
+            let data = lock(&self.data);
+            let command = data.commands.iter().find(|c| c.words == words)?;
+            self.lua.deref_ref(&command.function)
+        };
+        Some(self.coroutine(function, call, false, Limit::Session))
+    }
+
     fn coroutine(
         &mut self,
         function: Value,
@@ -458,12 +482,11 @@ impl State {
             let Some(applets) = applets else {
                 return Ok(Vec::new());
             };
-            return Ok(vec![applet::new(
-                &mut self.lua,
-                &applets,
-                &classes,
-                service,
-            )?]);
+            let mut values = vec![applet::new(&mut self.lua, &applets, &classes, service)?];
+            for word in &call.args {
+                values.push(self.lua.new_string(super::c_bytes(word))?);
+            }
+            return Ok(values);
         }
         let stream = txn::Stream {
             http: call.http,

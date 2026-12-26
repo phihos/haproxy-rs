@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
-    Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome, PatternError, PatternOp, Scalar,
-    Signal, Socket, StreamContext, Subscribed, Wake,
+    Applet, Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome, PatternError, PatternOp,
+    Scalar, Signal, Socket, StreamContext, Subscribed, Wake,
 };
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::sleep;
@@ -21,9 +21,18 @@ pub(super) struct TaskHost<'a> {
     pub shared: &'a Arc<Shared>,
     /// What wakes the function when it waits for something.
     pub waker: &'a Arc<Waker>,
+    /// The connection of a command of the command line.
+    pub applet: Option<&'a mut dyn Applet>,
 }
 
 impl Host for TaskHost<'_> {
+    fn applet(&mut self) -> Option<&mut dyn Applet> {
+        match &mut self.applet {
+            Some(applet) => Some(&mut **applet),
+            None => None,
+        }
+    }
+
     fn log(&mut self, _of_stream: bool, level: u8, message: &[u8]) {
         send_line(self.shared, None, level, message);
     }
@@ -112,6 +121,7 @@ async fn run(shared: Arc<Shared>, mut task: Coroutine) {
             let mut host = TaskHost {
                 shared: &shared,
                 waker: &waker,
+                applet: None,
             };
             state.resume(&mut task, &mut context, &mut host, true)
         };

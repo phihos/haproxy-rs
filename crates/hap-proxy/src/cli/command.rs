@@ -47,6 +47,8 @@ pub(super) enum Reply {
     Sockets,
     /// What a server answers to a request of the command line.
     Http(crate::httpclient::Exchange),
+    /// A command a script has registered, which runs with the connection.
+    Script(crate::lua::command::Found),
 }
 
 /// What makes a long answer a part at a time.
@@ -310,6 +312,10 @@ impl Client {
                 .all(|(at, word)| args.get(at) == word.as_bytes())
         });
         let Some(command) = found else {
+            let thread = crate::runtime::current_thread().index;
+            if let Some(script) = self.shared.lua.command(thread, &args.words) {
+                return Reply::Script(script);
+            }
             return info(self.usage(&args));
         };
         // C marks the process when such a command runs (`mark_tainted`).
@@ -342,18 +348,48 @@ impl Client {
     /// The list of commands for `help`, or for a command that does not exist.
     pub fn usage(&self, args: &Args<'_>) -> Vec<u8> {
         let visible = all().filter(|c| self.sees(c));
-        usage(visible.map(|c| (c.words, c.usage)), &args.words)
+        let visible = visible.map(|c| (c.words, listed_line(c.usage)));
+        let thread = crate::runtime::current_thread().index;
+        let scripts: Vec<(Vec<String>, String)> = self
+            .shared
+            .lua
+            .commands(thread)
+            .map(|(words, usage)| {
+                let text = |w: &Vec<u8>| String::from_utf8_lossy(w).into_owned();
+                (words.iter().map(text).collect(), text(usage))
+            })
+            .collect();
+        let words: Vec<Vec<&str>> = scripts
+            .iter()
+            .map(|(words, _)| words.iter().map(String::as_str).collect())
+            .collect();
+        let scripts = words.iter().zip(&scripts);
+        // A script's line is listed also when it is empty.
+        let scripts = scripts.map(|(words, (_, line))| (words.as_slice(), Some(line.as_str())));
+        usage_of(visible.chain(scripts), &args.words)
     }
 }
 
 /// `CLI_MAX_MATCHES`
 const MAX_MATCHES: usize = 5;
 
-/// The words which name a command, and its line in `help`.
-type Shown<'c> = (&'c [&'c str], &'c str);
+/// The words which name a command, and its line in `help` if it has one.
+type Shown<'c> = (&'c [&'c str], Option<&'c str>);
 
 /// `cli_gen_usage_msg()` over the commands `visible` to whom `words` come from.
-pub fn usage<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u8>]) -> Vec<u8> {
+pub fn usage<'c>(
+    visible: impl Iterator<Item = (&'c [&'c str], &'c str)> + Clone,
+    words: &[Vec<u8>],
+) -> Vec<u8> {
+    usage_of(visible.map(|(w, text)| (w, listed_line(text))), words)
+}
+
+/// The line of a command of the proxy's own, which is not listed without one.
+fn listed_line(text: &str) -> Option<&str> {
+    (!text.is_empty()).then_some(text)
+}
+
+fn usage_of<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u8>]) -> Vec<u8> {
     let given = |at: usize| words.get(at).map_or(&[][..], Vec::as_slice);
     let help = given(0) == b"help";
     let word = |at: usize| given(at + usize::from(help));
@@ -383,7 +419,8 @@ pub fn usage<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<
     let mut close: Vec<(usize, &str)> = Vec::new();
     if !word(length).is_empty() {
         for (names, text) in visible.clone() {
-            if text.is_empty() || matching(names) < length {
+            let Some(text) = text else { continue };
+            if matching(names) < length {
                 continue;
             }
             let mut wanted = Fingerprint::empty();
@@ -412,8 +449,8 @@ pub fn usage<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<
             .map(|&(_, text)| text)
             .collect(),
         None => visible
-            .filter(|&(names, text)| !text.is_empty() && matching(names) >= length)
-            .map(|(_, text)| text)
+            .filter(|&(names, _)| matching(names) >= length)
+            .filter_map(|(_, text)| text)
             .collect(),
     };
     listed.sort_unstable();

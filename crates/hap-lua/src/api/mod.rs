@@ -425,6 +425,16 @@ pub(crate) struct Service {
     pub function: Ref,
 }
 
+/// A command of the command line a script has registered (`core.register_cli`).
+#[derive(Debug)]
+pub(crate) struct Cli {
+    /// The words which name it, at most 5.
+    pub words: Vec<Vec<u8>>,
+    /// Its line in `help`.
+    pub usage: Vec<u8>,
+    pub function: Ref,
+}
+
 /// A function which every state of a thread must register if any does.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Function {
@@ -450,6 +460,8 @@ pub(crate) struct Data {
     pub bool_as_integer: bool,
     /// `register_service`, in the order of registration.
     pub services: Vec<Service>,
+    /// `register_cli`, in the order of registration.
+    pub commands: Vec<Cli>,
     /// `register_filter`, in the order of registration.
     pub filters: Vec<filter::Registered>,
     /// What else `register_*` has named, to warn of a second time.

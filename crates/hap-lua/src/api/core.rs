@@ -3,9 +3,9 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    Action as Registered, Coroutine, Function, Keyword, PatternError, PatternOp, RuleKind, Scalar,
-    Service, Shared, c_bytes, concat, events, filter, httpclient, lock, proxy, queue, run::act,
-    socket,
+    Action as Registered, Cli, Coroutine, Function, Keyword, PatternError, PatternOp, RuleKind,
+    Scalar, Service, Shared, c_bytes, concat, events, filter, httpclient, lock, proxy, queue,
+    run::act, socket,
 };
 use crate::error::LuaError;
 use crate::value::{TableRef, Type, Value};
@@ -425,12 +425,6 @@ fn warn_all(warnings: Vec<Vec<u8>>) -> Outcome {
     })))
 }
 
-/// A registration nothing serves yet: the configuration is accepted, a start is not.
-fn unserved(data: &Shared, what: &'static str) -> Outcome {
-    lock(data).unserved.push(what);
-    nothing()
-}
-
 fn register_service(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 3, "register_service")?;
     body_only(lua, data, "register_service")?;
@@ -535,25 +529,44 @@ fn register_converters(lua: &mut Lua, data: &Shared) -> Outcome {
 fn register_cli(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 3, "register_cli")?;
     body_only(lua, data, "register_cli")?;
-    let Value::Table(words) = lua.arg(1) else {
+    let Value::Table(table) = lua.arg(1) else {
         return Err(lua.arg_error(1, "1st argument must be a table"));
     };
-    c_string(lua, 2)?;
-    check_function(lua, 3)?;
+    let usage = c_string(lua, 2)?;
+    let function = check_function(lua, 3)?;
     let mut key = Value::Nil;
-    let mut count = 0;
-    while let Some((next, value)) = lua.next_entry(words, key)? {
+    let mut words = Vec::new();
+    while let Some((next, value)) = lua.next_entry(table, key)? {
         key = next;
-        if count >= 5 {
+        if words.len() >= 5 {
             let message = "1st argument must be a table with a maximum of 5 entries";
             return Err(lua.arg_error(1, message));
         }
         let Value::Str(_) = value else {
             return Err(lua.arg_error(1, "1st argument must be a table filled with strings"));
         };
-        count += 1;
+        words.push(c_bytes(lua.bytes(value).unwrap_or_default()).to_vec());
     }
-    unserved(data, "core.register_cli")
+    let function = lua.create_ref(function)?;
+    let mut registry = lock(data);
+    // C: `cli_find_kw_exact`
+    if let Some(command) = registry.commands.iter_mut().find(|c| c.words == words) {
+        lua.release(std::mem::replace(&mut command.function, function));
+        let warning = [
+            b"Trying to register CLI keyword 'lua.",
+            &words.join(&b' ')[..],
+            b"' more than once. This will become a hard error in version 2.5.",
+        ]
+        .concat();
+        drop(registry);
+        return warn_all(vec![warning]);
+    }
+    registry.commands.push(Cli {
+        words,
+        usage,
+        function,
+    });
+    nothing()
 }
 
 fn register_task(lua: &mut Lua, data: &Shared) -> Outcome {
