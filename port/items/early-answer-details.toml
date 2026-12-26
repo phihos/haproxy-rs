@@ -17,4 +17,6 @@ What cases_timeline_random.py of the compare-http-exchanges skill (SEED=11 N=250
 From the report of log-before-drain: a client's timeout during queue or connect with a half-sent body answers `400 cQ--` or `400 cC--` in C when it expires (only a time of zero is done; needs an idle form of Request::gone in h1/front.rs); a server which
 answers 413 and closes during a large upload logs mostly SD-- in C, SL-- or ---- here; of two queued stalled heads C counts req_tot 2, ours 1.
 Proof: the random cases with several seeds, on the build before as well, and the same for HTTP/2 clients.
+From decompression: where a filter refuses an upload right after its head, the server of C has got the head and then the end; ours is reset before the head was written, or not connected at all. The same with a wrong chunk size right behind the head and no filter: no connection in 19 of 20 cases, in C in
+10. Compare what a server sees of a request refused within its first body bytes.
 """
