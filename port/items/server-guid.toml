@@ -2,10 +2,10 @@ title = "GUIDs of proxies, servers and listeners at run time"
 status = "ready"
 priority = 8
 depends_on = ["cli-servers"]
-touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/cli/"]
+touches = ["crates/hap-proxy/src/stats_file.rs", "crates/hap-config/src/global/state_files.rs", "crates/hap-proxy/src/cli/servers.rs"]
 subsystems = []
 upstream = ["src/guid.c", "src/server.c: guid of added servers"]
-vtc = ["reg-tests/stats/stats-file.vtc"]
+vtc = ["reg-tests/stats/stats-file.vtc", "reg-tests/server/from_keyword.vtc"]
 details = """
 `guid` and `guid-prefix` are read and checked; what they do while running is missing: `add server ... guid`, the lookup by GUID, and the places in the CLI and the statistics which show or take one. `add server` refuses the keyword as not served today.
 reg-tests/server/from_keyword.vtc waits for `show default-server`: take the command and the test in here if they need nothing else.
