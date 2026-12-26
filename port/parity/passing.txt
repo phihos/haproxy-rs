@@ -37,6 +37,7 @@ reg-tests/checks/http-check-expect.vtc
 reg-tests/checks/http-check-send-authority.vtc
 reg-tests/checks/http-check-send.vtc
 reg-tests/checks/http-check.vtc
+reg-tests/checks/http-monitor-uri.vtc
 reg-tests/checks/ldap-check.vtc
 reg-tests/checks/mysql-check.vtc
 reg-tests/checks/observe_error_limit.vtc
@@ -84,6 +85,7 @@ reg-tests/connection/proxy_protocol_send_generic_bin.vtc
 reg-tests/connection/proxy_protocol_send_unique_id.vtc
 reg-tests/connection/proxy_protocol_send_unique_id_alpn.vtc
 reg-tests/connection/proxy_protocol_tlv_validation.vtc
+reg-tests/connection/tcp_to_http_upgrade.vtc
 reg-tests/converter/add_item.vtc
 reg-tests/converter/aes_cbc.vtc
 reg-tests/converter/aes_gcm.vtc
@@ -278,6 +280,7 @@ reg-tests/proxy/checkcache.vtc
 reg-tests/proxy/cli_add_backend.vtc
 reg-tests/proxy/cli_del_backend.vtc
 reg-tests/proxy/cli_purge_backend.vtc
+reg-tests/proxy/monitor.vtc
 reg-tests/proxy/proxy_id.vtc
 reg-tests/proxy/rate_limit_sessions_tgroups.vtc
 reg-tests/proxy/retry_on.vtc
