@@ -117,6 +117,8 @@ struct Output {
     records: Vec<u8>,
     written: usize,
     frame: Vec<u8>,
+    /// Since when the server has had its time to end the connection.
+    armed: Option<Instant>,
 }
 
 impl Output {
@@ -165,15 +167,18 @@ fn turn(
     *broken |= conn.closing.take().is_some() || conn.silent;
     let now = Instant::now();
     // An idle connection to a server is left to the lists: C arms no timer
-    // for it (`qcc_refresh_timeout()`).
-    let limit = if conn.shutting {
-        limits.fin.or(limits.idle)
+    // for it (`qcc_refresh_timeout()`). One which was armed while something
+    // waited to be sent, a reset say, stays until a stream is back.
+    if conn.attached > 0 {
+        out.armed = None;
     } else if out.pending() || conn.quic.streams().wants_to_send() {
-        limits.idle
-    } else {
-        None
+        out.armed = Some(now);
+    }
+    let timer = match conn.shutting {
+        true => limits.fin.map(|limit| conn.active + limit),
+        false => out.armed.zip(limits.idle).map(|(at, limit)| at + limit),
     };
-    let expired = conn.attached == 0 && limit.is_some_and(|limit| conn.active + limit <= now);
+    let expired = conn.attached == 0 && timer.is_some_and(|at| at <= now);
     let over;
     if *broken {
         if !conn.gone {
@@ -205,9 +210,7 @@ fn turn(
         }
         over = leaving && (!out.pending() && !conn.quic.streams().wants_to_send() || expired);
     }
-    let deadline = (conn.attached == 0 && !conn.gone)
-        .then(|| limit.map(|limit| conn.active + limit))
-        .flatten();
+    let deadline = timer.filter(|_| conn.attached == 0 && !conn.gone);
     Turn { deadline, over }
 }
 
@@ -246,6 +249,7 @@ async fn run(
     let mut out = Output::default();
     let mut broken = control.is_none();
     let mut announced = false;
+    let mut closed_first = false;
     loop {
         let (step, parked, gone) = {
             let mut conn = link.borrow_mut();
@@ -296,7 +300,8 @@ async fn run(
                 link.borrow_mut().active = Instant::now();
                 None
             }
-            Event::Read(None) | Event::Wrote(None) => {
+            failed @ (Event::Read(None) | Event::Wrote(None)) => {
+                closed_first |= matches!(failed, Event::Read(None));
                 broken = true;
                 None
             }
@@ -333,12 +338,11 @@ async fn run(
         let rest = out.records.get(out.written..).unwrap_or_default();
         drop(timeout(Duration::ZERO, transport.write_all(rest)).await);
     }
-    let _ = transport.shutdown().await;
-    let mut scratch = [0; 4096];
-    for _ in 0..16 {
-        match timeout(Duration::ZERO, transport.read(&mut scratch)).await {
-            Ok(Ok(n)) if n > 0 => {}
-            _ => break,
-        }
+    // C resets a connection which it closes, unless the server has closed its
+    // side first.
+    if closed_first {
+        let _ = transport.shutdown().await;
+    } else {
+        transport.set_linger_risk(true);
     }
 }
