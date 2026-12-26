@@ -596,6 +596,7 @@ dependencies = [
  "getrandom 0.4.4",
  "graviola",
  "hap-core",
+ "hmac",
  "k256",
  "md-5",
  "p256",

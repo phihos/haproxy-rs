@@ -35,7 +35,7 @@ pub struct RsaNumbers<'a> {
     pub q: &'a [u8],
 }
 
-enum Kind {
+pub(super) enum Kind {
     Rsa(Box<rsa::PrivateKey>),
     /// On a curve of one of the curve crates.
     Ec {
@@ -49,7 +49,7 @@ enum Kind {
 }
 
 /// A private key.
-pub struct DecryptKey(Kind);
+pub struct DecryptKey(pub(super) Kind);
 
 impl std::fmt::Debug for DecryptKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

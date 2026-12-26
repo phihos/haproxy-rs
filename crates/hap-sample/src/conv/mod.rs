@@ -6,6 +6,7 @@ mod fix;
 pub mod forwarded;
 mod http;
 mod json;
+pub use json::{find as mjson_find, string_at as mjson_string};
 mod map;
 mod math;
 mod mqtt;

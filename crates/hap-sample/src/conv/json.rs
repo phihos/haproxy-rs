@@ -387,7 +387,7 @@ impl Lookup<'_> {
 
 /// Finds what `path` designates in `text` (`mjson_find`): its token type and
 /// position.
-fn find(text: &[u8], path: &[u8]) -> Option<(u8, usize, usize)> {
+pub fn find(text: &[u8], path: &[u8]) -> Option<(u8, usize, usize)> {
     #[derive(PartialEq)]
     enum Expect {
         Value,
@@ -551,7 +551,7 @@ fn unescape(text: &[u8], size: usize) -> Option<Vec<u8>> {
 }
 
 /// The string `path` designates in `text`, if it is one (`mjson_get_string`).
-pub(super) fn string_at(text: &[u8], path: &[u8], size: usize) -> Option<Vec<u8>> {
+pub fn string_at(text: &[u8], path: &[u8], size: usize) -> Option<Vec<u8>> {
     let (kind, offset, len) = find(text, path)?;
     if kind != STRING {
         return None;

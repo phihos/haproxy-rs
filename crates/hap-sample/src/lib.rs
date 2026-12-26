@@ -32,7 +32,7 @@ pub use context::{
     Addresses, Buffer, Condition, ConnInfo, ConnectionError, Context, Direction, Entity, LocalTime,
     Measure, Mux, Names, ProxyValue, ServerValue,
 };
-pub use conv::forwarded;
+pub use conv::{forwarded, mjson_find, mjson_string};
 pub use expr::{Expr, Own, ParseEnv};
 pub use fetch::basic_credentials;
 pub use fetch::{TooShort, find_cookie as find_rdp_cookie};

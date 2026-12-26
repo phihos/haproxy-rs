@@ -54,6 +54,8 @@ pub struct Start<'a> {
     pub caches: Vec<CacheSection>,
     /// The `fcgi-app` sections.
     pub fcgi_apps: hap_config::sections::fcgi_app::FcgiApps,
+    /// The `acme` sections.
+    pub acme: Vec<hap_config::sections::acme::AcmeSection>,
     /// The `ring` sections.
     pub rings: Vec<hap_config::sections::ring::Ring>,
     pub forwards: Vec<hap_config::sections::log_forward::LogForward>,
@@ -98,6 +100,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         hardening,
         caches,
         fcgi_apps,
+        acme,
         rings,
         forwards,
         log_profiles,
@@ -514,6 +517,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let setup = Setup {
         netns,
         http_clients,
+        acme,
         master_id,
         startup_log,
         process: info,

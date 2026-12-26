@@ -2,6 +2,7 @@
 //! while the process runs.
 //! C: ssl_ckch.c, ssl_crtlist.c and ssl_sock.c: their `cli_kw_list`
 
+pub(crate) mod acme;
 mod build;
 mod cafile;
 mod certificate;

@@ -28,6 +28,14 @@ pub const TLS_SERVER: &[u8] = b"<HTTPSCLIENT>";
 const LOG_FORMAT: &[u8] = b"%ci:%cp [%tr] %ft -/- %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc \
 %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs %{+Q}r";
 
+/// The client of the `acme` sections, whose requests are logged as going to a
+/// server with TLS.
+pub const ACME: &[u8] = b"<ACME>";
+
+const ACME_LOG_FORMAT: &[u8] = b"%ci:%cp [%tr] %ft -/- %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc \
+%ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs %{+Q}r %[bc_err]/%[ssl_bc_err,hex]/%[ssl_c_err]/\
+%[ssl_c_ca_err]/%[ssl_bc_is_resumed] %[ssl_bc_sni]/%[ssl_bc_protocol]/%[ssl_bc_cipher]";
+
 const CA_FILE: &[u8] = b"@system-ca";
 
 fn words(line: &[&[u8]]) -> Statement {
@@ -108,7 +116,10 @@ pub(crate) fn make(context: &mut Context, name: &[u8], resolves: bool) -> Proxy 
     // The `log` lines of `global`.
     proxy.logging.loggers = global.loggers.clone();
     proxy.logging.format = Some(FormatLine {
-        format: Format::Text(LOG_FORMAT.to_vec()),
+        format: Format::Text(match name {
+            ACME => ACME_LOG_FORMAT.to_vec(),
+            _ => LOG_FORMAT.to_vec(),
+        }),
         file: b"httpclient".to_vec(),
         line: 0,
         compiled: None::<Box<LogFormat>>,

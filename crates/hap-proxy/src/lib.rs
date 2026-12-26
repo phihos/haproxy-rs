@@ -37,6 +37,7 @@ pub mod command_line {
     pub use crate::cli::command::{Listed, listed, usage};
     pub use crate::cli::input::{Command, Input, Line, MAX_ARGS, Parsed, words};
 }
+mod acme;
 mod errors;
 mod fcgi;
 mod filters;
@@ -168,6 +169,8 @@ pub struct Setup {
     /// The internal proxies of the HTTP client, that of the command line and
     /// Lua first.
     pub http_clients: Vec<Proxy>,
+    /// The `acme` sections.
+    pub acme: Vec<hap_config::sections::acme::AcmeSection>,
     /// What `add server` reads with.
     pub runtime: Option<Box<hap_config::dynamic::Runtime>>,
     /// The environment as the configuration left it.
@@ -364,6 +367,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         netns: std::mem::take(&mut setup.netns),
         http_client: client,
         internal_proxies: internal,
+        acme: acme::Acme::new(&std::mem::take(&mut setup.acme), global.acme_scheduler),
         resolvers,
         peers,
         jwt,

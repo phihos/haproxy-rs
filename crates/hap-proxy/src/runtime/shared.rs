@@ -235,6 +235,7 @@ pub struct Shared {
     pub(crate) lua: crate::lua::Engine,
     /// What `httpclient` and Lua send requests with.
     pub(crate) http_client: Option<crate::httpclient::Client>,
+    pub(crate) acme: crate::acme::Acme,
     /// The places of the proxies the clients have, which no listing has.
     pub(crate) internal_proxies: std::ops::Range<usize>,
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,

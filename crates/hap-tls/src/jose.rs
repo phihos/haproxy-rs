@@ -5,11 +5,13 @@
 
 mod curve;
 mod private;
+mod sign;
 mod tree;
 mod verify;
 
 pub use curve::Named;
 pub use private::{DecryptKey, RsaNumbers, RsaPadding};
+pub use sign::{SigningKey, certificate_request, hmac};
 pub use tree::{Jwt, JwtTree, KeyError};
 pub use verify::{Hash, Scheme, VerifyKey};
 

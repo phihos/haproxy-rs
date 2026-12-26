@@ -385,6 +385,9 @@ impl client::Response for CallerResponse<'_> {
                 Block::EndOfHeaders if !*self.interim => {
                     let head = std::mem::take(self.head);
                     self.give(Event::Head(head), inactivity).await?;
+                    if ended {
+                        tokio::task::yield_now().await;
+                    }
                 }
                 Block::Data(data) | Block::Tunnel(data) => {
                     if body.is_empty() {
@@ -400,6 +403,11 @@ impl client::Response for CallerResponse<'_> {
             let last = ended && !*self.interim;
             self.give(Event::Body { data: body, last }, inactivity)
                 .await?;
+            // As in C, the caller acts on the whole answer before the stream
+            // ends and writes its log line.
+            if last {
+                tokio::task::yield_now().await;
+            }
         }
         *self.done |= ended && !*self.interim;
         Ok(())

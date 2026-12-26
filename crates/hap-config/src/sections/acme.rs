@@ -1,6 +1,6 @@
 //! `acme <name>` sections. They are read and checked, and the account key is
-//! loaded or made as C does; no certificate is asked for, so a start with one
-//! is refused.
+//! loaded or made as C does. The runtime asks for certificates with `http-01`;
+//! a start with a section it cannot do that for is refused.
 //! C: acme.c: cfg_parse_acme(), cfg_postsection_acme(),
 //! cfg_postparser_acme()
 
@@ -15,6 +15,7 @@ use hap_core::fingerprint::best_match;
 use hap_core::number::strtol;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 use hap_sample::pattern::{PatternStore, lookup_name};
+use hap_tls::store::key::{self, PassPhrases, PrivateKey};
 use hap_tls::store::{KeyKind, generate_private_key};
 
 use crate::certificates::Files;
@@ -120,6 +121,8 @@ pub struct AcmeSection {
     pub dns_delay: u32,
     pub dns_timeout: u32,
     pub key: KeySettings,
+    /// The account key, once the section has been read without errors.
+    pub account: Option<PrivateKey>,
     /// `acme-vars` and `provider-name`, with `"` escaped.
     pub vars: Option<Vec<u8>>,
     pub provider: Option<Vec<u8>>,
@@ -153,6 +156,7 @@ impl AcmeSection {
                 bits: 2048,
                 curve: 24,
             },
+            account: None,
             vars: None,
             provider: None,
         }
@@ -313,7 +317,6 @@ fn header(context: &mut Context, statement: &Statement) -> ErrorCode {
     section.file = file;
     section.line = line;
     context.sections.acme.current = Some(at);
-    context.not_served(b"acme");
     ErrorCode::empty()
 }
 
@@ -706,8 +709,28 @@ fn new_key(key: KeySettings) -> Result<Option<Vec<u8>>, &'static str> {
     Ok(generate_private_key(kind))
 }
 
+struct NoPhrase;
+
+impl PassPhrases for NoPhrase {
+    fn next(&mut self, _: usize) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The key a certificate of the section gets, where there is code to make it.
+pub fn key_kind(key: KeySettings) -> Option<KeyKind> {
+    if key.rsa {
+        let bits = u32::try_from(key.bits).ok()?;
+        [2048, 3072, 4096, 6144, 8192]
+            .contains(&bits)
+            .then_some(KeyKind::Rsa(bits))
+    } else {
+        matches!(key.curve, 23 | 24).then_some(KeyKind::Ec(key.curve))
+    }
+}
+
 /// Loads the account key, or makes one where there is no file.
-fn account_key(context: &mut Context, section: &AcmeSection, path: &[u8]) -> ErrorCode {
+fn account_key(context: &mut Context, section: &mut AcmeSection, path: &[u8]) -> ErrorCode {
     let file = Path::new(OsStr::from_bytes(path));
     if context.system.is_dir(file).is_ok() {
         let files = Files {
@@ -728,8 +751,12 @@ fn account_key(context: &mut Context, section: &AcmeSection, path: &[u8]) -> Err
                 context.diag.warning(&report.message);
             }
         }
-        let Err(why) = loaded else {
-            return ErrorCode::empty();
+        let why = match loaded {
+            Ok(key) => {
+                section.account = key;
+                return ErrorCode::empty();
+            }
+            Err(why) => why,
         };
         // `indent_msg()` of the two messages.
         let why = cat(&[
@@ -769,7 +796,10 @@ fn account_key(context: &mut Context, section: &AcmeSection, path: &[u8]) -> Err
     };
     let name = section.account_key.as_deref().unwrap_or_default();
     match context.system.create_key_file(file, &pem) {
-        Ok(()) => ErrorCode::empty(),
+        Ok(()) => {
+            section.account = key::read(&pem, &mut NoPhrase).ok();
+            ErrorCode::empty()
+        }
         Err(_) => {
             context.diag.alert(cat(&[
                 b"acme: cannot create the file '",
@@ -788,8 +818,22 @@ fn close(context: &mut Context) -> ErrorCode {
     };
     let mut section = context.sections.acme.list[at].clone();
     let status = finish(context, &mut section);
+    unserved(context, &section);
     context.sections.acme.list[at] = section;
     status
+}
+
+/// What the runtime cannot do for this section, which refuses the start.
+fn unserved(context: &mut Context, section: &AcmeSection) {
+    if !section.challenge.eq_ignore_ascii_case(b"http-01") {
+        context.not_served(&cat(&[b"challenge ", &section.challenge]));
+    }
+    if !section.reuse_key && key_kind(section.key).is_none() {
+        context.not_served(b"acme keytype, bits or curves");
+    }
+    if section.account.is_none() {
+        context.not_served(b"acme account-key");
+    }
 }
 
 fn finish(context: &mut Context, section: &mut AcmeSection) -> ErrorCode {

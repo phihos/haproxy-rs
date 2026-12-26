@@ -311,20 +311,19 @@ impl Store {
         (key, phrases.wanted)
     }
 
-    /// Whether `path` holds a private key, which is all that is kept of an
-    /// ACME account key so far. The error is the text of C.
+    /// The private key `path` holds, as an ACME account key is read. None
+    /// for a directory, which opens and holds none. The error is the text of C.
     pub fn check_private_key(
         &mut self,
         env: &dyn Environment,
         path: &[u8],
         reports: &mut Vec<Report>,
-    ) -> Result<(), Vec<u8>> {
-        // A directory opens and holds no key.
+    ) -> Result<Option<PrivateKey>, Vec<u8>> {
         if env.is_dir(path).unwrap_or(false) {
             let none = self.read_key(env, path, b"", reports).0;
-            return none.map(drop).map_err(|e| no_key(path, e));
+            return none.map(Some).map_err(|e| no_key(path, e));
         }
-        self.load_key(env, path, reports).map(drop)
+        self.load_key(env, path, reports).map(|(key, _)| Some(key))
     }
 
     /// `ssl_sock_load_key_into_ckch()`

@@ -120,13 +120,10 @@ impl CertificateOptions {
 
     /// The keywords that are understood but that nothing acts on yet.
     pub fn unserved(&self) -> Vec<&'static str> {
-        [
-            (self.acme.is_some(), "acme"),
-            (
-                self.generate_dummy && !self.can_generate(),
-                "generate-dummy",
-            ),
-        ]
+        [(
+            self.generate_dummy && !self.can_generate(),
+            "generate-dummy",
+        )]
         .into_iter()
         .filter_map(|(set, word)| set.then_some(word))
         .collect()

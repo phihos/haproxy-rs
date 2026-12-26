@@ -6,6 +6,8 @@
 //! table is one line in [`command::TABLES`].
 //! C: cli.c: cli_io_handler
 
+pub(crate) use ssl::acme as acme_store;
+mod acme;
 mod backends;
 mod cache;
 pub(crate) mod command;

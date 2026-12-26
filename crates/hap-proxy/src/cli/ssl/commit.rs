@@ -270,9 +270,8 @@ impl Drop for Commit {
     }
 }
 
-/// The answer of a commit, which holds the lock. The certificate or CA file
-/// is that of the transaction.
-pub(super) fn run(lock: Lock, what: What) -> Reply {
+/// A commit with all it has to make, before the first is made.
+fn prepared(lock: Lock, what: What) -> Commit {
     let tasks = {
         let state = lock.state();
         let proxies = &lock.0.proxies;
@@ -291,7 +290,7 @@ pub(super) fn run(lock: Lock, what: What) -> Reply {
             .chain(servers.into_iter().map(Task::Server))
             .collect()
     };
-    let mut commit = Commit {
+    Commit {
         lock,
         what,
         tasks,
@@ -299,7 +298,31 @@ pub(super) fn run(lock: Lock, what: What) -> Reply {
         instances: BTreeMap::new(),
         servers: Vec::new(),
         over: false,
-    };
+    }
+}
+
+/// Replaces a certificate at once, without a transaction of the command line.
+pub(super) fn now(lock: Lock, what: What) -> Result<(), Vec<u8>> {
+    let mut commit = prepared(lock, what);
+    // What a command is in the middle of stays.
+    commit.over = true;
+    crate::usermsgs::clear(true);
+    let made = commit
+        .tasks
+        .clone()
+        .into_iter()
+        .try_for_each(|task| commit.make(task));
+    if made.is_ok() {
+        commit.apply();
+    }
+    crate::usermsgs::clear(false);
+    made
+}
+
+/// The answer of a commit, which holds the lock. The certificate or CA file
+/// is that of the transaction.
+pub(super) fn run(lock: Lock, what: What) -> Reply {
+    let mut commit = prepared(lock, what);
     Reply::Dump(Dump::new(move |out| {
         crate::usermsgs::clear(true);
         let more = commit.step(out);

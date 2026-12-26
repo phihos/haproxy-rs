@@ -270,10 +270,14 @@ impl Parser {
             lua: &mut self.lua,
             state: &mut self.state,
         };
-        let made = proxy::http_client::PROXIES
-            .map(|name| proxy::http_client::make(&mut context, name, resolves));
+        let acme = !context.sections.acme.list.is_empty();
+        let names = proxy::http_client::PROXIES.into_iter();
+        let names = names.chain(acme.then_some(proxy::http_client::ACME));
+        let made = names
+            .map(|name| proxy::http_client::make(&mut context, name, resolves))
+            .collect();
         self.state.env = env;
-        made.into()
+        made
     }
 
     /// `check_config_validity()`: what can only be told once everything has
