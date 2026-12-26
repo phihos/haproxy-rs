@@ -4,13 +4,14 @@ and prints where what the client sees or what gets logged differs.
 
     handshakes.py [name-part ...]   only the cases whose name has one of the parts
     handshakes.py -v ...            print every case with what both showed
+    handshakes.py random SEED COUNT COUNT handshakes drawn from frontends, client settings and certificates
 """
-import os, re, shutil, socket, subprocess, sys, tempfile, time
+import json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../../../.."))
 sys.path.insert(0, os.path.join(ROOT, ".claude/skills/catch-up/scripts"))
-OURS = os.path.join(ROOT, "target/debug/haproxy")
+OURS = os.environ.get("OURS", os.path.join(ROOT, "target/debug/haproxy"))
 REF = os.environ.get("HAPROXY_REF", os.path.join(ROOT, "../../../../upstream/ref/haproxy"))
 if not os.path.exists(REF):
     REF = "/home/user/upstream/ref/haproxy"
@@ -99,6 +100,45 @@ def cases():
                 add("resume-noticket-%s%s" % (front, version), front, "%s -no_ticket RESUME" % version)
     add("resume-ignored-error", "ignall", "-tls1_3 -cert {d}/self.crt -key {d}/self.key RESUME")
     add("resume-other-sni", "sni", "-servername www.example.com RESUME:a.example.com")
+    return c
+
+
+def drawn(seed, count):
+    r = random.Random(seed)
+    certs = ["client", "clientec", "client384", "clienti:clienti.chain", "clienti", "clientserver", "clientother",
+             "self", "clientexp", "clientfuture", "clientrev", "clientsmall"]
+    c = []
+    for n in range(count):
+        front = r.choice(list(FRONTENDS))
+        args = []
+        sni = r.choice(["default.example", "www.example.com", "WWW.Example.COM", "a.example.com", "no.example.com",
+                        "p384.example.com", "ed.example.com", "x.y.example.com", "nothing.test", None])
+        args.append("-servername " + sni if sni else "-noservername")
+        version = r.choice(["", "", "-tls1_2", "-tls1_3"])
+        if version:
+            args.append(version)
+        for option, values in [
+                ("-curves", ["P-256", "P-384:P-256", "X25519", "P-521", "X448:P-256", "brainpoolP256r1"]),
+                ("-sigalgs", ["rsa_pss_rsae_sha256", "rsa_pss_rsae_sha512", "ecdsa_secp256r1_sha256",
+                              "ecdsa_secp384r1_sha384:ed25519", "rsa_pkcs1_sha256", "RSA+SHA384:ECDSA+SHA256"]),
+                ("-cipher", ["ECDHE-RSA-AES128-GCM-SHA256", "ECDHE-ECDSA-AES256-GCM-SHA384",
+                             "ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES256-GCM-SHA384", "AES128-SHA",
+                             "DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256"]),
+                ("-ciphersuites", ["TLS_CHACHA20_POLY1305_SHA256:TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256",
+                                   "TLS_AES_128_CCM_SHA256"]),
+                ("-alpn", ["http/1.1", "h2,http/1.1", "bar,foo", "zzz", "h2"])]:
+            if r.random() < 0.18:
+                args += [option, r.choice(values)]
+        if r.random() < (0.6 if "crt" in front or front in ("required", "optional", "chain", "ignall") else 0.15):
+            name, _, chain = r.choice(certs).partition(":")
+            args.append("-cert {d}/%s.crt -key {d}/%s.key" % (name, name))
+            if chain:
+                args.append("-cert_chain {d}/" + chain)
+        if r.random() < 0.1:
+            args.append("-no_ticket")
+        if r.random() < 0.15:
+            args.append("RESUME")
+        c.append(("r%03d-%s" % (n, front), front, " ".join(args), True))
     return c
 
 
@@ -214,9 +254,11 @@ def main():
     subprocess.run(["sh", os.path.join(HERE, "pki.sh"), pki], check=True)
     proxies = [Proxy(REF, directory, pki, "reference"), Proxy(OURS, directory, pki, "ours")]
     different = total = 0
+    random_cases = wanted[:1] == ["random"]
+    sample = {"cases": [], "reached": [], "differ": [], "crashed": []}
     try:
-        for name, front, options, send in cases():
-            if wanted and not any(w in name for w in wanted):
+        for name, front, options, send in drawn(int(wanted[1]), int(wanted[2])) if random_cases else cases():
+            if wanted and not random_cases and not any(w in name for w in wanted):
                 continue
             total += 1
             options = options.replace("{d}", pki)
@@ -224,7 +266,14 @@ def main():
             for proxy in proxies:
                 seen = client(proxy.ports[front], options, send, directory)
                 results.append((seen, proxy.logged()))
+            sample["cases"].append(name)
+            # The point: the reference finished a handshake or refused it with an alert.
+            if any(line.startswith(("New,", "Reused,", "alert", "HTTP")) for line in results[0][0]):
+                sample["reached"].append(name)
+            if proxies[0].process.poll() is not None:
+                sample["crashed"].append(name)
             if results[0] != results[1]:
+                sample["differ"].append(name)
                 different += 1
             if verbose or results[0] != results[1]:
                 print("==", name)
@@ -240,6 +289,8 @@ def main():
             proxy.process.kill()
         shutil.rmtree(directory, ignore_errors=True)
     print("%d of %d cases differ" % (different, total))
+    if random_cases:
+        print("SAMPLE " + json.dumps(sample))
     return 1 if different else 0
 
 
