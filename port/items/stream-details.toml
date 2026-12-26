@@ -1,5 +1,5 @@
 title = "Small differences of streams: early ends, counters, log flags, retries"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["copy-c-behaviour", "samples-connection"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/tcp/"]
