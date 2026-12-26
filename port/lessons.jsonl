@@ -142,3 +142,4 @@
 {"item": "messages-servers", "refusals": {"protected files were changed": 1}, "lesson": "a script that names every place a message comes from needs random states, not one sequence: four seeds reached what the fixed list had not shown"}
 {"item": "lua-functions", "refusals": {}, "lesson": "the review asked which time limit C has for a silent client and tried one: a waiting command never ended; twelve seeds of random calls on pattern files found a commit C accepts"}
 {"item": "messages-certificates", "refusals": {}, "lesson": "running the fuzzer on the build of main with the same seeds told in a minute that the three differences left were old, and that the branch had removed two"}
+{"item": "messages-rules", "refusals": {}, "lesson": "a check of the CLI said same because neither side had started: look at the reference's own output before believing a match; the second look found two gaps in filter-config"}
