@@ -1098,3 +1098,52 @@ fn a_socket_nothing_holds_is_closed_with_its_task() {
     state.release(context);
     assert!(socket.lock().closed);
 }
+
+/// A task of `script` resumed once: it waits for the connection it has asked for.
+fn connecting(script: &str) -> (State, Coroutine, Stream, Arc<Socket>) {
+    let (states, mut stream, _) = load(script, Settings::default());
+    let mut all = states
+        .expect("loads")
+        .post_init(1, &mut stream)
+        .expect("starts");
+    let mut state = all.remove(0);
+    let mut task = state.take_tasks().pop().expect("a task");
+    stream.signal = Some(Arc::new(Raised(Default::default())));
+    state.resume(&mut task, &mut StreamContext::default(), &mut stream, true);
+    let socket = stream.connected.pop().expect("connecting");
+    (state, task, stream, socket)
+}
+
+#[test]
+fn all_of_a_socket_ends_where_the_end_has_already_come() {
+    let script = "
+        core.register_task(function()
+            local s = core.tcp()
+            s:connect('127.0.0.1', 25)
+            core.Info(s:receive('*a'))
+        end)
+    ";
+    let (mut state, mut task, mut stream, socket) = connecting(script);
+    {
+        let mut shared = socket.lock();
+        shared.room = 8;
+        shared.phase = Phase::Connected;
+        shared.input.extend(b"last");
+        shared.input_over = true;
+    }
+    let outcome = state.resume(&mut task, &mut StreamContext::default(), &mut stream, true);
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    assert_eq!(stream.logs, ["false 6 last"]);
+}
+
+#[test]
+fn connect_ssl_leaves_the_socket_one_of_tls() {
+    let script = "
+        core.register_task(function()
+            local s = core.tcp()
+            s:connect_ssl('127.0.0.1', 25)
+        end)
+    ";
+    let (_state, _task, _stream, socket) = connecting(script);
+    assert!(socket.lock().tls);
+}

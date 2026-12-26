@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use hap_core::addr::Address;
 use hap_lua::api::{Phase, Socket};
-use hap_net::{ConnectErrorKind, ConnectOptions, Transcript, Transport};
+use hap_net::{ConnectError, ConnectErrorKind, ConnectOptions, Transcript, Transport};
 use hap_tls::client::{Client, ServerSpec};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use super::eprint_bytes;
 use super::events::Waker;
 use crate::runtime::Shared;
 
@@ -112,11 +113,33 @@ async fn handshake(shared: &Shared, transport: &mut Transport) -> bool {
     true
 }
 
+/// The stream C makes for a connection of a script, in the counts of the process.
+struct Counted(Arc<Shared>);
+
+impl Counted {
+    fn new(shared: &Arc<Shared>) -> Counted {
+        let mut totals = shared.totals.lock();
+        totals.connections += 1;
+        totals.streams += 1;
+        totals.current_streams += 1;
+        drop(totals);
+        shared.logs.requests.fetch_add(1, Ordering::Relaxed);
+        Counted(shared.clone())
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.totals.lock().current_streams -= 1;
+    }
+}
+
 pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr) {
     let waker = Arc::new(Waker::default());
     socket.attend(waker.clone());
     socket.lock().room = shared.global.tune.bufsize as usize;
     let shared = shared.clone();
+    let counted = Counted::new(&shared);
     spawn_local(async move {
         if let Some(transport) = established(&shared, &socket, &waker, to).await {
             drive(&shared, &socket, &waker, transport, to).await;
@@ -127,6 +150,7 @@ pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr)
         state.output_over = true;
         state.output = Default::default();
         drop(state);
+        drop(counted);
         socket.wake_script();
     });
 }
@@ -136,6 +160,26 @@ async fn until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => sleep_until(deadline).await,
         None => std::future::pending().await,
+    }
+}
+
+/// What `sock_create_server_socket` says when it has no socket to give; the proxy of the scripts has no
+/// loggers.
+fn report(shared: &Shared, error: ConnectError) {
+    if !matches!(
+        error.0,
+        ConnectErrorKind::Socket(_) | ConnectErrorKind::MaxSock
+    ) {
+        return;
+    }
+    let report = error.report("LUA-SOCKET", shared.max_fd.unwrap_or_default());
+    if let Some(line) = report.console
+        && !shared.quiet
+    {
+        eprint_bytes(format!("{line}\n").as_bytes());
+    }
+    if let Some(alert) = report.alert {
+        crate::usermsgs::say("ALERT", b"", alert.as_bytes(), false);
     }
 }
 
@@ -153,7 +197,10 @@ async fn attempt(
         max_fd: shared.max_fd,
         ..ConnectOptions::default()
     };
-    let connecting = hap_net::connect(&address, to.port(), &options).map_err(|e| e.0)?;
+    let connecting = hap_net::connect(&address, to.port(), &options).map_err(|e| {
+        report(shared, e);
+        e.0
+    })?;
     let mut transport = connecting.established().await.map_err(|e| e.0)?;
     let tls = socket.lock().tls;
     if tls && !handshake(shared, &mut transport).await {
@@ -175,8 +222,12 @@ async fn established(
         for turn in 1..=ATTEMPTS {
             match attempt(shared, socket, to).await {
                 Ok(transport) => return Some(transport),
-                // One which has timed out is tried again at once, a refused one after a moment.
-                Err(ConnectErrorKind::TimedOut) => {}
+                // One which has timed out or found no socket is tried again at once, a refused one after a
+                // moment.
+                Err(ConnectErrorKind::TimedOut | ConnectErrorKind::MaxSock) => {}
+                Err(ConnectErrorKind::Socket(
+                    libc::ENFILE | libc::EMFILE | libc::ENOBUFS | libc::ENOMEM,
+                )) => {}
                 Err(ConnectErrorKind::Refused(_) | ConnectErrorKind::Failed(_))
                     if turn < ATTEMPTS =>
                 {
