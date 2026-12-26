@@ -178,7 +178,7 @@ pub(super) async fn body<'a, C: Client>(
         Ok(None) => stream.request = message,
         Err(failed) => {
             stream.request = message;
-            return Err(request_failure(stream, failed, b'R'));
+            return Err(body_failure(stream, failed, b'R'));
         }
     }
     // What has been passed on makes room, for which the filters are asked again.
@@ -198,7 +198,7 @@ pub(super) async fn body<'a, C: Client>(
                 }
             }
             Ok(None) => {}
-            Err(failed) => return Err(request_failure(stream, failed, b'R')),
+            Err(failed) => return Err(body_failure(stream, failed, b'R')),
         }
     }
     let mut deadline = None;
@@ -206,10 +206,18 @@ pub(super) async fn body<'a, C: Client>(
         match filters.http_end(Direction::Request, stream) {
             Ok(Step::Done) => break,
             Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
-            Err(failed) => return Err(request_failure(stream, failed, b'H')),
+            Err(failed) => return Err(body_failure(stream, failed, b'H')),
         }
     }
     Ok(())
+}
+
+/// A filter's failure over the body, which C has as a bad request (`return_bad_req`).
+fn body_failure<'a>(stream: &mut Stream<'_>, failed: Failed, state: u8) -> Intercept<'a> {
+    if matches!(failed, Failed::Error) {
+        stream.front(|c| c.failed_requests += 1);
+    }
+    request_failure(stream, failed, state)
 }
 
 /// Both directions are through, or the stream ends (`AN_REQ_FLT_END`, `AN_RES_FLT_END`): every filter is

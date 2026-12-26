@@ -1777,6 +1777,11 @@ async fn forward<C: Client>(
                     }
                 }),
                 Some(Err(UploadError::ServerStalled)) => stream.end(b"sD"),
+                // `return_bad_req`
+                Some(Err(UploadError::Filter(Failed::Error))) => {
+                    stream.front(|c| c.failed_requests += 1);
+                    stream.end(b"PL");
+                }
                 Some(Err(UploadError::ServerGone)) => {
                     stream.both(|c| c.failed_responses += 1);
                     stream.server_abort();
@@ -2170,6 +2175,10 @@ async fn request_filter_failed<C: Client>(
         Failed::Error => *b"PH",
         _ => *b"LR",
     });
+    // `return_bad_req`
+    if matches!(failed, Failed::Error) {
+        stream.front(|c| c.failed_requests += 1);
+    }
     if matches!(failed, Failed::Closed) {
         stream.close_without_status();
     }
