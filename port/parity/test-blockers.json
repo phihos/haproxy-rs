@@ -1,13 +1,13 @@
 [
  {
-  "alone": 8,
+  "alone": 9,
   "cause": "runs, but behaves differently",
   "examples": [
    "reg-tests/cli/httpclient_no_headers.vtc",
    "reg-tests/cli/show_commands.vtc",
    "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 8
+  "tests": 9
  },
  {
   "alone": 4,
@@ -75,14 +75,6 @@
  },
  {
   "alone": 1,
-  "cause": "not served: 'bind crt with a key that rustls cannot sign with'",
-  "examples": [
-   "reg-tests/ssl/ocsp_auto_update.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
   "cause": "not served: 'bind generate-certificates'",
   "examples": [
    "reg-tests/ssl/ssl_generate_certificate.vtc"
@@ -94,14 +86,6 @@
   "cause": "not served: 'ciphers with no suite that rustls has'",
   "examples": [
    "reg-tests/ssl/ssl_errors.vtc"
-  ],
-  "tests": 1
- },
- {
-  "alone": 1,
-  "cause": "not served: 'curves with no group that rustls has'",
-  "examples": [
-   "reg-tests/ssl/ssl_curves.vtc"
   ],
   "tests": 1
  },

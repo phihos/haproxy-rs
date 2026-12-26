@@ -162,6 +162,8 @@ port/configs/decompression-auto.cfg
 port/configs/decompression-checks.cfg
 port/configs/decompression-instances.cfg
 port/configs/decompression-lines.cfg
+port/configs/dh-default-weak.cfg
+port/configs/dh-parameters-weak.cfg
 port/configs/directive-alert.cfg
 port/configs/directives-diag.cfg
 port/configs/directives.cfg
