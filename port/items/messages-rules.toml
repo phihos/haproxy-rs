@@ -1,5 +1,5 @@
 title = "Messages no comparison provokes: of rules, samples, ACLs, filters and tables"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = []
 touches = ["port/configs/rules-*"]
