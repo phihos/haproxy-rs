@@ -89,6 +89,17 @@ CASES["errorfile-overruns"] = (HEAD + """frontend f
     http-request return status 200
 """, ["GET / HTTP/1.0\\r\\n\\r\\n"], {"big.http": "HTTP/1.1 500 x\r\n\r\n" + "a" * 15800})
 
+# fcgi-app.c: post_check_fcgi_app(), at start too; the first one refuses the start
+FCGI = HEAD + """listen l
+    bind 127.0.0.1:{p}
+    use-fcgi-app a
+    server s 127.0.0.1:1 proto fcgi
+fcgi-app a
+    option max-reqs 5
+"""
+CASES["fcgi-without-docroot"] = (FCGI, [])
+CASES["fcgi-max-reqs-without-mpxs"] = (FCGI + "    docroot /\n", [])
+
 
 def main():
     args = [a for a in sys.argv[1:] if a != "-v"]
