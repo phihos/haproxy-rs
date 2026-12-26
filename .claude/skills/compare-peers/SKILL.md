@@ -1,0 +1,33 @@
+---
+name: compare-peers
+description: Compare the peers protocol of the reference haproxy and ours, between each pairing of the two and against a script which says wrong things - streams, tables, teaching, shards, dictionary, reload, show peers, memory. Use for any work on crates/hap-proxy/src/peers, the order of stick table updates (hap-stick's sync.rs) or what a peers section does at run time.
+---
+
+All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a minute or less, use free ports and end what they start.
+
+| Script | What it compares |
+| --- | --- |
+| `peers.py` | Random `set table`/`clear table` on two instances, a recording proxy between them: tables and the decoded streams, per pairing CC, CR, RC, RR (`--bytes`). |
+| `features.py` | Teaching a newcomer, shards, recv-only, write-to, the dictionary of server keys and `show peers dict`. |
+| `reload.py` | A process replaced with `-sf`/`-st` teaches its successor; `--remote` with a peer besides. |
+| `hostile.py` | The script is the peer: handshakes and damaged copies of a lesson the reference taught; replies, tables, `proto_err`. `--split` sends in pieces. |
+| `leak.py` | Each way a peer can behave for some seconds, and the growth of VmRSS. |
+
+## What is not a fault
+
+- Which of two connections survives when both sides connect at once, and with it `new_conn`, `coll` and the `xprt=` line of `show peers`.
+- Entries which arrived in the same burst as a resync request may or may not be in the lesson (the reference orders them in a task of their own).
+- A reply which the reference loses because it closes with unread input (its end reads as `reset`).
+- `hostile.py --split` differs in a few cases of a hundred by these; a difference in tables of a whole, unsplit input is a fault.
+
+## Facts which cost time
+
+- A connect refused at start makes the reference try three times, a second apart, and an outgoing session which is replaced meanwhile
+  still sends its hello. So `coll=1` is usual when one side starts before the other.
+- A peer sends its local changes only; what it learnt goes out in lessons alone.
+- The expiry a peer sends may be shorter than the table's, down to a millisecond: such an entry is gone before anyone looks.
+- `show peers` of the reference prints addresses, task calls and a date of 1970 (its clock starts there); mask them.
+- A remote peer is taught only after the teacher has itself finished learning: wait more than five seconds after a start.
+
+`reload.py` and `features.py` show how to start three nodes; to reduce a difference of `hostile.py`, make the case again from
+its seed and drop messages while it still differs.
