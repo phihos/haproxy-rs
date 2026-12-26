@@ -42,6 +42,6 @@ CASES = [
     c("resp-rst", GET, 0.7, rst(1), serve=[REQ, b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc", 1.0, b"def"]),
     c("resp-close", GET, 0.7, "CLOSE", serve=[REQ, b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc", 1.0, b"def"]),
     # A DATA frame in pieces after its stream was answered: refused with each.
-    c("late-data-pieces", P, 0.4, data(1, b"x" * 12)[:9], 0.1, data(1, b"x" * 12)[9:12], 0.1,
-      data(1, b"x" * 12)[12:], serve=[REQ, RESP]),
+    c("late-data-pieces", P, 1.3, data(1, b"x" * 12)[:9], 0.1, data(1, b"x" * 12)[9:12], 0.1,
+      data(1, b"x" * 12)[12:], serve=S),
 ]
