@@ -13,4 +13,5 @@ Counters nobody feeds or nobody has compared: h1_* columns (total connections an
 From prometheus: need_connections_current is 0 where C shows 1; current_tasks and pool bytes are 0; a listener is never WAITING. Not tried there: a server in NOLB, a listener at FULL.
 Left by show errors: a request head and an over-long chunk line in one packet, FastCGI flags where the application closes right after its answer; captures on QUIC frontends and a slow reader of a dump whose capture is replaced (`WARNING! update detected`) were not tried.
 Proof: a script of compare-cli which reads `show stat typed` and `show info typed` of both programs after the same traffic of each kind; requests a second with release builds of the commit before cli-errors, of main and of this item, since cli-errors was not measured.
+From server-guid: a server which answers 101 to a request without an upgrade: C counts hrsp_1xx and req_tot of the server, ours does not. Counters near the 64-bit maximum, which a `stats-file` can load, end the debug build in an overflow once traffic adds to them; C wraps.
 """

@@ -12,4 +12,5 @@ sequential clients to one thread), cpu-map, cpu-policy, numa settings and ulimit
 One queue per backend and server serves all thread groups; C has one per group, so the order across groups can differ.
 Where round robin starts: in 10 starts the reference took s1 first six times and s2 four times, ours always s1 (name-redispatch of cases_options.py). Find out what decides it in C (threads, or a random start) before changing anything.
 `nice`, `tcp-ss` and `cc` on bind lines belong here: they refuse the start today (hap_net::listen has the congestion option already, haproxy/src/listeners.rs does not pass it).
+From server-guid: the numbers in listener GUIDs with `shards` and with port ranges were not compared.
 """
