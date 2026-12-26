@@ -3,13 +3,15 @@
 compares what each answers, what its tables hold afterwards and what it
 counts in `show peers`.
 
-  hostile.py <reference haproxy> <our haproxy> [--seed N] [--seconds S] [--split] [--keep-going N]
+  hostile.py <reference haproxy> <our haproxy> [--seed N] [--seconds S] [--split] [--tls] [--keep-going N]
 
 The script is the peer X. It first learns from a reference instance what a
 lesson looks like on the wire, then sends handshakes and damaged copies of
-those messages to one instance of each.
+those messages to one instance of each. With --tls the section listens with
+TLS, the messages are damaged the same way inside it, and now and then a byte
+of a record is damaged too.
 """
-import argparse, os, random, re, shutil, socket, subprocess, sys, tempfile, time
+import argparse, os, random, re, shutil, socket, ssl, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,6 +27,19 @@ TABLES = {
 SHOW_KEYS = re.compile(r" (exp|use)=\d+|(?<=_rate\(100000\))=\d+")
 
 
+TLS = []  # the certificate, with --tls
+RECORDS = random.Random(0)  # which records to damage
+
+
+def certificate(d):
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                    "-keyout", f"{d}/key", "-out", f"{d}/crt", "-nodes", "-days", "2", "-subj", "/CN=A"],
+                   check=True, capture_output=True)
+    with open(f"{d}/pem", "w") as f:
+        f.write(open(f"{d}/crt").read() + open(f"{d}/key").read())
+    return f"{d}/pem"
+
+
 class Instance:
     def __init__(self, program):
         self.d = tempfile.mkdtemp(prefix="peers-hostile-")
@@ -32,7 +47,12 @@ class Instance:
         closed = free_port()
         text = (f"global\n  stats socket {self.d}/s level admin\n  nbthread 2\n"
                 "defaults\n  timeout client 30s\n  timeout server 30s\n  timeout connect 1s\n"
-                f"peers p\n  peer A 127.0.0.1:{self.port}\n  peer X 127.0.0.1:{closed}\n")
+                "peers p\n")
+        if TLS:
+            text += (f"  bind 127.0.0.1:{self.port} ssl crt {TLS[0]}\n  server A\n"
+                     f"  server X 127.0.0.1:{closed} ssl verify none\n")
+        else:
+            text += f"  peer A 127.0.0.1:{self.port}\n  peer X 127.0.0.1:{closed}\n"
         for name, (key, data) in TABLES.items():
             text += f"backend {name}\n  stick-table type {key} size 50 expire 1h store {data} peers p\n"
         with open(f"{self.d}/cfg", "w") as f:
@@ -76,8 +96,67 @@ def hello(version=b"HAProxyS 2.1", host=b"A", peer=b"X 7 1"):
     return version + b"\n" + host + b"\n" + peer + b"\n"
 
 
-def exchange(port, chunks, wait=1.0):
+def exchange_tls(port, chunks, wait, damage):
+    """As `exchange`, inside TLS; `damage` is where to flip a bit of what goes
+    out after the handshake, if anywhere."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    tls = context.wrap_bio(incoming, outgoing)
+    out = b""
+    with socket.create_connection(("127.0.0.1", port), 2) as s:
+        s.settimeout(wait)
+        try:
+            while True:
+                try:
+                    tls.do_handshake()
+                    break
+                except ssl.SSLWantReadError:
+                    s.sendall(outgoing.read())
+                    x = s.recv(65536)
+                    if not x:
+                        return out, "no handshake"
+                    incoming.write(x)
+            s.sendall(outgoing.read())
+            for chunk in chunks:
+                if chunk:
+                    tls.write(chunk)
+                record = bytearray(outgoing.read())
+                if damage is not None and record:
+                    record[damage % len(record)] ^= 1
+                    damage = None
+                s.sendall(record)
+                if len(chunks) > 1:
+                    time.sleep(0.002)
+            time.sleep(0.03)
+            s.shutdown(socket.SHUT_WR)
+            while len(out) < 100000:
+                x = s.recv(65536)
+                if not x:
+                    return out, "closed"
+                incoming.write(x)
+                try:
+                    while True:
+                        y = tls.read(65536)
+                        if not y:
+                            return out, "closed"
+                        out += y
+                except ssl.SSLWantReadError:
+                    pass
+        except socket.timeout:
+            return out, "open"
+        except ssl.SSLError:
+            return out, "alert"
+        except OSError:
+            return out, "reset"
+    return out, "long"
+
+
+def exchange(port, chunks, wait=1.0, damage=None):
     """Sends and half-closes; what comes back until the end, and how it ends."""
+    if TLS:
+        return exchange_tls(port, chunks, wait, damage)
     out = b""
     with socket.create_connection(("127.0.0.1", port), 2) as s:
         s.settimeout(wait)
@@ -162,6 +241,11 @@ def lessons(reference):
         time.sleep(0.2)
         with socket.create_connection(("127.0.0.1", a.port), 2) as s:
             s.settimeout(1)
+            if TLS:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+                s = context.wrap_socket(s)
             s.sendall(hello())
             assert s.recv(4) == b"200\n"
             s.sendall(b"\0\0")
@@ -246,8 +330,9 @@ def case(corpus, rng):
 
 def normalise(reply):
     """Heartbeats come with time. Entries which arrived in the same burst as a
-    resync request may or may not be part of the lesson (the reference orders
-    them in a task of their own), so the entries of lessons are left out."""
+    resync request are not part of the lesson (the reference orders them in a
+    task of their own), but where a burst ends goes by how it was read, so the
+    entries of lessons are left out."""
     if reply.startswith(b"200\n"):
         return b"200\n" + b"".join(frame(m) for m in messages(reply[4:])
                                     if m[:2] not in ((0, 4), (10, 0x85), (10, 0x86), (10, 0x80), (10, 0x81)))
@@ -261,9 +346,14 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--split", action="store_true", help="send in pieces")
+    ap.add_argument("--tls", action="store_true", help="speak to them through TLS")
     ap.add_argument("--keep-going", type=int, default=3)
     args = ap.parse_args()
     reference, ours = os.path.abspath(args.reference), os.path.abspath(args.ours)
+    keys = tempfile.mkdtemp(prefix="peers-hostile-keys-")
+    if args.tls:
+        TLS.append(certificate(keys))
+        RECORDS.seed(args.seed)
     corpus = lessons(reference)
     rng = random.Random(args.seed)
     pair = [Instance(reference), Instance(ours)]
@@ -277,9 +367,10 @@ def main():
             if args.split:
                 cuts = sorted(rng.sample(range(1, len(data)), min(len(data) - 1, rng.choice([1, 5, 40])))) if len(data) > 1 else []
                 chunks = [data[a:b] for a, b in zip([0] + cuts, cuts + [len(data)])]
+            damage = RECORDS.randrange(1 << 16) if args.tls and RECORDS.random() < 0.15 else None
             results = []
             for instance in pair:
-                reply, how = exchange(instance.port, chunks)
+                reply, how = exchange(instance.port, chunks, damage=damage)
                 results.append((normalise(reply), how, instance.state()))
                 instance.clear()
             cases += 1
@@ -312,6 +403,7 @@ def main():
     finally:
         for instance in pair:
             instance.stop()
+        shutil.rmtree(keys, ignore_errors=True)
     print(f"seed {args.seed}: {cases} cases, {failed} differ")
     sys.exit(1 if failed else 0)
 
