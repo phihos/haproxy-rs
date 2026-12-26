@@ -70,6 +70,16 @@ about two minutes because the reference loops on some lines (below) and each cos
 background. C collects the complaints of one list in a single string that grows while loading goes on, so compare whole
 messages, not first lines.
 
+## Which messages a batch reached
+
+`messages.py` of catch-up has `reached()`/`unreached()`. Run the instrumented `../upstream/ref-cov` with `GCOV_PREFIX` in a
+directory of your own; `-c` writes its counts at exit. At run time the reference leaves its directory by chroot and cannot
+write them: put `chroot /` into the configuration and end it with SIGUSR1.
+
+- A post check (`REGISTER_POST_CHECK`) does not run with `-c`: compare at start, or in a unit test.
+- Errors while servers are prepared can end the run before those of bind lines are printed: give each a file of its own.
+- A path too long for a buffer but not for `open()` is made with repeated `./`.
+
 ## Traps
 
 - `PEM_read_bio_X509_AUX` takes what follows the certificate inside a block as trust settings; `PEM_read_bio_X509`
