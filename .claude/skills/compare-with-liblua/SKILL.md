@@ -88,6 +88,20 @@ answers and standard output.
 - `capture.req.uri` is empty in C unless a `log` line and a `log-format` with `%r` make the proxy keep the request
   line: a response rule conditioned on it silently never runs.
 
+## The classes: proxies, servers, stick tables, sockets
+
+One script which logs `pcall` results for every method and argument kind (`math.type` tells integers from floats),
+run from a task a moment after the start, so that the CLI can fill tables and add or delete servers first. A second
+copy at the top level of the script asks what a load sees: the sections above the `lua-load` line, without numbers.
+There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
+
+- `-c` prints what `core.log` says at load: a case in `port/configs` can `error()` on a wrong answer.
+- A method may give way (`hlua_yield_asap`, as `get_stats` does). It shows when the client half-closes: C then ends
+  the stream. To have the FIN arrive with the request use `send(request, socket.MSG_MORE)` before `shutdown`;
+  without it the answer depends on which of the two is quicker, and differs from run to run.
+- A Lua socket needs a scripted server with a time line (accept and stay silent, never read, close early); count
+  `/proc/<pid>/fd` and `CurrStreams` afterwards. `tostring((core.tcp()))` tells sockets apart.
+
 ## Where the reference itself fails: do not reproduce, do not build a test on it
 
 - `txn.f:lua_x()` from a function of the same state: "cannot resume non-suspended coroutine", and the calling
