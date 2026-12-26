@@ -17,5 +17,5 @@ After samples-tls-servers: ssl_bc_session_id in TLS 1.3 (C: the hash of the last
 in mode tcp after the connect; more kinds of failed handshakes in ssl_bc_err. Resumption towards servers happens less often than in C (2118 against 294 full handshakes in 20000 requests): keep a session per thread.
 From cli-ssl: add ssl crt-list refuses npn and ktls.
 QUIC to servers: rustls builds no QUIC ClientHello without TLS_AES_128_GCM_SHA256, because it takes the keys of Initial packets from that suite. Ours offers it last and refuses a connection that agrees on it, so a server which prefers it fails a
-line that leaves it out (quic/ssl_crt-list_ciphersuites.vtc). hap-quic makes its own Initial keys: find out whether a small change of rustls (a patched copy in the tree is Rust too), or a crypto provider that hides the suite, takes it off the offer.
+line that leaves it out (quic/ssl_crt-list_ciphersuites.vtc). hap-quic makes its own Initial keys: find out whether a crypto provider of ours, through the public interface, takes it off the offer. rustls itself is not patched (see tls-static-rsa).
 """
