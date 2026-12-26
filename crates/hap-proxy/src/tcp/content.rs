@@ -107,10 +107,18 @@ pub async fn inspect_request<C: Client>(
             _ => None,
         };
         let until = deadline.into_iter().chain(woken).min();
+        let resolved = at.resolved();
+        // What ends a wait without the client: a time, or a name's address.
         let expiry = async {
-            match until {
-                Some(at) => sleep_until(at).await,
-                None => std::future::pending().await,
+            let timer = async {
+                match until {
+                    Some(at) => sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = timer => {}
+                () = resolved => {}
             }
         };
         tokio::pin!(expiry);

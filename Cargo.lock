@@ -530,6 +530,7 @@ dependencies = [
  "nix",
  "parking_lot",
  "rustls",
+ "socket2",
  "tokio",
 ]
 

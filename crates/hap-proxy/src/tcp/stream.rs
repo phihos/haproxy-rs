@@ -156,7 +156,10 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
                     }
                     until => {
                         let until = deadline.into_iter().chain(until.flatten()).min();
-                        wait_on(client, Side::Client, until, at.wake).await;
+                        tokio::select! {
+                            () = wait_on(client, Side::Client, until, at.wake) => {}
+                            () = at.resolved() => {}
+                        }
                     }
                 }
             }

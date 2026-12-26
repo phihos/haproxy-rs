@@ -13,9 +13,12 @@ mod normalize;
 mod redirect;
 pub(crate) mod rewrite;
 
+use std::net::IpAddr;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+
+use tokio::sync::Notify;
 
 use hap_config::proxy::http_rules::{
     Action, CaptureSlot, Delay, HttpRule, IntValue, LinePart, NameMatch, Reply, Service,
@@ -24,12 +27,14 @@ use hap_config::proxy::http_rules::{
 use hap_http::message::{Block, LineFlags, Message, NameMatch as HeaderMatch, StatusLine};
 use hap_lua::api::RuleKind;
 use hap_sample::logformat::LogContext;
-use hap_sample::{Data, Direction, Sample, SmpType, opt};
+use hap_sample::vars::VarDesc;
+use hap_sample::{Context, Data, Direction, Expr, Sample, SmpType, opt};
 
 pub(crate) use maps::variables as variables_from_map;
 pub use redirect::{redirect, server_redirect};
 
 use crate::lua::{Refusal, Step};
+use crate::resolvers::Resolve;
 use crate::runtime::Shared;
 use crate::stream::context::Entities;
 use crate::tcp;
@@ -91,6 +96,8 @@ pub enum Wait {
     Interim(Box<Message>),
     /// A Lua function is suspended.
     Lua(crate::lua::Wake),
+    /// A name of `do-resolve` is being looked up.
+    Resolve(Arc<Notify>),
 }
 
 /// Which rules are run.
@@ -130,6 +137,8 @@ pub struct Position {
     lua: Option<Box<crate::lua::Pending>>,
     /// Why Lua functions may not wait, if they may not.
     refusal: Option<Refusal>,
+    /// The name `do-resolve`, the rule before `rule`, is waiting for.
+    resolve: Option<Box<Resolve>>,
 }
 
 impl Position {
@@ -233,6 +242,7 @@ pub fn run<'a>(
             at.rule += 1;
             // A function which waits has had its condition checked.
             if at.lua.is_none()
+                && at.resolve.is_none()
                 && let Some(condition) = &rule.condition
                 && condition.holds(phase.options(), as_context(target)) != Some(true)
             {
@@ -260,6 +270,33 @@ pub fn run<'a>(
         };
     }
     Verdict::Continue
+}
+
+/// Starts what `do-resolve` asks for, unless its expression gives no name.
+pub fn resolve(
+    shared: &Arc<Shared>,
+    section: &[u8],
+    prefer_ipv4: bool,
+    name: &Expr,
+    options: u32,
+    context: &mut dyn Context,
+) -> Option<Box<Resolve>> {
+    let sample = name.fetch_as(options | opt::FINAL, SmpType::Str, context)?;
+    Resolve::new(shared, section, sample.data.bytes(), prefer_ipv4).map(Box::new)
+}
+
+/// Puts what was found into the variable of `do-resolve`.
+pub fn set_resolved(context: &mut dyn Context, variable: &[u8], address: Option<IpAddr>) {
+    let data = match address {
+        Some(IpAddr::V4(address)) => Data::Ipv4(address),
+        Some(IpAddr::V6(address)) => Data::Ipv6(address),
+        None => return,
+    };
+    if let Ok(desc) = VarDesc::parse(variable) {
+        context.with_vars(&mut |scopes, limits| {
+            scopes.set(&desc, Some(&data), 0, limits);
+        });
+    }
 }
 
 impl Position {
@@ -304,6 +341,38 @@ fn apply<'a>(
                 Step::Abandon => Verdict::Abandon,
                 Step::Wait(wake) => Verdict::Wait(Wait::Lua(wake)),
             }));
+        }
+        Action::DoResolve {
+            variable,
+            resolvers,
+            prefer_ipv4,
+            name,
+        } => {
+            if at.resolve.is_none() {
+                let shared = target.shared().clone();
+                at.resolve = resolve(
+                    &shared,
+                    resolvers,
+                    *prefer_ipv4,
+                    name,
+                    phase.options(),
+                    as_context(target),
+                );
+            }
+            let Some(mut waiting) = at.resolve.take() else {
+                return Ok(None);
+            };
+            match waiting.poll() {
+                Some(address) => set_resolved(as_context(target), variable, address),
+                // The stream takes no more waiting.
+                None if at.refusal.is_some() => {}
+                None => {
+                    let wake = waiting.wake();
+                    at.resolve = Some(waiting);
+                    at.stay();
+                    return Ok(Some(Verdict::Wait(Wait::Resolve(wake))));
+                }
+            }
         }
         Action::UseService(Service::Lua(name)) => {
             // Where the cache answers already, C cannot attach another (`sc_applet_create`).

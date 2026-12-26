@@ -243,7 +243,10 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::BUSY_POLLING,
         Field::u32(GAUGE, global.no_effect.busy_polling.into()),
     );
-    set(inf::FAILED_RESOLUTIONS, Field::u32(GAUGE, 0));
+    set(
+        inf::FAILED_RESOLUTIONS,
+        Field::u32(GAUGE, shared.resolvers.failed_resolutions()),
+    );
     // What goes out is not counted by thread.
     set(inf::TOTAL_BYTES_OUT, Field::u64(GAUGE, 0));
     set(inf::TOTAL_SPLICED_BYTES_OUT, Field::u64(GAUGE, 0));

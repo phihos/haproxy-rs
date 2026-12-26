@@ -7,12 +7,14 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
+
 use std::os::linux::net::SocketAddrExt;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use hap_core::addr::Address;
+use socket2::SockRef;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
 use tokio::net::{TcpStream, UdpSocket, UnixDatagram, UnixStream};
 use tokio::sync::mpsc;
@@ -69,99 +71,74 @@ pub trait Deliver: Clone + 'static {
     fn deliver(&self, nameserver: usize, stream: bool, messages: &[Vec<u8>]);
 }
 
-/// The socket of a name server: the standard one sends, as a new one must at
-/// once, and tokio's of the same socket tells when to read.
-struct Socket {
-    raw: Raw,
-    ready: Ready,
-}
-
-enum Raw {
-    Inet(std::net::UdpSocket, SocketAddr),
-    Unix(std::os::unix::net::UnixDatagram),
-}
-
-enum Ready {
-    Inet(UdpSocket),
+/// The socket of a name server. Sending does not wait for tokio to have found
+/// it writable: a new one must send at once.
+enum Socket {
+    Inet(UdpSocket, SocketAddr),
     Unix(UnixDatagram),
 }
 
 impl Socket {
+    fn open(peer: &Peer) -> io::Result<Socket> {
+        Ok(match peer {
+            Peer::Inet(to) => {
+                let from: SocketAddr = if to.is_ipv4() {
+                    (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
+                } else {
+                    (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
+                };
+                let socket = std::net::UdpSocket::bind(from)?;
+                socket.set_nonblocking(true)?;
+                Socket::Inet(UdpSocket::from_std(socket)?, *to)
+            }
+            _ => {
+                let socket = std::os::unix::net::UnixDatagram::unbound()?;
+                socket.connect_addr(&peer.unix()?)?;
+                socket.set_nonblocking(true)?;
+                Socket::Unix(UnixDatagram::from_std(socket)?)
+            }
+        })
+    }
+
     async fn readable(&self) -> io::Result<()> {
-        match &self.ready {
-            Ready::Inet(socket) => socket.readable().await,
-            Ready::Unix(socket) => socket.readable().await,
+        match self {
+            Socket::Inet(socket, _) => socket.readable().await,
+            Socket::Unix(socket) => socket.readable().await,
         }
     }
 
     async fn writable(&self) -> io::Result<()> {
-        match &self.ready {
-            Ready::Inet(socket) => socket.writable().await,
-            Ready::Unix(socket) => socket.writable().await,
+        match self {
+            Socket::Inet(socket, _) => socket.writable().await,
+            Socket::Unix(socket) => socket.writable().await,
         }
     }
 
-    /// Runs an operation of the standard socket, and notes when there is
-    /// nothing for it to do.
-    fn run<T>(
-        &self,
-        interest: Interest,
-        work: impl FnOnce(&Raw) -> io::Result<T>,
-    ) -> io::Result<T> {
-        match &self.ready {
-            Ready::Inet(socket) => socket.try_io(interest, || work(&self.raw)),
-            Ready::Unix(socket) => socket.try_io(interest, || work(&self.raw)),
-        }
-    }
-}
-
-fn open_socket(peer: &Peer) -> io::Result<Socket> {
-    Ok(match peer {
-        Peer::Inet(to) => {
-            let from: SocketAddr = if to.is_ipv4() {
-                (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
-            } else {
-                (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
-            };
-            let socket = std::net::UdpSocket::bind(from)?;
-            socket.set_nonblocking(true)?;
-            let ready = Ready::Inet(UdpSocket::from_std(socket.try_clone()?)?);
-            Socket {
-                raw: Raw::Inet(socket, *to),
-                ready,
-            }
-        }
-        _ => {
-            let socket = std::os::unix::net::UnixDatagram::unbound()?;
-            socket.connect_addr(&peer.unix()?)?;
-            socket.set_nonblocking(true)?;
-            let ready = Ready::Unix(UnixDatagram::from_std(socket.try_clone()?)?);
-            Socket {
-                raw: Raw::Unix(socket),
-                ready,
-            }
-        }
-    })
-}
-
-impl Raw {
     fn send(&self, query: &[u8]) -> io::Result<usize> {
         match self {
-            Raw::Inet(socket, to) => socket.send_to(query, to),
-            Raw::Unix(socket) => socket.send(query),
+            Socket::Inet(socket, to) => SockRef::from(socket).send_to(query, &(*to).into()),
+            Socket::Unix(socket) => SockRef::from(socket).send(query),
+        }
+    }
+
+    /// Like [`send`](Socket::send), noting when there is no room.
+    fn send_again(&self, query: &[u8]) -> io::Result<usize> {
+        match self {
+            Socket::Inet(socket, _) => socket.try_io(Interest::WRITABLE, || self.send(query)),
+            Socket::Unix(socket) => socket.try_io(Interest::WRITABLE, || self.send(query)),
         }
     }
 
     /// The next datagram of the name server; others are dropped.
     fn receive(&self, into: &mut [u8]) -> io::Result<usize> {
         match self {
-            Raw::Inet(socket, to) => loop {
-                let (length, from) = socket.recv_from(into)?;
+            Socket::Inet(socket, to) => loop {
+                let (length, from) = socket.try_recv_from(into)?;
                 if from.ip() == to.ip() && from.port() == to.port() {
                     return Ok(length);
                 }
             },
-            Raw::Unix(socket) => socket.recv(into),
+            Socket::Unix(socket) => socket.try_recv(into),
         }
     }
 }
@@ -176,7 +153,7 @@ async fn flush(socket: Rc<Socket>, datagram: Rc<Datagram>, counters: Arc<Counter
             let Some(query) = datagram.waiting.borrow().front().cloned() else {
                 return;
             };
-            match socket.run(Interest::WRITABLE, |raw| raw.send(&query)) {
+            match socket.send_again(&query) {
                 Ok(_) => count(&counters.sent),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(_) => count(&counters.send_error),
@@ -323,7 +300,7 @@ impl<D: Deliver> Net<D> {
         let socket = match open {
             Some(socket) => socket,
             None => {
-                let Ok(socket) = open_socket(&datagram.peer) else {
+                let Ok(socket) = Socket::open(&datagram.peer) else {
                     return false;
                 };
                 let socket = Rc::new(socket);
@@ -342,7 +319,7 @@ impl<D: Deliver> Net<D> {
             datagram.waiting.borrow_mut().push_back(query.to_vec());
             return true;
         }
-        match socket.raw.send(query) {
+        match socket.send(query) {
             Ok(_) => count(&counters.sent),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 datagram.waiting.borrow_mut().push_back(query.to_vec());
@@ -439,7 +416,7 @@ async fn read_datagrams(
         let mut messages = Vec::new();
         let mut broken = false;
         while messages.len() < 64 {
-            match socket.run(Interest::READABLE, |raw| raw.receive(&mut buffer)) {
+            match socket.receive(&mut buffer) {
                 Ok(length) => messages.push(buffer[..length].to_vec()),
                 Err(error) => {
                     broken = error.kind() != io::ErrorKind::WouldBlock;

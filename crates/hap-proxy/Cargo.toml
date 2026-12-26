@@ -22,6 +22,7 @@ hap-tls = { path = "../hap-tls" }
 libc = "0.2"
 memchr = "2"
 nix = { version = "0.32", features = ["fs", "poll", "signal"] }
+socket2 = "0.6"
 parking_lot = "0.12"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }

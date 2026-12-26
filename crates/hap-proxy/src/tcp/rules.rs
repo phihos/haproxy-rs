@@ -18,6 +18,7 @@ use hap_sample::{Context, Data, Direction, Sample, SmpType, flag, opt};
 use crate::http_rules::Target;
 use crate::http_rules::{connection_action, set_priority, set_retries, variables_from_map};
 use crate::lua::{Refusal, Step, Wake, run_action};
+use crate::resolvers::Resolve;
 use crate::stick::Source;
 use crate::stream::Stream;
 
@@ -55,8 +56,24 @@ pub struct Position {
     lua: Option<Box<crate::lua::Pending>>,
     /// What it waits for; `None` when the wait is not a function's.
     pub wake: Option<Wake>,
+    /// The name `do-resolve`, the rule at `rule`, is waiting for.
+    pub resolve: Option<Box<Resolve>>,
     /// A Lua function has run, which another look at the rules would run again.
     pub ran_script: bool,
+}
+
+impl Position {
+    /// Ends when a name the rules wait for may have arrived; never if they
+    /// wait for none.
+    pub fn resolved(&self) -> impl Future<Output = ()> + use<> {
+        let wake = self.resolve.as_ref().map(|resolve| resolve.wake());
+        async move {
+            match wake {
+                Some(wake) => wake.notified().await,
+                None => std::future::pending().await,
+            }
+        }
+    }
 }
 
 /// What the connection rules ask of the handshake.
@@ -216,6 +233,37 @@ pub fn run(
                         stream.with_vars(&mut |scopes, limits| {
                             scopes.set(var, Some(&data), *conditions, limits);
                         });
+                    }
+                }
+                Action::DoResolve {
+                    variable,
+                    resolvers,
+                    prefer_ipv4,
+                    name,
+                } => {
+                    if at.resolve.is_none() {
+                        let shared = stream.shared.clone();
+                        at.resolve = crate::http_rules::resolve(
+                            &shared,
+                            resolvers,
+                            *prefer_ipv4,
+                            name,
+                            options,
+                            stream,
+                        );
+                    }
+                    if let Some(mut waiting) = at.resolve.take() {
+                        match waiting.poll() {
+                            Some(address) => {
+                                crate::http_rules::set_resolved(stream, variable, address);
+                            }
+                            None if finality.actions => {}
+                            None => {
+                                at.resolve = Some(waiting);
+                                at.resume = true;
+                                return stream.rule_waits(rule);
+                            }
+                        }
                     }
                 }
                 Action::SetVarsFromMap {

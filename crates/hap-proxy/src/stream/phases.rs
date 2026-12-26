@@ -812,6 +812,16 @@ async fn hold_request<'a, C: Client>(
     match wait {
         // `http_process` sees to it.
         Wait::Lua(_) => Ok(()),
+        Wait::Resolve(wake) => {
+            let (mut request, _) = client.split();
+            tokio::select! {
+                () = wake.notified() => Ok(()),
+                () = request.gone(None) => {
+                    left(stream);
+                    Err(gone)
+                }
+            }
+        }
         Wait::Pause(delay) => {
             let (mut request, _) = client.split();
             tokio::select! {

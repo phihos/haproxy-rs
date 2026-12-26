@@ -33,9 +33,12 @@ use answer::{Preference, ServerId};
 use apply::Servers;
 pub use apply::{change_address, differences};
 pub use engine::Target;
-use engine::{Config, Counters, Engine, Nameserver};
+use engine::{Config, Counters, Engine, Nameserver, Poll, Requester};
 use members::Member;
 use net::{Deliver, Endpoints, Net, Peer};
+
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::runtime::Shared;
 
@@ -57,6 +60,8 @@ pub struct Resolvers {
     services: HashMap<ServerId, Vec<u8>>,
     started: Instant,
     families: DnsFamilies,
+    /// Names of `do-resolve` which cannot be asked for.
+    failed: AtomicU64,
 }
 
 /// `dns-accept-family`
@@ -206,7 +211,13 @@ impl Resolvers {
             services,
             started: Instant::now(),
             families,
+            failed: AtomicU64::new(0),
         }
+    }
+
+    /// `resolv_failed_resolutions`
+    pub fn failed_resolutions(&self) -> u64 {
+        self.failed.load(Ordering::Relaxed)
     }
 
     fn now(&self) -> u64 {
@@ -245,7 +256,7 @@ impl Resolvers {
         if let Some(request) = engine.members.get(&server).and_then(|m| m.request) {
             engine.trigger(request, now);
         }
-        if std::mem::take(&mut engine.wake) {
+        if engine.wake {
             section.wake.notify_one();
         }
     }
@@ -265,14 +276,104 @@ fn with_engine<R>(
         addresses: Vec::new(),
     };
     let this = &resolvers.sections[section];
-    let result = work(&mut this.engine.lock(), &mut world, now);
+    let (result, moved) = {
+        let mut engine = this.engine.lock();
+        let before = engine.expire;
+        let result = work(&mut engine, &mut world, now);
+        (result, engine.expire != before)
+    };
     for (server, target, resolved) in world.addresses {
         change_address(shared, server, target, resolved);
     }
-    if std::mem::take(&mut this.engine.lock().wake) {
+    if moved || this.engine.lock().wake {
         this.wake.notify_one();
     }
     result
+}
+
+/// A stream's wait for the address of a name (`do-resolve`). Dropping it takes
+/// the stream off the resolution.
+pub struct Resolve {
+    shared: Arc<Shared>,
+    section: usize,
+    request: u64,
+    prefer_ipv4: bool,
+    wake: Arc<Notify>,
+    /// Nothing fresh was there to take, so there is a first turn to wait.
+    asked: bool,
+}
+
+impl std::fmt::Debug for Resolve {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Resolve")
+            .field("request", &self.request)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Resolve {
+    /// Asks the section `section` for `name`; `None` if it is no name.
+    pub fn new(
+        shared: &Arc<Shared>,
+        section: &[u8],
+        name: &[u8],
+        prefer_ipv4: bool,
+    ) -> Option<Resolve> {
+        let resolvers = &shared.resolvers;
+        let section = resolvers.sections.iter().position(|s| s.name == section)?;
+        let limit = shared.global.tune.bufsize as usize;
+        let Some(labels) = wire::to_labels(name, limit) else {
+            resolvers.failed.fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
+        let wake = Arc::new(Notify::new());
+        let (request, asked) = with_engine(shared, section, |engine, _, now| {
+            let request = engine.add_request(Requester::Stream(wake.clone()));
+            let kind = engine.address_type(prefer_ipv4);
+            engine.attach(request, Some(labels), kind, now);
+            let cached = engine.cached(request, now);
+            if !cached {
+                engine.trigger(request, now);
+            }
+            (request, !cached)
+        });
+        Some(Resolve {
+            shared: shared.clone(),
+            section,
+            request,
+            prefer_ipv4,
+            wake,
+            asked,
+        })
+    }
+
+    /// The address found, if any; `None` while it is to be waited for.
+    pub fn poll(&mut self) -> Option<Option<IpAddr>> {
+        if std::mem::take(&mut self.asked) {
+            return None;
+        }
+        let engine = &self.shared.resolvers.sections[self.section].engine;
+        match engine.lock().poll(self.request, self.prefer_ipv4) {
+            Poll::Wait => None,
+            Poll::Done(address) => Some(address),
+            Poll::Gone => Some(None),
+        }
+    }
+
+    /// Fires when there may be something new to poll.
+    pub fn wake(&self) -> Arc<Notify> {
+        self.wake.clone()
+    }
+}
+
+impl Drop for Resolve {
+    fn drop(&mut self) {
+        let request = self.request;
+        with_engine(&self.shared, self.section, |engine, world, now| {
+            engine.unlink(world, request, now);
+            engine.requests.remove(&request);
+        });
+    }
 }
 
 /// What [`set_fqdn`] refuses.
@@ -296,9 +397,7 @@ pub fn set_fqdn(shared: &Arc<Shared>, server: ServerId, name: &[u8]) -> Result<S
         if let Some(member) = engine.members.get_mut(&server) {
             member.no_resolution = false;
         }
-        let message = engine.update_fqdn(world, server, name, "stats socket command", now);
-        engine.wake = true;
-        message
+        engine.update_fqdn(world, server, name, "stats socket command", now)
     }))
 }
 
@@ -319,7 +418,6 @@ impl Deliver for Inbox {
                 engine.response(world, &mut net, (nameserver, stream), message, now);
             }
             engine.update_expire(now);
-            engine.wake = true;
         });
     }
 }
@@ -356,25 +454,33 @@ async fn run(shared: Arc<Shared>, section: usize) {
             checked = Instant::now();
             shared.resolvers.families.active()
         });
-        let (expire, now) = with_engine(&shared, section, |engine, world, now| {
+        with_engine(&shared, section, |engine, world, now| {
             if let Some(families) = families {
                 engine.config.families = families;
             }
             let mut net = net.clone();
+            engine.wake = false;
             engine.process(world, &mut net, now);
-            (engine.expire, now)
         });
-        let sleep = async {
-            match expire {
-                Some(at) => {
-                    tokio::time::sleep(Duration::from_millis(at.saturating_sub(now).max(1))).await;
+        // Until the time it has set, or something asks for it to run. An
+        // answer may move that time without doing so.
+        loop {
+            let expire = this.engine.lock().expire;
+            let left = |at: u64| at.saturating_sub(shared.resolvers.now()).max(1);
+            let sleep = async {
+                match expire {
+                    Some(at) => tokio::time::sleep(Duration::from_millis(left(at))).await,
+                    None => std::future::pending().await,
                 }
-                None => std::future::pending().await,
+            };
+            tokio::select! {
+                () = sleep => break,
+                () = this.wake.notified() => {
+                    if this.engine.lock().wake {
+                        break;
+                    }
+                }
             }
-        };
-        tokio::select! {
-            () = sleep => {}
-            () = this.wake.notified() => {}
         }
     }
 }

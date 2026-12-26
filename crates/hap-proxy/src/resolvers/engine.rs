@@ -203,6 +203,10 @@ pub enum Poll {
     Gone,
 }
 
+/// When C's millisecond clock, which starts 20 seconds short of wrapping,
+/// reads 0.
+const TICK_ZERO: u64 = 20_000;
+
 pub struct Engine {
     pub config: Config,
     pub nameservers: Vec<Nameserver>,
@@ -859,7 +863,10 @@ impl Engine {
             } else {
                 self.config.timeout_resolve
             };
-            Some(resolution.last_resolution? + u64::from(wait))
+            // One which has never run counts from C's tick 0: the clock it
+            // counts in wraps 20 seconds after the start.
+            let from = resolution.last_resolution.unwrap_or(TICK_ZERO);
+            Some(from + u64::from(wait))
         });
         self.expire = asking.into_iter().chain(waiting).min();
     }
