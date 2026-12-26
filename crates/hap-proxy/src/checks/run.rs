@@ -587,6 +587,13 @@ impl<'a, R: Recorder> Run<'a, R> {
             .find(|a| usable(a))
             .map_or_else(|| destination(&settings, None).0, Address::clone);
         let port = self.port(connect, settings.port);
+        // Nothing connects to a server of reverse HTTP: without an address of
+        // its own such a check fails on the spot.
+        if address == Address::Rhttp {
+            self.stage = Stage::Up;
+            self.failed(Fault::default(), false);
+            return Flow::Stop;
+        }
 
         // `timeout connect` bounds this only when `timeout check` is there for
         // the rest.

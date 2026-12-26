@@ -329,7 +329,6 @@ pub fn reversed(
         let mut conn = link.borrow_mut();
         if conn.server.as_ref().is_none_or(|s| s.closing) {
             conn.fail(ErrorCode::InternalError);
-            conn.goaway();
         }
     }
     launch(&server, &link, transport, demux, output);
