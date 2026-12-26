@@ -181,8 +181,10 @@ class Client:
         time.sleep(0.15)
 
     def close(self):
-        for s in self.held:
+        # The newest first: who waits in a queue leaves before who it waits for.
+        for s in reversed(self.held):
             s.close()
+            time.sleep(0.05)
         self.held = []
         for p in self.processes:
             p.kill()
@@ -229,12 +231,12 @@ def cache(c):
 
 def queue(c):
     for _ in range(3):
-        c.later(b"GET /slow/700 HTTP/1.1\r\nhost: a\r\n\r\n", port="queue")
+        c.later(b"GET /slow/1500 HTTP/1.1\r\nhost: a\r\n\r\n", port="queue")
 
 
 def queued(c):
     queue(c)
-    time.sleep(2.5)
+    time.sleep(5.0)
 
 
 def idle(c):

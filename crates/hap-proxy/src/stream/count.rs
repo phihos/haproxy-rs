@@ -391,7 +391,10 @@ impl Stream<'_> {
         let shared = self.shared.clone();
         let assigned = self.assigned;
         let http = |proxy: usize| shared.proxies[proxy].mode == Mode::Http;
-        if self.status != 0 {
+        // An HTTP transaction which got no status has -1, which counts
+        // among the others.
+        let undecided = !self.no_status && (self.pipe.is_none() || self.http_seen.get());
+        if self.status != 0 || undecided {
             let at = class(self.status);
             if http(self.session.frontend) {
                 self.frontend(|c| c.responses[at] += 1);
