@@ -340,6 +340,12 @@ pub(super) async fn run<C: Client>(
 ) -> Outcome {
     // A service stands where a server does: it sees the `res` variables.
     stream.enter_response_scope();
+    // The client left while its body was awaited: the service is chosen but says nothing.
+    if stream.client_left {
+        stream.status = 400;
+        stream.back(|c| c.client_aborts += 1);
+        return Outcome::Close;
+    }
     let shared = stream.shared.clone();
     let timeout = stream.timeouts.client();
     let capacity = shared.message_capacity();
@@ -618,6 +624,8 @@ pub(super) async fn run<C: Client>(
                     stream.both(|c| c.failed_responses += 1);
                     stream.server_abort();
                 }
+                // What cannot be read is the client's error, not its leaving.
+                Err(RequestError::Invalid(_)) => stream.front(|c| c.failed_requests += 1),
                 // A client which leaves instead of sending the rest has aborted, however complete the
                 // answer.
                 Err(error) => {

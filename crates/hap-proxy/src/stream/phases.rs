@@ -286,8 +286,11 @@ async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Ou
     stick::request_rules(stream);
     stream.count_service();
     stream.record.request = stream.elapsed();
-    stream.record.queue = stream.record.request;
-    stream.record.connect = stream.record.request;
+    // A client which has left does not get as far as the service.
+    if !stream.client_left {
+        stream.record.queue = stream.record.request;
+        stream.record.connect = stream.record.request;
+    }
     if !log::request_processed(stream) {
         return answer(stream, client, Intercept::Error(500, *b"PR")).await;
     }
@@ -978,6 +981,7 @@ async fn hold_request<'a, C: Client>(
                         break;
                     }
                     Err(RequestError::Invalid(status)) => {
+                        stream.front(|c| c.failed_requests += 1);
                         stream.entities.gave_up(false);
                         return Err(Intercept::Error(status, *b"PR"));
                     }
