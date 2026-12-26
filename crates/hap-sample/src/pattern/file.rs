@@ -655,12 +655,23 @@ impl File {
     /// Puts the prepared generation `generation` in use and removes the older
     /// ones. `None` if it cannot be committed (`commit map`).
     pub fn commit(&self, generation: u32) -> Option<Retired> {
-        let mut contents = self.lock();
+        let contents = self.lock();
+        let prepared = contents.next.wrapping_sub(contents.current);
+        if generation.wrapping_sub(contents.current.wrapping_add(1)) >= prepared {
+            return None;
+        }
+        Self::put_in_use(contents, generation)
+    }
+
+    /// [`File::commit`] as a script has it (`pat_ref_commit`): any generation newer than the one in use,
+    /// also one which was given up.
+    pub fn commit_newer(&self, generation: u32) -> Option<Retired> {
+        Self::put_in_use(self.lock(), generation)
+    }
+
+    fn put_in_use(mut contents: MutexGuard<'_, Contents>, generation: u32) -> Option<Retired> {
         let current = contents.current;
-        let prepared = contents.next.wrapping_sub(current);
-        if generation.wrapping_sub(current.wrapping_add(1)) >= prepared
-            || generation.wrapping_sub(current) as i32 <= 0
-        {
+        if generation.wrapping_sub(current) as i32 <= 0 {
             return None;
         }
         let previous = contents

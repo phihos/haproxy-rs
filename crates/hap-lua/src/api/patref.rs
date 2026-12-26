@@ -102,7 +102,7 @@ fn commit(lua: &mut Lua) -> Outcome {
         return failed(lua, b"Nothing to do");
     };
     set_prepared(lua, held, None);
-    if patref.file.commit(generation).is_none() {
+    if patref.file.commit_newer(generation).is_none() {
         return failed(lua, b"Commit failed");
     }
     done(lua)
@@ -146,7 +146,8 @@ fn add_bulk(lua: &mut Lua) -> Outcome {
     let mut after = Value::Nil;
     while let Some((key, value)) = lua.next_entry(entries, after)? {
         after = key;
-        // C checks the types with `lua_type`, so numbers do not do.
+        // C checks the types with `lua_type`, so numbers do not do. It names them by their places from the
+        // top, which `luaL_argerror` takes one from in a method.
         let string = |lua: &mut Lua, value: Value, index: i64| match value {
             Value::Str(_) => Ok(c_bytes_of(lua, value)),
             other => {
@@ -157,10 +158,10 @@ fn add_bulk(lua: &mut Lua) -> Outcome {
             }
         };
         let (key, value) = if patref.file.two_columns {
-            let key = string(lua, key, -2)?;
-            (key, Some(string(lua, value, -1)?))
+            let key = string(lua, key, -3)?;
+            (key, Some(string(lua, value, -2)?))
         } else {
-            (string(lua, value, -1)?, None)
+            (string(lua, value, -2)?, None)
         };
         if let Err(message) = patref.load(generation, &key, value.as_deref()) {
             return failed(lua, &message);

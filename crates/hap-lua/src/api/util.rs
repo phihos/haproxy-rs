@@ -2,6 +2,7 @@
 //! dates, the statistics of the process and `Regex`.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 use hap_core::ip::{parse_net4, parse_net6};
 use hap_core::time::Tm;
@@ -9,7 +10,7 @@ use hap_sample::regex::{Captures, Regex};
 
 use super::core::{Outcome, add, c_string, not_served};
 use super::proxy::{class, returns, stat_table, world};
-use super::{Shared, c_bytes};
+use super::{Platform, Shared, c_bytes};
 use crate::error::LuaError;
 use crate::value::{TableRef, Value};
 use crate::vm::{Action, Lua};
@@ -21,9 +22,10 @@ enum Network {
     V6(Ipv6Addr, Ipv6Addr),
 }
 
-fn parse_addr(lua: &mut Lua, _: &Shared) -> Outcome {
+/// Names are asked of the system, as `PAT_MF_NO_DNS` does not keep C from it.
+fn parse_addr(lua: &mut Lua, platform: &dyn Platform) -> Outcome {
     let text = c_string(lua, 1)?;
-    let network = parse_net4(&text, |_| None)
+    let network = parse_net4(&text, |name| platform.resolve4(name))
         .map(|(address, mask)| Network::V4(address, mask))
         .or_else(|| {
             let (address, bits) = parse_net6(&text)?;
@@ -172,15 +174,23 @@ fn regex_run(lua: &mut Lua, matches: bool) -> Outcome {
     })))
 }
 
+/// `core.parse_addr`, which is the one function here to reach outside.
+pub(super) fn open_resolving(lua: &mut Lua, platform: Arc<dyn Platform>) -> Result<(), LuaError> {
+    let Value::Table(core) = lua.global("core")? else {
+        return Ok(());
+    };
+    let function = lua.create_function(Vec::new(), move |lua| parse_addr(lua, &*platform))?;
+    lua.set_field(core, "parse_addr", function)
+}
+
 /// Makes the global `Regex` and puts the functions into `core`.
 pub(super) fn open(lua: &mut Lua, data: &Shared, core: TableRef) -> Result<(), LuaError> {
-    let functions: [(&str, super::core::Method); 7] = [
+    let functions: [(&str, super::core::Method); 6] = [
         ("http_date", http_date),
         ("imf_date", imf_date),
         ("rfc850_date", rfc850_date),
         ("asctime_date", asctime_date),
         ("get_info", get_info),
-        ("parse_addr", parse_addr),
         ("match_addr", match_addr),
     ];
     for (name, function) in functions {

@@ -65,6 +65,10 @@ pub use world::{
 pub trait Platform: Send + Sync {
     /// The files, processes and time of the `os`, `io` and `package` libraries.
     fn system(&self) -> Box<dyn System>;
+    /// `gethostbyname`, for `core.parse_addr`.
+    fn resolve4(&self, _name: &[u8]) -> Option<std::net::Ipv4Addr> {
+        None
+    }
     /// Where `print` writes.
     fn print(&self, text: &[u8]);
     /// The CPU time of the calling thread in milliseconds, which the timeouts count.
@@ -516,6 +520,7 @@ impl State {
             shared.bool_as_integer = settings.bool_as_integer;
         }
         core::open(&mut lua, &data, id)?;
+        util::open_resolving(&mut lua, platform.clone())?;
         map::open(&mut lua, &data)?;
         let classes = txn::open(&mut lua, &data, keywords)?;
         lock(&data).classes = Some(classes);

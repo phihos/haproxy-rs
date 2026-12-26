@@ -33,6 +33,18 @@ impl Platform for Host {
         Box::new(Files)
     }
 
+    fn resolve4(&self, name: &[u8]) -> Option<std::net::Ipv4Addr> {
+        use std::net::{SocketAddr, ToSocketAddrs};
+        let name = std::str::from_utf8(name).ok().filter(|n| !n.is_empty())?;
+        let found = (name, 0).to_socket_addrs().ok()?;
+        found
+            .filter_map(|a| match a {
+                SocketAddr::V4(a) => Some(*a.ip()),
+                SocketAddr::V6(_) => None,
+            })
+            .next()
+    }
+
     fn print(&self, text: &[u8]) {
         let mut out = io::stdout().lock();
         // A script cannot be told that nobody reads.
