@@ -25,7 +25,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("LIBATOMIC", false),
     ("LIBCRYPT", false),
     ("LINUX_CAP", false),
-    ("LINUX_SPLICE", false),
+    ("LINUX_SPLICE", true),
     ("LINUX_TPROXY", false),
     ("LUA", true),
     ("MATH", false),
@@ -71,10 +71,10 @@ pub const RUNTIME_OPTIONS: &[(&str, bool)] = &[
     ("EPOLL", true),
     ("KQUEUE", false),
     ("EVPORTS", false),
-    ("SPLICE", false),
+    ("SPLICE", true),
     ("GETADDRINFO", false),
     ("REUSEPORT", false),
-    ("FAST-FORWARD", false),
+    ("FAST-FORWARD", true),
 ];
 
 /// Version of the OpenSSL whose behaviour is offered.

@@ -104,10 +104,9 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::CUM_REQ,
         Field::u32(COUNTER, load(&shared.logs.requests)),
     );
-    // Splicing is not there.
-    for at in [inf::PIPES_USED, inf::PIPES_FREE] {
-        set(at, Field::u32(GAUGE, 0));
-    }
+    let pipes = &shared.splicing.pipes;
+    set(inf::PIPES_USED, Field::u32(GAUGE, pipes.used().into()));
+    set(inf::PIPES_FREE, Field::u32(GAUGE, pipes.free().into()));
     let tls = &shared.tls.connections;
     set(
         inf::MAX_SSL_CONNS,
@@ -127,7 +126,7 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::SSL_CACHE_MISSES,
         Field::u32(COUNTER, sessions.misses.load(Ordering::Relaxed)),
     );
-    set(inf::MAXPIPES, Field::u32(LIMIT, 0));
+    set(inf::MAXPIPES, Field::u32(LIMIT, pipes.max().into()));
     let Rate {
         now: conns,
         max: max_conns,
@@ -249,7 +248,8 @@ fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     );
     // What goes out is not counted by thread.
     set(inf::TOTAL_BYTES_OUT, Field::u64(GAUGE, 0));
-    set(inf::TOTAL_SPLICED_BYTES_OUT, Field::u64(GAUGE, 0));
+    let spliced = shared.splicing.total_bytes();
+    set(inf::TOTAL_SPLICED_BYTES_OUT, Field::u64(GAUGE, spliced));
     set(inf::BYTES_OUT_RATE, Field::u64(RATE, 0));
     set(
         inf::DEBUG_COMMANDS_ISSUED,

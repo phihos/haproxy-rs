@@ -5,6 +5,7 @@
 use std::io;
 
 use hap_config::diag::Diagnostics;
+use hap_config::proxy::Caps;
 use hap_config::global::Global;
 
 /// The `maxconn` C always accepts to run with.
@@ -40,6 +41,51 @@ fn raise(fds: &mut dyn Descriptors, soft: u64, hard: u64) -> io::Result<(u64, u6
     Ok(old)
 }
 
+/// What the proxies with a splicing option may hold in pipes
+/// (`compute_ideal_maxpipes()`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PipeNeeds {
+    /// The sum of their frontends' `maxconn`.
+    front: i64,
+    /// The sum of their backends' `fullconn`.
+    back: i64,
+    /// Backends without one, which count the global `maxconn`.
+    back_unset: i64,
+    /// A frontend without `maxconn`.
+    unlimited: bool,
+}
+
+impl PipeNeeds {
+    /// Adds a proxy with any `option splice-*`.
+    pub fn add(&mut self, caps: Caps, max_conn: u32, full_conn: u32) {
+        if caps.contains(Caps::FE) {
+            self.front += i64::from(max_conn);
+            self.unlimited |= max_conn == 0;
+        }
+        if caps.contains(Caps::BE) {
+            self.back += i64::from(full_conn);
+            self.back_unset += i64::from(full_conn == 0);
+        }
+    }
+
+    /// The pipes wanted with a global `maxconn` of `max_conn`; -1 is no
+    /// limit.
+    fn ideal(&self, max_conn: i32) -> i64 {
+        let unlimited = self.unlimited || max_conn == 0 && self.back_unset != 0;
+        let back = self.back + self.back_unset * i64::from(max_conn);
+        // C adds in an `int`.
+        let mut pipes = i64::from((self.front as i32).max(back as i32));
+        if max_conn != 0 {
+            if pipes > i64::from(max_conn) || unlimited {
+                pipes = i64::from(max_conn);
+            }
+        } else if unlimited {
+            pipes = -1;
+        }
+        if pipes >= 4 { pipes / 4 } else { pipes }
+    }
+}
+
 /// What the limits are computed from.
 #[derive(Debug, Clone)]
 pub struct Input {
@@ -51,7 +97,9 @@ pub struct Input {
     pub memory: i32,
     pub ulimit_n: i32,
     pub fd_hard_limit: i32,
+    /// `maxpipes`; 0 is not given.
     pub max_pipes: i32,
+    pub pipe_needs: PipeNeeds,
     pub threads: i64,
     /// Descriptors of listeners and of the CLI frontend's connections.
     pub sockets: i64,
@@ -98,6 +146,7 @@ impl Input {
             ulimit_n: global.ulimit_n,
             fd_hard_limit: global.fd_hard_limit,
             max_pipes: global.max_pipes,
+            pipe_needs: PipeNeeds::default(),
             threads: threads as i64,
             sockets: listeners as i64 + frontend,
             strict: global.strict_limits,
@@ -108,6 +157,13 @@ impl Input {
             tls_sides: 0,
             max_ssl_conn: global.ssl.max_connections,
             ssl_cache_size: global.ssl.cache_size,
+        }
+    }
+
+    fn pipes(&self, max_conn: i32) -> i64 {
+        match self.max_pipes {
+            0 => self.pipe_needs.ideal(max_conn),
+            n => i64::from(n),
         }
     }
 
@@ -127,6 +183,7 @@ pub struct Limits {
     pub fd_hard_limit: i32,
     /// `maxsslconn`; 0 is no limit.
     pub max_ssl_conn: u32,
+    pub max_pipes: i32,
 }
 
 /// `round_2dig()`
@@ -140,7 +197,8 @@ fn round_two_digits(mut n: u32) -> u32 {
 }
 
 fn descriptors_needed(input: &Input, maxconn: i64) -> i64 {
-    RESERVED_FDS + input.sockets + 2 * maxconn + 2 * i64::from(input.max_pipes) + 3 * input.threads
+    let pipes = input.pipes(maxconn as i32);
+    RESERVED_FDS + input.sockets + 2 * maxconn + 2 * pipes + 3 * input.threads
 }
 
 /// `check_if_maxsock_permitted()`
@@ -178,11 +236,17 @@ pub fn compute(
     }
     let used = RESERVED_FDS + input.sockets + 3 * input.threads;
     let mut remain = i64::from(remain) - used;
-    let pipes = i64::from(input.max_pipes);
+    let pipes = input.pipes(input.maxconn);
     if pipes >= 0 && pipes * 2 < remain {
         remain -= pipes * 2;
     }
-    let ideal = (remain / 2).max(MIN_MAXCONN);
+    // Without a limit on the pipes, half of one for each connection.
+    let ideal = if pipes < 0 {
+        2 * remain / 5
+    } else {
+        remain / 2
+    };
+    let ideal = ideal.max(MIN_MAXCONN);
 
     let mut maxconn = input.maxconn;
     let mut max_ssl_conn = input.max_ssl_conn;
@@ -282,6 +346,7 @@ pub fn compute(
         maxsock: descriptors_needed(input, maxconn.into()),
         fd_hard_limit,
         max_ssl_conn,
+        max_pipes: input.pipes(maxconn) as i32,
     })
 }
 

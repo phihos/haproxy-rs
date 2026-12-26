@@ -213,6 +213,8 @@ pub struct Shared {
     /// hold, of those which track it.
     pub changes: Mutex<()>,
     pub global: Global,
+    /// The pipes, and what goes through them.
+    pub(crate) splicing: Arc<crate::splicing::Splicing>,
     /// The Lua states.
     pub(crate) lua: crate::lua::Engine,
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,

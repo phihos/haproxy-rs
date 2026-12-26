@@ -203,7 +203,7 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
         "<b>uptime = </b> {}d {}h{:02}m{:02}s; warnings = {warnings}<br>\n\
          <b>system limits:</b> memmax = {memory}; ulimit-n = {}<br>\n\
          <b>maxsock = </b> {}; <b>maxconn = </b> {max_connections}; <b>reached = </b> {}; \
-         <b>maxpipes = </b> 0<br>\n",
+         <b>maxpipes = </b> {}<br>\n",
         up / 86400,
         up % 86400 / 3600,
         up % 3600 / 60,
@@ -211,11 +211,14 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
         process.ulimit_n,
         process.max_sockets,
         totals.maxconn_reached,
+        shared.splicing.pipes.max(),
     );
     put!(out, text);
-    // Splicing, the bytes of each thread and tasks are not counted.
+    // The bytes of each thread and tasks are not counted.
+    let used = shared.splicing.pipes.used();
+    let made = used + shared.splicing.pipes.free();
     let text = format!(
-        "current conns = {connections}; current pipes = 0/0; conn rate = {}/sec; \
+        "current conns = {connections}; current pipes = {used}/{made}; conn rate = {}/sec; \
          bit rate = 0.000 kbps<br>\nRunning tasks: 0/0 (0 niced); idle = 100 %<br>\n",
         totals.conn_rate.now.read(shared.clock.now()),
     );

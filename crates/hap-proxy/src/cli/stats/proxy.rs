@@ -159,6 +159,24 @@ impl Line {
         }
     }
 
+    /// What HTTP/1 has passed through pipes: received and sent.
+    fn spliced(&mut self, counted: [u64; 2]) {
+        let mut at = PROXY.len();
+        for (group, ..) in EXTRA {
+            for &(name, _, _) in group {
+                let value = match name {
+                    "h1_spliced_bytes_in" => Some(counted[0]),
+                    "h1_spliced_bytes_out" => Some(counted[1]),
+                    _ => None,
+                };
+                if let Some(value) = value {
+                    self.fields[at] = count(value);
+                }
+                at += 1;
+            }
+        }
+    }
+
     /// The protocols' columns, which count nothing but the handshakes.
     fn protocols(&mut self, object: u8) {
         let mut at = PROXY.len();
@@ -364,6 +382,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64) -> Line {
         c.ssl_failed_handshakes,
     );
     line.http2(&c.h2);
+    line.spliced(c.spliced);
     line
 }
 
@@ -749,6 +768,7 @@ fn backend_line(shared: &Shared, at: usize, now: u64, selection: &Selection) -> 
         c.ssl_failed_handshakes,
     );
     line.http2(&c.h2);
+    line.spliced(c.spliced);
     line
 }
 

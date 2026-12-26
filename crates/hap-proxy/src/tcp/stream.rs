@@ -569,12 +569,19 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         independent: backend.options.on.contains(Flags::INDEPENDENT_STREAMS),
     };
     let tunnel = stream.timeouts.tunnel(&backend.timeouts);
+    let frontend = &shared.proxies[stream.session.frontend];
+    let when = [Direction::Request, Direction::Response].map(|from| {
+        shared
+            .splicing
+            .when(frontend, backend, from, false)
+    });
     let Some(pipe) = pipe(stream) else {
         return Next::End;
     };
     pipe.set_tunnel(tunnel);
     let server_fd = transport.as_raw_fd();
     pipe.connect(transport, timeouts);
+    pipe.splice(shared.splicing.clone(), when);
     stream.server_fd = Some(server_fd);
     stream.server_established();
     stream.observe(Observed::Connected);

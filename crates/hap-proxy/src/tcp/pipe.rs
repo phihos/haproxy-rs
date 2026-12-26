@@ -11,12 +11,15 @@
 use std::future::poll_fn;
 use std::io;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use hap_net::Transport;
+use hap_net::{Pipe as KernelPipe, SpliceHandle, Transport};
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::{Instant, sleep_until};
+
+use crate::splicing::{Splicing, Streamer, Taken, When};
 
 /// One of the two connections, which is also the direction of what it sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +124,14 @@ impl Buffer {
 struct End {
     io: Option<Transport>,
     received: Buffer,
+    /// What it has sent and is in a pipe of the kernel, on its way to the
+    /// other. Nothing more is read while there is some.
+    spliced: Option<KernelPipe>,
+    /// Its socket, where it can be spliced.
+    handle: Option<SpliceHandle>,
+    /// Under which condition what it sends is spliced.
+    when: When,
+    streamer: Streamer,
     /// How much of `received` a script has sent on already (`co_data`): it goes out although rules still
     /// look, and they see only what comes after it.
     forwarded: usize,
@@ -152,7 +163,13 @@ impl End {
         self.eos || self.aborted
     }
 
+    /// Whether all it has sent has been passed on.
+    fn all_gone(&self) -> bool {
+        self.received.is_empty() && self.spliced.is_none()
+    }
+
     fn discard(&mut self) {
+        self.spliced = None;
         self.received.clear();
         self.forwarded = 0;
     }
@@ -202,6 +219,8 @@ pub struct Pipe {
     /// Room for what a filter adds is kept free of what the sides send.
     reserved: [bool; 2],
     tunnel: Option<Duration>,
+    /// Set once both connections are there and something may be spliced.
+    splicing: Option<Arc<Splicing>>,
     /// Who ended it first, as the first letter of a termination state: `C`
     /// and `S` for the connection of the client or server failing, `c` and `s`
     /// for a timeout of theirs.
@@ -238,6 +257,7 @@ impl Pipe {
             filtered: [false; 2],
             reserved: [false; 2],
             tunnel: None,
+            splicing: None,
             cause: None,
         }
     }
@@ -428,6 +448,109 @@ impl Pipe {
         self.settle();
     }
 
+    /// Passes through a pipe what the sides send, as `when` says of the
+    /// client's and the server's bytes, once nothing holds them.
+    pub fn splice(&mut self, splicing: Arc<Splicing>, when: [When; 2]) {
+        if when == [When::Never; 2] {
+            return;
+        }
+        for (end, when) in [&mut self.client, &mut self.server].into_iter().zip(when) {
+            end.handle = end.io.as_ref().and_then(Transport::splice_handle);
+            end.when = when;
+        }
+        // Both ends have to be raw.
+        if self.client.handle.is_some() && self.server.handle.is_some() {
+            self.splicing = Some(splicing);
+        }
+    }
+
+    /// Whether what `side` sends next goes through a pipe.
+    fn splices(&self, side: Side) -> bool {
+        let end = self.end(side);
+        let held = match side {
+            Side::Client => self.request_held,
+            Side::Server => self.response_held,
+        };
+        self.splicing.is_some()
+            && match end.when {
+                When::Never => false,
+                When::Always => true,
+                When::Streamer => end.streamer.fast(),
+            }
+            && !held
+            && !self.filtered[side as usize]
+            && end.received.is_empty()
+            && !self.end(side.other()).shut
+    }
+
+    /// Splices what has arrived from `side` into a pipe. `None` where it is
+    /// to be copied instead.
+    fn poll_splice(&mut self, side: Side, cx: &mut Context<'_>) -> Option<bool> {
+        let splicing = self.splicing.clone()?;
+        let handle = self.end(side).handle.clone()?;
+        let taken = match splicing.poll_take(cx, &handle, u64::MAX) {
+            Poll::Pending => return Some(false),
+            Poll::Ready(taken) => taken,
+        };
+        let size = self.bufsize;
+        let limit = size - self.reserve;
+        let end = self.end_mut(side);
+        match taken {
+            Taken::Data(pipe) => {
+                end.total += pipe.len() as u64;
+                end.streamer.received(pipe.len(), size, limit);
+                end.last_read = Some(Instant::now());
+                end.spliced = Some(pipe);
+            }
+            // Neither is tried again for this direction.
+            Taken::NoPipe | Taken::Unsupported => {
+                end.when = When::Never;
+                return None;
+            }
+            Taken::Closed => {
+                if let Some(io) = &mut end.io {
+                    io.set_linger_risk(false);
+                }
+                self.eos(side);
+            }
+            Taken::Failed(_) => self.error(side),
+        }
+        Some(true)
+    }
+
+    /// Writes to `side` what is in the pipe from the other one. True if
+    /// something happened.
+    fn poll_drain(&mut self, side: Side, cx: &mut Context<'_>) -> bool {
+        let (end, peer) = self.ends(side);
+        let (Some(pipe), Some(handle)) = (&mut peer.spliced, &end.handle) else {
+            return false;
+        };
+        if end.shut {
+            return false;
+        }
+        match pipe.poll_drain(cx, handle) {
+            Poll::Pending => {
+                end.blocked.get_or_insert_with(Instant::now);
+                false
+            }
+            Poll::Ready(Ok(n)) => {
+                end.written += n as u64;
+                end.blocked = (!pipe.is_empty()).then(Instant::now);
+                if pipe.is_empty() {
+                    peer.spliced = None;
+                }
+                if !end.timeouts.independent {
+                    end.last_read = Some(Instant::now());
+                }
+                true
+            }
+            Poll::Ready(Err(_)) => {
+                self.error(side);
+                true
+            }
+        }
+    }
+
     /// Takes the client's connection back, with what it has sent.
     pub fn into_client(self) -> (Option<Transport>, Vec<u8>) {
         let received = self.client.received.data().to_vec();
@@ -479,7 +602,10 @@ impl Pipe {
 
     fn read_deadline(&self, side: Side) -> Option<Instant> {
         let end = self.end(side);
-        let waiting = end.io.is_some() && !end.ended() && end.received.len() < self.limit(side);
+        let waiting = end.io.is_some()
+            && !end.ended()
+            && end.spliced.is_none()
+            && end.received.len() < self.limit(side);
         let since = end.last_read.filter(|_| waiting)?;
         Some(since + self.idle_timeout(side)?)
     }
@@ -573,8 +699,7 @@ impl Pipe {
                 if !held && end.ended() && !peer.shut {
                     peer.shut_wanted = true;
                 }
-                if peer.shut_wanted && !peer.shut && end.received.is_empty() && !end.held_by_filter
-                {
+                if peer.shut_wanted && !peer.shut && end.all_gone() && !end.held_by_filter {
                     self.shut(other);
                 }
                 // Nothing more can be written to `side`, so what the other one
@@ -602,10 +727,23 @@ impl Pipe {
         let mut progressed = false;
         loop {
             let limit = self.limit(side);
+            let timer = self.splicing.as_ref().map(|s| s.idle_timer());
             let end = self.end_mut(side);
-            if end.ended() || end.received.len() >= limit {
+            if end.ended() || end.spliced.is_some() || end.received.len() >= limit {
                 return progressed;
             }
+            if let Some(timer) = timer
+                && end.received.is_empty()
+            {
+                end.streamer.pause(timer);
+            }
+            if self.splices(side)
+                && let Some(happened) = self.poll_splice(side, cx)
+            {
+                return progressed | happened;
+            }
+            let (size, reserve) = (self.bufsize, self.reserve);
+            let end = self.end_mut(side);
             let Some(io) = &mut end.io else {
                 return progressed;
             };
@@ -620,6 +758,7 @@ impl Pipe {
                     }
                     end.total += n as u64;
                     end.received.filled(n);
+                    end.streamer.received(n, size, size - reserve);
                     end.last_read = Some(Instant::now());
                     progressed = true;
                 }
@@ -662,7 +801,11 @@ impl Pipe {
             Side::Client => self.response_held || self.filtered[Side::Server as usize],
             Side::Server => self.request_held || self.filtered[Side::Client as usize],
         };
-        let mut progressed = false;
+        // What is in a pipe was there first.
+        let mut progressed = self.poll_drain(side, cx);
+        if self.end(side.other()).spliced.is_some() {
+            return progressed;
+        }
         loop {
             let (end, peer) = self.ends(side);
             let ready = if held {

@@ -23,6 +23,7 @@ use tokio::io::{AsyncRead, AsyncWrite, Interest, ReadBuf};
 use crate::connect::{KeepAlive, PortLease};
 use crate::options::{Ending, Probe, SocketOptions};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
+use crate::splice::SpliceHandle;
 use crate::sys;
 use crate::tls::{self, HandshakeError, Tls};
 
@@ -79,7 +80,8 @@ impl Detached {
 /// runtime.
 #[derive(Debug)]
 pub struct Transport {
-    io: AsyncFd<Socket>,
+    /// Shared only with a [`SpliceHandle`], which does not keep it open.
+    io: Arc<AsyncFd<Socket>>,
     inet: bool,
     /// Closing resets the connection (`FD_LINGER_RISK`), unless the peer has
     /// closed its side.
@@ -101,7 +103,7 @@ impl Transport {
         // stays open and the same for as long as the `AsyncFd`.
         let io = unsafe { AsyncFd::register(socket) }?;
         Ok(Self {
-            io,
+            io: Arc::new(io),
             inet,
             linger_risk: false,
             more: None,
@@ -118,6 +120,14 @@ impl Transport {
 
     pub(crate) fn socket(&self) -> &Socket {
         self.io.get_ref()
+    }
+
+    /// What splices to or from the socket, unless what it carries is not
+    /// what the streams see (TLS).
+    pub fn splice_handle(&self) -> Option<SpliceHandle> {
+        self.tls
+            .is_none()
+            .then(|| SpliceHandle(Arc::downgrade(&self.io)))
     }
 
     pub fn is_inet(&self) -> bool {
@@ -138,6 +148,8 @@ impl Transport {
         // SAFETY: `this` is never used or dropped again, so `io` is moved out
         // exactly once; the fields left behind own nothing.
         let io = unsafe { std::ptr::read(&this.io) };
+        // A handle holds it only while it is polled, which is not now.
+        let io = Arc::into_inner(io).expect("nothing else holds the socket");
         Detached {
             socket: io.into_inner(),
             inet,

@@ -193,6 +193,8 @@ pub struct Frontend {
     pub h3_sessions: u64,
     /// What HTTP/2 connections count, in the order of their columns.
     pub h2: [u64; H2_COUNTERS],
+    /// What its HTTP/1 connections have received and sent through pipes.
+    pub spliced: [u64; 2],
     /// Requests other than HTTP, then by HTTP version.
     pub requests: [u64; 4],
     pub conn_rate: Rate,
@@ -265,6 +267,8 @@ pub struct Backend {
     pub compressed_responses: u64,
     /// What HTTP/2 connections to the servers count.
     pub h2: [u64; H2_COUNTERS],
+    /// As [`Frontend`]'s, of the connections to the servers.
+    pub spliced: [u64; 2],
     /// TLS handshakes with the servers, as [`Frontend`] counts them.
     pub ssl_sessions: u64,
     pub ssl_reused_sessions: u64,

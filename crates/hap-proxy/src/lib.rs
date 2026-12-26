@@ -58,6 +58,7 @@ mod server;
 mod service;
 mod services;
 mod session;
+mod splicing;
 mod spop;
 mod stick;
 mod stream;
@@ -120,6 +121,8 @@ pub enum Owner {
 /// What start-up knows of the process, which `show info` reports.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProcessInfo {
+    /// `maxpipes`
+    pub max_pipes: u32,
     /// The descriptor limit in force (`Ulimit-n`).
     pub ulimit_n: u64,
     /// `global.maxsock`
@@ -326,6 +329,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         peers,
         jwt,
         quic: quic::Quic::new(&global),
+        splicing: Arc::new(splicing::Splicing::new(&global, setup.process.max_pipes)),
         changes: Mutex::new(()),
         lua: lua::Engine::new(std::mem::take(&mut setup.lua)),
         default_filters: std::mem::take(&mut setup.default_filters),

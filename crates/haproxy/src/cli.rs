@@ -71,6 +71,8 @@ pub struct Options {
     pub master_cli: Vec<OsString>,
     /// `-dp`, `-de`, `-dS`, `-dG`, `-dR`, `-dF`, `-dV`
     pub switches: Switches,
+    /// `-dZ`
+    pub no_zero_copy: bool,
 }
 
 /// Why the command line ends the process.
@@ -154,8 +156,9 @@ pub fn parse(args: &[OsString], diag: &mut Diagnostics) -> Result<Options, Stop>
             (b'd', b'R') => options.switches.disabled.push("REUSEPORT"),
             (b'd', b'F') => options.switches.disabled.push("FAST-FORWARD"),
             (b'd', b'V') => options.switches.ssl_verify_none = true,
+            (b'd', b'Z') => options.no_zero_copy = true,
             // Settings for mechanisms that do not exist here yet.
-            (b'd', b'Z' | b'T') => {}
+            (b'd', b'T') => {}
             (b'd', b'd') => options.dumpable = true,
             (b'd', b'I') => options.insecure_fork = true,
             (b'V', _) => options.verbose = true,

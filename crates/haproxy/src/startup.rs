@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
 use hap_config::global::Global;
+use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Mode, Proxies};
 use hap_config::sections::cache::CacheSection;
 use hap_config::sections::http_errors::HttpErrors;
@@ -159,6 +160,15 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     // and have their descriptors besides.
     let of_sections = peers.list.iter().filter(|p| p.frontend.is_some());
     input.sockets += of_sections.map(|p| 3 * p.peers.len() as i64).sum::<i64>();
+    let splicing = Flags::SPLICE_REQUEST | Flags::SPLICE_RESPONSE | Flags::SPLICE_AUTO;
+    for proxy in proxies.list.iter() {
+        if proxy.options.on.intersects(splicing) {
+            let full_conn = proxy.connections.full_conn;
+            input
+                .pipe_needs
+                .add(proxy.caps, proxy.max_conn, full_conn);
+        }
+    }
     let enabled = || proxies.list.iter().filter(|p| !p.disabled);
     let binds = enabled().any(|p| p.binds.iter().any(|b| b.tls.enabled));
     let servers = enabled().any(|p| p.servers.iter().any(|s| s.settings.ssl.enabled == 1));
@@ -409,6 +419,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let info = ProcessInfo {
         ulimit_n: u64::try_from(ulimit_n).unwrap_or(0),
         max_sockets: u64::try_from(limits.maxsock).unwrap_or(0),
+        max_pipes: u32::try_from(limits.max_pipes).unwrap_or(0),
         hard_max_conn: max_conn,
         memory_mb: u64::try_from(input.memory).unwrap_or(0),
         warnings: diag.warnings(),
