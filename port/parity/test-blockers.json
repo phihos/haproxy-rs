@@ -1,13 +1,13 @@
 [
  {
-  "alone": 10,
+  "alone": 9,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/proxy/cli_purge_backend.vtc",
    "reg-tests/cli/httpclient_no_headers.vtc",
-   "reg-tests/cli/show_commands.vtc"
+   "reg-tests/cli/show_commands.vtc",
+   "reg-tests/connection/tcp_md5_signature.vtc"
   ],
-  "tests": 10
+  "tests": 9
  },
  {
   "alone": 4,
@@ -18,16 +18,6 @@
    "reg-tests/ssl/tls13_0rtt_stateful.vtc"
   ],
   "tests": 4
- },
- {
-  "alone": 3,
-  "cause": "feature LINUX_SPLICE",
-  "examples": [
-   "reg-tests/http-messaging/http_bodyless_spliced_response.vtc",
-   "reg-tests/http-messaging/http_splicing.vtc",
-   "reg-tests/http-messaging/http_splicing_chunk.vtc"
-  ],
-  "tests": 3
  },
  {
   "alone": 2,
