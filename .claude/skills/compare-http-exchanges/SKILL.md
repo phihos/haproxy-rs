@@ -38,6 +38,12 @@ connections at accept, the process's sessions only once the accept has kept them
 `bind` line of its own with `{fe}`. The sandbox has no IPv6 sockets: give IPv6 sources with `set-src` or a PROXY line.
 There is no `ss`; see which socket options both set with `strace -f -e trace=setsockopt`.
 
+## Variables
+
+`scripts/vars.py SEED...` (ranges as `1-200`, about 2 s a seed) draws rules on every scope for eight frontends each,
+with `tune.vars` limits, keep-alive requests and early ends, and diffs answers and log lines. C's order of
+`dump_all_vars` is random: ask for one name. `-dM0` on the reference makes its runs repeat.
+
 ## Fetches about connections, streams and messages
 
 `scripts/connfetch.py` asks both for the value of each such fetch over HTTP/1, HTTP/2 and HTTP/3 clients, HTTP/1 and

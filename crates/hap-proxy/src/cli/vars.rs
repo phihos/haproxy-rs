@@ -40,6 +40,8 @@ struct CommandLine<'a> {
     shared: &'a Shared,
     /// `%rt`: a line which is formatted without a stream counts as a request.
     request: u32,
+    /// The `sess` variables of the session C makes for a format string.
+    session: Option<hap_sample::vars::Vars>,
 }
 
 impl Context for CommandLine<'_> {
@@ -126,7 +128,7 @@ impl Context for CommandLine<'_> {
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
         let mut scopes = VarScopes {
             proc: &mut self.shared.proc_vars.lock(),
-            sess: None,
+            sess: self.session.as_mut(),
             txn: None,
             reqres: None,
             check: None,
@@ -303,6 +305,7 @@ fn set(client: &mut Client, args: &Args<'_>) -> Answer {
     let mut context = CommandLine {
         shared: &shared,
         request: 0,
+        session: None,
     };
     let cli = hap_sample::Proxy {
         name: b"CLI",
@@ -324,6 +327,7 @@ fn set(client: &mut Client, args: &Args<'_>) -> Answer {
         VarValue::Format(format) => {
             // Its session counts as a connection, its line as a request.
             shared.totals.lock().connections += 1;
+            context.session = Some(Default::default());
             context.request = shared.logs.requests.fetch_add(1, Ordering::Relaxed);
             Some(Data::Str(format.render(&mut context, bufsize)))
         }

@@ -25,6 +25,8 @@ struct Parsing<'a> {
     bufsize: usize,
     vars: &'a mut Vars,
     limits: VarLimits,
+    /// The `sess` variables of the session C makes for a format string.
+    session: Option<Vars>,
 }
 
 impl SampleContext for Parsing<'_> {
@@ -66,7 +68,7 @@ impl SampleContext for Parsing<'_> {
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
         let mut scopes = VarScopes {
             proc: self.vars,
-            sess: None,
+            sess: self.session.as_mut(),
             txn: None,
             reqres: None,
             check: None,
@@ -92,6 +94,7 @@ fn parsing<'a>(context: &'a mut Context) -> Parsing<'a> {
         bufsize: tune.bufsize as usize,
         vars: &mut context.proxies.sample.vars,
         limits,
+        session: None,
     }
 }
 
@@ -163,7 +166,7 @@ pub(crate) fn cli_variable(
     let mentioned = std::mem::take(&mut context.proxies.sample.vars)
         .entries()
         .into_iter()
-        .map(|(name, _)| VarDesc::new(Scope::Proc, false, name))
+        .filter_map(|(name, ..)| name.map(|n| VarDesc::new(Scope::Proc, false, n)))
         .collect();
     if var.scope != Scope::Proc {
         let tail = [name, b"', only scope 'proc' is permitted here."].concat();
@@ -184,7 +187,10 @@ fn store(context: &mut Context, var: &VarDesc, conditions: u32, value: &VarValue
     let mut parsing = parsing(context);
     let bufsize = parsing.bufsize;
     let data = match value {
-        VarValue::Format(format) => Some(Data::Str(format.render(&mut parsing, bufsize))),
+        VarValue::Format(format) => {
+            parsing.session = Some(Vars::default());
+            Some(Data::Str(format.render(&mut parsing, bufsize)))
+        }
         VarValue::Expression(expr) => {
             let mut sample = Sample::new(opt::DIR_REQ | opt::FINAL);
             expr.process(&mut sample, &mut parsing)

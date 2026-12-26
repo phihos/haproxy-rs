@@ -28,6 +28,8 @@ pub struct CheckContext<'a> {
     pub thread: crate::runtime::ThreadInfo,
     /// The variables of the `check` scope.
     pub vars: Vars,
+    /// Those of the session C makes for a check run.
+    session_vars: Vars,
     /// Our end and the server's of the connection of the check.
     pub local: Option<SocketAddr>,
     pub peer: Option<SocketAddr>,
@@ -57,6 +59,7 @@ impl<'a> CheckContext<'a> {
             server,
             thread,
             vars: Vars::default(),
+            session_vars: Vars::default(),
             local: None,
             peer: None,
             response: None,
@@ -255,7 +258,7 @@ impl Context for CheckContext<'_> {
     fn with_vars(&mut self, f: &mut dyn FnMut(&mut VarScopes<'_>, &VarLimits)) {
         let mut scopes = VarScopes {
             proc: &mut self.shared.proc_vars.lock(),
-            sess: None,
+            sess: Some(&mut self.session_vars),
             txn: None,
             reqres: None,
             check: Some(&mut self.vars),

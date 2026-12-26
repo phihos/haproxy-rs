@@ -28,6 +28,8 @@
 use crate::sample::{Data, Sample};
 use hap_core::msg;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use xxhash_rust::xxh3::xxh3_64;
 
 /// `sizeof(struct var)` of the C build, which the size limits count.
@@ -188,38 +190,105 @@ pub struct VarLimits {
 
 #[derive(Debug, Clone)]
 struct Var {
-    name: Vec<u8>,
+    /// Lost when a variable which is kept is unset (`var_clear`).
+    name: Option<Vec<u8>>,
     /// `None` when unset but kept.
     data: Option<Data>,
     permanent: bool,
+    /// The first eight bytes of C's union of values, which a boolean left in
+    /// place of a value that does not fit reads.
+    bits: i64,
 }
 
-/// The variables of one owner, and the bytes its limit counts.
-#[derive(Debug, Clone, Default)]
+/// A variable as it is dumped: its name, unless lost, its hash and its value.
+pub type Entry<'a> = (Option<&'a [u8]>, u64, Option<&'a Data>);
+
+/// A count of bytes which other lists add to and take from.
+type Count = Arc<AtomicU64>;
+
+/// The lists whose counts include the variables of a narrower one.
+const TXN: usize = 0;
+const SESS: usize = 1;
+const PROC: usize = 2;
+
+/// The variables of one owner, and the bytes its limit counts. Dropping a list
+/// takes its variables off the counts of the wider ones (`vars_prune`).
+#[derive(Debug, Default)]
 pub struct Vars {
     map: HashMap<u64, Var>,
-    size: u64,
+    /// Made once something is counted.
+    size: Option<Count>,
+    /// What the wider lists count of this one's variables.
+    owed: [Option<(Count, u64)>; 3],
+    /// Of the list which the `req` and `res` scopes share: whether it holds
+    /// the latter.
+    response: bool,
+}
+
+impl Drop for Vars {
+    fn drop(&mut self) {
+        for (count, bytes) in self.owed.iter().flatten() {
+            count.fetch_sub(*bytes, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Vars {
-    pub fn size(&self) -> u64 {
-        self.size
+    /// The list of the `res` variables of a stream.
+    pub fn of_response() -> Vars {
+        let mut list = Vars::default();
+        list.response = true;
+        list
     }
 
-    /// The names and values, in the order C walks its four trees: by the
-    /// hash's last two bits, then the hash. C seeds its hash at random, so the
-    /// order means nothing.
-    pub fn entries(&self) -> Vec<(&[u8], Option<&Data>)> {
+    pub fn holds_response(&self) -> bool {
+        self.response
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size.as_ref().map_or(0, |s| s.load(Ordering::Relaxed))
+    }
+
+    fn count(&mut self) -> &Count {
+        self.size.get_or_insert_default()
+    }
+
+    /// Notes that `count`, of a wider list, has taken `diff` bytes of this one.
+    fn owe(&mut self, which: usize, count: Count, diff: i64) {
+        let (_, bytes) = self.owed[which].get_or_insert((count, 0));
+        *bytes = bytes.wrapping_add_signed(diff);
+    }
+
+    /// The names, hashes and values, in the order C walks its four trees: by
+    /// the hash's last two bits, then the hash. C seeds its hash at random, so
+    /// the order means nothing.
+    pub fn entries(&self) -> Vec<Entry<'_>> {
         let mut all: Vec<(&u64, &Var)> = self.map.iter().collect();
         all.sort_unstable_by_key(|&(&hash, _)| (hash % 4, hash));
         all.into_iter()
-            .map(|(_, v)| (&v.name[..], v.data.as_ref()))
+            .map(|(&hash, v)| (v.name.as_deref(), hash, v.data.as_ref()))
             .collect()
     }
 
     /// The value of a variable that is set.
     pub fn get(&self, hash: u64) -> Option<&Data> {
         self.map.get(&hash)?.data.as_ref()
+    }
+}
+
+/// What storing `data` leaves of the bits `old`: a string's are its length.
+fn overwritten(old: i64, data: &Data) -> i64 {
+    let low = |bytes: &[u8]| {
+        let mut all = old.to_le_bytes();
+        all.iter_mut().zip(bytes).for_each(|(a, b)| *a = *b);
+        i64::from_le_bytes(all)
+    };
+    match data {
+        Data::Bool(v) | Data::Sint(v) => *v,
+        Data::Str(b) | Data::Bin(b) => b.len() as i64,
+        Data::Ipv4(a) => low(&a.octets()),
+        Data::Ipv6(a) => low(&a.octets()),
+        Data::Meth(m) => low(&[m.method as u8]),
     }
 }
 
@@ -263,7 +332,19 @@ pub struct VarScopes<'a> {
 }
 
 impl VarScopes<'_> {
+    /// The list in which `scope` is looked up, if it is there at this point
+    /// (`get_vars`, and the check of the list's own scope).
     pub(crate) fn list(&mut self, scope: Scope) -> Option<&mut Vars> {
+        let list = self.owner(scope)?;
+        match scope {
+            Scope::Req if list.response => None,
+            Scope::Res if !list.response => None,
+            _ => Some(list),
+        }
+    }
+
+    /// The list which keeps the variables of `scope`.
+    fn owner(&mut self, scope: Scope) -> Option<&mut Vars> {
         match scope {
             Scope::Proc => Some(self.proc),
             Scope::Sess => self.sess.as_deref_mut(),
@@ -280,7 +361,7 @@ impl VarScopes<'_> {
         let txn = narrow || scope == Scope::Txn;
         let sess = txn || matches!(scope, Scope::Sess | Scope::Check);
         let over = |list: &Option<&mut Vars>, limit: u64| {
-            limit != 0 && list.as_ref().is_some_and(|v| v.size + size > limit)
+            limit != 0 && list.as_ref().is_some_and(|v| v.size() + size > limit)
         };
         if (narrow && over(&self.reqres, limits.reqres))
             || (txn && over(&self.txn, limits.txn))
@@ -288,7 +369,7 @@ impl VarScopes<'_> {
             || (scope == Scope::Check && over(&self.check, limits.check))
             || [limits.proc, limits.global]
                 .iter()
-                .any(|&limit| limit != 0 && self.proc.size + size > limit)
+                .any(|&limit| limit != 0 && self.proc.size() + size > limit)
         {
             return false;
         }
@@ -296,29 +377,39 @@ impl VarScopes<'_> {
         true
     }
 
+    /// Adds `diff` to the count of the list of `scope` and to those of the
+    /// wider ones, where they have a limit (`var_accounting_diff`).
     fn account(&mut self, scope: Scope, diff: i64, limits: &VarLimits) {
         let narrow = matches!(scope, Scope::Req | Scope::Res);
-        let txn = narrow || scope == Scope::Txn;
-        let sess = txn || matches!(scope, Scope::Sess | Scope::Check);
-        let add = |list: Option<&mut Vars>| {
-            if let Some(v) = list {
-                v.size = v.size.wrapping_add_signed(diff);
-            }
+        let own = match scope {
+            Scope::Req | Scope::Res => limits.reqres,
+            Scope::Txn => limits.txn,
+            Scope::Sess => limits.sess,
+            Scope::Check => limits.check,
+            Scope::Proc => limits.proc | limits.global,
         };
-        if narrow && limits.reqres != 0 {
-            add(self.reqres.as_deref_mut());
+        if own != 0
+            && let Some(list) = self.owner(scope)
+        {
+            list.count().fetch_add(diff as u64, Ordering::Relaxed);
         }
-        if txn && limits.txn != 0 {
-            add(self.txn.as_deref_mut());
-        }
-        if sess && limits.sess != 0 {
-            add(self.sess.as_deref_mut());
-        }
-        if scope == Scope::Check && limits.check != 0 {
-            add(self.check.as_deref_mut());
-        }
-        if limits.proc != 0 || limits.global != 0 {
-            add(Some(self.proc));
+        let txn = self
+            .txn
+            .as_deref_mut()
+            .filter(|_| narrow && limits.txn != 0);
+        let txn = txn.map(|v| v.count().clone());
+        let below_sess = narrow || matches!(scope, Scope::Txn | Scope::Check);
+        let sess = (self.sess.as_deref_mut()).filter(|_| below_sess && limits.sess != 0);
+        let sess = sess.map(|v| v.count().clone());
+        let proc = (scope != Scope::Proc && (limits.proc | limits.global) != 0)
+            .then(|| self.proc.count().clone());
+        for (which, count) in [(TXN, txn), (SESS, sess), (PROC, proc)] {
+            if let Some(count) = count {
+                count.fetch_add(diff as u64, Ordering::Relaxed);
+                if let Some(list) = self.owner(scope) {
+                    list.owe(which, count, diff);
+                }
+            }
         }
     }
 
@@ -361,9 +452,10 @@ impl VarScopes<'_> {
                 list.map.insert(
                     desc.hash,
                     Var {
-                        name: desc.name.clone(),
+                        name: Some(desc.name.clone()),
                         data: None,
                         permanent: flags & cond::PERMANENT != 0,
+                        bits: 0,
                     },
                 );
             }
@@ -397,17 +489,25 @@ impl VarScopes<'_> {
         self.account(desc.scope, -(old_size as i64), limits);
         let new_size = data.map_or(0, value_size);
         let fits = new_size == 0 || self.reserve(desc.scope, new_size, limits);
-        // Without room the variable becomes a boolean, which takes none.
-        let value = if fits {
-            data.cloned()
-        } else {
-            Some(Data::Bool(0))
-        };
         if let Some(var) = self
             .list(desc.scope)
             .and_then(|l| l.map.get_mut(&desc.hash))
         {
-            var.data = value;
+            // Without room the variable becomes a boolean, which takes none
+            // and reads the bits which were there; a method is stored first.
+            var.data = match data {
+                Some(data) if !fits => {
+                    if matches!(data, Data::Meth(_)) {
+                        var.bits = overwritten(var.bits, data);
+                    }
+                    Some(Data::Bool(var.bits))
+                }
+                Some(data) => {
+                    var.bits = overwritten(var.bits, data);
+                    Some(data.clone())
+                }
+                None => None,
+            };
         }
         fits
     }
@@ -424,6 +524,7 @@ impl VarScopes<'_> {
             return true;
         };
         let mut size = var.data.take().as_ref().map_or(0, value_size);
+        var.name = None;
         if !var.permanent {
             list.map.remove(&desc.hash);
             size += VAR_SIZE;
@@ -442,8 +543,13 @@ pub fn fetch(
     default: Option<&[u8]>,
 ) -> bool {
     let mut found = false;
+    // Only the streams of SPOE agents have a parent, whose variables are not
+    // served; for any other there is no list.
+    if desc.parent {
+        return false;
+    }
     ctx.with_vars(&mut |scopes, _| {
-        if !desc.parent && scopes.list(desc.scope).is_none() {
+        if scopes.list(desc.scope).is_none() {
             return;
         }
         if let Some(data) = scopes.get(desc) {
@@ -494,9 +600,73 @@ mod tests {
         assert!(s.set(&a, Some(&Data::Str(b"1234".to_vec())), 0, &limits));
         assert!(!s.set(&b, Some(&Data::Str(b"x".to_vec())), 0, &limits));
         assert_eq!(s.get(&b), Some(Data::Bool(0)));
+        // What was there gives the value of such a boolean.
+        assert!(!s.set(&a, Some(&Data::Str(vec![b'x'; 5000])), 0, &limits));
+        assert_eq!(s.get(&a), Some(Data::Bool(4)));
+        assert!(s.set(&a, Some(&Data::Str(b"1234".to_vec())), 0, &limits));
         assert!(!s.set(&a, Some(&Data::Sint(1)), cond::IFNOTEXISTS, &limits));
         assert!(s.unset(&a, &limits));
         assert_eq!(s.sess.as_ref().map(|v| v.size()), Some(VAR_SIZE));
         assert_eq!(s.txn.as_ref().map(|v| v.size()), Some(0));
+    }
+
+    #[test]
+    fn a_kept_variable_loses_its_name() {
+        let mut proc = Vars::default();
+        let limits = VarLimits::default();
+        let desc = VarDesc::parse(b"proc.a").expect("name");
+        assert!(proc.declare(&desc, &limits));
+        assert_eq!(proc.entries()[0].0, Some(&b"a"[..]));
+        let mut s = VarScopes {
+            proc: &mut proc,
+            sess: None,
+            txn: None,
+            reqres: None,
+            check: None,
+        };
+        assert!(s.unset(&desc, &limits));
+        assert!(s.set(&desc, Some(&Data::Sint(1)), 0, &limits));
+        assert_eq!(proc.entries()[0].0, None);
+    }
+
+    #[test]
+    fn one_list_for_request_and_response() {
+        let (mut proc, mut sess, mut txn, mut reqres) = <(Vars, Vars, Vars, Vars)>::default();
+        let limits = VarLimits {
+            proc: 4096,
+            sess: 4096,
+            txn: 4096,
+            ..VarLimits::default()
+        };
+        let mut s = VarScopes {
+            proc: &mut proc,
+            sess: Some(&mut sess),
+            txn: Some(&mut txn),
+            reqres: Some(&mut reqres),
+            check: None,
+        };
+        let [req, res, kept] =
+            [&b"req.a"[..], b"res.a", b"txn.a"].map(|n| VarDesc::parse(n).expect("name"));
+        let value = Data::Sint(1);
+        assert!(s.set(&req, Some(&value), 0, &limits));
+        assert!(!s.set(&res, Some(&value), 0, &limits));
+        assert!(!s.unset(&res, &limits));
+        assert!(s.set(&kept, Some(&value), 0, &limits));
+        reqres = Vars::of_response();
+        assert_eq!(
+            (txn.size(), sess.size(), proc.size()),
+            (VAR_SIZE, VAR_SIZE, VAR_SIZE)
+        );
+        let mut s = VarScopes {
+            proc: &mut proc,
+            sess: Some(&mut sess),
+            txn: Some(&mut txn),
+            reqres: Some(&mut reqres),
+            check: None,
+        };
+        assert_eq!(s.get(&req), None);
+        assert!(s.set(&res, Some(&value), 0, &limits));
+        drop((txn, reqres));
+        assert_eq!((sess.size(), proc.size()), (0, 0));
     }
 }

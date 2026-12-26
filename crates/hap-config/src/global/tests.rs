@@ -799,7 +799,7 @@ fn check_rules_name_variables_too() {
         "backend b\n mode http\n option tcp-check\n tcp-check set-var(proc.seen) int(1)\n",
     );
     let entries = proxies.sample.vars.entries();
-    assert!(entries.iter().any(|(name, _)| *name == b"seen"));
+    assert!(entries.iter().any(|(name, ..)| *name == Some(&b"seen"[..])));
 }
 
 #[test]

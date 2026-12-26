@@ -546,8 +546,9 @@ impl hap_sample::Context for Stream<'_> {
         let mut scopes = VarScopes {
             proc: &mut self.shared.proc_vars.lock(),
             sess: Some(&mut self.session.vars.borrow_mut()),
-            txn: Some(&mut self.vars),
-            reqres: Some(&mut self.message_vars),
+            // `tcp-request connection` and `session` rules have no stream.
+            txn: (!self.session_rules).then_some(&mut self.vars),
+            reqres: (!self.session_rules).then_some(&mut self.message_vars),
             check: None,
         };
         f(&mut scopes, &self.shared.var_limits);

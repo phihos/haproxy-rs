@@ -675,6 +675,7 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
         return Next::End;
     }
     if let Some(service) = stream.service.take() {
+        stream.enter_response_scope();
         super::service::run(stream, service).await;
         return Next::End;
     }

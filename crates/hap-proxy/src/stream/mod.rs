@@ -142,8 +142,6 @@ pub struct Stream<'a> {
     /// The `http-hardening` conditions met and rules applied, of the client's
     /// request and of the server's response, once there is one.
     pub(crate) hardening: [Option<(Hardening, Hardening)>; 2],
-    /// Whether `message_vars` holds `res` variables.
-    response_scope: bool,
     /// The request named a scheme or an authority where the frontend asks
     /// for proxy headers then (`option http-use-proxy-header`).
     pub(crate) to_proxy: bool,
@@ -301,7 +299,6 @@ impl<'a> Stream<'a> {
             backend_chosen: false,
             vars: Vars::default(),
             message_vars: Vars::default(),
-            response_scope: false,
             captured,
             body_sizes: [0; 2],
             early: 0,
@@ -384,9 +381,8 @@ impl<'a> Stream<'a> {
 
     /// The `req` variables are gone once the response is processed.
     pub fn enter_response_scope(&mut self) {
-        if !self.response_scope {
-            self.response_scope = true;
-            self.message_vars = Vars::default();
+        if !self.message_vars.holds_response() {
+            self.message_vars = Vars::of_response();
         }
     }
 

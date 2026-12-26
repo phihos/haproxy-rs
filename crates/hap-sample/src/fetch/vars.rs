@@ -2,7 +2,7 @@
 //! C: vars.c: smp_fetch_dump_all_vars, smp_check_dump_all_vars
 
 use crate::args::{Arg, ArgType, Args, Spec};
-use crate::context::{Context, Direction};
+use crate::context::Context;
 use crate::expr::ParseEnv;
 use crate::place::use_;
 use crate::registry::{Fetch, new_fetch as fetch};
@@ -101,33 +101,30 @@ fn dump(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     };
     let prefix = args.str_at(1);
     let delimiter = args.str_at(2).unwrap_or(b", ");
-    // the request's and the response's variables share one list
-    let absent = match Direction::of(smp.opt) {
-        Direction::Request => Scope::Res,
-        Direction::Response => Scope::Req,
-    };
     let limit = ctx.bufsize();
     let mut out = Vec::new();
     let mut first = true;
     let mut fits = true;
     ctx.with_vars(&mut |lists, _| {
         for &scope in scopes {
-            if scope == absent || scope == Scope::Check {
-                continue;
-            }
             let Some(list) = lists.list(scope) else {
                 continue;
             };
-            for (name, data) in list.entries() {
-                if prefix.is_some_and(|p| !name.starts_with(p)) {
+            for (name, hash, data) in list.entries() {
+                if prefix.is_some_and(|p| !name.is_some_and(|n| n.starts_with(p))) {
                     continue;
                 }
                 if !first {
                     out.extend_from_slice(delimiter);
                 }
                 first = false;
-                out.extend_from_slice(scope.prefix().as_bytes());
-                out.extend_from_slice(name);
+                match name {
+                    Some(name) => {
+                        out.extend_from_slice(scope.prefix().as_bytes());
+                        out.extend_from_slice(name);
+                    }
+                    None => out.extend_from_slice(format!("var_{hash:016x}").as_bytes()),
+                }
                 out.push(b'=');
                 value(&mut out, data);
                 fits &= out.len() < limit;

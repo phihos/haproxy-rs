@@ -338,6 +338,8 @@ pub(super) async fn run<C: Client>(
     client: &mut C,
     mut service: Box<dyn Service>,
 ) -> Outcome {
+    // A service stands where a server does: it sees the `res` variables.
+    stream.enter_response_scope();
     let shared = stream.shared.clone();
     let timeout = stream.timeouts.client();
     let capacity = shared.message_capacity();

@@ -408,6 +408,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         stream.end(b"CR");
         return Outcome::Close;
     }
+    // C: process_stream: asking for a server turns the request's variables
+    // into the response's, ahead of the balancing which may read them.
+    stream.enter_response_scope();
     let preferred = preferred_server(stream);
     let mut server = match obtain_server(stream, client, preferred).await {
         Ok(server) => server,
