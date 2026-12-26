@@ -871,3 +871,7 @@ impl Engine {
         self.expire = asking.into_iter().chain(waiting).min();
     }
 }
+
+#[cfg(test)]
+#[path = "engine/tests.rs"]
+mod tests;

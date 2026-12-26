@@ -391,7 +391,8 @@ impl<D: Deliver> Net<D> {
         let Some((id, session)) = chosen.and_then(|id| Some((id, pool.sessions.get_mut(&id)?)))
         else {
             count(&counters.send_error);
-            // C has taken the query, and counts it as sent to this server.
+            // No session has room: the query is dropped, but the resolution
+            // counts it as out (`dns_send_nameserver()` only fills a ring).
             return true;
         };
         session.queries += 1;
