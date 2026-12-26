@@ -1,5 +1,5 @@
 title = "Lua: sockets, applets, filters, HTTP client, events, mailers"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["lua-mailers", "lua-services", "config-checks", "tcp-proxying", "stats-page"]
 touches = ["crates/hap-proxy/src/lua/"]
