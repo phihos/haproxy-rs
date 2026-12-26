@@ -467,6 +467,7 @@ fn is_served(action: &Action) -> bool {
             | Action::SetNice(_)
             | Action::DoLog { .. }
             | Action::DoResolve { .. }
+            | Action::DoOcspRequest { .. }
             | Action::SetPriorityClass(_)
             | Action::SetPriorityOffset(_)
             | Action::TrackSc { .. }

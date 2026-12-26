@@ -48,17 +48,22 @@ pub struct CertId {
 }
 
 impl CertId {
+    /// `OCSP_cert_to_id()`, whatever the length.
+    pub fn of(certificate: &Certificate, issuer: &Certificate) -> CertId {
+        CertId {
+            name_hash: Sha1::digest(&certificate.issuer.der).into(),
+            key_hash: Sha1::digest(&issuer.public_key.key).into(),
+            serial: certificate.serial.clone(),
+        }
+    }
+
     /// `OCSP_cert_to_id()`; `None` when the encoding is longer than HAProxy
     /// keeps.
     pub fn new(certificate: &Certificate, issuer: &Certificate) -> Option<CertId> {
         // The fixed parts take 56 bytes, the serial two more than its digits.
         let length = certificate.serial.len() + 2 + 55;
         let length = length + if length < 128 { 2 } else { 3 };
-        (length <= MAX_ID).then(|| CertId {
-            name_hash: Sha1::digest(&certificate.issuer.der).into(),
-            key_hash: Sha1::digest(&issuer.public_key.key).into(),
-            serial: certificate.serial.clone(),
-        })
+        (length <= MAX_ID).then(|| CertId::of(certificate, issuer))
     }
 }
 
@@ -189,6 +194,22 @@ pub(crate) fn read(
         id: read.encode(),
         expires: expires - SKEW,
     })
+}
+
+/// The checks of what a responder answers about a client's certificate:
+/// `ssl_ocsp_check_response()` with its issuer alone, and what loading it
+/// checks. `status` is told what it says as soon as that is known; the error
+/// is an `ocsp_check_error`.
+pub fn check_client_response(
+    bytes: &[u8],
+    issuer: &Certificate,
+    id: &CertId,
+    now: i64,
+    status: &mut Option<Status>,
+) -> Result<(), u32> {
+    verify_response(bytes, &[], Some(issuer), now).map_err(|why| why.code)?;
+    let checked = read(bytes, Some(id), now, status).map_err(|why| why.code)?;
+    late(checked.expires, now).map_err(|why| why.code)
 }
 
 /// The last check, which a response fails after it has been kept.

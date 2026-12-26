@@ -688,6 +688,16 @@ impl Store {
         None
     }
 
+    /// The certificate of `issuers-chain-path` which issued `certificate`
+    /// (`get_issuer_from_chain()`).
+    pub fn issuer_of(&self, certificate: &Certificate) -> Option<Certificate> {
+        let chain = &self.issuer_chain(certificate)?.chain;
+        chain
+            .iter()
+            .find(|c| crate::ocsp::check_issued(c, certificate))
+            .cloned()
+    }
+
     /// `ssl_get0_issuer_chain()`
     fn issuer_chain(&self, certificate: &Certificate) -> Option<&IssuerChain> {
         let wanted = certificate.authority_key_id.as_ref()?.key_id.as_ref()?;

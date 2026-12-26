@@ -11,7 +11,10 @@
 //! holds one entry and at most a buffer of the answer, and `timeout server`
 //! (`ocsp-update.timeout`) ends a responder which says nothing.
 
+mod client;
 mod request;
+
+pub(crate) use client::{ClientCheck, Start, set_variables, start as check_client};
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -130,42 +133,63 @@ const BEYOND: usize = 240;
 
 type Failed = (Status, Option<String>);
 
+/// Whether the headers say the body is a response.
+fn is_response(headers: &[(Vec<u8>, Vec<u8>)]) -> bool {
+    headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case(b"content-type")
+            && value.eq_ignore_ascii_case(b"application/ocsp-response")
+    })
+}
+
+/// The body of an answer as far as it is looked at: its first buffer.
+struct Collected {
+    data: Vec<u8>,
+    total: usize,
+    limit: usize,
+}
+
+impl Collected {
+    fn new(limit: usize) -> Self {
+        Self {
+            data: Vec::new(),
+            total: 0,
+            limit,
+        }
+    }
+
+    async fn add(&mut self, piece: &[u8]) {
+        self.total += piece.len();
+        if self.total > 2 * self.limit - BEYOND {
+            std::future::pending::<()>().await;
+        }
+        let room = self.limit - self.data.len();
+        self.data.extend_from_slice(&piece[..piece.len().min(room)]);
+    }
+}
+
 /// The body of an answer which is what was asked for.
 async fn answer(
     exchange: &mut crate::httpclient::Exchange,
     limit: usize,
 ) -> Result<Vec<u8>, Failed> {
-    let mut body = Vec::new();
-    let mut total = 0;
+    let mut body = Collected::new(limit);
     while let Some(event) = exchange.next().await {
         match event {
             Event::Head(head) => {
                 if head.status != 200 {
                     return Err((Status::Http, None));
                 }
-                let typed = head.headers.iter().any(|(name, value)| {
-                    name.eq_ignore_ascii_case(b"content-type")
-                        && value.eq_ignore_ascii_case(b"application/ocsp-response")
-                });
-                if !typed {
+                if !is_response(&head.headers) {
                     return Err((Status::Header, None));
                 }
             }
-            Event::Body(piece) => {
-                total += piece.len();
-                if total > 2 * limit - BEYOND {
-                    std::future::pending::<()>().await;
-                }
-                // The first buffer of the body is what is looked at.
-                let room = limit - body.len();
-                body.extend_from_slice(&piece[..piece.len().min(room)]);
-            }
+            Event::Body(piece) => body.add(&piece).await,
         }
     }
-    if body.is_empty() {
+    if body.data.is_empty() {
         return Err((Status::Check, Some("empty OCSP response".to_string())));
     }
-    Ok(body)
+    Ok(body.data)
 }
 
 /// Checks the answer and keeps it.

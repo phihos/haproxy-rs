@@ -380,7 +380,6 @@ pub(super) fn do_ocsp_request(a: &mut Args) -> Parsed {
     let Some(status_var) = status_var else {
         return Err(complaint(a.peek(0)));
     };
-    a.context.not_served(b"do-ocsp-request");
     Ok(Action::DoOcspRequest {
         status_var,
         reason_var,

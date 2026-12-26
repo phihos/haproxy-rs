@@ -34,6 +34,7 @@ pub(crate) use maps::variables as variables_from_map;
 pub use redirect::{redirect, server_redirect};
 
 use crate::lua::{Refusal, Step};
+use crate::ocsp::{ClientCheck, Start, check_client, set_variables};
 use crate::resolvers::Resolve;
 use crate::runtime::Shared;
 use crate::stream::context::Entities;
@@ -96,7 +97,8 @@ pub enum Wait {
     Interim(Box<Message>),
     /// A Lua function is suspended.
     Lua(crate::lua::Wake),
-    /// A name of `do-resolve` is being looked up.
+    /// A name of `do-resolve` is being looked up, or a response of
+    /// `do-ocsp-request` waited for.
     Resolve(Arc<Notify>),
     /// `wait-for-handshake`
     Handshake,
@@ -143,6 +145,8 @@ pub struct Position {
     refusal: Option<Refusal>,
     /// The name `do-resolve`, the rule before `rule`, is waiting for.
     resolve: Option<Box<Resolve>>,
+    /// The request of `do-ocsp-request`, the rule before `rule`.
+    ocsp: Option<Box<ClientCheck>>,
 }
 
 impl Position {
@@ -252,6 +256,7 @@ pub fn run<'a>(
             // A function which waits has had its condition checked.
             if at.lua.is_none()
                 && at.resolve.is_none()
+                && at.ocsp.is_none()
                 && !std::mem::take(&mut at.spoe)
                 && let Some(condition) = &rule.condition
                 && condition.holds(phase.options(), as_context(target)) != Some(true)
@@ -379,6 +384,42 @@ fn apply<'a>(
                 None => {
                     let wake = waiting.wake();
                     at.resolve = Some(waiting);
+                    at.stay();
+                    return Ok(Some(Verdict::Wait(Wait::Resolve(wake))));
+                }
+            }
+        }
+        Action::DoOcspRequest {
+            status_var,
+            reason_var,
+        } => {
+            // With its client gone the rule does nothing (`ACT_OPT_FINAL`).
+            if at.refusal.is_some() {
+                at.ocsp = None;
+                return Ok(None);
+            }
+            let found = match at.ocsp.take() {
+                Some(check) => match check.poll() {
+                    Some(verdict) => Ok(verdict),
+                    None => Err(check),
+                },
+                None => {
+                    let shared = target.shared().clone();
+                    let backend = target.backend_index();
+                    match check_client(&shared, as_context(target), backend) {
+                        Start::Done(verdict) => Ok(verdict),
+                        Start::Wait(check) => Err(check),
+                    }
+                }
+            };
+            match found {
+                Ok(verdict) => {
+                    let reason = reason_var.as_deref();
+                    set_variables(as_context(target), status_var, reason, verdict);
+                }
+                Err(check) => {
+                    let wake = check.wake();
+                    at.ocsp = Some(check);
                     at.stay();
                     return Ok(Some(Verdict::Wait(Wait::Resolve(wake))));
                 }

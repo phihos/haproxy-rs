@@ -19,6 +19,7 @@ use crate::filters::{self, Step as Filtered};
 use crate::http_rules::Target;
 use crate::http_rules::{connection_action, set_priority, set_retries, variables_from_map};
 use crate::lua::{Refusal, Step, Wake, run_action};
+use crate::ocsp::{ClientCheck, Start, check_client, set_variables};
 use crate::resolvers::Resolve;
 use crate::stick::Source;
 use crate::stream::Stream;
@@ -59,20 +60,23 @@ pub struct Position {
     pub wake: Option<Wake>,
     /// The name `do-resolve`, the rule at `rule`, is waiting for.
     pub resolve: Option<Box<Resolve>>,
+    /// The request of `do-ocsp-request`, the rule at `rule`.
+    pub ocsp: Option<Box<ClientCheck>>,
     /// A Lua function has run, which another look at the rules would run again.
     pub ran_script: bool,
 }
 
 impl Position {
-    /// Whether the rules wait for a name.
+    /// Whether the rules wait for a name or a response.
     pub fn resolving(&self) -> bool {
-        self.resolve.is_some()
+        self.resolve.is_some() || self.ocsp.is_some()
     }
 
     /// Ends when a name the rules wait for may have arrived; never if they
     /// wait for none.
     pub fn resolved(&self) -> impl Future<Output = ()> + use<> {
-        let wake = self.resolve.as_ref().map(|resolve| resolve.wake());
+        let resolve = self.resolve.as_ref().map(|resolve| resolve.wake());
+        let wake = resolve.or_else(|| self.ocsp.as_ref().map(|check| check.wake()));
         async move {
             match wake {
                 Some(wake) => wake.notified().await,
@@ -280,6 +284,40 @@ pub fn run(
                             None if finality.actions => {}
                             None => {
                                 at.resolve = Some(waiting);
+                                at.resume = true;
+                                return stream.rule_waits(rule);
+                            }
+                        }
+                    }
+                }
+                Action::DoOcspRequest {
+                    status_var,
+                    reason_var,
+                } => {
+                    // With `ACT_OPT_FINAL` the rule does nothing.
+                    if finality.actions {
+                        at.ocsp = None;
+                    } else {
+                        let found = match at.ocsp.take() {
+                            Some(check) => match check.poll() {
+                                Some(verdict) => Ok(verdict),
+                                None => Err(check),
+                            },
+                            None => {
+                                let shared = stream.shared.clone();
+                                match check_client(&shared, stream, stream.backend) {
+                                    Start::Done(verdict) => Ok(verdict),
+                                    Start::Wait(check) => Err(check),
+                                }
+                            }
+                        };
+                        match found {
+                            Ok(verdict) => {
+                                let reason = reason_var.as_deref();
+                                set_variables(stream, status_var, reason, verdict);
+                            }
+                            Err(check) => {
+                                at.ocsp = Some(check);
                                 at.resume = true;
                                 return stream.rule_waits(rule);
                             }
