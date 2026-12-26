@@ -194,6 +194,8 @@ pub struct ServerHello {
     pub suite: Option<u16>,
     /// It has the `session_ticket` extension: a ticket follows.
     pub ticket: bool,
+    /// It takes up the session offered, in TLS 1.3 (`pre_shared_key`).
+    pub psk: bool,
     /// The version of the connection.
     pub version: u16,
     /// The protocol of ALPN, which TLS 1.3 does not say here.
@@ -247,6 +249,7 @@ pub fn server_hello(sent: &[u8]) -> Option<ServerHello> {
             session_id: session_id.to_vec(),
             suite,
             ticket: extension(extensions, 35).is_some(),
+            psk: extension(extensions, 41).is_some(),
             version,
             // A list of one name.
             alpn: extension(extensions, 16)

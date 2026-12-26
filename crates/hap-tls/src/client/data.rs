@@ -130,6 +130,8 @@ impl Connect {
             // once the keys are about to change.
             let agreed = tls13 || hello::changed_cipher(seen.sent);
             if let Some(answer) = answer {
+                // `SSL_session_reused()` says so from the ServerHello on.
+                data.resumed = answer.psk;
                 data.suite = answer.suite.filter(|_| agreed);
                 data.alpn = answer.alpn;
             }
