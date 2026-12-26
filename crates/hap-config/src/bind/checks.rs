@@ -716,7 +716,6 @@ impl BindLine {
             (self.nice != 0, "bind nice"),
             (self.cc.is_some(), "bind cc"),
             (self.namespace.is_some(), "bind namespace"),
-            (self.tcp_md5sig.is_some(), "bind tcp-md5sig"),
             (self.tcp_ss != 0, "bind tcp-ss"),
         ];
         settings

@@ -64,7 +64,7 @@ fn run(invoked: &[u8], args: &[OsString], diag: &mut Diagnostics) -> u8 {
         Err(Stop::Version { build }) => {
             diag.print_out(output::version_text());
             if build {
-                diag.print_out(output::build_text());
+                diag.print_out(output::build_text(&detected_features()));
             }
             return 0;
         }
@@ -77,7 +77,10 @@ fn run(invoked: &[u8], args: &[OsString], diag: &mut Diagnostics) -> u8 {
     diag.verbose = options.verbose;
     diag.diag = options.diag;
     diag.zero_warning = options.zero_warning;
-    let facts = Facts::of_this_build(options.switches.clone());
+    let mut facts = Facts::of_this_build(options.switches.clone());
+    for name in detected_features() {
+        facts.features.push_str(&format!(" +{name}"));
+    }
 
     if let Some(condition) = &options.check_condition {
         let Some(condition) = condition else {
@@ -447,4 +450,10 @@ fn worker_id() -> String {
         millis & 0xffff,
         id as u64 & 0xffff_ffff_ffff
     )
+}
+
+/// What this system turns out to offer (`hap_register_feature()`).
+fn detected_features() -> Vec<&'static str> {
+    let md5sig = hap_net::md5sig_works().then_some("HAVE_WORKING_TCP_MD5SIG");
+    md5sig.into_iter().collect()
 }

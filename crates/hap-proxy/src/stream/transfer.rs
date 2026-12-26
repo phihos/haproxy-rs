@@ -25,6 +25,7 @@ use hap_net::{ConnectOptions, ErrorCode, Transport};
 use hap_sample::logformat::LogAddress;
 use hap_sample::{Direction, SmpType, opt};
 use hap_stick::Event;
+use std::net::SocketAddr;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
@@ -333,21 +334,27 @@ pub(super) async fn drain_request(
     true
 }
 
-/// How `stream` connects to `server` of its backend.
-pub(crate) fn connect_options(stream: &Stream<'_>, server: usize) -> ConnectOptions {
-    let tune = &stream.shared.global.tune;
-    let size = |value: u32| (value != 0).then_some(value as i32);
+/// How `stream` connects to `server` of its backend, from the address
+/// `taken_over` from the request if there is one.
+pub(crate) fn connect_options(
+    stream: &Stream<'_>,
+    server: usize,
+    taken_over: Option<SocketAddr>,
+) -> ConnectOptions {
+    let backend = &stream.shared.proxies[stream.backend];
+    let line = &backend.servers[server];
+    let state = &stream.shared.states[stream.backend].servers[server];
     ConnectOptions {
-        keepalive: options::server_keep_alive(&stream.shared.proxies[stream.backend]),
-        sndbuf: size(tune.server_sndbuf),
-        rcvbuf: size(tune.server_rcvbuf),
-        max_fd: stream.shared.max_fd,
+        source: server::connect::bind_of(
+            Some(backend),
+            &line.settings,
+            state.source_ports.as_ref(),
+            taken_over,
+        ),
         mark: stream.bc_mark,
         tos: stream.bc_tos.map(i32::from),
-        socks4: stream.shared.proxies[stream.backend].servers[server]
-            .settings
-            .socks4_proxy(),
-        ..ConnectOptions::default()
+        socks4: line.settings.socks4_proxy(),
+        ..server::connect::of_server(&stream.shared, backend, line, state)
     }
 }
 
@@ -468,6 +475,11 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     };
     let (address, port) = server::destination(&settings, stream.client.destination);
+    let Ok(source) = server::connect::taken_over_from(stream, server) else {
+        stream.end(b"IC");
+        stream.count_no_address();
+        return Connected::Ended(answer(stream, client, Local::Error(500)).await);
+    };
     let name = backend.servers[server]
         .pool_conn_name
         .as_ref()
@@ -481,6 +493,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         // What the server is told of the client is part of what the
         // connection is.
         proxy: header,
+        source,
         mark: stream.bc_mark,
         tos: stream.bc_tos,
     };
@@ -567,7 +580,7 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     // Without `http-reuse` a connection is the session's own from the start.
     let private = backend.persistence.reuse == Reuse::Never;
     let lease = Lease::new(&shared, place, key, private);
-    let options = connect_options(stream, server);
+    let options = connect_options(stream, server, source);
     if backend.servers[server].settings.quic {
         return connected_over_quic(stream, client, lease, tls, &options).await;
     }

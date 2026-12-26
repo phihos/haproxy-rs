@@ -102,6 +102,8 @@ pub struct ServerState {
     pub current: AtomicU32,
     /// The connections that wait for another request.
     pub idle: idle::Pool,
+    /// The ports a `source` with a range connects from.
+    pub source_ports: Option<std::sync::Arc<hap_net::PortRange>>,
     /// `use_ssl`: 1 with TLS, 0 or -1 without, which
     /// `set server ... ssl` changes.
     use_ssl: AtomicI8,
@@ -162,6 +164,7 @@ impl ServerState {
                 ..counters::Backend::default()
             }),
             current: AtomicU32::new(0),
+            source_ports: super::connect::port_range(&server.settings),
             use_ssl: AtomicI8::new(server.settings.ssl.enabled),
             to_purge: AtomicBool::new(false),
             dynamic: AtomicBool::new(false),

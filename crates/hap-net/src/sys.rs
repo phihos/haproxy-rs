@@ -2,6 +2,7 @@
 
 use std::io;
 use std::mem::size_of;
+use std::os::fd::AsRawFd;
 use std::os::fd::RawFd;
 
 /// `strerror()` of an error number.
@@ -186,6 +187,13 @@ pub(crate) fn set_md5_key(fd: RawFd, address: &socket2::SockAddr, key: &[u8]) ->
     md5.key[..copied].copy_from_slice(&key[..copied]);
     md5.key_len = key.len() as u16;
     set_option(fd, libc::IPPROTO_TCP, TCP_MD5SIG, &md5)
+}
+
+/// Whether the system signs TCP segments when asked to.
+pub fn md5sig_works() -> bool {
+    let address = socket2::SockAddr::from(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+    socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)
+        .is_ok_and(|socket| set_md5_key(socket.as_raw_fd(), &address, b"foobar").is_ok())
 }
 
 /// Held while a line is written, so that lines of several threads are not mixed.

@@ -3,6 +3,7 @@
 //! C: backend.c: connect_server, back_handle_st_cer
 
 pub(crate) mod backend;
+pub mod connect;
 pub mod dynamic;
 pub mod handle;
 pub mod idle;

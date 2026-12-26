@@ -316,6 +316,7 @@ fn bind_options(global: &Global, listener: &Listener, max_fd: Option<i32>) -> Bi
         v4v6: line.v4v6,
         v6only: line.v6only,
         transparent: line.transparent,
+        md5sig: line.tcp_md5sig.clone(),
         interface: line.interface.clone(),
         mss: line.mss,
         rcvbuf: global.tune.frontend_rcvbuf,

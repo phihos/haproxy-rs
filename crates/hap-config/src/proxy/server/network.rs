@@ -147,6 +147,10 @@ pub(super) fn source(t: &mut Target) -> Result<(), Problem> {
     }
     let text = t.value().to_vec();
     let from = address(t, &text, AddrOpts::PORT_RANGE).map_err(|e| bad_address(t, &text, &e))?;
+    if from.port_low != from.port_high {
+        let port = |port: i32| u16::try_from(port).unwrap_or(0);
+        t.settings.source.ports = Some((port(from.port_low), port(from.port_high)));
+    }
     t.settings.source.address = Some(from);
     let mut at = t.at + 2;
     loop {

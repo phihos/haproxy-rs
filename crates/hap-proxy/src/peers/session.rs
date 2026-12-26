@@ -296,13 +296,9 @@ async fn gone(notify: &Notify, current: &impl Fn() -> bool) {
 
 async fn open(shared: &Shared, section: &Section, at: usize, id: u64) -> Option<Transport> {
     let config = &section.peers[at];
-    let tune = &shared.global.tune;
-    let size = |value: u32| (value != 0).then_some(value as i32);
     let options = ConnectOptions {
-        sndbuf: size(tune.server_sndbuf),
-        rcvbuf: size(tune.server_rcvbuf),
         max_fd: shared.max_fd,
-        ..ConnectOptions::default()
+        ..config.options.clone()
     };
     for retries in (0..=RETRIES).rev() {
         let connecting = async {

@@ -310,11 +310,13 @@ async fn connect(
     // engine's id as `pool-conn-name`, whatever it says.
     let name = Some(settings.engine.clone());
     let (destination, port) = server::destination(&address, None);
+    let source = server::connect::taken_over_from(stream, server).map_err(|_| Failure::Refused)?;
     let key = Key {
         address: destination,
         port,
         name,
         proxy: proxy.clone(),
+        source,
         mark: None,
         tos: None,
     };
@@ -332,7 +334,7 @@ async fn connect(
     }
     let tls = server::tls::attempt(&shared, stream, server, &proxy);
     let lease = Lease::new(&shared, place, key, false);
-    let options = connect_options(stream, server);
+    let options = connect_options(stream, server, source);
     stream.count_connection(false);
     let mut opening = server::Opening::new(tls);
     let limit = stream.timeouts.connect();

@@ -15,6 +15,9 @@ mod sync;
 mod teach;
 mod wire;
 
+use hap_net::ConnectOptions;
+
+use crate::server::connect;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
@@ -120,6 +123,9 @@ pub(super) struct PeerConfig {
     pub shard: i32,
     /// TLS to it, and the name to ask for.
     pub tls: Option<(Arc<Client>, Option<Vec<u8>>)>,
+    /// What its `server` line asks of a connection, but for the limit on
+    /// descriptors.
+    pub options: ConnectOptions,
 }
 
 /// What one peer knows of one table (`struct shared_table`).
@@ -438,7 +444,13 @@ impl Section {
                         }),
                 };
                 let shard = peer.server.as_ref().map_or(0, |s| s.shard);
+                let options = server.map_or_else(ConnectOptions::default, |s| {
+                    let ports = connect::port_range(&s.settings);
+                    let ports = ports.as_ref();
+                    connect::options(global, None, None, &s.address, &s.settings, ports)
+                });
                 PeerConfig {
+                    options,
                     name: peer.name.clone(),
                     local: peer.local,
                     address,

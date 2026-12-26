@@ -123,7 +123,7 @@ fn source_and_port_range() {
             .port();
         let options = ConnectOptions {
             source: Some(SourceBind {
-                address: Ipv4Addr::new(127, 0, 0, 2).into(),
+                address: Some(Ipv4Addr::new(127, 0, 0, 2).into()),
                 port: 0,
                 port_range: Some(PortRange::new(free, free)),
                 interface: None,

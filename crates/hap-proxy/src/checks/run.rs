@@ -633,8 +633,6 @@ impl<'a, R: Recorder> Run<'a, R> {
         let name = client.as_ref().and_then(|_| self.server_name(connect));
         let send_proxy = connect.send_proxy || connect.default && self.check.send_proxy;
 
-        let size = |value: u32| (value != 0).then_some(value as i32);
-        let tune = &shared.global.tune;
         let over_quic = self.agent.is_none()
             && (connect.default || connect.implicit)
             && checks::over_quic(server);
@@ -642,12 +640,11 @@ impl<'a, R: Recorder> Run<'a, R> {
         // `via-socks4`, or `check-via-socks4` for a connection which is the
         // server's own.
         let via_socks4 = connect.via_socks4 || connect.default && server.settings.check.via_socks4;
+        // A check takes over no address (`conn->src` is none), but connects
+        // as the server's traffic does otherwise.
+        let state = &shared.states[self.ctx.backend].servers[self.ctx.server];
         let options = ConnectOptions {
             socks4: server.settings.socks4_proxy().filter(|_| via_socks4),
-            keepalive: crate::stream::options::server_keep_alive(proxy),
-            sndbuf: size(tune.server_sndbuf),
-            rcvbuf: size(tune.server_rcvbuf),
-            max_fd: shared.max_fd,
             // The first acknowledgement waits for data, which a check that
             // only connects never sends.
             delay_ack: next.is_none()
@@ -655,7 +652,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                     Some(to) => to.has_data,
                     None => connect.has_data,
                 },
-            ..ConnectOptions::default()
+            ..crate::server::connect::of_server(shared, proxy, server, state)
         };
         if over_quic {
             return self

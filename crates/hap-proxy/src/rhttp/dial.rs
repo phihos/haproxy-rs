@@ -10,7 +10,7 @@ use hap_config::proxy::server::ProxyProtocol;
 use hap_core::addr::Address;
 use hap_http::h2::{FRAME_HEADER_SIZE, FrameHeader, PREFACE, frame_type};
 use hap_http::message::Message;
-use hap_net::{ConnectOptions, ProxyV2, SslTlv, Transport};
+use hap_net::{ProxyV2, SslTlv, Transport};
 use hap_sample::{SmpType, opt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Duration, Instant, timeout_at};
@@ -122,19 +122,13 @@ pub(super) async fn dial(
         port,
         name: None,
         proxy: Vec::new(),
+        source: None,
         mark: None,
         tos: None,
     };
     let _used = Lease::new(shared, place, key, false);
-    let tune = &shared.global.tune;
-    let size = |value: u32| (value != 0).then_some(value as i32);
-    let options = ConnectOptions {
-        keepalive: crate::stream::options::server_keep_alive(backend),
-        sndbuf: size(tune.server_sndbuf),
-        rcvbuf: size(tune.server_rcvbuf),
-        max_fd: shared.max_fd,
-        ..ConnectOptions::default()
-    };
+    // A source which comes from requests is refused at the start.
+    let options = crate::server::connect::of_server(shared, backend, server, state);
     let limit = millis(backend.timeouts.connect).unwrap_or(DEFAULT_LIMIT);
     let deadline = Instant::now() + limit;
     let mut connecting =

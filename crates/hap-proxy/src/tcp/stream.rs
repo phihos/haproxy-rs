@@ -453,7 +453,12 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             end(stream, b'S', b'C');
             return Next::End;
         };
-        let options = connect_options(stream, server);
+        let Ok(source) = server::connect::taken_over_from(stream, server) else {
+            end(stream, b'I', b'C');
+            stream.count_no_address();
+            return Next::End;
+        };
+        let options = connect_options(stream, server, source);
         let settings = state.servers[server].settings();
         stream.count_connection(false);
         let destination = stream.client.destination;
@@ -465,6 +470,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             port,
             name: None,
             proxy: header,
+            source,
             mark: stream.bc_mark,
             tos: stream.bc_tos,
         };

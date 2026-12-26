@@ -89,6 +89,15 @@ pub struct Source {
     header: Option<(Vec<u8>, i32)>,
 }
 
+impl Source {
+    /// `bind_hdr_name` and `bind_hdr_occ`, which `usesrc hdr_ip()` reads.
+    /// A backend whose `defaults` section names the header has neither.
+    pub fn header(&self) -> Option<(&[u8], i32)> {
+        let (name, occurrence) = self.header.as_ref()?;
+        Some((name, *occurrence))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Connections {
     /// `fullconn`, 0 for a tenth of what the frontends allow.
@@ -484,7 +493,6 @@ fn source(line: &mut Line) -> Outcome {
     let address = source_address(line.context, text, AddrOpts::empty())
         .map_err(|why| alert(&[b"'", keyword, b" ", text, b"' : ", &why]))?;
     line.proxy.connections.source.address = Some(address);
-    line.context.not_served(keyword);
     let mut at = 2;
     while !line.arg(at).is_empty() {
         let (word, value) = (line.statement.arg(at), line.statement.arg(at + 1));

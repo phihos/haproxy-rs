@@ -348,6 +348,14 @@ impl Stream<'_> {
         });
     }
 
+    /// `usesrc` finds no address in the request: `connect_server` fails for
+    /// good, and the server has had a connection all the same.
+    pub(crate) fn count_no_address(&mut self) {
+        self.count_redirected();
+        self.both(|c| c.failed_connections += 1);
+        self.slot = None;
+    }
+
     /// The server has redirected the request (`http_perform_server_redirect`),
     /// or is one which nothing can connect to.
     pub(crate) fn count_redirected(&self) {

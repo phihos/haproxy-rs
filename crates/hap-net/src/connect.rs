@@ -96,7 +96,9 @@ pub enum Transparent {
 /// The `source` statement of a server or backend.
 #[derive(Debug, Clone)]
 pub struct SourceBind {
-    pub address: IpAddr,
+    /// `None` for an address which is no internet address, which nothing is
+    /// bound to.
+    pub address: Option<IpAddr>,
     pub port: u16,
     pub port_range: Option<Arc<PortRange>>,
     pub interface: Option<Vec<u8>>,
@@ -549,8 +551,11 @@ fn set_tos(fd: RawFd, address: &Address, tos: i32) {
 /// Returns whether it is the latter that failed.
 fn bind_source(socket: &Socket, source: &SourceBind, port: u16) -> Result<(), bool> {
     let fd = socket.as_raw_fd();
-    let v6 = source.address.is_ipv6();
-    let foreign = source.transparent.is_some() && make_foreign(fd, v6);
+    // The family of the `source` address decides how.
+    let foreign = source.transparent.is_some()
+        && source
+            .address
+            .is_some_and(|a| make_foreign(fd, a.is_ipv6()));
     let _ = socket.set_reuse_address(true);
     // is_inet_addr() looks at the address only, a port alone is not bound.
     let bind = |address: SocketAddr| {
@@ -569,7 +574,9 @@ fn bind_source(socket: &Socket, source: &SourceBind, port: u16) -> Result<(), bo
             bind(SocketAddr::new(client.ip(), port)).map_err(|_| true)
         }
         _ => {
-            bind(SocketAddr::new(source.address, port)).map_err(|_| false)?;
+            if let Some(address) = source.address {
+                bind(SocketAddr::new(address, port)).map_err(|_| false)?;
+            }
             match source.transparent {
                 // The client's address was wanted and cannot be had.
                 Some(_) => Err(true),

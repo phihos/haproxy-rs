@@ -157,6 +157,9 @@ pub enum UseSource {
 #[derive(Debug, Default, Clone)]
 pub struct Source {
     pub address: Option<ParsedAddr>,
+    /// The ports of the last `source` with a range, which a later one
+    /// without does not take back.
+    pub ports: Option<(u16, u16)>,
     pub usesrc: Option<UseSource>,
     pub interface: Option<Vec<u8>>,
 }
@@ -550,6 +553,7 @@ impl ServerSettings {
         keep!(congestion_control);
         keep!(track);
         keep!(resolvers);
+        keep!(source.ports);
         keep!(source.interface);
         keep!(agent.send);
         keep!(check.sni);

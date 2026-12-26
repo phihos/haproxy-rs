@@ -84,6 +84,7 @@ pub(crate) fn attached(
         port: 0,
         name: attach.name.filter(|name| !name.is_empty()),
         proxy: Vec::new(),
+        source: None,
         mark: None,
         tos: None,
     };

@@ -165,7 +165,7 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("shard", 1, shard).served(),
     keyword("slowstart", 1, slow_start).served(),
     // It moves past its words itself.
-    keyword("source", 0, network::source),
+    keyword("source", 0, network::source).served(),
     keyword("stick", 0, stick).served(),
     keyword("strict-maxconn", 0, strict_max_conn).served(),
     keyword("tfo", 0, tfo),
@@ -196,9 +196,9 @@ pub(super) const OPTIONS: &[Keyword] = &[
     keyword("fastinter", 1, check::fast_inter).served(),
     keyword("downinter", 1, check::down_inter).served(),
     keyword("port", 1, check::port).served(),
-    keyword("cc", 1, network::congestion_control),
-    keyword("tcp-md5sig", 1, network::tcp_md5sig),
-    keyword("tcp-ut", 1, network::tcp_user_timeout),
+    keyword("cc", 1, network::congestion_control).served(),
+    keyword("tcp-md5sig", 1, network::tcp_md5sig).served(),
+    keyword("tcp-ut", 1, network::tcp_user_timeout).served(),
 ];
 
 /// Words the reference suggests that are not keywords.

@@ -33,14 +33,15 @@ fn target() -> &'static str {
 }
 
 /// What `-vv` adds to `-v`. Only what works is listed.
-pub fn build_text() -> String {
+pub fn build_text(detected: &[&str]) -> String {
     let features = features::list();
+    let detected: String = detected.iter().map(|name| format!(" +{name}")).collect();
     let compiler = env!("BUILD_RUSTC");
     format!(
         "Build options : \n  TARGET  = {}\n  CC      = {compiler}\n  CFLAGS  = \n  OPTIONS = \n  \
          DEBUG   = \n\n\
          Feature list : {features}\n\
-         Detected feature list :\n\n\
+         Detected feature list :{detected}\n\n\
          Default settings :\n  \
          bufsize = {BUFSIZE}, maxrewrite = {MAXREWRITE}, maxpollevents = {MAXPOLLEVENTS}\n\n\
          Built with Rust compiler version {compiler}\n\
