@@ -12,7 +12,8 @@ use super::input::{self, Command as Line};
 use super::{
     backends, cache, debug, dynamic,
     events::{self, Follow},
-    filters, general, patterns, peers, persistence, proxies, resolvers, servers, ssl, stats, tables, wait, vars, hardening, sessions,
+    filters, general, hardening, patterns, peers, persistence, proxies, resolvers, servers,
+    sessions, ssl, stats, tables, vars, wait,
 };
 use crate::runtime::Shared;
 use crate::stream::registry::Entry;
