@@ -26,6 +26,14 @@ checks, with their scripts), `cases_socks.py` (checks and traffic through a scri
 `servers` plays), `cases_init.py` (the health and state each server starts with; compare `show servers state`, the logs
 are random there). A case may add `args` (argv), `before` (a callable) and POST `requests` `(at, path, body)`.
 
+## Server state files
+
+`scripts/statefile_fields.py` and `scripts/statefile_reload.py` (absolute paths in `REF` and `OURS`; about a minute each).
+The first writes lines field by field, so it reaches what no dump contains; the second dumps after random CLI commands and
+loads into a changed configuration. Known differences: a time of change in the future shows negative in C; a server
+in maintenance whose line says STARTING keeps a `throttle` in C; `be_usable weight` of a backend during a `slowstart`.
+`CMAINT` is not part of `SRV_ADMF_MAINT`, and `srv_set_fqdn` changes nothing without `resolvers`.
+
 ## Traps of timing
 
 - A command sent at the moment of a periodic check gives either state in either proxy: give cases about commands
