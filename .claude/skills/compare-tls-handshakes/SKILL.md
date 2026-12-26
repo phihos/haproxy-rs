@@ -11,6 +11,9 @@ python3 -B .claude/skills/compare-tls-handshakes/scripts/handshakes.py sni alpn 
 python3 -B .claude/skills/compare-tls-handshakes/scripts/handshakes.py -v cert-crl
 python3 -B .claude/skills/compare-tls-handshakes/scripts/stress.py target/debug/haproxy 500 1   # load; binary, clients, seed
 
+# Keys, groups, signatures and suites beyond the common ones (P-521, rsassaPss, DHE, ffdhe), both directions
+python3 -B .claude/skills/compare-tls-handshakes/scripts/algorithms.py [-v] [name-part ...]
+
 # Which client certificates are accepted, and with which alert the others are refused (needs `cryptography`)
 c=.claude/skills/compare-tls-handshakes/scripts/certificates.py
 python3 -I $c ../upstream/ref/haproxy target/debug/haproxy                                  # the fixed cases
@@ -47,8 +50,9 @@ verification error (C gives it a ticket it will not take, we give none, so only 
 `pki.sh DIR` makes the certificates (CA, intermediate, expired, revoked, CRLs, a crt-list); frontends and cases are
 two tables at the top of `handshakes.py`. A new setting is one line in each.
 
-Differences that are expected (rustls, not yet served): P-521 and other groups
-rustls-graviola lacks; `certificate_required` instead of `handshake_failure` without a certificate in TLS 1.2; the list
+Differences that are expected (rustls, not yet served): groups and suites which
+neither rustls-graviola nor `hap-tls/src/crypto` has (static RSA, CBC); `rsa_pss_pss_*` of a TLS 1.2 client or in a
+CertificateRequest; another key share where one tuple of `curves` has several groups; `certificate_required` instead of `handshake_failure` without a certificate in TLS 1.2; the list
 of signature algorithms in a CertificateRequest.
 
 ## TLS to servers
@@ -78,6 +82,13 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
 
 ## What is worth knowing
 
+- OpenSSL's `s_client -cipher DHE` names no elliptic curve group, only ffdhe ones, and rustls picks a DHE group for
+  TLS 1.2 without asking whether it is usable for that version: a server's provider must hold the DHE suites only
+  with parameters of the context (`server::choose_for`).
+- DH parameters of a test: `openssl genpkey -genparam -algorithm DH -pkeyopt group:ffdhe2048`, at once;
+  `dhparam -dsaparam` writes `X9.42 DH PARAMETERS`, which the reference does not read.
+- A release build of an older commit and one of the worktree in the same `CARGO_TARGET_DIR` do not rebuild each other:
+  `touch` the sources before the second, or both binaries are the first one.
 - `@SECLEVEL=n` in the ciphers of a bind or server line (also from `ssl-default-*-ciphers`, or a crt-list entry) sets the
   level its certificates are verified at, over `ssl-security-level`. It is the way to have many levels in one process.
 - A certificate with a signature Python's `cryptography` will not make (SHA-1, MD5, wrong padding, extra parameters):
