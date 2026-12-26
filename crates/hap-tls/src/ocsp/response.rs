@@ -282,9 +282,7 @@ fn basic(bytes: &[u8]) -> Result<Basic> {
         let oid = pair.primitive(ber::OID)?;
         signature_algorithm.extend(tlv(0x06, &oid));
         if !pair.is_empty() {
-            let parameters = pair.element()?;
-            parameters.any()?;
-            normalise(&parameters, Place::Other, 0, &mut signature_algorithm)?;
+            anything(&pair.element()?, &mut signature_algorithm)?;
         }
         pair.end()?;
     }
@@ -338,10 +336,8 @@ fn algorithm<'a>(fields: &mut Reader<'a>) -> Result<Algorithm<'a>> {
     let oid = pair.primitive(ber::OID)?;
     let mut parameters = None;
     if !pair.is_empty() {
-        let value = pair.element()?;
-        value.any()?;
         let mut der = Vec::new();
-        normalise(&value, Place::Other, 0, &mut der)?;
+        anything(&pair.element()?, &mut der)?;
         parameters = Some(der);
     }
     pair.end()?;
@@ -517,6 +513,23 @@ impl Place {
     }
 }
 
+/// A value of `ANY`. OpenSSL does not read what a `SEQUENCE`, a `SET` or a
+/// value of another class in it holds.
+fn anything(value: &Element, out: &mut Vec<u8>) -> Result<()> {
+    value.any()?;
+    normalise(value, Place::Other, 0, out).or_else(|bad| as_it_came(value, bad, out))
+}
+
+/// Keeps what could not be normalised where it may be a value of `ANY` whose
+/// content is not read.
+fn as_it_came(value: &Element, bad: ber::Bad, out: &mut Vec<u8>) -> Result<()> {
+    if value.class == UNIVERSAL && !matches!(value.tag, ber::SEQUENCE | ber::SET) {
+        return Err(bad);
+    }
+    out.extend_from_slice(value.whole);
+    Ok(())
+}
+
 /// The same value with lengths as DER writes them and strings in one piece,
 /// which is what the certificate parser reads.
 fn normalise(value: &Element, place: Place, depth: u8, out: &mut Vec<u8>) -> Result<()> {
@@ -546,7 +559,13 @@ fn normalise(value: &Element, place: Place, depth: u8, out: &mut Vec<u8>) -> Res
             let child = inner.element()?;
             let place = place.child(index, &child);
             index += usize::from(child.class == UNIVERSAL);
-            normalise(&child, place, depth + 1, &mut pieces)?;
+            normalise(&child, place, depth + 1, &mut pieces).or_else(|bad| {
+                // Where no type has a tag of its own, one is in an `ANY`.
+                if place != Place::Other || child.class == UNIVERSAL {
+                    return Err(bad);
+                }
+                as_it_came(&child, bad, &mut pieces)
+            })?;
         }
         Cow::Owned(pieces)
     } else {
@@ -569,4 +588,19 @@ fn normalise(value: &Element, place: Place, depth: u8, out: &mut Vec<u8>) -> Res
     }
     out.extend_from_slice(&content);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameters_which_cannot_be_read_are_kept() {
+        // A SEQUENCE whose one value says it is longer than what is there.
+        let broken = [0x30, 0x02, 0x05, 0x05];
+        let value = Reader(&broken).element().unwrap();
+        let mut out = Vec::new();
+        anything(&value, &mut out).unwrap();
+        assert_eq!(out, broken);
+    }
 }

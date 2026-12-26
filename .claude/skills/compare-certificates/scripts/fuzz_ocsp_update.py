@@ -181,6 +181,21 @@ frontend f
                 break
             time.sleep(0.05)
 
+    def error(self, leaf):
+        """What `show ssl ocsp-updates` puts in brackets behind the status."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(5)
+            s.connect(f"{self.dir}/stats")
+            s.sendall(b"show ssl ocsp-updates\n")
+            out = b""
+            while more := s.recv(65536):
+                out += more
+        for line in out.split(b"\n"):
+            m = re.search(rb"\| " + leaf.encode() + rb"\.pem .*\| \d \| [^|(]*(\(.*\))?$", line)
+            if m:
+                return (m.group(1) or b"").decode("latin1")
+        return "no row"
+
     def read(self):
         for line in self.proc.stdout:
             self.lines.put(line)
@@ -201,7 +216,7 @@ frontend f
                 continue
             m = re.search(rb"<OCSP-UPDATE> (s\d).pem (\d \".*\") \d+ \d+", line)
             if m and m.group(1).decode() == leaf:
-                return m.group(2).decode("latin1")
+                return m.group(2).decode("latin1") + " " + self.error(leaf)
         return "no line (exit %s)" % self.proc.poll()
 
 # the responses of the first start are not about anything here
