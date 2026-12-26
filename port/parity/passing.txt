@@ -295,6 +295,8 @@ reg-tests/proxy/monitor.vtc
 reg-tests/proxy/proxy_id.vtc
 reg-tests/proxy/rate_limit_sessions_tgroups.vtc
 reg-tests/proxy/retry_on.vtc
+reg-tests/qmux/h3.vtc
+reg-tests/qmux/h3_clr.vtc
 reg-tests/quic/add_ssl_crt-list.vtc
 reg-tests/quic/del_ssl_crt-list.vtc
 reg-tests/quic/dynamic_server_ssl.vtc
