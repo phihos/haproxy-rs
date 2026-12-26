@@ -370,6 +370,7 @@ impl Proxy {
         shell.mode = self.mode;
         shell.explicit_mode = self.explicit_mode;
         shell.server_defaults.clone_from(&self.server_defaults);
+        shell.unnamed_defaults = self.unnamed_defaults;
         shell.named_defaults.clone_from(&self.named_defaults);
         shell.options.clone_from(&self.options);
         shell.checks.clone_from(&self.checks);
