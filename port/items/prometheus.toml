@@ -1,5 +1,5 @@
 title = "The Prometheus exporter"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["stats-page", "actions-rest"]
 touches = ["crates/hap-proxy/src/services/prometheus.rs"]
