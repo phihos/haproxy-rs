@@ -8,6 +8,7 @@ mod parse;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use parse::qmux_frame;
 pub use parse::{FrameError, Frames, qx_transport_parameters};
 
 use std::ops::RangeInclusive;

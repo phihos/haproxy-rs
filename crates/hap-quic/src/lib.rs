@@ -11,6 +11,7 @@
 //! - [`stateless`]: the packets a server sends without a connection.
 //! - [`ack`]: the ranges of packet numbers to acknowledge.
 //! - [`amplification`]: what may be sent to an address not yet validated.
+//! - [`qmux`]: the records and frames of QMux, QUIC's streams over TCP.
 //!
 //! What must be the same in every process of a cluster (tokens, reset tokens)
 //! comes from [`ClusterSecret`]; random bytes and the time are the caller's.
@@ -24,6 +25,7 @@ pub mod connection;
 pub mod error;
 pub mod frame;
 pub mod packet;
+pub mod qmux;
 #[cfg(test)]
 mod recorded;
 pub mod recovery;

@@ -162,7 +162,7 @@ impl Peer {
         let records = &mut self.outstanding;
         while self.mux.send_control(1 << 20, &mut bytes, records) {}
         while self.mux.send_ends(1 << 20, &mut bytes, records) {}
-        self.mux.send_data(budget, &mut bytes, records);
+        self.mux.send_data(budget, &mut bytes, records, false);
         self.frames(&bytes);
         self.mux.process();
     }

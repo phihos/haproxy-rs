@@ -201,7 +201,27 @@ impl Mux {
         if self.send_control(room, out, records) || self.send_ends(room, out, records) {
             return;
         }
-        self.send_data(room, out, records);
+        self.send_data(room, out, records, false);
+    }
+
+    /// One frame of at most `room` bytes, for a connection without packets
+    /// (`qcc_qmux_send_frames()`): false if there is none to send. What it
+    /// carried is told as acknowledged by the caller, which has put it on a
+    /// reliable transport.
+    pub fn fill_record(
+        &mut self,
+        room: usize,
+        out: &mut Vec<u8>,
+        records: &mut Vec<Record>,
+    ) -> bool {
+        let start = out.len();
+        if self.error.is_none()
+            && !self.send_control(room, out, records)
+            && !self.send_ends(room, out, records)
+        {
+            self.send_data(room, out, records, true);
+        }
+        out.len() != start
     }
 
     /// The oldest frame of flow control. `true` if there is one.
@@ -351,6 +371,7 @@ impl Mux {
         mut room: usize,
         out: &mut Vec<u8>,
         records: &mut Vec<Record>,
+        single: bool,
     ) {
         if self.pending.is_empty() {
             self.build();
@@ -388,9 +409,17 @@ impl Mux {
             if take < length {
                 frame.offset += take;
                 frame.length -= take;
-                self.pending.push_back(frame);
+                // Without packets to fill, the rest of a frame follows it.
+                if single {
+                    self.pending.push_front(frame);
+                } else {
+                    self.pending.push_back(frame);
+                }
             }
             self.sent_data(id, offset, take);
+            if single {
+                break;
+            }
         }
     }
 

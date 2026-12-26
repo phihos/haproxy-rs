@@ -235,3 +235,22 @@ pub fn qx_transport_parameters(data: &mut &[u8]) -> Option<TransportParameters> 
     let body = varint::get_bytes(data)?;
     TransportParameters::decode_into(TransportParameters::default(), body, Side::Server)
 }
+
+/// The next frame of a qmux record, `None` if it is cut or of a type which is
+/// not one of streams, of flow control or of closing. A STREAM frame without
+/// a length takes the rest of the record.
+pub(crate) fn qmux_frame<'a>(data: &mut &'a [u8]) -> Option<Frame<'a>> {
+    let mut rest = *data;
+    let frame_type = varint::get(&mut rest)?;
+    if !matches!(
+        frame_type,
+        PADDING | RESET_STREAM | STOP_SENDING | 0x08
+            ..=STREAMS_BLOCKED_UNI | CONNECTION_CLOSE | CONNECTION_CLOSE_APP
+    ) {
+        return None;
+    }
+    let mut frames = Frames::new(rest, PacketType::OneRtt, Side::Server, 0);
+    let frame = frames.payload(frame_type)?;
+    *data = frames.data;
+    Some(frame)
+}
