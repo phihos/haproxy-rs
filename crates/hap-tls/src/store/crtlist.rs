@@ -259,7 +259,7 @@ fn parse_line<'a, B: BindOptions>(
 }
 
 /// `MAXPATHLEN`.
-const MAX_PATH: usize = 4096;
+pub(super) const MAX_PATH: usize = 4096;
 
 /// A line of a file as `fgets()` gives it, without its newline; `Err` has the
 /// column where a line without one ends.

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::generate::{KeyKind, dummy_certificate};
 use super::key::{self, KeyError, PassPhrases, PrivateKey};
+use super::crtlist::MAX_PATH;
 use super::options::{CertificateOptions, check_generation};
 use super::{Environment, Report, Store, text};
 use crate::algorithms::dh_decode;
@@ -360,7 +361,15 @@ impl Store {
             base.truncate(base.len() - 4);
         }
         let extra = self.options.extra_files;
-        let with = |extension: &str| text(&[&base, extension.as_bytes()]);
+        // The name of a file beside the certificate, or what C says of one
+        // beyond `MAXPATHLEN`, whether or not the file is there.
+        let with = |said: &mut Vec<u8>, extension: &str| {
+            let file = text(&[&base, extension.as_bytes()]);
+            if file.len() > MAX_PATH {
+                return Err(fail(said, &[b" '", &file, b"' filename too long'.\n"]));
+            }
+            Ok(file)
+        };
 
         let key_elsewhere = pem.key.is_none();
         let mut encrypted = pem.encrypted;
@@ -373,7 +382,7 @@ impl Store {
                         &[b"No Private Key found in '", &base, b"'.\n"],
                     ));
                 }
-                let file = with(".key");
+                let file = with(&mut said, ".key")?;
                 let mut key = None;
                 if env.is_dir(&file).is_ok() {
                     match self.load_key(env, &file, reports) {
@@ -425,8 +434,10 @@ impl Store {
             ocsp_issuer: None,
         };
 
-        let file = with(".sctl");
-        if extra.sctl && env.is_dir(&file).is_ok() {
+        if extra.sctl
+            && let file = with(&mut said, ".sctl")?
+            && env.is_dir(&file).is_ok()
+        {
             let sctl = self.read_limited(env, &file).ok().filter(|s| valid_sctl(s));
             if sctl.is_none() {
                 return Err(fail(
@@ -441,16 +452,21 @@ impl Store {
             data.sctl = sctl;
         }
 
-        let file = with(".ocsp");
-        if extra.ocsp && env.is_dir(&file).is_ok() {
+        if extra.ocsp
+            && let file = with(&mut said, ".ocsp")?
+            && env.is_dir(&file).is_ok()
+        {
             match self.read_limited(env, &file) {
                 Ok(response) => data.ocsp = Held::of(Some(response)),
                 Err(why) => return Err(fail(&mut said, &[why.as_bytes()])),
             }
         }
 
-        let file = with(".issuer");
-        if data.ocsp.response().is_some() && extra.issuer && env.is_dir(&file).is_ok() {
+        if data.ocsp.response().is_some()
+            && extra.issuer
+            && let file = with(&mut said, ".issuer")?
+            && env.is_dir(&file).is_ok()
+        {
             let Ok(content) = self.read(env, &file) else {
                 return Err(fail(&mut said, &[]));
             };

@@ -353,7 +353,7 @@ impl Certificate {
     /// fields are read and checked in the order OpenSSL does it, so that the
     /// first complaint is the same.
     pub fn parse(der: &[u8]) -> Result<Self, DerError> {
-        let whole = Der::new(der).expect(der::SEQUENCE)?;
+        let whole = Der::new(der).top(der::SEQUENCE)?;
         let mut certificate = Der::new(whole.content);
         let mut tbs = certificate.enter(der::SEQUENCE)?;
         let version = match tbs.optional(context(0))? {
@@ -420,7 +420,7 @@ impl Certificate {
         let mut certificate = Self::parse(der)?;
         let rest = &der[certificate.der.len()..];
         if !rest.is_empty() {
-            let mut settings = Der::new(rest).enter(der::SEQUENCE)?;
+            let mut settings = Der::new(Der::new(rest).top(der::SEQUENCE)?.content);
             let mut found = TrustSettings::default();
             for tag in [der::SEQUENCE, context(0)] {
                 if let Some(uses) = settings.optional(tag)? {
@@ -586,7 +586,7 @@ fn time(from: &mut Der) -> Result<Time, DerError> {
 
 /// Checks that `der` is a revocation list, `d2i_X509_CRL()`.
 pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
-    let mut list = Der::new(der).enter(der::SEQUENCE)?;
+    let mut list = Der::new(Der::new(der).top(der::SEQUENCE)?.content);
     let mut tbs = list.enter(der::SEQUENCE)?;
     tbs.optional(der::INTEGER)?;
     algorithm_identifier(&mut tbs)?;

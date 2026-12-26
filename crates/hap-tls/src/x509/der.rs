@@ -214,6 +214,15 @@ impl<'a> Der<'a> {
         self.any()
     }
 
+    /// A whole structure, which is no field: an end-of-contents marker in its
+    /// place is only a wrong tag.
+    pub fn top(&mut self, tag: u8) -> Result<Value<'a>, DerError> {
+        if self.rest.starts_with(&[0, 0]) {
+            return Err(DerError::WrongTag);
+        }
+        self.expect(tag)
+    }
+
     /// The content of the next field, which must have this tag.
     pub fn enter(&mut self, tag: u8) -> Result<Der<'a>, DerError> {
         Ok(Der::new(self.expect(tag)?.content))
