@@ -871,8 +871,6 @@ pub(super) fn auto_sni(servers: &mut Slots<Server>, env: &mut ParseEnv) {
     }
 }
 
-/// What `_srv_parse_finalize()` says about the protocols chosen, and what a
-/// server over QUIC gets without asking.
 /// Whether an HTTP server can be spoken to in HTTP/2: `proto h2`, or TLS which offers it, always
 /// or for WebSocket (`ws h2`).
 fn may_speak_h2(settings: &ServerSettings) -> bool {
@@ -896,6 +894,8 @@ fn may_speak_h2(settings: &ServerSettings) -> bool {
     false
 }
 
+/// What `_srv_parse_finalize()` says about the protocols chosen, and what a
+/// server over QUIC gets without asking.
 fn check_protocols(
     line: &mut Line,
     prefix: &mut Prefix,
