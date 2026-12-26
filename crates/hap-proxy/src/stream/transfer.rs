@@ -2073,7 +2073,7 @@ async fn send_request(
         received?;
         let got = log::payload(&message).saturating_sub(held);
         progress.received.set(progress.received.get() + got);
-        lane.streamer.received(got as usize, size, filled);
+        lane.streamer.received(client.take_read(), size, filled);
         due = true;
     }
     if let Some(filters) = filtered {

@@ -111,6 +111,7 @@ impl Client for Front {
             self.output.ws_key = key;
         }
         let request = H1Request {
+            read: 0,
             splice: self.splice.as_ref(),
             reader: &mut self.reader,
             parser: &mut self.parser,
@@ -170,6 +171,7 @@ fn streams_events(message: &Message) -> bool {
 }
 
 pub struct H1Request<'a> {
+    read: usize,
     splice: Option<&'a SpliceHandle>,
     reader: &'a mut Reader<ReadHalf<Transport>>,
     parser: &'a mut Parser,
@@ -219,7 +221,7 @@ impl Request for H1Request<'_> {
                 return Ok(());
             }
             match self.reader.fill_before(inactivity, None).await {
-                Ok(_) => {}
+                Ok(n) => self.read = self.read.max(n),
                 Err(ReadError::TimedOut) => return Err(RequestError::TimedOut),
                 Err(ReadError::Closed) => return Err(RequestError::Closed),
                 Err(ReadError::Failed) => return Err(RequestError::Reset),
@@ -287,6 +289,10 @@ impl Request for H1Request<'_> {
 
     fn pass_body(&mut self, n: u64) {
         self.parser.pass_body(n);
+    }
+
+    fn take_read(&mut self) -> usize {
+        std::mem::take(&mut self.read)
     }
 
     fn hardening(&self) -> (Hardening, Hardening) {

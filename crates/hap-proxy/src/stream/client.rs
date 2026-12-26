@@ -93,6 +93,12 @@ pub trait Request {
 
     /// That many have been.
     fn pass_body(&mut self, _n: u64) {}
+
+    /// The most one read has taken since this was last asked, 0 without a
+    /// read. `option splice-auto` watches it.
+    fn take_read(&mut self) -> usize {
+        0
+    }
 }
 
 /// The sending half of one exchange.

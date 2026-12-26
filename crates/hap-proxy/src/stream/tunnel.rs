@@ -198,7 +198,9 @@ async fn up(
             }
             continue;
         }
-        match client.receive(&mut message, None).await {
+        let received = client.receive(&mut message, None).await;
+        splice.received(shared, client.take_read());
+        match received {
             Ok(()) => activity.touch(),
             Err(RequestError::Closed) => {
                 activity.client_closed.set(true);
@@ -210,7 +212,6 @@ async fn up(
         while let Some(block) = message.pop_front() {
             if let Block::Tunnel(data) = block {
                 bytes.set(bytes.get() + data.len() as u64);
-                splice.received(shared, data.len());
                 server.send(shared, data).await?;
                 activity.touch();
             }
