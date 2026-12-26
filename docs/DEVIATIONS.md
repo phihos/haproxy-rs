@@ -98,3 +98,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
   cipher suite while early data is offered, rustls ends the connection, OpenSSL only counts the early data as refused.
 - `-dH` with a comma in its list never returns in C; here each class is taken in turn. `-dL` and `-dA` list and pack the object files of this binary, which needs fewer libraries.
 - OCSP (`ocsp-runtime`): responses signed with DSA are refused; for some damaged certificates in a response the other of `OCSP_response_get1_basic() failed` and `OCSP_basic_verify() failed` is named; an update whose answer is too large fails as an HTTP error. `httpclient --htx` is refused: it prints C's memory layout.
+- `show errors` (`cli-errors`): after a bad chunk that follows a large one, C has forwarded chunk data without a look at it and its capture starts later; with `tune.disable-fast-forward` both are the same.

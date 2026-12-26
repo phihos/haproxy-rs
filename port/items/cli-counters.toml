@@ -1,0 +1,15 @@
+title = "Counters which are always zero, option contstats"
+status = "ready"
+priority = 7
+depends_on = ["cli-errors"]
+touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/stats/"]
+subsystems = []
+upstream = ["include/haproxy/stats-t.h", "src/stats-proxy.c", "src/mux_h1.c: h1_stats", "src/stream.c: stream_process_counters()"]
+vtc = []
+details = """
+Split from cli-errors.
+Counters nobody feeds or nobody has compared: h1_* columns (total connections and streams, bytes in and out), qcur, qmax, idle connections, comp_*, cache_*, ssl_*, TotalBytesOut of show info. Compare `show stat` and `show info` after traffic of each kind, field by field, and name what differs.
+`option contstats`: bytes counted while a stream runs. Health checks use the built-in trusted profile, so `set http-hardening trusted` does not reach them.
+Left by show errors: a request head and an over-long chunk line in one packet, FastCGI flags where the application closes right after its answer; captures on QUIC frontends and a slow reader of a dump whose capture is replaced (`WARNING! update detected`) were not tried.
+Proof: a script of compare-cli which reads `show stat typed` and `show info typed` of both programs after the same traffic of each kind; requests a second with release builds of the commit before cli-errors, of main and of this item, since cli-errors was not measured.
+"""
