@@ -347,6 +347,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         accounts: auth::Accounts::new(std::mem::take(&mut setup.userlists)),
         hardening: std::mem::take(&mut setup.hardening),
         logs: log::Logs::new(&global, &proxies, &mut setup.log_sections),
+        spoe: Default::default(),
         client_parser: parser_options(&global, true),
         server_parser: parser_options(&global, false),
         case_map: Arc::new(case_map(&global)),

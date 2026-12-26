@@ -7,6 +7,7 @@
 use crate::checks::Observed;
 use crate::filters::analysers as ana;
 use std::os::fd::AsRawFd as _;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -18,6 +19,7 @@ use hap_http::message::Message;
 use hap_net::Transport;
 use hap_sample::Direction;
 use hap_sample::vars::Vars;
+use tokio::sync::Notify;
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep};
 
@@ -143,6 +145,7 @@ fn end(stream: &mut Stream<'_>, cause: u8, phase: u8) {
 
 /// The `tcp-request content` rules of `proxy` (`tcp_inspect_request`).
 async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Proxy) -> Next {
+    let poke = stream.filters.as_ref().map(|f| f.poke());
     if lists.iter().all(|rules| rules.is_empty()) {
         return Next::Go;
     }
@@ -224,7 +227,7 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
                     until => {
                         let until = deadline.into_iter().chain(until.flatten()).min();
                         tokio::select! {
-                            () = wait_on(client, Side::Client, until, at.wake) => {}
+                            () = wait_on(client, Side::Client, until, at.wake, poke.clone()) => {}
                             () = at.resolved() => {}
                         }
                     }
@@ -236,7 +239,13 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
 
 /// Lets bytes move until something happens. A Lua function is woken by its own side, `from`: by what that
 /// sends and its end, not by the other side taking or sending bytes.
-async fn wait_on(pipe: &mut Pipe, from: Side, until: Option<Instant>, function: Option<Wake>) {
+async fn wait_on(
+    pipe: &mut Pipe,
+    from: Side,
+    until: Option<Instant>,
+    function: Option<Wake>,
+    poke: Option<Rc<Notify>>,
+) {
     let other = match from {
         Side::Client => Side::Server,
         Side::Server => Side::Client,
@@ -256,8 +265,14 @@ async fn wait_on(pipe: &mut Pipe, from: Side, until: Option<Instant>, function: 
         )
     };
     let before = state(pipe);
+    let poked = crate::filters::poked(poke);
+    tokio::pin!(poked);
     loop {
-        let due = pipe.step(until).await;
+        let due = tokio::select! {
+            biased;
+            due = pipe.step(until) => due,
+            () = &mut poked => return,
+        };
         if function.is_none() || due || state(pipe) != before || pipe.closed(Side::Client) {
             return;
         }
@@ -289,6 +304,7 @@ fn silent_drop(stream: &mut Stream<'_>, ttl: u8) {
 /// The `tcp-response content` rules (`tcp_inspect_response`). The server is
 /// connected and what it sends is held.
 async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Proxy) -> Next {
+    let poke = stream.filters.as_ref().map(|f| f.poke());
     let delay = millis(proxy.tcp.response_inspect_delay);
     let mut deadline = None;
     let mut at = Position::default();
@@ -364,7 +380,7 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
                     }
                     until => {
                         let until = deadline.into_iter().chain(until.flatten()).min();
-                        wait_on(server, Side::Server, until, at.wake).await;
+                        wait_on(server, Side::Server, until, at.wake, poke.clone()).await;
                     }
                 }
             }
@@ -573,6 +589,9 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
         return Next::End;
     }
     crate::stream::analyse::before(stream, ana::REQ_INSPECT_FE);
+    if !filtering::pre_analyze(stream, ana::REQ_INSPECT_FE).await {
+        return Next::End;
+    }
     match inspect_request(stream, content_lists(frontend, None), frontend).await {
         Next::Go => {}
         next => return next,
@@ -581,6 +600,9 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     // The `use_backend` rules may look at the request. `act.ABORT` leaves the frontend as the backend.
     prefetch::request(stream);
     crate::stream::analyse::before(stream, ana::REQ_SWITCHING_RULES);
+    if !filtering::pre_analyze(stream, ana::REQ_SWITCHING_RULES).await {
+        return Next::End;
+    }
     if !stream.abandoned[0] {
         switching(stream, frontend);
     }
@@ -597,6 +619,9 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     if stream.backend != stream.session.frontend && !stream.abandoned[0] {
         let lists = content_lists(backend, Some(frontend));
         crate::stream::analyse::before(stream, ana::REQ_INSPECT_BE);
+        if !filtering::pre_analyze(stream, ana::REQ_INSPECT_BE).await {
+            return Next::End;
+        }
         match inspect_request(stream, lists, backend).await {
             Next::Go => {}
             next => return next,
@@ -644,6 +669,9 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
     }
     // Those which wait for the response are logged at the end anyway.
     log::server_connected(stream);
+    if !filtering::response(stream).await {
+        return Next::End;
+    }
     if inspects {
         if let Some(server) = pipe(stream) {
             server.sync_receive(Side::Server);

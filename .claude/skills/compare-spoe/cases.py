@@ -181,3 +181,21 @@ case("client-abort", agent={"acks": [("late", 0.5, b""), "ok"]},
      steps=[get(abort=0.1), get("two")], options=ERRS, processing="2s")
 case("client-reset", agent={"acks": [("late", 0.5, b""), "ok"]},
      steps=[get(abort=0.1, reset=True), get("two")], options=ERRS, processing="2s")
+case("hello-never-long", agent={"hello": "never"}, steps=GETS2[:1], options=ERRS, processing="6s",
+     spop=["retries 1"])
+case("hello-never-server", agent={"hello": "never"}, steps=GETS2[:1], options=ERRS, processing="6s",
+     agent_server="400ms")
+
+# events at the analysers
+TCPMSG = "spoe-message m\n    args x=src\n    event on-%s\n"
+PIECES = ("raw", [b"GET /", b" HTTP/1.1\r\nhost: a\r\n", b"connection: close\r\n\r\n"], {})
+for name, event in [("client-session", "client-session"), ("tcp-fe", "frontend-tcp-request"),
+                    ("switching", "switching-rules"), ("tcp-be", "backend-tcp-request"),
+                    ("tcp-res", "tcp-response"), ("server-session", "server-session")]:
+    case("tcp-" + name, mode="tcp", messages=TCPMSG % event, steps=[PIECES], options=ERRS,
+         front=["tcp-request inspect-delay 3s", "tcp-request content accept if { req.len ge 30 }"],
+         format="%ts")
+for event in ["client-session", "frontend-tcp-request", "switching-rules", "backend-tcp-request",
+              "frontend-http-request", "backend-http-request", "server-session", "tcp-response",
+              "http-response"]:
+    case("ev-" + event, messages=TCPMSG % event, steps=GETS2[:1], options=ERRS)

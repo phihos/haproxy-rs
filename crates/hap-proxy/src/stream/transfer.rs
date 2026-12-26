@@ -2042,6 +2042,7 @@ async fn filter_wait(
     progress: &Progress,
     wake: Option<Instant>,
     (reads, timeout): (bool, Option<Duration>),
+    poke: Option<Rc<Notify>>,
 ) -> bool {
     let turn = async {
         match wake {
@@ -2060,6 +2061,7 @@ async fn filter_wait(
         },
         () = progress.changed.notified() => {}
         () = turn => {}
+        () = crate::filters::poked(poke) => {}
     }
     false
 }
@@ -2198,6 +2200,7 @@ async fn receive_response<'r>(
     // Whether what a waiting function waits for has happened, and whether it was the server's time running
     // out.
     let mut woken = false;
+    let (mut inspected, mut processed) = (false, false);
     let mut late = false;
     let mut server_since = Instant::now();
     let mut request_sent = false;
@@ -2225,12 +2228,51 @@ async fn receive_response<'r>(
                     let wake = filters.wake(Direction::Response);
                     let reads = !closed && source.buffered() < shared.head_read_limit();
                     let late = parked!(
-                        filter_wait(source, &mut closed, progress, wake, (reads, server_timeout))
-                            .await
+                        filter_wait(
+                            source,
+                            &mut closed,
+                            progress,
+                            wake,
+                            (reads, server_timeout),
+                            Some(filters.poke())
+                        )
+                        .await
                     );
                     if late {
                         return Err(ResponseError::ServerTimeout);
                     }
+                    continue;
+                }
+                Err(failed) => return Err(ResponseError::Filter(failed, Stage::Start)),
+            }
+        }
+        // What the filters do before the content rules, and before the
+        // `http-response` rules.
+        let due = match &filters {
+            Some(_) if !inspected => Some(ana::RES_INSPECT),
+            Some(_) if head_done && content.done() && !processed && !rules.done => {
+                Some(ana::RES_HTTP_PROCESS)
+            }
+            _ => None,
+        };
+        if let (Some(filters), Some(bit)) = (&filters, due) {
+            match filters.pre_analyze(bit, stream) {
+                Ok(Step::Done) if bit == ana::RES_INSPECT => inspected = true,
+                Ok(Step::Done) => processed = true,
+                Ok(Step::Wait) => {
+                    let wake = filters.wake(Direction::Response);
+                    // Nothing is read for a filter which waits.
+                    parked!(
+                        filter_wait(
+                            source,
+                            &mut closed,
+                            progress,
+                            wake,
+                            (false, server_timeout),
+                            Some(filters.poke()),
+                        )
+                        .await
+                    );
                     continue;
                 }
                 Err(failed) => return Err(ResponseError::Filter(failed, Stage::Start)),
@@ -2387,6 +2429,11 @@ async fn receive_response<'r>(
         if stream.abandoned[1] && head_done && !rules.done {
             rules.done = true;
             log::response_read(stream);
+        }
+        // The head has just come, and filters have something to do before
+        // its rules.
+        if filters.is_some() && head_done && content.done() && !processed && !rules.done {
+            continue;
         }
         // The response rules may wait for more of the body.
         while head_done && content.done() && !rules.done {
@@ -2560,8 +2607,17 @@ async fn receive_response<'r>(
                 && stream.response.free_data() > max_rewrite
                 && filters.held(Direction::Response) + 32 < limit;
             let timeout = server_timeout.filter(|_| progress.request_done.get());
-            let late =
-                parked!(filter_wait(source, &mut closed, progress, wake, (reads, timeout)).await);
+            let late = parked!(
+                filter_wait(
+                    source,
+                    &mut closed,
+                    progress,
+                    wake,
+                    (reads, timeout),
+                    Some(filters.poke())
+                )
+                .await
+            );
             if late {
                 return Err(ResponseError::ServerTimeout);
             }
@@ -2622,6 +2678,7 @@ async fn receive_response<'r>(
                 },
                 () = progress.changed.notified() => {}
                 () = timer => woken = true,
+                () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => woken = true,
             }
             guard = cell.borrow_mut();
             stream = &mut guard;
@@ -2657,6 +2714,7 @@ async fn receive_response<'r>(
             () = std::future::ready(()), if expired => Some(Err(ReadError::TimedOut)),
             read = source.fill_before(timeout, deadline) => Some(read),
             () = progress.changed.notified(), if waiting => None,
+            () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => None,
         });
         match read {
             Some(Ok(_)) => server_since = Instant::now(),

@@ -18,13 +18,14 @@ use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Mode, Proxy};
 use hap_http::message::{Block, Message};
 use hap_sample::Direction;
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::analysers::{self as ana, Brought, StreamInfo};
 use super::body::Body;
 use super::{
     Event, Facts, Failed, Filter, Step, Window, bwlim, cache, compression, decompression, lua,
-    trace,
+    spoe, trace,
 };
 use crate::http_rules::Target;
 use crate::runtime::Shared;
@@ -91,6 +92,10 @@ pub(crate) struct Chain {
     info: Rc<StreamInfo>,
     /// What the response's analysers are to be once a server is connected.
     response_analysers: std::cell::Cell<u32>,
+    /// A filter has analysers of its own.
+    hooked: std::cell::Cell<bool>,
+    /// Told when what a filter waits for has come by itself.
+    poke: Rc<Notify>,
 }
 
 fn side(direction: Direction) -> usize {
@@ -179,6 +184,8 @@ impl Chain {
             traced: std::cell::Cell::new(false),
             info: Rc::new(info),
             response_analysers: std::cell::Cell::new(0),
+            hooked: std::cell::Cell::new(false),
+            poke: Rc::default(),
         }
     }
 
@@ -353,9 +360,12 @@ impl Chain {
                     FilterConfig::DecompResponse => proxy.decompression.as_ref().and_then(|d| {
                         decompression::attach(shared, Direction::Response, &d.response)
                     }),
+                    FilterConfig::Spoe(config) => {
+                        spoe::attach(shared, config, &proxy.name, &self.poke)
+                    }
                     _ if !http => None,
-                    // A start refuses `fcgi-app` and `spoe`, whose filters do not run yet.
-                    FilterConfig::Spoe(_) | FilterConfig::Fcgi(_) => None,
+                    // A start refuses `fcgi-app`, whose filter does not run yet.
+                    FilterConfig::Fcgi(_) => None,
                     FilterConfig::Cache(name) => cache::filter(&shared.caches, &proxy.name, name),
                     FilterConfig::CompRequest => {
                         compression::request(shared, at, frontend, backend)
@@ -368,6 +378,9 @@ impl Chain {
             attached.push(made.map(|mut made| {
                 if self.traced.get() {
                     made.event(Event::Attached);
+                }
+                if made.analysers() != 0 {
+                    self.hooked.set(true);
                 }
                 let mut filters = self.filters.borrow_mut();
                 filters.push(Rc::new(RefCell::new(made)));
@@ -463,7 +476,11 @@ impl Chain {
                 self.info.analysers.remove(ana::RES_FLT_START_FE);
             }
             called += 1;
-            filter.start(direction, target)
+            let step = filter.start(direction, target);
+            if matches!(step, Ok(Step::Done)) {
+                self.info.analysers.add(filter.analysers());
+            }
+            step
         })?;
         if step == Step::Done {
             self.info.analysers.remove(match which {
@@ -473,6 +490,36 @@ impl Chain {
             });
         }
         Ok(step)
+    }
+
+    /// `flt_pre_analyze`: what the filters do before the analyser `bit`.
+    pub fn pre_analyze(&self, bit: u32, target: &mut dyn Target) -> Result<Step, Failed> {
+        if !self.hooked.get() {
+            return Ok(Step::Done);
+        }
+        let direction = match ana::side_of(bit) {
+            0 => Direction::Request,
+            _ => Direction::Response,
+        };
+        let list = self.order(direction);
+        self.resumable(direction, &list, |filter, _| {
+            filter.pre_analyze(bit, target)
+        })
+    }
+
+    /// Told when what a filter waits for has come.
+    pub fn poke(&self) -> Rc<Notify> {
+        self.poke.clone()
+    }
+
+    /// The SPOE filter which `send-spoe-group` rules of `proxy` mean.
+    pub fn spoe(&self, proxy: &[u8], engine: &[u8]) -> Option<Rc<RefCell<Box<dyn Filter>>>> {
+        let filters = self.filters.borrow();
+        let mut found = filters.iter().filter(|filter| {
+            let mut filter = filter.borrow_mut();
+            filter.as_spoe().is_some_and(|s| s.is(proxy, engine))
+        });
+        found.next().cloned()
     }
 
     /// `flt_analyze_http_headers`: of the message of `direction` which the stream has.

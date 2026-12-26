@@ -799,6 +799,10 @@ impl Target for Stream<'_> {
         &self.shared
     }
 
+    fn session(&self) -> &crate::session::Session {
+        self.session
+    }
+
     fn frontend_name(&self) -> &[u8] {
         &self.shared.proxies[self.session.frontend].name
     }

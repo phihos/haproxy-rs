@@ -56,6 +56,23 @@ async fn wait<'a, C: Client>(
     }
 }
 
+/// What the filters do before the analyser `bit` (`flt_pre_analyze`).
+pub(super) async fn pre_analyze<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    bit: u32,
+) -> Result<(), Intercept<'a>> {
+    let mut deadline = None;
+    while let Some(filters) = stream.filters.clone() {
+        match filters.pre_analyze(bit, stream) {
+            Ok(Step::Done) => break,
+            Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
+            Err(failed) => return Err(request_failure(stream, failed, b'R')),
+        }
+    }
+    Ok(())
+}
+
 /// The frontend's filters come with the stream, and see the request before anything else does
 /// (`flt_stream_init`, `AN_REQ_FLT_START_FE`).
 pub(super) async fn start<'a, C: Client>(

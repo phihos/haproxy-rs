@@ -80,10 +80,6 @@ pub(super) fn mode(line: &mut Line) -> Outcome {
         ]));
     }
     line.proxy.mode = mode;
-    // Neither the SPOP multiplexer nor the filter runs.
-    if mode == Mode::Spop {
-        line.context.not_served(b"mode spop");
-    }
     line.proxy.explicit_mode |= line.proxy.caps.contains(Caps::DEF);
     Ok(())
 }

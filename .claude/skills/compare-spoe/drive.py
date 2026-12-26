@@ -99,7 +99,11 @@ def client(port, step, out):
         if kind == "get":
             data = b"GET /%s HTTP/1.1\r\nhost: a\r\nconnection: close\r\n%s\r\n" % (
                 opts.get("path", "").encode(), data.encode())
-        s.sendall(data)
+        pieces = data if isinstance(data, list) else [data]
+        for number, piece in enumerate(pieces):
+            if number:
+                time.sleep(opts.get("gap", 0.2))
+            s.sendall(piece)
         if "abort" in opts:
             time.sleep(opts["abort"])
             if opts.get("reset"):

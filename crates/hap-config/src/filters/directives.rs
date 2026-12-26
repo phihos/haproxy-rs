@@ -256,7 +256,6 @@ fn spoe_filter(line: &mut Line, words: &[&[u8]]) -> Outcome {
             }
         }
     })?;
-    line.context.not_served(b"filter spoe");
     line.proxy.filters.push(config, &file, number);
     Ok(())
 }

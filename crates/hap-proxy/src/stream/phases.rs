@@ -104,6 +104,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     }
     if !stream.upgraded {
         analyse::before(stream, ana::REQ_INSPECT_FE);
+        if let Err(intercept) = filtering::pre_analyze(stream, client, ana::REQ_INSPECT_FE).await {
+            return answer(stream, client, intercept).await;
+        }
         if let Err(intercept) = content_rules(stream, client, frontend, None).await {
             return answer(stream, client, intercept).await;
         }
@@ -138,6 +141,11 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     analyse::after(stream, ana::REQ_HTTP_BODY);
     if !stream.abandoned[0] {
         analyse::before(stream, ana::REQ_HTTP_PROCESS_FE);
+        if let Err(intercept) =
+            filtering::pre_analyze(stream, client, ana::REQ_HTTP_PROCESS_FE).await
+        {
+            return answer(stream, client, intercept).await;
+        }
         if let Err(intercept) = http_process(stream, client, frontend).await {
             return answer(stream, client, intercept).await;
         }
@@ -152,6 +160,9 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
         return forward_abandoned(stream, client).await;
     }
     analyse::before(stream, ana::REQ_SWITCHING_RULES);
+    if let Err(intercept) = filtering::pre_analyze(stream, client, ana::REQ_SWITCHING_RULES).await {
+        return answer(stream, client, intercept).await;
+    }
     if !stream.backend_chosen {
         switching(stream, frontend);
     }
@@ -185,12 +196,20 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             analyse::after(stream, ana::REQ_HTTP_BODY);
         }
         analyse::before(stream, ana::REQ_INSPECT_BE);
+        if let Err(intercept) = filtering::pre_analyze(stream, client, ana::REQ_INSPECT_BE).await {
+            return answer(stream, client, intercept).await;
+        }
         if let Err(intercept) = content_rules(stream, client, backend, Some(frontend)).await {
             return answer(stream, client, intercept).await;
         }
         analyse::after(stream, ana::REQ_INSPECT_BE);
         if !stream.abandoned[0] {
             analyse::before(stream, ana::REQ_HTTP_PROCESS_BE);
+            if let Err(intercept) =
+                filtering::pre_analyze(stream, client, ana::REQ_HTTP_PROCESS_BE).await
+            {
+                return answer(stream, client, intercept).await;
+            }
             stream.counters.count_backend_request(shared.clock);
             if let Err(intercept) = http_process(stream, client, backend).await {
                 return answer(stream, client, intercept).await;
@@ -716,6 +735,22 @@ pub(super) enum Woken {
 /// Holds a request for a Lua function, until what C wakes the stream for: data from the client, its leaving,
 /// its timeout, or the time the function asked for.
 pub(super) async fn lua_wait<'a, C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    wake: Wake,
+    client_deadline: &mut Option<Instant>,
+) -> Result<Woken, Intercept<'a>> {
+    // What a filter waits for may come by itself.
+    let poke = stream.filters.as_ref().map(|f| f.poke());
+    tokio::select! {
+        biased;
+        woken = stream_wait(stream, client, wake, client_deadline) => woken,
+        () = filters::poked(poke) => Ok(Woken::Turn),
+    }
+}
+
+/// [`lua_wait`] without the filters.
+async fn stream_wait<'a, C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     wake: Wake,

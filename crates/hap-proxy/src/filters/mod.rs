@@ -12,18 +12,51 @@ mod compression;
 mod decompression;
 pub(crate) mod load;
 pub(crate) mod lua;
+pub(crate) mod spoe;
 pub(crate) mod trace;
+
+use std::rc::Rc;
 
 use hap_config::filters::bwlim::{Amount, SetBandwidthLimit};
 use hap_http::message::{Block, Message};
 use hap_http::method::Method;
 use hap_sample::{Context, Data, Direction, SmpType, opt};
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::http_rules::Target;
 use body::Body;
 pub(crate) use chain::{Filters, Which, attach, attach_backend};
 pub(crate) use compression::Rates;
+
+/// Resolves when what a filter of the stream waits for has come, and never for
+/// a stream without filters.
+pub(crate) async fn poked(poke: Option<Rc<Notify>>) {
+    match poke {
+        Some(poke) => poke.notified().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// `send-spoe-group`, a rule of `proxy`. With `last` it cannot be asked again;
+/// [`Step::Wait`] says that it is to be otherwise.
+pub(crate) fn send_spoe_group(
+    proxy: &[u8],
+    (engine, group): (&[u8], &[u8]),
+    direction: Direction,
+    last: bool,
+    target: &mut dyn Target,
+) -> Step {
+    let filter = target.filters().and_then(|f| f.spoe(proxy, engine));
+    let Some(filter) = filter else {
+        return Step::Done;
+    };
+    let mut filter = filter.borrow_mut();
+    match filter.as_spoe() {
+        Some(spoe) => spoe.send_group(group, direction, last, target),
+        None => Step::Done,
+    }
+}
 
 /// `set-bandwidth-limit`, a rule of `proxy` (`bwlim_set_limit`): a limit per
 /// stream takes the rule's values or what its expressions give now, 0 being the
@@ -171,6 +204,17 @@ pub(crate) trait Filter {
         Ok(Step::Done)
     }
 
+    /// The analysers it has the stream run, whatever the rules say
+    /// (`pre_analyzers`).
+    fn analysers(&self) -> u32 {
+        0
+    }
+
+    /// Before the analyser `bit` runs (`channel_pre_analyze`).
+    fn pre_analyze(&mut self, _bit: u32, _: &mut dyn Target) -> Result<Step, Failed> {
+        Ok(Step::Done)
+    }
+
     /// The request is about to go to a server (`AN_REQ_HTTP_INNER`).
     fn request_selected(&mut self, _request: &mut Message) {}
 
@@ -301,6 +345,11 @@ pub(crate) trait Filter {
 
     /// This as a bandwidth limit, if it is one.
     fn as_bwlim(&mut self) -> Option<&mut dyn bwlim::Settable> {
+        None
+    }
+
+    /// This as an SPOE filter, if it is one.
+    fn as_spoe(&mut self) -> Option<&mut spoe::SpoeContext> {
         None
     }
 

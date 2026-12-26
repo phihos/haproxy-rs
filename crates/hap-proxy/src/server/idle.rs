@@ -735,6 +735,21 @@ pub(crate) fn unpark(shared: &Shared, place: Place, id: u64) {
     drop(entry);
 }
 
+/// Takes a parked connection of a multiplexer back off the lists for a stream
+/// of its own thread, and counts it as used. False if it has been purged.
+pub(crate) fn resume(shared: &Arc<Shared>, lease: &mut Lease, id: u64) -> bool {
+    let place = lease.place;
+    let mut lists = pool(shared, place).lists.lock();
+    let Some(entry) = (0..lists.threads.len()).find_map(|at| lists.remove_id(at, id)) else {
+        return false;
+    };
+    lists.count_used();
+    drop(lists);
+    drop(entry);
+    lease.used = Some(Used(shared.clone(), place));
+    true
+}
+
 fn hold_task(
     shared: &Arc<Shared>,
     thread: ThreadInfo,

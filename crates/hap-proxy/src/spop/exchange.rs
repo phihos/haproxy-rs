@@ -1,0 +1,299 @@
+//! One `NOTIFY` and its `ACK`, as a stream of its own to the agent's backend:
+//! it has a server chosen, waits in its queue, connects with retries and is
+//! counted as any stream is, and writes no log.
+//! C: flt_spoe.c: spoe_create_appctx, spoe_release_appctx; the applet's stream
+//! goes through stream.c, backend.c and mux_spop.c
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hap_http::message::Message;
+use tokio::sync::{Notify, oneshot};
+use tokio::task::spawn_local;
+use tokio::time::{Instant, sleep, sleep_until};
+
+use super::conn::{self, Event, Settings, Timeouts};
+use super::frame::error;
+use crate::runtime::Shared;
+use crate::server::idle::{Key, Lease, Place};
+use crate::server::{self, Failure, millis};
+use crate::session::Session;
+use crate::stream::{Stream, connect_options, queue};
+use crate::tcp::header;
+
+/// The actions of the `ACK`, or the status the filter is to report.
+pub(crate) type Answer = Result<Vec<u8>, u32>;
+
+/// What an SPOP error is to the filter (`status_code + 0x100`).
+const fn status(code: u32) -> u32 {
+    0x100 + if code == error::NONE { error::IO } else { code }
+}
+
+/// The status of a processing which has taken `timeout processing`.
+pub(crate) const PROCESSING_TIMEOUT: u32 = 1;
+
+/// An exchange under way. Dropping it gives it up.
+pub(crate) struct Call {
+    pub answer: oneshot::Receiver<Answer>,
+    _cancel: oneshot::Sender<()>,
+}
+
+/// Sends `messages` to a server of `backend`, for the session of a client's
+/// stream. `poke` is told when the answer is there, or `deadline` has passed.
+pub(crate) fn call(
+    shared: &Arc<Shared>,
+    origin: &Session,
+    backend: usize,
+    settings: Arc<Settings>,
+    messages: Vec<u8>,
+    deadline: Option<Instant>,
+    poke: Rc<Notify>,
+) -> Call {
+    let session = apart(origin);
+    let (answer_in, answer) = oneshot::channel();
+    let (cancel, cancelled) = oneshot::channel();
+    spawn_local(run(
+        shared.clone(),
+        session,
+        backend,
+        settings,
+        messages,
+        answer_in,
+        cancelled,
+        (deadline, poke),
+    ));
+    Call {
+        answer,
+        _cancel: cancel,
+    }
+}
+
+/// The session of an exchange: on the thread of the client's, and with nothing
+/// of the client's.
+fn apart(origin: &Session) -> Session {
+    let mut session = origin.clone();
+    session.source = None;
+    session.destination = None;
+    session.connection = hap_sample::Addresses::default();
+    session.vars = Default::default();
+    session.counters = Default::default();
+    session.private = Default::default();
+    session.prefer_last = Default::default();
+    session.tlvs = Vec::new();
+    session.tls = None;
+    session.probe = None;
+    session.client_socket = None;
+    session.client_fd = None;
+    session.rcvd_proxy = false;
+    session.idle = None;
+    session.handshake = 0;
+    session.accepted = crate::session::now();
+    session.accepted_at = tokio::time::Instant::now();
+    session
+}
+
+async fn run(
+    shared: Arc<Shared>,
+    mut session: Session,
+    backend: usize,
+    settings: Arc<Settings>,
+    messages: Vec<u8>,
+    answer: oneshot::Sender<Answer>,
+    cancelled: oneshot::Receiver<()>,
+    (deadline, poke): (Option<Instant>, Rc<Notify>),
+) {
+    let mut stream = Stream::new(shared.clone(), &mut session, Message::new(0), true);
+    stream.count_stream(true);
+    stream.backend = backend;
+    stream.assign_backend();
+    let kill = stream.kill.clone();
+    let mut reached = false;
+    // `timeout processing`
+    let expired = async {
+        match deadline {
+            Some(at) => sleep_until(at).await,
+            None => std::future::pending().await,
+        }
+    };
+    let result = tokio::select! {
+        result = attempts(&mut stream, &settings, &messages, &mut reached) => Some(result),
+        _ = cancelled => None,
+        () = expired => Some(Err(PROCESSING_TIMEOUT)),
+        _ = kill.told() => Some(Err(status(error::IO))),
+    };
+    if reached {
+        let mut bytes = stream.sent;
+        bytes.req_in = messages.len() as u64;
+        // An `ACK` with nothing in it is handed on as one `NOOP`.
+        bytes.res_in = match &result {
+            Some(Ok(actions)) => actions.len().max(1) as u64,
+            _ => 0,
+        };
+        stream.both(|c| c.bytes += bytes);
+    }
+    stream.release_server();
+    stream.release_backend();
+    stream.count_stream(false);
+    drop(stream);
+    if let Some(result) = result {
+        let _ = answer.send(result);
+        poke.notify_one();
+    }
+}
+
+/// Connects, retrying as the backend says, until the `NOTIFY` is on its way,
+/// and waits for the `ACK`.
+async fn attempts(
+    stream: &mut Stream<'_>,
+    settings: &Settings,
+    messages: &[u8],
+    reached: &mut bool,
+) -> Answer {
+    let shared = stream.shared.clone();
+    let mut server = match queue::obtain(stream, None, std::future::pending()).await {
+        Ok(server) => server,
+        Err(why) => {
+            stream.refused(why);
+            return Err(status(error::IO));
+        }
+    };
+    // `timeout server` counts from the first connection which took the stream,
+    // over the attempts which follow.
+    let mut limit = None;
+    let mut timed_out = false;
+    loop {
+        *reached = true;
+        let failure = match connect(stream, server, settings, messages).await {
+            Ok(mut call) => {
+                let timeouts = &shared.proxies[stream.backend].timeouts;
+                let end = *limit.get_or_insert_with(|| {
+                    millis(timeouts.server).map(|limit| Instant::now() + limit)
+                });
+                let mut sent = false;
+                loop {
+                    let expired = async {
+                        match end {
+                            Some(end) => sleep_until(end).await,
+                            None => std::future::pending().await,
+                        }
+                    };
+                    let event = tokio::select! {
+                        biased;
+                        event = call.event() => Some(event),
+                        () = expired => None,
+                    };
+                    match event {
+                        Some(Event::Sent) => sent = true,
+                        Some(Event::Ack(actions)) => return Ok(actions),
+                        Some(Event::Error(code)) if sent => {
+                            stream.both(|c| c.failed_responses += 1);
+                            return Err(status(code));
+                        }
+                        Some(Event::Error(_)) => break Failure::Refused,
+                        Some(Event::Eos) => {
+                            stream.both(|c| c.failed_responses += 1);
+                            return Err(status(error::IO));
+                        }
+                        None if sent || timed_out => return Err(status(error::IO)),
+                        None => {
+                            timed_out = true;
+                            break Failure::Refused;
+                        }
+                    }
+                }
+            }
+            Err(failure) => failure,
+        };
+        match stream.connect_failed(failure) {
+            queue::Retry::GiveUp(_) => return Err(status(error::IO)),
+            queue::Retry::Again { delay, choose } => {
+                if let Some(delay) = delay {
+                    sleep(delay).await;
+                }
+                if choose {
+                    server = match queue::obtain(stream, None, std::future::pending()).await {
+                        Ok(server) => server,
+                        Err(why) => {
+                            stream.refused(why);
+                            return Err(status(error::IO));
+                        }
+                    };
+                }
+            }
+        }
+    }
+}
+
+/// A stream of a connection to `server`, one kept from before or a new one.
+async fn connect(
+    stream: &mut Stream<'_>,
+    server: usize,
+    settings: &Settings,
+    messages: &[u8],
+) -> Result<conn::Stream, Failure> {
+    let shared = stream.shared.clone();
+    let backend = &shared.proxies[stream.backend];
+    let state = &shared.states[stream.backend];
+    let line = &backend.servers[server];
+    let address = state.servers[server].settings();
+    let proxy = header::build(line, stream).ok_or(Failure::Refused)?;
+    // C: spoe_postcheck_spop_proxy() gives every server of an SPOP backend the
+    // engine's id as `pool-conn-name`, whatever it says.
+    let name = Some(settings.engine.clone());
+    let (destination, port) = server::destination(&address, None);
+    let key = Key {
+        address: destination,
+        port,
+        name,
+        proxy: proxy.clone(),
+        mark: None,
+        tos: None,
+    };
+    let place = Place {
+        backend: stream.backend,
+        server,
+    };
+    if let Some(found) = conn::find(place, &key) {
+        stream.count_connection(true);
+        stream.server_established();
+        return Ok(found.attach(messages.to_vec()));
+    }
+    if !state.servers[server].may_connect(line) {
+        return Err(Failure::Refused);
+    }
+    let tls = server::tls::attempt(&shared, stream, server, &proxy);
+    let lease = Lease::new(&shared, place, key, false);
+    let options = connect_options(stream, server);
+    stream.count_connection(false);
+    let mut opening = server::Opening::new(tls);
+    let limit = stream.timeouts.connect();
+    let mut transport = server::open(
+        &address,
+        None,
+        &options,
+        &mut stream.record,
+        &mut opening,
+        limit,
+        std::future::pending(),
+    )
+    .await?;
+    if opening.tls.is_none() && !proxy.is_empty() {
+        crate::h1::write_all(&mut transport, &proxy, limit)
+            .await
+            .map_err(|_| Failure::Refused)?;
+    }
+    stream.server_established();
+    let timeouts = &backend.timeouts;
+    let idle: Option<Duration> = millis(timeouts.server);
+    let timeouts = Timeouts {
+        idle,
+        shut: millis(timeouts.server_fin).or(idle),
+    };
+    let thread = stream.session.thread;
+    let max_reuse = line.settings.max_reuse;
+    let made = conn::open(
+        &shared, thread, lease, transport, settings, max_reuse, timeouts,
+    );
+    Ok(made.attach(messages.to_vec()))
+}

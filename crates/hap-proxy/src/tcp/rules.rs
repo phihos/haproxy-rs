@@ -15,6 +15,7 @@ use hap_lua::api::RuleKind;
 use hap_sample::expr::Expr;
 use hap_sample::{Context, Data, Direction, Sample, SmpType, flag, opt};
 
+use crate::filters::{self, Step as Filtered};
 use crate::http_rules::Target;
 use crate::http_rules::{connection_action, set_priority, set_retries, variables_from_map};
 use crate::lua::{Refusal, Step, Wake, run_action};
@@ -142,6 +143,16 @@ pub fn run(
             }
             stream.entities.resume();
             match &rule.action {
+                Action::SendSpoeGroup { engine, group, .. } => {
+                    let last = finality.actions;
+                    let names = (engine.as_slice(), group.as_slice());
+                    if filters::send_spoe_group(proxy, names, direction, last, stream)
+                        == Filtered::Wait
+                    {
+                        at.resume = true;
+                        return stream.rule_waits(rule);
+                    }
+                }
                 Action::Lua { name, args } => {
                     let kind = match direction {
                         Direction::Request => RuleKind::TcpRequest,

@@ -131,7 +131,9 @@ impl<'a> Reader<'a> {
             BOOL => Some(Data::Bool((kind & 0xf0 == TRUE).into())),
             INT32..=UINT64 => Some(Data::Sint(self.varint()? as i64)),
             IPV4 => Some(Data::Ipv4(<[u8; 4]>::try_from(self.take(4)?).ok()?.into())),
-            IPV6 => Some(Data::Ipv6(<[u8; 16]>::try_from(self.take(16)?).ok()?.into())),
+            IPV6 => Some(Data::Ipv6(
+                <[u8; 16]>::try_from(self.take(16)?).ok()?.into(),
+            )),
             STR | BIN => {
                 let text = self.string()?.to_vec();
                 // A string with flags in its type is taken for bytes.

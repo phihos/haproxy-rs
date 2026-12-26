@@ -1,0 +1,606 @@
+//! A connection to an agent: the `HELLO`s, the streams which share it, its
+//! wait without any and its end. Each stream carries one `NOTIFY` and the
+//! `ACK` to it.
+//! C: mux_spop.c
+
+use std::cell::RefCell;
+use std::future::poll_fn;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
+
+use hap_net::Transport;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::task::spawn_local;
+use tokio::time::Instant;
+
+use super::frame::{self, error};
+use crate::runtime::{Shared, ThreadInfo};
+use crate::server::idle::{self, Claim, Key, Lease, Place};
+
+/// `SPOP_MAX_STREAMS` of a connection whose agent may pipeline.
+const MAX_STREAMS: u32 = 20;
+
+/// What the connection has to say to one of its streams.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Event {
+    /// The `NOTIFY` is on its way: until then a failure is one of the attempt
+    /// to connect.
+    Sent,
+    /// The actions of the `ACK`, empty for none.
+    Ack(Vec<u8>),
+    /// The stream is in error, with the code of the connection or its own.
+    Error(u32),
+    /// The agent has closed with no `ACK` given.
+    Eos,
+}
+
+/// What the agent's section says of the connections.
+#[derive(Debug, Clone)]
+pub(crate) struct Settings {
+    pub max_frame: u64,
+    pub pipelining: bool,
+    pub engine: Vec<u8>,
+}
+
+/// `timeout server` and, once a `DISCONNECT` is out, `timeout server-fin`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Timeouts {
+    pub idle: Option<Duration>,
+    pub shut: Option<Duration>,
+}
+
+/// How far the connection has got (`spop_cs`). The order counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    /// `AGENT-HELLO` is awaited.
+    Hello,
+    Running,
+    /// A frame which cannot be has come: nothing more is made of it, and its
+    /// streams are left to themselves.
+    Error,
+    /// Our `DISCONNECT` is out.
+    Closing,
+    Closed,
+}
+
+struct Slot {
+    token: u64,
+    /// The stream id, 0 until the `NOTIFY` is made.
+    id: u64,
+    /// The messages of the `NOTIFY`, until then.
+    messages: Vec<u8>,
+    /// The actions which have come, and whether an `ACK` has.
+    acked: Option<Vec<u8>>,
+    events: mpsc::UnboundedSender<Event>,
+}
+
+struct State {
+    phase: Phase,
+    /// Why it is in error (`errcode`).
+    code: u32,
+    /// The longest frame either side takes.
+    max_frame: u64,
+    /// How many streams it takes at once (`streams_limit`).
+    limit: u32,
+    /// The streams it has carried (`stream_cnt`).
+    carried: u64,
+    /// The last stream id given out.
+    last_id: u64,
+    next_token: u64,
+    slots: Vec<Slot>,
+    /// What is to be written.
+    out: Vec<u8>,
+    /// Among those any stream of the thread may join.
+    available: bool,
+    /// While it waits without streams: its name on the idle list and what
+    /// asks for it there.
+    parked: Option<(oneshot::Receiver<Claim>, u64)>,
+    lease: Lease,
+    /// Since when it has had no stream.
+    deadline: Option<Instant>,
+    /// Frames are no more taken off what comes in.
+    jammed: bool,
+    /// It is to be closed, with what there still is to write.
+    done: bool,
+}
+
+pub(crate) struct Conn {
+    shared: Arc<Shared>,
+    thread: ThreadInfo,
+    place: Place,
+    key: Key,
+    /// `max-reuse` of the server, negative for none.
+    max_reuse: i32,
+    timeouts: Timeouts,
+    state: RefCell<State>,
+    wake: Notify,
+}
+
+thread_local! {
+    /// The connections of the thread, in the order they were made.
+    static CONNS: RefCell<Vec<Rc<Conn>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A stream of a connection, which leaves it when dropped.
+pub(crate) struct Stream {
+    conn: Rc<Conn>,
+    token: u64,
+    events: mpsc::UnboundedReceiver<Event>,
+}
+
+impl Stream {
+    pub(crate) async fn event(&mut self) -> Event {
+        self.events.recv().await.unwrap_or(Event::Eos)
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.conn.detach(self.token);
+    }
+}
+
+/// A new connection over `transport`, which is connected, with `HELLO` under
+/// way.
+pub(crate) fn open(
+    shared: &Arc<Shared>,
+    thread: ThreadInfo,
+    lease: Lease,
+    transport: Transport,
+    settings: &Settings,
+    max_reuse: i32,
+    timeouts: Timeouts,
+) -> Rc<Conn> {
+    let out = frame::hello(settings.max_frame, settings.pipelining, &settings.engine);
+    let conn = Rc::new(Conn {
+        shared: shared.clone(),
+        thread,
+        place: lease.place,
+        key: lease.key.clone(),
+        max_reuse,
+        timeouts,
+        state: RefCell::new(State {
+            phase: Phase::Hello,
+            code: error::NONE,
+            max_frame: settings.max_frame,
+            limit: if settings.pipelining { MAX_STREAMS } else { 1 },
+            carried: 0,
+            last_id: 0,
+            next_token: 0,
+            slots: Vec::new(),
+            out,
+            available: false,
+            parked: None,
+            lease,
+            deadline: None,
+            jammed: false,
+            done: false,
+        }),
+        wake: Notify::new(),
+    });
+    // The transport cannot go to another thread.
+    conn.state.borrow_mut().lease.bound = true;
+    CONNS.with_borrow_mut(|list| list.push(conn.clone()));
+    spawn_local(run(conn.clone(), transport));
+    conn
+}
+
+/// A connection kept from before which takes another stream for `key`: one
+/// with streams and room first, then one which waits (`be_reuse_connection`).
+pub(crate) fn find(place: Place, key: &Key) -> Option<Rc<Conn>> {
+    CONNS.with_borrow(|list| {
+        let fits = |c: &&Rc<Conn>| c.place == place && c.key == *key && c.room() > 0;
+        let available = list
+            .iter()
+            .filter(fits)
+            .find(|c| c.state.borrow().available);
+        available
+            .or_else(|| {
+                list.iter()
+                    .filter(fits)
+                    .find(|c| c.state.borrow().parked.is_some() && c.unpark())
+            })
+            .cloned()
+    })
+}
+
+impl Conn {
+    /// How many more streams it takes (`spop_avail_streams`).
+    fn room(&self) -> u32 {
+        let state = self.state.borrow();
+        if state.phase >= Phase::Error || state.done {
+            return 0;
+        }
+        let taken = u32::try_from(state.slots.len()).unwrap_or(u32::MAX);
+        let mut room = state.limit.saturating_sub(taken);
+        if let Ok(most) = u64::try_from(self.max_reuse) {
+            let left = (most + 1).saturating_sub(state.carried);
+            room = room.min(u32::try_from(left).unwrap_or(u32::MAX));
+        }
+        room
+    }
+
+    /// Takes it off the idle list, for a stream of its thread.
+    fn unpark(&self) -> bool {
+        let mut state = self.state.borrow_mut();
+        let Some((_, id)) = state.parked.take() else {
+            return false;
+        };
+        let taken = idle::resume(&self.shared, &mut state.lease, id);
+        if !taken {
+            // It has just been purged.
+            state.done = true;
+        }
+        self.wake.notify_one();
+        taken
+    }
+
+    /// A stream which is to send `messages`.
+    pub(crate) fn attach(self: &Rc<Conn>, messages: Vec<u8>) -> Stream {
+        let (sender, events) = mpsc::unbounded_channel();
+        // One which waited is shared from now on, a new one only once a
+        // stream has left others on it.
+        let waited = self.state.borrow().carried > 0;
+        let available = waited && self.room() > 1;
+        let token = {
+            let mut state = self.state.borrow_mut();
+            state.next_token += 1;
+            state.carried += 1;
+            state.deadline = None;
+            state.available = available;
+            let token = state.next_token;
+            state.slots.push(Slot {
+                token,
+                id: 0,
+                messages,
+                acked: None,
+                events: sender,
+            });
+            state.send();
+            token
+        };
+        self.wake.notify_one();
+        Stream {
+            conn: self.clone(),
+            token,
+            events,
+        }
+    }
+
+    /// A stream leaves (`spop_detach`).
+    fn detach(self: &Rc<Conn>, token: u64) {
+        let room = {
+            let mut state = self.state.borrow_mut();
+            state.slots.retain(|s| s.token != token);
+            !state.slots.is_empty()
+        };
+        if room {
+            let available = self.room() > 0;
+            self.state.borrow_mut().available = available;
+            return;
+        }
+        let mut state = self.state.borrow_mut();
+        state.available = false;
+        if state.done {
+            return;
+        }
+        state.deadline = self.timeouts.idle.map(|t| Instant::now() + t);
+        if state.phase == Phase::Closed {
+            state.done = true;
+        } else if state.phase < Phase::Error {
+            state.parked = idle::park(&self.shared, self.thread, &mut state.lease);
+            state.done = state.parked.is_none();
+        }
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// The connection takes no more streams and is off all lists.
+    fn unlist(&self) {
+        let parked = {
+            let mut state = self.state.borrow_mut();
+            state.done = true;
+            state.available = false;
+            state.parked.take()
+        };
+        if let Some((_, id)) = parked {
+            idle::unpark(&self.shared, self.place, id);
+        }
+        CONNS.with_borrow_mut(|list| list.retain(|c| !std::ptr::eq(Rc::as_ptr(c), self)));
+    }
+}
+
+impl State {
+    /// Makes the `NOTIFY`s which are due (`spop_snd_buf`).
+    fn send(&mut self) {
+        if self.phase != Phase::Running {
+            return;
+        }
+        for slot in &mut self.slots {
+            if slot.id != 0 || slot.messages.is_empty() {
+                continue;
+            }
+            let id = (self.last_id + 1) | 1;
+            let messages = std::mem::take(&mut slot.messages);
+            match frame::notify(id, 1, &messages, self.max_frame) {
+                Some(frame) => {
+                    self.last_id = id;
+                    slot.id = id;
+                    self.out.extend_from_slice(&frame);
+                    let _ = slot.events.send(Event::Sent);
+                }
+                None => {
+                    let _ = slot.events.send(Event::Sent);
+                    let _ = slot.events.send(Event::Error(error::TOO_BIG));
+                }
+            }
+        }
+    }
+
+    fn fail(&mut self, code: u32, phase: Phase) {
+        self.code = code;
+        self.phase = phase;
+    }
+
+    fn disconnect(&mut self) {
+        if matches!(self.phase, Phase::Closing) {
+            return;
+        }
+        self.out.extend_from_slice(&frame::disconnect(self.code));
+        self.phase = Phase::Closing;
+    }
+
+    /// Takes the frames off `input` (`spop_process_demux`).
+    fn receive(&mut self, input: &mut Vec<u8>) {
+        let mut at = 0;
+        while self.phase != Phase::Closed && !self.jammed {
+            let Some((head, used)) = frame::header(&input[at..]) else {
+                break;
+            };
+            let hello_or_bye = matches!(head.kind, frame::AGENT_HELLO | frame::AGENT_DISCONNECT);
+            let fin = head.flags & frame::FIN != 0;
+            let too_long = head.length < 0 || head.length as u64 > self.max_frame;
+            // What comes before the frames of streams must be an `AGENT-HELLO`
+            // or what closes, and end the connection at once otherwise.
+            if self.phase == Phase::Hello || self.phase == Phase::Closing {
+                let wrong = self.phase == Phase::Hello && head.kind != frame::AGENT_HELLO
+                    || hello_or_bye && (head.stream != 0 || head.frame != 0 || !fin);
+                if wrong {
+                    self.fail(error::INVALID, Phase::Closed);
+                    break;
+                }
+                if too_long {
+                    self.fail(error::BAD_FRAME_SIZE, Phase::Closed);
+                    break;
+                }
+            }
+            if too_long {
+                self.fail(error::BAD_FRAME_SIZE, Phase::Error);
+                break;
+            }
+            if !fin {
+                self.fail(error::FRAG_NOT_SUPPORTED, Phase::Error);
+                break;
+            }
+            if head.stream == 0 && head.kind == frame::AGENT_ACK
+                || head.stream != 0 && head.frame == 0
+            {
+                self.fail(error::INVALID, Phase::Error);
+                break;
+            }
+            let slot = self.slots.iter().position(|s| s.id == head.stream);
+            let ignored = if head.stream == 0 {
+                if !hello_or_bye {
+                    self.fail(error::INVALID, Phase::Error);
+                    break;
+                }
+                false
+            } else if slot.is_none() {
+                if head.stream > self.last_id {
+                    self.fail(error::FRAMEID_NOTFOUND, Phase::Error);
+                    break;
+                }
+                // Its stream has gone.
+                true
+            } else if head.frame > 1 {
+                self.fail(error::FRAMEID_NOTFOUND, Phase::Error);
+                break;
+            } else {
+                false
+            };
+            let Some(payload) = input[at + used..].get(..head.length as usize) else {
+                break;
+            };
+            at += used + payload.len();
+            match head.kind {
+                _ if ignored => {}
+                frame::AGENT_HELLO if head.stream == 0 => {
+                    match frame::agent_hello(payload, self.max_frame) {
+                        Ok(hello) => {
+                            if !hello.pipelining {
+                                self.limit = 1;
+                            }
+                            self.max_frame = hello.max_frame;
+                            self.phase = Phase::Running;
+                        }
+                        Err(code) => {
+                            self.fail(code, Phase::Error);
+                            self.disconnect();
+                        }
+                    }
+                }
+                frame::AGENT_DISCONNECT if head.stream == 0 => {
+                    let code = frame::agent_disconnect(payload);
+                    self.fail(code.unwrap_or(error::INVALID), Phase::Closed);
+                }
+                frame::AGENT_ACK => {
+                    if let Some(slot) = slot.and_then(|at| self.slots.get_mut(at)) {
+                        let acked = slot.acked.get_or_insert_default();
+                        // What a stream has not taken is bounded by a buffer.
+                        if acked.len() as u64 + head.length as u64 <= self.max_frame {
+                            acked.extend_from_slice(payload);
+                        }
+                    }
+                }
+                // A `HELLO` or `DISCONNECT` of a stream stays where it is for
+                // good.
+                frame::AGENT_HELLO | frame::AGENT_DISCONNECT => self.jammed = true,
+                _ => {}
+            }
+        }
+        if self.phase == Phase::Error || self.jammed {
+            input.clear();
+        } else {
+            input.drain(..at);
+        }
+    }
+
+    /// Gives the streams what has come for them.
+    fn answer(&mut self) {
+        for slot in &mut self.slots {
+            if let Some(actions) = slot.acked.take() {
+                let _ = slot.events.send(Event::Ack(actions));
+            }
+        }
+    }
+
+    /// The connection is over: what its streams are told.
+    fn end(&mut self, broken: bool) {
+        let event = broken || self.phase == Phase::Closed;
+        for slot in &mut self.slots {
+            let _ = slot.events.send(if event {
+                Event::Error(self.code)
+            } else {
+                Event::Eos
+            });
+        }
+        self.phase = Phase::Closed;
+    }
+}
+
+/// What the task of a connection waits for.
+enum Woken {
+    /// A stream has come or gone.
+    Told,
+    Read(std::io::Result<usize>),
+    Written(std::io::Result<usize>),
+    Claimed,
+    Expired,
+}
+
+/// Serves the connection to its end.
+async fn run(conn: Rc<Conn>, transport: Transport) {
+    let (mut reader, mut writer) = tokio::io::split(transport);
+    // A frame and its length fit a buffer.
+    let size = conn.state.borrow().max_frame as usize + 4 + frame::HEADER_ROOM;
+    let mut input = Vec::with_capacity(1024);
+    let mut scratch = vec![0; size];
+    let mut writing = Vec::new();
+    // `timeout server-fin` has been applied.
+    let mut shutting = false;
+    loop {
+        let (deadline, done) = {
+            let mut state = conn.state.borrow_mut();
+            writing.append(&mut state.out);
+            if state.phase == Phase::Closing && state.slots.is_empty() && !shutting {
+                shutting = true;
+                if let Some(limit) = conn.timeouts.shut {
+                    let end = Instant::now() + limit;
+                    state.deadline = Some(state.deadline.map_or(end, |d| d.min(end)));
+                }
+            }
+            let idle = state.slots.is_empty();
+            (state.deadline.filter(|_| idle), state.done)
+        };
+        if done {
+            break;
+        }
+        let room = size.saturating_sub(input.len());
+        let woken = tokio::select! {
+            () = conn.wake.notified() => Woken::Told,
+            read = reader.read(&mut scratch[..room]), if room > 0 => Woken::Read(read),
+            written = writer.write(&writing), if !writing.is_empty() => Woken::Written(written),
+            () = poll_fn(|context| {
+                let mut state = conn.state.borrow_mut();
+                match &mut state.parked {
+                    Some((claim, _)) => Pin::new(claim).poll_unpin(context),
+                    None => Poll::Pending,
+                }
+            }) => Woken::Claimed,
+            () = async {
+                match deadline {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => Woken::Expired,
+        };
+        match woken {
+            Woken::Told => {}
+            Woken::Read(Ok(0)) => {
+                let mut state = conn.state.borrow_mut();
+                if !input.is_empty() && state.phase < Phase::Error && !state.jammed {
+                    state.fail(error::INVALID, Phase::Closed);
+                }
+                state.end(false);
+                break;
+            }
+            Woken::Read(Ok(read)) => {
+                input.extend_from_slice(&scratch[..read]);
+                let mut state = conn.state.borrow_mut();
+                state.receive(&mut input);
+                state.answer();
+                state.send();
+                if state.phase == Phase::Closed {
+                    state.end(false);
+                    break;
+                }
+                if state.phase >= Phase::Error {
+                    state.available = false;
+                }
+            }
+            Woken::Written(Ok(written)) if written > 0 => drop(writing.drain(..written)),
+            Woken::Read(Err(_)) | Woken::Written(_) => {
+                conn.state.borrow_mut().end(true);
+                break;
+            }
+            // Purged, or claimed by what cannot have it.
+            Woken::Claimed => {
+                conn.state.borrow_mut().parked = None;
+                break;
+            }
+            Woken::Expired => {
+                // `spop_timeout_task`: a last word, without insisting.
+                let mut state = conn.state.borrow_mut();
+                if state.phase < Phase::Closing {
+                    state.disconnect();
+                    writing.append(&mut state.out);
+                }
+                state.phase = Phase::Closed;
+                break;
+            }
+        }
+    }
+    conn.unlist();
+    writing.append(&mut conn.state.borrow_mut().out);
+    if !writing.is_empty() {
+        let _ = tokio::time::timeout(Duration::from_millis(100), writer.write_all(&writing)).await;
+    }
+    // What has arrived is taken, so that the end is not one more reset than it
+    // has to be.
+    let _ = tokio::time::timeout(Duration::ZERO, reader.read(&mut scratch)).await;
+}
+
+/// Polls a claim without taking it.
+trait PollUnpin {
+    fn poll_unpin(self: Pin<&mut Self>, context: &mut std::task::Context<'_>) -> Poll<()>;
+}
+
+impl PollUnpin for oneshot::Receiver<Claim> {
+    fn poll_unpin(self: Pin<&mut Self>, context: &mut std::task::Context<'_>) -> Poll<()> {
+        self.poll(context).map(drop)
+    }
+}

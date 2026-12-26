@@ -135,6 +135,8 @@ pub struct Position {
     hint: Option<Box<Message>>,
     /// The Lua function which waits, the one of the rule before `rule`.
     lua: Option<Box<crate::lua::Pending>>,
+    /// The `send-spoe-group` rule before `rule` waits.
+    spoe: bool,
     /// Why Lua functions may not wait, if they may not.
     refusal: Option<Refusal>,
     /// The name `do-resolve`, the rule before `rule`, is waiting for.
@@ -184,6 +186,7 @@ pub trait Target: LogContext {
     /// The proxy's error message of `status` (`http_error_message`).
     fn error_message(&mut self, status: u16) -> Option<Message>;
     fn shared(&self) -> &Arc<Shared>;
+    fn session(&self) -> &crate::session::Session;
     fn frontend_name(&self) -> &[u8];
     /// Whether control characters are refused in header values
     /// (`reject-ctl-in-header-trailer`).
@@ -243,6 +246,7 @@ pub fn run<'a>(
             // A function which waits has had its condition checked.
             if at.lua.is_none()
                 && at.resolve.is_none()
+                && !std::mem::take(&mut at.spoe)
                 && let Some(condition) = &rule.condition
                 && condition.holds(phase.options(), as_context(target)) != Some(true)
             {
@@ -391,6 +395,18 @@ fn apply<'a>(
             return Ok(hints.map(|hints| Verdict::Wait(Wait::Interim(hints))));
         }
         Action::CacheStore(cache) => target.cache_store(proxy, cache),
+        Action::SendSpoeGroup { engine, group, .. } => {
+            let direction = phase.direction();
+            let names = (engine.as_slice(), group.as_slice());
+            let last = at.refusal.is_some();
+            if crate::filters::send_spoe_group(proxy, names, direction, last, target)
+                == crate::filters::Step::Wait
+            {
+                at.stay();
+                at.spoe = true;
+                return Ok(Some(Verdict::Wait(Wait::Lua(crate::lua::Wake::Event))));
+            }
+        }
         Action::SetBandwidthLimit(rule) => {
             crate::filters::set_bandwidth_limit(proxy, rule, phase.options(), target);
         }

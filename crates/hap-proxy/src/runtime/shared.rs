@@ -231,6 +231,7 @@ pub struct Shared {
     /// The `http-hardening` profiles, which `set http-hardening` changes.
     pub hardening: hap_config::sections::hardening::Profiles,
     pub logs: Logs,
+    pub(crate) spoe: crate::filters::spoe::Agents,
     pub proxies: Slots<Proxy>,
     pub states: Slots<ProxyState>,
     /// What `add server` reads its line with; `None` in tests.

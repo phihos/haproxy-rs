@@ -20,9 +20,6 @@ pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("FastCGI applications", &[
         "fcgi.docroot", "fcgi.index",
     ]),
-    ("SPOE", &[
-        "spoe.engine-id",
-    ]),
 ];
 
 /// The entry of the list for `keyword`, if it is on it.

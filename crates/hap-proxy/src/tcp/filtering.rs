@@ -5,6 +5,7 @@ use hap_sample::Direction;
 use tokio::time::Instant;
 
 use super::pipe::{Pipe, Side};
+use crate::filters::analysers as ana;
 use crate::filters::{self, Failed, Filters, Step, Which};
 use crate::lua::pipe_side;
 use crate::stream::Stream;
@@ -45,11 +46,40 @@ fn failed(stream: &mut Stream<'_>, failed: &Failed, phase: u8) {
 /// Holds the stream for a filter which answered `filter.WAIT`.
 async fn wait(stream: &mut Stream<'_>, direction: Direction) -> bool {
     let wake = stream.filters.as_ref().and_then(|f| f.wake(direction));
+    let poke = stream.filters.as_ref().map(|f| f.poke());
     let Some(pipe) = &mut stream.pipe else {
         return false;
     };
-    pipe.step(wake).await;
+    tokio::select! {
+        biased;
+        _ = pipe.step(wake) => {}
+        () = filters::poked(poke) => {}
+    }
     !pipe.closed(Side::Client)
+}
+
+/// What the filters do before the analyser `bit` (`flt_pre_analyze`). False if
+/// the stream ends here.
+pub(super) async fn pre_analyze(stream: &mut Stream<'_>, bit: u32) -> bool {
+    let (direction, phase) = match ana::side_of(bit) {
+        0 => (Direction::Request, b'R'),
+        _ => (Direction::Response, b'D'),
+    };
+    while let Some(chain) = stream.filters.clone() {
+        match chain.pre_analyze(bit, stream) {
+            Ok(Step::Done) => break,
+            Ok(Step::Wait) => {
+                if !wait(stream, direction).await {
+                    return false;
+                }
+            }
+            Err(error) => {
+                failed(stream, &error, phase);
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// `channel_start_analyze` of `which`, until no filter waits. False if the stream ends here.
@@ -142,8 +172,12 @@ pub(super) async fn request(stream: &mut Stream<'_>) -> bool {
     true
 }
 
-/// From the server's connection to the end of the stream.
-pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
+/// A server is connected: the filters see the response begin, before its
+/// content rules. False if the stream ends here.
+pub(super) async fn response(stream: &mut Stream<'_>) -> bool {
+    let Some(chain) = stream.filters.clone() else {
+        return true;
+    };
     chain.connected();
     // What went to the server with its connection has made room.
     let sent = stream
@@ -155,11 +189,13 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
         && let Err(error) = pass(stream, &chain, Direction::Request)
     {
         failed(stream, &error, b'D');
-        return;
+        return false;
     }
-    if !analyse(stream, Which::Response).await {
-        return;
-    }
+    analyse(stream, Which::Response).await && pre_analyze(stream, ana::RES_INSPECT).await
+}
+
+/// From there to the end of the stream.
+pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
     let directions = [Direction::Response, Direction::Request];
     if let Some(pipe) = &mut stream.pipe {
         if chain.filters_data(Direction::Response) {

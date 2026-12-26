@@ -295,7 +295,7 @@ fn each_use_is_noted() {
 #[test]
 fn acls_log_formats_and_other_conditions() {
     let mut env = env();
-    let words: [&[u8]; 3] = [b"admins", b"spoe.engine-id", b"1"];
+    let words: [&[u8]; 3] = [b"admins", b"fcgi.index", b"1"];
     AclSet::parse(&words, &mut env).expect("ACL");
     let words: [&[u8]; 3] = [b"x", b"fs.debug_str", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
@@ -303,12 +303,7 @@ fn acls_log_formats_and_other_conditions() {
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
-        [
-            "spoe.engine-id",
-            "fs.debug_str",
-            "term_events",
-            "fc_saved_syn"
-        ]
+        ["fcgi.index", "fs.debug_str", "term_events", "fc_saved_syn"]
     );
 
     env.unanswered.clear();

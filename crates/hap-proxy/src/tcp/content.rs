@@ -124,14 +124,17 @@ pub async fn inspect_request<C: Client>(
             }
         };
         tokio::pin!(expiry);
+        let poke = stream.filters.as_ref().map(|f| f.poke());
         if room <= reserve {
             tokio::select! {
                 () = &mut expiry => {}
+                () = crate::filters::poked(poke.clone()) => {}
                 () = request.gone(None) => failed = Some(Decision::ClientGone),
             }
         } else if request.complete() {
             tokio::select! {
                 () = &mut expiry => {}
+                () = crate::filters::poked(poke.clone()) => {}
                 open = request.sends_more(stream.early) => {
                     if !open {
                         failed = Some(Decision::ClientGone);
@@ -141,6 +144,7 @@ pub async fn inspect_request<C: Client>(
         } else {
             tokio::select! {
                 () = &mut expiry => {}
+                () = crate::filters::poked(poke.clone()) => {}
                 received = request.receive(&mut stream.request, timeout) => match received {
                     Ok(()) => {}
                     Err(RequestError::TimedOut) => failed = Some(Decision::ClientTimeout),

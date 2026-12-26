@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
+use hap_config::filters::FilterConfig;
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::logging::{LogTarget, Logger, WireFormat, copy_loggers};
@@ -197,6 +198,9 @@ impl ProxyLog {
     }
 }
 
+/// The `log` lines of something which is no proxy.
+pub(crate) struct OwnLog(Vec<Target>);
+
 /// What a `do-log` rule says of itself.
 pub(crate) struct DoLog<'a> {
     /// The rule set, as `%OG` shows it.
@@ -270,6 +274,15 @@ impl Logs {
                 .chain(of_forwards())
                 .chain(loggers.iter().flat_map(|s| &s.loggers))
         };
+        // The `log` lines of the SPOE agents.
+        let of_agents = || {
+            let filters = proxies.iter().flat_map(|p| &p.filters.all);
+            filters.flat_map(|f| match &f.config {
+                FilterConfig::Spoe(spoe) => spoe.loggers.as_slice(),
+                _ => &[],
+            })
+        };
+        let all = || all().chain(of_agents());
         // `global.max_syslog_len`
         let longest = all()
             .map(|l| l.max_len as usize)
@@ -400,6 +413,33 @@ impl Logs {
             clock: Clock::now(local_time),
         };
         sink.write(&header, usize::MAX, message);
+    }
+
+    /// The `log` lines `loggers`, of no proxy.
+    pub fn own(&self, loggers: &[Logger]) -> OwnLog {
+        let named = Named {
+            sinks: &self.sinks,
+            backends: &self.backends,
+            profiles: &self.profiles,
+        };
+        OwnLog(named.targets(loggers))
+    }
+
+    /// [`Logs::send`] to the lines of `own`.
+    pub fn send_own(
+        &self,
+        own: &OwnLog,
+        level: u8,
+        message: &[u8],
+        local_time: fn(i64) -> LocalTime,
+    ) {
+        let line = Line {
+            level,
+            tag: None,
+            message: &message[..message.len().min(self.size.saturating_sub(1))],
+            structured: b"- ",
+        };
+        self.send_to(&own.0, line, local_time, None);
     }
 
     /// [`Logs::send`] to the `log` lines of `global`.

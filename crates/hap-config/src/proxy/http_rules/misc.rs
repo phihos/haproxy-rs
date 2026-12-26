@@ -401,7 +401,6 @@ pub(super) fn send_spoe_group(a: &mut Args) -> Parsed {
         RuleSet::Request => val::FE_HRQ_HDR,
         _ => val::BE_HRS_HDR,
     };
-    a.context.not_served(b"send-spoe-group");
     Ok(Action::SendSpoeGroup {
         engine: engine.to_vec(),
         group: group.to_vec(),

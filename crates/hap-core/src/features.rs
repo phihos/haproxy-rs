@@ -51,7 +51,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("RT", false),
     ("SHM_OPEN", false),
     ("SLZ", true),
-    ("SPOE", false),
+    ("SPOE", true),
     ("SSL", true),
     ("STATIC_PCRE", false),
     ("STATIC_PCRE2", false),
