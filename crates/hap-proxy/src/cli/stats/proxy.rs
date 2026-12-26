@@ -501,9 +501,10 @@ fn frontend_line(shared: &Shared, at: usize, now: u64, only: Option<usize>) -> L
     line.set(px::RATE_MAX, Field::u32(MAXIMUM, c.session_rate.max));
     line.set(px::REQ_RATE_MAX, Field::u32(MAXIMUM, c.request_rate.max));
     line.set(px::CONN_RATE_MAX, Field::u32(MAXIMUM, c.conn_rate.max));
-    let other = c
-        .sessions
-        .saturating_sub(c.h1_sessions + c.h2_sessions + c.h3_sessions);
+    // C takes the others from the total and calls what goes below zero none.
+    let https = wrapping_sum(&[c.h1_sessions, c.h2_sessions, c.h3_sessions]);
+    let other = c.sessions.wrapping_sub(https);
+    let other = if other.cast_signed() < 0 { 0 } else { other };
     line.set(px::SESS_OTHER, Field::u64(COUNTER, other));
     line.protocols(FE);
     line.handshakes(
