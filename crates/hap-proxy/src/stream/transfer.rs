@@ -2433,6 +2433,11 @@ async fn receive_response<'r>(
                     stream.status = line.status;
                 }
                 log::response_read(stream);
+                // A rule has made an ordinary response one which switches
+                // protocols: C closes the client's side without a word.
+                if stream.status == 101 && stream.record.server_status != Some(101) {
+                    return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
+                }
             }
         }
         // `set-timeout` of a response rule.
