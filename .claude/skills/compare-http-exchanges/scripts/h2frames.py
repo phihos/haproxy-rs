@@ -18,6 +18,7 @@ CASES.py defines CASES, a list of dicts, and may define CONFIG. A case:
 The frames are made with the helpers here (headers(), data(), settings()...);
 a case file does `from h2frames import *`.
 """
+import json
 import os
 import re
 import signal
@@ -314,9 +315,19 @@ def main():
     config = name_space.get("CONFIG", CONFIG)
     binaries = [REF] if os.environ.get("SHOW") else [REF, OURS]
     different = 0
+    sample = {"cases": [], "reached": [], "differ": [], "crashed": []}
     with ThreadPoolExecutor(2) as pool:
         for case in cases:
             results = list(pool.map(lambda b: run(b, case, config), binaries))
+            if not os.environ.get("SHOW"):
+                sample["cases"].append(case["name"])
+                # The point: the reference answered a stream or ended one.
+                if any(x.startswith(("client HEADERS", "client RST", "client GOAWAY")) for x in results[0]):
+                    sample["reached"].append(case["name"])
+                if any(x.startswith("client exited -") for x in results[0]):
+                    sample["crashed"].append(case["name"])
+                if results[0] != results[1]:
+                    sample["differ"].append(case["name"])
             if os.environ.get("SHOW"):
                 print("=== " + case["name"], *results[0], sep="\n")
             elif results[0] != results[1]:
@@ -325,6 +336,7 @@ def main():
                 print("=== " + case["name"])
                 print("\n".join(list(difflib.unified_diff(*results, "reference", "ours", lineterm="", n=30))[2:]))
     print("%d cases, %d differ" % (len(cases), different))
+    print("SAMPLE " + json.dumps(sample))
     sys.stdout.flush()
     os._exit(1 if different else 0)
 
