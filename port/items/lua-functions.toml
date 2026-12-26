@@ -1,0 +1,14 @@
+title = "Lua: the functions and classes lua-classes leaves out"
+status = "ready"
+priority = 9
+depends_on = ["lua-classes"]
+touches = ["crates/hap-proxy/src/lua/"]
+subsystems = ["lua"]
+upstream = ["src/hlua.c", "src/hlua_fcn.c", "examples/lua/"]
+vtc = []
+details = """
+Left by lua-services: core.register_cli, get_info, parse_addr, match_addr, the date functions, Regex, Patref, set_loglevel, set_mark, set_tos, set_nice, bodies for scripts, core.Info of register_init to the loggers,
+tune.fd.tables against lua-load, internal_errors and failed_req, os.getenv, a Lua converter reached through a built-in fetch inside a running script, the cost of registered fetches (3 times C's).
+Left by lua-mailers: events of PROXY and ACME; SERVER_INETADDR from resolvers; add backend with subscriptions. Not tried: soft stop and reload with open sockets and subscriptions.
+HTTPClient is in http-client.
+"""

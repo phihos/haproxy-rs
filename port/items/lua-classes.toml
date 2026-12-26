@@ -1,4 +1,4 @@
-title = "Lua: sockets, applets, filters, HTTP client, events, mailers"
+title = "Lua: core.tcp everywhere, TLS sockets, Server, Proxy, Listener and StickTable classes"
 status = "active"
 priority = 7
 depends_on = ["lua-mailers", "lua-services", "config-checks", "tcp-proxying", "stats-page"]
@@ -7,14 +7,8 @@ subsystems = ["lua"]
 upstream = ["src/hlua.c: Socket, AppletTCP, AppletHTTP, filters, HTTPClient, event subscriptions, Queue, Patref", "src/hlua_fcn.c: Proxy, Server, Listener, StickTable classes", "examples/lua/mailers.lua"]
 vtc = ["reg-tests/lua/txn_get_priv.vtc", "reg-tests/lua/txn_get_priv-thread.vtc"]
 details = """
-The classes lua-load leaves out, less what lua-mailers does (Queue, events, sockets in tasks).
-Before the start: read what lua-load reported as missing, and split this if it is larger than 3000 lines.
-Left by lua-services: core.register_cli, get_info, parse_addr, match_addr, the date functions, Regex, Patref, set_loglevel, set_mark, set_tos, set_nice, bodies for scripts, core.Info of register_init to the loggers,
-tune.fd.tables against lua-load, internal_errors and failed_req, os.getenv, a Lua converter reached through a built-in fetch inside a running script, the cost of registered fetches (3 times C's).
-Left by lua-mailers: Socket:connect_ssl; core.tcp() in actions, services and filters (C allows it and real scripts use it); Server set_maxconn, set_weight, set_addr, get_addr, get_stats, shut_sess, set_drain, set_maint, set_ready, check_*, agent_*;
-Proxy pause, resume, stop, shut_bcksess, get_stats; Proxy fields listeners and stktable, which read as nil now; events of PROXY and ACME; SERVER_INETADDR from resolvers; the proxy lists a script sees which is loaded after proxy sections; "Cannot get a
-server socket."; Lua sockets in maxconn and the statistics. Not tried: soft stop and reload with open sockets and subscriptions, no file descriptors left, add backend with subscriptions.
-txn_get_priv*.vtc need core.tcp() with connect_ssl.
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: lua/lua_socket.vtc.
-Lua's StickTable class is still missing; hap-stick and Context::table() are on main.
+core.tcp() in actions, services and filters (C allows it and real scripts use it), and Socket:connect_ssl. Lua sockets in maxconn and the statistics, "Cannot get a server socket.", no file descriptors left.
+Classes: Server set_maxconn, set_weight, set_addr, get_addr, get_stats, shut_sess, set_drain, set_maint, set_ready, check_*, agent_*; Proxy pause, resume, stop, shut_bcksess, get_stats, and its fields listeners and stktable, which read as nil now;
+Listener; StickTable (hap-stick and Context::table() are on main); the proxy lists a script sees which is loaded after proxy sections.
+Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: lua/lua_socket.vtc. Everything else is in lua-functions.
 """
