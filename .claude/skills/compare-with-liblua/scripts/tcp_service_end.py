@@ -3,8 +3,9 @@
 
     tcp_service_end.py <reference haproxy> <ours>
 
-Byte counts of the `big` cases differ, and the `now` cases, whose data races the end of the service, differ
-from run to run in the reference too."""
+The reference gives the same lines from run to run (give it twice to see). Open: a service which ends at its
+first call while data sent right after the connect arrives (`now data`, `shut`, `two`) logs `--` or `SD` with
+other counts there, and `%U` of the `big` cases differs."""
 import difflib
 LUA = r'''
 core.register_service("now", "tcp", function(a) a:send("bye\n") end)
