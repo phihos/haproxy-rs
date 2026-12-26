@@ -189,6 +189,11 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/exchange.py \
 - A held stream still open when the proxy is stopped is logged in either order: end them one by one first.
 - `show servers conn` prints counts as unsigned.
 - C's `!(flags & (TX_CK_DOWN|TX_CK_EXPIRED|TX_CK_OLD))` tests all the bits of the field: true only for no state.
+- Differences of timing, not of behaviour: with `checks`, which server recovers first ("2 active" against "1 active");
+  with `cache`, `bout` off by a byte or so (an `age` of one digit more); `Connection refused` for ours is a port race.
+  Run the case again with `ONLY=n` three times before reading code.
+- A limit of one size (head, body kept for `retry-on`): find the largest accepted by binary search on both, with a
+  `%rc %U` log for retries. The difference names its cause: 8 is one block, 1024 is `tune.maxrewrite`.
 
 ## Server connections
 
