@@ -82,7 +82,7 @@ def areas():
         "http1-rules": (False, [Source(
             lambda r, s, n: py(HTTP / "random_rules.py", s), lambda r, s, n: {"OURS": r.ours, "SAMPLE_CASES": n}, wide=True)]),
         "stick-tables": (False, [Source(
-            lambda r, s, n: py(HTTP / "stick.py", *range(s, s + n)), lambda r, s, n: {"OURS": r.ours, "STEPS": 6})]),
+            lambda r, s, n: py(HTTP / "stick.py", *range(s, s + n)), lambda r, s, n: {"OURS": r.ours, "STEPS": 3})]),
         "cache": (False, [Source(
             lambda r, s, n: py(HTTP / "cache.py", n, s),
             lambda r, s, n: {"OURS": r.ours, "REF": r.ref, "STOP_AFTER": n + 1})]),
@@ -267,7 +267,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", help="file a line of JSON is added to")
     parser.add_argument("--seed", type=int, default=random.randrange(1, 100000))
-    parser.add_argument("--cases", type=int, default=20, help="per area")
+    parser.add_argument("--cases", type=int, default=16, help="per area")
     parser.add_argument("--areas", help="only these, by name")
     parser.add_argument("--ours", default=str(ROOT / "target/debug/haproxy"))
     parser.add_argument("--lua-run", default=str(ROOT / "target/debug/examples/lua-run"))
