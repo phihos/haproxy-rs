@@ -1,0 +1,14 @@
+title = "Retries of filtered and HTTP/3 requests; equal cookies after a change of address by a resolver or Lua"
+status = "ready"
+priority = 9
+depends_on = ["cookie-runtime-details", "resolvers-details"]
+touches = ["crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/cli/persistence.rs", "crates/hap-proxy/src/stream/transfer.rs"]
+subsystems = []
+upstream = ["src/server.c: srv_check_for_dup_dyncookie(), srv_set_addr_desc()", "src/stream.c, src/http_ana.c: do_l7_retry()"]
+vtc = []
+details = """
+Left by cookie-runtime-details.
+The warning of two equal dynamic cookies is missing when a resolver or Lua changes an address: call `warn_of_equal_cookies(shared, server, true)` in `resolvers::change_address` after `cookies.moved`, and remove the two calls in cli/servers.rs.
+A request with a body and `retry-on` of a status takes in what has arrived of the body before it goes out (`receive_arrived` in stream/transfer.rs), but not when the stream has filters: compare with C, with compression, a bandwidth limit and a Lua filter.
+HTTP/3 clients with `retry-on` were not compared. An HTTP/1 client which sends its head and the body right behind it in two writes is retried by one side and not by the other, by chance: find what C goes by.
+"""
