@@ -426,6 +426,21 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// A subject comes from the network: its depth is on the heap, and the
+    /// limits of PCRE2 end what would not end soon.
+    #[test]
+    fn long_subjects() {
+        let text = [b"a".repeat(100_000), b"b".repeat(100_000)].concat();
+        let nested = Regex::new(b"^(a(?1)?b)$", false).expect("regex");
+        assert!(nested.is_match(&text));
+        assert!(!nested.is_match(&text[1..]));
+        // Nothing but the limit on frames ends this one.
+        let grows = Regex::new(b"(*NO_START_OPT)(a+)+b", false).expect("regex");
+        assert!(!grows.is_match(&text[..100_000]));
+        let calls = Regex::new(b"((?1)(?1)){30}x", false).expect("regex");
+        assert!(!calls.is_match(&text[..100]));
+    }
+
     #[test]
     fn bytes_above_127() {
         let matches = |pattern: &[u8], text: &[u8]| {
