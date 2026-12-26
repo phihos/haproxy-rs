@@ -209,6 +209,16 @@ python3 -B $S/splice_speed.py target/release/haproxy REF/haproxy 1024,65536,1048
   one read are copied, so exact counts differ from run to run; compare which direction has any.
 - A vtest run of an upstream file: `HAPROXY_PROGRAM=target/debug/haproxy vtest REF/reg-tests/...vtc`.
 
+A scripted server must serve further requests on a connection or close it: one which answers once and keeps it open
+looks like a proxy which hangs on its next request, in the reference too (idle connections are reused across clients
+and across `core.httpclient` calls). A script's local variable which still refers to a socket keeps it open.
+
+## The proxy's own HTTP client
+
+Drive it through `expert-mode on; httpclient GET URL` on an admin stats socket, or through a Lua task, action and
+service which call `core.httpclient()` with a table of cases and log what each returns; diff those lines, the bytes
+the server receives and the `<HTTPCLIENT>` log lines (strip date and timers, then `sort | uniq -c`). With `nbthread 1` the order of the lines is stable.
+
 ## Connections which never end
 
 ```sh
