@@ -1,6 +1,7 @@
 //! Bounded input and output of a connection. Nothing is read while the buffer
 //! is full, so a slow peer holds the other back.
 
+use crate::h1::Glitched;
 use std::io;
 use std::time::Duration;
 
@@ -32,6 +33,8 @@ pub struct Reader<R> {
     taken: usize,
     /// The error of the system which a read ended with.
     errno: Option<i32>,
+    /// What the glitches of what was read here have made of the connection.
+    pub glitched: Glitched,
     /// When bytes last came, or the request now awaited was turned to.
     pub heard: Instant,
 }
@@ -45,6 +48,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             most: capacity,
             taken: 0,
             errno: None,
+            glitched: Glitched::Tolerated,
             heard: Instant::now(),
         }
     }
@@ -100,6 +104,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// Reads once into the free room of the buffer and returns how much came.
     /// Cancelling it loses nothing.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {
+        if self.glitched == Glitched::Fails {
+            return Err(ReadError::Failed);
+        }
         let room = self
             .capacity
             .saturating_sub(self.buffer.len())

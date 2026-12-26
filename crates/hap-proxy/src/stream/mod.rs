@@ -35,6 +35,7 @@ mod upstream;
 
 pub(crate) use count::class;
 
+use crate::h1::Glitched;
 use hap_lua::api::StreamContext;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -157,6 +158,12 @@ pub struct Stream<'a> {
     /// The client left while its request was awaited. The rules still run,
     /// but nothing is connected to or sent (`abortonclose`).
     pub(crate) client_left: bool,
+    /// The client's connection was put in error before the stream looked at
+    /// anything; `client_left` is set with it.
+    pub(crate) client_broken: bool,
+    /// What its glitches have made of an HTTP/1 server connection, and
+    /// whether the response was all there.
+    pub(crate) server_glitched: (Glitched, bool),
     /// The client gave up on a complete request before anything was looked at:
     /// nothing was said, and no status is logged.
     pub(crate) unanswered: bool,
@@ -321,6 +328,8 @@ impl<'a> Stream<'a> {
             to_proxy: false,
             no_credentials: false,
             client_left: false,
+            client_broken: false,
+            server_glitched: (Glitched::Tolerated, false),
             unanswered: false,
             bad_head: false,
             uri: None,
@@ -377,6 +386,12 @@ impl<'a> Stream<'a> {
     pub(crate) fn abandoned_by_client(&mut self, complete: bool) {
         self.client_left = true;
         self.unanswered = complete;
+    }
+
+    /// The same for a connection which its mux has put in error.
+    pub(crate) fn broken_by_client(&mut self, complete: bool) {
+        self.abandoned_by_client(complete);
+        self.client_broken = true;
     }
 
     /// Notes how the stream ends; the first cause stays.

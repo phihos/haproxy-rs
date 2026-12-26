@@ -3,6 +3,7 @@
 //! rest is told from how the stream ended, once it has
 //! (`.claude/skills/term-events`).
 
+use crate::h1::Glitched;
 use hap_core::term_events::{Place, TermLog, event};
 
 use super::Stream;
@@ -89,9 +90,13 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     let timeout = matches!(cause, b'c' | b's');
     // A connection which other streams share stays.
     let shared = server.is_some_and(|c| matches!(c.mux, ServerMux::H2(..) | ServerMux::Quic(..)));
+    let (glitched, answered) = stream.server_glitched;
+    // In error for its glitches, with a receive error of the mux's own.
+    let failed = connected && glitched == Glitched::Fails;
     let killed = connected
         && !shared
-        && ((outline.termination != *b"--" && !outline.response_rule)
+        && (glitched != Glitched::Tolerated
+            || (outline.termination != *b"--" && !outline.response_rule)
             || (outline.close_delimited && (server_eos || server_reset)));
     // Whether the client's side is shut before the server's.
     let client_first = matches!(cause, b'-' | b'C');
@@ -126,6 +131,16 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             } else if eos {
                 client(Place::Mux, event::TRUNCATED_SHUTR, &mut ends);
             }
+        } else if stream.client_broken {
+            // A receive error of the mux's own making.
+            let seen = if outline.request_complete {
+                event::RCV_ERR
+            } else {
+                event::TRUNCATED_RCV_ERR
+            };
+            client(Place::Mux, seen, &mut ends);
+            client(Place::Endpoint, seen, &mut ends);
+            client(Place::Stream, seen, &mut ends);
         } else if cause == b'C' && (eos || reset) {
             let (endpoint, seen, mux) = match (reset, outline.request_complete) {
                 (false, true) => (Some(event::SHUTR), event::SHUTR, Some(event::SHUTR)),
@@ -168,7 +183,19 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         }
         // What the server did.
         let server_cut_it = cause == b'S' || (cause == b'P' && !outline.response_rule);
-        if connected && (server_eos || server_reset) && (server_cut_it || outline.close_delimited) {
+        if failed {
+            let seen = if answered {
+                event::RCV_ERR
+            } else {
+                event::TRUNCATED_RCV_ERR
+            };
+            ends.stream.report(Place::Stream, true, seen);
+            ends.server_endpoint.report(Place::Endpoint, true, seen);
+            ends.server_mux.report(Place::Mux, true, seen);
+        } else if connected
+            && (server_eos || server_reset)
+            && (server_cut_it || outline.close_delimited)
+        {
             let truncated = server_cut_it;
             let (endpoint, mux) = match (server_reset, truncated) {
                 (false, false) => (event::SHUTR, event::SHUTR),
@@ -200,7 +227,8 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             &[event::SHUTR, event::RCV_ERR, event::TRUNCATED_SHUTR],
         );
         let shut_server = |ends: &mut Ends| {
-            if !server_seen {
+            // Not for the receive error of the mux's own.
+            if !server_seen || failed {
                 ends.stream.report(Place::Stream, true, event::SHUTW);
             }
         };

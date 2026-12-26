@@ -78,6 +78,14 @@ counts, let each side read the same things in the same order:
 - A small table evicts from random places; keep it large enough where entries are compared.
 - Python threads under `RLIMIT_AS` fail to start long before the memory is used; limit `RLIMIT_DATA` instead.
 
+## Glitch thresholds of HTTP/1
+
+`scripts/h1-glitches.py <ref haproxy> <our haproxy> [seed]` runs requests and responses with glitches under
+`tune.h1.{fe,be}.glitches-threshold` 0 to 8 and diffs statuses, `connection: close`, which server connection answered,
+the table and the log. A keyword which `-c` takes is not one which acts: a threshold needs a run at 1. To see counters
+and `term_events` too, add them to the log format and ask `show stat`; the reference itself varies the order of log lines
+of two connections now and then, so run a lone difference again.
+
 ## HTTP/2 from clients
 
 ```sh

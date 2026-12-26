@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::io::ErrorKind;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hap_http::h1::serialize::CaseMap;
@@ -14,7 +14,10 @@ use hap_net::{SpliceHandle, Transport};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time::{Instant, timeout_at};
 
-use super::{Exchange, ReadError, Reader, Want, WriteError, Writer, announced, write_all};
+use super::{
+    Exchange, GlitchLimit, Glitched, ReadError, Reader, Want, WriteError, Writer, announced,
+    write_all,
+};
 use crate::log::payload;
 use crate::runtime::Shared;
 use crate::runtime::counters::H1Stream;
@@ -41,6 +44,13 @@ pub struct Front {
     /// The parser has refused the body of a request, which the mux counts as a
     /// glitch of the client and `show errors` keeps.
     pub refused_body: Option<Box<Refused>>,
+    /// The glitches of the connection and what they may come to.
+    glitches: Arc<AtomicU32>,
+    glitch_limit: GlitchLimit,
+    /// The connection is in error for its glitches: nothing is written to it.
+    broken: Cell<bool>,
+    /// What the glitches of the request head make of the connection.
+    pub(crate) head_glitched: Glitched,
     /// The backend of the last stream.
     pub backend: usize,
     /// [`Writer::stream_flags`] as last known before a body was refused: the
@@ -77,6 +87,10 @@ impl Front {
             splice: None,
             parser,
             refused_body: None,
+            glitches: Arc::default(),
+            glitch_limit: GlitchLimit::default(),
+            broken: Cell::new(false),
+            head_glitched: Glitched::Tolerated,
             backend: 0,
             sent_flags: Cell::new(0),
             refused: Cell::new(false),
@@ -86,6 +100,30 @@ impl Front {
             closing: None,
             unclocked: false,
         }
+    }
+
+    /// Counts the glitches of bodies in `glitches`, the connection's.
+    pub fn limit_glitches(&mut self, limit: GlitchLimit, glitches: Arc<AtomicU32>) {
+        self.glitch_limit = limit;
+        self.glitches = glitches;
+    }
+
+    /// What the glitches counted for the last request head, or for its
+    /// refusal, have made of the connection; after [`Exchange::client_request`].
+    pub fn glitched(&mut self, verdict: Glitched) {
+        if verdict == Glitched::Tolerated {
+            return;
+        }
+        if self.exchange.want == Want::KeepAlive {
+            self.exchange.want = Want::Close;
+        }
+        if verdict == Glitched::Fails {
+            self.broken.set(true);
+        }
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.broken.get()
     }
 
     /// Writes of an unfinished response tell the system so, unless
@@ -111,6 +149,7 @@ impl Front {
         self.output = Writer::new(true);
         self.no_delay = false;
         self.unclocked = false;
+        self.head_glitched = Glitched::Tolerated;
         self.reader.heard = Instant::now();
     }
 
@@ -131,6 +170,13 @@ impl Front {
                 Err(_) => return None,
             }
         }
+        let complete = self.holds_request();
+        let tunnel = self.exchange.asks_tunnel() && !self.reader.buffer.is_empty();
+        (!complete || !(self.ignore_close || tunnel)).then_some(complete)
+    }
+
+    /// Whether all of the request has arrived.
+    pub fn holds_request(&self) -> bool {
         let mut parser = self.parser.clone();
         let mut rest = self.reader.buffer.clone();
         let mut body = Message::new(self.limit);
@@ -142,9 +188,7 @@ impl Front {
                 _ => break,
             }
         }
-        let complete = parser.is_done();
-        let tunnel = self.exchange.asks_tunnel() && !self.reader.buffer.is_empty();
-        (!complete || !(self.ignore_close || tunnel)).then_some(complete)
+        parser.is_done()
     }
 
     /// The connection, for what only the transport can do.
@@ -185,6 +229,9 @@ impl Client for Front {
             ignore_close: self.ignore_close,
             tunnel_attempt: self.exchange.asks_tunnel(),
             refused_body: &mut self.refused_body,
+            glitches: &self.glitches,
+            glitch_limit: self.glitch_limit,
+            broken: &self.broken,
             sent_flags: &self.sent_flags,
             refused: &self.refused,
             unclocked: &mut self.unclocked,
@@ -195,6 +242,7 @@ impl Client for Front {
             exchange: &mut self.exchange,
             writer: &mut self.output,
             closing: self.closing.as_ref(),
+            broken: &self.broken,
             buffer: Vec::new(),
             more: self.more.as_deref(),
             no_delay: &mut self.no_delay,
@@ -264,6 +312,9 @@ pub struct H1Request<'a> {
     /// The request asks for a tunnel, so that what follows it belongs there.
     tunnel_attempt: bool,
     refused_body: &'a mut Option<Box<Refused>>,
+    glitches: &'a AtomicU32,
+    glitch_limit: GlitchLimit,
+    broken: &'a Cell<bool>,
     sent_flags: &'a Cell<u32>,
     refused: &'a Cell<bool>,
     unclocked: &'a mut bool,
@@ -301,6 +352,10 @@ impl Request for H1Request<'_> {
                         self.refused.set(true);
                         let stream = self.sent_flags.get();
                         self.refused_body.get_or_insert_with(|| {
+                            let total = self.glitches.fetch_add(1, Ordering::Relaxed) + 1;
+                            if self.glitch_limit.judge(total) == Glitched::Fails {
+                                self.broken.set(true);
+                            }
                             Box::new(Refused {
                                 error,
                                 data: self.reader.buffer.clone(),
@@ -451,6 +506,7 @@ pub struct H1Response<'a> {
     exchange: &'a mut Exchange,
     writer: &'a mut Writer,
     closing: Option<&'a (Arc<Shared>, usize)>,
+    broken: &'a Cell<bool>,
     buffer: Vec<u8>,
     more: Option<&'a AtomicBool>,
     no_delay: &'a mut bool,
@@ -462,6 +518,9 @@ pub struct H1Response<'a> {
 impl Response for H1Response<'_> {
     fn splice_to(&self) -> Option<(SpliceHandle, u64)> {
         let room = self.writer.body_room(self.exchange)?;
+        if self.broken.get() {
+            return None;
+        }
         Some((self.splice?.clone(), room))
     }
 
@@ -501,6 +560,10 @@ impl Response for H1Response<'_> {
         }
         if !self.refused.get() {
             self.sent_flags.set(self.writer.stream_flags(self.exchange));
+        }
+        // `h1_send` drops what a connection in error has to send.
+        if self.broken.get() {
+            self.buffer.clear();
         }
         let sent = write_all(self.io, &self.buffer, inactivity).await;
         if let Some(more) = self.more {

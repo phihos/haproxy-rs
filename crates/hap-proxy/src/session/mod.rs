@@ -24,7 +24,10 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::cli::errors as show_errors;
 use crate::errors;
-use crate::h1::{Front, ReadError, Reader, Refused, client_modes, client_violations, write_all};
+use crate::h1::{
+    Front, GlitchLimit, Glitched, ReadError, Reader, Refused, client_modes, client_violations,
+    write_all,
+};
 use crate::h2;
 use crate::log;
 use crate::runtime::counters::{H1Connection, H1Stream};
@@ -218,9 +221,18 @@ pub(crate) fn now() -> (i64, u32) {
 
 /// Faults of the client which its multiplexer counts, on the connection and
 /// in what the session tracks (`session_add_glitch_ctr`).
-fn count_glitches(shared: &Shared, session: &Session, count: u32) {
-    session.glitches.fetch_add(count, Ordering::Relaxed);
+fn count_glitches(shared: &Shared, session: &Session, count: u32) -> u32 {
+    let total = session.glitches.fetch_add(count, Ordering::Relaxed) + count;
     session.counters.count(Event::Glitches(count), shared.clock);
+    total
+}
+
+/// `tune.h1.fe.glitches-threshold`
+fn glitch_limit(shared: &Shared) -> GlitchLimit {
+    GlitchLimit {
+        threshold: shared.global.h1.fe_glitches_threshold,
+        max_idle: shared.global.tune.glitch_kill_max_idle,
+    }
 }
 
 /// Keeps for `show errors` a body which was refused once the stream had its
@@ -387,7 +399,8 @@ async fn read_request(
                         capture_request(shared, session, front, (first, upgraded), (at, None));
                     }
                     if parsed.glitches != 0 {
-                        count_glitches(shared, session, parsed.glitches);
+                        let total = count_glitches(shared, session, parsed.glitches);
+                        front.head_glitched = glitch_limit(shared).judge(total);
                     }
                     front.reader.consume(parsed.consumed);
                 }
@@ -680,6 +693,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         shared.payload_limit(),
     );
     front.corked_by(more);
+    front.limit_glitches(glitch_limit(&shared), session.glitches.clone());
     front.splice = splice;
     if let Some((_, _, received, ..)) = &upgrade {
         front.reader.buffer.extend_from_slice(received);
@@ -737,19 +751,24 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                     .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
                     .then_some(&*shared.case_map);
                 let reply = errors::raw(status, proxy, shared.limits, case);
+                // `h1_report_glitch`: the parser has refused something. At
+                // the threshold the connection gets no answer.
+                let refused_by_parser = termination == *b"PR";
+                let mut verdict = Glitched::Tolerated;
+                if refused_by_parser {
+                    let total = session.glitches.fetch_add(1, Ordering::Relaxed) + 1;
+                    verdict = glitch_limit(&shared).judge(total);
+                }
                 let timeout = millis(shared.proxies[session.frontend].timeouts.client);
-                let _ = write_all(&mut front.writer, &reply, timeout).await;
+                if verdict != Glitched::Fails {
+                    let _ = write_all(&mut front.writer, &reply, timeout).await;
+                }
                 count_refused(&shared, &session, status);
                 // `session_inc_http_req_ctr` and, for what the client got
                 // wrong, `session_inc_http_err_ctr`.
                 session.counters.count(Event::HttpReq, shared.clock);
                 if !matches!(status, 408 | 500 | 501) {
                     session.counters.count(Event::HttpErr, shared.clock);
-                }
-                // `h1_report_glitch`: the parser has refused something.
-                let refused_by_parser = termination == *b"PR";
-                if refused_by_parser {
-                    session.glitches.fetch_add(1, Ordering::Relaxed);
                 }
                 // A frontend of `mode tcp` asks its mux for no status.
                 let (status, termination) = if shared.proxies[session.frontend].mode == Mode::Tcp {
@@ -787,6 +806,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                 shared.closes(session.frontend),
             );
         }
+        front.glitched(front.head_glitched);
         if front.parser.is_done() && !front.reader.buffer.is_empty() {
             front.exchange.early_data();
         }
@@ -805,7 +825,11 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             stream.listing = listing;
             stream.upgraded(backend, vars, message_vars, record, captured, counters);
         }
-        if let Some(complete) = front.left_already().await {
+        // A connection in error gives its stream up before anything is
+        // looked at.
+        if front.is_broken() {
+            stream.broken_by_client(front.holds_request());
+        } else if let Some(complete) = front.left_already().await {
             stream.abandoned_by_client(complete);
         }
         let outcome = stream.run(&mut front).await;
@@ -814,7 +838,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         if let Some(refused) = front.refused_body.take() {
             let backend = front.backend;
             capture_body(&shared, &session, (first, backend), *refused);
-            count_glitches(&shared, &session, 1);
+            // The connection has counted it as it was refused.
+            session.counters.count(Event::Glitches(1), shared.clock);
         }
         match outcome {
             Outcome::KeepAlive => {}

@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -100,6 +101,8 @@ pub struct Lease {
     pub(crate) late: Option<tls::Late>,
     /// Requests an HTTP/1 connection has carried (`req_count`).
     pub requests: u32,
+    /// The glitches of an HTTP/1 connection (`bc_glitches`).
+    pub(crate) glitches: Arc<AtomicU32>,
     /// To ask the system about it, if its streams are multiplexed.
     pub probe: Option<hap_net::Probe>,
     /// Only the session which has it may use it again.
@@ -126,6 +129,7 @@ impl Lease {
             key,
             log_addresses: (None, None),
             requests: 0,
+            glitches: Arc::default(),
             probe: None,
             tls: None,
             late: None,

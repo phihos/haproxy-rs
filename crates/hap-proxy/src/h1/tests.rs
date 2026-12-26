@@ -231,3 +231,24 @@ fn what_passes_the_writer_is_counted() {
         .unwrap();
     assert_eq!(out, b"\r\n0\r\n\r\n");
 }
+
+/// Three quarters of the threshold, rounded up, ends keep-alive; the whole
+/// of it the connection.
+#[test]
+fn glitch_thresholds() {
+    let judge = |threshold, total| {
+        super::GlitchLimit {
+            threshold,
+            max_idle: 100,
+        }
+        .judge(total)
+    };
+    use super::Glitched::{Closes, Fails, Tolerated};
+    assert_eq!(judge(0, 100), Tolerated);
+    assert_eq!(judge(1, 1), Fails);
+    assert_eq!(judge(2, 1), Closes);
+    assert_eq!(judge(2, 2), Fails);
+    assert_eq!(judge(4, 2), Tolerated);
+    assert_eq!(judge(4, 3), Closes);
+    assert_eq!(judge(4, 4), Fails);
+}

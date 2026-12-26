@@ -5,6 +5,7 @@
 
 use crate::checks::Observed;
 use crate::cli::errors as show_errors;
+use crate::h1::{GlitchLimit, Glitched};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1296,10 +1297,6 @@ async fn forward<C: Client>(
         .options
         .on
         .contains(Flags::HTTP_DROP_REQUEST_TRAILERS);
-    if let Some(connection) = &mut stream.server_conn {
-        // Those of HTTP/1; a multiplexed connection brings its own below.
-        connection.glitches.get_or_insert_default();
-    }
     let mut server = match upstream {
         Upstream::Multiplexed(handle) => {
             if let Some(connection) = &mut stream.server_conn {
@@ -1316,6 +1313,9 @@ async fn forward<C: Client>(
             Server::H2(handle)
         }
         Upstream::Single(transport, lease) => {
+            if let Some(connection) = &mut stream.server_conn {
+                connection.glitches = Some(lease.glitches.clone());
+            }
             let splice = transport.splice_handle();
             let (read, writer) = tokio::io::split(*transport);
             let mut request_writer = Writer::new(false);
@@ -1666,6 +1666,9 @@ async fn forward<C: Client>(
         (request_result, response_result)
     };
     drop(uploaded);
+    if let Server::H1 { reader, .. } = &server {
+        stream.server_glitched = (reader.glitched, parser.is_done());
+    }
     if let Server::H1 { reader, .. } = &server
         && let Some(errno) = reader.errno()
         && let Some(connection) = &mut stream.server_conn
@@ -1758,6 +1761,16 @@ async fn forward<C: Client>(
             Outcome::Close
         }
         (Some(Ok(())), upload) => {
+            // The whole response was here when the connection was put in
+            // error, which the stream still sees.
+            let broken = matches!(
+                &server,
+                Server::H1 { reader, .. } if reader.glitched == Glitched::Fails
+            );
+            if broken {
+                stream.both(|c| c.failed_responses += 1);
+                stream.end(b"SD");
+            }
             if let Some(filters) = &filters
                 && progress.request_done.get()
             {
@@ -1821,7 +1834,9 @@ async fn forward<C: Client>(
                 // whose client has left in the middle of the request.
                 let reset = client_closed
                     || backend.options.on.contains(Flags::NOLINGER)
-                    || progress.request_done.get() && parser.flags().has(MsgFlags::XFER_LEN);
+                    || !broken
+                        && progress.request_done.get()
+                        && parser.flags().has(MsgFlags::XFER_LEN);
                 server.close(reset).await;
             }
             if client_closed || client_broken && !client.split().1.multiplexed() {
@@ -1868,7 +1883,9 @@ async fn forward<C: Client>(
                 // (`h1_shutw_conn`); after other failures it is reset.
                 let refused =
                     matches!(error, ResponseError::Rule(_)) && progress.request_done.get();
-                let reset = !refused && !early_refused(stream);
+                // One in error for its glitches is only closed.
+                let failed = stream.server_glitched.0 == Glitched::Fails;
+                let reset = !refused && !failed && !early_refused(stream);
                 server.close(reset).await;
             }
             response_failed(stream, client, &progress, error).await
@@ -1962,8 +1979,12 @@ impl Server {
     /// another request.
     fn serves_again(&self, parser: &Parser, want: Want) -> bool {
         match self {
+            // One with too many glitches takes no further request.
             Server::H1 { reader, .. } => {
-                parser.is_done() && reader.buffer.is_empty() && want == Want::KeepAlive
+                parser.is_done()
+                    && reader.buffer.is_empty()
+                    && reader.glitched == Glitched::Tolerated
+                    && want == Want::KeepAlive
             }
             Server::H2(handle) => handle.complete(),
         }
@@ -2766,7 +2787,7 @@ fn errors_of_response(
     stream: &Stream<'_>,
     progress: &Progress,
     back: &Exchange,
-) -> impl FnOnce(&Captured<'_>) + use<> {
+) -> impl FnOnce(&Captured<'_>) -> Glitched + use<> {
     use show_errors::stream_flags as flag;
     let shared = stream.shared.clone();
     let (backend, frontend) = (stream.backend, stream.session.frontend);
@@ -2785,9 +2806,17 @@ fn errors_of_response(
         flags |= flag::EOM_SENT;
     }
     let counter = stream.server_conn.as_ref().and_then(|c| c.glitches.clone());
+    let limit = GlitchLimit {
+        threshold: shared.global.h1.be_glitches_threshold,
+        max_idle: shared.global.tune.glitch_kill_max_idle,
+    };
     move |captured: &Captured<'_>| {
-        if let Some(counter) = &counter {
-            counter.fetch_add(captured.glitches, Ordering::Relaxed);
+        let mut verdict = Glitched::Tolerated;
+        if let Some(counter) = &counter
+            && captured.glitches != 0
+        {
+            let total = counter.fetch_add(captured.glitches, Ordering::Relaxed) + captured.glitches;
+            verdict = limit.judge(total);
         }
         let in_body = captured.refused.is_some_and(|error| error.in_body);
         let flags = show_errors::response_flags(flags, captured.at.flags, in_body);
@@ -2817,6 +2846,7 @@ fn errors_of_response(
                 ),
             },
         );
+        verdict
     }
 }
 

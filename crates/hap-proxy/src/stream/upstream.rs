@@ -1,6 +1,7 @@
 //! The server's side of an exchange, whichever protocol it speaks: where the
 //! request is written to and where the response is read from.
 
+use crate::h1::Glitched;
 use std::time::Duration;
 
 use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser, Snapshot};
@@ -80,7 +81,7 @@ impl Source<'_> {
         &mut self,
         message: &mut Message,
         limit: usize,
-        record: impl FnOnce(&Captured<'_>),
+        record: impl FnOnce(&Captured<'_>) -> Glitched,
     ) -> Result<Parsed, ()> {
         match self {
             Source::H1 { reader, parser, .. } => {
@@ -90,7 +91,7 @@ impl Source<'_> {
                     Err(error) => (Some(error.at), Some(*error), error.overtaken, 1),
                 };
                 if let Some(at) = at {
-                    record(&Captured {
+                    let verdict = record(&Captured {
                         at,
                         refused: error,
                         overtaken,
@@ -99,6 +100,7 @@ impl Source<'_> {
                         head: reader.head(),
                         fcgi: None,
                     });
+                    reader.glitched = reader.glitched.max(verdict);
                 }
                 let parsed = parsed.map_err(|_| ())?;
                 reader.consume(parsed.consumed);

@@ -12,10 +12,46 @@ pub use front::{Front, Refused};
 pub(crate) use reader::BUFFER_HEADER;
 pub use reader::{ReadError, Reader, write_all};
 
+use crate::filters::load;
+
 use hap_config::global::Global;
 use hap_config::proxy::Proxy;
 use hap_config::proxy::options::{Flags, HttpMode};
 use hap_http::h1::{LiveHardening, MsgFlags, Options, Parser, State, Violations};
+
+/// `tune.h1.{fe,be}.glitches-threshold`, for one side.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GlitchLimit {
+    pub threshold: u32,
+    /// `tune.glitches.kill.cpu-usage`
+    pub max_idle: u8,
+}
+
+/// What becomes of a connection which has just counted a glitch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Glitched {
+    #[default]
+    Tolerated,
+    /// At 75% of the threshold it takes no further request.
+    Closes,
+    /// At the threshold it is in error: nothing more is read or written.
+    Fails,
+}
+
+impl GlitchLimit {
+    /// `_h1_report_glitch`, `total` being the connection's glitches with the
+    /// ones just counted.
+    pub fn judge(self, total: u32) -> Glitched {
+        let threshold = u64::from(self.threshold);
+        if threshold == 0 || u64::from(total) < (threshold * 3 + 1) / 4 {
+            Glitched::Tolerated
+        } else if total >= self.threshold && load::idle_percent() <= self.max_idle {
+            Glitched::Fails
+        } else {
+            Glitched::Closes
+        }
+    }
+}
 
 /// What `proxy`, the frontend, says of the client connection.
 pub fn client_modes(proxy: &Proxy, global: &Global) -> Modes {
