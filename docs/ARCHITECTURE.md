@@ -119,7 +119,7 @@ implements them, and collected in one explicit function per registry. No linker 
 | hashes, MACs, ciphers in converters | RustCrypto (`sha1`, `sha2`, `md-5`, `hmac`, `aes-gcm`, ...) | pure Rust |
 | signed and encrypted tokens (JWT) | RustCrypto (`rsa`, `p256`, `p384`, `p521`, `k256`, `bp256`, `bp384`, `ghash`, `subtle`) | pure Rust; graviola has neither RSA decryption nor these curves in its public interface |
 | XXH32, XXH64, XXH3 | `xxhash-rust` | pure Rust, and the values must be exactly those of C |
-| regular expressions | `regex::bytes`, then `fancy-regex` for lookaround and backreferences | leftmost-first like PCRE |
+| regular expressions | `regex::bytes`, and a backtracking matcher of our own (`hap-sample/src/regex/backtrack`) for what it does not do as PCRE2 | leftmost-first like PCRE; the limits of PCRE2 decide whether a pattern matches |
 | data structures | `bytes`, `memchr`, `smallvec`, `bitflags`, `parking_lot` | |
 | QUIC header protection | `aes`, `chacha20` (RustCrypto) | graviola has no single AES or ChaCha20 block in its public interface |
 | errors | `thiserror` in libraries | messages are part of the behaviour, so no `anyhow` |

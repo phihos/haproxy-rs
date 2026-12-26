@@ -1,0 +1,14 @@
+title = "Regular expressions: startup with many rules, dead code for patterns that cannot run"
+status = "ready"
+priority = 14
+depends_on = ["regex-backtracking", "maps-memory"]
+touches = ["crates/hap-sample/src/regex/", "crates/hap-sample/src/regex.rs", "crates/hap-config/src/", "crates/hap-lua/src/"]
+subsystems = []
+upstream = ["src/regex.c"]
+vtc = []
+details = """
+Left by regex-backtracking. Every pattern `-c` takes runs now, so `Regex::unrunnable()` is never true: remove it and what asks for it in hap-config, hap-lua and hap-sample.
+10,000 `-m reg` rules: start time and memory against C, and VmRSS after hours of searches; a load run with slow and half-closing peers.
+`is_match` of a short text with nested repeats takes up to 8 times as long as with the linear matcher alone (`^([^/]+/?)*$`: 83 ns, now 680), because risk.rs asks the backtracking matcher from 20 bytes on. A closer bound for patterns whose repeats cannot overlap would give it back.
+The estimate in risk.rs of when PCRE2 gives up is a heuristic: look for patterns which spend many frames per way tried.
+"""
