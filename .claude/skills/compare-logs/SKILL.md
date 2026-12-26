@@ -9,6 +9,8 @@ cargo build
 R=<reference directory>/haproxy      # python3 .claude/skills/catch-up/scripts/port.py where
 python3 -B .claude/skills/compare-logs/scripts/log_forward.py $R target/debug/haproxy 1 60   # random messages
 python3 -B .claude/skills/compare-logs/scripts/ring_load.py $R target/debug/haproxy          # writers against slow readers
+python3 -B .claude/skills/compare-logs/scripts/log_backend.py $R target/debug/haproxy 1 60  # server per message, state changes
+python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/haproxy 1 60  # profiles, log-steps, do-log
 ```
 
 ## What the reference does, and how to see it
@@ -25,6 +27,17 @@ python3 -B .claude/skills/compare-logs/scripts/ring_load.py $R target/debug/hapr
 - A backing file is compared as bytes: read the file while the proxy runs (it is the ring) and after. `-c` already
   renames what the path names and makes a new file, as root too: only fresh paths in a directory of the run, never a
   device or a directory, and no `port/configs/` case which gets as far as opening one.
+
+## Log backends, profiles, steps
+
+- `do-log ... to`: the reference never resolves those copies of the `loggers` lines. A `profile` on them is read from
+  memory which holds something else, and lines to a backend do not arrive: no profile and no backend there in comparisons.
+- A rule or step sees no request or response bytes (`%U`, `%B`) before the stream ends; only the `response` step has the
+  response head.
+- A `do-log` rule's profile makes the proxy keep what its formats read, the profile of a `log` line does not (`%HM` shows
+  `<BADREQ>`, `%B` a `+`). Change one and compare the other fields of the line too.
+- A server of a log backend is connected to whatever its state is, and the connection counts as a session of the server.
+- UDP receivers in one Python thread lose datagrams under load: compare line counts only at a few hundred requests.
 
 ## Traps of the scripts
 
