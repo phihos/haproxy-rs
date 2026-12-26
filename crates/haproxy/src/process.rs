@@ -535,6 +535,17 @@ pub fn die_on_broken_pipe(die: bool) {
     let _ = unsafe { sigaction(Signal::SIGPIPE, &action) };
 }
 
+/// Takes away the handlers by which Rust tells a stack overflow, so that a
+/// `SIGSEGV` or `SIGBUS` which is sent ends the process at once, as in C. An
+/// overflow still ends it by the same signal.
+pub fn die_on_memory_faults() {
+    let action = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
+    for signal in [Signal::SIGSEGV, Signal::SIGBUS] {
+        // SAFETY: SIG_DFL installs no handler, so no code of ours runs in one.
+        let _ = unsafe { sigaction(signal, &action) };
+    }
+}
+
 /// Makes `SIGINT` and `SIGTERM` end the process by signal again.
 pub fn die_on_interrupt() {
     let action = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());

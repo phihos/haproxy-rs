@@ -2,12 +2,14 @@
 //! commands one at a time, each to the master itself or to a worker.
 //! C: cli.c: pcli_wait_for_request, pcli_wait_for_response
 
+use std::future::{Future, poll_fn};
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream as StdStream;
 use std::rc::Rc;
 
 use hap_config::bind::AccessLevel;
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::socket::{AddressFamily, SockFlag, SockType, socketpair};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -42,6 +44,12 @@ struct Client<S> {
     /// What has arrived and is not yet taken.
     buffer: Vec<u8>,
     ended: bool,
+    /// The end of the input was to be seen with what the last read which had
+    /// to wait has brought, and no command has gone on since.
+    end_seen: bool,
+    /// Something had come before the first read, which C then takes without a
+    /// look at the end.
+    early: bool,
     session: Session,
     /// The level of the socket the client came in on.
     level: AccessLevel,
@@ -57,19 +65,29 @@ pub async fn run<S>(
     origin: Option<Rc<Notify>>,
     preload: &[u8],
 ) where
-    S: AsyncRead + AsyncWrite + AsRawFd + Unpin,
+    S: AsyncRead + AsyncWrite + AsFd + AsRawFd + Unpin,
 {
     let mut client = Client {
         master,
         stream,
         buffer: preload.to_vec(),
         ended: false,
+        end_seen: false,
+        early: false,
         session: Session::new(level),
         level,
         origin,
     };
+    client.early = ready(client.stream.as_fd(), PollFlags::POLLIN);
     // Every way out ends the connection, by dropping it.
     let _ = client.serve().await;
+}
+
+/// Whether `events` can be seen on `fd` now. For the end of the input, errors
+/// count too: the flag is one nix does not know.
+fn ready(fd: BorrowedFd, events: PollFlags) -> bool {
+    let mut fds = [PollFd::new(fd, events)];
+    poll(&mut fds, PollTimeout::ZERO).is_ok_and(|ready| ready > 0)
 }
 
 /// A connection to the `master-socket` of the worker at the other end of `ipc`.
@@ -88,7 +106,7 @@ fn connect(ipc: std::os::fd::RawFd) -> io::Result<UnixStream> {
 
 impl<S> Client<S>
 where
-    S: AsyncRead + AsyncWrite + AsRawFd + Unpin,
+    S: AsyncRead + AsyncWrite + AsFd + AsRawFd + Unpin,
 {
     /// Reads until there is more in the buffer. A buffer which is full without
     /// a command becomes `help`.
@@ -103,7 +121,24 @@ where
         }
         let room = self.master.request_room() - self.buffer.len();
         let mut chunk = vec![0; room];
-        let read = self.stream.read(&mut chunk).await?;
+        let mut waited = false;
+        let read = {
+            let mut reading = std::pin::pin!(self.stream.read(&mut chunk));
+            poll_fn(|context| {
+                let read = reading.as_mut().poll(context);
+                waited |= read.is_pending();
+                read
+            })
+            .await?
+        };
+        let early = std::mem::take(&mut self.early);
+        self.end_seen = waited
+            && !early
+            && read > 0
+            && ready(
+                self.stream.as_fd(),
+                PollFlags::from_bits_retain(nix::libc::POLLRDHUP),
+            );
         self.buffer.extend_from_slice(&chunk[..read]);
         self.ended = read == 0;
         // Nothing new: what is there has been looked at.
@@ -145,8 +180,13 @@ where
                     self.write(&message).await?;
                     self.buffer.clear();
                     self.prompt().await?;
+                    // C: pcli_wait_for_request
+                    if self.end_seen {
+                        std::future::pending::<()>().await;
+                    }
                 }
                 Step::Forward { data, target, both } => {
+                    self.end_seen = false;
                     self.forward(data, target, both).await?;
                     self.prompt().await?;
                 }

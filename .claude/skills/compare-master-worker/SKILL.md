@@ -19,5 +19,5 @@ Traps:
 - `-c` never creates the master CLI, so its `-S` errors only appear in a running master.
 - `vtest` runs one test by hand with `HAPROXY_PROGRAM=$PWD/target/debug/haproxy vtest -Dhaproxy_version=... x.vtc`.
 - A chrooted process (the default for root) cannot open `/dev/null` any more. Open it before.
-- `kill -SEGV` does not end a Rust process at once: the runtime's stack-overflow handler swallows the first one.
-  Use `KILL` or `ABRT` to make a worker die.
+- Rust's stack-overflow handler swallows the first `SIGSEGV` or `SIGBUS` which is sent; `main` sets both back to the
+  default. A new binary of the workspace which is signalled in a comparison needs the same.

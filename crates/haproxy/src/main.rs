@@ -34,6 +34,7 @@ use cli::{Options, Stop};
 use topology::Topology;
 
 fn main() -> ExitCode {
+    process::die_on_memory_faults();
     process::die_on_broken_pipe(true);
     let mut args = std::env::args_os();
     let invoked = args.next().unwrap_or_default().into_vec();
