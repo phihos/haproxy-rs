@@ -287,9 +287,11 @@ static KNOWN: LazyLock<[(NamedGroup, &'static Dh); 5]> = LazyLock::new(|| {
 
 /// The groups of RFC 7919 as TLS 1.3 negotiates them.
 pub(crate) fn named() -> impl Iterator<Item = &'static dyn SupportedKxGroup> {
-    KNOWN.iter().map(|&(name, dh)| {
-        interned(dh, name, Some(ProtocolVersion::TLSv1_3)) as &dyn SupportedKxGroup
-    })
+    // Made once: a provider is put together for each connection.
+    static NEGOTIATED: LazyLock<[&Group; 5]> = LazyLock::new(|| {
+        KNOWN.map(|(name, dh)| interned(dh, name, Some(ProtocolVersion::TLSv1_3)))
+    });
+    NEGOTIATED.iter().map(|&g| g as &dyn SupportedKxGroup)
 }
 
 /// The groups of RFC 7919 which a client of TLS 1.2 takes from a server.

@@ -389,6 +389,14 @@ pub async fn accept(
         let outcome = offer.outcome;
         let failure = failure(error, offer, transport);
         let mut data = data(shared, &transcript, chosen.as_ref(), None, line_tls13);
+        // OpenSSL takes the suite of TLS 1.3 before it has read the name.
+        let no_suite = failure
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.ends_with(":no shared cipher"));
+        if no_suite && data.version == "TLSv1.3" {
+            data.server_name = None;
+        }
         data.error_text = queued(outcome, &failure);
         data.error = data
             .error_text
