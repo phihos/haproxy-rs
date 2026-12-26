@@ -23,6 +23,39 @@ pub fn group_allowed(group: u16, level: u8) -> bool {
     };
     bits >= crate::store::security::LEVELS[usize::from(level.min(5))]
 }
+/// Whether a security level takes a signature scheme, by the bits its hash
+/// is good for.
+/// C (OpenSSL 3.5): t1_lib.c: sigalg_security_bits()
+pub fn signature_allowed(scheme: u16, level: u8) -> bool {
+    let [hash, signature] = scheme.to_be_bytes();
+    let bits = match (hash, signature) {
+        (8, 7) => 128,
+        (8, 8) => 224,
+        (8, 4 | 9) | (4, _) | (8, 0x1a) => 128,
+        (8, 5 | 0xa) | (5, _) | (8, 0x1b) => 192,
+        (8, 6 | 0xb) | (6, _) | (8, 0x1c) => 256,
+        (3, _) => 112,
+        (2, _) => 64,
+        (1, _) => 39,
+        _ => return true,
+    };
+    bits >= crate::store::security::LEVELS[usize::from(level.min(5))]
+}
+
+/// Whether a client of TLS 1.3 has a group to send a key share for, without
+/// which it cannot say hello.
+/// C (OpenSSL 3.5): extensions_clnt.c: tls_construct_ctos_key_share()
+pub fn key_share_allowed(groups: &super::Groups, level: u8) -> bool {
+    // 0 stands for the first group there is.
+    let named = groups.key_shares != [0];
+    let listed = if named {
+        &groups.key_shares
+    } else {
+        &groups.ids
+    };
+    listed.iter().any(|&g| group_allowed(g, level))
+}
+
 /// The suites with a finite-field Diffie-Hellman key exchange.
 pub const DHE_SUITES: [u16; 3] = [0x009e, 0x009f, 0xccaa];
 /// ECDSA on P-256, P-384 and P-521, Ed25519, and RSA, both paddings and both

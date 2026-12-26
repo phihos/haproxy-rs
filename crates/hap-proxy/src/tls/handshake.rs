@@ -183,10 +183,33 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
                 }
             }
         }
+        HandshakeError::Refused if offer.refusal == Some(Refusal::Request) => Failure {
+            code: ErrorCode::SslHandshake,
+            detail: Some(openssl(0x0A00_0076, "no suitable signature algorithm")),
+        },
+        HandshakeError::Refused if offer.refusal == Some(Refusal::Group) => Failure {
+            code: ErrorCode::SslHandshake,
+            detail: Some(if offer.tls13 {
+                openssl(0x0A00_0065, "no suitable key share")
+            } else {
+                openssl(0x0A00_00C1, "no shared cipher")
+            }),
+        },
         HandshakeError::Refused if offer.refusal == Some(Refusal::SessionContext) => Failure {
             code: ErrorCode::SslHandshake,
             detail: Some(openssl(0x0A00_0115, "session id context uninitialized")),
         },
+        HandshakeError::Refused if matches!(offer.refusal, Some(Refusal::KeySize { .. })) => {
+            let ca = offer.refusal == Some(Refusal::KeySize { ca: true });
+            Failure {
+                code: ErrorCode::SslHandshake,
+                detail: Some(if ca {
+                    openssl(0x0A00_018D, "ca key too small")
+                } else {
+                    openssl(0x0A00_018F, "ee key too small")
+                }),
+            }
+        }
         HandshakeError::Refused => Failure {
             code: ErrorCode::SslHandshake,
             detail: Some(openssl(0x0A00_00EA, "callback failed")),

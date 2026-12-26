@@ -35,8 +35,9 @@ use crate::client::security_level;
 use crate::crypto::dhe;
 use crate::crypto::{curve_group, curve_scheme, provider, signing_key};
 use crate::ocsp::ServeRef;
+use crate::store::security::weak;
 use crate::store::{CaFile, CertificateData, SniNames};
-use crate::x509::Algorithm;
+use crate::x509::{Algorithm, Certificate};
 
 pub use generate::{Authority, Generated, Generator};
 pub use keys::Keys;
@@ -220,6 +221,9 @@ struct Context {
     tickets: bool,
     /// The parameters of the DHE suites, where there are any.
     dh: Option<&'static dhe::Dh>,
+    level: u8,
+    /// The level refuses every group of the lists.
+    no_group: bool,
 }
 
 /// One certificate of a line, ready to serve.
@@ -238,6 +242,8 @@ pub struct Instance {
     id: ContextId,
     /// The key, without the line's order of signatures.
     signer: [Arc<dyn SigningKey>; 2],
+    /// Why the level of the context refuses to send the certificates.
+    small: Option<Refusal>,
 }
 
 impl std::fmt::Debug for Instance {
@@ -323,6 +329,13 @@ pub enum Refusal {
     /// A session is taken up under a generated certificate on a line which
     /// verifies clients: OpenSSL has no `sid_ctx` to hold it against.
     SessionContext,
+    /// The key of the certificate, or with `ca` of one of its chain, is too
+    /// small for the security level of the context.
+    KeySize { ca: bool },
+    /// The security level refuses all the groups.
+    Group,
+    /// There is no signature algorithm to ask a client's certificate with.
+    Request,
 }
 
 impl Refusal {
@@ -330,9 +343,9 @@ impl Refusal {
     pub fn alert(self) -> u8 {
         match self {
             Self::Name => 112,
-            Self::Signature => 40,
+            Self::Signature | Self::Group => 40,
             Self::Version => 70,
-            Self::SessionContext => 80,
+            Self::SessionContext | Self::KeySize { .. } | Self::Request => 80,
         }
     }
 }
@@ -500,27 +513,36 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
                 .map(with_more_schemes)
         })
         .collect();
-    let mut rest = selected.ids.as_slice();
-    let groups: Vec<Vec<_>> = selected
-        .tuples
-        .iter()
-        .map(|&length| {
-            let (tuple, left) = rest.split_at(length.min(rest.len()));
-            rest = left;
-            tuple
-                .iter()
-                .filter(|&&id| support::group_allowed(id, level))
-                .filter_map(|&id| {
-                    provider
-                        .kx_groups
-                        .iter()
-                        .find(|g| u16::from(g.name()) == id && support::GROUPS.contains(&id))
-                        .copied()
-                })
-                .collect::<Vec<_>>()
-        })
-        .filter(|tuple| !tuple.is_empty())
-        .collect();
+    let tuples = |level: u8| -> Vec<Vec<_>> {
+        let mut rest = selected.ids.as_slice();
+        selected
+            .tuples
+            .iter()
+            .map(|&length| {
+                let (tuple, left) = rest.split_at(length.min(rest.len()));
+                rest = left;
+                tuple
+                    .iter()
+                    .filter(|&&id| support::group_allowed(id, level))
+                    .filter_map(|&id| {
+                        provider
+                            .kx_groups
+                            .iter()
+                            .find(|g| u16::from(g.name()) == id && support::GROUPS.contains(&id))
+                            .copied()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|tuple| !tuple.is_empty())
+            .collect()
+    };
+    let mut groups = tuples(level);
+    // A level may leave none of them: OpenSSL takes such a line, and fails
+    // its handshakes.
+    let no_group = groups.is_empty();
+    if no_group {
+        groups = tuples(0);
+    }
     if versions.is_empty() || suites.is_empty() || groups.is_empty() {
         return Err(BuildError::Selection);
     }
@@ -531,6 +553,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
         );
         support::of(selected, &support::SIGNATURES)
             .into_iter()
+            .filter(|&s| support::signature_allowed(s, level))
             .map(SignatureScheme::from)
             .collect()
     };
@@ -585,8 +608,11 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
         names: names.into(),
         client_signatures,
         prefer_client_ciphers: spec.prefer_client_ciphers,
-        tickets: spec.tickets,
+        // C: ssl_security(): SSL_SECOP_TICKET
+        tickets: spec.tickets && level < 3,
         dh: None,
+        level,
+        no_group,
     })
 }
 
@@ -608,12 +634,38 @@ fn signer(data: &CertificateData, tls13: bool) -> Result<Arc<dyn SigningKey>, Bu
     signing_key(&data.key, &data.certificate.public_key, tls13).map_err(|_| BuildError::Key)
 }
 
+/// The certificates sent after that of the key.
+pub(crate) fn sent_chain(
+    data: &CertificateData,
+    skip_self_issued_ca: bool,
+) -> impl Iterator<Item = &Certificate> {
+    data.chain.iter().filter(move |c| {
+        // `ssl_sock_load_cert_chain()`: the self-issued ones are left out.
+        !skip_self_issued_ca || c.issuer.der != c.subject.der
+    })
+}
+
+/// What `ssl_security_cert_chain()` says of the certificates as they are
+/// about to be sent.
+pub(crate) fn too_small<'a>(
+    certificate: &Certificate,
+    chain: impl IntoIterator<Item = &'a Certificate>,
+    level: u8,
+) -> Option<Refusal> {
+    if weak(certificate, level) {
+        return Some(Refusal::KeySize { ca: false });
+    }
+    let ca = chain.into_iter().any(|c| weak(c, level));
+    ca.then_some(Refusal::KeySize { ca: true })
+}
+
 /// The certificate and its chain with the key to sign with.
 pub(crate) fn certified(
     data: &CertificateData,
     spec: &ContextSpec,
     skip_self_issued_ca: bool,
     signs: Signs,
+    level: u8,
 ) -> Result<CertifiedKey, BuildError> {
     if !data.key.can_sign() {
         return Err(BuildError::Key);
@@ -632,13 +684,10 @@ pub(crate) fn certified(
     let order = own
         .into_iter()
         .chain(order.into_iter().map(SignatureScheme::from))
+        .filter(|&s| support::signature_allowed(s.into(), level))
         .collect();
-    let chain = data.chain.iter().filter(|c| {
-        // `ssl_sock_load_cert_chain()`: the self-issued ones are left out.
-        !skip_self_issued_ca || c.issuer.der != c.subject.der
-    });
     let certificates = std::iter::once(&data.certificate)
-        .chain(chain)
+        .chain(sent_chain(data, skip_self_issued_ca))
         .map(|c| c.der.to_vec().into())
         .collect();
     let certified = CertifiedKey::new(certificates, Arc::new(Preferred { key, order }));
@@ -704,15 +753,15 @@ fn unix_time() -> i64 {
 
 fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, BuildError> {
     let skip = common.skip_self_issued_ca;
+    let level = security_level(spec.context.ciphers, common.security_level);
     let key = [
-        certified(spec.data, &spec.context, skip, Signs::Tls13)?,
-        certified(spec.data, &spec.context, skip, Signs::Tls12)?,
+        certified(spec.data, &spec.context, skip, Signs::Tls13, level)?,
+        certified(spec.data, &spec.context, skip, Signs::Tls12, level)?,
     ];
     let ocsp = spec.data.ocsp.serve().map(|entry| Stapling {
         entry,
         made: Mutex::default(),
     });
-    let level = security_level(spec.context.ciphers, common.security_level);
     let mut context = context(&spec.context, level)?;
     // Loaded at the level of the process, and held to that of the context. A
     // refusal was said when the configuration was read.
@@ -735,6 +784,7 @@ fn instance(common: &Common, spec: &InstanceSpec) -> Result<Arc<Instance>, Build
         kind: Kind::of(spec.data.certificate.public_key.algorithm),
         id: context_id(common, spec),
         signer: [signer(spec.data, true)?, signer(spec.data, false)?],
+        small: too_small(&spec.data.certificate, sent_chain(spec.data, skip), level),
     }))
 }
 
@@ -771,7 +821,8 @@ fn generated(base: &Context, certificate: &crate::x509::Certificate, common: &Co
             purpose: trust.purpose,
         })
     });
-    let signatures = support::of(DEFAULT_SIGNATURES.to_vec(), &support::SIGNATURES);
+    let mut signatures = support::of(DEFAULT_SIGNATURES.to_vec(), &support::SIGNATURES);
+    signatures.retain(|&s| support::signature_allowed(s, level));
     Context {
         versions: base.versions.clone(),
         suites: tls13.chain(tls12).collect(),
@@ -790,6 +841,8 @@ fn generated(base: &Context, certificate: &crate::x509::Certificate, common: &Co
             common.default_dh_param,
         ))
         .filter(|dh| dh.allowed(level)),
+        level,
+        no_group: base.no_group,
     }
 }
 
@@ -970,7 +1023,12 @@ impl Server {
         };
         let generated_key = generated_one.as_ref().map(|(_, made, _)| {
             let chain = made.chain.iter().map(|der| der.clone().into()).collect();
-            let order = DEFAULT_SIGNATURES.iter().copied().map(Into::into).collect();
+            let order = DEFAULT_SIGNATURES
+                .iter()
+                .copied()
+                .filter(|&s| support::signature_allowed(s, context.level))
+                .map(Into::into)
+                .collect();
             let key = Preferred {
                 key: instance.signer[older].clone(),
                 order,
@@ -978,9 +1036,10 @@ impl Server {
             Arc::new(CertifiedKey::new(chain, Arc::new(key)))
         });
         let fails = generated_one.as_ref().is_some_and(|(.., fails)| *fails);
-        let Some(signer) = generated_key
-            .as_ref()
-            .unwrap_or(&instance.key[older])
+        // A generated certificate is signed with whatever the level of the
+        // process takes.
+        let chosen_key = generated_key.as_ref().unwrap_or(&instance.key[older]);
+        let Some(signer) = chosen_key
             .key
             .choose_scheme(hello.signature_schemes())
         else {
@@ -991,7 +1050,7 @@ impl Server {
             let id = u16::from(s);
             !is_tls13_suite(id) && self.line_suites.contains(&id)
         });
-        if !tls13 && spoken && curve_refused(&instance.certificate, hello) {
+        if !tls13 && spoken && curve_refused(&instance.certificate, hello, context.level) {
             return Err(Refusal::Signature);
         }
 
@@ -1058,6 +1117,38 @@ impl Server {
             .any(|v| v.version == rustls::ProtocolVersion::TLSv1_2);
         if !tls13 && speaks_tls12 && (spoken || of_tls12) && !left {
             return Err(Refusal::Signature);
+        }
+        if context.no_group {
+            return Err(Refusal::Group);
+        }
+        // The CertificateRequest of TLS 1.3 needs a signature that may sign
+        // a handshake of it, and comes before the certificates.
+        let requested = context.trust.is_some()
+            && !context.client_signatures.iter().any(|&s| {
+                !tls13 || !matches!(u16::from(s).to_be_bytes(), [_, 1] | [2 | 3, _])
+            });
+        if requested && tls13 {
+            return Err(Refusal::Request);
+        }
+        // Found when the certificates are written, after all of that.
+        let small = match &generated_one {
+            Some((_, made, _)) => {
+                // The first of them is the certificate itself.
+                let chain = made.chain.iter().skip(1);
+                let chain: Vec<_> = chain
+                    .filter_map(|der| Certificate::parse(der).ok())
+                    .collect();
+                too_small(&made.certificate, &chain, context.level)
+            }
+            None => instance.small,
+        };
+        if let Some(refusal) = small
+            && !provider.cipher_suites.is_empty()
+        {
+            return Err(refusal);
+        }
+        if requested {
+            return Err(Refusal::Request);
         }
         // rustls refuses a configuration with nothing in it. What reaches this
         // point without a suite offers TLS 1.3 alone, and is to be told so.
@@ -1250,13 +1341,15 @@ fn shared_curves(context: &Context, hello: &ClientHello) -> Vec<u16> {
 
 /// Whether a certificate on a curve the client does not name is out of the
 /// question, as it is for OpenSSL before TLS 1.3.
-fn curve_refused(certificate: &crate::x509::Certificate, hello: &ClientHello) -> bool {
+fn curve_refused(certificate: &Certificate, hello: &ClientHello, level: u8) -> bool {
     let Algorithm::Ec(curve) = certificate.public_key.algorithm else {
         return false;
     };
-    hello.named_groups().is_some_and(|offered| {
-        curve_group(curve).is_none_or(|g| !offered.iter().any(|&o| u16::from(o) == g))
-    })
+    let group = curve_group(curve);
+    group.is_some_and(|g| !support::group_allowed(g, level))
+        || hello.named_groups().is_some_and(|offered| {
+            group.is_none_or(|g| !offered.iter().any(|&o| u16::from(o) == g))
+        })
 }
 
 fn is_tls13_suite(suite: u16) -> bool {

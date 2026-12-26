@@ -111,3 +111,23 @@ fn selections_that_leave_nothing() {
     };
     assert_eq!(only13.unusable().count(), 0);
 }
+
+#[test]
+fn security_levels_hold_signatures_and_key_shares() {
+    use super::support::{key_share_allowed, signature_allowed};
+    let taken = |level| {
+        [0x0201, 0x0403, 0x0804, 0x0807, 0x0805, 0x0601]
+            .into_iter()
+            .filter(|&s| signature_allowed(s, level))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(taken(0).len(), 6);
+    assert_eq!(taken(1), [0x0403, 0x0804, 0x0807, 0x0805, 0x0601]);
+    assert_eq!(taken(4), [0x0805, 0x0601]);
+    assert_eq!(taken(5), [0x0601]);
+    let allowed = |list: &[u8], level| key_share_allowed(&groups(list).expect("list"), level);
+    assert!(allowed(b"DEFAULT", 4));
+    assert!(!allowed(b"DEFAULT", 5));
+    assert!(allowed(b"secp521r1", 5));
+    assert!(!allowed(b"*X25519:secp521r1", 5));
+}

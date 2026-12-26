@@ -14,15 +14,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rustls::client::{ClientConfig, ResolvesClientCert, Resumption, Tls12Resumption};
 use rustls::pki_types::{DnsName, ServerName};
-use rustls::sign::CertifiedKey;
-use rustls::{CertificateError, SignatureScheme};
+use rustls::sign::{CertifiedKey, Signer, SigningKey};
+use rustls::{CertificateError, SignatureAlgorithm, SignatureScheme};
 
 use crate::algorithms::{self, support};
-use crate::crypto::dhe;
+use crate::crypto::{curve_scheme, dhe};
 use crate::server::{
-    BuildError, ContextSpec, Keys, Signs, certified, chain, trust, with_more_schemes,
+    BuildError, ContextSpec, Keys, Signs, certified, chain, sent_chain, too_small, trust,
+    with_more_schemes,
 };
 use crate::store::{CaFile, CertificateData};
+use crate::x509::Algorithm;
 
 pub use data::{Handshake, Reason};
 
@@ -87,6 +89,40 @@ impl ResolvesClientCert for Credentials {
 
     fn has_certs(&self) -> bool {
         true
+    }
+}
+
+/// The key of a certificate which the level of the context refuses to send:
+/// the handshake of a server which asks for it fails.
+#[derive(Debug)]
+struct Unsendable {
+    key: Arc<dyn SigningKey>,
+    /// Nothing signs with it, so no certificate is sent.
+    silent: bool,
+}
+
+impl SigningKey for Unsendable {
+    fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
+        let signer = self.key.choose_scheme(offered);
+        let signer = signer.filter(|_| !self.silent)?;
+        Some(Box::new(Unsigned(signer.scheme())))
+    }
+
+    fn algorithm(&self) -> SignatureAlgorithm {
+        self.key.algorithm()
+    }
+}
+
+#[derive(Debug)]
+struct Unsigned(SignatureScheme);
+
+impl Signer for Unsigned {
+    fn sign(&self, _: &[u8]) -> Result<Vec<u8>, rustls::Error> {
+        Err(rustls::Error::General("ee key too small".to_string()))
+    }
+
+    fn scheme(&self) -> SignatureScheme {
+        self.0
     }
 }
 
@@ -221,8 +257,9 @@ impl Client {
             .chain(&tls12)
             .filter_map(|&id| ours.iter().find(|s| u16::from(s.suite()) == id).copied())
             .collect();
-        let selected = algorithms::groups(spec.groups.unwrap_or(b"DEFAULT")).unwrap_or_default();
-        let listed: Vec<u16> = selected
+        let selected_groups =
+            algorithms::groups(spec.groups.unwrap_or(b"DEFAULT")).unwrap_or_default();
+        let listed: Vec<u16> = selected_groups
             .ids
             .iter()
             .copied()
@@ -239,6 +276,13 @@ impl Client {
                     .copied()
             })
             .collect();
+        // As on a `bind` line, a level which refuses them all fails the
+        // connections, not the start.
+        let no_group = provider.kx_groups.is_empty()
+            && selected_groups.ids.iter().any(|g| support::GROUPS.contains(g));
+        if no_group {
+            provider.kx_groups = crate::crypto::provider().kx_groups;
+        }
         let mut unwanted = None;
         if spec.quic {
             provider.cipher_suites = crate::quic::suites(&provider.cipher_suites);
@@ -272,13 +316,17 @@ impl Client {
             || DEFAULT_SIGNATURES.to_vec(),
             |l| algorithms::sigalgs(l).unwrap_or_default(),
         );
-        let schemes: Vec<SignatureScheme> = support::of(selected, &support::SIGNATURES)
-            .into_iter()
-            .map(SignatureScheme::from)
-            .collect();
+        let mut schemes = support::of(selected, &support::SIGNATURES);
         if schemes.is_empty() {
             return Err(BuildError::Selection);
         }
+        schemes.retain(|&s| support::signature_allowed(s, level));
+        // What OpenSSL cannot write a ClientHello with: the connections fail.
+        let stillborn = no_group
+            || schemes.is_empty()
+            || !tls13.is_empty() && !support::key_share_allowed(&selected_groups, level);
+        let schemes: Vec<SignatureScheme> =
+            schemes.into_iter().map(SignatureScheme::from).collect();
         let context = ContextSpec {
             ca_file: spec.ca_file,
             crl_file: spec.crl_file,
@@ -296,7 +344,27 @@ impl Client {
             .certificate
             .map(|data| {
                 let signs = Signs::Client { tls12: spec.tls12 };
-                certified(data, &context, spec.skip_self_issued_ca, signs)
+                let skip = spec.skip_self_issued_ca;
+                let mut made = certified(data, &context, skip, signs, level)?;
+                let chain = sent_chain(data, skip);
+                if too_small(&data.certificate, chain, level).is_some() {
+                    // In TLS 1.3 a key on a curve whose scheme the level
+                    // refuses signs nothing: no certificate is sent.
+                    let silent = match data.key.algorithm {
+                        Algorithm::Ec(curve) => {
+                            spec.tls13
+                                && curve_scheme(curve).is_some_and(|s| {
+                                    !support::signature_allowed(s.into(), level)
+                                })
+                        }
+                        _ => false,
+                    };
+                    made.key = Arc::new(Unsendable {
+                        key: made.key,
+                        silent,
+                    });
+                }
+                Ok::<_, BuildError>(made)
             })
             .transpose()?
             .map(Arc::new);
@@ -319,6 +387,11 @@ impl Client {
         base.alpn_protocols = spec.alpn.to_vec();
         base.max_fragment_size =
             (spec.max_record > 0).then(|| (spec.max_record as usize).clamp(27, 16384) + 5);
+        if stillborn {
+            // rustls refuses to make a connection of this, before it has
+            // written anything.
+            base.max_fragment_size = Some(1);
+        }
         Ok(Client {
             base,
             trust,
@@ -326,7 +399,7 @@ impl Client {
             schemes,
             groups: listed,
             reuse: spec.reuse,
-            tickets: spec.tickets,
+            tickets: spec.tickets && level < 3,
             unwanted,
             last: Mutex::new(None),
         })
