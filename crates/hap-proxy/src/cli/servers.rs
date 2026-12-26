@@ -294,6 +294,8 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
         .fold(0, |all, (_, bit)| all | bit);
         let since = run.counters.lock().last_change;
         let configured = server.settings.check.address.as_ref().map(|a| &a.address);
+        // The name of an `SRV` record is not the server's host name.
+        let record = server.address.fqdn.as_deref().filter(|n| n.starts_with(b"_"));
         let line = format!(
             "{} {} {} {} {} {operational} {admin} {} {} {} {} {} {} {check_state} {agent_state} \
              {} {} {} {} {} {} {} {} {} {}\n",
@@ -313,7 +315,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             shared
                 .resolvers
                 .hostname((at, number))
-                .unwrap_or_else(|| server.address.fqdn.clone())
+                .unwrap_or_else(|| server.address.fqdn.clone().filter(|_| record.is_none()))
                 .map_or_else(
                     || "-".to_string(),
                     |n| String::from_utf8_lossy(&n).into_owned()
@@ -322,6 +324,9 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             shared
                 .resolvers
                 .service((at, number))
+                // C: finalize takes the record from a server without a
+                // `resolvers` section, one added at run time keeps it.
+                .or(record.filter(|_| run.is_dynamic()))
                 .map_or("-".into(), String::from_utf8_lossy),
             run.use_ssl(),
             check.port,

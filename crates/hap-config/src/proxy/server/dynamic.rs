@@ -2,10 +2,8 @@
 //! process runs.
 //! C: server.c: cli_parse_add_server
 
-use hap_core::addr::valid_hostname;
 use hap_core::slots::Slots;
 
-use hap_core::addr::Address;
 
 use super::validate::{self, chosen_mux, mux_fits};
 use super::{Kind, PeerLine, auto_sni, is_quic, parse};
@@ -152,21 +150,9 @@ impl Runtime {
         // tracks, by the name.
         let mut server = proxy.servers.pop()?;
         server.tracked = None;
-        if let Some(name) = server
-            .address
-            .fqdn
-            .as_ref()
-            .filter(|n| !n.starts_with(b"_"))
-        {
-            let family = match server.address.address {
-                Address::Unresolved(family) => family,
-                _ => None,
-            };
-            server.resolved = valid_hostname(name)
-                .then(|| self.system.resolve(name, family, self.global.getaddrinfo))
-                .flatten();
-            server.unresolved = server.resolved.is_none();
-        }
+        // C: nothing looks up the name of a server added at run time
+        // (`srv_init_addr()` runs at start-up only), so it has no address and
+        // is in no maintenance for that.
         proxy.servers = Slots::from(vec![server]);
         if proxy.mode == Mode::Http {
             let surroundings = Surroundings {

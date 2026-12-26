@@ -96,7 +96,8 @@ impl Runtime {
         let mut said = said(&diag);
         // What the runtime cannot serve yet refuses the server.
         let server = match unserved.settings().first() {
-            Some(setting) => {
+            // Of a refused server C's reason is all there is to say.
+            Some(setting) if server.is_some() => {
                 let why = [
                     b"'",
                     &setting.keyword[..],
@@ -105,7 +106,7 @@ impl Runtime {
                 said.push(("ALERT".to_string(), why.concat()));
                 None
             }
-            None => server,
+            _ => server,
         };
         (server, said)
     }
