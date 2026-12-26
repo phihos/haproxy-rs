@@ -5,7 +5,7 @@ depends_on = ["config-tcp-rules", "server-connections", "h1-connections", "confi
 touches = ["crates/hap-config/src/fcgi.rs", "crates/hap-http/src/fcgi/", "crates/hap-proxy/src/fcgi/"]
 subsystems = []
 upstream = ["src/fcgi-app.c, src/fcgi.c, src/mux_fcgi.c"]
-vtc = []
+vtc = ["reg-tests/http-messaging/fcgi_end_of_request.vtc"]
 details = """
 The section fcgi-app, use-fcgi-app, `proto fcgi`, records and parameters, keep-conn and multiplexing, errors of the application in the logs, the fetches fcgi.docroot and fcgi.index. Before the start: read the tests that use it and choose `vtc`; split this if it is larger than 3000 lines.
 Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: http-messaging/fcgi_end_of_request.vtc, http-rules/restrict_req_hdr_names.vtc.

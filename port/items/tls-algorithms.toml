@@ -1,11 +1,11 @@
 title = "TLS algorithms beyond what graviola has"
 status = "ready"
-priority = 14
+priority = 6
 depends_on = ["tls-frontend", "tls-backend"]
 touches = ["crates/hap-tls/src/algorithms/support.rs", "crates/hap-tls/src/crypto/"]
 subsystems = []
 upstream = ["OpenSSL 3.5: the algorithms the reference offers by default", "docs/DEVIATIONS.md"]
-vtc = []
+vtc = ["reg-tests/ssl/ssl_curves.vtc", "reg-tests/ssl/ssl_errors.vtc", "reg-tests/ssl/tls12_ssl_crt-list_filters.vtc"]
 details = """
 The entries on TLS in docs/DEVIATIONS.md, one by one. rustls 0.23 takes algorithms from outside: SupportedKxGroup, KeyProvider and SigningKey, WebPkiSupportedAlgorithms, Tls12AeadAlgorithm, KeyExchangeAlgorithm::DHE.
 Deviate only where it is not possible otherwise: that a library lacks something is no reason if it takes it from outside. Conditions for each addition: no C, a maintained released crate (no pre-release),

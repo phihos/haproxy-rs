@@ -11,15 +11,11 @@ The entries on TLS details in docs/DEVIATIONS.md, one by one, each removed or ex
 signed certificate timestamps (.sctl), tune.ssl.maxrecord which C lifts while streaming, the alert for a missing client certificate in TLS 1.2, the choice of a key share among several groups of a tuple.
 Not tested so far: OCSP stapling, throttling by maxsslrate, maxsslconn at its limit, ssl-security-level other than the default. A setting that does nothing must not be silent: decide with the C code whether a user would notice.
 Speed: a handshake costs 1.26 times C's CPU, bulk transfer 1.4 times; look for what is cheap to win.
-`@SECLEVEL=n` in the ciphers of a bind line does not change the level client certificates are held to. In TLS to servers: a name that is no DNS name is verified but not sent as SNI, a trailing dot is dropped, allow-0rtt never
-sends early data, WebSocket requests do not narrow ALPN, one session per server is shared by all threads, and each new SNI builds a configuration (measure memory with changing names).
-ssl_fc_unique_id (the Finished messages, recomputed from the transcript and the key log) and ssl_fc_session_key where no line allows TLS 1.3 (ssl/ssl_conn_samples.vtc needs both), npn and pha.
-After samples-tls-servers: ssl_bc_unique_id and ssl_bc_session_key like their fc twins; ssl_bc_session_id in TLS 1.3 (C: the hash of the last ticket); ssl_s_* after a handshake given up half way; bc_err for errors while data is written and
-in mode tcp after the connect; more kinds of failed handshakes in ssl_bc_err. Resumption towards servers happens less often than in C (2118 against 294 full handshakes in 20000 requests): keep a session per thread. allow-0rtt on both sides
-(ssl/tls12_0rtt_*.vtc, tls13_0rtt_*.vtc), generate-certificates (ssl/ssl_generate_certificate.vtc).
-Tests that wait for this and may need more; take into `vtc` what passes, name in the report what the others lack: ssl/tls12_0rtt_stateful.vtc, ssl/tls12_0rtt_stateless.vtc, ssl/tls13_0rtt_stateful.vtc, ssl/tls13_0rtt_stateless.vtc.
-From cli-ssl: add ssl crt-list takes `allow-0rtt` with a warning and offers no early data, and refuses npn and ktls: bring them in line when 0-RTT is served.
+`@SECLEVEL=n` in the ciphers of a bind line does not change the level client certificates are held to. In TLS to servers: a name that is no DNS name is verified but not sent as SNI, a trailing dot is dropped, WebSocket requests do not narrow ALPN, one session per server is shared by all threads, and each new SNI builds a configuration (measure memory with changing names).
+npn and pha.
+After samples-tls-servers: ssl_bc_session_id in TLS 1.3 (C: the hash of the last ticket); ssl_s_* after a handshake given up half way; bc_err for errors while data is written and
+in mode tcp after the connect; more kinds of failed handshakes in ssl_bc_err. Resumption towards servers happens less often than in C (2118 against 294 full handshakes in 20000 requests): keep a session per thread.
+From cli-ssl: add ssl crt-list refuses npn and ktls.
 QUIC to servers: rustls builds no QUIC ClientHello without TLS_AES_128_GCM_SHA256, because it takes the keys of Initial packets from that suite. Ours offers it last and refuses a connection that agrees on it, so a server which prefers it fails a
 line that leaves it out (quic/ssl_crt-list_ciphersuites.vtc). hap-quic makes its own Initial keys: find out whether a small change of rustls (a patched copy in the tree is Rust too), or a crypto provider that hides the suite, takes it off the offer.
-Early data to servers and from clients (`allow-0rtt`) is open over TCP and QUIC.
 """
