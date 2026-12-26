@@ -37,6 +37,9 @@ const RECONNECT: Duration = Duration::from_secs(1);
 /// What the queries waiting for room to be sent may take (`dns_ring_new()`).
 const WAITING: usize = 2 * (MAX_MESSAGE + 5);
 
+/// What `sun_path` holds.
+const SUN_PATH: usize = 108;
+
 /// An address a name server is reached at.
 #[derive(Debug, Clone)]
 pub enum Peer {
@@ -51,7 +54,13 @@ impl Peer {
             Address::V4(ip) => Peer::Inet((*ip, port as u16).into()),
             Address::V6(ip) => Peer::Inet((*ip, port as u16).into()),
             Address::Unix(path) => Peer::Unix(path.clone()),
-            Address::Abns(name) | Address::Abnsz(name) => Peer::Abstract(name.clone()),
+            // An `abns` name fills `sun_path` (`get_addr_len()`).
+            Address::Abns(name) => {
+                let mut name = name.clone();
+                name.resize(SUN_PATH - 1, 0);
+                Peer::Abstract(name)
+            }
+            Address::Abnsz(name) => Peer::Abstract(name.clone()),
             _ => return None,
         })
     }
@@ -71,6 +80,9 @@ impl Peer {
 /// Where the answers go.
 pub trait Deliver: Clone + 'static {
     fn deliver(&self, nameserver: usize, stream: bool, messages: &[Vec<u8>]);
+
+    /// No socket could be connected to the name server.
+    fn unreachable(&self, name: &[u8]);
 }
 
 /// The socket of a name server. Sending does not wait for tokio to have found
@@ -83,6 +95,9 @@ enum Socket {
 impl Socket {
     fn open(peer: &Peer) -> io::Result<Socket> {
         Ok(match peer {
+            // C connects with the address family of its own it keeps for
+            // abstract names, which the kernel does not take.
+            Peer::Abstract(_) => return Err(io::ErrorKind::Unsupported.into()),
             Peer::Inet(to) => {
                 let from: SocketAddr = if to.is_ipv4() {
                     (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
@@ -249,6 +264,7 @@ struct Stream {
 }
 
 struct Nameserver {
+    name: Vec<u8>,
     datagram: Option<Rc<Datagram>>,
     stream: Option<Rc<Stream>>,
     counters: Arc<Counters>,
@@ -256,6 +272,7 @@ struct Nameserver {
 
 /// What a name server line gives.
 pub struct Endpoints {
+    pub name: Vec<u8>,
     pub datagram: Option<Peer>,
     pub stream: Option<(Peer, u32)>,
 }
@@ -278,6 +295,7 @@ impl<D: Deliver> Net<D> {
             .iter()
             .zip(counters)
             .map(|(address, counters)| Nameserver {
+                name: address.name.clone(),
                 datagram: address.datagram.clone().map(|peer| {
                     Rc::new(Datagram {
                         peer,
@@ -316,6 +334,9 @@ impl<D: Deliver> Net<D> {
             Some(socket) => socket,
             None => {
                 let Ok(socket) = Socket::open(&datagram.peer) else {
+                    if !matches!(datagram.peer, Peer::Inet(_)) {
+                        self.deliver.unreachable(&nameserver.name);
+                    }
                     return false;
                 };
                 let socket = Rc::new(socket);

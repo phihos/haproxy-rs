@@ -145,6 +145,7 @@ impl Resolvers {
                         });
                         let fallback = datagram.clone().filter(|_| n.tcp_fallback);
                         Endpoints {
+                            name: n.name.clone(),
                             stream: stream.or_else(|| fallback.map(|peer| (peer, 0))),
                             datagram,
                         }
@@ -421,7 +422,19 @@ impl Deliver for Inbox {
             engine.update_expire(now);
         });
     }
+
+    /// C: dns_connect_nameserver, which names the name server twice.
+    fn unreachable(&self, name: &[u8]) {
+        let name = String::from_utf8_lossy(name);
+        let line =
+            format!("DNS : section '{name}': can't connect socket for nameserver '{name}'.\n");
+        let logs = &self.shared.logs;
+        logs.send_global(WARNING, line.as_bytes(), self.shared.local_time);
+    }
 }
+
+/// The level of `LOG_WARNING`.
+const WARNING: u8 = 4;
 
 /// The task of one section (`process_resolvers()`).
 async fn run(shared: Arc<Shared>, section: usize) {

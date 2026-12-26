@@ -47,3 +47,15 @@ build them. `run.py` starts a proxy and asks its stats socket.
   port that changes is a new record and takes another free server.
 - `resolvers default` exists whenever `/etc/resolv.conf` does, so `show
   resolvers` lists the machine's name servers on both sides.
+- A change of state must not cost a walk over the backend: `templates.py srv`
+  with a release build shows it (C: 0.1 CPU s per 8 s). Without `perf`, sample
+  with `gdb -batch -p PID -ex "thread apply all bt"` in a loop; `pgrep -x`
+  the binary, `pgrep -f` also finds the script which names it.
+- `balance.py` of compare-http-exchanges with `CHANGES=0.5` compares which
+  server answers, and the messages, over many changes; `REF=` and `OURS=` set
+  the binaries, so a build from before a change can be the reference.
+- A stream name server whose sessions are all full drops the query and counts
+  `snd_error`, on both sides; nothing waits for room.
+- C never reaches a datagram name server at an `abns@` or `abnsz@` address and
+  says `can't connect socket` for each query, to the global log.
+- This machine has no IPv6 sockets.
