@@ -1,5 +1,29 @@
 //! Variables: their names and scopes, storage and size accounting.
 //! C: vars.c
+//!
+//! Which lists are there, by place (`get_vars`). A list which is not there has
+//! no variable and no default: `var()` gives nothing, the `set-var` and
+//! `unset-var` converters fail, the actions do nothing. `proc` is always there.
+//!
+//! | place                                           | sess | txn | req | res | check |
+//! |-------------------------------------------------|------|-----|-----|-----|-------|
+//! | `tcp-request connection` and `session`          | yes  | no  | no  | no  | no    |
+//! | rules before a server is asked for              | yes  | yes | yes | no  | no    |
+//! | from then on: response rules, logs              | yes  | yes | no  | yes | no    |
+//! | the proxy's own response: after-response, logs  | yes  | yes | no  | yes | no    |
+//! | the same without a response (`reject`), logs    | yes  | yes | yes | no  | no    |
+//! | health and agent checks                         | yes  | no  | no  | no  | yes   |
+//! | `set var` and global `set-var`                  | no   | no  | no  | no  | no    |
+//! | the same with `-fmt`: a session of their own    | yes  | no  | no  | no  | no    |
+//! | `get var`, `core.get_var`                       | no   | no  | no  | no  | no    |
+//!
+//! Lua and SPOE see what the stream has at their event. `req` and `res` are one
+//! list which is one or the other ([`Vars`]).
+//!
+//! When a list is emptied, and its bytes leave the limits: `req` when the
+//! stream turns to the response, `txn` and `res` when the stream ends, `sess`
+//! when the session ends, `check` and the `sess` of a check after each run,
+//! `proc` never.
 
 use crate::sample::{Data, Sample};
 use hap_core::msg;
