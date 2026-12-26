@@ -288,3 +288,169 @@ fn a_client_which_leaves_after_its_early_data_fails_the_handshake() {
         },
     );
 }
+
+/// Our side as the client: a first connection for a session, then one with
+/// early data against `second`, a server which takes it or not; `None` closes.
+fn as_client(
+    second: Option<u32>,
+    without: crate::Without,
+    serve: impl FnOnce(UnixStream, Option<Arc<ServerConfig>>) + Send + 'static,
+    ours: impl AsyncFnOnce(Transport, std::sync::mpsc::Receiver<&'static str>),
+) {
+    let mut config = (*server()).clone();
+    config.max_early_data_size = 1000;
+    let first = Arc::new(config.clone());
+    let second = second.map(|most| {
+        config.max_early_data_size = most;
+        Arc::new(config)
+    });
+    run(async {
+        let provider = Arc::new(rustls_graviola::default_provider());
+        let mut client = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Trusting))
+            .with_no_client_auth();
+        client.enable_early_data = true;
+        let client = Arc::new(client);
+        let name = ServerName::try_from("x").expect("name");
+
+        let (mut transport, mut theirs) = pair();
+        let ticketing = thread::spawn(move || {
+            let mut connection = rustls::ServerConnection::new(first).expect("server");
+            let mut stream = rustls::Stream::new(&mut connection, &mut theirs);
+            let mut got = [0; 1];
+            stream.read_exact(&mut got).expect("read");
+            stream.write_all(b"y").expect("write");
+        });
+        transport
+            .connect_tls(client.clone(), name.clone(), &mut Default::default())
+            .await
+            .expect("handshake");
+        transport.write_all(b"x").await.expect("write");
+        transport.read_exact(&mut [0; 1]).await.expect("read");
+        ticketing.join().expect("server");
+
+        let (mut transport, theirs) = pair();
+        let (told, outcome) = std::sync::mpsc::channel();
+        let done = Box::new(move |ended: crate::Ended<'_>| {
+            let outcome = match ended.outcome {
+                crate::Outcome::Completed => "completed",
+                crate::Outcome::Rejected => "rejected",
+                crate::Outcome::Failed(_) => "failed",
+            };
+            told.send(outcome).expect("told");
+        });
+        let serving = thread::spawn(move || serve(theirs, second));
+        let early = transport
+            .connect_tls_early(client, name, &mut Default::default(), without, done)
+            .await
+            .expect("started");
+        assert_eq!(early, Some(true));
+        ours(transport, outcome).await;
+        serving.join().expect("server");
+    });
+}
+
+#[test]
+fn early_data_goes_first_and_the_rest_follows_the_handshake() {
+    as_client(
+        Some(1000),
+        crate::Without::Wait,
+        |mut socket, config| {
+            let mut connection =
+                rustls::ServerConnection::new(config.expect("a server")).expect("");
+            let mut early = Vec::new();
+            while connection.is_handshaking() {
+                connection.complete_io(&mut socket).expect("handshake");
+                if let Some(mut data) = connection.early_data() {
+                    data.read_to_end(&mut early).expect("early data");
+                }
+            }
+            // As much as the session allows, and the rest after it.
+            assert_eq!(early, [b'e'; 1000]);
+            let mut stream = rustls::Stream::new(&mut connection, &mut socket);
+            let mut rest = [0; 500];
+            stream.read_exact(&mut rest).expect("read");
+            assert_eq!(rest, [b'e'; 500]);
+            stream.write_all(b"answer").expect("write");
+        },
+        async |mut transport, outcome| {
+            transport.write_all(&[b'e'; 1500]).await.expect("write");
+            let mut got = [0; 6];
+            transport.read_exact(&mut got).await.expect("read");
+            assert_eq!(&got, b"answer");
+            assert_eq!(outcome.try_recv(), Ok("completed"));
+        },
+    );
+}
+
+#[test]
+fn refused_early_data_fails_the_connection_and_nothing_follows_it() {
+    as_client(
+        Some(0),
+        crate::Without::Wait,
+        |mut socket, config| {
+            let mut connection =
+                rustls::ServerConnection::new(config.expect("a server")).expect("");
+            // It may be gone before the tickets are out.
+            while connection.is_handshaking() && connection.complete_io(&mut socket).is_ok() {}
+            let mut stream = rustls::Stream::new(&mut connection, &mut socket);
+            // Neither what was refused nor what was written after it.
+            let mut got = Vec::new();
+            let _ = stream.read_to_end(&mut got);
+            assert_eq!(got, b"");
+        },
+        async |mut transport, outcome| {
+            transport.write_all(&[b'e'; 1500]).await.expect("write");
+            let read = transport.read_exact(&mut [0; 1]).await;
+            assert_eq!(
+                read.map_err(|e| e.kind()),
+                Err(std::io::ErrorKind::ConnectionReset)
+            );
+            assert!(transport.write_all(b"more").await.is_err());
+            assert_eq!(outcome.try_recv(), Ok("rejected"));
+        },
+    );
+}
+
+#[test]
+fn a_server_which_leaves_is_noticed_unless_the_connection_is_deaf_to_it() {
+    for without in [crate::Without::Go, crate::Without::Unheard] {
+        // A session with no early data: what is written is kept.
+        let mut config = (*server()).clone();
+        config.max_early_data_size = 0;
+        run(async {
+            let provider = Arc::new(rustls_graviola::default_provider());
+            let client = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("versions")
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(Trusting))
+                .with_no_client_auth();
+            let name = ServerName::try_from("x").expect("name");
+            let (mut transport, theirs) = pair();
+            let done = Box::new(|_: crate::Ended<'_>| {});
+            let early = transport
+                .connect_tls_early(
+                    Arc::new(client),
+                    name,
+                    &mut Default::default(),
+                    without,
+                    done,
+                )
+                .await
+                .expect("started");
+            assert_eq!(early, Some(false));
+            transport.write_all(b"request").await.expect("write");
+            drop(theirs);
+            let mut got = [0; 1];
+            let read = tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                transport.read(&mut got),
+            );
+            assert_eq!(read.await.is_err(), without == crate::Without::Unheard);
+        });
+    }
+}
