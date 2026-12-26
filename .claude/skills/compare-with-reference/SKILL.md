@@ -312,3 +312,10 @@ rates of a few percent apart; give `flaky.py` its time as a background command.
 
 A script with many timed cases varies with the load in the same way: run it in turn, three times ours against the reference and three
 times the reference against itself. One clean batch of the reference proves nothing (0 of 1,000 differed once, then 44 to 94).
+
+## The dump options
+
+`scripts/dumps.py <reference binary> <our binary> [files...]` lists the `-dK` lines we lack, says whether the rest is in
+the reference's order, and compares `-dC` with several keys over the files. A keyword that becomes served must appear in
+`-dK` with it: the lists are read from the parsers' tables, and `crates/hap-config/src/registry/tests.rs` fails where one
+says otherwise than the parser.
