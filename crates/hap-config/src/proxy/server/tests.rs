@@ -275,3 +275,20 @@ fn checks_and_muxes_of_quic_servers() {
         "{messages:?}"
     );
 }
+
+/// What `global.last_checks` gets from a server line.
+#[test]
+fn privileges_servers_ask_for() {
+    let needs = |option: &str| {
+        let line = format!("backend b\n server a 127.0.0.1:80 {option}\n");
+        let (parser, _) = load(&line);
+        (
+            parser.global.net_admin_needed,
+            parser.global.sys_admin_needed,
+        )
+    };
+    assert_eq!(needs("source 127.0.0.1"), (false, false));
+    assert_eq!(needs("source 127.0.0.1 usesrc client"), (true, false));
+    assert_eq!(needs("source 127.0.0.1 interface lo"), (true, false));
+    assert_eq!(needs("namespace *"), (false, true));
+}

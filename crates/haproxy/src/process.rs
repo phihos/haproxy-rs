@@ -473,6 +473,74 @@ fn await_daemon(mut pipe: File, child: Pid, program: &str, diag: &mut Diagnostic
     if status == 143 { 0 } else { status as u8 }
 }
 
+/// `struct __user_cap_data_struct`: 32 of the capabilities of a thread.
+#[derive(Debug, Default, Clone, Copy)]
+#[repr(C)]
+pub struct CapabilityWord {
+    pub effective: u32,
+    pub permitted: u32,
+    pub inheritable: u32,
+}
+
+/// `struct __user_cap_header_struct`
+#[repr(C)]
+struct CapabilityHeader {
+    version: u32,
+    pid: libc::c_int,
+}
+
+/// `_LINUX_CAPABILITY_VERSION_3`, of which the data is two words, for the
+/// calling thread.
+const fn capability_header() -> CapabilityHeader {
+    CapabilityHeader {
+        version: 0x2008_0522,
+        pid: 0,
+    }
+}
+
+/// `capget()`, for which neither libc nor nix has a wrapper.
+pub fn capabilities() -> io::Result<[CapabilityWord; 2]> {
+    let mut header = capability_header();
+    let mut words = [CapabilityWord::default(); 2];
+    // SAFETY: the header and the two words are what this version of the call
+    // reads and writes.
+    let done = unsafe { libc::syscall(libc::SYS_capget, &mut header, words.as_mut_ptr()) };
+    if done == 0 {
+        Ok(words)
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// `capset()`, which changes the calling thread only: used while there is one.
+pub fn set_capabilities(words: &[CapabilityWord; 2]) -> io::Result<()> {
+    let mut header = capability_header();
+    // SAFETY: as for `capget()`.
+    let done = unsafe { libc::syscall(libc::SYS_capset, &mut header, words.as_ptr()) };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// The preallocation of `check_nofile_lim_and_prealloc_fd()`: has the kernel
+/// size the table of descriptors for `last` at once.
+pub fn preallocate_descriptor(last: i32) -> io::Result<()> {
+    // SAFETY: these calls touch no memory, and the descriptor which is closed
+    // is the one just made, at a number which was free.
+    unsafe {
+        if libc::fcntl(last, libc::F_GETFD) != -1 {
+            return Ok(());
+        }
+        if libc::dup2(0, last) == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        libc::close(last);
+    }
+    Ok(())
+}
+
 /// What a serving process gives up, unless the configuration keeps it.
 pub struct Restrictions {
     /// The processors of each thread.
@@ -504,8 +572,14 @@ impl Restrictions {
         }
     }
 
-    /// Once every thread runs, no more threads or processes.
+    /// Once every thread runs, no more threads or processes. Called by the
+    /// first thread, which `/proc/<pid>` shows: C's first thread serves and
+    /// has given up privileges like the others.
     pub fn seal_process(&self) {
+        if !self.new_privileges {
+            // The threads have complained already.
+            let _ = prctl::set_no_new_privs();
+        }
         if !self.forks && setrlimit(Resource::RLIMIT_NPROC, 0, 0).is_err() {
             eprintln!(
                 "[WARNING]  Failed to disable forks, please report to developers with detailed \

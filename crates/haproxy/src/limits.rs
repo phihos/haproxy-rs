@@ -409,8 +409,8 @@ pub fn apply_descriptors(
     Some(())
 }
 
-/// `check_nofile_lim_and_prealloc_fd()`, without the preallocation, which only
-/// sizes a kernel table.
+/// `check_nofile_lim_and_prealloc_fd()`, without the preallocation, which the
+/// caller does.
 pub fn check_descriptors(
     input: &Input,
     limits: &Limits,

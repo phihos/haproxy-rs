@@ -421,7 +421,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("jwt.allow_none_alg", jwt::allow_none_alg),
     keyword("jwt.decrypt_alg_list", jwt::decrypt_list),
     keyword("jwt.decrypt_enc_list", jwt::decrypt_list),
-    unserved("setcap", capabilities::set_capabilities),
+    keyword("setcap", capabilities::set_capabilities),
     keyword("server-state-base", state_files::state_file),
     unserved("server-state-file", state_files::state_file),
     keyword("stats-file", state_files::state_file),

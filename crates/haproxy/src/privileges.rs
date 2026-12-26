@@ -11,6 +11,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use hap_config::diag::Diagnostics;
+use hap_config::text::os_error;
 use nix::errno::Errno;
 use nix::sched::{CloneFlags, unshare};
 use nix::sys::prctl;
@@ -19,6 +20,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::{self, Gid, Pid, Uid};
 
 use crate::listeners::OldProcesses;
+use crate::process::{self, CapabilityWord};
 
 /// The processes `-sf` and `-st` name.
 pub struct OldPids {
@@ -167,14 +169,117 @@ pub fn chroot(
     Ok(())
 }
 
+/// `CAP_SETUID`, `CAP_NET_ADMIN`, `CAP_NET_RAW` and `CAP_SYS_ADMIN` of
+/// `linux/capability.h`, as bits.
+const SETUID: u32 = 1 << 7;
+const NETWORK: u32 = 1 << 12 | 1 << 13;
+const SYSTEM: u32 = 1 << 21;
+
+/// `global.last_checks`: what the configuration needs privileges for, as far
+/// as no capability is known to grant it.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Needed {
+    /// `LSTCHK_NETADM`
+    pub network: bool,
+    /// `LSTCHK_SYSADM`
+    pub system: bool,
+}
+
+impl Needed {
+    /// The capabilities of `set` are there.
+    fn granted(&mut self, set: u32) {
+        self.network &= set & NETWORK == 0;
+        self.system &= set & SYSTEM == 0;
+    }
+
+    pub fn any(self) -> bool {
+        self.network || self.system
+    }
+}
+
+/// `prepare_caps_from_permitted_set()`: a process which was not started by
+/// root and is not told to change its user (`to_uid`) keeps what it has, and
+/// makes effective what `setcap` (`list`) names of its permitted set.
+pub fn use_permitted_capabilities(
+    to_uid: Option<u32>,
+    list: u32,
+    needed: &mut Needed,
+    program: &str,
+    diag: &mut Diagnostics,
+) {
+    if Uid::effective().is_root() || to_uid.is_some_and(|uid| uid.cast_signed() > 0) {
+        return;
+    }
+    let mut words = match process::capabilities() {
+        Ok(words) => words,
+        Err(error) => {
+            if needed.any() {
+                diag.diag_warning(format!(
+                    "Failed to get process capabilities using capget(): {}. Can't use \
+                     capabilities that might be set on {program} binary by administrator.",
+                    os_error(&error)
+                ));
+            }
+            return;
+        }
+    };
+    let effective = words[0].effective;
+    // C stops at the first of the two it finds.
+    if effective & NETWORK != 0 {
+        needed.network = false;
+    } else if effective & SYSTEM != 0 {
+        needed.system = false;
+    } else if words[0].permitted & list != 0 {
+        words[0].effective |= words[0].permitted & list;
+        match process::set_capabilities(&words) {
+            // All of the list, whatever of it the permitted set holds.
+            Ok(()) => needed.granted(list),
+            Err(error) if needed.any() => diag.diag_warning(format!(
+                "Failed to put capabilities from caplist in {program} process Effective \
+                 capabilities set using capset(): {}",
+                os_error(&error)
+            )),
+            Err(_) => {}
+        }
+    }
+}
+
+/// The effective and permitted sets become `set`, the inheritable one empty.
+fn keep_only(set: u32) -> io::Result<()> {
+    let word = CapabilityWord {
+        effective: set,
+        permitted: set,
+        inheritable: 0,
+    };
+    process::set_capabilities(&[word, CapabilityWord::default()])
+}
+
+/// `prepare_caps_for_setuid()`: keeps the capabilities of `list` across the
+/// `setuid()` which follows. The error is the message.
+fn prepare_capabilities(uid: u32, list: u32) -> Result<(), String> {
+    let why = |what: &str, error: Errno| format!("{what}: {}", os_error(&error.into()));
+    let preset = |what: &str| {
+        keep_only(list | SETUID).map_err(|error| format!("{what}: {}", os_error(&error)))
+    };
+    prctl::set_keepcaps(true)
+        .map_err(|e| why("Failed to preserve capabilities using prctl()", e))?;
+    preset("Failed to preset the capabilities to preserve using capset()")?;
+    unistd::seteuid(Uid::from_raw(uid))
+        .map_err(|e| why(&format!("Failed to set effective uid to {}", uid as i32), e))?;
+    preset("Failed to set the final capabilities using capset()")
+}
+
 /// `set_identity()`. `None` after the alert of a failure.
 pub fn set_identity(
     uid: Option<u32>,
     gid: Option<u32>,
+    list: u32,
+    needed: &mut Needed,
     program: &[u8],
     diag: &mut Diagnostics,
 ) -> Option<()> {
     let line = |text: String| [&b"["[..], program, b".main()] ", text.as_bytes()].concat();
+    let from_root = Uid::effective().is_root();
     if let Some(gid) = gid.filter(|&g| g > 0) {
         if unistd::getgroups().is_ok_and(|g| !g.is_empty()) && unistd::setgroups(&[]).is_err() {
             diag.warning(line(
@@ -188,24 +293,36 @@ pub fn set_identity(
             return None;
         }
     }
-    if let Some(uid) = uid.filter(|&u| u > 0)
-        && unistd::setuid(Uid::from_raw(uid)).is_err()
-    {
+    let Some(uid) = uid.filter(|&u| u.cast_signed() > 0) else {
+        // `setuid()` to 0 or to nothing keeps what there is.
+        return Some(());
+    };
+    let keeping = from_root && list != 0;
+    let switch_failed = |diag: &mut Diagnostics| {
+        diag.alert(line(format!("Cannot switch uid to {}.", uid as i32)));
+    };
+    if keeping {
+        if let Err(message) = prepare_capabilities(uid, list) {
+            diag.alert(message);
+            switch_failed(diag);
+            return None;
+        }
+        needed.granted(list);
+    }
+    if unistd::setuid(Uid::from_raw(uid)).is_err() {
         diag.alert(line(format!("Cannot set uid {}.", uid as i32)));
         return None;
     }
+    // Drops `CAP_SETUID`, with which everything could be taken back.
+    if keeping && let Err(error) = keep_only(list) {
+        diag.alert(format!(
+            "Failed to drop the setuid capability using capset(): {}",
+            os_error(&error)
+        ));
+        switch_failed(diag);
+        return None;
+    }
     Some(())
-}
-
-/// Whether the process has `CAP_NET_ADMIN` or `CAP_NET_RAW`.
-pub fn may_administer_network() -> bool {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let effective = status
-        .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))
-        .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok());
-    // CAP_NET_ADMIN is bit 12 and CAP_NET_RAW bit 13.
-    effective.is_some_and(|set| set & (3 << 12) != 0)
 }
 
 /// Asks for core dumps (`set-dumpable`). `None` when a limit that `strict`
@@ -255,6 +372,24 @@ pub fn detach_stdio(null: Option<&File>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_capabilities_answer() {
+        let all = Needed {
+            network: true,
+            system: true,
+        };
+        let after = |set| {
+            let mut needed = all;
+            needed.granted(set);
+            (needed.network, needed.system)
+        };
+        // `cap_net_bind_service` grants neither.
+        assert_eq!(after(1 << 10), (true, true));
+        assert_eq!(after(1 << 13), (false, true));
+        assert_eq!(after(1 << 21), (true, false));
+        assert_eq!(after(1 << 12 | 1 << 21), (false, false));
+    }
 
     #[test]
     fn pid_file_is_replaced() {

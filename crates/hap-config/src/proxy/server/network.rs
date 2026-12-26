@@ -191,6 +191,7 @@ pub(super) fn source(t: &mut Target) -> Result<(), Problem> {
                         }
                     }
                 });
+                t.context.global.net_admin_needed = true;
             }
             b"interface" => {
                 if value.is_empty() {
@@ -198,6 +199,7 @@ pub(super) fn source(t: &mut Target) -> Result<(), Problem> {
                     return Err(failed());
                 }
                 t.settings.source.interface = Some(value);
+                t.context.global.net_admin_needed = true;
             }
             _ => break,
         }

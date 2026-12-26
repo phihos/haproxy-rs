@@ -43,7 +43,7 @@ pub(super) fn boolean(context: &mut Context, statement: &Statement) -> KeywordRe
 
 pub(super) fn prealloc_fd(context: &mut Context, statement: &Statement) -> KeywordResult {
     too_many(statement, 0)?;
-    context.global.no_effect.prealloc_fd = true;
+    context.global.prealloc_fd = true;
     Ok(())
 }
 

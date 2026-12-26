@@ -590,6 +590,7 @@ fn namespace(t: &mut Target) -> Result<(), Problem> {
     let name = t.value().to_vec();
     if name == b"*" {
         t.settings.namespace = Namespace::FromProxyProtocol;
+        t.context.global.sys_admin_needed = true;
         return Ok(());
     }
     // `netns_store_insert()` opens the file.
@@ -600,6 +601,7 @@ fn namespace(t: &mut Target) -> Result<(), Problem> {
         ));
     }
     t.settings.namespace = Namespace::Named(name);
+    t.context.global.sys_admin_needed = true;
     Ok(())
 }
 

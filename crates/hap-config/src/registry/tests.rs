@@ -171,7 +171,6 @@ fn keywords_left_out_are_noted() {
     for line in [
         "server-state-file f",
         "shm-stats-file f",
-        "setcap cap_net_raw",
         "tune.quic.interop fe",
     ] {
         let config = format!("global\n expose-experimental-directives\n {line}\n");

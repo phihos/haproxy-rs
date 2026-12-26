@@ -24,12 +24,12 @@ use hap_proxy::{Owner, ProcessInfo, Setup, ThreadInfo};
 use nix::unistd::Uid;
 
 use crate::cli::Options;
-use crate::limits::{self, Input};
+use crate::limits::{self, Descriptors, Input};
 use crate::listeners::{self, OldProcesses};
 use crate::master::Worker;
 use crate::output;
 use crate::postmortem;
-use crate::privileges::{self, OldPids, Root};
+use crate::privileges::{self, Needed, OldPids, Root};
 use crate::process::{self, OpenFiles, Readiness, Restrictions};
 use hap_config::bind::BindLine;
 
@@ -219,6 +219,19 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     };
 
+    let mut needed = Needed {
+        network: global.net_admin_needed,
+        system: global.sys_admin_needed,
+    };
+    // Before the sockets are bound.
+    privileges::use_permitted_capabilities(
+        global.uid,
+        global.capabilities,
+        &mut needed,
+        program,
+        diag,
+    );
+
     // `get_listeners_fd()`: the sockets of the old process, asked for on its
     // command line.
     let mut old_sockets = OldSockets::default();
@@ -273,6 +286,16 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     if limits::check_descriptors(&input, &limits, &mut OpenFiles, program, diag).is_none() {
         return 1;
     }
+    if global.prealloc_fd {
+        let soft = OpenFiles.get().map_or(0, |(soft, _)| soft);
+        let last = (soft as i32).wrapping_sub(1);
+        if let Err(error) = process::preallocate_descriptor(last) {
+            diag.warning(format!(
+                "[{program}.main()] Unable to preallocate file descriptor {last} : {}",
+                os_error(&error)
+            ));
+        }
+    }
     if let Some(niceness) = global.tune.renice_runtime
         && let Err(error) = process::renice(niceness)
     {
@@ -326,21 +349,17 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
-    // Capabilities a process which starts without being root and stays who it
-    // is may use (`prepare_caps_from_permitted_set`).
-    let capable = !Uid::current().is_root()
-        && uid.is_none_or(|u| u == 0)
-        && privileges::may_administer_network();
     // The master tells them once the worker serves.
     if worker.is_none() {
         old.finish();
     }
     // A parent may have left these ignored.
     process::die_on_interrupt();
-    if privileges::set_identity(uid, gid, invoked, diag).is_none() {
+    let list = global.capabilities;
+    if privileges::set_identity(uid, gid, list, &mut needed, invoked, diag).is_none() {
         return 1;
     }
-    if global.net_admin_needed && !capable && !Uid::current().is_root() {
+    if needed.any() && !Uid::current().is_root() {
         if uid.is_some_and(|u| u > 0) {
             diag.alert(main(
                 "Some configuration options require full privileges, so global.uid cannot be \

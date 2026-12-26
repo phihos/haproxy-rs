@@ -147,7 +147,6 @@ pub struct NoEffect {
     pub max_poll_events: Option<NonZeroI32>,
     pub recv_enough: u32,
     pub fd_tables_per_thread_group: bool,
-    pub prealloc_fd: bool,
     pub numa_cpu_mapping: Option<bool>,
     pub disable_elf_symbols: bool,
     pub debug_file_directories: Vec<Vec<u8>>,
@@ -179,7 +178,6 @@ impl Default for NoEffect {
             max_poll_events: None,
             recv_enough: 0,
             fd_tables_per_thread_group: false,
-            prealloc_fd: false,
             numa_cpu_mapping: None,
             disable_elf_symbols: false,
             debug_file_directories: Vec::new(),
@@ -333,6 +331,10 @@ pub struct Global {
     pub experimental_used: bool,
     /// Some keyword needs `CAP_NET_ADMIN` (`LSTCHK_NETADM`).
     pub net_admin_needed: bool,
+    /// Something needs `CAP_SYS_ADMIN` (`LSTCHK_SYSADM`).
+    pub sys_admin_needed: bool,
+    /// `prealloc-fd`
+    pub prealloc_fd: bool,
     /// The certificates and CA files of the configuration, which belong to
     /// the settings they were loaded under.
     pub tls: crate::certificates::Certificates,
@@ -461,6 +463,8 @@ impl Default for Global {
             formatted_sets: 0,
             experimental_used: false,
             net_admin_needed: false,
+            sys_admin_needed: false,
+            prealloc_fd: false,
             stick_counters: 3,
             no_ipv6_reuseport: false,
             thread_groups: Vec::new(),
