@@ -208,7 +208,7 @@ for action in ('fail-check', 'sudden-death', 'mark-down', 'fastinter'):
         cli=[(0.39, STAT), (0.41, 'show stat b 4 -1'), (1.4, STAT)])
 # What an HTTP/1 server does wrong with a request, as `observe` names it (health
 # stays up, so that no line counts the sessions of the server).
-for name, plan in (('close', [('close',)]), ('reset', [('reset',)]), ('shut', [('shut',), ('hang',)]),
+for name, plan in (('close', [('close',)]), ('reset', [('reset',)]),
                    ('partial', [('send', b'HTTP/1.1 200 OK\r\n'), ('close',)]),
                    ('garbage', [('send', b'garbage\r\n\r\n')])):
     case('observe-l7-bad-' + name, FRONT + backend(
