@@ -135,10 +135,7 @@ impl OldSockets {
     /// Asks on `address`, a UNIX socket path or `sockpair@<fd>`, for the
     /// sockets. The messages of a failure are those C prints, the last one what
     /// failed; `warnings` collects what it says and goes on.
-    pub fn receive(
-        address: &[u8],
-        warnings: &mut Vec<String>,
-    ) -> Result<OldSockets, Vec<String>> {
+    pub fn receive(address: &[u8], warnings: &mut Vec<String>) -> Result<OldSockets, Vec<String>> {
         let channel = connect(address)?;
         let channel = channel.as_fd();
         let failed = |message: &str| vec![message.to_owned()];
