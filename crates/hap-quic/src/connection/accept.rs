@@ -72,6 +72,17 @@ pub enum Decision {
     Connect(Initial),
 }
 
+/// What a datagram adds to the statistics of its frontend.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Tally {
+    pub dropped: bool,
+    pub short_initial: bool,
+    pub retry_sent: bool,
+    pub retry_validated: bool,
+    pub retry_error: bool,
+    pub reset_sent: bool,
+}
+
 /// Decides about `datagram` of `client`. `random` fills its argument with
 /// random bytes, `wall` is the time of the tokens in seconds.
 #[allow(clippy::too_many_arguments)]
@@ -86,7 +97,10 @@ pub fn accept(
     now_ms: u32,
     wall: u32,
     random: &mut dyn FnMut(&mut [u8]),
+    tally: &mut Tally,
 ) -> Decision {
+    // Whatever goes no further counts, but for what is answered in kind.
+    tally.dropped = true;
     let Some(dcid) = datagram_dcid(datagram) else {
         return Decision::Drop;
     };
@@ -102,12 +116,21 @@ pub fn accept(
         Err(Discard::UnknownVersion { dcid, scid }) => {
             let mut bits = [0];
             random(&mut bits);
+            tally.dropped = false;
             return Decision::Send(stateless::version_negotiation(bits[0], &dcid, &scid));
+        }
+        Err(Discard::ShortInitial) => {
+            tally.short_initial = true;
+            return Decision::Drop;
+        }
+        Err(Discard::Padding) => {
+            tally.dropped = false;
+            return Decision::Drop;
         }
         Err(_) => return Decision::Drop,
     };
     if header.packet_type != PacketType::Initial {
-        return reset(
+        let decision = reset(
             header.bytes.len(),
             &header.dcid,
             listener,
@@ -116,6 +139,8 @@ pub fn accept(
             now_ms,
             random,
         );
+        tally.reset_sent = matches!(decision, Decision::Send(_));
+        return decision;
     }
     let Some(version) = header.version else {
         return Decision::Drop;
@@ -137,10 +162,20 @@ pub fn accept(
     };
     if !header.token.is_empty() {
         match token::validate(secret, header.token, version, &header.scid, client, wall) {
-            Validation::Retry(original) => initial.retry_original = Some(original),
+            Validation::Retry(original) => {
+                tally.retry_validated = true;
+                initial.retry_original = Some(original);
+            }
             Validation::New => {}
-            Validation::SendRetry => return retry(secret, &initial, client, wall, random),
-            Validation::Drop => return Decision::Drop,
+            Validation::SendRetry => {
+                tally.dropped = false;
+                tally.retry_sent = true;
+                return retry(secret, &initial, client, wall, random);
+            }
+            Validation::Drop => {
+                tally.retry_error = header.token.first() == Some(&token::RETRY);
+                return Decision::Drop;
+            }
         }
         initial.validated = true;
     }
@@ -156,8 +191,11 @@ pub fn accept(
             || load.half_open >= listener.retry_threshold
             || verdict == Verdict::SendRetry)
     {
+        tally.dropped = false;
+        tally.retry_sent = true;
         return retry(secret, &initial, client, wall, random);
     }
+    tally.dropped = false;
     Decision::Connect(initial)
 }
 

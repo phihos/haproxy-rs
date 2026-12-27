@@ -16,7 +16,7 @@ use hap_quic::streams::{Event, Mux};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::Frontend;
+use super::Totals;
 use crate::session::Session;
 
 /// One stream on which the peer sends, or we answer.
@@ -76,7 +76,7 @@ pub(super) struct App {
     pub(super) streams: HashMap<u64, H3Stream>,
     /// That of the connection; each request has its own copy.
     pub(super) session: Session,
-    pub(super) frontend: Arc<Frontend>,
+    pub(super) frontend: Arc<Totals>,
     /// Room for one message.
     pub(super) capacity: usize,
     /// Requests to be given a task.
@@ -106,7 +106,7 @@ impl App {
         mux: &mut Mux,
         h3: h3::Connection,
         session: Session,
-        frontend: Arc<Frontend>,
+        frontend: Arc<Totals>,
         capacity: usize,
         peer_uni: u64,
     ) -> Result<App, Code> {

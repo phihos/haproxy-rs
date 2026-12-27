@@ -35,11 +35,11 @@ use tokio::time::{Instant, sleep_until};
 use super::host::Host;
 use super::qmux::Wire;
 use super::show::{self, List, Membership, MuxView, View};
+use super::stats::{Account, Totals};
 use super::stream::{self, Sending};
 use super::streams::{App, Head, Timeouts};
 use super::{
-    BURST, DATAGRAM_LIMIT, Datagram, Frontend, Listener, Listening, next_change, set_alarm,
-    tx_memory,
+    BURST, DATAGRAM_LIMIT, Datagram, Listener, Listening, next_change, set_alarm, tx_memory,
 };
 use crate::filters::load;
 use crate::h2::within;
@@ -61,7 +61,7 @@ pub(super) struct New {
     /// own, and where datagrams go which are for other connections.
     pub(super) reader: Rc<Listener>,
     pub(super) listening: Arc<Listening>,
-    pub(super) frontend: Arc<Frontend>,
+    pub(super) frontend: Arc<Totals>,
     pub(super) initial: Initial,
     /// The first connection ID of ours, in the table.
     pub(super) cid: Cid,
@@ -93,6 +93,8 @@ pub(crate) struct Conn {
     pub(super) pace: Option<Instant>,
     /// The datagrams of the last turn the pacer counted, for `show quic`.
     pub(super) paced: usize,
+    /// What it adds to the statistics, over QUIC only.
+    pub(super) account: Option<Account>,
 }
 
 pub(crate) type Link = Rc<RefCell<Conn>>;
@@ -409,7 +411,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
 pub(super) fn http3(
     shared: &Arc<Shared>,
     session: Session,
-    frontend: Arc<Frontend>,
+    frontend: Arc<Totals>,
     mux: &mut Mux,
     peer_uni: u64,
 ) -> Result<App, Code> {
@@ -563,7 +565,9 @@ impl Task {
                     self.unaccepted.enter();
                 }
                 Event::PeerClosed(error) => {
-                    if error.application {
+                    if !error.application {
+                        self.new.frontend.peer_error(error.code);
+                    } else if conn.app.is_some() {
                         self.new.frontend.h3.peer_error(error.code);
                     }
                 }
@@ -659,6 +663,9 @@ impl Task {
             conn.paced = quic.stream_datagrams();
         }
         quic.streams().stamp(time.ms);
+        if let Some(account) = &mut conn.account {
+            account.update(quic);
+        }
         let phase = quic.phase();
         if phase != Phase::Open
             && !conn.gone
@@ -894,6 +901,7 @@ pub(super) async fn run(
         out: Vec::new(),
         pace: None,
         paced: 0,
+        account: Some(Account::new(new.frontend.clone())),
     }));
     let (mut member, mut asks) = Membership::new(&shared, new.thread.index);
     member.belong(Some(List::Frontend));

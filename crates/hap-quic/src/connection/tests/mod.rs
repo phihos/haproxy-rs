@@ -353,6 +353,7 @@ fn datagrams_of_no_connection() {
             5_000,
             1_000_000,
             &mut |out| pair::random(&mut seed, out),
+            &mut Default::default(),
         )
     };
     // A short header packet of some connection: two resets a second.

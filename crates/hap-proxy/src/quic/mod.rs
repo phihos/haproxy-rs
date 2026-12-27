@@ -35,6 +35,8 @@ pub(crate) use conn::elasticity;
 mod host;
 pub(crate) mod qmux;
 mod rules;
+mod stats;
+pub(crate) use stats::Totals;
 pub(crate) mod show;
 mod stream;
 mod streams;
@@ -99,16 +101,6 @@ struct Listening {
     resets: Mutex<FreqCtr>,
 }
 
-/// What a frontend's QUIC connections count.
-#[derive(Debug, Default)]
-struct Frontend {
-    /// Connections whose peer's address is not proven (`half_open_conn`).
-    half_open: AtomicU32,
-    /// Datagrams dropped for want of room (`quic_rxbuf_full`).
-    rxbuf_full: AtomicU64,
-    h3: hap_http::h3::Counters,
-}
-
 /// What all threads share of QUIC.
 #[derive(Debug)]
 pub(crate) struct Quic {
@@ -118,7 +110,8 @@ pub(crate) struct Quic {
     /// What the first connection ID of a client is derived with.
     boot_seed: [u8; 20],
     listening: Mutex<HashMap<usize, Arc<Listening>>>,
-    frontends: Mutex<HashMap<usize, Arc<Frontend>>>,
+    /// What each side of each proxy counts, and whether it is the backend's.
+    totals: Mutex<HashMap<(usize, bool), Arc<Totals>>>,
     /// Streams beyond the first, per thread group
     /// (`committed_extra_streams`).
     committed: Mutex<HashMap<usize, Arc<AtomicU32>>>,
@@ -149,7 +142,7 @@ impl Quic {
             secret,
             boot_seed,
             listening: Mutex::default(),
-            frontends: Mutex::default(),
+            totals: Mutex::default(),
             committed: Mutex::default(),
             tx_memory: Arc::default(),
             listed: show::Registry::default(),
@@ -160,8 +153,15 @@ impl Quic {
         self.listening.lock().entry(socket).or_default().clone()
     }
 
-    fn frontend(&self, proxy: usize) -> Arc<Frontend> {
-        self.frontends.lock().entry(proxy).or_default().clone()
+    /// `clear counters`
+    pub(crate) fn clear_counters(&self) {
+        for totals in self.totals.lock().values() {
+            totals.clear();
+        }
+    }
+
+    pub(crate) fn totals(&self, proxy: usize, back: bool) -> Arc<Totals> {
+        self.totals.lock().entry((proxy, back)).or_default().clone()
     }
 
     pub(crate) fn committed(&self, group: usize) -> Arc<AtomicU32> {
@@ -217,7 +217,7 @@ struct Listener {
     /// The port it is bound to.
     port: u16,
     listening: Arc<Listening>,
-    frontend: Arc<Frontend>,
+    frontend: Arc<Totals>,
     /// The address the socket is bound to.
     address: Option<IpAddr>,
 }
@@ -243,7 +243,7 @@ pub(crate) async fn listen(
     let listener = Rc::new(Listener {
         port: datagrams.port(),
         listening: shared.quic.listening(socket.place()),
-        frontend: shared.quic.frontend(proxy),
+        frontend: shared.quic.totals(proxy, false),
         address: receiver.endpoint().address.ip(),
         shared,
         thread,
@@ -334,6 +334,7 @@ impl Listener {
             source: from,
             destination: to.map(|ip| SocketAddr::new(ip, self.port)),
         };
+        let mut tally = accept::Tally::default();
         let decision = accept::accept(
             bytes,
             from,
@@ -347,7 +348,9 @@ impl Listener {
             &mut |out| {
                 hap_tls::connection::random_bytes(out);
             },
+            &mut tally,
         );
+        self.count(tally);
         match decision {
             Decision::Drop => {}
             Decision::Send(answer) => {
@@ -357,6 +360,20 @@ impl Listener {
                 }
             }
             Decision::Connect(initial) => self.connect(initial, bytes, from, to),
+        }
+    }
+
+    /// Adds what came of a datagram to the frontend's counters.
+    fn count(&self, tally: accept::Tally) {
+        for (at, what) in [
+            (stats::column::DROPPED_PACKET, tally.dropped),
+            (stats::column::TOO_SHORT_DATAGRAM, tally.short_initial),
+            (stats::column::RETRY_SENT, tally.retry_sent),
+            (stats::column::RETRY_VALIDATED, tally.retry_validated),
+            (stats::column::RETRY_ERROR, tally.retry_error),
+            (stats::column::STATELESS_RESET, tally.reset_sent),
+        ] {
+            self.frontend.add(at, u64::from(what));
         }
     }
 
@@ -374,7 +391,7 @@ impl Listener {
             from,
         };
         if inbox.try_send(datagram).is_err() {
-            self.frontend.rxbuf_full.fetch_add(1, Ordering::Relaxed);
+            self.frontend.add(stats::column::RXBUF_FULL, 1);
         }
     }
 

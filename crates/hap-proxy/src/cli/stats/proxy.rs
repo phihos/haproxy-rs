@@ -250,6 +250,30 @@ impl Line {
         }
     }
 
+    /// What HTTP/3 and QUIC have counted for a frontend or a backend.
+    fn quic(&mut self, totals: &crate::quic::Totals) {
+        if !self.wants_extra() {
+            return;
+        }
+        let h3 = totals.h3().collect::<Vec<_>>();
+        let quic = totals.quic();
+        let mut at = PROXY.len();
+        for (group, _, name) in EXTRA {
+            let values: &[u64] = match name {
+                "h3" => &h3,
+                "quic" => &quic,
+                _ => &[],
+            };
+            for (place, &(_, _, gauge)) in group.iter().enumerate() {
+                if let Some(&value) = values.get(place) {
+                    let tags = if gauge { GAUGE } else { COUNTER };
+                    self.put(at + place, Some(Field::u64(tags, value)));
+                }
+            }
+            at += group.len();
+        }
+    }
+
     /// What HTTP/2 has counted for a frontend or a backend.
     fn http2(&mut self, counted: &[u64]) {
         // They are the first group.
@@ -528,6 +552,7 @@ fn frontend_line(shared: &Shared, at: usize, now: u64, only: Option<usize>) -> L
     );
     line.stapled(c.ssl_ocsp_staple, c.ssl_failed_ocsp_staple);
     line.http2(&c.h2);
+    line.quic(&shared.quic.totals(at, false));
     line.http1(&state.h1_front, c.spliced);
     line
 }
@@ -988,6 +1013,7 @@ fn backend_line(
             c.ssl_failed_handshakes,
         );
         line.http2(&c.h2);
+        line.quic(&shared.quic.totals(at, true));
         line.http1(&state.h1_back, c.spliced);
     }
     line

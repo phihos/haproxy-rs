@@ -516,6 +516,7 @@ impl Pair {
             self.now,
             1_000_000,
             &mut |out| random(&mut seed, out),
+            &mut Default::default(),
         );
         match decision {
             Decision::Drop => {}
@@ -551,6 +552,7 @@ impl Pair {
                     host,
                     TestStreams::new(Side::Server),
                     time(self.now),
+                    &mut Default::default(),
                 );
                 server.receive(datagram, from, time(self.now));
                 self.server = Some(server);

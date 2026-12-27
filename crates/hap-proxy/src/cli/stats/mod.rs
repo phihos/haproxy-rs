@@ -388,6 +388,7 @@ fn clear_counters(client: &mut Client, args: &Args<'_>) -> Answer {
             counters.reset_protocols();
         }
     };
+    shared.quic.clear_counters();
     for state in &shared.states {
         back(&mut state.back.lock());
         front(&mut state.front.lock());

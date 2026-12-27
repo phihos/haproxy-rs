@@ -11,6 +11,7 @@ mod qmux;
 mod stream;
 
 use super::show::{self, List, Membership, MuxView, View};
+use super::stats::{Account, Totals};
 use crate::session::MuxFacts;
 use hap_sample::ConnInfo;
 use std::cell::RefCell;
@@ -128,6 +129,9 @@ pub(crate) struct Conn {
     max_concurrent: usize,
     /// Room for one message.
     capacity: usize,
+    /// The statistics of the server's backend, and what a QUIC connection adds to them.
+    totals: Arc<Totals>,
+    account: Option<Account>,
     wake: Rc<Notify>,
     /// The connection is over: nothing more arrives or leaves.
     gone: bool,
@@ -236,7 +240,7 @@ impl Conn {
             }
             return Ok(());
         };
-        let counters = h3::Counters::default();
+        let totals = self.totals.clone();
         let mut given_up = None;
         while !stream.ended {
             let Some((data, fin)) = mux.read(id) else {
@@ -248,7 +252,7 @@ impl Conn {
             let length = data.len();
             let received =
                 self.h3
-                    .receive(&mut stream.rx, data, fin, &mut stream.message, &counters);
+                    .receive(&mut stream.rx, data, fin, &mut stream.message, &totals.h3);
             mux.consume(id, received.consumed);
             match received.outcome {
                 Outcome::Head => {}
@@ -314,6 +318,9 @@ impl Conn {
             self.paced = quic.stream_datagrams();
         }
         quic.streams().stamp(time.ms);
+        if let Some(account) = &mut self.account {
+            account.update(quic);
+        }
     }
 
     /// Answers `show quic`.
@@ -723,7 +730,11 @@ fn new_conn(shared: &Shared, place: Place, wire: Wire<host::Host>) -> Conn {
             relaxed: false,
         },
     );
+    let totals = shared.quic.totals(place.backend, true);
+    let account = matches!(wire, Wire::Quic(_)).then(|| Account::new(totals.clone()));
     Conn {
+        account,
+        totals,
         quic: wire,
         probe: None,
         h3,
@@ -785,7 +796,14 @@ fn advance(shared: &Shared, place: Place, conn: &mut Conn) -> bool {
             Event::NewToken(token) => TOKENS.with_borrow_mut(|tokens| {
                 tokens.insert((place.backend, place.server), token);
             }),
-            Event::PeerClosed(_) | Event::TimedOut => {}
+            Event::PeerClosed(error) => {
+                if !error.application {
+                    conn.totals.peer_error(error.code);
+                } else if conn.listing.lease.is_some() {
+                    conn.totals.h3.peer_error(error.code);
+                }
+            }
+            Event::TimedOut => {}
         }
     }
     complete || quic.state() >= Handshake::Complete

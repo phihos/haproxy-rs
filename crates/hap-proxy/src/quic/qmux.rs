@@ -409,7 +409,7 @@ pub(crate) async fn serve(
     // There is no congestion control: a buffer for each stream is the bound.
     mux.set_window(u64::MAX);
     let peer_uni = opened.peer.initial_max_streams_uni;
-    let frontend = shared.quic.frontend(proxy);
+    let frontend = shared.quic.totals(proxy, false);
     // Without our control stream there is no HTTP/3.
     let Ok(app) = conn::http3(&shared, session, frontend, &mut mux, peer_uni) else {
         return;
@@ -426,6 +426,7 @@ pub(crate) async fn serve(
         out: Vec::new(),
         pace: None,
         paced: 0,
+        account: None,
     }));
     let sending = conn::sending(&shared, proxy);
     // Unsent data is not waited for with more.
