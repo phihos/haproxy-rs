@@ -194,12 +194,15 @@ async fn run(
     if !gone_already && !gone {
         let _ = cancelled.await;
     }
+    // The next exchange of the client's stream is on the backend before this
+    // one has left it, and has its server after: the server's `smax` is 1
+    // where the backend's is 2.
+    stream.release_server();
     yield_now().await;
     if let Some(call) = held.as_mut().filter(|_| given_up) {
         call.abandon();
     }
     drop(held);
-    stream.release_server();
     stream.release_backend();
     stream.count_stream(false);
 }
