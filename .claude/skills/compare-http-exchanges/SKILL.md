@@ -113,6 +113,9 @@ What the reference does, where guessing goes wrong:
   streams with code 0 after it; a stream error of HEADERS which opens no stream logs a session line `PR-- <BADREQ>`.
 - The GOAWAY of an idle timeout comes twice, the second after `client-fin` (at once if bytes are unread).
 - A stream reset before its task ran is logged `CR--`, status -1 if the request was whole.
+- A request with trailers which an error or reset of the same write follows still reaches the server whole in the
+  reference: its demultiplexer waits at the trailers until the stream has taken the body. One without trailers
+  does not. Ours reads it the same way but drops it (not fixed); `h2frames.py` case `r008` of seed 33310000.
 - A client which takes nothing gets RST_STREAM CANCEL after `timeout client`, `cL--` with the response all in.
 - `reject` rules send RST ENHANCE_YOUR_CALM and GOAWAY; `silent-drop` keeps the connection, mute.
 - Trailers are decoded only once the stream has taken the data before them.
