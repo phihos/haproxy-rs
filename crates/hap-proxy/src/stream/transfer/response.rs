@@ -790,11 +790,17 @@ pub(super) async fn receive_response<'r>(
                         stream.response = message;
                     }
                     let unsendable = multiplexed && stream.status == 101 && stream.until_close;
+                    // One which early data had overtaken: C is then still
+                    // sending the last of the response.
+                    let handshake_failed =
+                        stream.session.early.as_ref().is_some_and(|e| e.has_failed());
                     sent.map_err(|error| match error {
                         // C logs the head which HTTP/2 cannot encode so.
                         SendError::Unwritable if unsendable => ResponseError::ClientGone,
                         SendError::TimedOut => ResponseError::ClientTimeout(done),
-                        SendError::Gone if done && multiplexed => ResponseError::ClientGoneLast,
+                        SendError::Gone if done && (multiplexed || handshake_failed) => {
+                            ResponseError::ClientGoneLast
+                        }
                         error => error.into(),
                     })?;
                     progress.client_took.set(Some(Instant::now()));

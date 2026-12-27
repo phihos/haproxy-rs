@@ -226,11 +226,11 @@ impl hap_sample::Context for Stream<'_> {
 
     fn connection_error(&self) -> Option<ConnectionError> {
         // A handshake which early data had overtaken may fail under a stream.
-        let failed = self.session.early.as_ref().is_some_and(|e| e.has_failed());
-        let code = if failed {
-            ErrorCode::SslHandshake
-        } else {
-            ErrorCode::None
+        // While it goes on there is no error to tell (`CO_FL_WAIT_XPRT`).
+        let code = match self.session.early.as_deref() {
+            Some(early) if early.has_failed() => ErrorCode::SslHandshake,
+            Some(early) if !early.is_complete() => return None,
+            _ => ErrorCode::None,
         };
         Some(crate::log::connection_error(code))
     }
