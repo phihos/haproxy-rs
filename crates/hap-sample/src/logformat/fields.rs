@@ -63,6 +63,22 @@ fn date(
     zone: Zone,
 ) -> Written {
     let local = |tm: &Tm| gmt_offset(tm, &gmtime(seconds));
+    // C: a session without a date of accept, as that of `quic-initial`. The
+    // zero date is in the caches of `get_localtime()` before anything else is,
+    // and stays for ten dates.
+    if (seconds, micros) == (0, 0) {
+        let zero = match zone {
+            Zone::Millis => "00/Jan/1900:00:00:00.000",
+            Zone::Utc | Zone::Local => "00/Jan/1900:00:00:00 +0000",
+        };
+        return if line.has(options::ENCODE) {
+            line.raw_string(zero.as_bytes())
+        } else if zero.len() < line.room() {
+            line.put(zero.as_bytes())
+        } else {
+            Err(Full)
+        };
+    }
     let (text, needed) = match zone {
         Zone::Millis => {
             let tm = ctx.local_time(seconds).tm;

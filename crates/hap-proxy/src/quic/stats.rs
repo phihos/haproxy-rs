@@ -107,6 +107,8 @@ pub(super) struct Account {
     lost: u64,
     gap_limit: u64,
     failed: bool,
+    /// The proxy has the figures already.
+    added: bool,
 }
 
 impl Account {
@@ -117,6 +119,7 @@ impl Account {
             lost: 0,
             gap_limit: 0,
             failed: false,
+            added: false,
         }
     }
 
@@ -138,8 +141,14 @@ impl Account {
     }
 }
 
-impl Drop for Account {
-    fn drop(&mut self) {
+impl Account {
+    /// Gives the proxy the figures of the connection, once: C does as the
+    /// connection is released, which is before its closing period
+    /// (`quic_conn_prx_cntrs_update()`).
+    pub(super) fn settle(&mut self) {
+        if std::mem::replace(&mut self.added, true) {
+            return;
+        }
         let c = self.counters;
         for (at, value) in [
             (column::DROPPED_PACKET, c.dropped_packets),
@@ -154,5 +163,11 @@ impl Drop for Account {
         ] {
             self.totals.add(at, value);
         }
+    }
+}
+
+impl Drop for Account {
+    fn drop(&mut self) {
+        self.settle();
     }
 }

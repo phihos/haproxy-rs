@@ -732,10 +732,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
     /// `quic_conn_closed_err_count_inc()` and the draining of the peer's
     /// CONNECTION_CLOSE.
     fn drain(&mut self, error: ConnectionError, now: u32) {
+        // Each frame is counted, also one which follows in the same datagram.
+        self.events.push_back(Event::PeerClosed(error));
         if self.phase == Phase::Draining {
             return;
         }
-        self.events.push_back(Event::PeerClosed(error));
         self.phase = Phase::Draining;
         self.immediate_close = true;
         self.rearm_idle(now, false, false);

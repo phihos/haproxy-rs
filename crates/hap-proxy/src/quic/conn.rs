@@ -740,6 +740,9 @@ impl Task {
         // requests are over: the transport alone lasts for the closing period
         // (`quic_conn_release()`).
         if phase != Phase::Open && conn.app.as_ref().is_none_or(|app| app.attached == 0) {
+            if let Some(account) = &mut conn.account {
+                account.settle();
+            }
             self.release();
         }
         // A closing connection is named only while its requests hold it.
