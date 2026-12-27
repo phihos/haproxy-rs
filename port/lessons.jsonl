@@ -160,3 +160,4 @@
 {"item": "lua-services", "refusals": {}, "lesson": "trace what the reference's applet holds at each call instead of adding conditions until the cases agree"}
 {"item": "certificates-rest", "refusals": {"formatting differs": 1}, "lesson": "sort fuzz differences by severity and cause, then rerun only the seeds which differed"}
 {"item": "messages-process-rest", "refusals": {"formatting differs": 1}, "lesson": "a reason for an unreachable message must name the case which shows the text; two of 134 did not hold"}
+{"item": "sample-checks-tls", "refusals": {}, "lesson": "settle a generator first: two thirds of the differences in random health checks were the time at which the proxy was asked"}
