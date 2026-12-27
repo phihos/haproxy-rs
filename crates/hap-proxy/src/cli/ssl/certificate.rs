@@ -242,7 +242,10 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
         if let Some((path, _)) = &state.certificate_change {
             out.extend_from_slice(&[b"# transaction\n*", &path[..], b"\n"].concat());
         }
-        out.extend_from_slice(b"# filename\n");
+        // C makes the title but sends it with the first entry only.
+        if !state.certificates.is_empty() {
+            out.extend_from_slice(b"# filename\n");
+        }
         for path in state.certificates.keys() {
             out.extend_from_slice(path);
             out.push(b'\n');
@@ -372,7 +375,10 @@ pub(super) fn show_jwt(client: &mut Client, _: &Args<'_>) -> Answer {
     level_or_memory(client, AccessLevel::Operator)?;
     let lock = lock(client, "show")?;
     let state = lock.state();
-    let mut out = b"# filename\n".to_vec();
+    let mut out = Vec::new();
+    if !state.certificates.is_empty() {
+        out.extend_from_slice(b"# filename\n");
+    }
     for (path, _) in state.certificates.iter().filter(|(_, c)| c.jwt) {
         out.extend_from_slice(path);
         out.push(b'\n');

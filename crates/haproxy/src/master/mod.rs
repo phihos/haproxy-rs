@@ -29,6 +29,7 @@
 //! `_send_status READY`; only then are old workers told to stop.
 
 pub(crate) mod applet;
+mod debug;
 mod logs;
 mod notify;
 mod procs;
@@ -377,6 +378,7 @@ pub struct Master {
     pub(super) max_payload: usize,
     max_rewrite: usize,
     clients: Arc<Semaphore>,
+    debug: debug::Debug,
 }
 
 impl Master {
@@ -484,6 +486,7 @@ impl Master {
             max_payload: tune.cli_max_payload_size.map_or(128 * 1024, |n| n as usize),
             max_rewrite,
             clients: Arc::new(Semaphore::new(MAX_CLIENTS)),
+            debug: debug::Debug::new(global, &settings.options, &start, listeners.len()),
             start,
         };
         process::die_on_broken_pipe(false);
@@ -502,15 +505,22 @@ impl Master {
     }
 
     fn alert(&self, message: impl AsRef<[u8]>) {
-        self.diag.borrow_mut().alert(message);
+        self.diagnostics().alert(message);
     }
 
     fn warning(&self, message: impl AsRef<[u8]>) {
-        self.diag.borrow_mut().warning(message);
+        self.diagnostics().warning(message);
     }
 
     fn notice(&self, message: impl AsRef<[u8]>) {
-        self.diag.borrow_mut().notice(message);
+        self.diagnostics().notice(message);
+    }
+
+    /// Where the master's messages go, marked as a command has left them.
+    fn diagnostics(&self) -> std::cell::RefMut<'_, Diagnostics> {
+        let mut diag = self.diag.borrow_mut();
+        diag.prefix = hap_proxy::debug_mode::marks_messages().then_some("CLI");
+        diag
     }
 
     fn sd_notify(&self, message: &str) {

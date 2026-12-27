@@ -298,7 +298,7 @@ fn show_stat(client: &mut Client, args: &Args<'_>) -> Answer {
         bound: None,
         hide_maintenance: false,
         hide_down: false,
-        legends: shared.global.stats.sockets[client.bind].level != AccessLevel::User,
+        legends: client.line_level != AccessLevel::User,
     };
     let mut resolvers = false;
     if args.get(at) == b"domain" {

@@ -5,7 +5,8 @@
 use std::time::Duration;
 
 use hap_config::bind::AccessLevel;
-use hap_proxy::command_line::{Command, Input, Parsed, usage, words};
+use hap_proxy::command_line::{Command, Input, Parsed, listed, usage, words};
+use hap_proxy::debug_mode::{self, Session};
 use tokio::time::sleep;
 
 use super::Master;
@@ -102,12 +103,16 @@ pub struct Outcome {
 pub struct Applet {
     input: Input,
     level: AccessLevel,
+    /// The level of the line which accepted the client.
+    line_level: AccessLevel,
     expert: bool,
     experimental: bool,
     debug: bool,
     prompt: bool,
     interactive: bool,
     timed: bool,
+    /// What the commands of a worker are run with, made for the first.
+    worker: Option<Session>,
 }
 
 impl Applet {
@@ -115,12 +120,14 @@ impl Applet {
         Applet {
             input: Input::new(bufsize, max_payload),
             level,
+            line_level: level,
             expert: false,
             experimental: false,
             debug: false,
             prompt: false,
             interactive: false,
             timed: false,
+            worker: None,
         }
     }
 
@@ -173,6 +180,7 @@ impl Applet {
 
     /// Runs one command. False if no line feed ends its answer.
     async fn run(&mut self, master: &Master, line: &Command<'_>, outcome: &mut Outcome) -> bool {
+        let line_level = self.line_level;
         let out = &mut outcome.output;
         let Some(words) = words(line.text) else {
             out.extend_from_slice(
@@ -195,11 +203,19 @@ impl Applet {
                 .all(|(at, name)| word(at) == name.as_bytes())
         });
         let Some((names, _)) = found else {
-            out.extend(usage(COMMANDS.iter().copied(), &words));
+            if self.debug && debug_mode::knows(&words) {
+                let session = self
+                    .worker
+                    .get_or_insert_with(|| Session::new(master.debug_state(), line_level));
+                return session
+                    .run(self.level, self.expert, self.experimental, line, out)
+                    .await;
+            }
+            self.usage(&words, out);
             return true;
         };
         match *names {
-            ["help"] => out.extend(usage(COMMANDS.iter().copied(), &words)),
+            ["help"] => self.usage(&words, out),
             ["echo"] => {
                 let given: Vec<&[u8]> = (1..).map(word).take_while(|w| !w.is_empty()).collect();
                 out.extend(given.join(&b' '));
@@ -320,9 +336,24 @@ impl Applet {
             }
             // A prefix written as `help` lists it, which only `@@ ` brings here.
             ["@!<pid>"] | ["@master"] => {}
-            _ => out.extend(usage(COMMANDS.iter().copied(), &words)),
+            _ => self.usage(&words, out),
         }
         true
+    }
+
+    /// The list of the master's commands, with `mcli-debug-mode on` also
+    /// those of a worker which the modes of the client show.
+    fn usage(&self, words: &[Vec<u8>], out: &mut Vec<u8>) {
+        if !self.debug {
+            return out.extend(usage(COMMANDS.iter().copied(), words));
+        }
+        let worker: Vec<(&[&str], &str)> = listed()
+            .filter(|c| (self.expert || !c.expert) && (self.experimental || !c.experimental))
+            .filter(|c| COMMANDS.iter().all(|(names, _)| *names != c.words))
+            .map(|c| (c.words, c.usage))
+            .collect();
+        let all = COMMANDS.iter().copied().chain(worker.iter().copied());
+        out.extend(usage(all, words));
     }
 
     /// `prompt` as the CLI takes it, which also has `n` and `help`.

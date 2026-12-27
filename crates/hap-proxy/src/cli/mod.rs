@@ -21,6 +21,7 @@ mod general;
 mod hardening;
 mod httpclient;
 pub(crate) mod input;
+pub mod master;
 mod order;
 mod patterns;
 mod peers;

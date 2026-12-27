@@ -302,6 +302,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         memory_mb: u64::try_from(input.memory).unwrap_or(0),
         warnings: 0,
         boot_ms: booting.elapsed().as_millis() as u64,
+        listeners: 0,
     };
     tls.connections
         .limit

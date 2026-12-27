@@ -228,7 +228,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         set(inf::DESCRIPTION, Field::str(*b"COS", description.clone()));
     }
     set(inf::STOPPING, Field::u32(GAUGE, shared.stopping().into()));
-    let listeners = shared.listeners.len() as u64;
+    let listeners = shared.listeners.len() as u64 + u64::from(shared.process.listeners);
     // C counts one job of its own besides (a subscription to events).
     let jobs = load(&shared.jobs) + listeners + 1 + load(&shared.peers.counts.outgoing);
     set(inf::JOBS, Field::u32(GAUGE, jobs));

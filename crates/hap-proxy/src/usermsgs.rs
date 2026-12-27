@@ -33,6 +33,11 @@ pub(crate) fn starting(aside: Option<Aside>) {
     STARTING.set(aside);
 }
 
+/// Whether the messages of this thread are marked as the CLI's.
+pub(crate) fn marked() -> bool {
+    MESSAGES.with_borrow(|m| m.cli)
+}
+
 /// `usermsgs_clr()`: forgets the messages of this thread; `cli` is whether the
 /// ones to come are the CLI's.
 pub(crate) fn clear(cli: bool) {

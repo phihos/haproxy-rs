@@ -106,6 +106,15 @@ cfg(p='\\nfrontend bad\\n    nonsense\\n'); start(); alive()
     'first-start-port-taken': '''
 blocker=socket.socket(); blocker.bind(('127.0.0.1',18441)); blocker.listen(); cfg(); start(); time.sleep(1.5); alive()
 ''',
+    # What the master runs of a worker's commands. C forwards each command of a line on its own, and
+    # puts `set severity-output` before `mcli-debug-mode on`, where the master does not know it yet.
+    'mcli-debug-mode': '''
+cfg(); start(['-W','-S','unix@master.sock','-S','unix@user.sock,level,user'])
+for line in ['help','help show','nothing','show backend','show stat','show map','show table x','add backend x from y','wait 10','set severity-output number','show ssl cert','get var proc.x','_getsocks','debug dev hex 0x1 4','set map x y z']:
+    show('mcli-debug-mode on; '+line)
+for line in ['help','expert-mode on; mcli-debug-mode on; help debug','experimental-mode on; mcli-debug-mode on; set var proc.x str(a); get var proc.x','set severity-output number; mcli-debug-mode on; nothing','user; mcli-debug-mode on']:
+    show(line)
+''',
     'sigusr1': '''
 cfg(); start(); os.kill(p.pid,signal.SIGUSR1); time.sleep(0.7); alive()
 ''',

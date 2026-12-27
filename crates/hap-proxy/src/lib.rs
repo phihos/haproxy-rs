@@ -37,6 +37,10 @@ pub mod command_line {
     pub use crate::cli::command::{Listed, listed, usage};
     pub use crate::cli::input::{Command, Input, Line, MAX_ARGS, Parsed, words};
 }
+/// What `mcli-debug-mode on` gives a client of the master.
+pub mod debug_mode {
+    pub use crate::cli::master::{Master, Session, State, knows, marks_messages};
+}
 mod acme;
 mod errors;
 mod fcgi;
@@ -161,6 +165,8 @@ pub struct ProcessInfo {
     pub warnings: u32,
     /// How long start-up took.
     pub boot_ms: u64,
+    /// Listeners which are not among the sockets: those of the master.
+    pub listeners: u32,
 }
 
 /// Prepares a command of the runtime before it is started.

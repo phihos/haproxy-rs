@@ -292,7 +292,10 @@ fn list(client: &mut Client, args: &Args<'_>, kind: &Kind) -> Answer {
             }
             out.push(b'\n');
         }
-        out.extend_from_slice(b"# filename\n");
+        // Sent with the first entry of either kind.
+        if !state.ca_files.is_empty() {
+            out.extend_from_slice(b"# filename\n");
+        }
         for (path, entry) in state.ca_files.iter().filter(|(_, e)| e.kind == kind.kind) {
             out.extend_from_slice(path);
             if !kind.revocations() {

@@ -194,8 +194,8 @@ pub fn listed() -> impl Iterator<Item = Listed> {
 /// The state of one command line connection.
 pub(super) struct Client {
     pub shared: Arc<Shared>,
-    /// Its `stats socket` line.
-    pub bind: usize,
+    /// The level of its `stats socket` line, whatever the client has lowered its own to.
+    pub line_level: AccessLevel,
     pub level: AccessLevel,
     pub expert: bool,
     pub experimental: bool,
@@ -218,9 +218,21 @@ pub(super) struct Client {
 impl Client {
     pub fn new(shared: Arc<Shared>, bind: usize) -> Client {
         let line = &shared.global.stats.sockets[bind];
+        let (level, severity) = (line.level, line.severity_output);
         Client {
-            level: line.level,
-            severity: line.severity_output,
+            level,
+            line_level: level,
+            severity,
+            ..Client::without_line(shared)
+        }
+    }
+
+    /// One which no `stats socket` line has accepted.
+    pub fn without_line(shared: Arc<Shared>) -> Client {
+        Client {
+            line_level: AccessLevel::Admin,
+            level: AccessLevel::Admin,
+            severity: SeverityOutput::None,
             expert: false,
             experimental: false,
             show_prompt: false,
@@ -232,7 +244,6 @@ impl Client {
             anon_key: 0,
             stream: None,
             shared,
-            bind,
         }
     }
 

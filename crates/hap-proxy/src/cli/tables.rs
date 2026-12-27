@@ -737,8 +737,10 @@ fn dump(
     action: Action,
     filters: Vec<Filter>,
 ) -> Reply {
-    let line = &client.shared.global.stats.sockets[client.bind];
-    let may = matches!(line.level, AccessLevel::Operator | AccessLevel::Admin);
+    let may = matches!(
+        client.line_level,
+        AccessLevel::Operator | AccessLevel::Admin
+    );
     let sharding = tables
         .iter()
         .map(|found| client.shared.peers.sharding(&found.table))

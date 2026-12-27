@@ -38,3 +38,8 @@ sends `SIGUSR1` and reports how long the process lives and what it says. What ho
 sessions (those of Lua sockets and of the httpclient too) and every asynchronous event subscription until its end
 has been handled; `hard-stop-after` shuts the streams. A CLI connection whose client does not close stays until
 `stats timeout` in C (ours does not yet keep it): a driver must close it, or C never ends for a reason of its own.
+
+## `mcli-debug-mode`
+
+`scenarios.py ... mcli-debug-mode`. The master forwards each command of a line on its own, so no setting of one command
+reaches the next. Its `show info` gives `Maxsock` 2 * maxconn + 35 + 11 per `-S`.
