@@ -178,8 +178,9 @@ impl Evaluated {
     }
 }
 
-/// What a frontend waits for before it logs.
-pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> Needs {
+/// What a frontend waits for before it logs, and [`Proxy::log_steps`] with the
+/// formats taken into account.
+pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> (Needs, Option<u64>) {
     let logging = &proxy.logging;
     let lines = [
         &logging.format,
@@ -228,6 +229,7 @@ pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> Needs {
     if evaluated.any && evaluated.http {
         needs |= Needs::REQ;
     }
+    let written = needs;
     let inherited = proxy.rules_from.iter().flat_map(|d| &d.http_request);
     let captured_by_rule = inherited
         .chain(&proxy.http_request)
@@ -243,10 +245,22 @@ pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> Needs {
     // A `log-steps` line, also one of `defaults`, waits for everything (C:
     // `to_log` has every bit). What one of `defaults` alone says lacks the
     // captures' bits.
+    // What `defaults` lacks a format gives back too: `%hr` the request
+    // headers' bit and `%hs` the response's; the cookie's only a capture.
+    let restored = proxy.captures.cookie.is_some()
+        && (written.contains(Needs::REQHDR) || !proxy.captures.request.is_empty())
+        && (written.contains(Needs::RSPHDR) || !proxy.captures.response.is_empty())
+        && !proxy
+            .options
+            .on
+            .contains(hap_config::proxy::options::Flags::LOGASAP);
+    let steps = proxy
+        .log_steps()
+        .or_else(|| logging.steps.filter(|_| restored).map(|s| s.named));
     if logging.steps.is_some() {
         needs |= Needs::REQ | Needs::RESP | Needs::BYTES | Needs::OTHER;
     }
-    if proxy.log_steps().is_some() {
+    if steps.is_some() {
         needs |= Needs::REQHDR | Needs::RSPHDR;
     }
     // `option logasap` does not wait for the end.
@@ -257,5 +271,5 @@ pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> Needs {
     {
         needs -= Needs::BYTES;
     }
-    needs
+    (needs, steps)
 }

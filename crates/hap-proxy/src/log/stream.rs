@@ -86,7 +86,7 @@ pub(crate) fn accepted(stream: &mut Stream<'_>) {
     if !matches!(proxy.mode, Mode::Tcp | Mode::Http) || !shared.logs.has_targets(at) {
         return;
     }
-    if proxy.log_steps().is_some() {
+    if shared.logs.proxies[at].steps.is_some() {
         // There is no transaction yet to have a status, and no room for
         // captured headers yet (C: frontend_accept).
         let without = std::mem::replace(&mut stream.no_status, true);
@@ -137,7 +137,7 @@ enum Step {
 /// Whether `log-steps` decides when this stream is logged, and if so whether
 /// `at` is one of them.
 fn stepped(stream: &Stream<'_>, at: Step) -> Option<bool> {
-    let steps = stream.shared.proxies[stream.session.frontend].log_steps()?;
+    let steps = stream.shared.logs.proxies[stream.session.frontend].steps?;
     Some(steps == 0 || steps & (1 << at as u32) != 0)
 }
 
@@ -326,7 +326,7 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
     let proxy = &shared.proxies[at];
     let format = compiled(&proxy.logging.format);
     // Without `log-steps` it takes a format to get here.
-    if format.is_none() && proxy.log_steps().is_none() {
+    if format.is_none() && shared.logs.proxies[at].steps.is_none() {
         return;
     }
     let cause = stream.termination[0];

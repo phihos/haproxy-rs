@@ -175,6 +175,8 @@ pub(crate) struct ProxyLog {
     targets: Vec<Target>,
     /// What its formats wait for.
     pub needs: Needs,
+    /// [`Proxy::log_steps`], see [`needs::of`].
+    pub steps: Option<u64>,
     /// `%lc`
     pub count: AtomicU32,
 }
@@ -192,9 +194,11 @@ impl ProxyLog {
     }
 
     fn resolved(proxy: &Proxy, named: Named<'_>) -> ProxyLog {
+        let (needs, steps) = needs::of(proxy, named.profiles);
         ProxyLog {
             targets: named.targets(&proxy.logging.loggers),
-            needs: needs::of(proxy, named.profiles),
+            needs,
+            steps,
             count: AtomicU32::new(0),
         }
     }
