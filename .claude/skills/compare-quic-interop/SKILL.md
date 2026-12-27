@@ -111,6 +111,20 @@ the packets on the wire are protected. `runtime/quic_resume.py` tells which conn
 resumes: with stateful tickets that hangs on whether the connection which gave the ticket is
 still there, so vary `GAP` and `RU` before calling two answers different.
 
+Reading `early_back.py` differences:
+
+- A difference in one case of a seed: run that case alone several times in a loop, reference and
+  yours side by side (`SEED=n ... early_back.py BIN r11`). Rates move with load, so one run each
+  proves nothing; 40 runs each found what 8 did not.
+- What the reference's own stream does is best seen with `traces` in the client's configuration
+  (`trace stream sink stderr level developer verbosity simple`, needs
+  `expose-experimental-directives`); it needs a request of a size which shows the difference.
+- The reference sends `STOP_SENDING` before the frames of its response (`qcc_io_send()`), so what
+  a client does on it must not give the response up. A front proxy which answers with `return`
+  sends it for every request with a body.
+- With `nbthread` above 1 the reference keeps a session per thread and server: after a restart of
+  the server `bc_resumed` differs by which thread took the request.
+
 ## Speed: `runtime/speed.py`
 
 `speed.py listener|server|h1|ret BIN CONNS REQUESTS RATE SIZE` with release builds; `sample.py` is the profiler (there
