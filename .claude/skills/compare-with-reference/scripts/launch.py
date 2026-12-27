@@ -146,6 +146,7 @@ STARTS = [
     ("ipv6-not-there", "@PROXY@ bind [::1]:18981\n", ["-db"], []),
     ("descriptors-above-maxsock", "global\n maxconn 5\n@PROXY@", ["-db"], python(CROWDED)),
     ("inherited-unix-above-maxsock", "global\n maxconn 5\n@PROXY@ bind fd@300\n", ["-db"], python(HIGH)),
+    ("master-cli-keyword-fails-silently", "@PROXY@", ["-W", "-db", "-S", "unix@@DIR@/s,namespace,nosuch"], []),
     ("inherited-sockpair-above-maxsock", "global\n maxconn 5\n@PROXY@ bind sockpair@300\n", ["-db"], python(HIGH)),
     ("unix-name-too-long-for-the-process-id", "@PROXY@ bind @LONG@\n", ["-db"], LONG_PID),
     # None is left for a listener; without the settings the trial of the kernel would end the start first.

@@ -207,6 +207,7 @@ pub(crate) fn start(
     let alive = Arc::new(alive);
     let all: Arc<[ThreadInfo]> = places.into();
     let (queues, inboxes) = listener::queues(places.len());
+    crate::watchdog::start(shared);
     for (&place, inbox) in places.iter().zip(inboxes) {
         let mut own = Vec::new();
         for (socket, receiver) in sockets

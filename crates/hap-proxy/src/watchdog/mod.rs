@@ -86,7 +86,6 @@ struct Watched {
 #[derive(Debug, Default)]
 pub(crate) struct Watch {
     threads: Mutex<Vec<Watched>>,
-    started: AtomicBool,
 }
 
 /// Ends the watch over the calling thread when dropped.
@@ -107,8 +106,33 @@ pub(crate) fn cpu_nanos(tid: i32) -> u64 {
     })
 }
 
+/// Starts the thread which watches. To be called before the other threads are:
+/// once they all run, a process which may not fork cannot make one either.
+pub(crate) fn start(shared: &Arc<Shared>) {
+    let every = warn_every(shared);
+    let watched = Arc::downgrade(shared);
+    let spawned = std::thread::Builder::new()
+        .name("haproxy-wdt".to_owned())
+        .spawn(move || run(&watched, every));
+    if spawned.is_err() {
+        let _ = nix::unistd::write(
+            std::io::stderr(),
+            format!(
+                "[WARNING]  ({}) : Failed to setup watchdog timer for thread 0, \
+                 disabling lockup detection.\n",
+                std::process::id()
+            )
+            .as_bytes(),
+        );
+    }
+}
+
+/// `warn-blocked-traffic-after`, in nanoseconds.
+fn warn_every(shared: &Shared) -> u64 {
+    u64::from(shared.global.no_effect.warn_blocked_ms.max(1)) * 1_000_000
+}
+
 /// Watches the calling thread, which has the runtime it is in, from now on.
-/// The first one starts the thread which watches.
 pub(crate) fn watch(shared: &Arc<Shared>, index: usize) -> Watching {
     let slot = Arc::new(Slot {
         index,
@@ -117,7 +141,7 @@ pub(crate) fn watch(shared: &Arc<Shared>, index: usize) -> Watching {
     // Each thread is watched once in its life.
     OWN.with(|own| drop(own.set(slot.clone())));
     let tid = nix::unistd::gettid().as_raw();
-    let every = u64::from(shared.global.no_effect.warn_blocked_ms.max(1)) * 1_000_000;
+    let every = warn_every(shared);
     shared.watch.threads.lock().push(Watched {
         tid,
         runtime: Handle::current(),
@@ -126,23 +150,6 @@ pub(crate) fn watch(shared: &Arc<Shared>, index: usize) -> Watching {
         polls: 0,
         probe: 0,
     });
-    if !shared.watch.started.swap(true, Ordering::SeqCst) {
-        let watched = Arc::downgrade(shared);
-        let spawned = std::thread::Builder::new()
-            .name("haproxy-wdt".to_owned())
-            .spawn(move || run(&watched, every));
-        if spawned.is_err() {
-            let _ = nix::unistd::write(
-                std::io::stderr(),
-                format!(
-                    "[WARNING]  ({}) : Failed to setup watchdog timer for thread {index}, \
-                     disabling lockup detection.\n",
-                    std::process::id()
-                )
-                .as_bytes(),
-            );
-        }
-    }
     Watching(shared.clone(), tid)
 }
 
