@@ -464,7 +464,9 @@ pub(super) async fn receive_response<'r>(
                         let read = parked!(source.fill_before(None, Some(Instant::now())).await);
                         closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
                     }
-                    progress.closed_with_interim.set(closed);
+                    progress
+                        .closed_with_interim
+                        .set(closed || source.in_error());
                 }
                 stream.sent.res_out += log::payload(&interim);
                 parked!(client.send(&mut interim, 0, client_timeout).await)?;

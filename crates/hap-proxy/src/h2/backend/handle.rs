@@ -638,6 +638,18 @@ impl Handle {
             .is_some_and(|s| s.seen.cut)
     }
 
+    /// Whether the stream or its connection has been reset short of the
+    /// response (`SE_FL_ERROR`).
+    pub fn in_error(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams.get(&self.sid.get()).is_some_and(|s| {
+            !s.flags.end_received
+                && (s.abort.is_some()
+                    || s.state == StreamState::Error
+                    || conn.phase >= Phase::Error)
+        })
+    }
+
     /// Whether the server closed a tunnel cleanly.
     pub fn ended(&self) -> bool {
         self.link

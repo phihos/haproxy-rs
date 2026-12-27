@@ -233,6 +233,12 @@ impl Source<'_> {
         }
     }
 
+    /// Whether a multiplexed stream is already in error.
+    pub fn in_error(&self) -> bool {
+        matches!(self, Source::H2 { stream, .. }
+            if matches!(&**stream, crate::server::handle::Handle::H2(h) if h.in_error()))
+    }
+
     pub fn is_done(&self) -> bool {
         match self {
             Source::H1 { parser, .. } => parser.is_done(),
