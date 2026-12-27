@@ -1,0 +1,16 @@
+title = "HTTP/2 to servers: what ends a connection, and what was never tried"
+status = "ready"
+priority = 9
+depends_on = ["h2-servers"]
+touches = ["crates/hap-proxy/src/h2/backend/", "crates/hap-proxy/src/h2/demux.rs", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/mux_h2.c", "src/connection.c, src/backend.c, src/server.c: connections to servers, their reuse and their end"]
+vtc = []
+details = """
+Left by h2-servers; its recipes are in the skill compare-http-exchanges (idle_ping.py: one server behaviour at a time; `random_h2_ends.py`, `observe_random.py --proto h2` of compare-checks). Unused seeds differ in 1 to 6 of 100 cases, C with itself in 1 to 3. In this order:
+1. Not looked at again: `cL--` in C for `----` here when a response has ended and the client stalls its upload (HTTP/1 servers too); one RST_STREAM CANCEL more when the client of a private connection leaves; which of two private connections a session takes; `proto h2 ssl` without ALPN; bc_*, bs.*, idle-ping and check-reuse-pool of a server connection. Connections left in SYN_SENT after `timeout connect` in a load with aborts (1 to 3 of 6,500, C none); the backend's count of open HTTP/2 connections after a stream is killed while it waits for a claimed connection; a waiting QUIC connection is closed, not moved, on claim. `set-timeout server` during a write which waits already; decompression with HTTP/2 and HTTP/3 servers, sizes of its chunks.
+2. h2bload.py, same seed: in C about 40% of the plain `ok` answers are cut or reset along with a broken neighbour on their connection, in ours 5%. Find what the server's bad stream or frame costs the others in C (`MODES=ok,<one mode>` for each mode), and do the same: what a server's fault ends is behaviour.
+3. Never tried: TLS with ALPN; input split at every byte; checks with idle-ping; takeover during a ping; maintenance, `shutdown sessions`, soft stop; pool-low-conn, tune.pool-*-fd-ratio, tune.h2.be.* (rxbuf, initial-window-size, glitches-threshold, max-frames-at-once); PROXY v2 TLVs; unix and sockpair servers; tunnels and WebSockets under load; filters, compression or Lua before such a server; thread groups; a certificate commit with a live connection; leak.py for each way of ending. CPU per request with a release build and a profile (1.5 times C's in the load above, debug build).
+4. Places of term_events and counters: short trailers (`content-length` above the data): in one read e9 and s4 are missing, split C has S2S1s4s1 and counts `eresp`, ours SaS2s1; bad trailers, split: eresp 2 in C, 1 in ours; a request sent again lacks the S7S1 of its second attempt; a deny with body and head in one read S2S8 for ours S8S2; partpost, reqthenbig, reqthenpad; `empty-end` bytes_out 35 and 34; RST_STREAM NO_ERROR behind GOAWAY PROTOCOL_ERROR (observe_random 999, case 110). A deny whose head and data come in two writes back to back logs 2 bytes less in C: probably timing.
+5. The suites cases_h2b*.py differ in 2 to 5 cases each, others from run to run, in C with itself too: list what is left after ten runs. `send-body` had one connection of a health check more in 2 of 16 runs.
+"""
