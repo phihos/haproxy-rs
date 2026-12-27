@@ -186,7 +186,7 @@ where
                     }
                 }
                 Step::Forward { data, target, both } => {
-                    self.end_seen = false;
+                    self.end_seen &= both;
                     self.forward(data, target, both).await?;
                     self.prompt().await?;
                 }
@@ -296,7 +296,13 @@ where
         match target {
             Target::Master(mut applet) => {
                 let mut request = data;
+                // C: what the client had ended when `@@master` was taken.
+                let ended = ready(
+                    self.stream.as_fd(),
+                    PollFlags::from_bits_retain(nix::libc::POLLRDHUP),
+                );
                 loop {
+                    let whole = request.is_empty() || request.ends_with(b"\n");
                     let outcome = applet.feed(&self.master, &mut request).await;
                     self.write(&outcome.output).await?;
                     if let Some(hard) = outcome.reload {
@@ -307,6 +313,9 @@ where
                         return Ok(());
                     }
                     if self.buffer.is_empty() {
+                        if whole && (ended || self.end_seen) {
+                            std::future::pending::<()>().await;
+                        }
                         self.read_more().await?;
                     }
                     request.append(&mut self.buffer);

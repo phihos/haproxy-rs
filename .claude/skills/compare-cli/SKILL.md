@@ -281,3 +281,15 @@ To block a thread on purpose (`crates/hap-proxy/src/watchdog`):
 - A task longer than `warn-blocked-traffic-after` but under twice that is warned of only if it spans two ticks, so
   compare how many of many requests are, not whether one is.
 - `grep -a`: the reference's dump holds bytes which are no text.
+
+## Answers of one line leave together
+
+The reference holds what the commands of a line have answered until the line is done, a command has to wait, or its
+buffer is three quarters full. A command which ends the process therefore takes what was not sent along: compare
+`echo a;debug dev exit` with `help;debug dev exit`.
+
+## Profiling a check of a large file
+
+`CARGO_PROFILE_RELEASE_DEBUG=1 cargo build --release`, then `valgrind --tool=callgrind <haproxy> -c -f ...` and
+`callgrind_annotate [--inclusive=yes]`. The release build takes six to eight minutes on a shared machine: start it in the
+background. Instruction counts hide cache misses, so also time the run (`os.wait4` gives CPU time and peak RSS).
