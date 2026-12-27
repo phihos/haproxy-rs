@@ -18,6 +18,10 @@ them in the background.
   bounding set at `exec`). To give some to another user: file capabilities, or `setpriv --inh-caps=+x --ambient-caps=+x`.
 - Started by another user without a `chroot` line, haproxy moves into a new user namespace (the opportunistic chroot), and `/proc`
   then shows the sets of that namespace. Add `chroot /` or `set-dumpable` to the case to see what was kept.
+- `nobody` reaches neither the scratchpad nor a home directory: binaries and files of such a run go into a `mktemp -d` right
+  below `/tmp` with mode 755, removed afterwards.
+- Once the threads run, a process without `insecure-fork-wanted` can make no more: a thread of ours made later fails for a
+  user other than root, now and then. Make every one before `seal_process()`.
 - A request which succeeds proves little about kept capabilities: a `usesrc` of a local address works without any. Read CapEff.
 
 ## Where the threads may run, and what each process is limited to

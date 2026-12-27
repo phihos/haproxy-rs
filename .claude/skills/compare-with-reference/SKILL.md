@@ -331,6 +331,11 @@ entry of `CASES` each. What helps to get there:
 - A timer "underflow" needs a value which wraps: `18446744073709551000us`.
 - "Missing value" tests of the form `!args[n]` never fire: the words past the last one are empty strings.
 - A directory where a file is wanted gives the read errors (`file /srv`, `acl x src -f /tmp`).
+- "Message handler error" of Lua (`LUA_ERRERR`): an error is left while a `__close` of the unwound frames recurses
+  without end (`port/configs/lua-handler-error-test-only.lua`).
+- A message said at several places stays listed until every place is reached: run `reached.py` for its C file and read
+  which line numbers are left before writing cases or an excuse.
+- `bind sockpair@N` with `N` above `maxsock` says "not enough free sockets" at the start.
 - While the configuration is read, `tune.bufsize` does not yet size C's trash buffers: limits taken from `trash.size` are the
   built-in 16384 there.
 - `-c` runs no post check: filter initialization, `errorfile` overruns and fcgi-app checks need a start.
