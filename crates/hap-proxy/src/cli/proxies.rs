@@ -10,7 +10,7 @@ use hap_core::number::atol;
 
 use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
 use crate::log;
-use crate::runtime::{Shared, Status, control};
+use crate::runtime::{NO_CONNECTION, Shared, Status, control};
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -138,13 +138,34 @@ fn kind(proxy: &Proxy) -> &'static str {
     }
 }
 
-/// `cli_find_frontend`
-fn frontend(client: &Client, name: &[u8]) -> Result<usize, Reply> {
+/// A frontend of the configuration, or `GLOBAL`, that of the `stats socket`
+/// lines.
+#[derive(Clone, Copy)]
+enum Frontend {
+    Cli,
+    Proxy(usize),
+}
+
+/// `cli_find_frontend`. `GLOBAL` has no name here, but the number 0, which is
+/// also what `atoi()` makes of what is no number.
+fn frontend(client: &Client, name: &[u8]) -> Result<Frontend, Reply> {
     if name.is_empty() {
         return Err(error("A frontend name is expected.\n"));
     }
-    find(&client.shared, name, Caps::FE).ok_or_else(|| error("No such frontend.\n"))
+    if name.strip_prefix(b"#").is_some_and(|number| atoi(number) == 0) {
+        return Ok(Frontend::Cli);
+    }
+    let found = find(&client.shared, name, Caps::FE);
+    found
+        .map(Frontend::Proxy)
+        .ok_or_else(|| error("No such frontend.\n"))
 }
+
+const DISABLE_STOPPED: &str = "Frontend was previously shut down, cannot disable.\n";
+const ENABLE_STOPPED: &str = "Frontend was previously shut down, cannot enable.\n";
+const DISABLE_FAILED: &str = "Failed to pause frontend, check logs for precise cause.\n";
+const ENABLE_FAILED: &str =
+    "Failed to resume frontend, check logs for precise cause (port conflict?).\n";
 
 fn stopped(shared: &Shared, at: usize) -> bool {
     shared.proxies[at].disabled || shared.states[at].status() == Status::Stopped
@@ -168,21 +189,27 @@ fn sockets(shared: &Shared, proxy: usize) -> impl Iterator<Item = usize> {
 
 fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
-    let at = frontend(client, args.get(2))?;
+    let found = frontend(client, args.get(2))?;
     let shared = &client.shared;
+    let at = match found {
+        Frontend::Proxy(at) => at,
+        Frontend::Cli if shared.cli_stopped.load(Ordering::Acquire) => {
+            return Ok(notice(DISABLE_STOPPED));
+        }
+        Frontend::Cli if shared.cli_paused.load(Ordering::Acquire) => {
+            return Ok(notice("All sockets are already disabled.\n"));
+        }
+        Frontend::Cli if control::suspend_cli(shared) => return Ok(Reply::Silent),
+        Frontend::Cli => return Err(error(DISABLE_FAILED)),
+    };
     if stopped(shared, at) {
-        return Ok(notice(
-            "Frontend was previously shut down, cannot disable.\n",
-        ));
+        return Ok(notice(DISABLE_STOPPED));
     }
     if shared.states[at].status() == Status::Paused || sockets(shared, at).next().is_none() {
         return Ok(notice("All sockets are already disabled.\n"));
     }
     if !pause(shared, at) {
-        return Err(error(
-            "Failed to pause frontend, check logs for precise cause.
-",
-        ));
+        return Err(error(DISABLE_FAILED));
     }
     Ok(Reply::Silent)
 }
@@ -205,18 +232,27 @@ pub(crate) fn pause(shared: &Shared, at: usize) -> bool {
 
 fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
-    let at = frontend(client, args.get(2))?;
+    let found = frontend(client, args.get(2))?;
     let shared = &client.shared;
+    let at = match found {
+        Frontend::Proxy(at) => at,
+        Frontend::Cli if shared.cli_stopped.load(Ordering::Acquire) => {
+            return Err(error(ENABLE_STOPPED));
+        }
+        Frontend::Cli if !shared.cli_paused.load(Ordering::Acquire) => {
+            return Ok(notice("All sockets are already enabled.\n"));
+        }
+        Frontend::Cli if control::resume_cli(shared) => return Ok(Reply::Silent),
+        Frontend::Cli => return Err(error(ENABLE_FAILED)),
+    };
     if stopped(shared, at) {
-        return Err(error("Frontend was previously shut down, cannot enable.\n"));
+        return Err(error(ENABLE_STOPPED));
     }
     if shared.states[at].status() == Status::Open {
         return Ok(notice("All sockets are already enabled.\n"));
     }
     if !resume(shared, at) {
-        return Err(error(
-            "Failed to resume frontend, check logs for precise cause (port conflict?).\n",
-        ));
+        return Err(error(ENABLE_FAILED));
     }
     Ok(Reply::Silent)
 }
@@ -269,12 +305,19 @@ pub(crate) fn resume(shared: &Shared, at: usize) -> bool {
 
 fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
-    let at = frontend(client, args.get(2))?;
+    let found = frontend(client, args.get(2))?;
     let shared = &client.shared;
-    if stopped(shared, at) {
+    let gone = match found {
+        Frontend::Proxy(at) => stopped(shared, at),
+        Frontend::Cli => shared.cli_stopped.load(Ordering::Acquire),
+    };
+    if gone {
         return Ok(notice("Frontend was already shut down.\n"));
     }
-    stop(shared, at);
+    match found {
+        Frontend::Proxy(at) => stop(shared, at),
+        Frontend::Cli => control::stop_cli(shared),
+    }
     Ok(Reply::Silent)
 }
 
@@ -310,14 +353,20 @@ fn atoi(text: &[u8]) -> i32 {
 
 fn set_maxconn_frontend(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
-    let at = frontend(client, args.get(3))?;
+    let found = frontend(client, args.get(3))?;
     if args.get(4).is_empty() {
         return Err(error("Integer value expected.\n"));
     }
     let value = u32::try_from(atoi(args.get(4))).map_err(|_| error("Value out of range.\n"))?;
-    client.shared.states[at]
-        .max_conn
-        .store(value, Ordering::Relaxed);
+    let value = match value {
+        0 => NO_CONNECTION,
+        value => value,
+    };
+    let limit = match found {
+        Frontend::Proxy(at) => &client.shared.states[at].max_conn,
+        Frontend::Cli => &client.shared.cli_max_conn,
+    };
+    limit.store(value, Ordering::Relaxed);
     control::wake(&client.shared);
     Ok(Reply::Silent)
 }

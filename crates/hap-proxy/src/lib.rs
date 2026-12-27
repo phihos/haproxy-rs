@@ -433,6 +433,8 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         state: watch::Sender::new(State::Running),
         close_spread_end: Mutex::default(),
         cli_paused: AtomicBool::new(false),
+        cli_stopped: AtomicBool::new(false),
+        cli_max_conn: AtomicU32::new(setup.global.stats.max_conn.max(0) as u32),
         released: Notify::new(),
         error_count: Default::default(),
         connections: Arc::new(AtomicU32::new(0)),

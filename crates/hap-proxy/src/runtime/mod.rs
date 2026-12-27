@@ -23,6 +23,7 @@ use tokio::sync::Notify;
 use tokio::task::{LocalSet, spawn_local};
 
 pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, Totals, is_untrusted};
+pub(crate) use shared::NO_CONNECTION;
 
 use signals::Event;
 pub(crate) use signals::Signals;

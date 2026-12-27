@@ -218,6 +218,11 @@ pub struct Totals {
     pub maxconn_reached: u32,
 }
 
+/// The stored limit of a frontend which `set maxconn frontend` has set to 0: it
+/// accepts nothing, where 0 is otherwise no limit of its own. No command takes
+/// a number this large.
+pub(crate) const NO_CONNECTION: u32 = u32::MAX;
+
 pub struct Shared {
     /// The namespaces the configuration names.
     pub(crate) netns: Vec<Arc<Netns>>,
@@ -280,6 +285,10 @@ pub struct Shared {
     pub close_spread_end: Mutex<Option<Instant>>,
     /// Every listener of `GLOBAL` is paused.
     pub cli_paused: AtomicBool,
+    /// `shutdown frontend #0` has closed them.
+    pub cli_stopped: AtomicBool,
+    /// The `maxconn` of `GLOBAL`, which `set maxconn frontend #0` changes.
+    pub cli_max_conn: AtomicU32,
     /// Told when a connection ends.
     pub released: Notify,
     /// Messages refused or captured so far, which numbers them
@@ -471,6 +480,14 @@ impl Shared {
 
     /// `maxconn` of a frontend, which defaults to the global one.
     pub fn frontend_limit(&self, proxy: usize) -> u32 {
+        match self.accept_limit(proxy) {
+            NO_CONNECTION => 0,
+            limit => limit,
+        }
+    }
+
+    /// The same as the listeners hold to it, which may be [`NO_CONNECTION`].
+    pub fn accept_limit(&self, proxy: usize) -> u32 {
         match self.states[proxy].max_conn.load(Ordering::Relaxed) {
             0 => self.max_connections.load(Ordering::Relaxed),
             limit => limit,

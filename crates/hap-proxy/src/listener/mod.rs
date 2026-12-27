@@ -36,6 +36,7 @@ use crate::trace::session as trace;
 use crate::{Owner, cli};
 
 use self::spread::{Balance, Handed};
+use crate::runtime::NO_CONNECTION;
 pub use self::spread::{Inbox, Queues, queues};
 
 /// One connection in a count with a limit, 0 being none. It gives back what it
@@ -46,7 +47,7 @@ impl Count {
     fn take(count: &Arc<AtomicU32>, limit: u32) -> Option<Count> {
         count
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (limit == 0 || n < limit).then(|| n + 1)
+                (limit != NO_CONNECTION && (limit == 0 || n < limit)).then(|| n + 1)
             })
             .ok()
             .map(|_| Count(count.clone()))
@@ -73,7 +74,7 @@ impl Counts {
         let listener = Count::take(&socket.connections, socket.max_connections)?;
         let (frontend, process) = match socket.owner {
             Owner::Frontend { proxy, .. } => {
-                let limit = shared.frontend_limit(proxy);
+                let limit = shared.accept_limit(proxy);
                 let frontend = Count::take(&shared.states[proxy].connections, limit)?;
                 let limit = shared.max_connections.load(Ordering::Relaxed);
                 let process = Count::take(&shared.connections, limit)?;
@@ -94,7 +95,7 @@ impl Counts {
                 (Count::take(&section.connections, limit)?, None)
             }
             Owner::Cli { .. } => {
-                let limit = shared.global.stats.max_conn.max(0) as u32;
+                let limit = shared.cli_max_conn.load(Ordering::Relaxed);
                 (Count::take(&shared.cli_connections, limit)?, None)
             }
         };
@@ -206,7 +207,7 @@ pub(crate) fn admit(
     let Some(listener) = Count::take(&socket.connections, socket.max_connections) else {
         return Err((process, None));
     };
-    let limit = shared.frontend_limit(proxy);
+    let limit = shared.accept_limit(proxy);
     let Some(frontend) = Count::take(&shared.states[proxy].connections, limit) else {
         return Err((process, None));
     };

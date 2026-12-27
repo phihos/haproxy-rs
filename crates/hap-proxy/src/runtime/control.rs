@@ -224,6 +224,40 @@ pub(crate) fn suspend_listener(shared: &Shared, at: usize) -> bool {
     true
 }
 
+/// `shutdown frontend` of `GLOBAL`: every socket of the command line but the
+/// master's goes, and nothing is said.
+pub(crate) fn stop_cli(shared: &Shared) {
+    shared.cli_stopped.store(true, Ordering::Release);
+    for at in listeners_of(shared, Member::Cli) {
+        if !is_unstoppable(shared, at) {
+            suspend_socket(shared, at);
+            shared.listeners[at].suspended.store(true, Ordering::Release);
+            shared.listeners[at].socket.lock().take();
+        }
+    }
+    wake(shared);
+}
+
+/// `disable frontend` of `GLOBAL`. False if a socket would not stop.
+pub(crate) fn suspend_cli(shared: &Shared) -> bool {
+    let mut all = true;
+    for at in listeners_of(shared, Member::Cli) {
+        all &= suspend_listener(shared, at);
+    }
+    wake(shared);
+    all
+}
+
+/// `enable frontend` of `GLOBAL`. False if a socket could not be resumed.
+pub(crate) fn resume_cli(shared: &Shared) -> bool {
+    let mut all = true;
+    for at in listeners_of(shared, Member::Cli) {
+        all &= resume_listener(shared, at);
+    }
+    wake(shared);
+    all
+}
+
 /// Stops a socket which is about to go from accepting at once. One handed
 /// down is shared with the process which did: it is only left alone.
 pub(crate) fn suspend_socket(shared: &Shared, at: usize) {
