@@ -171,3 +171,4 @@
 {"item": "h2-idle-ping", "refusals": {}, "lesson": "scripted peers need TCP_NODELAY, and timers which end together make the reference differ from itself"}
 {"item": "filters-ends", "refusals": {}, "lesson": "a load of clients and servers which stall or leave, then counting streams at rest, finds what comparing single exchanges does not"}
 {"item": "runtime-message-bytes", "refusals": {"clippy failed": 1}, "lesson": "first ask which names the reference lets hold such bytes at all: most places could only be converted, not seen"}
+{"item": "frontend-threads", "refusals": {}, "lesson": "an observation in an item can be wrong: the round robin which starts anywhere was random balancing, and the real fault was the seed inside a chroot"}
