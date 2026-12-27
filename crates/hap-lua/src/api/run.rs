@@ -101,6 +101,8 @@ pub struct Coroutine {
     state: u32,
     /// What ends with it.
     calls: Vec<Cancel>,
+    /// A command of the command line, whose stream has no context of this state: `set_priv` keeps nothing.
+    command: bool,
 }
 
 /// The `tune.lua.*-timeout` which holds for a coroutine.
@@ -123,6 +125,7 @@ impl Coroutine {
             given,
             state,
             calls: Vec::new(),
+            command: false,
         }
     }
 
@@ -213,6 +216,8 @@ pub(super) enum End {
 #[derive(Default)]
 pub(crate) struct Running {
     pub private: Option<Ref>,
+    /// [`Coroutine::command`]
+    pub command: bool,
     /// `done()` was called: the error that follows is the way out.
     pub exit: bool,
     /// Whether the rules let the function wait.
@@ -332,7 +337,11 @@ impl State {
             let command = data.commands.iter().find(|c| c.words == words)?;
             self.lua.deref_ref(&command.function)
         };
-        Some(self.coroutine(function, call, false, Limit::Session))
+        let started = self.coroutine(function, call, false, Limit::Session);
+        Some(started.map(|coroutine| Coroutine {
+            command: true,
+            ..coroutine
+        }))
     }
 
     fn coroutine(
@@ -361,6 +370,7 @@ impl State {
                 given: Vec::new(),
                 state: state.id,
                 calls: Vec::new(),
+                command: false,
             })
         })
     }
@@ -484,6 +494,7 @@ impl State {
             given: Vec::new(),
             state: self.id,
             calls: Vec::new(),
+            command: false,
         };
         self.registered = [None; 2];
         let (end, wake) = self.drive(&mut coroutine, args, context, host, false);
@@ -632,6 +643,7 @@ impl State {
         };
         lock(&self.data).running = Some(Running {
             may_yield,
+            command: coroutine.command,
             private: context.private.take(),
             signal: host.signal(),
             ..Running::default()
@@ -744,6 +756,7 @@ impl State {
                 given: Vec::new(),
                 state: state.id,
                 calls: Vec::new(),
+                command: false,
             };
             let values = match (kind, input, state.class_values()) {
                 (KeywordKind::Fetch, _, Some(classes)) => {

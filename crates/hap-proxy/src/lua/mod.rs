@@ -5,6 +5,7 @@
 //! own for `lua-load-per-thread`. No lock is held while a function waits.
 
 mod action;
+pub(crate) mod cli_stream;
 pub(crate) mod command;
 pub(crate) mod events;
 mod filter;

@@ -245,7 +245,7 @@ fn set_priv(lua: &mut Lua, data: &Shared) -> Outcome {
 }
 
 pub(super) fn keep_priv(lua: &mut Lua, data: &Shared) -> Outcome {
-    if lock(data).running.is_none() {
+    if lock(data).running.as_ref().is_none_or(|r| r.command) {
         return nothing();
     }
     let value = lua.arg(2);

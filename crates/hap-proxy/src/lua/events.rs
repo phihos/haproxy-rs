@@ -476,6 +476,7 @@ pub(super) async fn run(shared: Arc<Shared>, subscribed: Subscribed) {
                 break;
             };
             let mut host = TaskHost {
+                stream: None,
                 shared: &shared,
                 waker: &waker,
                 applet: None,

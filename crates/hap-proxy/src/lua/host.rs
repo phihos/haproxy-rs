@@ -85,7 +85,7 @@ pub(super) struct StreamHost<'a> {
 }
 
 /// `hlua_smp2lua`
-fn scalar(data: Data, bool_as_integer: bool) -> Scalar {
+pub(super) fn scalar(data: Data, bool_as_integer: bool) -> Scalar {
     match data {
         Data::Sint(i) => Scalar::Int(i),
         Data::Bool(i) if bool_as_integer => Scalar::Int(i),
@@ -101,7 +101,7 @@ fn scalar(data: Data, bool_as_integer: bool) -> Scalar {
     }
 }
 
-fn data(value: Scalar) -> Option<Data> {
+pub(super) fn data(value: Scalar) -> Option<Data> {
     match value {
         Scalar::Nil => None,
         Scalar::Bool(b) => Some(Data::Bool(b.into())),

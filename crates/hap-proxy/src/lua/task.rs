@@ -6,11 +6,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
     Applet, CertificateUpdate, Coroutine, Host, HttpCall, HttpRefusal, HttpRequest, Outcome,
-    PatternError, PatternOp, Scalar, Signal, Socket, StreamContext, Subscribed, Wake,
+    PatternError, PatternOp, Scalar, Signal, Socket, StreamContext, Subscribed, Txn, Wake,
 };
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::sleep;
 
+use super::cli_stream::CliStream;
 use super::events::{self, Waker};
 use super::{host, send_error, send_line};
 use crate::runtime::Shared;
@@ -23,12 +24,21 @@ pub(super) struct TaskHost<'a> {
     pub waker: &'a Arc<Waker>,
     /// The connection of a command of the command line.
     pub applet: Option<&'a mut dyn Applet>,
+    /// And its stream.
+    pub stream: Option<CliStream<'a>>,
 }
 
 impl Host for TaskHost<'_> {
     fn applet(&mut self) -> Option<&mut dyn Applet> {
         match &mut self.applet {
             Some(applet) => Some(&mut **applet),
+            None => None,
+        }
+    }
+
+    fn txn(&mut self) -> Option<&mut dyn Txn> {
+        match &mut self.stream {
+            Some(stream) => Some(stream),
             None => None,
         }
     }
@@ -126,6 +136,7 @@ async fn run(shared: Arc<Shared>, mut task: Coroutine) {
                 shared: &shared,
                 waker: &waker,
                 applet: None,
+                stream: None,
             };
             state.resume(&mut task, &mut context, &mut host, true)
         };

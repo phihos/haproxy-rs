@@ -9,11 +9,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use super::cli_stream::{CliStream, CliVars};
 use super::events::Waker;
 use super::task::TaskHost;
 use super::{Engine, send_error};
 use crate::h1::write_all;
 use crate::runtime::Shared;
+use crate::stream::registry::Entry;
 
 /// A command a line of the client names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,10 @@ pub(crate) struct Connection<'a, R, W> {
     pub size: usize,
     /// `stats timeout`
     pub limit: Option<Duration>,
+    /// The connection among the streams.
+    pub entry: &'a Arc<Entry>,
+    /// The variables of its stream.
+    pub vars: &'a mut CliVars,
 }
 
 struct Buffers<'a> {
@@ -148,6 +154,8 @@ where
         ended,
         size,
         limit,
+        entry,
+        vars,
     } = connection;
     let waker = Arc::new(Waker::default());
     let mut context = StreamContext::default();
@@ -169,6 +177,11 @@ where
                 shared,
                 waker: &waker,
                 applet: Some(&mut applet),
+                stream: Some(CliStream {
+                    shared,
+                    entry,
+                    vars: &mut *vars,
+                }),
             };
             state.resume(&mut coroutine, &mut context, &mut host, true)
         };

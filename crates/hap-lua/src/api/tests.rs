@@ -707,6 +707,38 @@ fn a_response_is_refused_as_c_refuses_it() {
 }
 
 #[test]
+fn a_command_keeps_no_private_value() {
+    let script = "core.register_cli({'t'}, 'usage', function(applet) \
+                  applet:set_priv('p') applet:send(tostring(applet:get_priv())) end)";
+    let (loaded, _, _) = load(script, Settings::default());
+    let states = loaded.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(e.message())));
+    let mut stream = Stream::default();
+    let mut states = match states.post_init(1, &mut stream) {
+        Ok(states) => states,
+        Err(failed) => panic!("{failed:?}"),
+    };
+    let call = Call {
+        args: vec![b"t".to_vec()],
+        http: false,
+        service: Some(Box::new(ServiceCall {
+            name: b"<lua.cli.t>".to_vec(),
+            request: None,
+        })),
+    };
+    let state = &mut states[0];
+    let mut coroutine = state
+        .start_command(&[b"t".to_vec()], call)
+        .expect("registered")
+        .expect("memory");
+    let mut context = StreamContext::default();
+    let outcome = state.resume(&mut coroutine, &mut context, &mut stream, true);
+    assert_eq!(outcome, done(act::CONTINUE));
+    assert_eq!(written(&stream), "nil");
+    state.finish(coroutine);
+    state.release(context);
+}
+
+#[test]
 fn a_tcp_service_gathers_what_it_asks_for() {
     let body = "applet:send(tostring(applet:try_receive())) applet:send(applet:getline()) \
                 applet:send(applet:receive(5)) applet:send(applet:getline()) \

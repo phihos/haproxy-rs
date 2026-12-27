@@ -98,7 +98,7 @@ pub async fn run(
         accepted: crate::session::now(),
         begun: Instant::now(),
         source,
-        destination: None,
+        destination: transport.destination_address().ok().and_then(|p| p.inet()),
         socket,
         frontend: 0,
         client_fd: Some(transport.as_raw_fd()),
@@ -128,10 +128,12 @@ async fn serve(
         .cli_max_payload_size
         .map_or(DEFAULT_MAX_PAYLOAD, |n| n as usize);
     let mut client = Client::new(shared, bind);
-    client.stream = Some(entry);
+    client.stream = Some(entry.clone());
     let mut input = Input::new(bufsize, max_payload);
     let (mut reader, mut writer) = tokio::io::split(transport);
     let mut buffer = Vec::new();
+    // Those of the stream, for the commands of scripts.
+    let mut variables = crate::lua::cli_stream::CliVars::default();
     let mut chunk = vec![0; bufsize];
     let mut ended = false;
     let mut arrived = false;
@@ -226,6 +228,8 @@ async fn serve(
                                 ended: &mut ended,
                                 size: bufsize,
                                 limit: client.timeout,
+                                entry: &entry,
+                                vars: &mut variables,
                             };
                             let done = crate::lua::command::run(&client.shared, found, connection);
                             if done.await.is_err() {
