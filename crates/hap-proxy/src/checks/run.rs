@@ -1493,6 +1493,14 @@ impl<'a, R: Recorder> Run<'a, R> {
             }
             Ok(Err(error)) => fault = Some(Fault::of(&error)),
         }
+        // An alert of TLS says nothing of the socket, on which the reset of a
+        // server which closed behind it may wait: C names that.
+        if let Some(fault) = &mut fault
+            && fault.errno.is_none()
+            && let Some(error) = connection.take_error()
+        {
+            fault.errno = error.raw_os_error();
+        }
         if fault.is_some() {
             self.ctx.ended = true;
             self.broken = fault;
