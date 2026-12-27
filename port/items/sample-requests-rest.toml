@@ -1,5 +1,5 @@
 title = "Runtime sample: retries, timeouts, queues, logs, HTTP/3 and the last of HTTP/1 and FastCGI"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["sample-unexamined"]
 touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/fcgi/"]
