@@ -168,9 +168,17 @@ fn check_add_item(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>
     Ok(())
 }
 
+/// C asks for a buffer for all the parts together, and there is none beyond `tune.bufsize`.
+fn fits(args: &[Arg], var: &[u8], input: &[u8], size: usize) -> bool {
+    input.len() + text(args, 0).len() + var.len() + text(args, 2).len() <= size
+}
+
 fn concat(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let var = variable(args, 1, smp, ctx);
     let size = ctx.bufsize();
+    if !fits(args, &var, smp.data.bytes(), size) {
+        return false;
+    }
     let mut out = smp.data.take_bytes();
     out.truncate(size.saturating_sub(1));
     append(&mut out, text(args, 0), size);
@@ -183,6 +191,9 @@ fn concat(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 fn add_item(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let var = variable(args, 1, smp, ctx);
     let size = ctx.bufsize();
+    if !fits(args, &var, smp.data.bytes(), size) {
+        return false;
+    }
     let mut out = smp.data.take_bytes();
     let had_input = !out.is_empty();
     out.truncate(size.saturating_sub(1));
