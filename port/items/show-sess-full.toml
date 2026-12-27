@@ -1,0 +1,14 @@
+title = "show sess with every value C shows, and every kind of session"
+status = "ready"
+priority = 10
+depends_on = ["cli-dumps-rest", "stream-details-rest"]
+touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/log/receive.rs"]
+subsystems = []
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Skill compare-cli. Ours publishes through `publish()` of stream/mod.rs into `Doing` of stream/registry.rs; the deadlines live in stream/transfer. A request must not get slower: publish only what a stream knows anyway, or have the command ask the thread of the stream for it. Measure instructions per request.
+C: stream.c, the short form in cli_io_handler_dump_sess (near line 4300), the full form in __strm_dump_to_buffer (from line 3568).
+1. Short line: `ts` task state; `rate` calls; `cpu`, `lat`; `rq[f, i, an, ax]` = req.flags, ci_data(req), req.analysers, req.analyse_exp, `rp[...]` the same for res; `scf`/`scb` = state, flags, descriptor, `rex` sc_ep_rcv_ex, `wex` sc_ep_snd_ex; `exp` task expiry, `rc` retries, `c_exp`.
+2. Full form: stream flags, conn_et, srv_conn, pend_pos, waiting, the p_con/p_stc/p_req/p_res/p_prp line; txn->flags, req.f, rsp.f; each side's ioto, endp, sub, in, out, rto, wto, iobuf; the mux lines (H1, H2, FCGI, QUIC) and co0/co1 (ctrl, xprt, mux, target, fd state); channels: tofwd, an_exp, `o p i size`, the HTX line. `show fd` names no mux in ours. Pointers and such inner values need only the same shape; values an operator reads (flags, states, times, sizes) are to be C's.
+3. Sessions which are missing: an inbound log-forward connection (`fe=lf be=<NONE> srv=<none>`, mode=syslog), peers inbound (`fe=a be=a`) and outbound (`proto=?`, `frontend=a (id=4294967295 mode=peers) ... server=b (id=0)`), those of the internal HTTP client. Every reader of Identity.frontend takes it for the index of a proxy: check each.
+"""

@@ -1,0 +1,14 @@
+title = "The command line: what is left"
+status = "ready"
+priority = 11
+depends_on = ["cli-dumps-rest"]
+touches = ["crates/haproxy/src/master/", "crates/hap-proxy/src/cli/", "crates/haproxy/src/topology.rs", "crates/hap-sample/src/pattern/"]
+subsystems = []
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Skills compare-cli, compare-master-worker.
+1. `mcli-debug-mode on`: C's master then runs commands without ACCESS_MASTER itself and lists them in `help` (cli.c 200-214, 345, 930-945). Plan: hap-proxy/src/lib.rs builds a `Shared` of the global settings only, without proxies and listeners; cli/{mod,command}.rs get an entry which runs one line at a level and gives its output, and the list of commands to merge with the master's in C's order (cli/order.rs); master/{mod,applet}.rs hold that `Shared` and pass unknown commands on while the mode is on (request.rs sends `mcli-debug-mode on -;` already). Compare help, show info, show stat, show fd, show sess on the master.
+2. `show dev`: the blocks "CPU clusters:" and "Thread CPU Bindings:".
+3. A command which ends the process: C sends nothing of the earlier commands of the line, ours has sent them. Only if the way of the answers allows it without buffering every line.
+4. Speed. `-c` with a map of 1,000,000 lines: 0.5 s in C, 1.5 s in ours (malloc and free 20%, SipHash 10%, parse_file 12%, the rest index insertion). `show fd` with maxsock 19825: 1 ms and 4 ms, 0.2 us for each number.
+"""
