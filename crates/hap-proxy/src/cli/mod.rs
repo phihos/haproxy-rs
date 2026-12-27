@@ -246,7 +246,11 @@ async fn serve(
                         Reply::Output(out) => out,
                         Reply::Dump(mut dump) => loop {
                             let mut part = Vec::new();
-                            if !dump.next(&mut part) {
+                            let more = {
+                                let _warned = crate::watchdog::Command::new();
+                                dump.next(&mut part)
+                            };
+                            if !more {
                                 break part;
                             }
                             if write_all(&mut writer, &part, client.timeout).await.is_err() {

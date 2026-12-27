@@ -170,6 +170,10 @@ impl LuaService {
 }
 
 impl Service for LuaService {
+    fn made_in_pieces(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &[u8] {
         &self.shown
     }

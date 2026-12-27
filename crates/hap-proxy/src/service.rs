@@ -41,6 +41,13 @@ pub(crate) trait Service {
         400
     }
 
+    /// Whether C's applet in its place writes a buffer at a time, so that what
+    /// one call computes here is not what the watchdog would warn of. A Lua
+    /// service is left to be warned of: its script is what takes long.
+    fn made_in_pieces(&self) -> bool {
+        true
+    }
+
     /// Goes on as far as it can. `stream` answers what it asks about its stream.
     fn run(&mut self, io: &mut Io, stream: &mut dyn Target) -> Step;
 }

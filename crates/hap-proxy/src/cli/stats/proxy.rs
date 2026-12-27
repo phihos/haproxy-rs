@@ -1298,7 +1298,6 @@ pub(crate) fn prologue(form: Form, size: usize) -> Vec<u8> {
 }
 
 pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8> {
-    let _pieces = crate::watchdog::InPieces::new();
     let mut out = prologue(form, shared.global.tune.bufsize as usize);
     let mut started = false;
     for (at, proxy) in shared.proxies.live() {

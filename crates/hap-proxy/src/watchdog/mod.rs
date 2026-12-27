@@ -314,6 +314,11 @@ impl Drop for InPieces {
     }
 }
 
+/// What runs on the calling thread says that it is known to take long.
+pub(crate) fn excuse() {
+    own(|slot| slot.excused.store(true, Ordering::Relaxed));
+}
+
 /// A command of the command line keeps the calling thread while this lives.
 pub(crate) struct Command(());
 
@@ -321,11 +326,6 @@ impl Command {
     pub(crate) fn new() -> Command {
         own(|slot| slot.command.store(true, Ordering::Relaxed));
         Command(())
-    }
-
-    /// Says that this is known to take long.
-    pub(crate) fn excuse(&self) {
-        own(|slot| slot.excused.store(true, Ordering::Relaxed));
     }
 }
 

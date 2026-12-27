@@ -13,7 +13,7 @@ use nix::unistd::Pid;
 
 use crate::cli::command::{Answer, Args, Client, Reply, error, info};
 use crate::runtime::current_thread;
-use crate::watchdog::{Command, panic_now};
+use crate::watchdog::{excuse, panic_now};
 
 mod memory;
 mod orphans;
@@ -186,10 +186,9 @@ pub(in crate::cli) fn busy_loop(client: &mut Client, args: &Args<'_>) -> Answer 
     let deadline = Instant::now() + Duration::from_millis(milliseconds);
     let alone = (args.get(4) == b"isolated").then(|| threads::isolate(Duration::from_secs(5)));
     let warned = args.get(4) == b"warn";
-    let command = Command::new();
     while Instant::now() < deadline {
         if warned {
-            command.excuse();
+            excuse();
         }
     }
     drop(alone);

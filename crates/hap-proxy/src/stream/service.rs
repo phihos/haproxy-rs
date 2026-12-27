@@ -421,7 +421,12 @@ pub(super) async fn run<C: Client>(
             }
             let mut step = None;
             if !out.ended {
-                let mut now = service.run(&mut io, stream);
+                let mut now = {
+                    let _pieces = service
+                        .made_in_pieces()
+                        .then(crate::watchdog::InPieces::new);
+                    service.run(&mut io, stream)
+                };
                 let none = !out.head_done && io.response.status_line().is_none();
                 if matches!(now, Step::Done | Step::Failed) && none {
                     internal_error(&shared, &mut io);

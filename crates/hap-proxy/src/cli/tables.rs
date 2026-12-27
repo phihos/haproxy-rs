@@ -39,9 +39,6 @@ pub(super) const COMMANDS: &[Command] = &[
 const FILTERS: usize = 4;
 /// `STKTABLE_MAX_DT_ARRAY_SIZE`
 const MAX_ELEMENTS: u64 = 100;
-/// The entries one part of a dump looks at, so that other connections get
-/// their turn also where nothing is written.
-const AT_ONCE: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -670,11 +667,15 @@ struct Walk {
 }
 
 impl Walk {
-    /// Appends the next part; false once the walk is over.
+    /// Appends the next part; false once the walk is over. As in C others
+    /// get their turn only when a buffer is full: `clear table`, and a filter
+    /// which lets nothing through, go through the whole table at once.
     fn part(&mut self, out: &mut Vec<u8>) -> bool {
         let now = stick::now(self.clock);
-        let mut seen = 0;
-        while seen < AT_ONCE && out.len() < self.size {
+        while out.len() < self.size {
+            // The walk is slower here than in C: it is warned of as there,
+            // and does not end the process where C's would be through.
+            crate::watchdog::excuse();
             let Some(entry) = self.entry.take() else {
                 let Some(found) = self.tables.get(self.at) else {
                     return false;
@@ -691,10 +692,8 @@ impl Walk {
                 if self.entry.is_none() {
                     self.at += 1;
                 }
-                seen += 1;
                 continue;
             };
-            seen += 1;
             let wanted = self.filters.iter().all(|f| f.matches(&entry, now));
             if self.action == Action::Show && wanted {
                 let sharding = self.sharding.get(self.at).copied().unwrap_or_default();

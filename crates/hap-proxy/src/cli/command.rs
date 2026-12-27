@@ -336,6 +336,8 @@ impl Client {
             _ => {}
         }
         self.shared.tainted.fetch_or(mark, Ordering::Relaxed);
+        let _warned = crate::watchdog::Command::new();
+        let _pieces = made_in_pieces(command.words).then(crate::watchdog::InPieces::new);
         (command.run)(self, &args).unwrap_or_else(|stop| stop)
     }
 
@@ -367,6 +369,61 @@ impl Client {
             .map(|(words, line)| (&words[..], Some(*line)));
         usage_of(built_in.chain(scripts), &args.words)
     }
+}
+
+/// The commands which C answers from an `io_handler` that gives the scheduler
+/// its turn as it goes: by the words they begin with. Every other one C does in
+/// one piece, so that the watchdog warns of it when it takes long. So it does
+/// of `get map`, whose handler looks up in one call, and `clear` and
+/// `commit map`, during which the reference is warned of too.
+const IN_PIECES: &[&[&str]] = &[
+    &["acme", "status"],
+    &["add", "server"],
+    &["commit", "ssl"],
+    &["debug", "counters"],
+    &["debug", "dev", "fd"],
+    &["debug", "dev", "memstats"],
+    &["dump", "ssl"],
+    &["dump", "stats-file"],
+    &["help"],
+    &["httpclient"],
+    &["purge", "all", "servers"],
+    &["set", "table"],
+    &["show", "acl"],
+    &["show", "activity"],
+    &["show", "backend"],
+    &["show", "cache"],
+    &["show", "cli", "sockets"],
+    &["show", "default-server"],
+    &["show", "defaults"],
+    &["show", "env"],
+    &["show", "errors"],
+    &["show", "events"],
+    &["show", "fd"],
+    &["show", "http-hardening"],
+    &["show", "info"],
+    &["show", "map"],
+    &["show", "peers"],
+    &["show", "pools"],
+    &["show", "proc"],
+    &["show", "profiling"],
+    &["show", "quic"],
+    &["show", "resolvers"],
+    &["show", "schema"],
+    &["show", "servers"],
+    &["show", "sess"],
+    &["show", "ssl"],
+    &["show", "startup-logs"],
+    &["show", "stat"],
+    &["show", "table"],
+    &["show", "tasks"],
+    &["show", "threads"],
+    &["show", "tls-keys"],
+    &["wait"],
+];
+
+fn made_in_pieces(words: &[&str]) -> bool {
+    IN_PIECES.iter().any(|first| words.starts_with(first))
 }
 
 /// `CLI_MAX_MATCHES`
@@ -480,6 +537,21 @@ fn usage_of<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_c_does_in_one_piece_is_not_taken_for_pieces() {
+        for yields in [&["show", "stat"][..], &["show", "ssl", "cert"]] {
+            assert!(made_in_pieces(yields), "{yields:?}");
+        }
+        for whole in [
+            &["clear", "table"][..],
+            &["clear", "map"],
+            &["get", "map"],
+            &["debug", "dev", "loop"],
+        ] {
+            assert!(!made_in_pieces(whole), "{whole:?}");
+        }
+    }
 
     fn none(_: &mut Client, _: &Args<'_>) -> Answer {
         Ok(Reply::Silent)
