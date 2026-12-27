@@ -9,7 +9,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
 - rustls has no renegotiation, no heartbeats and no compression in TLS. Session tickets have our own format: they are resumed by our instances with the same key file, not by a C instance.
 - OpenSSL error strings in logs and samples cannot be reproduced in full.
 - 51Degrees, DeviceAtlas and WURFL are proprietary C libraries and are left out.
-- `-vv` names the Rust compiler and has no C build options; only the epoll poller exists, through tokio.
+- `-vv` names the Rust compiler and rustls, has no C build options, offers TLS 1.2 and 1.3 only and has no line about OpenSSL providers. The features BACKTRACE and MINIDEBUG (`thread-backtraces`), TRACE (the `trace-*` items) and KTLS (`ktls`) are off; `ktls on` of a server line has no effect.
 - On a busy thread a new connection, a CLI command or a health check can wait some milliseconds longer than in C (`thread-scaling`): there are no classes of tasks, and a listener takes its turn in the same queue as the connections. A connection reads about one buffer per turn over HTTP/2 and up to four over HTTP/1.
 - Only epoll runs: `noepoll`, `nopoll`, `-de` and `-dp` change which poller is named and whether the start is refused, not how events are waited for. `tune.fail-alloc` and `no-memory-trimming` change nothing, as there are no memory pools.
 - `-dM` is checked and accepted but changes nothing: there are no memory pools to debug.
@@ -89,7 +89,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   Binary curves are not computed with at all: such a certificate or literal name refuses the start, one added over the CLI verifies nothing, and a literal JSON web key on one passes `-c` without its point being checked.
 - RSA keys with a public exponent above 2^33 decrypt no RSA1_5 token, and some inconsistent RSA JSON web keys that OpenSSL fails with still decrypt (limits of the `rsa` crate).
 - `term_events` (`term-events-rest`): connection events of HTTP/2 and QUIC (GOAWAY, protocol errors, timeouts), `x1`, `x2`, `x4`, `h4` and `f9` are not recorded, servers over HTTP/2 or QUIC get no `M1` and `F1`, and a line logged in the middle of a stream has only the events of the sockets. A client which half-closes right behind its request can give other events of the server.
-  `bs.debug_str`, `fs.debug_str` and `fc_saved_syn` refuse the start.
+  `bs.debug_str` and `fs.debug_str` print C's layout, with `(nil)` and zeros for the buffers, tasks, subscriptions and flags of its multiplexers.
 - `ip.df` and `hex` after `mqtt_field_value` can differ on some inputs, where the reference reads or writes its scratch buffer out of turn.
 - Regular expressions: whether PCRE2's limits could end a search of a pattern run by the linear matcher is estimated, so in a corner case such a pattern may match where PCRE2 gives up. `\X` and case folding follow a newer Unicode version.
 - Certificates over the CLI: the commands about OCSP are missing (`ocsp-update on` and `do-ocsp-request` refuse the start, and a stapled response is not shared between files which hold the same certificate), `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, `show ssl cert` has no line on a
