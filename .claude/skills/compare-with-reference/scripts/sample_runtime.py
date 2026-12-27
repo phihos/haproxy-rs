@@ -206,25 +206,32 @@ def one_pass(run, source, seed, count, deadline):
 def area(name, by_clock, sources, runs, args, lanes, deadline, result):
     share = [args.cases // len(sources) + (i < args.cases % len(sources)) for i in range(len(sources))]
     sums = {"cases": 0, "reached": 0, "ours": 0, "C": 0, "crashed": 0}
-    differ, failed, outputs, began = [], [], [], None
+    differ, failed, outputs, began, ended = [], [], [], None, []
     for number, (source, count) in enumerate(zip(sources, share)):
         if not count:
             continue
-        seed = (args.seed * 1000 + number * 100) % 1_000_000_000
-        got = {}
-        for label, run in runs:
-            width = 2 if by_clock or source.wide else 1
-            lanes.take(width)
-            began = began or time.time()
-            try:
-                got[label], out = one_pass(run, source, seed, count, deadline)
-            finally:
-                lanes.give(width)
-            outputs.append("### %s source %d %s seed %d\n%s" % (name, number, label, seed, out))
-            if got[label] is None:
-                tail = " | ".join(out.strip().splitlines()[-3:])[-300:]
-                failed.append("source %d (%s, seed %d): %s" % (number, label, seed, tail))
+        first = (args.seed * 1000 + number * 100) % 1_000_000_000
+        # A script whose cases share one reference process loses them all when it ends: the next seed, twice at most.
+        for attempt in range(3):
+            seed, got = first + attempt, {}
+            for label, run in runs:
+                width = 2 if by_clock or source.wide else 1
+                lanes.take(width)
+                began = began or time.time()
+                try:
+                    got[label], out = one_pass(run, source, seed, count, deadline)
+                finally:
+                    lanes.give(width)
+                outputs.append("### %s source %d %s seed %d\n%s" % (name, number, label, seed, out))
+                if got[label] is None:
+                    tail = " | ".join(out.strip().splitlines()[-3:])[-300:]
+                    failed.append("source %d (%s, seed %d): %s" % (number, label, seed, tail))
+                    break
+            lost = len(got) == 2 and None not in got.values() and got["ours"]["cases"] and \
+                set(got["ours"]["cases"]) <= set(got["ours"]["crashed"]) | set(got["C"]["crashed"])
+            if not lost or attempt == 2:
                 break
+            ended.append(seed)
         if len(got) != 2 or None in got.values():
             continue
         ours, own = got["ours"], got["C"]
@@ -248,12 +255,14 @@ def area(name, by_clock, sources, runs, args, lanes, deadline, result):
         note = "C does not agree with itself"
     else:
         figure = round(100.0 * sums["ours"] / sums["C"], 1)
+    if ended:
+        note = "; ".join(filter(None, [note, "the reference ended with seed %s" % ", ".join(map(str, ended))]))
     result[name] = dict(sums, figure=figure, note=note, differ=differ)
     if args.keep:
         Path(args.keep, name + ".log").write_text("\n".join(outputs))
     print("%-16s cases %3d reached %3d ours %3d C %3d  %s  (%.0fs)" % (
         name, sums["cases"], sums["reached"], sums["ours"], sums["C"],
-        note or "%.1f%%" % figure, time.time() - (began or time.time())), flush=True)
+        note if figure is None else "%.1f%%%s" % (figure, "  (%s)" % note if note else ""), time.time() - (began or time.time())), flush=True)
 
 
 def free_port(kind=socket.SOCK_STREAM):
@@ -453,7 +462,8 @@ def main():
         if r:
             print("%-16s %5d %7d %4d %4d  %s%s" % (
                 name, r["cases"], r["reached"], r["ours"], r["C"],
-                "%.1f%%" % r["figure"] if r["figure"] is not None else "- " + r["note"],
+                "%.1f%%%s" % (r["figure"], "  [%s]" % r["note"] if r["note"] else "") if r["figure"] is not None
+                else "- " + r["note"],
                 "  (%d left out: the reference ended)" % r["crashed"] if r["crashed"] else ""))
     print("%-16s %s over %d of %d areas; seed %d; %.0f s; load %.1f at the start, %.1f at the end" % (
         "all", "%.1f%%" % total if total is not None else "-", len(figures), len(wanted), args.seed, took, load[0],
