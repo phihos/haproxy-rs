@@ -1,5 +1,5 @@
 title = "Stick tables of a stopping process, and long peers bursts"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["peers-details"]
 touches = ["crates/hap-proxy/src/peers/", "crates/hap-proxy/src/stick/", "crates/hap-proxy/src/runtime/"]
