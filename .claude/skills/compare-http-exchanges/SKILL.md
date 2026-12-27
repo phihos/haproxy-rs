@@ -490,6 +490,15 @@ rules; its `101` and filter cases still differ).
   bytes in one read where ours gives two.
 - A reset which follows data (a script closing with unread input) gives `SD` or `cD` in the reference from run to run.
 
+## A FIN which comes with data
+
+What happens often depends on whether the read which brings bytes also finds the close. `sendall(data, socket.MSG_MORE)` and
+then `close()` puts the FIN into the data's segment; without it the two race, and the reference answers differently from run to
+run, more so on a busy machine (also under `side.py`). `scripts/fin_with_data.py BINARY [-dF]` prints what of a response the
+close ends reaches the client by size, with head, data and FIN together or apart. In a timeline, `-dt h1:data:minimal
+-dt stream:developer:minimal` shows which pass of the stream saw what; send its output to a file, a pipe which is read at the
+end fills and drops the rest.
+
 ## Connection ends
 
 `ends.py CASES.py` compares what `exchange.py` does not: when each side saw the other close (to 0.1s) and whether the
