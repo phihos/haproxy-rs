@@ -1,5 +1,5 @@
 title = "Balancing: weight 0 with sticky, slowstart with roundrobin, send-state and CLI changes with many servers"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["resolvers-details", "stream-details"]
 touches = ["crates/hap-proxy/src/balance/", "crates/hap-proxy/src/server/state.rs", "crates/hap-proxy/src/checks/run.rs"]
