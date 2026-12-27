@@ -226,6 +226,32 @@ def reload_with_environment(binaries, top):
     return ("environ-no-name-master-worker", seen)
 
 
+def signalled(binaries, top):
+    """A server state dump, then a pause, an address somebody else takes meanwhile and a resume."""
+    seen = []
+    for binary in binaries.values():
+        name = f"launch-resume-{os.getpid()}"
+        (top / "signals.cfg").write_text(PROXY.replace("bind :8000", f"bind abnsz@{name}") +
+                                         "backend b\n server s 127.0.0.1:1\n server t 127.0.0.1:1 backup disabled\n")
+        process = subprocess.Popen([str(binary), "-db", "-f", "signals.cfg"], cwd=top,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        with socket.socket(socket.AF_UNIX) as other:
+            try:
+                for number in (signal.SIGHUP, signal.SIGTTOU, signal.SIGTTIN):
+                    time.sleep(0.5)
+                    if number == signal.SIGTTIN:
+                        other.bind(f"\0{name}")
+                        other.listen()
+                    process.send_signal(number)
+                time.sleep(0.5)
+            finally:
+                process.kill()
+                output = process.communicate()[0]
+        output = output.replace(str(binary).encode(), b"HAPROXY")
+        seen.append((0, re.sub(rb"\(\d+\)", b"(PID)", output)))
+    return ("state-dump-and-resume-refused", seen)
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -344,7 +370,7 @@ def main():
             status, output = launch([*wrapper, str(binary), *words], top, None)
             seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
         differ += report(name, seen)
-        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), dangling_entry(binaries, top), reload_with_environment(binaries, top), *command_lines(binaries, top)]:
+        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), dangling_entry(binaries, top), reload_with_environment(binaries, top), signalled(binaries, top), *command_lines(binaries, top)]:
             differ += report(name, seen)
     finally:
         shutil.rmtree(top, ignore_errors=True)
