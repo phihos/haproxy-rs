@@ -414,6 +414,7 @@ port/configs/lua-bytes-names.cfg
 port/configs/lua-filters-bad.cfg
 port/configs/lua-keywords.cfg
 port/configs/lua-load-errors.cfg
+port/configs/lua-load-stop.cfg
 port/configs/lua-load-world.cfg
 port/configs/lua-server-setters.cfg
 port/configs/maps-converter-errors.cfg
