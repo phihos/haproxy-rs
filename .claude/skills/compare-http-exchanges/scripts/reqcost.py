@@ -3,6 +3,11 @@
 disturbs far less than requests a second do.
 
     python3 -B reqcost.py <haproxy binary> keep|close|h2 [ir]
+    python3 -B reqcost.py <haproxy binary> h3 ir <reference binary>
+
+`h3` (needs `VALGRIND_BUG_494162=1` at build time, or graviola refuses to run
+under valgrind; touch the sources when you set it) measures the binary as the HTTP/3 server alone, with 100 streams at a
+time on one connection, which the reference opens to it as client.
 
 A frontend passes each request to a server which is a second frontend of the
 same process, so the number covers both sides. `keep` pipelines on two
@@ -58,8 +63,8 @@ def client(p, n, pipe, close, q):
     q.put(got)
 
 
-def h2_client(p, n, q):
-    """`n` requests over one HTTP/2 connection, 20 streams at a time."""
+def h2_client(p, n, q, batch=20):
+    """`n` requests over one HTTP/2 connection, `batch` streams at a time."""
     def frame(ft, flags, sid, payload=b""):
         return len(payload).to_bytes(3, "big") + bytes([ft, flags]) + sid.to_bytes(4, "big") + payload
 
@@ -69,10 +74,10 @@ def h2_client(p, n, q):
     s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0))
     got, sid, data = 0, 1, b""
     while got < n:
-        s.sendall(b"".join(frame(1, 5, sid + 2 * i, block) for i in range(20)))
-        sid += 40
+        s.sendall(b"".join(frame(1, 5, sid + 2 * i, block) for i in range(batch)))
+        sid += 2 * batch
         ended = length = 0
-        while ended < 20:
+        while ended < batch:
             data += s.recv(65536)
             at = 0
             while len(data) - at >= 9:
@@ -89,7 +94,7 @@ def h2_client(p, n, q):
             data = data[at:]
         if length:
             s.sendall(frame(8, 0, 0, length.to_bytes(4, "big")))
-        got += 20
+        got += batch
     q.put(got)
 
 
@@ -150,8 +155,63 @@ def instructions(binary, close, count):
         return int(re.search(r"I +refs: +([\d,]+)", err.read()).group(1).replace(",", ""))
 
 
-def main(binary, mode, ir=False):
+def h3_instructions(binary, reference, count):
+    """What the HTTP/3 server executes from its start to its soft stop."""
+    fe, be, d = port(), port(), tempfile.mkdtemp()
+    subprocess.run(
+        f"openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=a "
+        f"-keyout {d}/key -out {d}/crt 2>/dev/null && cat {d}/crt {d}/key > {d}/pem",
+        shell=True, check=True)
+    defaults = "defaults\n    mode http\n    timeout client 300s\n    timeout server 300s\n    timeout connect 50s\n"
+    with open(d + "/server.cfg", "w") as f:
+        f.write(f"global\n    nbthread 1\n    maxconn 100\n    chroot /\n"
+                f"    tune.quic.fe.stream.max-concurrent 200\n{defaults}"
+                f"frontend origin\n    bind quic4@127.0.0.1:{be} ssl crt {d}/pem alpn h3\n"
+                f"    http-request return status 200 content-type text/plain string hello\n")
+    with open(d + "/client.cfg", "w") as f:
+        f.write(f"global\n    nbthread 1\n    expose-experimental-directives\n{defaults}"
+                f"frontend fe\n    bind 127.0.0.1:{fe} proto h2\n    default_backend be\n"
+                f"backend be\n    http-reuse always\n"
+                f"    server s quic4@127.0.0.1:{be} ssl verify none alpn h3\n")
+    with open(d + "/err", "w") as err:
+        p = subprocess.Popen(
+            ["valgrind", "--tool=cachegrind", f"--cachegrind-out-file={d}/out", binary, "-f", d + "/server.cfg", "-db"],
+            stdout=subprocess.DEVNULL,
+            stderr=err,
+        )
+    client_process = None
+    try:
+        time.sleep(8)
+        client_process = subprocess.Popen([reference, "-f", d + "/client.cfg", "-db"],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.5)
+        # One request first, so that there is a connection to share.
+        h2_client(fe, 1, mp.Queue(), 1)
+        time.sleep(0.2)
+        h2_client(fe, count, mp.Queue(), 100)
+        time.sleep(0.3)
+        client_process.kill()
+        p.send_signal(signal.SIGUSR1)
+        time.sleep(1)
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=120)
+    finally:
+        p.kill()
+        p.wait()
+        if client_process:
+            client_process.kill()
+            client_process.wait()
+    with open(d + "/err") as err:
+        return int(re.search(r"I +refs: +([\d,]+)", err.read()).group(1).replace(",", ""))
+
+
+def main(binary, mode, ir=False, reference=None):
     close = mode == "close"
+    if mode == "h3":
+        few, many = 500, 2500
+        used = h3_instructions(binary, reference, many) - h3_instructions(binary, reference, few)
+        print(f"{os.path.basename(binary)} h3 instructions/req={used // (many - few)}")
+        return
     if ir:
         few, many = (100, 500) if close else (400, 2400)
         used = instructions(binary, close, many) - instructions(binary, close, few)
@@ -180,4 +240,4 @@ def main(binary, mode, ir=False):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], "ir" in sys.argv[3:])
+    main(sys.argv[1], sys.argv[2], "ir" in sys.argv[3:], sys.argv[4] if len(sys.argv) > 4 else None)
