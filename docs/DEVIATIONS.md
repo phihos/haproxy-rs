@@ -53,6 +53,8 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 - `debug dev` commands which take addresses of C's memory: `hex`, `sym`, `stream` and `task` answer as C does for an address it cannot read. `abort`, `bug`, `check`, `warn` and the watchdog's warning and panic
   come without call trace or thread dump, and the watchdog watches only the threads which `debug dev loop` and `deadlock` block. `debug counters` lists only the conditions of `debug dev bug`, `warn` and `check`.
   `debug dev close` leaves the end of a pipe at the number, `debug dev sched` makes at most 65536 entries at a time.
+- `-dt <source>::<name>` for a source without verbosity names, such as `session`, with a name other than `default` or `quiet`: C ends without a message, ours refuses it and names `quiet`.
+- `trace ... lock session` tells sessions apart by the client's descriptor, where C uses the session's address.
 
 ## Open work
 
@@ -117,3 +119,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - The first `is DOWN` line of a check that could not make its socket may name an unrelated error in C, left over from its own printing (`Inappropriate ioctl for device`). Ours names the error of the socket.
 - Name servers (`resolvers-details`): one whose TLS handshake does not finish gets fewer sessions. On a `tcp@` line the start refuses `proto h1`, `h2` and `qmux`, and `sni` or `set-proxy-v2-tlv-fmt` expressions with a fetch which needs a stream (`sections/resolvers.rs` lists those it takes). An `sni` which is no DNS name is checked against the certificate and not sent.
 - Memory of removed servers and backends (`servers-free`): about 6 kB of each server and 18 kB of each backend that was added and removed at run time stays until the process ends.
+- Traces (`trace-sources`): lines are written for source `session` only, and not for the sessions of QUIC, checks and internal applets. A `traces` section or `-dt` which starts another source refuses the start; the command line takes it and the source stays silent.
