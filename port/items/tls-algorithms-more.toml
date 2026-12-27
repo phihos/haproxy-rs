@@ -1,5 +1,5 @@
 title = "TLS algorithms: suites, curves and signatures still missing"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["tls-algorithms-rest"]
 touches = ["crates/hap-tls/src/crypto/", "crates/hap-tls/src/algorithms/support.rs", "crates/hap-tls/src/server/"]

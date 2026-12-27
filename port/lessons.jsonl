@@ -183,3 +183,4 @@
 {"item": "haterm-mode", "refusals": {}, "lesson": "What the parser refuses only because it is not built hides behind a full strictness figure: take the setting first, refuse it at the start, then serve it."}
 {"item": "lua-cli-applets", "refusals": {}, "lesson": "Probe an object of the script API by calling each of its functions once on both and diffing the output from a file: what raises an error in ours only is found in one run."}
 {"item": "transfer-parts", "refusals": {}, "lesson": "A file that a dozen items need is cut up as soon as it is seen to queue them; a move is checked by comparing the sorted lines of both states."}
+{"item": "tls-algorithms-more", "refusals": {}, "lesson": "Check an advisory's 'Patched' line at rustsec.org/advisories/<id>.html against the version in Cargo.lock before a crate is refused or taken: rsa 0.10 is past the one everybody quotes."}
