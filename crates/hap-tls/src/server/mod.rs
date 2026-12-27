@@ -1193,7 +1193,7 @@ impl Server {
             }
             provider.cipher_suites = suites;
         }
-        provider.kx_groups = group(context, hello, speaks_tls13(context));
+        provider.kx_groups = group(context, hello, tls13 || quic);
         let agreed = match &provider.kx_groups[..] {
             [one] => Some(u16::from(one.name())),
             _ => None,
@@ -1420,10 +1420,17 @@ fn group(
     tls13: bool,
 ) -> Vec<&'static dyn rustls::crypto::SupportedKxGroup> {
     let offered = hello.named_groups().unwrap_or_default();
-    // A client of TLS 1.3 offers it with one of its groups; the hybrid is of
-    // no use to one of TLS 1.2.
+    // A client of TLS 1.3 offers it with one of its groups; the hybrid and
+    // some curves are of one version alone.
+    let version = if tls13 {
+        rustls::ProtocolVersion::TLSv1_3
+    } else {
+        rustls::ProtocolVersion::TLSv1_2
+    };
     let usable = |g: &&'static dyn rustls::crypto::SupportedKxGroup| {
-        offered.contains(&g.name()) && (tls13 || u16::from(g.name()) != 0x11ec)
+        offered.contains(&g.name())
+            && (tls13 || u16::from(g.name()) != 0x11ec)
+            && g.usable_for_version(version)
     };
     let found = context.groups.iter().find_map(|tuple| {
         if context.prefer_client_ciphers {

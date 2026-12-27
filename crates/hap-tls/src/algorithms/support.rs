@@ -19,17 +19,19 @@ pub fn suite_allowed(suite: u16, level: u8) -> bool {
     };
     bits >= crate::store::security::LEVELS[usize::from(level.min(5))]
 }
-/// X25519MLKEM768, x25519, secp256r1, secp384r1, secp521r1 and, in TLS 1.3,
-/// ffdhe2048 to ffdhe8192.
-pub const GROUPS: [u16; 10] = [
-    0x11ec, 0x001d, 0x0017, 0x0018, 0x0019, 0x0100, 0x0101, 0x0102, 0x0103, 0x0104,
+/// X25519MLKEM768, x25519, secp256r1, secp384r1, secp521r1, in TLS 1.2
+/// secp256k1 and the brainpool curves of 256 and 384 bits, and in TLS 1.3 the
+/// latter under their numbers for it and ffdhe2048 to ffdhe8192.
+pub const GROUPS: [u16; 15] = [
+    0x11ec, 0x001d, 0x0017, 0x0018, 0x0019, 0x0016, 0x001a, 0x001b, 0x001f, 0x0020, 0x0100, 0x0101,
+    0x0102, 0x0103, 0x0104,
 ];
 /// Whether a security level takes a group.
 pub fn group_allowed(group: u16, level: u8) -> bool {
     // The bits `providers/common/capabilities.c` gives them.
     let bits: u32 = match group {
         0x0100 => 112,
-        0x0018 | 0x0104 | 0x11ec => 192,
+        0x0018 | 0x001b | 0x0020 | 0x0104 | 0x11ec => 192,
         0x0019 => 256,
         _ => 128,
     };
@@ -71,7 +73,11 @@ pub fn key_share_allowed(groups: &super::Groups, level: u8) -> bool {
     } else {
         &groups.ids
     };
-    listed.iter().any(|&g| group_allowed(g, level))
+    // secp256k1 and the brainpool curves by their old numbers are of TLS 1.2
+    // alone: with nothing else the client gives up before it writes.
+    listed
+        .iter()
+        .any(|&g| !matches!(g, 0x0016 | 0x001a..=0x001c) && group_allowed(g, level))
 }
 
 /// The suites with a finite-field Diffie-Hellman key exchange.

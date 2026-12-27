@@ -2,6 +2,7 @@
 //! outside: the provider all connections are made with.
 
 pub(crate) mod ccm;
+mod curves;
 pub(crate) mod dhe;
 mod ecdsa;
 mod legacy;
@@ -27,6 +28,7 @@ use crate::x509::{Algorithm, Curve, PublicKey};
 pub(crate) fn provider() -> CryptoProvider {
     let mut provider = rustls_graviola::default_provider();
     provider.kx_groups.push(p521::GROUP);
+    provider.kx_groups.extend(curves::GROUPS);
     provider.kx_groups.extend(dhe::named());
     static ADDED: LazyLock<Vec<rustls::SupportedCipherSuite>> = LazyLock::new(|| {
         let known = rustls_graviola::default_provider().cipher_suites;
