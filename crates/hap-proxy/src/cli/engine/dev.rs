@@ -11,19 +11,22 @@ use hap_core::number::{atol, strtoul};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 
-use self::watchdog::{Watchdog, panic_now, say};
 use crate::cli::command::{Answer, Args, Client, Reply, error, info};
 use crate::runtime::current_thread;
+use crate::watchdog::{Command, panic_now};
 
 mod memory;
 mod orphans;
 mod threads;
-mod watchdog;
 
 pub(in crate::cli) use memory::{hex, stream, sym, task};
 pub(in crate::cli) use orphans::fd;
 pub(crate) use threads::register as register_thread;
-pub(crate) use watchdog::blocked_warnings;
+
+/// Writes to standard error, and does without it if that is gone.
+fn say(text: &str) {
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), text.as_bytes());
+}
 
 /// `atoi()`
 fn atoi(text: &[u8]) -> i32 {
@@ -134,7 +137,7 @@ pub(in crate::cli) fn exit(client: &mut Client, args: &Args<'_>) -> Answer {
 pub(in crate::cli) fn panic(client: &mut Client, _: &Args<'_>) -> Answer {
     admin(client)?;
     count(client);
-    panic_now();
+    panic_now(&client.shared, current_thread().index, None);
 }
 
 pub(in crate::cli) fn close(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -183,12 +186,11 @@ pub(in crate::cli) fn busy_loop(client: &mut Client, args: &Args<'_>) -> Answer 
     let deadline = Instant::now() + Duration::from_millis(milliseconds);
     let alone = (args.get(4) == b"isolated").then(|| threads::isolate(Duration::from_secs(5)));
     let warned = args.get(4) == b"warn";
-    let mut watchdog = Watchdog::new(&client.shared, 1);
+    let command = Command::new();
     while Instant::now() < deadline {
         if warned {
-            watchdog.excuse();
+            command.excuse();
         }
-        watchdog.look();
     }
     drop(alone);
     Ok(Reply::Silent)
@@ -207,14 +209,11 @@ pub(in crate::cli) fn deadlock(client: &mut Client, args: &Args<'_>) -> Answer {
         let Some(thread) = threads::handle((task % threads) as usize) else {
             continue;
         };
-        let shared = client.shared.clone();
         thread.spawn(async move {
             if !LOCKED.swap(true, Ordering::SeqCst) {
                 return;
             }
-            let mut watchdog = Watchdog::new(&shared, 0);
             loop {
-                watchdog.look();
                 std::hint::spin_loop();
             }
         });

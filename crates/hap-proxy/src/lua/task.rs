@@ -136,6 +136,7 @@ async fn run(shared: Arc<Shared>, mut task: Coroutine) {
             let Some(mut state) = shared.lua.lock(at) else {
                 return;
             };
+            state.run_by(crate::watchdog::Lua::Task);
             let mut host = TaskHost {
                 shared: &shared,
                 waker: &waker,

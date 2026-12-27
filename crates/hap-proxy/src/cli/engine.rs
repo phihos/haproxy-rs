@@ -12,7 +12,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use hap_config::bind::AccessLevel;
 use hap_config::global::TaskProfiling;
 use hap_core::number::atol;
-use nix::time::{ClockId, clock_gettime};
 
 use super::command::{Answer, Args, Client, Command, Reply, error};
 
@@ -64,15 +63,6 @@ pub(crate) struct Activity {
     pub pushed: AtomicU32,
 }
 
-/// How long the thread `tid` has run, from the clock Linux keeps for it
-/// (`CPUCLOCK_SCHED` of one thread), which needs no `/proc`.
-fn cpu_nanos(tid: i32) -> u64 {
-    let clock = ClockId::from_raw((!tid << 3) | 6);
-    clock_gettime(clock).map_or(0, |time| {
-        time.tv_sec().unsigned_abs() * 1_000_000_000 + time.tv_nsec().unsigned_abs()
-    })
-}
-
 fn threads_text(shared: &Shared, calling: usize) -> String {
     let profiled = i32::from(shared.profiling.lock().tasks() == TaskProfiling::On);
     let mut out = String::new();
@@ -85,7 +75,7 @@ fn threads_text(shared: &Shared, calling: usize) -> String {
         });
         let tid = activity.tid.load(Ordering::Relaxed);
         let loops = activity.loops.load(Ordering::Relaxed);
-        let now = cpu_nanos(tid);
+        let now = crate::watchdog::cpu_nanos(tid);
         let _ = write!(
             out,
             "{mark} Thread {:<2}: id=0x{tid:x} act=0 glob=0 wq=0 rq=0 tl=0 tlsz=0 rqsz=0\n     \

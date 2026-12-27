@@ -572,6 +572,7 @@ impl<'a> Stream<'a> {
 
     /// Runs the stream to its end.
     pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
+        let _watched = crate::watchdog::Stream::new();
         // A `mode haterm` frontend answers by itself: no analyser, no log.
         if self.shared.proxies[self.session.frontend].haterm {
             return crate::haterm::serve(self, client).await;

@@ -22,6 +22,8 @@ use hap_net::{
     Receiver,
 };
 use tokio::task::{spawn_local, yield_now};
+
+use crate::watchdog::watched;
 use tokio::time::{Instant, sleep};
 
 use crate::runtime::hard_stopped;
@@ -620,12 +622,12 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 ..ClientOptions::default()
             });
             let source = peer.inet().map(|a| a.ip());
-            spawn_local(async move {
+            spawn_local(watched(async move {
                 crate::log::receive::connection(shared.clone(), section, bind, transport, source)
                     .await;
                 trace::closed(&shared, || traced);
                 drop(slot);
-            });
+            }));
         }
         Owner::Peers { section, bind } => {
             transport.apply_client_options(&ClientOptions {
@@ -634,23 +636,24 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 notsent_lowat: size(shared.global.tune.client_notsent_lowat),
                 ..ClientOptions::default()
             });
-            spawn_local(async move {
+            spawn_local(watched(async move {
                 crate::peers::serve(shared, section, bind, transport).await;
                 trace::closed(&slot.shared, || traced);
                 drop(slot);
-            });
+            }));
         }
         Owner::Cli { bind } => {
-            spawn_local(async move {
+            spawn_local(watched(async move {
                 // A command line connection is a stream, which a hard stop
                 // ends.
+                let _stream = crate::watchdog::Stream::new();
                 tokio::select! {
                     () = cli::run(shared, bind, socket.at, peer.inet(), transport) => {}
                     () = hard_stopped() => {}
                 }
                 trace::closed(&slot.shared, || traced);
                 drop(slot);
-            });
+            }));
         }
         Owner::Frontend { proxy, bind } => {
             // The number of a socket within its frontend (`luid`).
@@ -699,7 +702,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 rcvd_proxy: false,
                 attach: None,
             };
-            spawn_local(async move {
+            spawn_local(watched(async move {
                 let mut run = pin!(session::run(shared, session, bind, transport));
                 // As far as it goes without waiting, which is past the
                 // rules and, without a handshake, past its counting.
@@ -710,7 +713,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 }
                 trace::closed(&slot.shared, || traced);
                 drop(slot);
-            });
+            }));
         }
     }
 }

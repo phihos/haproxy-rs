@@ -1,0 +1,312 @@
+//! The lockup detection: a thread of its own looks at the processor time each
+//! runtime thread has used. Every `warn-blocked-traffic-after` of it is a
+//! tick, at which the thread must have gone on since the one before. One which
+//! has not is warned about, and after a second of it the process ends.
+//!
+//! A runtime thread pays for this with a counter its connections move when
+//! they are polled; a thread all of whose work is elsewhere shows that it goes
+//! on by running the empty task each tick leaves it.
+//! C: wdt.c: wdt_handler; debug.c: ha_stuck_warning, ha_panic
+
+use std::cell::OnceCell;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::{Arc, Weak};
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use nix::time::{ClockId, clock_gettime};
+use parking_lot::Mutex;
+use tokio::runtime::Handle;
+
+use crate::runtime::Shared;
+
+mod report;
+mod ticks;
+
+pub(crate) use report::{blocked_warnings, panic_now};
+use ticks::{Tick, Ticks};
+
+/// What a thread says of itself. It alone writes, so no update needs more than
+/// a load and a store.
+#[derive(Debug, Default)]
+struct Slot {
+    /// The thread's place among all threads, from 0.
+    index: usize,
+    /// Polls of its connections.
+    polls: AtomicU32,
+    /// The last probe it has run.
+    probed: AtomicU32,
+    /// The code under way says that it knows it takes long (`~TH_FL_STUCK`).
+    excused: AtomicBool,
+    /// Streams it has.
+    streams: AtomicU32,
+    /// [`Lua`] which runs on it, and whether that is the shared state.
+    lua: AtomicU8,
+    lua_shared: AtomicBool,
+    /// A command of the command line keeps it.
+    command: AtomicBool,
+}
+
+thread_local! {
+    static OWN: OnceCell<Arc<Slot>> = const { OnceCell::new() };
+}
+
+fn own<T>(with: impl FnOnce(&Slot) -> T) -> Option<T> {
+    OWN.with(|own| own.get().map(|slot| with(slot)))
+}
+
+fn add(counter: &AtomicU32, by: u32) {
+    let now = counter.load(Ordering::Relaxed);
+    counter.store(now.wrapping_add(by), Ordering::Relaxed);
+}
+
+/// One watched thread.
+#[derive(Debug)]
+struct Watched {
+    /// The kernel's number of it.
+    tid: i32,
+    runtime: Handle,
+    slot: Arc<Slot>,
+    ticks: Ticks,
+    /// The number of polls at the last tick, and of the probe sent then.
+    polls: u32,
+    probe: u32,
+}
+
+/// The threads being watched.
+#[derive(Debug, Default)]
+pub(crate) struct Watch {
+    threads: Mutex<Vec<Watched>>,
+    started: AtomicBool,
+}
+
+/// Ends the watch over the calling thread when dropped.
+pub(crate) struct Watching(Arc<Shared>, i32);
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.0.watch.threads.lock().retain(|w| w.tid != self.1);
+    }
+}
+
+/// How long the thread `tid` has run, in nanoseconds, from the clock Linux
+/// keeps for it (`CPUCLOCK_SCHED` of one thread), which needs no `/proc`.
+pub(crate) fn cpu_nanos(tid: i32) -> u64 {
+    let clock = ClockId::from_raw((!tid << 3) | 6);
+    clock_gettime(clock).map_or(0, |time| {
+        time.tv_sec().unsigned_abs() * 1_000_000_000 + time.tv_nsec().unsigned_abs()
+    })
+}
+
+/// Watches the calling thread, which has the runtime it is in, from now on.
+/// The first one starts the thread which watches.
+pub(crate) fn watch(shared: &Arc<Shared>, index: usize) -> Watching {
+    let slot = Arc::new(Slot {
+        index,
+        ..Slot::default()
+    });
+    // Each thread is watched once in its life.
+    OWN.with(|own| drop(own.set(slot.clone())));
+    let tid = nix::unistd::gettid().as_raw();
+    let every = u64::from(shared.global.no_effect.warn_blocked_ms.max(1)) * 1_000_000;
+    shared.watch.threads.lock().push(Watched {
+        tid,
+        runtime: Handle::current(),
+        slot,
+        ticks: Ticks::new(every, cpu_nanos(tid)),
+        polls: 0,
+        probe: 0,
+    });
+    if !shared.watch.started.swap(true, Ordering::SeqCst) {
+        let watched = Arc::downgrade(shared);
+        let spawned = std::thread::Builder::new()
+            .name("haproxy-wdt".to_owned())
+            .spawn(move || run(&watched, every));
+        if spawned.is_err() {
+            let _ = nix::unistd::write(
+                std::io::stderr(),
+                format!(
+                    "[WARNING]  ({}) : Failed to setup watchdog timer for thread {index}, \
+                     disabling lockup detection.\n",
+                    std::process::id()
+                )
+                .as_bytes(),
+            );
+        }
+    }
+    Watching(shared.clone(), tid)
+}
+
+/// The least time between two looks while no thread has run.
+const RESTING: u64 = 10_000_000;
+
+/// The least time between two looks.
+const SOONEST: u64 = 1_000_000;
+
+fn run(shared: &Weak<Shared>, every: u64) {
+    loop {
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let mut pause = every.max(RESTING);
+        let mut due = Vec::new();
+        {
+            let mut threads = shared.watch.threads.lock();
+            for watched in threads.iter_mut() {
+                let ran = cpu_nanos(watched.tid);
+                if let Some(left) = watched.ticks.running(ran) {
+                    pause = pause.min(left.max(SOONEST));
+                }
+                if let Some(warning) = look(watched, ran) {
+                    due.push(warning);
+                }
+            }
+        }
+        // Written without the lock: who reads standard error may be slow.
+        for (slot, tick) in due {
+            match tick {
+                Tick::Warn { since, now, stuck } => {
+                    report::warn(&shared, &slot, since, now, stuck);
+                }
+                Tick::Panic { since } => report::panic_now(&shared, slot.index, Some(since)),
+                Tick::Nothing => {}
+            }
+        }
+        drop(shared);
+        std::thread::sleep(Duration::from_nanos(pause));
+    }
+}
+
+/// What is due for a thread which has run for `ran` so far.
+fn look(watched: &mut Watched, ran: u64) -> Option<(Arc<Slot>, Tick)> {
+    if !watched.ticks.due(ran) {
+        return None;
+    }
+    let slot = &watched.slot;
+    let polls = slot.polls.load(Ordering::Relaxed);
+    let answered = slot.probed.load(Ordering::Relaxed) == watched.probe;
+    // Without a probe under way there is nothing it can have failed to do.
+    let alive = watched.probe == 0 || answered || polls != watched.polls;
+    watched.polls = polls;
+    if alive && (watched.probe == 0 || answered) {
+        watched.probe = watched.probe.wrapping_add(1).max(1);
+        let (slot, probe) = (slot.clone(), watched.probe);
+        drop(watched.runtime.spawn(async move {
+            slot.probed.store(probe, Ordering::Relaxed);
+        }));
+    }
+    let excused = slot.excused.swap(false, Ordering::Relaxed);
+    match watched.ticks.at(ran, alive, excused) {
+        Tick::Nothing => None,
+        tick => Some((watched.slot.clone(), tick)),
+    }
+}
+
+/// A task whose polls show that its thread goes on.
+pub(crate) struct Moving<F> {
+    slot: Option<Arc<Slot>>,
+    task: Pin<Box<F>>,
+}
+
+/// Counts the polls of `task`, which stays on the calling thread.
+pub(crate) fn watched<F: Future>(task: F) -> Moving<F> {
+    Moving {
+        slot: OWN.with(|own| own.get().cloned()),
+        task: Box::pin(task),
+    }
+}
+
+impl<F: Future> Future for Moving<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
+        if let Some(slot) = &self.slot {
+            add(&slot.polls, 1);
+        }
+        self.task.as_mut().poll(context)
+    }
+}
+
+/// A stream of the calling thread, for as long as this lives.
+pub(crate) struct Stream(());
+
+impl Stream {
+    pub(crate) fn new() -> Stream {
+        own(|slot| add(&slot.streams, 1));
+        Stream(())
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        own(|slot| add(&slot.streams, u32::MAX));
+    }
+}
+
+/// Who runs a script, as far as a warning tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Lua {
+    Other = 1,
+    /// A rule, a fetch or a converter of a stream.
+    Stream,
+    Task,
+}
+
+/// A script's state is in use on the calling thread for as long as this lives.
+pub(crate) struct Script {
+    before: (u8, bool),
+}
+
+impl Script {
+    pub(crate) fn new(shared_state: bool) -> Script {
+        let before = own(|slot| {
+            let before = (
+                slot.lua.load(Ordering::Relaxed),
+                slot.lua_shared.load(Ordering::Relaxed),
+            );
+            slot.lua.store(Lua::Other as u8, Ordering::Relaxed);
+            slot.lua_shared.store(shared_state, Ordering::Relaxed);
+            before
+        });
+        Script {
+            before: before.unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn run_by(&self, who: Lua) {
+        own(|slot| slot.lua.store(who as u8, Ordering::Relaxed));
+    }
+}
+
+impl Drop for Script {
+    fn drop(&mut self) {
+        own(|slot| {
+            slot.lua.store(self.before.0, Ordering::Relaxed);
+            slot.lua_shared.store(self.before.1, Ordering::Relaxed);
+        });
+    }
+}
+
+/// A command of the command line keeps the calling thread while this lives.
+pub(crate) struct Command(());
+
+impl Command {
+    pub(crate) fn new() -> Command {
+        own(|slot| slot.command.store(true, Ordering::Relaxed));
+        Command(())
+    }
+
+    /// Says that this is known to take long.
+    pub(crate) fn excuse(&self) {
+        own(|slot| slot.excused.store(true, Ordering::Relaxed));
+    }
+}
+
+impl Drop for Command {
+    fn drop(&mut self) {
+        own(|slot| slot.command.store(false, Ordering::Relaxed));
+    }
+}

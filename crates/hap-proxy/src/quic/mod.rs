@@ -40,6 +40,7 @@ mod streams;
 pub(crate) use conn::Link;
 
 use crate::session::MuxFacts;
+use crate::watchdog::watched;
 use hap_sample::ConnInfo;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -401,7 +402,7 @@ impl Listener {
             table.insert(cid, inbox.clone());
         }
         let destination = to.map(|ip| SocketAddr::new(ip, self.port));
-        spawn_local(conn::run(
+        spawn_local(watched(conn::run(
             conn::New {
                 shared: self.shared.clone(),
                 thread: self.thread,
@@ -420,7 +421,7 @@ impl Listener {
             process,
             tls,
             received,
-        ));
+        )));
     }
 }
 

@@ -276,6 +276,7 @@ fn run_thread(
     let proxies = shared.clone();
     local.block_on(&runtime, async move {
         crate::cli::engine::dev::register_thread(place.index);
+        let _watched = crate::watchdog::watch(&shared, place.index);
         shared.lua.start_tasks(&shared, place.index);
         let forwarders = crate::log::forward::start(&shared, place.index, places.len());
         crate::checks::start(&shared, place);

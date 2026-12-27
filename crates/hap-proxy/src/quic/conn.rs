@@ -47,6 +47,7 @@ use crate::runtime::{Shared, ThreadInfo};
 use crate::server::millis;
 use crate::session::{self, ClientMux, Session};
 use crate::tls::Permit;
+use crate::watchdog::watched;
 
 /// What a connection is made from.
 pub(super) struct New {
@@ -886,13 +887,13 @@ pub(super) async fn run(
         };
         for (head, mut session) in turn.requests {
             session.mux = ClientMux::Quic(task.link.clone(), head.id);
-            spawn_local(stream::serve(
+            spawn_local(watched(stream::serve(
                 task.link.clone(),
                 head,
                 shared.clone(),
                 session,
                 task.sending,
-            ));
+            )));
         }
         let Some((peer, _)) = task.transport() else {
             break;

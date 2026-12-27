@@ -74,6 +74,7 @@ mod tests;
 pub mod tls;
 mod trace;
 mod usermsgs;
+mod watchdog;
 
 use hap_core::netns::Netns;
 use hap_core::slots::Slots;
@@ -466,6 +467,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         tables,
         process: setup.process,
         developer: std::mem::take(&mut setup.developer),
+        watch: Default::default(),
         max_accept,
         max_fd: setup.max_fd,
         limits,

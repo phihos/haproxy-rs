@@ -31,6 +31,7 @@ use crate::runtime::Shared;
 use crate::runtime::counters::h2;
 use crate::server::millis;
 use crate::session::{ClientMux, MuxFacts, Session};
+use crate::watchdog::watched;
 
 use conn::ErrorCode;
 pub(crate) use conn::{Config, Conn, Link, Phase, Turn};
@@ -339,13 +340,13 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
             for head in events.new.drain(..) {
                 let mut stream_session = session.for_stream();
                 stream_session.mux = ClientMux::H2(link.clone(), head.sid);
-                spawn_local(stream::serve(
+                spawn_local(watched(stream::serve(
                     link.clone(),
                     head,
                     shared.clone(),
                     stream_session,
                     sending,
-                ));
+                )));
             }
             {
                 let mut conn = link.borrow_mut();

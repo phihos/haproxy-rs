@@ -331,6 +331,8 @@ pub struct Shared {
     pub(crate) peers: crate::peers::Peers,
     pub process: ProcessInfo,
     pub(crate) developer: crate::Developer,
+    /// The watch over the threads.
+    pub(crate) watch: crate::watchdog::Watch,
     /// Connections accepted in one go.
     pub max_accept: u32,
     /// `global.maxsock`

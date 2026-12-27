@@ -192,6 +192,7 @@ fn resume(
     may_yield: bool,
 ) -> Option<Outcome> {
     let mut state = shared.lua.lock(call.state)?;
+    state.run_by(crate::watchdog::Lua::Stream);
     if call.coroutine.is_none() {
         match state.start(kind, name, words)? {
             Ok(coroutine) => call.coroutine = Some(coroutine),

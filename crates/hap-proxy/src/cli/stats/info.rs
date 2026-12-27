@@ -283,10 +283,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     set(inf::CUM_STRM, Field::u64(GAUGE, totals.streams));
     set(
         inf::WARN_BLOCKED,
-        Field::u32(
-            GAUGE,
-            u64::from(crate::cli::engine::dev::blocked_warnings()),
-        ),
+        Field::u32(GAUGE, u64::from(crate::watchdog::blocked_warnings())),
     );
     let (added, freed) = shared
         .patterns

@@ -99,6 +99,15 @@ fn this_thread() -> usize {
 struct Held<'a> {
     state: MutexGuard<'a, State>,
     owner: &'a AtomicUsize,
+    /// For the warnings about a blocked thread.
+    running: crate::watchdog::Script,
+}
+
+impl Held<'_> {
+    /// Says who runs the script.
+    fn run_by(&self, who: crate::watchdog::Lua) {
+        self.running.run_by(who);
+    }
 }
 
 impl Deref for Held<'_> {
@@ -183,6 +192,7 @@ impl Engine {
         Some(Held {
             state,
             owner: &slot.owner,
+            running: crate::watchdog::Script::new(at == 0),
         })
     }
 
@@ -335,6 +345,7 @@ fn run_keyword(
         filter: None,
     };
     let result = engine.lock(at).and_then(|mut state| {
+        state.run_by(crate::watchdog::Lua::Stream);
         state.call_keyword(
             (kind, name),
             input,

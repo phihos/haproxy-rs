@@ -39,6 +39,7 @@ use crate::h2::within;
 use crate::runtime::Shared;
 use crate::server::millis;
 use crate::session::{ClientMux, Session};
+use crate::watchdog::watched;
 
 /// What carries the streams of a connection.
 pub(super) enum Wire<H: Host> {
@@ -449,13 +450,13 @@ pub(crate) async fn serve(
         let turn = task.turn();
         for (head, mut session) in turn.requests {
             session.mux = ClientMux::Quic(link.clone(), head.id);
-            spawn_local(stream::serve(
+            spawn_local(watched(stream::serve(
                 link.clone(),
                 head,
                 shared.clone(),
                 session,
                 sending,
-            ));
+            )));
         }
         if let Some(end) = turn.end {
             break end;
