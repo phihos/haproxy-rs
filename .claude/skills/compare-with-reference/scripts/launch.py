@@ -164,7 +164,7 @@ def starts(binaries, top):
             argv = ["timeout", "--preserve-status", "1", *before, str(binary), *words, "-f", "start.cfg"]
             status, output = launch(argv, top, None)
             output = output.replace(str(binary).encode(), b"HAPROXY")
-            seen.append((status, re.sub(rb"\(\d+\)|(?<=Process )\d+", b"(PID)", output)))
+            seen.append((status, re.sub(rb"\(\d+\)|(?<=Process )\d+|(?<=connection fd )\d+|(?<=over the sockpair@)\d+", b"(PID)", output)))
         yield name, seen
     subprocess.run(["chattr", "-a", top / "append"], check=True)
 
