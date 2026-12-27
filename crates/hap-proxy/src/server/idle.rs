@@ -148,6 +148,12 @@ impl Lease {
         lease
     }
 
+    /// The connection is to be closed: it no longer counts among those in
+    /// use, whenever it is gone (`srv_release_conn`).
+    pub fn discard(&mut self) {
+        self.used = None;
+    }
+
     /// The connection becomes the session's own (`conn_set_private`).
     pub fn set_private(&mut self) {
         self.private = true;

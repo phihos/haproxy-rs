@@ -417,6 +417,16 @@ impl Server {
         conn.wake();
     }
 
+    /// Closes a connection without streams which nobody wants.
+    fn discard(&self) {
+        if let Some(state) = self.conn().borrow_mut().listing_mut()
+            && let Some(lease) = &mut state.lease
+        {
+            lease.discard();
+        }
+        self.close();
+    }
+
     /// What is done with the connection when a stream has left it.
     pub(crate) fn detached(self: &Rc<Server>, thread: ThreadInfo) {
         let (attached, dead, private, listed, room, closing) = {
@@ -441,14 +451,14 @@ impl Server {
             return;
         }
         if attached == 0 && dead {
-            self.close();
+            self.discard();
         } else if private {
             if attached == 0 {
                 let owner = self.owner.borrow().upgrade();
                 self.unlist();
                 match owner {
                     Some(owner) if room => self.park(thread, Some(idle::Private::from(owner))),
-                    _ => self.close(),
+                    _ => self.discard(),
                 }
             }
         } else if attached == 0 {
@@ -456,7 +466,7 @@ impl Server {
             if room {
                 self.park(thread, None);
             } else {
-                self.close();
+                self.discard();
             }
         } else if listed == Listed::Nowhere && room {
             self.make_available();
@@ -487,7 +497,10 @@ impl Server {
                 PARKED.with_borrow_mut(|list| list.push(waiting));
                 state.parked = Some(parked);
             }
-            None => state.closing = true,
+            None => {
+                lease.discard();
+                state.closing = true;
+            }
         }
         conn.wake();
     }
