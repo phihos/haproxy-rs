@@ -23,8 +23,10 @@ enum Place {
 #[derive(Debug, Clone)]
 struct Server {
     weight: u32,
-    next_position: i32,
-    last_position: i32,
+    /// Without a sign as in C, where the comparisons see one below zero as
+    /// far ahead.
+    next_position: u32,
+    last_position: u32,
     remainder: u32,
     place: Place,
     key: (u32, u64),
@@ -37,20 +39,20 @@ pub(super) struct Fwrr {
     weights: [Tree; 2],
     /// Which of `weights` is `init`; the other is `next`.
     init: usize,
-    position: i32,
+    position: u32,
     current_weight: u32,
     total_weight: u32,
     sequence: u64,
 }
 
 impl Fwrr {
-    /// `weights` has the configured weight of every server, 0 for those that do
-    /// not serve. Group `group` starts `group` servers further on.
+    /// `weights` has the effective weight of every server, in sixteenths of a
+    /// unit (`cur_eweight`), 0 for those that do not serve. Group `group` starts `group` servers further on.
     pub fn new(weights: &[u32], group: usize) -> Fwrr {
         let servers: Vec<Server> = weights
             .iter()
             .map(|&w| Server {
-                weight: w * SCALE,
+                weight: w,
                 next_position: 0,
                 last_position: 0,
                 remainder: 0,
@@ -64,7 +66,7 @@ impl Fwrr {
             current: Tree::new(),
             weights: [Tree::new(), Tree::new()],
             init: 0,
-            position: total as i32,
+            position: total,
             current_weight: total,
             total_weight: total,
             sequence: 0,
@@ -121,15 +123,17 @@ impl Fwrr {
         let s = &self.servers[server];
         let weight = self.total_weight;
         if s.weight == 0
-            || s.next_position >= 2 * self.current_weight as i32
-            || s.next_position >= (self.current_weight + weight) as i32
+            || s.next_position >= self.current_weight.wrapping_mul(2)
+            || s.next_position >= self.current_weight.wrapping_add(weight)
         {
-            self.servers[server].next_position -= self.current_weight as i32;
+            let behind = self.current_weight;
+            let s = &mut self.servers[server];
+            s.next_position = s.next_position.wrapping_sub(behind);
             self.queue_by_weight(1 - self.init, server);
         } else {
             let fraction = (MAX_WEIGHT + s.remainder).wrapping_sub(s.weight) / SCALE;
             let key = USER_RANGE
-                .wrapping_mul(s.next_position as u32)
+                .wrapping_mul(s.next_position)
                 .wrapping_add(fraction);
             let key = self.insert_key(key);
             self.current.insert(key, server);
@@ -161,23 +165,23 @@ impl Fwrr {
             s.next_position = position;
         }
         s.last_position = s.next_position;
-        s.next_position += (weight / s.weight) as i32;
+        s.next_position = s.next_position.wrapping_add(weight / s.weight);
         s.remainder += weight % s.weight;
         if s.remainder >= s.weight {
             s.remainder -= s.weight;
-            s.next_position += 1;
+            s.next_position = s.next_position.wrapping_add(1);
         }
     }
 
-    /// The server's weight has changed, 0 when it may not be chosen: it moves
+    /// The server's effective weight has changed, in sixteenths of a unit, 0
+    /// when it may not be chosen: it moves
     /// in the trees as `fwrr_set_server_status_up`, `_down` and
     /// `fwrr_update_server_weight` move it.
     ///
     /// The last of these asks `srv->lb_tree` where the server is, which this
     /// algorithm never sets, so a new weight puts a server back as one that
     /// comes up.
-    pub fn set_weight(&mut self, server: usize, weight: u32) {
-        let new = weight * SCALE;
+    pub fn set_weight(&mut self, server: usize, new: u32) {
         let old = self.servers[server].weight;
         if old == new {
             return;
@@ -195,9 +199,8 @@ impl Fwrr {
             self.servers[server].remainder = 0;
         }
         self.servers[server].weight = new;
-        // C divides without a sign.
-        let ahead = (self.total_weight + self.current_weight).wrapping_sub(self.position as u32);
-        self.servers[server].next_position = self.position.wrapping_add((ahead / new) as i32);
+        let ahead = (self.total_weight + self.current_weight).wrapping_sub(self.position);
+        self.servers[server].next_position = self.position.wrapping_add(ahead / new);
         self.queue(server);
     }
 
@@ -213,7 +216,7 @@ impl Fwrr {
         }
         if self.current_weight == 0 {
             self.current_weight = self.total_weight;
-            self.position = self.current_weight as i32;
+            self.position = self.current_weight;
         }
         let mut switched = false;
         let mut avoided = None;
@@ -226,12 +229,12 @@ impl Fwrr {
                 switched = true;
                 self.init = 1 - self.init;
                 self.current_weight = self.total_weight;
-                self.position = self.current_weight as i32;
+                self.position = self.current_weight;
                 continue;
             };
             self.update_position(server);
             self.dequeue(server);
-            self.position += 1;
+            self.position = self.position.wrapping_add(1);
             if has_room(server) {
                 if avoid != Some(server) || avoided.is_some() {
                     break Some(server);
@@ -262,8 +265,14 @@ impl Fwrr {
 mod tests {
     use super::*;
 
+    /// A tree of servers with these configured weights.
+    fn tree(weights: &[u32]) -> Fwrr {
+        let effective: Vec<u32> = weights.iter().map(|&w| w * SCALE).collect();
+        Fwrr::new(&effective, 0)
+    }
+
     fn sequence(weights: &[u32], n: usize) -> Vec<usize> {
-        let mut tree = Fwrr::new(weights, 0);
+        let mut tree = tree(weights);
         (0..n)
             .map(|_| tree.next(None, |_| true).expect("a server"))
             .collect()
@@ -283,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_server_leaves_and_comes_back() {
-        let mut tree = Fwrr::new(&[1, 1], 0);
+        let mut tree = self::tree(&[1, 1]);
         tree.set_weight(0, 0);
         assert_eq!(
             [tree.next(None, |_| true), tree.next(None, |_| true)],
@@ -291,15 +300,15 @@ mod tests {
         );
         tree.set_weight(1, 0);
         assert_eq!(tree.next(None, |_| true), None);
-        tree.set_weight(0, 1);
-        tree.set_weight(1, 3);
+        tree.set_weight(0, SCALE);
+        tree.set_weight(1, 3 * SCALE);
         let picks: Vec<_> = (0..8).filter_map(|_| tree.next(None, |_| true)).collect();
         assert_eq!(picks.iter().filter(|&&s| s == 1).count(), 6);
     }
 
     #[test]
     fn full_servers_are_passed_over() {
-        let mut tree = Fwrr::new(&[1, 1, 1], 0);
+        let mut tree = self::tree(&[1, 1, 1]);
         let next = |tree: &mut Fwrr, full: usize| tree.next(None, |s| s != full);
         assert_eq!(next(&mut tree, 0), Some(1));
         assert_eq!(tree.next(None, |_| false), None);
@@ -314,6 +323,6 @@ mod tests {
     #[test]
     fn servers_without_weight_are_left_out() {
         assert_eq!(sequence(&[0, 1, 0], 3), [1, 1, 1]);
-        assert_eq!(Fwrr::new(&[0], 0).next(None, |_| true), None);
+        assert_eq!(tree(&[0]).next(None, |_| true), None);
     }
 }

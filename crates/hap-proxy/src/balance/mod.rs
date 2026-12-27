@@ -361,13 +361,7 @@ impl Balancer {
                     members
                         .all
                         .iter()
-                        .map(|m| {
-                            if m.backup == backup {
-                                m.weight / SCALE
-                            } else {
-                                0
-                            }
-                        })
+                        .map(|m| if m.backup == backup { m.weight } else { 0 })
                         .collect()
                 };
                 let (active, backup) = (of(false), of(true));
@@ -449,6 +443,14 @@ impl Balancer {
         !matches!(self.members.read().lookup, Lookup::Map(_))
     }
 
+    /// Whether a server in its slowstart gets a part of its weight. `sticky`
+    /// takes any weight but its effective weights are not in sixteenths, so
+    /// the first step of a slowstart is the whole.
+    /// C: server_recalc_eweight with a `wdiv` of 1
+    pub fn warms_in_parts(&self) -> bool {
+        self.takes_any_weight() && !matches!(self.algorithm, Algorithm::Sticky)
+    }
+
     /// The server at `server` may now be chosen with `weight`, or not at all.
     /// Whether it is a backup never changes.
     pub fn update(&self, server: usize, weight: Option<u16>) {
@@ -494,7 +496,7 @@ impl Balancer {
             Lookup::Trees => {
                 if let Algorithm::RoundRobin(groups) = &self.algorithm {
                     for group in groups {
-                        group.lock()[class].set_weight(server, new / SCALE);
+                        group.lock()[class].set_weight(server, new);
                     }
                 }
             }
@@ -875,6 +877,13 @@ impl Balancer {
         }
     }
 
+    /// Whether the backup `server` is one which looks at the backend's queue
+    /// once no active server is left: all of them with `option allbackups`,
+    /// the first one without. C: srv_dequeue_to_backups
+    pub fn backup_takes_queue(&self, server: usize) -> bool {
+        self.all_backups || self.members.read().first_backup == Some(server)
+    }
+
     /// Whether `server` is one a backup of which no stream reaches now.
     pub fn is_spare(&self, server: usize) -> bool {
         let members = self.members.read();
@@ -899,8 +908,7 @@ impl Balancer {
     /// The effective weight of a server in its slowstart, in sixteenths
     /// (`cur_eweight`).
     pub fn warming_part(&self, server: usize) -> Option<u32> {
-        let dynamic = self.takes_any_weight() && !matches!(self.algorithm, Algorithm::Sticky);
-        (dynamic && self.load.is_warming(server))
+        (self.warms_in_parts() && self.load.is_warming(server))
             .then(|| self.members.read().all[server].current * self.divisor * SCALE / self.scale)
     }
 

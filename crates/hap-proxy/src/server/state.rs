@@ -12,6 +12,7 @@ use hap_config::proxy::{Caps, Proxy, Server};
 use hap_core::addr::Address;
 use parking_lot::Mutex;
 
+use super::queue::Queues;
 use super::{idle, shutdown};
 use crate::checks::Kind;
 use crate::checks::health::Health;
@@ -360,7 +361,7 @@ fn kind(proxy: &Proxy) -> &'static str {
 fn redistribute(
     proxy: &Proxy,
     state: &ProxyState,
-    queues: &mut crate::server::queue::Queues,
+    queues: &mut Queues,
     at: usize,
     maint: bool,
 ) -> u32 {
@@ -437,9 +438,12 @@ fn requeue(
         || !before.drain && after.drain && !after.maint;
     let load = state.balancer.load();
     let mut queues = state.queues.lock();
-    // One whose slowstart runs is not `SRV_ST_RUNNING`.
+    // One whose slowstart runs is not `SRV_ST_RUNNING`. Only a change of
+    // state takes back what it said of being idle.
     let running = !down(after) && after.warming.is_none();
-    if !running {
+    let was_running = !down(before) && before.warming.is_none();
+    let same_state = before.operational == after.operational && running == was_running;
+    if !running && !same_state {
         queues.not_ready(at);
     }
     // Under the lock, so that a stream which ends gives its slot to none of
@@ -461,15 +465,24 @@ fn requeue(
     } else {
         0
     };
-    // No active server is left: the backups must now serve the queue.
-    if load.backend_queued() != 0 && state.balancer.active_servers() == 0 {
-        for (server, configured) in proxy.servers.live() {
-            if configured.settings.backup {
-                queue::dequeue(state, &mut queues, server);
-            }
+    dequeue_to_backups(proxy, state, &mut queues);
+    requeued
+}
+
+/// With no active server left the backups must serve the backend's queue,
+/// which C looks at on every `srv_update_status`, whatever has changed.
+/// C: srv_dequeue_to_backups
+fn dequeue_to_backups(proxy: &Proxy, state: &ProxyState, queues: &mut Queues) {
+    let load = state.balancer.load();
+    if load.backend_queued() == 0 || state.balancer.active_servers() != 0 {
+        return;
+    }
+    for (server, configured) in proxy.servers.live() {
+        if configured.settings.backup && state.balancer.backup_takes_queue(server) {
+            queue::dequeue(state, queues, server);
+            queues.is_idle(load, server);
         }
     }
-    requeued
 }
 
 /// What the server's state becomes under `change`; `None` if that is nothing.
@@ -860,10 +873,9 @@ fn reweigh(state: &ProxyState, at: usize, settings: &Settings, from_down: bool) 
         state.balancer.load().set_warming(at, None);
         return;
     }
-    let dynamic = state.balancer.takes_any_weight();
     let part = settings
         .warming
-        .filter(|_| dynamic)
+        .filter(|_| state.balancer.warms_in_parts())
         .and_then(|warming| warming_weight(settings.weight, warming, from_down));
     state.balancer.load().set_warming(at, settings.warming);
     match part {
@@ -928,7 +940,16 @@ pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &[u8]) -> (bool, 
         }
     }
     reweigh(state, at, &run.settings(), false);
-    let requeued = queue::dequeue(state, &mut state.queues.lock(), at);
+    let requeued = {
+        let mut queues = state.queues.lock();
+        // `server_recalc_eweight` goes through `srv_update_status` first.
+        dequeue_to_backups(proxy, state, &mut queues);
+        let requeued = queue::dequeue(state, &mut queues, at);
+        // Every step looks at the queue, also with none waiting, and so says
+        // that the server is idle.
+        queues.is_idle(state.balancer.load(), at);
+        requeued
+    };
     let said = over.then(|| {
         let (active, backups) = state.balancer.counts();
         let backup = if backups != 0 && active == 0 {
