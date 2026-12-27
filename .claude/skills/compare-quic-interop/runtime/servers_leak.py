@@ -85,8 +85,17 @@ def run(name, binary):
             ts=[threading.Thread(target=work) for _ in range(20)]
             [t.start() for t in ts]; [t.join() for t in ts]
             time.sleep(.2); marks.append(rss(c))
-        fds=len(os.listdir(f'/proc/{c.pid}/fd')); kinds={}; [kinds.__setitem__(os.readlink(f'/proc/{c.pid}/fd/{x}').split(':')[0], kinds.get(os.readlink(f'/proc/{c.pid}/fd/{x}').split(':')[0],0)+1) for x in os.listdir(f'/proc/{c.pid}/fd')]; print(kinds, 'udp', subprocess.run(f'ss -uanp | grep -c pid={c.pid},',shell=True,capture_output=True,text=True).stdout.strip(), 'tcp', subprocess.run(f'ss -tanp | grep pid={c.pid}, | cut -c1-12 | sort | uniq -c',shell=True,capture_output=True,text=True).stdout)
-        inodes={os.readlink(f'/proc/{c.pid}/fd/{x}')[8:-1] for x in os.listdir(f'/proc/{c.pid}/fd') if os.readlink(f'/proc/{c.pid}/fd/{x}').startswith('socket')}
+        def links():
+            out=[]
+            for x in os.listdir(f'/proc/{c.pid}/fd'):
+                try: out.append(os.readlink(f'/proc/{c.pid}/fd/{x}'))
+                except OSError: pass  # closed meanwhile
+            return out
+        # What is left at once, and once timers and closing connections had their time.
+        later=[(len(links()),rss(c))]
+        for _ in range(4): time.sleep(2); later.append((len(links()),rss(c)))
+        print('descriptors and rss every 2 s after the end', later)
+        open_now=links(); fds=len(open_now); inodes={l[8:-1] for l in open_now if l.startswith('socket')}
         for t in ('udp','tcp'):
             st2={}
             for l in open(f'/proc/net/{t}').read().split('\n')[1:]:
