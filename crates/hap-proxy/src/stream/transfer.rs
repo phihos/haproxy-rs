@@ -2945,6 +2945,7 @@ async fn receive_response<'r>(
     let mut closed = false;
     // Something of the body went on: the filters are asked again before more is parsed.
     let mut made_room = false;
+    let mut reads_on = false;
     let mut head_done = false;
     let mut counted = false;
     let mut rules = ResponseRules::default();
@@ -3057,16 +3058,10 @@ async fn receive_response<'r>(
             closed = true;
         }
         // Behind a rest which filters have left no room for, C reads on before it parses.
-        if head_done
-            && !made_room
-            && !closed
-            && !source.is_done()
-            && filters
-                .as_ref()
-                .is_some_and(|f| f.filters_data(Direction::Response))
-            && !source.top_up(shared.global.tune.bufsize as usize).await
-        {
-            closed = true;
+        // Where room has just been made, C reads on behind the rest before it parses it. The server's end is
+        // only taken once the rest is parsed.
+        if std::mem::take(&mut reads_on) && !closed && !source.is_done() {
+            source.top_up(shared.global.tune.bufsize as usize).await;
         }
         let held_back = filters.as_ref().map_or(0, |f| f.held(Direction::Response));
         let used = stream.response.used() + held_back;
@@ -3085,6 +3080,7 @@ async fn receive_response<'r>(
         let (before, was_done) = (stream.response.used(), source.is_done());
         // The filters are asked again for the room they have made before any more is taken in.
         let asks_again = std::mem::take(&mut made_room) && !closed && !source.is_done();
+        reads_on = asks_again;
         let room = if asks_again { 0 } else { room };
         let parsed = source.parse(&mut stream.response, room, record);
         if stream.response.used() > before || source.is_done() && !was_done {
