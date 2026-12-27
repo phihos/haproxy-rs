@@ -481,6 +481,7 @@ pub(super) async fn receive_response<'r>(
                 .response
                 .status_line()
                 .is_some_and(|line| line.status >= 200)
+            && source.flags().has(MsgFlags::CHNK)
             && source.buffered() > 0
             && source.announced() == 0
             && !source.is_done()
