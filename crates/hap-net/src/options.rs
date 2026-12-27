@@ -55,6 +55,21 @@ impl Probe {
         self.ending.events.report(place, server, event);
     }
 
+    /// `TCP_SAVED_SYN`: the headers of the SYN, which the system gives once
+    /// and only with `TCP_SAVE_SYN` on the listener. Nothing for a connection
+    /// which is over or not of TCP.
+    pub fn saved_syn(&self) -> Option<Vec<u8>> {
+        // Held while the descriptor is used.
+        let ending = self
+            .ending
+            .info
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        ending
+            .is_none()
+            .then(|| sys::saved_syn(self.options.fd).ok())?
+    }
+
     /// `TCP_INFO`, as of now or of the end of the connection, if it has any.
     pub fn tcp_info(&self) -> Option<TcpInfo> {
         // Held while the descriptor is used.

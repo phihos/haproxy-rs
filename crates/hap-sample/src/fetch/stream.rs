@@ -677,7 +677,12 @@ pub(super) const LATER: &[Fetch] = &[
     fetch("fc_sacked", STR_0, Some(check_counter), T::Sint, U::L4CLI, |_, smp, ctx| {
         counter(smp, ctx, ConnInfo::Sacked)
     }),
-    later_fetch("fc_saved_syn", NONE, None, T::Bin, U::L4CLI),
+    fetch("fc_saved_syn", NONE, None, T::Bin, U::L4CLI, |_, smp, ctx| {
+        ctx.saved_syn().is_some_and(|syn| {
+            smp.data = Data::Bin(syn);
+            true
+        })
+    }),
     fetch("fc_src_is_local", NONE, None, T::Bool, U::L4CLI, |_, smp, ctx| {
         let addr = ctx.connection().source;
         local(smp, ctx, addr)

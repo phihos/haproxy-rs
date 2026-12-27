@@ -137,6 +137,24 @@ pub(crate) fn tcp_info(fd: RawFd) -> io::Result<crate::options::TcpInfo> {
     })
 }
 
+pub(crate) fn saved_syn(fd: RawFd) -> io::Result<Vec<u8>> {
+    // C reads into a buffer of `tune.bufsize`; no SYN is longer than this.
+    let mut value = [0u8; 512];
+    let mut len = size_of_val(&value) as libc::socklen_t;
+    // SAFETY: `value` and `len` are valid for writes and `len` holds the size
+    // of `value`.
+    check(unsafe {
+        libc::getsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            libc::TCP_SAVED_SYN,
+            value.as_mut_ptr().cast(),
+            &mut len,
+        )
+    })?;
+    Ok(value[..(len as usize).min(value.len())].to_vec())
+}
+
 pub(crate) fn get_linger(fd: RawFd) -> io::Result<libc::linger> {
     let mut value = libc::linger {
         l_onoff: 0,

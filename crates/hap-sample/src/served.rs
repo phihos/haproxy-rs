@@ -12,7 +12,7 @@
 #[rustfmt::skip]
 pub(crate) const UNANSWERED: &[(&str, &[&str])] = &[
     ("Internal state of the multiplexers and their events (term-events)", &[
-        "bs.debug_str", "fc_saved_syn", "fs.debug_str",
+        "bs.debug_str", "fs.debug_str",
     ]),
 ];
 

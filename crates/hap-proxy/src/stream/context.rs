@@ -439,6 +439,10 @@ impl hap_sample::Context for Stream<'_> {
         tcp_figure(probe?, what)
     }
 
+    fn saved_syn(&self) -> Option<Vec<u8>> {
+        self.session.probe.as_ref()?.saved_syn()
+    }
+
     fn mux(&self, server: bool) -> Option<Option<Mux>> {
         if server {
             self.server_conn.as_ref()?;

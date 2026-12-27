@@ -178,7 +178,7 @@ const ANSWERED: &[(&str, &str)] = &[
     ),
     (
         "the connections, the stream, its timings and the blocks of its messages",
-        "accept_date request_date bc_dst bc_dst_port bc_src bc_src_port bc_http_major bc_nb_streams bc_settings_streams_limit bc_rtt bc_rttvar fc_http_major fc_nb_streams fc_rcvd_proxy fc_settings_streams_limit fc_rtt fc_rttvar fc_fackets fc_lost fc_reordering fc_retrans fc_sacked fc_unacked spoe.engine-id src_is_local dst_is_local fc_src_is_local fc_dst_is_local dst_conn bs.aborted bs.id bs.rst_code fs.aborted fs.id fs.rst_code last_entity last_rule_file last_rule_line term_events txn.id32 waiting_entity internal.htx.data internal.htx.free internal.htx.free_data internal.htx.has_eom internal.htx.nbblks internal.htx.size internal.htx.used internal.htx_blk.data internal.htx_blk.hdrname internal.htx_blk.hdrval internal.htx_blk.size internal.htx_blk.start_line internal.htx_blk.type internal.strm.is_htx",
+        "accept_date request_date bc_dst bc_dst_port bc_src bc_src_port bc_http_major bc_nb_streams bc_settings_streams_limit bc_rtt bc_rttvar fc_http_major fc_nb_streams fc_rcvd_proxy fc_settings_streams_limit fc_rtt fc_rttvar fc_fackets fc_lost fc_reordering fc_retrans fc_sacked fc_saved_syn fc_unacked spoe.engine-id src_is_local dst_is_local fc_src_is_local fc_dst_is_local dst_conn bs.aborted bs.id bs.rst_code fs.aborted fs.id fs.rst_code last_entity last_rule_file last_rule_line term_events txn.id32 waiting_entity internal.htx.data internal.htx.free internal.htx.free_data internal.htx.has_eom internal.htx.nbblks internal.htx.size internal.htx.used internal.htx_blk.data internal.htx_blk.hdrname internal.htx_blk.hdrval internal.htx_blk.size internal.htx_blk.start_line internal.htx_blk.type internal.strm.is_htx",
     ),
 ];
 
@@ -300,7 +300,7 @@ fn acls_log_formats_and_other_conditions() {
     AclSet::parse(&words, &mut env).expect("ACL");
     let words: [&[u8]; 3] = [b"x", b"fs.debug_str", b"1"];
     AclSet::parse(&words, &mut env).expect("fetch in an ACL");
-    let format = b"%[bs.debug_str] %[fc_saved_syn]";
+    let format = b"%[bs.debug_str] %[fs.debug_str]";
     logformat::compile(format, &mut env, 0, val::FE_LOG_END).expect("format");
     assert_eq!(
         env.unanswered,
@@ -308,7 +308,7 @@ fn acls_log_formats_and_other_conditions() {
             "bs.debug_str",
             "fs.debug_str",
             "bs.debug_str",
-            "fc_saved_syn"
+            "fs.debug_str"
         ]
     );
 

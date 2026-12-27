@@ -255,6 +255,13 @@ pub trait Context {
         None
     }
 
+    /// `TCP_SAVED_SYN` of the client's connection: empty without `tcp-ss`
+    /// and after the system has given it once, `None` without a TCP
+    /// connection.
+    fn saved_syn(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     /// What the multiplexer of the client's connection, or with `server` the
     /// server's, says; `None` without a connection, `Some(None)` while there
     /// is no multiplexer yet.
