@@ -190,8 +190,11 @@ reaches which server, `qcur` after every step, counters and log lines must be id
 limits the algorithms (`leastconn` and `random` have draws and are left out). Run it after any change to slots, queues or
 server states. It found that C serves no queue when a server leaves drain or gets a new weight.
 
-- Left to expect: when several queued streams are woken at once (a server going into maintenance), ours logs them before
-  the sessions before have gone, so `%ac`/`%fc` of their lines are higher.
+- Streams woken from a queue at once must each see the connections of those before gone (`%ac`, `%fc`): higher numbers
+  than the reference's mean that something waits between the log line and the end of the session. `tokio::time::timeout`
+  of `Duration::ZERO` around a read waits for a turn of the runtime; `Transport::try_read` does not.
+- Which the reference does first, a write or a log line: `strace -f -tt -s 40` of one request with a `udp@` log server.
+  Its first line comes with the making of the socket, so compare the order, not the times.
 - `retries.py`: the reference dies of `SIGFPE` (`broken ... -8`) where `option redispatch -N` and `retries` add up to a
   modulo by zero. `interim` servers send and close at once: whether C then sees the close with the interim response
   (`0 SD`, no retry) or after it (retried, else `502 SH`) is chance, about 2 in 3 the former; ours always takes the former

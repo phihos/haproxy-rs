@@ -13,6 +13,21 @@
 //!
 //! The phases that nothing fills yet are empty functions in [`phases`], where
 //! their items plug in.
+//!
+//! The end of a request, in C's order (`process_stream()`, `stream_free()`):
+//!
+//! 1. The last bytes go to the client. HTTP/1 and a tunnel hand them to the socket before the log line is made;
+//!    HTTP/2 and HTTP/3 queue them for the connection, whose task runs after the stream's turn, so here the
+//!    line comes first; C's connection may get its turn before the line, with nothing else in between, which
+//!    nobody can tell apart. `option logasap` makes the line before the head goes out.
+//! 2. The server counts its connection no more and gives its slot back (`Stream::release_server`); under
+//!    `strict-maxconn` it keeps the slot until the stream is gone.
+//! 3. The counters of the proxies, then the line ([`Stream::run`]).
+//! 4. What the stream tracks is let go, it leaves `show sess`, and a connection which carries nothing more
+//!    leaves `actconn` and `feconn`.
+//!
+//! Nothing may wait between these, not even for a turn of the runtime: a stream which step 2 has woken from
+//! a queue runs after all of them, and counts neither this one nor its connection (`%ac`, `%fc`).
 
 pub(crate) mod analyse;
 mod captures;
