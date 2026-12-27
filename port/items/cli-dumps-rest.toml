@@ -1,6 +1,6 @@
 title = "show sess in full, set anon in the dumps, and the master's side of the CLI"
 status = "ready"
-priority = 9
+priority = 10
 depends_on = ["cli-dumps", "cli-counters"]
 touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/haproxy/src/master/"]
 subsystems = []
