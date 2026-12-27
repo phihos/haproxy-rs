@@ -116,6 +116,16 @@ There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
 - Lines a script logs while the file is read reach no `log` server; those of `register_init` and later do. A UDP
   socket as `log` target shows which.
 
+## Commands, and the setters while a script loads
+
+- A function of `core.register_cli` runs on the CLI connection's stream: `applet.f`, `sf`, `c`, `sc` and the
+  variables work, proxies are `GLOBAL`, variables stay over the commands of an interactive connection, `req.` cannot
+  be set. Ours answers from `lua/cli_stream.rs`: probe a fetch there before adding it, on a UNIX and a TCP socket.
+- A setter called at the top level of a script acts on the sections above the `lua-load` line. `set_weight` with the
+  server's own weight or 0 ends the reference, so leave those two out of a probe.
+- Redirect a probe to a file: piped through `grep` while `timeout` ends the process, `core.Alert` lines can be lost.
+- `timeout N haproxy & p=$!` gives the pid of `timeout`: for `/proc/$p/status` start haproxy alone.
+
 ## Events and CertCache
 
 - A script which subscribes with a named function per list (server, `PROXY`, `get_patref("virt@map")`) and logs name,
