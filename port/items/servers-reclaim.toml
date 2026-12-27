@@ -1,6 +1,6 @@
 title = "Give back the memory of servers and backends removed at run time"
-status = "ready"
-priority = 8
+status = "active"
+priority = 5
 depends_on = ["cli-servers"]
 touches = ["crates/hap-core/src/slots.rs", "crates/hap-proxy/src/server/dynamic.rs"]
 subsystems = []
