@@ -243,7 +243,19 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
         let before = shared.idle.iter().take(t).filter(|(g, _)| *g == group);
         1 << (before.count() % 64)
     });
+    // A listener is polled by the threads which accept on it.
+    let (group, bit, quic) = match holder {
+        Holder::Listener(at) => {
+            let listener = &shared.listeners[at];
+            let (group, mask) = listener.polled;
+            let owner = listener.owner;
+            let quic = listener.endpoint.datagram && matches!(owner, Owner::Frontend { .. });
+            (group, mask, quic)
+        }
+        _ => (group, bit, false),
+    };
     let handler = match holder {
+        Holder::Listener(_) if quic => "quic_lstnr_sock_fd_iocb",
         Holder::Listener(_) => "sock_accept_iocb",
         _ => "sock_conn_iocb",
     };

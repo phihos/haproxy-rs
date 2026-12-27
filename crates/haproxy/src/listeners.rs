@@ -48,14 +48,14 @@ struct Listener {
     bound: Option<Listening>,
     /// Its place among the listeners in the order of the configuration.
     declared: usize,
-    /// Which of the listeners of its address it is, for one of streams.
+    /// Which of the listeners of its address it is, for one of streams or QUIC.
     member: Option<Member>,
     /// For a listener which shares the socket of another: where that is
     /// declared.
     shares: Option<usize>,
     /// Its address has a listener before this one.
     further: bool,
-    /// C makes this many more listeners of a datagram or `rhttp@` address,
+    /// C makes this many more listeners of a `udp@` or `rhttp@` address,
     /// for its shards and thread groups. Here one socket serves them.
     clones: usize,
     /// What `bind rhttp@` finds of its server.
@@ -170,7 +170,9 @@ fn add(
                 ),
             };
             let mut members: Vec<Option<Member>> = Vec::new();
-            if !endpoint.datagram && protocol != Protocol::Rhttp {
+            // Datagram listeners other than QUIC's are one to an address here.
+            let quic = matches!(protocol, Protocol::Quic4 | Protocol::Quic6);
+            if (!endpoint.datagram || quic) && protocol != Protocol::Rhttp {
                 let made = line_listeners(line, protocol, global);
                 members = made.into_iter().map(Some).collect();
             }

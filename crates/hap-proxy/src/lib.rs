@@ -592,6 +592,20 @@ fn guid_of(
     Some(guid)
 }
 
+/// The thread group of the threads which `accepting` names, and their places in
+/// it.
+fn polled(accepting: &[bool], threads: &[ThreadInfo]) -> (usize, u64) {
+    let mut of = None;
+    let mut mask = 0;
+    for (thread, _) in threads.iter().zip(accepting).filter(|&(_, &a)| a) {
+        if *of.get_or_insert(thread.group) == thread.group {
+            let before = threads.iter().take(thread.index);
+            mask |= 1u64 << (before.filter(|t| t.group == thread.group).count() % 64);
+        }
+    }
+    (of.unwrap_or(0), mask)
+}
+
 /// The `bind` lines, as frontend and place in it, of whose listeners none has
 /// the line's `id`.
 fn lost_ids(planned: &[Planned]) -> std::collections::HashSet<(usize, usize)> {
@@ -759,6 +773,7 @@ pub fn boot(mut setup: Setup, planned: Vec<Planned>) -> Result<Booting, String> 
                 .and_then(shm_stats::listener),
         );
         shared.listeners.push(ListenerState {
+            polled: (0, 0),
             guid,
             owner,
             endpoint,
@@ -912,6 +927,7 @@ impl Booting {
                 listener.endpoint = receiver.endpoint().clone();
                 listener.socket = Mutex::new(receiver.try_clone().ok());
                 listener.netns = receiver.options().netns.clone();
+                listener.polled = polled(&socket.threads, &threads);
                 accepted.push((socket, receiver));
             } else if let Some((place, name, wanted)) = reverse_of(&shared, owner)
                 && let Owner::Frontend { proxy, bind } = owner

@@ -577,7 +577,6 @@ pub(super) fn shards(
             BindShards::Count(number as u32)
         }
     };
-    bind.shards_given = true;
     Ok(())
 }
 

@@ -137,8 +137,6 @@ pub struct BindLine {
     /// `proto`
     pub mux: Option<&'static Mux>,
     pub shards: BindShards,
-    /// A `shards` option said so.
-    pub shards_given: bool,
     pub threads: ThreadSet,
     /// Of reverse HTTP.
     pub nbconn: u32,

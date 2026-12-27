@@ -163,6 +163,9 @@ impl ProxyState {
 
 /// One listening socket.
 pub struct ListenerState {
+    /// The thread group, from 0, and the threads of it which accept, as
+    /// `show fd` has them. Set once the socket is there.
+    pub(crate) polled: (usize, u64),
     pub owner: Owner,
     /// Where it listens.
     pub endpoint: Endpoint,

@@ -347,7 +347,10 @@ pub fn line_listeners(bind: &BindLine, protocol: Protocol, global: &Global) -> V
     };
     let threads = resolved.iter().map(|m| m.count_ones()).sum();
     let spread = resolved.iter().filter(|&&m| m != 0).count() as u32;
-    let ipv6 = matches!(protocol, Protocol::Tcp6 | Protocol::Mptcp6);
+    let ipv6 = matches!(
+        protocol,
+        Protocol::Tcp6 | Protocol::Mptcp6 | Protocol::Quic6
+    );
     let reusable = describe(protocol).1 && global.reuseport && !(ipv6 && global.no_ipv6_reuseport);
     let shards = shard_count(bind.shards, (threads, spread), reusable);
     let shards = if reusable { shards } else { shards.min(1) };
@@ -762,14 +765,6 @@ impl BindLine {
                 self.mux
                     .is_some_and(|m| !matches!(m.name, "h1" | "h2" | "none" | "qmux")),
                 "bind proto",
-            ),
-            // QUIC connections are found on the socket their first datagram
-            // came to.
-            (
-                self.quic_transport
-                    && !matches!(self.shards, BindShards::ByGroup | BindShards::Count(1))
-                    && self.shards_given,
-                "bind shards",
             ),
         ];
         settings
