@@ -1,0 +1,16 @@
+title = "How long a new connection waits on a thread which is busy with others"
+status = "ready"
+priority = 12
+depends_on = ["h2-details"]
+touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/watchdog/"]
+subsystems = []
+upstream = ["src/task.c: process_runnable_tasks(), run_tasks_from_lists()", "src/haproxy.c: run_poll_loop()", "src/listener.c: listener_accept()", "src/mux_h2.c: h2_io_cb(), h2_process()"]
+vtc = []
+details = """
+With many busy connections on one thread, a new connection gets its first bytes later in ours than in C (seen with HTTP/2 and HTTP/1).
+A thread of ours gives each task as much as it can do in one poll, and a new connection is a task behind all of them, several times until it has its answer. C reads one buffer of a connection per wakeup, runs tasks by class (urgent, normal, bulk, heavy) with shares of `tune.runqueue-depth`, and looks at its sockets after each round (`tune.maxpollevents`, `tune.maxaccept`).
+1. A script for it in compare-http-exchanges: HTTP/2, HTTP/1 keep-alive and pipelining, large downloads and uploads, TLS handshakes and QUIC as the busy ones; new connections of each kind, the CLI and a health check as those who wait. Whole frames only: what a full socket left over is sent first.
+2. Find where the time goes: how much one poll does, how many rounds a new connection needs, how often the poller is asked.
+3. Then bound what a task does before it lets others run, about as C does (a buffer per turn), and let accepting and new connections go ahead of what is busy if C's classes do. No waiting time may come from it when nothing else runs.
+Proof: the script's medians and longest times near C's in a release build; requests per second and CPU per request not worse (the load tools of the skill, builds alternating); the timeouts of timeouts.py as before.
+"""

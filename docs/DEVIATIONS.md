@@ -22,6 +22,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
 - QUIC to servers: TLS_AES_128_GCM_SHA256 is always offered, last, because rustls takes the cipher of the Initial packets from the list it offers; no crypto provider can avoid that (rustls pull request 3554 separates the two). A connection which agrees on it although the `server` line leaves it out fails.
 - QUIC to servers: a rustls connection cannot change its version, so `version_information` offers a server only the version in use, not V1, V2 and draft29.
 - Tasks have no priority here: `set-nice` and `nice` are read and change nothing; `tune.max-rules-at-once` neither, rules run through without a pause.
+- `tune.h2.fe.max-concurrent-streams rq-load`: the load is the number of our own tasks waiting on the thread. C starts with a peak of its own tasks which fades, so an idle C with a limit below about 9 offers fewer streams at first, ours all of them.
 
 ## Where the reference has no result to copy
 
