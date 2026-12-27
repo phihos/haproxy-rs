@@ -29,6 +29,8 @@ pub(super) struct Host {
     pub(super) bind: usize,
     /// What the ClientHello chose, for the fetches and the logs.
     pub(super) chosen: Option<Chosen>,
+    /// The same once the session has what it wants of it.
+    pub(super) served: Option<Chosen>,
     /// The ClientHello as records of TLS over TCP carry it, which is what the
     /// fetches read.
     pub(super) hello: Vec<u8>,

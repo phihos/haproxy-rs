@@ -392,6 +392,7 @@ pub struct Chosen {
     /// The handshake fails once the server's flight has been sent: the
     /// certificate was made for it with parameters OpenSSL refuses.
     pub fails: bool,
+    _last_session: Option<Arc<resume::Last>>,
 }
 
 /// OpenSSL takes a certificate with an Ed25519 key under the suites with
@@ -1382,6 +1383,7 @@ impl Server {
             // QUIC has its own limit: the flow control of the streams.
             config.max_early_data_size = if quic { u32::MAX } else { *most };
         }
+        let last = (quic && !context.tickets).then(|| resume::Last::new(self.sessions.clone()));
         config.session_storage = Arc::new(resume::View {
             sessions: self.sessions.clone(),
             kept: kept.clone(),
@@ -1389,6 +1391,7 @@ impl Server {
             early_age: early
                 .as_ref()
                 .and_then(|(_, hello)| crate::hello::ticket_age(hello)),
+            last: last.clone(),
         });
         if context.tickets && early.is_none() {
             config.ticketer = Arc::new(resume::Tickets {
@@ -1434,6 +1437,7 @@ impl Server {
                 None => instance.name.clone(),
             },
             group: agreed,
+            _last_session: last,
         };
         Ok((chosen, without_aes128))
     }

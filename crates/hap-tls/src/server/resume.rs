@@ -125,6 +125,11 @@ impl Sessions {
         true
     }
 
+    /// Its place in `order` is stale, as that of a replaced one.
+    fn remove(&self, key: &[u8]) {
+        self.lock().by_key.remove(key);
+    }
+
     pub(super) fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.lookups.fetch_add(1, Ordering::Relaxed);
         let found = self
@@ -174,6 +179,35 @@ impl Kept {
     }
 }
 
+/// The session of a connection's last ticket, which goes when the connection
+/// does: OpenSSL removes it for one which ends without `close_notify`, as
+/// every QUIC one does.
+pub(super) struct Last {
+    sessions: Arc<Sessions>,
+    key: Mutex<Option<Vec<u8>>>,
+}
+
+impl Last {
+    pub(super) fn new(sessions: Arc<Sessions>) -> Arc<Last> {
+        Arc::new(Last {
+            sessions,
+            key: Mutex::default(),
+        })
+    }
+
+    fn key(&self) -> MutexGuard<'_, Option<Vec<u8>>> {
+        self.key.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Last {
+    fn drop(&mut self) {
+        if let Some(key) = self.key().take() {
+            self.sessions.remove(&key);
+        }
+    }
+}
+
 /// The cache as one context of a connection sees it.
 pub(super) struct View {
     pub sessions: Arc<Sessions>,
@@ -181,6 +215,9 @@ pub(super) struct View {
     pub allowed: Allowed,
     /// The `obfuscated_ticket_age` of a client which sends early data.
     pub early_age: Option<u32>,
+    /// Told the key of every session which is kept. rustls lets go of this
+    /// view with the handshake, so the connection holds it too.
+    pub last: Option<Arc<Last>>,
 }
 
 /// How far the age a client gives for its ticket may be below ours, and what
@@ -216,6 +253,9 @@ impl StoresServerSessions for View {
     fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
         if !(self.allowed)() {
             return false;
+        }
+        if let Some(last) = &self.last {
+            *last.key() = Some(key.clone());
         }
         self.sessions.put(key, self.kept.wrap(&value))
     }
@@ -430,7 +470,25 @@ mod tests {
             kept: kept(context),
             allowed: Arc::new(|| true),
             early_age: None,
+            last: None,
         }
+    }
+
+    #[test]
+    fn a_connection_may_take_its_last_session_with_it() {
+        let sessions = Arc::new(Sessions::new(3, 0));
+        let last = Last::new(sessions.clone());
+        let ending = View {
+            last: Some(last.clone()),
+            ..view(&sessions, 1)
+        };
+        assert!(ending.put(vec![1], vec![1]));
+        assert!(ending.put(vec![2], vec![2]));
+        drop(ending);
+        assert_eq!(view(&sessions, 1).get(&[2]), Some(vec![2]));
+        drop(last);
+        assert_eq!(view(&sessions, 1).get(&[1]), Some(vec![1]));
+        assert_eq!(view(&sessions, 1).get(&[2]), None);
     }
 
     #[test]

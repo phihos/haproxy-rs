@@ -313,6 +313,7 @@ fn connection(new: &New) -> Connection<Mux, Host> {
         proxy: new.proxy,
         bind: new.bind,
         chosen: None,
+        served: None,
         hello: Vec::new(),
         answer: Vec::new(),
     };
@@ -365,6 +366,8 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         sent: std::mem::take(&mut host.answer),
     };
     let data = crate::tls::data(shared, &transcript, chosen.as_ref(), quic.tls(), true);
+    // What goes with the connection lasts as long as it does.
+    quic.host().served = chosen;
     let mut session = Session {
         early: None,
         frontend: new.proxy,
@@ -604,6 +607,9 @@ impl Task {
                     }
                 }
                 Event::PeerClosed(error) => {
+                    // C releases a connection the peer closes at once, and
+                    // with it what goes with it.
+                    quic.host().served = None;
                     if !error.application {
                         self.new.frontend.peer_error(error.code);
                     } else if conn.app.is_some() {
