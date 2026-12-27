@@ -410,6 +410,10 @@ impl<'a, R: Recorder> Run<'a, R> {
             // One of the server's goes on without the stream.
             if !std::mem::take(&mut self.pooled) {
                 server.abort();
+            } else if let Some(Handle::H2(stream)) = &stream {
+                // C shuts the writing side only, silently, which says nothing
+                // of a stream whose request has gone (`h2_do_shutw`).
+                stream.leave_unshut();
             }
             drop(stream);
         }
