@@ -399,7 +399,8 @@ def drawn(seed, count):
         if how == "act":
             return ("act", actions())
         if how in ("late", "later"):
-            return ("late", {"late": 0.15, "later": 0.9}[how], actions())
+            # Times are printed in tenths of a second: keep clear of the halves.
+            return ("late", {"late": 0.12, "later": 0.9}[how], actions())
         if how == "split":
             return ("split", r.choice([1, 3, 7, 20]), actions())
         if how == "disconnect":
@@ -442,6 +443,10 @@ def drawn(seed, count):
             extra = {}
             if r.random() < 0.1:
                 extra = {"abort": 0.1, "reset": r.random() < 0.5}
+            # A connection the agent or the proxy ends is still there when the client has its answer: whether the
+            # next request finds it goes by timing.
+            if i:
+                steps.append(("sleep", 0.1))
             steps.append(get(r.choice(["a", "b", "v" * 300, ""]) + str(i), **extra))
         case("rnd%03d" % number, steps=steps, **kw)
 
