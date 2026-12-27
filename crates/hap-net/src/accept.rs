@@ -1,10 +1,12 @@
 //! Accepting connections.
 
 use std::io;
+use std::os::fd::AsFd as _;
 use std::os::fd::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hap_core::addr::Address;
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use socket2::Socket;
 use tokio::io::Interest;
 use tokio::io::unix::{AsyncFd, AsyncFdReadyGuard};
@@ -138,6 +140,18 @@ impl Pending<'_> {
                 peer,
             })
         }))
+    }
+
+    /// Whether nothing waits after all, as tokio's readiness may still say
+    /// once the last connection has been taken. It then waits for the next.
+    pub fn is_spent(&mut self) -> bool {
+        let fd = self.listener.io.get_ref().as_fd();
+        let mut fds = [PollFd::new(fd, PollFlags::POLLIN)];
+        let spent = poll(&mut fds, PollTimeout::ZERO) == Ok(0);
+        if spent {
+            self.guard.clear_ready();
+        }
+        spent
     }
 
     /// Like [`Pending::accept`], for a connection which another thread may

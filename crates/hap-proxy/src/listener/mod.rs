@@ -21,13 +21,15 @@ use hap_net::{
     AcceptAction, AcceptError, AcceptOptions, ClientOptions, Detached, Listener, Peer, Pending,
     Receiver,
 };
+use tokio::sync::watch;
 use tokio::task::{spawn_local, yield_now};
 
 use crate::watchdog::watched;
 use tokio::time::{Instant, sleep};
 
+use crate::runtime::counters::{LIMITED_BY_RATE, LIMITED_BY_ROOM};
 use crate::runtime::hard_stopped;
-use crate::runtime::{Shared, Status, ThreadInfo};
+use crate::runtime::{Shared, State, Status, ThreadInfo};
 use crate::session::{self, ClientMux, Session};
 use crate::stream::options;
 use crate::trace::session as trace;
@@ -225,13 +227,33 @@ pub(crate) fn admit(
     Ok((slot, Some(Arriving::new(shared, proxy))))
 }
 
+/// Whether the frontend and the process have room for one more connection.
+pub(crate) fn has_room(shared: &Shared, proxy: usize) -> bool {
+    let frontend = shared.states[proxy].connections.load(Ordering::Relaxed);
+    let process = shared.connections.load(Ordering::Relaxed);
+    let limit = shared.max_connections.load(Ordering::Relaxed);
+    let full = |held: u32, limit: u32| limit != 0 && held >= limit;
+    !full(frontend, shared.frontend_limit(proxy)) && !full(process, limit)
+}
+
+/// Notes in the listener's counters that it left no room, as C's does on
+/// finding none (`limit_listener`).
+fn note_room(shared: &Shared, socket: &Socket) {
+    if let Owner::Frontend { proxy, .. } = socket.owner {
+        let full = !has_room(shared, proxy);
+        let mut counters = shared.listeners[socket.at].counters.lock();
+        counters.limited &= !LIMITED_BY_ROOM;
+        counters.limited |= u8::from(full) * LIMITED_BY_ROOM;
+    }
+}
+
 /// Counts the pending connection and accepts it, if the limits allow. The lock
 /// keeps other threads from seeing counts taken for a connection that another
 /// one gets.
 fn accept(
     shared: &Arc<Shared>,
     socket: &Socket,
-    pending: Pending<'_>,
+    mut pending: Pending<'_>,
     options: &AcceptOptions,
 ) -> Taken {
     let _one_at_a_time = shared.accepting.lock();
@@ -243,9 +265,14 @@ fn accept(
     if let Some((proxy, bind)) = frontend
         && let Some(wait) = rate_wait(shared, proxy, bind)
     {
+        // As C, which only finds itself limited when a connection waits.
+        if pending.is_spent() {
+            return Taken::Nothing;
+        }
         return Taken::Limited(wait);
     }
     let Some(counts) = Counts::take(shared, socket) else {
+        note_room(shared, socket);
         return Taken::Full;
     };
     match pending.accept_detached(options) {
@@ -253,6 +280,7 @@ fn accept(
             shared.jobs.fetch_add(1, Ordering::AcqRel);
             // While no other thread holds counts it may give back.
             count(shared, socket);
+            note_room(shared, socket);
             let arriving = frontend.map(|(proxy, _)| Arriving::new(shared, proxy));
             let slot = Slot {
                 shared: shared.clone(),
@@ -390,6 +418,23 @@ fn throttled(shared: &Shared, tls: bool) -> Option<Duration> {
         .max()
 }
 
+/// Leaves the connections of `socket` waiting for `wait`, as a limit on a rate
+/// asks, or until the state of the proxies changes.
+async fn limited(
+    shared: &Shared,
+    socket: &Socket,
+    wait: Duration,
+    state: &mut watch::Receiver<State>,
+) {
+    let counters = &shared.listeners[socket.at].counters;
+    counters.lock().limited |= LIMITED_BY_RATE;
+    tokio::select! {
+        () = sleep(wait) => {}
+        _ = state.changed() => {}
+    }
+    counters.lock().limited &= !LIMITED_BY_RATE;
+}
+
 /// Watches the socket for connections. It is done again after `disable
 /// frontend`, and where the listener is stale although this thread has not seen
 /// the frontend paused: `enable frontend` may follow at once.
@@ -453,20 +498,13 @@ pub async fn run(
             }
             continue;
         }
-        if let Owner::Frontend { proxy, bind } = socket.owner {
+        if let Owner::Frontend { proxy, .. } = socket.owner {
             match shared.states[proxy].status() {
                 // A paused proxy may have a listener which is not: one which
                 // could be resumed when others could not.
                 Status::Open | Status::Paused => {}
                 // The socket goes with the last thread's descriptor.
                 Status::Stopped => return,
-            }
-            if let Some(wait) = rate_wait(&shared, proxy, bind) {
-                tokio::select! {
-                    () = sleep(wait) => {}
-                    _ = state.changed() => {}
-                }
-                continue;
             }
         }
         if held.is_none() {
@@ -504,10 +542,7 @@ pub async fn run(
                 continue;
             }
             Taken::Limited(wait) => {
-                tokio::select! {
-                    () = sleep(wait) => {}
-                    _ = state.changed() => {}
-                }
+                limited(&shared, &socket, wait, &mut state).await;
                 continue;
             }
             Taken::Full => {

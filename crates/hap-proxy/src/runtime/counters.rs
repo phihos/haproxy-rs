@@ -199,6 +199,12 @@ impl std::ops::AddAssign for Bytes {
     }
 }
 
+/// A rate keeps the listener waiting.
+pub const LIMITED_BY_RATE: u8 = 1;
+/// The last connection it accepted left no room for another, at the frontend
+/// or in the process.
+pub const LIMITED_BY_ROOM: u8 = 2;
+
 /// Of a frontend or a listener (`struct fe_counters`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Frontend {
@@ -219,6 +225,9 @@ pub struct Frontend {
     /// And HTTP/2.
     pub h2_sessions: u64,
     pub h3_sessions: u64,
+    /// Of a listener, why it takes no connection (`LI_LIMITED`):
+    /// [`LIMITED_BY_RATE`] and [`LIMITED_BY_ROOM`].
+    pub limited: u8,
     /// What HTTP/2 connections count, in the order of their columns.
     pub h2: [u64; H2_COUNTERS],
     /// What its HTTP/1 connections have received and sent through pipes.
@@ -275,7 +284,11 @@ impl Frontend {
     }
 
     pub fn reset(&mut self) {
-        *self = Frontend::default();
+        let limited = self.limited;
+        *self = Frontend {
+            limited,
+            ..Frontend::default()
+        };
     }
 }
 
