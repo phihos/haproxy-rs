@@ -395,6 +395,7 @@ impl Certificate {
     pub fn parse(der: &[u8]) -> Result<Self, DerError> {
         let (content, indefinite) = der::outer(der)?;
         let mut certificate = Der::new(content);
+        der::more(&certificate, indefinite)?;
         let mut tbs = certificate.enter(der::SEQUENCE)?;
         let version = match tbs.optional(context(0))? {
             Some(wrapper) => {
@@ -425,7 +426,9 @@ impl Certificate {
             inner.end_explicit()?;
         }
         tbs.end()?;
+        der::more(&certificate, indefinite)?;
         let signature = algorithm_identifier(&mut certificate)?;
+        der::more(&certificate, indefinite)?;
         certificate.expect(der::BIT_STRING)?;
         if indefinite {
             return Err(DerError::MissingEoc);
@@ -635,6 +638,7 @@ fn time(from: &mut Der) -> Result<Time, DerError> {
 pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
     let (content, indefinite) = der::outer(der)?;
     let mut list = Der::new(content);
+    der::more(&list, indefinite)?;
     let mut tbs = list.enter(der::SEQUENCE)?;
     tbs.optional(der::INTEGER)?;
     algorithm_identifier(&mut tbs)?;
@@ -662,7 +666,9 @@ pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
         inner.end_explicit()?;
     }
     tbs.end()?;
+    der::more(&list, indefinite)?;
     algorithm_identifier(&mut list)?;
+    der::more(&list, indefinite)?;
     list.expect(der::BIT_STRING)?;
     if indefinite {
         return Err(DerError::MissingEoc);

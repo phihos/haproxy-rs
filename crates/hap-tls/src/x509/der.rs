@@ -98,6 +98,16 @@ pub fn outer(der: &[u8]) -> Result<(&[u8], bool), DerError> {
     }
 }
 
+/// An outer SEQUENCE of indefinite length that has run out of data lacks its
+/// end marker, not a field.
+pub fn more(rest: &Der, indefinite: bool) -> Result<(), DerError> {
+    if indefinite && rest.is_empty() {
+        Err(DerError::MissingEoc)
+    } else {
+        Ok(())
+    }
+}
+
 /// The content of a string in the place of `value`, which BER lets come in
 /// pieces; OpenSSL does not mind of what kind those are (`asn1_collect()`).
 pub fn string(value: Value, depth: u8) -> Result<Vec<u8>, DerError> {
