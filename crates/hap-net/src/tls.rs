@@ -136,9 +136,15 @@ pub struct EarlyData {
     /// Shared with what the fetches are told.
     pub complete: Arc<AtomicBool>,
     completed: Notify,
+    failed: AtomicBool,
 }
 
 impl EarlyData {
+    /// The handshake ended without completing: the connection has an error.
+    pub fn has_failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+
     pub fn is_complete(&self) -> bool {
         self.complete.load(Ordering::Acquire)
     }
@@ -424,6 +430,9 @@ impl Tls {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        if let (Outcome::Failed(_), Some(taken)) = (&outcome, &self.taken) {
+            taken.failed.store(true, Ordering::Release);
+        }
         self.deaf = matches!(outcome, Outcome::Failed(_))
             && pending
                 .client

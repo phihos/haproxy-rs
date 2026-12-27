@@ -225,7 +225,14 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn connection_error(&self) -> Option<ConnectionError> {
-        Some(crate::log::connection_error(ErrorCode::None))
+        // A handshake which early data had overtaken may fail under a stream.
+        let failed = self.session.early.as_ref().is_some_and(|e| e.has_failed());
+        let code = if failed {
+            ErrorCode::SslHandshake
+        } else {
+            ErrorCode::None
+        };
+        Some(crate::log::connection_error(code))
     }
 
     fn local_time(&self, seconds: i64) -> LocalTime {
