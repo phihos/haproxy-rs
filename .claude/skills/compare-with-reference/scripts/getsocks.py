@@ -74,7 +74,7 @@ def run(binary, how, binds, level):
 
 ADMIN = "level admin expose-fd listeners"
 CASES = [("close", 1, ADMIN), ("shut", 1, ADMIN), ("count-then-close", 1, ADMIN), ("never-ack", 1, ADMIN),
-         ("never-ack", 300, ADMIN), ("one-then-close", 300, ADMIN), ("all", 300, ADMIN), ("all", 1, "level admin")]
+         ("count-then-close", 300, ADMIN), ("never-ack", 300, ADMIN), ("one-then-close", 300, ADMIN), ("all", 300, ADMIN), ("all", 1, "level admin")]
 
 
 def main():
