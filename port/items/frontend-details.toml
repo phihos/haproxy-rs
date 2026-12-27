@@ -1,12 +1,13 @@
-title = "Frontends: shards, thread placement"
-status = "ready"
-priority = 9
+title = "Frontends: keywords -dK lacks, bind options that refuse, shards, thread placement"
+status = "active"
+priority = 6
 depends_on = ["h1-connections", "process-signals", "listener-spread"]
-touches = ["crates/hap-proxy/src/listener/shards.rs"]
+touches = ["crates/hap-proxy/src/listener/", "crates/haproxy/src/listeners.rs", "crates/hap-config/src/registry.rs"]
 subsystems = []
 upstream = ["src/listener.c, src/protocol.c: shards, thread sets", "src/cpu_topo.c, src/thread.c"]
 vtc = []
 details = """
+First what -dKall lacks though it works or belongs here (port/parity/missing-keywords.json): the 20 words of the section acme, `bind namespace`, then `nice`, `cc` and `tcp-ss` on bind lines. A word is listed only once it has its effect; for each, run it on the reference and ours.
 `bind ... shards` and `thread`, tcp-ut, defer-accept, tfo and mptcp on bind lines, how connections spread over threads compared with C (ours gives most
 sequential clients to one thread), cpu-map, cpu-policy, numa settings and ulimits that have no effect today.
 One queue per backend and server serves all thread groups; C has one per group, so the order across groups can differ.
