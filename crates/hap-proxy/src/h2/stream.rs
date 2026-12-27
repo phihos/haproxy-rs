@@ -860,13 +860,16 @@ pub async fn serve(
     if gone && !malformed {
         stream.abandoned_by_client(complete);
     }
+    // `mode haterm` never shuts a request's side, which the others do once
+    // the response is complete.
+    let haterm = stream.shared.proxies[stream.session.frontend].haterm;
     let outcome = stream.run(&mut client).await;
-    detach(&link, sid, client.kill, outcome);
+    detach(&link, sid, client.kill, outcome, haterm);
 }
 
 /// The stream of the application is over (`h2_shut`, `h2_detach`): the client
 /// is told how, if it does not know.
-fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome) {
+fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome, haterm: bool) {
     let mut conn = link.borrow_mut();
     let conn = &mut *conn;
     if let Outcome::Drop(ttl) = outcome {
@@ -902,9 +905,10 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome) {
             }
         }
         // The response is complete and the request is not: it is not wanted.
-        if conn
-            .streams
-            .get(&sid)
+        if !haterm
+            && conn
+                .streams
+                .get(&sid)
             .is_some_and(|s| s.state == State::HalfClosedLocal)
         {
             conn.end_reset(sid, ErrorCode::NoError);
