@@ -1,5 +1,5 @@
 title = "SPOE: idle connections shared between threads, and what was not compared"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["spoe-runtime"]
 touches = ["crates/hap-proxy/src/spop/"]
