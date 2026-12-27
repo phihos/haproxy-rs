@@ -181,6 +181,7 @@ CASES.update({
  "logbe-usesrc-addr": logbe_case("source 127.0.0.8 usesrc 127.0.0.6\n    server c tcp@127.0.0.1:9002"),
  "chk-usesrc-hdr": checks("    server s 127.0.0.1:9002 source 127.0.0.9 usesrc hdr_ip(x)\n"),
 })
+def addresses(): return {t:sorted({a for a,p,d,s in v}) for t,v in seen.items()}
 open(f"{T}/spoe.conf","w").write("""[agent]
 spoe-agent a
     messages m
@@ -207,12 +208,6 @@ for use in ("", "source 127.0.0.9","source 127.0.0.9 usesrc client","source 127.
     port=9001 if "md5" in use else 9002
     CASES["spoe "+use]=spoe(f"server s 127.0.0.1:{port} {use}")
     CASES["fcgi "+use]=fcgi(f"server s 127.0.0.1:{port} {use} proto fcgi")
-ONLY=sys.argv[3:]
-for n,f in CASES.items():
-    if ONLY and n not in ONLY: continue
-    a=f(BINS[0]); time.sleep(0.2); b=f(BINS[1])
-    print("==",n,"same" if a==b else "DIFF",flush=True)
-    if a!=b or os.environ.get("SHOW"): print(" R",a,"\n O",b)
 ONLY=sys.argv[3:]
 differing=[]
 try:
