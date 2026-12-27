@@ -14,7 +14,8 @@ def run(exe, cfg, reqs, files={}):
     d=tempfile.mkdtemp(prefix="rules-rt-")
     p,p2=port(),port()
     for name, text in files.items():
-        open(d+"/"+name,"w").write(text)
+        os.makedirs(os.path.dirname(d+"/"+name), exist_ok=True)
+        open(d+"/"+name,"w").write(text.replace("{d}",d))
     open(d+"/c.cfg","w").write(cfg.replace("{d}",d).replace("{p2}",str(p2)).replace("{p}",str(p)))
     out=open(d+"/out","w+")
     first=cfg.split("\n",1)[0]
@@ -291,7 +292,7 @@ frontend f
     default_backend b
 backend b
     server s 127.0.0.1:1
-""", ["GET /", "sleep:0.5"], {"s.lua": 'core.register_action("wait", {"tcp-req"}, function(txn) core.msleep(2000) end)\n'})
+""", ["GET / HTTP/1.0\\r\\n\\r\\n", "sleep:0.5"], {"s.lua": 'core.register_action("wait", {"tcp-req"}, function(txn) core.msleep(2000) end)\n'})
 
 # hlua.c: what CertCache.set refuses
 def pem():
@@ -306,12 +307,33 @@ CASES["lua-certcache-refusals"] = (HEAD.replace("global\n", "global\n    tune.lu
     bind 127.0.0.1:{p} ssl crt {d}/c.pem
 """, ["sleep:0.3"], {"c.pem": pem(), "s.lua": """core.register_task(function()
   local d = debug.getinfo(1, "S").source:match("@(.*)/")
-  for _, t in ipairs({{}, {filename = d .. "/none"}, {filename = d .. "/c.pem", zz = "1"}, {filename = d .. "/c.pem", crt = "junk"}}) do
+  for _, t in ipairs({{}, {filename = d .. "/none"}, {filename = d .. "/c.pem", zz = "1"}, {filename = d .. "/c.pem", key = "junk"}}) do
     local ok, e = pcall(CertCache.set, t)
     core.Info(tostring(ok) .. " " .. tostring(e))
   end
 end)
 """})
+
+
+# hlua.c: a subscription whose handler falls behind
+CASES["lua-event-queue-full"] = (HEAD.replace("global\n", "global\n    tune.lua.bool-sample-conversion normal\n    lua-load {d}/s.lua\n", 1)
+                                 + """frontend f
+    bind 127.0.0.1:{p}
+    http-request return status 200
+backend b
+    server s 127.0.0.1:1
+""", ["cli:" + ";".join(["disable server b/s;enable server b/s"] * 70), "sleep:0.5"],
+                                 {"s.lua": 'core.event_sub({"SERVER_ADMIN"}, function(event, data, sub) core.msleep(3000) end)\n'})
+
+
+# hlua.c: lua-load-per-thread with a relative file and no directory to start from: a script before it removed the one
+# which `default-path` moved into
+CASES["lua-per-thread-directory-gone"] = ("""global
+    tune.lua.bool-sample-conversion normal
+    default-path origin {d}/e
+    lua-load {d}/rm.lua
+    lua-load-per-thread x.lua
+""", [], {"e/keep": "", "rm.lua": 'os.remove("{d}/e/keep") os.remove("{d}/e")\n'})
 
 
 def main():
