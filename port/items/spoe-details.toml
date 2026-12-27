@@ -12,4 +12,5 @@ Compare with compare-spoe: TLS, unix sockets, PROXY protocol and socks4 to agent
 From vars-scopes: `psess.`, `ptxn.`, `preq.` and `pres.` read in the stream of an agent give nothing; in C they are the variables of the stream which asks (hap-sample/src/vars.rs, `VarDesc::parent`).
 The random cases (rnd* of compare-spoe) differ in 1 to 4 of 24 (runtime sample, seeds 5519000: rnd008, rnd009; 23000: rnd012, rnd015), and in some runs fewer than half reach the agent: make the generator reach it more often, then sort the differing ones of 100 by cause.
 From overtaken-requests, not looked at: the back-filter case (`smax` 2 against 1), and rnd005 of SPOE_RANDOM=33310000, where one side makes a third connection.
+From the running proxy's sample: compare.py seed 72784000 case rnd003.
 """

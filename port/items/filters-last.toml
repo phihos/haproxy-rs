@@ -12,4 +12,5 @@ Left by filters-ends (skill compare-filters: random_filters.py, load.py).
 2. Cases of random_filters.py (seed case): 51737 98 (response) and 424242 40, one more round of response payload calls in ours; 51737 93, two more tcp response rounds in C; 6100 37, 76 and 86, more `forward` calls in C; 424242 62 (`set - both`, offset out of range), C answers PH and the server gets data, ours PR and nothing; 615243 29, the log's state is `sD` in C and `--` in ours; 84300 72, the request byte count of the log is off by 8; 93100 1, 6, 36, 59, 84 and 94, not sorted by cause.
 3. Not looked at: boundaries of FastCGI STDIN records, HEAD with `remove`, `msg:may_recv()` with a full buffer, held bytes against the room for reading on HTTP/2 and HTTP/3.
 4. A unit test for a held tcp stream which nothing can move (`stuck` in tcp/filtering.rs).
+From the running proxy's sample: random_filters.py seed 72784000 case 1 (tcp probe: the order of "A#1 tcp req" and "B#1 tcp res") and case 11 (bodies limit 3 on the request, HEAD with an empty chunked body and a trailer: C answers 500, ours 200).
 """

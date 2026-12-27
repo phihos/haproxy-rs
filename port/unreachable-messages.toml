@@ -822,7 +822,7 @@
 "src/pool.c: pools_register_build_options: *" = "there are no memory pools: ours does not say it for a replaced allocator (docs/DEVIATIONS.md, -dM)"
 "src/proto_quic.c: quic_test_socketopts: *Fatal error*" = "only the way of starting says it: skills/compare-with-reference/scripts/launch.py, case no-descriptor-for-a-socket"
 "src/proto_quic.c: quic_test_socketopts: Your platform*" = "needs a kernel without IP_PKTINFO or UDP_SEGMENT, which Linux 4.18 and later have"
-"src/proto_sockpair.c: sockpair_bind_receiver: not enough free sockets*" = "only the way of starting says it: skills/compare-with-reference/scripts/launch.py, case inherited-sockpair-above-maxsock"
+"src/proto_sockpair.c: sockpair_bind_receiver: %s for *" = "only the way of starting says it: skills/compare-with-reference/scripts/launch.py, case inherited-sockpair-above-maxsock"
 "src/proto_tcp.c: tcp_connect_server: *source address*" = "only running says it: skills/compare-with-reference/scripts/runtime_messages.py, case connect-source-not-local"
 "src/proto_tcp.c: tcp_connect_server: *tproxy*" = "only running says it: skills/compare-with-reference/scripts/runtime_messages.py, case connect-tproxy-source-taken"
 "src/proto_quic.c: quic_connect_server: Cannot bind to source*" = "only running says it: skills/compare-with-reference/scripts/runtime_messages.py, case quic-connect-source-not-local"
