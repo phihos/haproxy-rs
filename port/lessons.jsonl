@@ -186,3 +186,4 @@
 {"item": "tls-algorithms-more", "refusals": {}, "lesson": "Check an advisory's 'Patched' line at rustsec.org/advisories/<id>.html against the version in Cargo.lock before a crate is refused or taken: rsa 0.10 is past the one everybody quotes."}
 {"item": "blocked-traffic", "refusals": {"VTC fail": 1}, "lesson": "A watch that can end the process is judged by what ours computes in one piece and C does not: list C's yielding handlers and exempt them at the dispatcher, not one by one."}
 {"item": "balance-details", "refusals": {}, "lesson": "An implementer silent for an hour is asked to commit and hand in what is proven: it did within minutes, and the rest of the item fitted two open ones."}
+{"item": "status-101", "refusals": {}, "lesson": "Two scripted cases must never share a port: a late connection of one shows up as a difference of the other."}
