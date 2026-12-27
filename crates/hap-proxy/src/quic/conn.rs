@@ -673,7 +673,6 @@ impl Task {
         if quic.stream_datagrams() > 0 {
             conn.paced = quic.stream_datagrams();
         }
-        quic.streams().stamp(time.ms);
         if let Some(account) = &mut conn.account {
             account.update(quic);
         }

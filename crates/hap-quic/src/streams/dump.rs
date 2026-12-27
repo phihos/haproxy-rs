@@ -54,13 +54,6 @@ pub struct Descriptor {
 }
 
 impl Mux {
-    /// Notes when the descriptors which are new were made.
-    pub fn stamp(&mut self, now_ms: u32) {
-        for desc in self.tx.values_mut() {
-            desc.born.get_or_insert(now_ms);
-        }
-    }
-
     /// The bytes of send buffers which count against the window.
     pub fn buffered(&self) -> u64 {
         self.in_flight
@@ -131,7 +124,7 @@ impl Mux {
             .map(|(&id, desc)| Descriptor {
                 id,
                 flags: u32::from(desc.released()) | u32::from(desc.wait_fin) << 1,
-                born: desc.born.unwrap_or_default(),
+                born: desc.born,
                 buffers: desc.buffers(),
                 stream: self.dump_stream(id).filter(|_| !desc.released()),
             })

@@ -20,6 +20,9 @@ pub trait Streams {
     /// What a sent packet carried: comes back acknowledged or lost.
     type Record: Clone + std::fmt::Debug;
 
+    /// The time of what follows, in milliseconds.
+    fn set_time(&mut self, _now_ms: u32) {}
+
     /// The peer's transport parameters are known: the flow control limits.
     fn peer_parameters(&mut self, peer: &TransportParameters);
 

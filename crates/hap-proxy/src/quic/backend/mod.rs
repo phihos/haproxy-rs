@@ -327,7 +327,6 @@ impl Conn {
         if quic.stream_datagrams() > 0 {
             self.paced = quic.stream_datagrams();
         }
-        quic.streams().stamp(time.ms);
         if let Some(account) = &mut self.account {
             account.update(quic);
         }
@@ -406,6 +405,8 @@ pub(crate) fn attach(server: &Rc<Server>, link: &Link, thread: ThreadInfo) -> Op
         return None;
     }
     let mux = conn.quic.streams();
+    // The connection may have been idle since its last datagram.
+    mux.set_time(now(server.shared()).ms);
     let id = mux.open(true).ok()?;
     mux.attach(id);
     let (rx, _) = conn.h3.open(id);

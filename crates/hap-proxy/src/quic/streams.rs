@@ -5,6 +5,7 @@
 //! qcc_app_shutdown; h3.c: h3_attach, h3_finalize
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -335,15 +336,15 @@ impl App {
                     super::hq::Request::Truncated => {
                         // What C writes on its standard error.
                         if length >= self.capacity {
-                            eprintln!("content too big");
+                            let _ = writeln!(std::io::stderr(), "content too big");
                             stream.failed = true;
                         } else {
-                            eprintln!("truncated stream");
+                            let _ = writeln!(std::io::stderr(), "truncated stream");
                         }
                         break;
                     }
                     super::hq::Request::Malformed => {
-                        eprintln!("malformed stream");
+                        let _ = writeln!(std::io::stderr(), "malformed stream");
                         stream.failed = true;
                         break;
                     }

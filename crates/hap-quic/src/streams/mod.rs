@@ -295,6 +295,8 @@ pub struct Mux {
     credit: Credit,
     streams: BTreeMap<u64, Stream>,
     tx: BTreeMap<u64, TxStream>,
+    /// The time of the turn, which new send descriptors keep.
+    now_ms: u32,
     /// The bytes of send buffers which count against the window.
     in_flight: u64,
     /// The congestion window.
@@ -379,6 +381,7 @@ impl Mux {
             lost: VecDeque::new(),
             error: None,
             gap_limit: 0,
+            now_ms: 0,
         };
         if let Some(elasticity) = mux.elasticity() {
             elasticity.commit(mux.extra_streams());
@@ -430,7 +433,7 @@ impl Mux {
         self.streams.insert(id, Stream::new(max_data, credit));
         // Only what we may send on has send buffers.
         if local || !uni {
-            self.tx.insert(id, TxStream::default());
+            self.tx.insert(id, TxStream::new(self.now_ms));
         }
     }
 
@@ -502,6 +505,10 @@ impl Drop for Mux {
 
 impl Streams for Mux {
     type Record = Record;
+
+    fn set_time(&mut self, now_ms: u32) {
+        self.now_ms = now_ms;
+    }
 
     fn peer_parameters(&mut self, peer: &TransportParameters) {
         self.remote = Remote {

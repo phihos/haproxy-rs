@@ -38,12 +38,20 @@ pub(super) struct TxStream {
     released: bool,
     /// Not held to the congestion window.
     pub unrestricted: bool,
-    /// The most buffers it has had, and when it was first looked at.
+    /// The most buffers it has had.
     most: usize,
-    pub born: Option<u32>,
+    /// When it was made, in milliseconds.
+    pub born: u32,
 }
 
 impl TxStream {
+    pub fn new(born: u32) -> TxStream {
+        TxStream {
+            born,
+            ..TxStream::default()
+        }
+    }
+
     pub fn released(&self) -> bool {
         self.released
     }

@@ -54,6 +54,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if self.phase == Phase::Dead {
             return;
         }
+        self.streams.set_time(now.ms);
         let Some(dcid) = datagram_dcid(datagram) else {
             self.counters.dropped_packets += 1;
             return;
