@@ -2,11 +2,15 @@
 """Random requests and responses through the Lua filters of bodies.lua and probe.lua, in both binaries.
 
 usage: random_filters.py REFERENCE OURS SEED COUNT
+       random_filters.py REFERENCE OURS SEED --show NUMBER...
+
+--show runs single cases again and prints the request and the diff of all that was compared.
 
 A case is a filter (an operation and a direction), a mode, a request and a response, each cut into pieces. Compared:
 what the client and the server got, the log line and, with probe.lua, the callbacks in order (their byte counts left
 out: they go by how reads split). The last line is for compare-with-reference/scripts/sample_runtime.py.
 """
+import difflib
 import json
 import os
 import random
@@ -188,9 +192,25 @@ def run(binary, c, directory):
     return [repr(dechunk(got)), repr([dechunk(x) for x in seen])] + lines, crashed
 
 
+def show(reference, ours, seed, numbers):
+    for number in numbers:
+        c = case(seed, number)
+        with tempfile.TemporaryDirectory() as directory:
+            a = run(reference, c, directory)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            b = run(ours, c, directory)[0]
+        print("== case", number, c["mode"], c["script"], c["args"], "request", [len(x) for x in c["send"]],
+              repr(b"".join(c["send"]))[:200], "response", [len(x) for x in c["answer"]])
+        for line in list(difflib.unified_diff(a, b, "ref", "ours", lineterm=""))[:60]:
+            print("  " + line[:220])
+
+
 def main():
     reference, ours = (os.path.abspath(b) for b in sys.argv[1:3])
-    seed, count = int(sys.argv[3]), int(sys.argv[4])
+    seed = int(sys.argv[3])
+    if sys.argv[4] == "--show":
+        return show(reference, ours, seed, [int(n) for n in sys.argv[5:]])
+    count = int(sys.argv[4])
     result = {"cases": list(range(count)), "reached": [], "differ": [], "crashed": []}
 
     def one(number):

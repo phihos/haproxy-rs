@@ -31,6 +31,21 @@ filter's argument to a copy of `probe.lua`.
 - Text put behind the data is a block, and so a chunk, of its own.
 - Counts which depend on how reads split (`mark` around every piece of a large body) differ between the two.
 
+## When C calls them
+
+`random_filters.py REF OURS SEED --show N` prints one case of the random comparison. To see why a number of calls
+differs, run the reference on the case's configuration with `-dt stream:developer,filter:developer` (also
+`h1:developer`): between two `process_stream(): entering` lines is one wake, `flt_*` lines are the analysers.
+
+- In one wake the request's analysers run first, then the response's; each only on an event of its channel. A
+  direction's `end_analyze` wakes the other once more (`CF_WAKE_ONCE`).
+- A write makes the analysers run again in the same wake, so a payload call with nothing follows each one that
+  forwarded. A side is written twice per wake at most (`sc_sync_send`): what a third call forwards goes out with the
+  fourth.
+- A lower-case header name the filter adds (`set_body_len("chunked")` on a bodyless request) comes out where the mux
+  puts it, not where the filter did: `-dt h1:developer` says why.
+- A pause of 20 ms between pieces is too short for the first request of a process: C has two at its first read.
+
 ## Bandwidth limits
 
 `rate.py` runs a server, the proxy and clients and prints the cumulated bytes at the receiving side over time,
