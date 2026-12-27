@@ -922,3 +922,27 @@ fn what_the_outside_of_a_key_is_complained_of() {
         assert_eq!(read.map(|_| ()).err(), Some(said));
     }
 }
+
+/// A block that its pass phrase opens to something else than a key is passed
+/// over, one that no pass phrase opens ends the reading.
+#[test]
+fn a_block_after_one_that_opens_to_no_key() {
+    struct Phrase(&'static [u8]);
+    impl key::PassPhrases for Phrase {
+        fn next(&mut self, attempt: usize) -> Option<Vec<u8>> {
+            (attempt == 0).then(|| self.0.to_vec())
+        }
+    }
+    let file = b"-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIGbMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAgP1tPC0yxvowICCAAw
+DAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEKH/4Utgwz8fco8ckMBHwsMEQMbQ
+3oJLmQBiu5bCoGa6+0JfMqMYAEOUKQ7Hn1x2sWlvVuYl8nFDUkSpegYZQL2rgcvf
+XceBOgGn+dTm8Pwbw5E=
+-----END ENCRYPTED PRIVATE KEY-----
+-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIM+JNoyvyEw/57uTY/C24gRdKRoksgk0OJ0l0zo+HGZw
+-----END PRIVATE KEY-----
+";
+    assert!(key::read(file, &mut Phrase(b"secret")).is_ok());
+    assert!(key::read(file, &mut Phrase(b"wrong")).is_err());
+}

@@ -248,10 +248,6 @@ pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey,
         match key_of(block, header, phrases) {
             Ok(Some(key)) => return Ok(key),
             Ok(None) => {}
-            // Of what a block was decrypted to as well.
-            Err(Failure::Final(e)) if damaged && e.of_the_structure() => {
-                return Err(KeyError::Unsupported);
-            }
             Err(Failure::Final(e)) => return Err(e),
             Err(Failure::Skip(e)) => {
                 // OpenSSL tries the first key block once more on its own,
@@ -317,7 +313,7 @@ fn key_of(
                 .map(drop)
                 .map_err(|e| Failure::from_parse(e).error())
         })
-        .map_err(Failure::Final)?;
+        .map_err(Failure::opening)?;
         return parse(&data, format).map(Some).map_err(Failure::from_parse);
     }
     let Some(format) = format else {
@@ -355,6 +351,17 @@ fn decrypted(plain: &[u8]) -> Result<(), KeyError> {
 }
 
 impl Failure {
+    /// Why an encrypted block gave no key. A pass phrase that opens none ends
+    /// the reading; where one did and what came out is no key, the next block
+    /// is looked at.
+    fn opening(e: KeyError) -> Self {
+        if e == KeyError::Decode || e.of_the_structure() {
+            Self::Skip(e)
+        } else {
+            Self::Final(e)
+        }
+    }
+
     fn error(self) -> KeyError {
         match self {
             Self::Skip(e) | Self::Final(e) => e,
@@ -386,7 +393,7 @@ impl From<decrypt::Error> for Failure {
                 DerError::LengthMismatch => KeyError::LengthMismatch,
                 _ => KeyError::Malformed,
             }),
-            decrypt::Error::Key(e) => Self::Final(e),
+            decrypt::Error::Key(e) => Self::opening(e),
         }
     }
 }
