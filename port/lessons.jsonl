@@ -190,3 +190,4 @@
 {"item": "connect-rest", "refusals": {}, "lesson": "A generator of random configurations for one area (random_connect.py), written before the fixes, found counters nobody had listed: 44 of 90 cases differed, none after."}
 {"item": "quic-observe", "refusals": {}, "lesson": "What only a CLI command reads is noted where it arises, never by a walk at every turn; and nothing a peer triggers may use eprintln!, which panics on a closed stderr."}
 {"item": "spoe-details", "refusals": {}, "lesson": "A stream which fails to take back an idle connection leaves the claim to the task: dropping it lost the connection another thread was given."}
+{"item": "observe-layer7", "refusals": {}, "lesson": "A comparison which runs every behaviour of a server alone (--each) names the failing one at once, before random cases mix them."}

@@ -1,5 +1,5 @@
 title = "observe layer7 counts what C counts, and how server connections end"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["checks-details", "log-with-response"]
 touches = ["crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/stream/transfer/failure.rs", "crates/hap-proxy/src/stream/transfer/forward.rs", "crates/hap-proxy/src/stream/transfer/server_side.rs", "crates/hap-proxy/src/stream/transfer/connect.rs", "crates/hap-proxy/src/stream/transfer/connect_mux.rs", "crates/hap-proxy/src/checks/observe.rs", "crates/hap-proxy/src/server/"]
