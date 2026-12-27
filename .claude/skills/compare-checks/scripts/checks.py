@@ -196,7 +196,7 @@ def run(case, binary):
         log = open(tmp + '/err', 'w+b')
         if 'before' in case:
             case['before']()
-        proc = subprocess.Popen([binary, '-f', tmp + '/c.cfg', '-db'] + case.get('args', []),
+        proc = subprocess.Popen(case.get('wrap', []) + [binary, '-f', tmp + '/c.cfg', '-db'] + case.get('args', []),
                                 stdout=log, stderr=log)
         answers = []
         after = case.get('after')

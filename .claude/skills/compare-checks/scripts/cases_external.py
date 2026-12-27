@@ -3,6 +3,7 @@ import atexit, os, shutil, tempfile
 
 DIR = tempfile.mkdtemp(prefix='checks-external-')
 atexit.register(shutil.rmtree, DIR, True)
+os.chmod(DIR, 0o755)          # some cases give up root before they run the command
 CASES = []
 STAT = 'show stat b 4 -1'
 STATE = 'show servers state b'
@@ -16,12 +17,13 @@ def script(name, text, head='#!/bin/sh\n', mode=0o755):
     return path
 
 
+# Both proxies run at once: what a script remembers goes under the number of its parent.
 # What the command is given, on the standard error it shares with the proxy. Only the first run
 # says it, so the number of runs does not matter.
-TELL = script('tell', '''if mkdir "$0.once" 2>/dev/null; then
-  { echo "args: $0 $*"; env | grep -v '^\\(PWD\\|SHLVL\\|_\\|OLDPWD\\)=' | sort
-    echo "cwd: $(pwd)"; echo "fds: $(ls /proc/$$/fd | tr '\\n' ' ')"
-    grep '^Sig[BIC]' /proc/self/status; echo "nofile: $(ulimit -Sn) $(ulimit -Hn)"; } >&2
+TELL = script('tell', '''if /bin/mkdir "$0.once.$PPID" 2>/dev/null; then
+  { echo "args: $0 $*"; /usr/bin/env | /bin/grep -v '^\\(PWD\\|SHLVL\\|_\\|OLDPWD\\)=' | /usr/bin/sort
+    echo "cwd: $(pwd)"; echo "fds: $(/bin/ls /proc/$$/fd | /usr/bin/tr '\\n' ' ')"
+    /bin/grep '^Sig[BIC]' /proc/self/status; echo "nofile: $(ulimit -Sn) $(ulimit -Hn)"; } >&2
 fi
 rmdir_later=1''')
 
@@ -36,7 +38,9 @@ def case(name, command, server='', globals_='', backend='', seconds=0.8, cli=Non
     extra.setdefault('global', '  external-check\n  insecure-fork-wanted\n  chroot /\n' + globals_)
 
     def forget():
-        shutil.rmtree(DIR + '/tell.once', ignore_errors=True)
+        for name in os.listdir(DIR):
+            if name.startswith('tell.once'):
+                shutil.rmtree(DIR + '/' + name, ignore_errors=True)
     CASES.append(dict(name=name, config=text, servers={'s1': [('hang',)]}, seconds=seconds,
                       before=forget,
                       cli=list(cli if cli is not None else [(0.4, STAT), (0.5, STATE)]), **extra))
@@ -57,7 +61,7 @@ case('tell-listen-abns', TELL, config='listen b\n  bind abns@checks-external\n'
      '  server s [::1]:80 check inter 5s proto h1\n' % TELL)
 case('tell-h2', TELL, server='proto h2 id 300', backend='  id 77\n')
 case('tell-ulimit', TELL, globals_='  ulimit-n 100\n  maxconn 20\n')
-case('tell-quiet', script('quiet', 'ls /proc/$$/fd > %s/quiet.out; exit $(wc -l < %s/quiet.out)'
+case('tell-quiet', script('quiet', '/bin/ls /proc/$$/fd > %s/quiet.out; exit $(/usr/bin/wc -l < %s/quiet.out)'
                           % (DIR, DIR)), args=['-q'])
 for code in (0, 1, 2, 126, 127, 200, 255):
     case('exit-%d' % code, script('exit%d' % code, 'exit %d' % code),
@@ -75,8 +79,8 @@ case('empty-path', 'true', path='""')
 # Without `chroot` the proxy started by root shuts itself into an empty directory.
 case('default-chroot', script('jailed', 'exit 0'))
 CASES[-1]['global'] = '  external-check\n  insecure-fork-wanted\n'
-# Time.
-SLOW = script('slow', 'exec sleep 3')
+# Time. The default `PATH` of a check is empty: programs need their whole name.
+SLOW = script('slow', 'exec /bin/sleep 3')
 case('timeout', SLOW, check='check inter 300ms fall 2', seconds=1.1,
      cli=[(0.15, STAT), (0.45, STAT), (0.5, STATE), (0.95, STAT)])
 case('timeout-connect-alone', SLOW, check='check inter 900ms',
@@ -85,11 +89,11 @@ case('timeout-connect-check', SLOW, check='check inter 900ms',
      backend='  timeout connect 100ms\n  timeout check 5s\n', seconds=0.6, cli=[(0.3, STAT)])
 case('timeout-check-alone', SLOW, check='check inter 300ms',
      backend='  timeout check 50ms\n', seconds=0.6, cli=[(0.15, STAT), (0.45, STAT)])
-case('ignores-term', script('stubborn', "trap '' TERM; sleep 0.5; echo done >&2"),
+case('ignores-term', script('stubborn', "trap '' TERM; /bin/sleep 0.5; echo done >&2"),
      check='check inter 200ms', seconds=1.0, cli=[(0.3, STAT)])
-case('exits-on-term', script('polite', "trap 'echo term >&2; exit 0' TERM; sleep 1 & wait"),
+case('exits-on-term', script('polite', "trap 'echo term >&2; exit 0' TERM; /bin/sleep 1 & wait"),
      check='check inter 300ms', seconds=0.5, cli=[(0.4, STAT)])
-FLIP = script('flip', 'if mkdir "%s/flip.d" 2>/dev/null; then exit 0; else rmdir "%s/flip.d"; '
+FLIP = script('flip', 'if /bin/mkdir "%s/flip.d.$PPID" 2>/dev/null; then exit 0; else /bin/rmdir "%s/flip.d.$PPID"; '
                       'exit 1; fi' % (DIR, DIR))
 case('flip', FLIP, check='check inter 200ms rise 1 fall 1', seconds=1.1)
 case('flip-rise', FLIP, check='check inter 200ms fastinter 100ms downinter 500ms rise 3 fall 3',
@@ -109,3 +113,16 @@ case('maint-cli', script('loud2', 'echo ran >&2'), check='check inter 250ms', se
 # With an agent beside it.
 case('with-agent', script('ok2', 'exit 0'), server='agent-check agent-port 1 agent-inter 300ms',
      check='check inter 300ms', seconds=1.0)
+# `fork()` fails: without `insecure-fork-wanted` the limit of processes is 0, which root ignores.
+NOBODY = '  external-check\n  chroot /\n  user nobody\n'
+FAIL = script('never', 'exit 0')
+case('cannot-fork', FAIL, check='check inter 300ms fall 2 rise 2', seconds=1.0,
+     cli=[(0.4, STAT), (0.8, STAT), (0.85, STATE)])
+CASES[-1]['global'] = NOBODY
+# Somebody lowers the hard limit of the running proxy, here the command itself: later commands
+# cannot be given the limits of the start back, and the child says so.
+LOWER = script('lower', 'echo "nofile: $(ulimit -Sn) $(ulimit -Hn)" >&2\n/usr/bin/prlimit --pid=$PPID --nofile=500:600')
+case('limits-not-restored', LOWER, config='backend b\n  option external-check\n'
+     '  external-check command %s\n  server s {s1} check inter 250ms\n' % LOWER)
+CASES[-1]['global'] = NOBODY + '  insecure-fork-wanted\n'
+CASES[-1]['wrap'] = ['prlimit', '--nofile=1000:4000', '--']

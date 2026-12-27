@@ -106,6 +106,8 @@ fn end(shared: &Shared, mut child: Child) {
     crate::usermsgs::say("WARNING", b"", message.as_bytes(), shared.quiet);
     // It is ours until it has been waited for, so the number is still its own.
     let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+    // C signals once more when it forgets a process which has not been seen to end.
+    let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
     spawn_local(async move {
         let _ = child.wait().await;
     });

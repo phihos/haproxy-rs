@@ -598,6 +598,35 @@ impl Restrictions {
     }
 }
 
+/// Says on standard error, which `quiet` has closed, that the program of an
+/// external check keeps the descriptor limit of the process. It runs between
+/// `fork()` and `exec()`, so it must not allocate.
+fn warn_limits(boot: (u64, u64), quiet: bool) {
+    let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE) else {
+        return;
+    };
+    if quiet {
+        return;
+    }
+    let mut line = [0u8; 200];
+    let mut rest = &mut line[..];
+    // C prints these as `unsigned int`.
+    let _ = writeln!(
+        rest,
+        "[WARNING]  ({}) : External check: failed to restore initial FD limits \
+         (cur={} max={}), using cur={} max={}",
+        std::process::id(),
+        boot.0 as u32,
+        boot.1 as u32,
+        soft as u32,
+        hard as u32,
+    );
+    let left = rest.len();
+    let used = line.len() - left;
+    // SAFETY: the pointer and length are those of the filled part of `line`.
+    unsafe { libc::write(2, line.as_ptr().cast(), used) };
+}
+
 /// What `connect_proc_chk()` does between `fork()` and `exec()`: the program
 /// gets no descriptor but the standard three, and `quiet` not even those; a
 /// descriptor limit below the one the process started with, `boot`, is raised
@@ -609,8 +638,9 @@ pub fn child_setup(boot: (u64, u64), quiet: bool) -> impl Fn(&mut std::process::
             if let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE)
                 && (soft < boot.0 || hard < boot.1)
             {
-                // C warns when this fails, which only the child could do.
-                let _ = setrlimit(Resource::RLIMIT_NOFILE, boot.0, boot.1);
+                if setrlimit(Resource::RLIMIT_NOFILE, boot.0, boot.1).is_err() {
+                    warn_limits(boot, quiet);
+                }
             }
             // Marked rather than closed: the descriptor which carries the
             // error of `exec()` back has to live until then.
