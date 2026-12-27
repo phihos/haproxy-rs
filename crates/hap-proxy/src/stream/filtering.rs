@@ -189,7 +189,6 @@ pub(super) async fn body<'a, C: Client>(
         && !client.split().0.complete()
         && !filters.sent_end(Direction::Request)
     {
-        filters.looked_again();
         let mut empty = Message::new(0);
         match filters.payload(Direction::Request, &mut empty, Some(stream), false) {
             Ok(Some(mut given)) => {
@@ -200,6 +199,10 @@ pub(super) async fn body<'a, C: Client>(
             }
             Ok(None) => {}
             Err(failed) => return Err(body_failure(stream, failed, b'R')),
+        }
+        // What this gave is written once the server is there, after which they are asked once more.
+        if !filters.moved(Direction::Request) {
+            filters.looked_again();
         }
     }
     let mut deadline = None;

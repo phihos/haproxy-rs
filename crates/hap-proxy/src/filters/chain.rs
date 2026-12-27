@@ -23,6 +23,7 @@ use tokio::time::Instant;
 
 use super::analysers::{self as ana, Brought, StreamInfo};
 use super::body::Body;
+use super::sends::Sends;
 use super::{
     Event, Facts, Failed, Filter, Step, Window, bwlim, cache, compression, decompression, lua,
     spoe, trace,
@@ -89,6 +90,8 @@ struct Flow {
     done: bool,
     /// The direction's analysis is over.
     closed: bool,
+    /// What goes out when.
+    sends: Sends,
 }
 
 #[derive(Default)]
@@ -809,7 +812,6 @@ impl Chain {
             let flow = &mut state.flows[side];
             flow.body = body;
             flow.passed = passed;
-            flow.moved = moved;
             let already = flow.sent_end;
             flow.sent_end |= complete;
             already
@@ -819,11 +821,19 @@ impl Chain {
         }
         if complete {
             out.set_eom();
-            if !already {
-                for &at in &list {
-                    if let Some(filter) = self.filter(at) {
-                        filter.borrow_mut().ended(direction);
-                    }
+        }
+        // A trailer field passed in part moves on with nothing to write.
+        let unwritten = moved && out.is_empty();
+        let torn = self.torn(direction);
+        let (out, writes) = self.state.borrow_mut().flows[side]
+            .sends
+            .pace(out, complete || torn);
+        let moved = writes || unwritten;
+        self.state.borrow_mut().flows[side].moved = moved;
+        if complete && !already {
+            for &at in &list {
+                if let Some(filter) = self.filter(at) {
+                    filter.borrow_mut().ended(direction);
                 }
             }
         }

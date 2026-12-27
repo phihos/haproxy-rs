@@ -1,0 +1,87 @@
+//! What C's stream task sends of a filtered body in one go. It writes to each side at most twice per wake
+//! and leaves what a third analysis forwards for the next one (`sc_sync_send`), so that two parts go out
+//! together.
+//! C: sc_strm.h: sc_sync_send
+
+use hap_http::message::{Block, Message};
+
+#[derive(Default)]
+pub(crate) struct Sends {
+    /// How often something was given out since the filters last had nothing to move.
+    count: u8,
+    /// What waits for the next wake.
+    left: Option<Message>,
+}
+
+impl Sends {
+    /// Takes what the filters have passed on and gives what is to be written now. True if they are to be
+    /// called again, because something is or will be written. With `last` nothing is kept back.
+    pub fn pace(&mut self, mut passed: Message, last: bool) -> (Message, bool) {
+        if let Some(mut left) = self.left.take() {
+            append(&mut left, &mut passed);
+            passed = left;
+        }
+        if passed.is_empty() && !passed.eom() {
+            self.count = 0;
+            return (passed, false);
+        }
+        if self.count == 2 && !last {
+            self.count = 0;
+            let room = Message::new(u32::MAX as usize);
+            self.left = Some(passed);
+            return (room, true);
+        }
+        self.count += 1;
+        (passed, true)
+    }
+}
+
+/// Puts the blocks of `from` behind those of `to`, data joining data.
+fn append(to: &mut Message, from: &mut Message) {
+    let eom = from.eom();
+    while let Some(block) = from.pop_front() {
+        // Neither has a limit which could be reached.
+        match block {
+            Block::Data(data) => {
+                to.push_data(&data, false);
+            }
+            block => {
+                let _ = to.push(block);
+            }
+        }
+    }
+    if eom {
+        to.set_eom();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(data: &[u8]) -> Message {
+        let mut message = Message::new(100);
+        message.push_data(data, false);
+        message
+    }
+
+    fn sent(message: &Message) -> Vec<Block> {
+        message.blocks().cloned().collect()
+    }
+
+    #[test]
+    fn the_third_part_of_a_wake_goes_with_the_fourth() {
+        let mut sends = Sends::default();
+        let mut out = Vec::new();
+        for data in [b"a", b"b", b"c", b"d", b"e"] {
+            let (now, again) = sends.pace(part(data), false);
+            assert!(again);
+            out.push(sent(&now));
+        }
+        let data = |d: &[u8]| vec![Block::Data(d.to_vec())];
+        assert_eq!(out, [data(b"a"), data(b"b"), vec![], data(b"cd"), data(b"e")]);
+        // Nothing to move ends the wake, and the count with it.
+        assert!(!sends.pace(Message::new(100), false).1);
+        assert_eq!(sends.count, 0);
+    }
+}
