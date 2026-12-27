@@ -1168,6 +1168,8 @@ pub(super) fn response_rules<'r>(
                 break;
             }
             Verdict::Abandon => {
+                // What happens later is not the first cause.
+                stream.end(b"PH");
                 stream.count_abandoned(Phase::Response);
                 break;
             }

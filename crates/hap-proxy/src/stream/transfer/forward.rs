@@ -347,12 +347,24 @@ pub(super) async fn forward<C: Client>(
         stream.response = Message::new(shared.message_capacity());
         return None;
     }
+    // After `act.DONE` C forwards what comes and waits. A server which closes although the response
+    // was not all there when the action ran ends the transaction after all.
+    let mut server_gone = false;
+    if matches!(response_result, Some(Ok(())))
+        && stream.left_unfinished
+        && !stream.until_close
+        && let Server::H1 { reader, .. } = &mut server
+    {
+        while reader.fill().await.is_ok() {}
+        progress.server_closed.set(true);
+        server_gone = true;
+    }
     Some(match (response_result, request_result) {
-        (Some(Ok(())), _) if stream.left_by_script && !stream.until_close => {
+        (Some(Ok(())), _) if stream.left_by_script && !stream.until_close && !server_gone => {
             std::future::pending().await
         }
-        // `act.ABORT` alone: nothing ends the transaction but the client.
-        (Some(Ok(())), _) if stream.abandoned != [false; 2] => {
+        // `act.DONE` in the response rules counts as `act.ABORT` there, and ends otherwise.
+        (Some(Ok(())), _) if stream.abandoned != [false; 2] && !stream.left_by_script => {
             if stream.abandoned[1] {
                 stream.end(b"PH");
             } else {

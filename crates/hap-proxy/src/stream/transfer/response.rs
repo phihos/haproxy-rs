@@ -618,6 +618,7 @@ pub(super) async fn receive_response<'r>(
                 return Err(ResponseError::Rule(Intercept::Abort(*b"sD")));
             }
             if rules.done {
+                stream.left_unfinished = stream.left_by_script && !source.is_done();
                 if !stream.abandoned[1]
                     && let Err(spoiled) = phases::response_cookies(stream)
                 {
