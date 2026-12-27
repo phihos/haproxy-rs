@@ -457,6 +457,12 @@ pub(super) async fn forward<C: Client>(
         {
             stream.end(b"SH");
             stream.unlogged = true;
+            // No status is left to count, and the connection is in error,
+            // which the stream sees once it has given up on the response
+            // (`process_stream`).
+            stream.status = 0;
+            stream.close_without_status();
+            stream.server_abort();
             Outcome::Close
         }
         (Some(Err(error)), _) => {
