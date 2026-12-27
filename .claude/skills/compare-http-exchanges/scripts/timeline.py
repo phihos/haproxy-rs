@@ -157,7 +157,7 @@ def run(binary, case):
                 for row in rows[1:]:
                     v = dict(zip(names, row.split(",")))
                     if v.get("pxname") == "li":
-                        keep = {k: v[k] for k in ("scur","stot","bin","bout","dreq","ereq","econ","eresp","wretr","cli_abrt","srv_abrt","hrsp_2xx","hrsp_4xx","hrsp_5xx","req_tot","intercepted") if v.get(k) not in (None,"","0")}
+                        keep = {k: v[k] for k in ("scur","stot","bin","bout","dreq","ereq","econ","eresp","wretr","cli_abrt","srv_abrt","hrsp_2xx","hrsp_4xx","hrsp_5xx","req_tot","intercepted","eint","wrew","dresp","dreq") if v.get(k) not in (None,"","0")}
                         events.append((99, "STAT %s %s" % (v["svname"], keep)))
             except (OSError, IndexError) as e: events.append((99, "STAT fail %r" % e))
     finally:

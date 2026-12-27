@@ -1216,6 +1216,10 @@ pub(super) fn after_response(stream: &mut Stream<'_>) -> bool {
         match verdict {
             Verdict::Continue | Verdict::Stop => {}
             Verdict::Done => break,
+            Verdict::RewriteFailed => {
+                stream.count_failed_rewrite();
+                return false;
+            }
             _ => return false,
         }
     }

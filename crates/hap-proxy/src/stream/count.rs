@@ -261,6 +261,13 @@ impl Stream<'_> {
         self.server_counters(&change);
     }
 
+    pub(crate) fn count_internal_error(&self) {
+        self.front(|c| c.internal_errors += 1);
+        if self.assigned {
+            self.both(|c| c.internal_errors += 1);
+        }
+    }
+
     /// Counts `srv_abrt`, which C also keeps for the frontend and the
     /// listener: no column shows theirs, but a `stats-file` does.
     pub(crate) fn server_abort(&self) {

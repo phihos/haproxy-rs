@@ -633,6 +633,9 @@ pub(super) async fn receive_response<'r>(
                     return Err(ResponseError::Rule(spoiled));
                 }
                 if !stream.abandoned[1] && !phases::after_response(stream) {
+                    // The server has answered well.
+                    stream.count_internal_error();
+                    stream.response_refused = true;
                     let failed = Intercept::Error(500, *b"PH");
                     return Err(ResponseError::Rule(failed));
                 }

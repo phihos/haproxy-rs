@@ -46,6 +46,20 @@ fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Mess
 /// on it they run on a `500`, and if they fail again that goes out as it is
 /// (`http_reply_and_close`).
 fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message> {
+    // What a `return`, a redirection or `auth` answers, and whether it was
+    // counted as an intercepted request.
+    let [cause, phase] = stream.termination;
+    let auth = cause == b'L' && stream.challenged;
+    let rule = cause == b'L' && !auth && matches!(local, Local::Reply(_) | Local::Made(_));
+    let intercepted = phase == b'R'
+        && stream.backend == stream.session.frontend
+        && match &local {
+            Local::Reply(_) => true,
+            Local::Made(message) => message
+                .status_line()
+                .is_some_and(|line| matches!(line.status, 301..=303 | 307 | 308)),
+            Local::Error(_) => false,
+        };
     let (mut status, mut message) = build_message(stream, local);
     stream.record.answered = true;
     // C: `http_forward_proxy_resp()`; no server has given a status.
@@ -69,6 +83,20 @@ fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message
             }
             let empty = Message::new(stream.shared.message_capacity());
             return Some(std::mem::replace(&mut stream.response, empty));
+        }
+        // C: the rule fails (`ACT_RET_ERR`), once.
+        if rules && status != 500 && (rule || auth) {
+            if intercepted && !auth {
+                // It has not intercepted after all.
+                stream.frontend(|c| c.intercepted = c.intercepted.saturating_sub(1));
+            }
+            if auth {
+                stream.termination = [b'P', phase];
+            }
+            if phase == b'R' {
+                stream.record.request = -1;
+            }
+            stream.count_internal_error();
         }
         rules = status != 500;
         status = 500;

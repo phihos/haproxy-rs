@@ -214,6 +214,7 @@ impl Outgoing<'_> {
                 }
             }
             if !stream.abandoned[1] && !phases::after_response(stream) {
+                stream.count_internal_error();
                 return Err(End::Rule(phases::Intercept::Error(500, *b"PH")));
             }
             if let Some(line) = stream.response.status_line() {
