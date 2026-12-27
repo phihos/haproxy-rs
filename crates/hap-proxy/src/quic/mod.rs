@@ -171,13 +171,14 @@ async fn next_change(mut state: watch::Receiver<State>) -> (watch::Receiver<Stat
 }
 
 /// Sets `alarm` to `deadline`; `false` if there is none. One which is set for
-/// the same millisecond is left alone: the timers count no finer.
+/// the same millisecond is left alone: the timers count no finer. One which has
+/// rung is not, it would ring again at once.
 fn set_alarm(alarm: Pin<&mut Sleep>, deadline: Option<Instant>) -> bool {
     let Some(at) = deadline else {
         return false;
     };
     let set = alarm.deadline();
-    if at < set || at > set + Duration::from_millis(1) {
+    if at < set || at > set + Duration::from_millis(1) || alarm.is_elapsed() {
         alarm.reset(at);
     }
     true
