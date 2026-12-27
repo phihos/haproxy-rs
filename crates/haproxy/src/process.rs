@@ -46,6 +46,13 @@ pub fn ipv6_reuseport() -> bool {
     socket.is_ok_and(|s| setsockopt(&s, sockopt::ReusePort, &true).is_ok())
 }
 
+/// `quic_test_socketopts()`: C tries the kernel with datagram sockets at
+/// every start, QUIC in use or not, and ends if it cannot make one.
+pub fn datagram_socket_can_be_made() -> nix::Result<()> {
+    let flags = SockFlag::SOCK_CLOEXEC;
+    socket(AddressFamily::Inet, SockType::Datagram, flags, None).map(drop)
+}
+
 /// The system as configuration parsing sees it.
 pub struct Host;
 

@@ -46,6 +46,19 @@ HIDDEN = [
 NO_NULL = ["unshare", "-m", "sh", "-c", 'mount -t tmpfs none /dev; exec "$0" "$@"']
 
 
+def python(code):
+    """A wrapper which prepares something in the process and becomes haproxy."""
+    return ["python3", "-c", "import os, socket, sys\n" + code + "\nos.execv(sys.argv[1], sys.argv[1:])"]
+
+
+# Every descriptor below 200 is taken, so that the sockets get numbers above `maxsock`.
+CROWDED = "for _ in range(200): os.set_inheritable(os.open('/dev/null', 0), True)"
+# A listening socket somebody else made, above `maxsock` too.
+HIGH = "s = socket.socket(socket.AF_UNIX); s.bind('@DIR@/high.' + str(os.getpid())); s.listen(); os.dup2(s.fileno(), 300)"
+# A process id of six digits, in a namespace of its own: `<path>.<pid>.tmp` does not fit a path of 97 bytes then.
+LONG_PID = ["unshare", "-pf", "sh", "-c", 'echo 200000 > /proc/sys/kernel/ns_last_pid; "$0" "$@"; exit $?']
+
+
 # A start which fails, or serves until `timeout` ends it: name, the whole configuration, command line, what starts it.
 STARTS = [
     ("pidfile-directory-missing", "@PROXY@", ["-D", "-p", "@DIR@/no/pid"], []),
@@ -120,6 +133,14 @@ STARTS = [
     # The value has a quote of its own, so that what the expansion leaves behind still closes.
     ("condition-line-too-long", "@PROXY@", ["-cc", '"${X}""${Y[*]}" ('], ["env", "-i", "X=\"'a  ,\"\\\\\\,", "Y=a b c"]),
     ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
+    # This machine has no IPv6 sockets, so `socket()` fails.
+    ("ipv6-not-there", "@PROXY@ bind [::1]:18981\n", ["-db"], []),
+    ("descriptors-above-maxsock", "global\n maxconn 5\n@PROXY@", ["-db"], python(CROWDED)),
+    ("inherited-unix-above-maxsock", "global\n maxconn 5\n@PROXY@ bind fd@300\n", ["-db"], python(HIGH)),
+    ("inherited-sockpair-above-maxsock", "global\n maxconn 5\n@PROXY@ bind sockpair@300\n", ["-db"], python(HIGH)),
+    ("unix-name-too-long-for-the-process-id", "@PROXY@ bind @LONG@\n", ["-db"], LONG_PID),
+    # Not one descriptor is left for the socket with which every start tries the kernel.
+    ("no-descriptor-for-a-socket", "global\n maxconn 5\n no strict-limits\n@PROXY@ bind @DIR@/nobodys/u\n", ["-db"], ["sh", "-c", 'ulimit -n 4; exec "$0" "$@"', *NOBODY]),
 ]
 
 
@@ -178,7 +199,8 @@ def starts(binaries, top):
     for name, config, args, wrapper in STARTS:
         # A port of its own: another program may hold the one of the cases above, which only check.
         proxy = PROXY.replace(":8000", f":{free_port()}")
-        (top / "start.cfg").write_text(config.replace("@PROXY@", proxy).replace("@DIR@", str(top)))
+        long = f"{top}/" + "a" * (96 - len(str(top)))
+        (top / "start.cfg").write_text(config.replace("@PROXY@", proxy).replace("@DIR@", str(top)).replace("@LONG@", long))
         seen = []
         for binary in binaries.values():
             words = [w.replace("@DIR@", str(top)) for w in args]

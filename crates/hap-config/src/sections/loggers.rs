@@ -318,12 +318,7 @@ fn http_needed(proxy: &Proxy) -> bool {
     let reads = |bits: u32| bits & use_::HTTP_ANY != 0;
     let of = |expr: &Expr| reads(expr.fetch.use_bits);
     let tcp = &proxy.tcp;
-    let rules = [
-        &tcp.connection,
-        &tcp.session,
-        &tcp.content,
-        &tcp.response,
-    ];
+    let rules = [&tcp.connection, &tcp.session, &tcp.content, &tcp.response];
     let logging = &proxy.logging;
     let formats = [
         &logging.format,

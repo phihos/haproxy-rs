@@ -189,6 +189,17 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let servers = enabled().any(|p| p.servers.iter().any(|s| s.settings.ssl.enabled == 1));
     input.tls_sides = u8::from(binds) + u8::from(servers);
     let verbose = options.verbose || options.debug && !options.daemon;
+    // One of the post-checks.
+    let quic = &global.quic;
+    if (quic.sock_per_conn || quic.fe.udp_gso || quic.be.udp_gso)
+        && let Err(error) = process::datagram_socket_can_be_made()
+    {
+        diag.alert(format!(
+            "Fatal error on quic_test_socketopts(): {}.",
+            os_error(&error.into())
+        ));
+        return 1;
+    }
     hap_proxy::filters_initialized(&proxies.list);
     let Some(limits) = limits::compute(&input, &mut OpenFiles, verbose, diag) else {
         return 1;
@@ -247,7 +258,6 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let Some(lua) = start_lua(lua, &global, patterns, env, threads, diag) else {
         return 1;
     };
-
     let mut needed = Needed {
         network: global.net_admin_needed,
         system: global.sys_admin_needed,
