@@ -173,6 +173,11 @@ impl Handle {
         each!(self, h => h.has_more())
     }
 
+    /// Whether the server, its response sent, has given the request up.
+    pub fn aborts_request(&self) -> bool {
+        matches!(self, Handle::Quic(h) if h.aborts_request())
+    }
+
     /// Whether the server has said all it will and it was all taken.
     pub fn complete(&self) -> bool {
         each!(self, h => h.complete())

@@ -390,6 +390,16 @@ impl Handle {
         Handle::waiting(&self.link.borrow(), self.id)
     }
 
+    /// Whether the server, its response sent, has asked for no more of the
+    /// request (`qcc_recv_stop_sending()` with the end of input seen): what
+    /// was left of it then counts as aborted by the server.
+    pub fn aborts_request(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.id)
+            .is_some_and(|s| s.stopped && s.ended)
+    }
+
     /// Whether the server has said all it will and it was all taken.
     pub fn complete(&self) -> bool {
         let conn = self.link.borrow();

@@ -165,6 +165,7 @@ pub(super) async fn send_request(
             }
             server_reads = written(result)?;
             progress.server_wrote();
+            given_up(stream, server_reads, progress)?;
             if let server::handle::Handle::Fcgi(request) = &**stream {
                 match request.refusal() {
                     Some(crate::fcgi::Refusal::NotWhole) => return Err(UploadError::NotWhole),
@@ -299,6 +300,7 @@ pub(super) async fn send_request(
                                 )
                                 .await;
                             server_reads = written(result)?;
+                            given_up(stream, server_reads, progress)?;
                             if some {
                                 progress.server_wrote();
                             }
@@ -488,6 +490,25 @@ pub(super) async fn send_request(
 
 pub(super) fn max_rewrite(shared: &Shared) -> usize {
     shared.global.tune.max_rewrite.max(0) as usize
+}
+
+/// A QUIC server which has answered and wants no more of the request has
+/// ended it, not only stopped reading.
+fn given_up(
+    stream: &server::handle::Handle,
+    reads: bool,
+    progress: &Progress,
+) -> Result<(), UploadError> {
+    if reads || !stream.aborts_request() {
+        return Ok(());
+    }
+    progress.server_failed.set(true);
+    // The log then says `SD`, not `SL`.
+    progress.request_sent.set(true);
+    if progress.response_done.get() {
+        return Err(UploadError::ServerGone);
+    }
+    Ok(())
 }
 
 /// Whether a stream of HTTP/2 takes more after what `result` says.
