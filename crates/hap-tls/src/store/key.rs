@@ -155,7 +155,9 @@ pub trait PassPhrases {
     fn next(&mut self, attempt: usize) -> Option<Vec<u8>>;
 }
 
-/// The first private key of `content`.
+/// The first private key of `content`, as OpenSSL looks for it: its decoders
+/// go through all blocks, and when they fail the old code reads the first block
+/// that is called a key.
 pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey, KeyError> {
     let mut reader = Reader::new(content);
     let mut failure = KeyError::Unsupported;
@@ -165,7 +167,19 @@ pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey,
             Err(PemError::NoStartLine) => break,
             Err(_) => continue,
         };
-        match key_of(block, phrases) {
+        // The decoders look at a header of this length only, of any block, and
+        // one they cannot make sense of ends them.
+        let header = block.header.len() > 10;
+        if header && let Err(why) = cipher_info(&block.header) {
+            let why = match why {
+                "not proc type" => KeyError::NotProcType,
+                // It says nothing, and the next block is looked at.
+                "PEM lib" => continue,
+                _ => KeyError::Unsupported,
+            };
+            return named_key(content, phrases).ok_or(why);
+        }
+        match key_of(block, header, phrases) {
             Ok(Some(key)) => return Ok(key),
             Ok(None) => {}
             Err(Failure::Final(e)) => return Err(e),
@@ -181,6 +195,24 @@ pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey,
     Err(failure)
 }
 
+/// The key of the first block that is called one, `pem_read_bio_key_legacy()`.
+fn named_key(content: &[u8], phrases: &mut dyn PassPhrases) -> Option<PrivateKey> {
+    let mut reader = Reader::new(content);
+    while !reader.at_end() {
+        let block = match reader.next_block() {
+            Ok(block) => block,
+            Err(PemError::NoStartLine) => break,
+            Err(_) => continue,
+        };
+        if block.name.ends_with(b"PRIVATE KEY") {
+            cipher_info(&block.header).ok()?;
+            let header = !block.header.is_empty();
+            return key_of(block, header, phrases).ok().flatten();
+        }
+    }
+    None
+}
+
 enum Failure {
     /// Another block may still be a key.
     Skip(KeyError),
@@ -193,15 +225,12 @@ impl From<DerError> for Failure {
     }
 }
 
-fn key_of(block: Block, phrases: &mut dyn PassPhrases) -> Result<Option<PrivateKey>, Failure> {
-    // OpenSSL reads the header of every block, and one it cannot make sense of
-    // ends the search.
-    if let Err(why) = cipher_info(&block.header) {
-        return Err(Failure::Final(match why {
-            "not proc type" => KeyError::NotProcType,
-            _ => KeyError::Unsupported,
-        }));
-    }
+/// `header` says that the header of the block is looked at.
+fn key_of(
+    block: Block,
+    header: bool,
+    phrases: &mut dyn PassPhrases,
+) -> Result<Option<PrivateKey>, Failure> {
     let format = match block.name.as_slice() {
         b"PRIVATE KEY" => Some(Format::Pkcs8),
         b"ENCRYPTED PRIVATE KEY" => None,
@@ -215,7 +244,7 @@ fn key_of(block: Block, phrases: &mut dyn PassPhrases) -> Result<Option<PrivateK
                 .find_map(|f| parse(&block.data, f).ok()));
         }
     };
-    if block.header.starts_with(b"Proc-Type:") {
+    if header && block.header.starts_with(b"Proc-Type:") {
         let format = format.ok_or(Failure::Skip(KeyError::Malformed))?;
         let data = decrypt::traditional(&block.header, &block.data, phrases, |plain| {
             parse(plain, format).is_ok()
@@ -240,6 +269,7 @@ impl Failure {
         Self::Skip(match e {
             DerError::FieldMissing => KeyError::MissingField,
             DerError::Point => KeyError::Point,
+            DerError::Group => KeyError::Unsupported,
             _ => KeyError::Malformed,
         })
     }
@@ -302,6 +332,24 @@ fn der_value(tag: u8, values: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+fn curve_of(parameters: Option<der::Value>) -> Result<Curve, DerError> {
+    if Curve::known(parameters) {
+        Ok(Curve::from_parameters(parameters))
+    } else {
+        Err(DerError::Group)
+    }
+}
+
+/// Whether a PKCS#8 key says it is of an algorithm nothing is known of.
+pub(super) fn unknown_algorithm(data: &[u8]) -> bool {
+    let algorithm = || {
+        let mut fields = sequence(data).ok()?;
+        integer(&mut fields).ok()?;
+        Algorithm::parse(fields.enter(der::SEQUENCE).ok()?).ok()
+    };
+    matches!(algorithm(), Some((Algorithm::Unknown, _)))
+}
+
 /// `ECPrivateKey`: the scalar, the curve and the public point.
 type Sec1<'a> = (&'a [u8], Option<Curve>, Option<&'a [u8]>);
 
@@ -310,11 +358,11 @@ fn sec1(content: &[u8]) -> Result<Sec1<'_>, DerError> {
     integer(&mut fields)?;
     let scalar = fields.expect(der::OCTET_STRING)?.content;
     let curve = match fields.optional(context(0))? {
-        Some(v) => Some(Curve::from_parameters(Some(Der::new(v.content).any()?))),
+        Some(v) => Some(curve_of(Some(der::explicit(v.content)?.any()?))?),
         None => None,
     };
     let point = match fields.last(context(1))? {
-        Some(v) => Der::new(v.content)
+        Some(v) => der::explicit(v.content)?
             .expect(der::BIT_STRING)?
             .content
             .get(1..),
@@ -398,7 +446,7 @@ impl PrivateKey {
 
 /// Whether an uncompressed public point is on its curve; true when there is
 /// no code to tell.
-fn on_curve(curve: Curve, point: &[u8]) -> bool {
+pub(super) fn on_curve(curve: Curve, point: &[u8]) -> bool {
     use graviola::signing::ecdsa::{P256, P384, VerifyingKey};
     if point.first() != Some(&4) || !graviola::util::is_cpu_supported() {
         return true;
@@ -470,7 +518,10 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
         Format::Pkcs8 => {
             let mut fields = sequence(data)?;
             integer(&mut fields)?;
-            let (algorithm, _) = Algorithm::parse(fields.enter(der::SEQUENCE)?)?;
+            let (algorithm, parameters) = Algorithm::parse(fields.enter(der::SEQUENCE)?)?;
+            if matches!(algorithm, Algorithm::Ec(_)) {
+                curve_of(parameters)?;
+            }
             let inner = fields.expect(der::OCTET_STRING)?.content;
             match algorithm {
                 Algorithm::Rsa | Algorithm::RsaPss => {

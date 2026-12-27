@@ -3,8 +3,9 @@
 //! C (OpenSSL): t1_lib.c: ssl_security_cert()
 
 use super::certificate::CertificateData;
+use super::key::on_curve;
 use super::text;
-use crate::x509::{Algorithm, Certificate};
+use crate::x509::{Algorithm, Certificate, Curve};
 
 /// The security bits each level asks for.
 pub(crate) const LEVELS: [u32; 6] = [0, 80, 112, 128, 192, 256];
@@ -41,6 +42,19 @@ fn key_strength(certificate: &Certificate) -> Option<u32> {
     })
 }
 
+/// Whether OpenSSL makes a point of these bytes.
+fn is_point(curve: Curve, point: &[u8]) -> bool {
+    let size = curve.bits().div_ceil(8) as usize;
+    // Of a curve whose size is not known only the first byte is looked at.
+    let long = |length| size == 0 || point.len() == length;
+    match point.first() {
+        Some(4) => on_curve(curve, point),
+        Some(2 | 3) => long(1 + size),
+        Some(6 | 7) => long(1 + 2 * size),
+        _ => false,
+    }
+}
+
 /// Whether a level refuses the key of a certificate.
 pub(crate) fn weak(certificate: &Certificate, level: u8) -> bool {
     let wanted = LEVELS[usize::from(level.min(5))];
@@ -64,8 +78,19 @@ pub fn check(data: &CertificateData, path: &[u8], level: u8) -> Result<(), Vec<u
     if weak(&data.certificate, level) {
         return Err(failed("SSL certificate", "ee key too small"));
     }
-    if data.chain.iter().any(|c| weak(c, level)) {
-        return Err(failed("chain certificate", "ca key too small"));
+    // A level above 0 asks every key how strong it is, which one that is not
+    // on its curve cannot say.
+    for certificate in &data.chain {
+        let key = &certificate.public_key;
+        if level > 0
+            && let Algorithm::Ec(curve) = key.algorithm
+            && (key.unknown_curve || !is_point(curve, &key.key))
+        {
+            return Err(failed("chain certificate", "decode error"));
+        }
+        if weak(certificate, level) {
+            return Err(failed("chain certificate", "ca key too small"));
+        }
     }
     Ok(())
 }

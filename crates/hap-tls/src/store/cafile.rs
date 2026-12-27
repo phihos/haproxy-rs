@@ -130,7 +130,13 @@ impl CaFile {
                     if let Err(e) = key::read(&pem, &mut NoPhrases)
                         && e != KeyError::NoPassword
                     {
-                        return Err("unsupported");
+                        // The reason OpenSSL has no words for.
+                        return Err(match block.name == b"PRIVATE KEY"
+                            && key::unknown_algorithm(&block.data)
+                        {
+                            true => "(null)",
+                            false => "unsupported",
+                        });
                     }
                 }
                 _ => {}

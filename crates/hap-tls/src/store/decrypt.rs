@@ -8,6 +8,7 @@ use pkcs5::EncryptionScheme;
 
 use super::key::{KeyError, PassPhrases};
 use crate::pem::cipher_info;
+use crate::x509::algorithm_identifier;
 use crate::x509::der::{self, Der};
 
 /// The ciphers of `DEK-Info` that are understood. OpenSSL knows more.
@@ -119,6 +120,7 @@ pub(super) fn pkcs8(
 ) -> Result<Vec<u8>, Error> {
     let parts = || {
         let mut info = Der::new(data).enter(der::SEQUENCE)?;
+        algorithm_identifier(&mut info.clone())?;
         let scheme = info.expect(der::SEQUENCE)?.whole;
         let encrypted = info.expect(der::OCTET_STRING)?.content;
         info.end()?;

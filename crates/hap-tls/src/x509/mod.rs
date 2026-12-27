@@ -111,23 +111,38 @@ impl Name {
                 if value.tag & 0xc0 != 0 {
                     return Err(DerError::NotUniversal);
                 }
-                // The types of `ASN1_PRINTABLE`, unknown ones included.
-                if matches!(value.tag, 1 | 2 | 4..=6 | 10 | 17 | 21 | 23..=27 | 0x31) {
+                // The types of `ASN1_PRINTABLE`, unknown ones included: by
+                // the number of the tag, whether constructed or not.
+                let tag = value.tag & 0x1f;
+                if matches!(tag, 0..=2 | 4..=6 | 10 | 17 | 21 | 23..=27 | 31) {
                     return Err(DerError::OtherType);
                 }
-                der::primitive(value)?;
+                let content = if tag == der::SEQUENCE & 0x1f {
+                    if value.tag == tag {
+                        return Err(DerError::TypeNotConstructed);
+                    }
+                    value.content.to_vec()
+                } else {
+                    let content = der::string(value, 5)?;
+                    der::primitive(der::Value {
+                        tag,
+                        content: &content,
+                        whole: value.whole,
+                    })?;
+                    content
+                };
                 pair.end()?;
                 let attribute = Attribute {
                     oid,
-                    tag: value.tag,
-                    value: value.content.to_vec(),
+                    tag,
+                    value: content,
                     set,
                 };
                 // OpenSSL converts the strings of a name to compare them.
-                if value.tag == der::UTF8_STRING && std::str::from_utf8(value.content).is_err() {
+                if tag == der::UTF8_STRING && std::str::from_utf8(&attribute.value).is_err() {
                     return Err(DerError::Utf8);
                 }
-                if matches!(value.tag, der::BMP_STRING | der::UNIVERSAL_STRING)
+                if matches!(tag, der::BMP_STRING | der::UNIVERSAL_STRING)
                     && attribute.utf8().is_none()
                 {
                     return Err(DerError::Characters);
@@ -161,6 +176,8 @@ pub struct PublicKey {
     /// The parameters of an `rsassaPss` key which has some: the content of
     /// their SEQUENCE.
     pub pss: Option<Vec<u8>>,
+    /// OpenSSL cannot make a key of it: its curve is unknown.
+    pub unknown_curve: bool,
 }
 
 /// The kinds of keys OpenSSL takes.
@@ -204,6 +221,28 @@ impl Curve {
             "1.3.132.0.10" => Self::Secp256k1,
             _ => Self::Other,
         }
+    }
+
+    /// Whether OpenSSL has a group for these parameters. Ones that are not an
+    /// object identifier are a group written out.
+    pub(crate) fn known(parameters: Option<Value>) -> bool {
+        let Some(oid) = parameters.filter(|v| v.tag == der::OID) else {
+            return true;
+        };
+        let oid = der::oid_text(oid.content);
+        [
+            ("1.3.132.0.", &[1..=10, 15..=17, 22..=39][..]),
+            ("1.2.840.10045.3.0.", &[1..=7, 10..=13, 16..=20]),
+            ("1.2.840.10045.3.1.", &[1..=7]),
+            ("2.23.43.1.4.", &[1..=1, 3..=12]),
+            ("1.3.36.3.3.2.8.1.1.", &[1..=14]),
+            ("1.2.156.10197.1.", &[301..=301]),
+        ]
+        .iter()
+        .any(|(arc, numbers)| {
+            let last = oid.strip_prefix(arc).and_then(|n| n.parse::<u32>().ok());
+            last.is_some_and(|n| numbers.iter().any(|r| r.contains(&n)))
+        })
     }
 
     pub fn bits(self) -> u32 {
@@ -270,6 +309,7 @@ impl PublicKey {
             algorithm,
             bits,
             key: key.to_vec(),
+            unknown_curve: matches!(algorithm, Algorithm::Ec(_)) && !Curve::known(parameters),
             pss: (algorithm == Algorithm::RsaPss)
                 .then(|| parameters.map(|p| p.content.to_vec()))
                 .flatten(),
@@ -353,12 +393,12 @@ impl Certificate {
     /// fields are read and checked in the order OpenSSL does it, so that the
     /// first complaint is the same.
     pub fn parse(der: &[u8]) -> Result<Self, DerError> {
-        let whole = Der::new(der).top(der::SEQUENCE)?;
-        let mut certificate = Der::new(whole.content);
+        let (content, indefinite) = der::outer(der)?;
+        let mut certificate = Der::new(content);
         let mut tbs = certificate.enter(der::SEQUENCE)?;
         let version = match tbs.optional(context(0))? {
             Some(wrapper) => {
-                let mut inner = Der::new(wrapper.content);
+                let mut inner = der::explicit(wrapper.content)?;
                 let version = inner.expect(der::INTEGER)?.content;
                 inner.end_explicit()?;
                 version.last().map_or(1, |v| v.saturating_add(1))
@@ -380,17 +420,21 @@ impl Certificate {
         }
         let mut extensions = Vec::new();
         if let Some(wrapper) = tbs.last(context(3))? {
-            let mut inner = Der::new(wrapper.content);
+            let mut inner = der::explicit(wrapper.content)?;
             extensions = extension_list(inner.enter(der::SEQUENCE)?)?;
             inner.end_explicit()?;
         }
         tbs.end()?;
         let signature = algorithm_identifier(&mut certificate)?;
         certificate.expect(der::BIT_STRING)?;
+        if indefinite {
+            return Err(DerError::MissingEoc);
+        }
         certificate.end()?;
 
         let mut out = Self {
-            der: whole.whole.into(),
+            // Nothing may follow the SEQUENCE but trust settings.
+            der: Der::new(der).top(der::SEQUENCE)?.whole.into(),
             version,
             serial,
             signature,
@@ -542,7 +586,7 @@ impl Certificate {
 
 /// An `AlgorithmIdentifier`; the result is the dotted OID. The parameters may
 /// be anything, and a constructed one is not looked into.
-fn algorithm_identifier(from: &mut Der) -> Result<String, DerError> {
+pub(crate) fn algorithm_identifier(from: &mut Der) -> Result<String, DerError> {
     let mut fields = from.enter(der::SEQUENCE)?;
     let oid = der::oid_text(fields.expect(der::OID)?.content);
     if !fields.is_empty() {
@@ -572,27 +616,32 @@ fn time(from: &mut Der) -> Result<Time, DerError> {
     if value.tag & 0xc0 != 0 {
         return Err(DerError::NotUniversal);
     }
-    if value.tag != der::UTC_TIME && value.tag != der::GENERALIZED_TIME {
+    let tag = value.tag & 0x1f;
+    if tag != der::UTC_TIME && tag != der::GENERALIZED_TIME {
         return Err(DerError::OtherType);
     }
     // OpenSSL looks at the length here, and at the digits only when the date
     // is used.
-    der::primitive(value)?;
-    Ok(Time {
-        tag: value.tag,
-        text: value.content.to_vec(),
-    })
+    let text = der::string(value, 5)?;
+    der::primitive(der::Value {
+        tag,
+        content: &text,
+        whole: value.whole,
+    })?;
+    Ok(Time { tag, text })
 }
 
 /// Checks that `der` is a revocation list, `d2i_X509_CRL()`.
 pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
-    let mut list = Der::new(Der::new(der).top(der::SEQUENCE)?.content);
+    let (content, indefinite) = der::outer(der)?;
+    let mut list = Der::new(content);
     let mut tbs = list.enter(der::SEQUENCE)?;
     tbs.optional(der::INTEGER)?;
     algorithm_identifier(&mut tbs)?;
     Name::parse(tbs.expect(der::SEQUENCE)?)?;
     time(&mut tbs)?;
-    if matches!(tbs.peek(), Some(der::UTC_TIME | der::GENERALIZED_TIME)) {
+    let another = tbs.peek().filter(|t| t & 0xc0 == 0).map(|t| t & 0x1f);
+    if matches!(another, Some(der::UTC_TIME | der::GENERALIZED_TIME)) {
         time(&mut tbs)?;
     }
     if let Some(revoked) = tbs.optional(der::SEQUENCE)? {
@@ -608,12 +657,15 @@ pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
         }
     }
     if let Some(wrapper) = tbs.last(context(0))? {
-        let mut inner = Der::new(wrapper.content);
+        let mut inner = der::explicit(wrapper.content)?;
         extension_list(inner.enter(der::SEQUENCE)?)?;
         inner.end_explicit()?;
     }
     tbs.end()?;
     algorithm_identifier(&mut list)?;
     list.expect(der::BIT_STRING)?;
+    if indefinite {
+        return Err(DerError::MissingEoc);
+    }
     list.end()
 }

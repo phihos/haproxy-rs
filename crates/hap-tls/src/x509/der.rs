@@ -34,6 +34,11 @@ pub enum DerError {
     ExplicitLength,
     /// A public key that is not a point of its curve.
     Point,
+    /// Nothing where a value is read.
+    TooSmall,
+    TypeNotConstructed,
+    /// An elliptic curve nothing is known of.
+    Group,
 }
 
 impl DerError {
@@ -67,7 +72,29 @@ impl DerError {
             Self::BitsLeft => "invalid bit string bits left",
             Self::ExplicitLength => "explicit length mismatch",
             Self::Point => "decode error",
+            Self::TooSmall => "too small",
+            Self::TypeNotConstructed => "type not constructed",
+            Self::Group => "unknown group",
         }
+    }
+}
+
+/// What an explicit tag wraps, which must be something.
+pub fn explicit(content: &[u8]) -> Result<Der<'_>, DerError> {
+    if content.is_empty() {
+        Err(DerError::TooSmall)
+    } else {
+        Ok(Der::new(content))
+    }
+}
+
+/// The content of the outer SEQUENCE of a structure, and whether its length is
+/// indefinite. BER allows that; it is read so far as to say what OpenSSL says
+/// of a damaged one, and is refused at its end.
+pub fn outer(der: &[u8]) -> Result<(&[u8], bool), DerError> {
+    match der {
+        [SEQUENCE, 0x80, content @ ..] => Ok((content, true)),
+        _ => Ok((Der::new(der).top(SEQUENCE)?.content, false)),
     }
 }
 
@@ -263,7 +290,6 @@ impl<'a> Der<'a> {
     pub fn end(&self) -> Result<(), DerError> {
         match self.rest {
             [] => Ok(()),
-            [0, 0, ..] => Err(DerError::UnexpectedEoc),
             _ => Err(DerError::LengthMismatch),
         }
     }

@@ -782,3 +782,30 @@ impl key::PassPhrases for NoPhrases<'_> {
         None
     }
 }
+
+#[test]
+fn headers_and_key_blocks() {
+    // The decoders of OpenSSL ignore a header of ten bytes, and the code that
+    // reads the first key block runs when a longer one stops them.
+    for header in ["X: yyy", "X: yyyyyyyyyyyyyy"] {
+        let block = format!(
+            "-----BEGIN CERTIFICATE-----\n{header}\n\naGVsbG8=\n-----END CERTIFICATE-----\n"
+        );
+        let file = join(&[block.as_bytes(), LEAF_KEY]);
+        assert!(key::read(&file, &mut NoPhrases(&mut Vec::new())).is_ok(), "{header}");
+    }
+    let broken = b"-----BEGIN CERTIFICATE-----\nX: yyyyyyyyyyyyyy\n\naGVsbG8=\n\
+                   -----END CERTIFICATE-----\n";
+    let none = key::read(broken, &mut NoPhrases(&mut Vec::new())).map(drop);
+    assert_eq!(none, Err(key::KeyError::NotProcType));
+}
+
+#[test]
+fn ciphers_that_dek_info_names() {
+    let header = |name: &str| format!("Proc-Type: 4,ENCRYPTED\nDEK-Info: {name}\n").into_bytes();
+    let said = |name: &str| crate::pem::cipher_info(&header(name)).map(drop);
+    let iv = "00112233445566778899aabbccddeeff";
+    assert_eq!(said(&format!("aes-128-cbc,{iv}")), Ok(()));
+    assert_eq!(said(&format!("AES-128-CB,{iv}")), Err("unsupported encryption"));
+    assert_eq!(said("des-ede3-ecb,00"), Err("unexpected dek iv"));
+}

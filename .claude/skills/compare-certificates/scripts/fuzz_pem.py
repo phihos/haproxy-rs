@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
-"""Damaged PEM files through both binaries: fuzz_pem.py REPO REFERENCE START COUNT [--keep N]"""
-import random, re, shutil, subprocess, sys
+"""Damaged PEM files through both binaries:
+fuzz_pem.py REPO REFERENCE START COUNT [--as POSITION] [--work DIR] [--keep N] [--only N,N]
+
+Without --as each case is a server's `crt` or `ca-file`. POSITION is one of server, server-ca, bind, bind-ca, crl,
+sign (`ca-sign-file`), dh (`ssl-dh-param-file`) and crt-dh (DH parameters inside a `crt`). Differences are sorted into
+those where only one binary takes the file, another exit status, and other text. The files of differing cases stay in
+DIR (default /tmp/fuzz-pem), one directory per case."""
+import argparse, random, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-repo, reference = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
-start, count = int(sys.argv[3]), int(sys.argv[4])
-keep = int(sys.argv[6]) if sys.argv[5:6] == ['--keep'] else None
-work = Path('/tmp/fuzz-pem')
+p = argparse.ArgumentParser()
+p.add_argument('repo', type=Path)
+p.add_argument('reference', type=Path)
+p.add_argument('start', type=int)
+p.add_argument('count', type=int)
+p.add_argument('--as', dest='position', choices=['server', 'server-ca', 'bind', 'bind-ca', 'crl', 'sign', 'dh', 'crt-dh'])
+p.add_argument('--work', type=Path, default=Path('/tmp/fuzz-pem'))
+p.add_argument('--keep', type=int)
+p.add_argument('--only', help='case numbers, comma separated, in place of the range')
+args = p.parse_args()
+repo, reference, work = args.repo.resolve(), args.reference.resolve(), args.work.resolve()
 data = repo / 'crates/hap-tls/src/store/testdata'
 read = lambda *names: b''.join((data / n).read_bytes() for n in names)
 SEEDS = [read('leaf.crt', 'leaf.key'), read('leaf.key', 'leaf.crt', 'ca.crt'), read('rsa.crt', 'rsa.key'),
@@ -18,6 +31,45 @@ KINDS = [b'CERTIFICATE', b'X509 CRL', b'PRIVATE KEY', b'RSA PRIVATE KEY', b'DH P
 BODIES = [b'MIIB', b'MAMCAQA=', b'aGVsbG8=', b'MA==', b'MIA=']
 LINES = [b'', b'a: b', b'====', b' ', b'-', b'Proc-Type: 4,ENCRYPTED', b'-----BEGIN X-----'] + [
     b'-----%s %s-----' % (end, kind) for end in (b'BEGIN', b'END') for kind in (b'CERTIFICATE', b'PRIVATE KEY')]
+
+
+# DH parameters: `openssl genpkey -genparam -algorithm DH -pkeyopt group:ffdhe2048` and `openssl dhparam -dsaparam 1024`.
+DH2048 = b"""-----BEGIN DH PARAMETERS-----
+MIIBCAKCAQEA//////////+t+FRYortKmq/cViAnPTzx2LnFg84tNpWp4TZBFGQz
++8yTnc4kmz75fS/jY2MMddj2gbICrsRhetPfHtXV/WVhJDP1H18GbtCFY2VVPe0a
+87VXE15/V8k1mE8McODmi3fipona8+/och3xWKE2rec1MKzKT0g6eXq8CrGCsyT7
+YdEIqUuyyOP7uWrat2DX9GgdT0Kj3jlN9K5W7edjcrsZCwenyO4KbXCeAvzhzffi
+7MA0BM0oNC9hkXL+nOmFg/+OTxIy7vKBg8P+OxtMb61zO7X8vC7CIAXFjvGDfRaD
+ssbzSibBsu/6iGtCOGEoXJf//////////wIBAg==
+-----END DH PARAMETERS-----
+"""
+DH1024 = b"""-----BEGIN DH PARAMETERS-----
+MIIBJwKBgQD39bOTxyxeXlkJzsMGDNTGAfrs/Q52uXukkISkq2KRmFbrKvaWxLPu
+5EfQCHJY34f5GFscrpOhoBp+gvTyROD4GMiakWCQhujTbLkq2VwXbA6mWrmI51nQ
+qFtZ+oRI+E+3YgEOsNPjsYzu7tP32aPZp/3zx9cs6fPNILnd7yjkwQKBgQCGo9ao
+4X0mSnVYu7QzzwkFX0VOH16FDPDEREtAK5BEFZIh4U5Ex4i6/GTA62hnLF0/o7D3
+xBf/mSzIKsrq2C3+FhsADcBh1QKUo72LW+DLiv1ZMaRSrACBq3iwzK34qZa5X+cN
+LnePKBihkchvtfRVmpUbhmtKtIYxlVL81Sri2wIdAKDxsZwofd7p2gvvykii8iNb
+vm+4R16ZkrjbcIE=
+-----END DH PARAMETERS-----
+"""
+DH_SEEDS = [DH2048, DH1024, read('leaf.crt', 'leaf.key') + DH2048, DH1024 + read('rsa.crt', 'rsa.key'), DH2048 + DH1024]
+
+POSITIONS = {
+    'server': 'server s 127.0.0.1:1 ssl verify none crt f.pem',
+    'server-ca': 'server s 127.0.0.1:1 ssl verify none ca-file f.pem',
+    'bind': 'bind :1 ssl crt f.pem',
+    'bind-ca': 'bind :1 ssl crt good.pem verify required ca-file f.pem',
+    'crl': 'bind :1 ssl crt good.pem verify required ca-file ca.crt crl-file f.pem',
+    'sign': 'bind :1 ssl crt good.pem ca-sign-file f.pem generate-certificates',
+    'dh': 'bind :1 ssl crt good.pem',
+    'crt-dh': 'bind :1 ssl crt f.pem',
+}
+ISSUERS = {'bind-ca': [read('ca.crt'), read('ca.crt', 'crl.pem'), read('leaf.crt', 'ca.crt')],
+           'crl': [read('crl.pem'), read('ca.crt', 'crl.pem')],
+           'sign': [read('ca.crt', 'leaf.key'), read('leaf.crt', 'leaf.key'), read('rsa.crt', 'rsa.key'),
+                    read('leaf.key', 'leaf.crt', 'ca.crt'), read('rsa.crt', 'rsa.encrypted.key')],
+           'dh': DH_SEEDS, 'crt-dh': DH_SEEDS}
 
 
 def mutate(content, r):
@@ -68,25 +120,52 @@ def case(n):
     r = random.Random(n)
     directory = work / str(n)
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / 'f.pem').write_bytes(mutate(r.choice(SEEDS), r))
-    option = r.choice(['crt f.pem', 'ca-file f.pem'])
-    (directory / 't.cfg').write_text('defaults\n mode http\n timeout connect 1s\n timeout client 1s\n timeout server 1s\n'
-                                     'backend b\n server s 127.0.0.1:1 ssl verify none %s\n' % option)
-    theirs, ours = run(reference / 'haproxy', directory), run(repo / 'target/debug/haproxy', directory)
+    position = args.position
+    content = mutate(r.choice(ISSUERS.get(position, SEEDS)), r)
+    (directory / 'f.pem').write_bytes(content)
+    if position is None:
+        position = r.choice(['server', 'server-ca'])
+    line = POSITIONS[position]
+    head = ''
+    if position == 'dh':
+        head = 'global\n ssl-dh-param-file f.pem\n'
+    for name, files in (('good.pem', ('leaf.crt', 'leaf.key')), ('ca.crt', ('ca.crt',))):
+        if name in line:
+            (directory / name).write_bytes(read(*files))
+    section = 'frontend f\n default_backend b\n %s\nbackend b\n' % line if line.startswith('bind') else 'backend b\n %s\n' % line
+    (directory / 't.cfg').write_text(head + 'defaults\n mode http\n timeout connect 1s\n timeout client 1s\n'
+                                     ' timeout server 1s\n' + section)
+    theirs, ours = run(reference / 'haproxy', directory), run(binary, directory)
     same = theirs is None or theirs == ours
-    if n != keep and (same or keep is not None):
+    if n != args.keep and (same or args.keep is not None):
         shutil.rmtree(directory)
-    return None if same else (n, option, theirs, ours)
+    return None if same else (n, position, theirs, ours)
 
 
+def difference(theirs, ours):
+    if ours is None:
+        return 'ours hangs', '', ''
+    a, b = theirs.split('\n'), ours.split('\n')
+    status = a[0], b[0]
+    kind = 'one takes it' if '0' in status and status[0] != status[1] else 'status' if status[0] != status[1] else 'text'
+    first = next(((x, y) for x, y in zip(a[1:] + [''] * len(b), b[1:] + [''] * len(a)) if x != y), ('', ''))
+    return kind, *(re.sub(r'\d+', 'N', l)[-110:] for l in first)
+
+
+work.mkdir(parents=True, exist_ok=True)
+binary = work / 'haproxy-ours'
+shutil.copy(repo / 'target/debug/haproxy', binary)
+subprocess.run(['strip', binary], check=False)
+numbers = [int(n) for n in args.only.split(',')] if args.only else range(args.start, args.start + args.count)
 with ThreadPoolExecutor(2) as pool:
-    found = [x for x in pool.map(case, range(start, start + count)) if x]
-print(len(found), 'of', count, 'differ')
+    found = [x for x in pool.map(case, numbers) if x]
+binary.unlink()
+print(len(found), 'of', len(numbers), 'differ')
 kinds = {}
-for n, option, theirs, ours in found:
-    first = lambda text: next((l for l in (text or 'hang').split('\n') if 'ALERT' in l), 'accepted')
-    kinds.setdefault((option, first(theirs)[-90:], first(ours)[-90:]), []).append(n)
-for key, cases in sorted(kinds.items(), key=lambda kv: -len(kv[1]))[:12]:
+for n, position, theirs, ours in found:
+    kinds.setdefault((position, *difference(theirs, ours)), []).append(n)
+order = ['ours hangs', 'one takes it', 'status', 'text']
+for key, cases in sorted(kinds.items(), key=lambda kv: (order.index(kv[0][1]), -len(kv[1]))):
     print(len(cases), cases[:4], key)
-if keep is None:
+if not found and args.keep is None:
     shutil.rmtree(work)
