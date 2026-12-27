@@ -269,6 +269,25 @@ fn an_unnamed_default_server_without_an_option_is_dropped() {
 }
 
 #[test]
+fn purged_default_servers_are_neither_listed_nor_taken() {
+    let kept = |purge: &str| {
+        let (parser, _, _) = load(&format!(
+            "global\n {purge}\n\
+             defaults\n mode http\n default-server weight 7\n\
+             backend b\n default-server name n weight 3\n server s 127.0.0.1:1 from srv:n\n"
+        ));
+        let backend = &parser.proxies.list[0];
+        (
+            backend.default_servers().len(),
+            backend.has_default_server(b"n"),
+        )
+    };
+    assert_eq!(kept(""), (2, true));
+    assert_eq!(kept("tune.defaults.purge proxies"), (2, true));
+    assert_eq!(kept("tune.defaults.purge servers"), (0, false));
+}
+
+#[test]
 fn guids_of_servers() {
     let (parser, _, _) = load(
         "defaults\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n\

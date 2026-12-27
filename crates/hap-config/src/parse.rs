@@ -325,6 +325,9 @@ impl Parser {
             diag,
             &mut loader,
         );
+        if self.global.tune.purge_defaults.servers {
+            self.proxies.purge_default_servers();
+        }
         // A `peers` section nothing is done with is not missed by a start.
         // A signature of such a key would be judged wrong.
         // One which a converter named has its line already.

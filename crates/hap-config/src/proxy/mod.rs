@@ -362,6 +362,14 @@ impl Proxy {
         self.named_defaults.iter().any(|d| d.name == name)
     }
 
+    /// `tune.defaults.purge servers`: forgets the `default-server` lines,
+    /// which `from` and `show default-server` could name.
+    pub(crate) fn purge_default_servers(&mut self) {
+        self.unnamed_defaults = false;
+        self.named_defaults.clear();
+        self.server_defaults = ServerSettings::default();
+    }
+
     /// What a line of `add server` may look at of its backend: its settings,
     /// and its servers if `with_servers`.
     pub(crate) fn shell(&self, with_servers: bool) -> Proxy {
@@ -750,6 +758,13 @@ impl Proxies {
     /// the `defaults` sections a proxy still refers to stay.
     pub(crate) fn purge_defaults(&mut self) {
         self.defaults.retain(|d| d.referenced);
+    }
+
+    /// `tune.defaults.purge servers`: no backend of the configuration keeps
+    /// its `default-server` lines.
+    pub(crate) fn purge_default_servers(&mut self) {
+        let backends = self.list.iter_mut().filter(|p| p.caps.contains(Caps::BE));
+        backends.for_each(Proxy::purge_default_servers);
     }
 
     /// The last `defaults` section of the name.
