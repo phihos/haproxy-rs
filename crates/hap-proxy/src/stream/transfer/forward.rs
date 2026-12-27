@@ -399,7 +399,11 @@ pub(super) async fn forward<C: Client>(
                 && !progress.response_whole.get()
                 && let Server::H1 { reader, .. } = &mut server
             {
-                while reader.fill().await.is_ok() {}
+                let (mut reading, _) = client.split();
+                tokio::select! {
+                    () = reading.gone(None) => {}
+                    () = async { while reader.fill().await.is_ok() {} } => {}
+                }
             } else if !stream.until_close || unsent {
                 client.split().0.gone(None).await;
             }
