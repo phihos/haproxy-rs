@@ -1,0 +1,14 @@
+title = "Checks over pooled connections, and smaller gaps of checks"
+status = "ready"
+priority = 11
+depends_on = ["checks-details"]
+touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/server/idle.rs", "crates/hap-proxy/src/server/reuse.rs"]
+subsystems = []
+upstream = ["src/tcpcheck.c: tcpcheck_use_nondefault_connect(), tcpcheck_eval_connect()", "src/check.c", "src/backend.c: be_reuse_connection()"]
+vtc = []
+details = """
+Left by checks-details. `check-reuse-pool` refuses the start: a check takes an idle connection of the server and gives its own back, for HTTP/1 and HTTP/2, and `option httpchk` with a checked `server rhttp@` needs it.
+`tune.max-checks-per-thread` does not move checks between threads (C chooses by load and at random: find what can be observed).
+Not looked at: checks in `need_conn_est`, `bc_err` with a `proto h2` server which refuses, `socks4` on a server line of a peers section.
+`socks4` with a `quic4@` server: ours leaves the proxy out silently and connects directly. Refuse the start and name the setting, -c goes on as in C; add the line for docs/DEVIATIONS.md. Do not try the reference with traffic on it.
+"""

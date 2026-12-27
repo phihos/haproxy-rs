@@ -1,0 +1,17 @@
+title = "observe layer7 counts what C counts, and how server connections end"
+status = "ready"
+priority = 9
+depends_on = ["checks-details", "log-with-response"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/checks/observe.rs", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/http_ana.c: http_wait_for_response(), http_process_res_common(), http_response_forward_body()", "src/check.c: __health_adjust()", "src/backend.c"]
+vtc = []
+details = """
+Left by checks-details; cases in compare-checks and compare-http-exchanges.
+1. `observe layer7`: C counts every attempt, before `retry-on` sends the request again (do_l7_retry): status, read error, close, timeout, junk headers. With 2 retries C shows hanafail=3, ours 1. For a status `stream.observe(Observed::of_status(status))` belongs before `return Err(ResponseError::Status)`; the other retried ends need the same.
+2. "Invalid http response" of C: a body which does not parse behind the head, a filter which fails in the body, a response rule which answers BADREQ. A deny does not count. It needs a variant of its own of Observed.
+3. `proto h2` servers which close, send GOAWAY or RST_STREAM before the response: C 504 and `Read timeout (http)`; ours was not looked at.
+4. "Server x is DOWN" after observe says `1 sessions active`, C 0 when the server's side is closed already: C drops cur_sess when the server connection goes, before the response is analysed.
+5. Ends of connections of streams: a response denied by `http-response` rules is reset by C, closed by ours. A retried 503, and a server which shuts before it answers: C sends FIN, ours resets. cases_socks.py traffic-proxy-v2, traffic-tls, tls-without-socks4: the same. traffic-h2-denied logs `0 0 Success`, C `0 41 SOCKS4 Proxy deny the request`.
+Proof: random cases with observe, retry-on and error-limit over HTTP/1 and HTTP/2, two unused seeds.
+"""

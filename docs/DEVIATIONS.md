@@ -77,7 +77,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   tell of errors while data is written, nor, in `mode tcp`, of any after the connection was made.
 - Statistics page (`samples-connection`): the process part always says `bit rate = 0.000 kbps`, `Running tasks: 0/0` and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;
   `Kill Sessions` does not move the streams waiting in the server's queue elsewhere; with `tune.bufsize` below the size of the page's parts C cuts them off, ours does not.
-- Health checks (`checks-details`): `check-reuse-pool` and `set-var-from-map` in check rules refuse the start, checks over FastCGI (`fastcgi`) too. Check connections are not
+- Health checks (`check-reuse-pool`): `check-reuse-pool` refuses the start. `socks4` is left out for QUIC servers. What `observe layer7` counts with retries: `observe-layer7`. Check connections are not
   counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
 - `allow-0rtt` never sends early data to QUIC servers (`early-data-quic`). A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-observe`).
