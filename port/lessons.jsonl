@@ -177,3 +177,4 @@
 {"item": "traces", "refusals": {"clippy failed": 1}, "lesson": "Machinery first with one source written, all others refused by name: the split of a large item by what a user can already rely on."}
 {"item": "messages-process-last", "refusals": {"clippy failed": 1}, "lesson": "Check each reason against the reference alone (ours = /bin/true, VERBOSE=1): four of 108 named a case which did not show the message."}
 {"item": "overtaken-requests", "refusals": {}, "lesson": "Write the rule derived from C beside the code that applies it (Conn::gone_seen); a matrix of cases shows gaps which random ones hit once in fifty."}
+{"item": "checks-details", "refusals": {}, "lesson": "A list of small differences is worked off faster with random cases first: seven of the points noted earlier did not differ at all."}

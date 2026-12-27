@@ -1,5 +1,5 @@
 title = "What health checks still do differently"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["checks-agent", "peers-runtime"]
 touches = ["crates/hap-proxy/src/checks/"]
