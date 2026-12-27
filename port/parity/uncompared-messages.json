@@ -6,7 +6,7 @@
  "src/hlua.c: hlua_filter_init_per_thread: Lua filter '%s' : message handler error : %s",
  "src/hlua.c: hlua_load_state: Lua message handler error: %s",
  "src/proto_quic.c: quic_connect_server: Cannot bind to tproxy source address before connect() for backend %s. Aborting.\\n",
- "src/proto_sockpair.c: sockpair_bind_receiver: %s for [fd %d]",
+ "src/proto_sockpair.c: sockpair_bind_receiver: not enough free sockets (raise '-n' parameter)",
  "src/thread.c: parse_thread_set: invalid character '%c' in thread set specification: '%s'.",
  "src/trace.c: _trace_get_sink: No such trace sink '%s' \\n",
  "src/trace.c: cfg_parse_traces: parsing [%s:%d] : %s\\n"
