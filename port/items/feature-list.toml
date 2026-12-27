@@ -1,5 +1,5 @@
 title = "The feature list of -vv, and Prometheus and device detection for good"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["acme", "namespaces", "traces", "cli-debug", "messages-process"]
 touches = ["crates/hap-sample/src/fetch/", "crates/hap-net/src/tls.rs", "crates/hap-net/src/listen.rs", "crates/hap-core/src/features.rs", "crates/haproxy/src/"]
