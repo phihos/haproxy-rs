@@ -52,7 +52,10 @@ impl Observed {
             O::ErrorStatus => "Wrong http response",
             O::InvalidHeaders => "Invalid http response (headers)",
             O::ReadTimeout => "Read timeout (http)",
-            O::Closed => "Close from server (http)",
+            // An HTTP/1 server which closes before its response is an error
+            // of the connection for the multiplexer of C, never a mere close
+            // (`HANA_STATUS_HTTP_READ_ERROR`, not `..._BROKEN_PIPE`).
+            O::Closed => "Read error (http)",
         }
     }
 

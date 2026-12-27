@@ -206,6 +206,15 @@ for action in ('fail-check', 'sudden-death', 'mark-down', 'fastinter'):
         by_path, seconds=1.5, requests=[(0.2, '/500'), (0.25, '/404'), (0.3, '/500'),
                                         (0.35, '/503'), (0.9, '/500'), (0.95, '/500')],
         cli=[(0.39, STAT), (0.41, 'show stat b 4 -1'), (1.4, STAT)])
+# What an HTTP/1 server does wrong with a request, as `observe` names it (health
+# stays up, so that no line counts the sessions of the server).
+for name, plan in (('close', [('close',)]), ('reset', [('reset',)]), ('shut', [('shut',), ('hang',)]),
+                   ('partial', [('send', b'HTTP/1.1 200 OK\r\n'), ('close',)]),
+                   ('garbage', [('send', b'garbage\r\n\r\n')])):
+    case('observe-l7-bad-' + name, FRONT + backend(
+        H, 'check inter 5s rise 1 fall 3 observe layer7 error-limit 1 on-error fail-check'),
+        lambda n, t, plan=plan: [RECV, ('answer',)] if n == 0 else [RECV] + plan,
+        seconds=1.0, requests=[(0.3, '/a')], cli=[(0.7, 'show stat b 3 -1')])
 case('observe-l4', FRONT + 'backend b\n  retries 0\n'
      '  server s 127.0.0.1:1 check addr 127.0.0.1 port %d inter 5s observe layer4 error-limit 2 '
      'on-error mark-down\n  server t {s1}\n' % 1, [RECV], seconds=0.8,
