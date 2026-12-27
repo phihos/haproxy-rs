@@ -3,6 +3,7 @@
 //! C: mux_h2.c, the frontend side
 
 pub(crate) mod backend;
+pub(crate) mod load;
 mod conn;
 mod demux;
 mod ping;
@@ -208,9 +209,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     let (made, mut demux, mut output) = match start {
         Start::New(received) => {
             let mut conn = Conn::new(Config::new(&shared));
-            if let Some(elasticity) = crate::quic::elasticity(&shared, session.thread) {
-                conn.apply_elasticity(&shared, elasticity);
-            }
+            let elasticity = crate::quic::elasticity(&shared, session.thread);
+            conn.limit_concurrency(&shared, elasticity);
             (conn, Demux::new(received), Vec::new())
         }
         Start::Turned(turned) => {

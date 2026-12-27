@@ -210,6 +210,8 @@ fn look(watched: &mut Watched, ran: u64) -> Option<(Arc<Slot>, Tick)> {
 /// A task whose polls show that its thread goes on.
 pub(crate) struct Moving<F> {
     slot: Option<Arc<Slot>>,
+    /// Its place in the run queue, where `rq-load` asks for that.
+    queue: Option<crate::h2::load::Runnable>,
     task: Pin<Box<F>>,
 }
 
@@ -217,6 +219,7 @@ pub(crate) struct Moving<F> {
 pub(crate) fn watched<F: Future>(task: F) -> Moving<F> {
     Moving {
         slot: OWN.with(|own| own.get().cloned()),
+        queue: crate::h2::load::runnable(),
         task: Box::pin(task),
     }
 }
@@ -228,7 +231,14 @@ impl<F: Future> Future for Moving<F> {
         if let Some(slot) = &self.slot {
             add(&slot.polls, 1);
         }
-        self.task.as_mut().poll(context)
+        let this = &mut *self;
+        match &this.queue {
+            Some(queue) => {
+                let waker = queue.running(context.waker());
+                this.task.as_mut().poll(&mut Context::from_waker(&waker))
+            }
+            None => this.task.as_mut().poll(context),
+        }
     }
 }
 

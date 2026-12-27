@@ -211,10 +211,6 @@ pub(super) fn max_concurrent_streams(
         }
         at += 2;
     }
-    // The load of the run queue is not measured.
-    if h2.fe_rq_load != RqLoad::Ignore {
-        context.not_served(b"tune.h2.fe.max-concurrent-streams rq-load");
-    }
     Ok(())
 }
 

@@ -463,15 +463,30 @@ impl Conn {
         }
     }
 
-    /// `tune.streams-elasticity` on a new connection of a client, before
-    /// anything is said on it (`h2_init()`).
-    pub fn apply_elasticity(&mut self, shared: &Shared, elasticity: Elasticity) {
-        let allowed = elasticity.max_streams(self.config.streams);
-        if allowed < self.config.streams {
+    /// How many streams a new connection of a client may have at once, before
+    /// anything is said on it (`h2_init()`): fewer where the thread's run
+    /// queue is long (`rq-load`) or `tune.streams-elasticity` says so.
+    pub fn limit_concurrency(&mut self, shared: &Shared, elasticity: Option<Elasticity>) {
+        let h2 = &shared.global.h2;
+        let configured = self.config.streams;
+        let depth = shared.global.no_effect.runqueue_depth.map(|n| n.get());
+        let mut allowed = super::load::moderated(
+            configured,
+            h2.fe_rq_load,
+            depth,
+            h2.fe_min_concurrent_streams,
+            super::load::current(),
+        );
+        if let Some(elasticity) = &elasticity {
+            allowed = allowed.min(elasticity.max_streams(configured));
+        }
+        if allowed < configured {
             self.config.streams = allowed;
             self.config.rx_buffers = Config::frontend_rx_buffers(shared).max(allowed);
         }
-        self.commit_streams(elasticity);
+        if let Some(elasticity) = elasticity {
+            self.commit_streams(elasticity);
+        }
     }
 
     /// Counts the streams beyond the first one which the connection may have

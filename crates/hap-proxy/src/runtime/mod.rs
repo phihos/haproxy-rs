@@ -251,6 +251,7 @@ fn run_thread(
             .tid
             .store(tid, std::sync::atomic::Ordering::Relaxed);
     }
+    crate::h2::load::count_runs(shared.global.h2.fe_rq_load);
     builder
         .on_thread_park(filters::load::sleeping)
         .on_thread_unpark(move || {
