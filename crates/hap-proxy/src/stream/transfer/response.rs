@@ -172,6 +172,9 @@ enum Behind {
     Passed,
     /// C's `h1_snd_buf` refuses them, and the client's side fails.
     Refused,
+    /// A multiplexed client gets them as they come. The response is over with
+    /// the server's, and its stream is reset if nothing has ended it.
+    Ended,
 }
 
 /// The head alone out of `message`, which keeps what came behind it.
@@ -619,11 +622,18 @@ pub(super) async fn receive_response<'r>(
                 // A rule has made an ordinary response a `1xx`. One which
                 // switches protocols and says where it ends closes the
                 // client's side without a word.
-                if stream.status < 200
-                    && stream.record.server_status != Some(101)
-                    && !client.multiplexed()
-                {
-                    if !stream.until_close {
+                if stream.status < 200 && stream.record.server_status != Some(101) {
+                    if client.multiplexed() {
+                        // HTTP/2 cannot say `101`: where the length is known
+                        // the stream is reset unanswered, else the head fails
+                        // as it goes out.
+                        if stream.status == 101 && !stream.until_close {
+                            return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
+                        }
+                        if stream.status != 101 {
+                            behind = Some(Behind::Ended);
+                        }
+                    } else if !stream.until_close {
                         if stream.status == 101 {
                             return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
                         }
@@ -643,8 +653,6 @@ pub(super) async fn receive_response<'r>(
                         progress.client_unheard.set(stream.status == 101);
                         lane.give_up();
                     }
-                } else if stream.status == 101 && stream.record.server_status != Some(101) {
-                    return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
                 }
             }
         }
@@ -729,7 +737,8 @@ pub(super) async fn receive_response<'r>(
                     let multiplexed = client.multiplexed();
                     let done = source.is_done();
                     let mut message = std::mem::replace(message, Message::new(0));
-                    if behind.is_some() && message.status_line().is_some() {
+                    if behind == Some(Behind::Ended) {
+                    } else if behind.is_some() && message.status_line().is_some() {
                         let mut head = take_head(&mut message);
                         let sent = parked!(client.send(&mut head, 0, client_timeout).await);
                         sent.map_err(|_| ResponseError::ClientGone)?;
@@ -763,7 +772,10 @@ pub(super) async fn receive_response<'r>(
                     if filtered.is_none() {
                         stream.response = message;
                     }
+                    let unsendable = multiplexed && stream.status == 101 && stream.until_close;
                     sent.map_err(|error| match error {
+                        // C logs the head which HTTP/2 cannot encode so.
+                        SendError::Unwritable if unsendable => ResponseError::ClientGone,
                         SendError::TimedOut => ResponseError::ClientTimeout(done),
                         SendError::Gone if done && multiplexed => ResponseError::ClientGoneLast,
                         error => error.into(),

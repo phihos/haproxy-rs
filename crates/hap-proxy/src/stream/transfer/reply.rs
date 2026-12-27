@@ -77,6 +77,19 @@ fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message
     }
 }
 
+/// The reply of `status` to a client which has closed: nothing is sent, but the
+/// `http-after-response` rules run on it all the same and may change what is
+/// logged (`http_reply_and_close`).
+pub(super) fn unsent(stream: &mut Stream<'_>, status: u16) {
+    let proxies = [stream.session.frontend, stream.backend];
+    let ruled = proxies
+        .iter()
+        .any(|&at| !stream.shared.proxies[at].http_after_response.is_empty());
+    if ruled {
+        finished_message(stream, Local::Error(status));
+    }
+}
+
 /// Sends a response of the proxy's own and ends the request
 /// (`http_reply_and_close`).
 pub(in crate::stream) async fn answer<C: Client>(

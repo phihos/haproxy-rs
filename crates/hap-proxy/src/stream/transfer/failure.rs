@@ -1,6 +1,6 @@
 //! What a failure of either side becomes.
 
-use super::reply::{Local, answer, refuse};
+use super::reply::{Local, answer, refuse, unsent};
 use super::server_side::Server;
 use super::{Progress, ResponseError, Stage, UploadError};
 use crate::checks::Observed;
@@ -233,6 +233,9 @@ async fn request_failed<C: Client>(
     stream.status = status;
     // A client which has closed is not answered: the status is for the log.
     if matches!(error, RequestError::Closed | RequestError::Reset) {
+        if status != 0 {
+            unsent(stream, status);
+        }
         return Outcome::Close;
     }
     refuse(stream, client, status).await

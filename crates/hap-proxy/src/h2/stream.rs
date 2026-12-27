@@ -100,6 +100,8 @@ impl Early {
 /// How far the response is.
 #[derive(Debug, Default, Clone, Copy)]
 struct Sent {
+    /// Some of the body has gone out.
+    data: bool,
     done: bool,
     tunnel: bool,
 }
@@ -718,6 +720,7 @@ impl Response for H2Response<'_> {
                     let data: &[u8] = if skip { &[] } else { &data };
                     send_data(&self.link, self.sid, data, end, inactivity).await?;
                     self.sent.done |= end;
+                    self.sent.data = true;
                 }
                 Next::Trailers => {
                     turn(&self.link, self.sid, false, inactivity).await?;
@@ -747,12 +750,14 @@ impl Response for H2Response<'_> {
         }
         // The end came with nothing to carry it.
         if ended && !self.sent.done && !self.sent.tunnel {
-            let sent = self
-                .link
-                .borrow()
-                .streams
-                .get(&self.sid)
-                .is_some_and(|s| s.flags.headers_sent);
+            // Data behind an interim head ends with an empty frame too.
+            let sent = self.sent.data
+                || self
+                    .link
+                    .borrow()
+                    .streams
+                    .get(&self.sid)
+                    .is_some_and(|s| s.flags.headers_sent);
             if sent {
                 turn(&self.link, self.sid, false, inactivity).await?;
                 end_frame(&self.link, self.sid);

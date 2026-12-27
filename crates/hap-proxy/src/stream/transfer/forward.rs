@@ -446,6 +446,8 @@ pub(super) async fn forward<C: Client>(
                 ResponseError::Rule(
                     Intercept::Reply(..) | Intercept::Made(..) | Intercept::Error(..)
                 )
+                // A made-up `101` closes the client's side only.
+                | ResponseError::Rule(Intercept::Abort([b'-', b'-']))
             );
             if replaced
                 && server.serves_again(&parser, exchange.want)
