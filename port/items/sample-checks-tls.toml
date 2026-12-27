@@ -1,0 +1,17 @@
+title = "Runtime sample: health checks, retries, TLS, SPOE, and HTTP/2 requests a reset overtakes"
+status = "ready"
+priority = 5
+depends_on = ["sample-http2-others"]
+touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/tls/", "crates/hap-net/src/tls.rs"]
+subsystems = []
+upstream = ["src/tcpcheck.c", "src/check.c", "src/flt_spoe.c", "src/mux_h2.c", "src/ssl_sock.c"]
+vtc = []
+details = """
+What sample-http2-others did not reach. Take each area to 100 cases with a new seed, C against itself first, sort by cause, most frequent first, figures before and after with an unused seed. Case numbers are script seeds.
+health-checks (57000 r004-http: L7TOUT where C reports `* L7RSP`; r012-spop: the log; 93539000 r007-spop and r011-http).
+spoe (23000 rnd012, rnd015; 5519000 rnd008, rnd009): in some runs fewer than half of the cases reach the agent: make the generator reach it first.
+tls-handshakes (57000 r009-ign20: alert 40 in C, 116 in ours; r010-v13: our log line lacks the OpenSSL error text; 93539000 r001-verifyfile, r008-crl).
+retries (23010: connect=2 reuse=0 where C has connect=1 reuse=1). timeline.py 93539000 case 6. balance roundrobin order, seeds 95000 and 96000.
+Not examined: timeouts 11000 r013, http3 11000 case 14, log_backend.py from seeds 5 and 13, log_profile.py seed 14.
+http2 (98000, the most frequent there): C forwards a request before a reset or connection error of the client takes effect, ours connects and sends nothing. DATA frames when the client's window is closed (C fills its buffer meanwhile) or the output buffer is full are cut differently; bodies above 30 kB too, which needs a direct path from socket to frame: leave that.
+"""
