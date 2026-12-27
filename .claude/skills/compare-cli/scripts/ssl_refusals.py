@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""What the certificate commands say while a long commit holds the lock: ssl_locked.py HAPROXY [HAPROXY...]
+"""Two refusals of the certificate commands that need their own set up: ssl_refusals.py HAPROXY [HAPROXY...]
 
-A certificate served under many names takes long to commit; each command is sent over a second connection while that
-goes on. The answers of each binary are compared with those of the first, and are kept cases of the messages
-"Operations on certificates are currently locked". Needs the openssl tool."""
+"Operations on certificates are currently locked": a certificate served under many names takes long to commit; each
+command is sent over a second connection while that goes on. "unable to create a sni context": `add ssl crt-list` of
+a certificate with a name of `tune.bufsize` bytes or more, which only a `crt-store` can have loaded. The answers of
+each binary are compared with those of the first. Needs the openssl tool."""
 import resource, shutil, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -82,7 +83,32 @@ def run(binary, directory, payload, port):
         process.wait()
 
 
-top = Path(tempfile.mkdtemp(prefix='ssl-locked-'))
+def long_name(binary, directory, port):
+    """`add ssl crt-list` of a certificate whose only name is longer than a buffer."""
+    (directory / 'n.cfg').write_text(
+        'global\n stats socket %s/n.sock level admin\n tune.bufsize 4096\ncrt-store\n load crt big.pem\n'
+        'defaults\n mode http\n timeout connect 1s\n timeout client 1s\n timeout server 1s\n'
+        'frontend f\n bind 127.0.0.1:%d ssl crt-list short\n' % (directory, port))
+    log = open(directory / 'log', 'wb')
+    process = subprocess.Popen([binary, '-db', '-f', 'n.cfg'], cwd=directory, stdout=log, stderr=log)
+    try:
+        for _ in range(600):
+            try:
+                s = connect(str(directory / 'n.sock'))
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError((directory / 'log').read_text())
+        commands = ['add ssl crt-list short big.pem', 'show ssl crt-list short',
+                    'add ssl crt-list short <<\nbig.pem short.test\n']
+        return {command: ask(s, command, '') for command in commands}
+    finally:
+        process.kill()
+        process.wait()
+
+
+top = Path(tempfile.mkdtemp(prefix='ssl-refusals-'))
 try:
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
                     '-keyout', top / 'k', '-out', top / 'c', '-days', '30', '-subj', '/CN=a.test'],
@@ -90,6 +116,11 @@ try:
     payload = (top / 'c').read_text() + (top / 'k').read_text()
     for name in ('a.pem', 'b.pem'):
         (top / name).write_text(payload)
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
+                    '-keyout', top / 'k', '-out', top / 'c', '-days', '30', '-subj', '/CN=b',
+                    '-addext', 'subjectAltName=DNS:' + 'a' * 5000 + '.test'], check=True, capture_output=True)
+    (top / 'big.pem').write_text((top / 'c').read_text() + (top / 'k').read_text())
+    (top / 'short').write_text('a.pem a.test\n')
     (top / 'list').write_text('b.pem b.test\n' + ''.join('a.pem n%d.test\n' % n for n in range(NAMES)))
     first = None
     differ = 0
@@ -98,12 +129,16 @@ try:
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
         answers = run(str(Path(binary).resolve()), top, payload, port)
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        answers.update(long_name(str(Path(binary).resolve()), top, port))
         if first is None:
             first = answers
             for command, answer in answers.items():
                 print('%-32s %s' % (command.split(' ' + PEM)[0], answer.replace('\n', ' | ')[:120]))
         else:
-            wrong = [c for c in COMMANDS if answers[c] != first[c]]
+            wrong = [c for c in first if answers[c] != first[c]]
             differ += len(wrong)
             for c in wrong:
                 print('differs:', c, '\n  first:', first[c][:300], '\n  other:', answers[c][:300])

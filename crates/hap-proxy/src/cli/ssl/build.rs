@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::bind::{BindTls, ClientVerify};
 use hap_tls::server::Instance as Served;
-use hap_tls::store::{CaFile, CertificateData, Parts, check_certificate};
+use hap_tls::store::{CaFile, CertificateData, Parts, SniNames, check_certificate};
 
 use super::commit;
 use super::state::{Bind, Instance, State};
@@ -125,6 +125,15 @@ pub(super) fn instance(
             &place,
         ]));
     }
+    // `ckch_inst_add_cert_sni()`, which comes after the context is made.
+    let size = shared.global.tls.store.options.buffer_size;
+    let names = || {
+        let long = SniNames::<usize>::too_long(&data.certificate, &instance.filters, size);
+        match long {
+            true => Err(b"unable to create a sni context.\n".to_vec()),
+            false => Ok(()),
+        }
+    };
     let Some(served) = served_line(
         &shared.tls,
         &shared.global,
@@ -132,7 +141,7 @@ pub(super) fn instance(
         bind.proxy,
         bind.bind,
     ) else {
-        return Ok(None);
+        return names().map(|()| None);
     };
     // `ssl_sock_load_ocsp()`, for a `bind` line.
     let update = change.update.or_else(|| {
@@ -147,8 +156,8 @@ pub(super) fn instance(
     let ca_file = |name: &[u8]| files.state.ca_file(change.ca, name);
     served
         .instance(data, path, entry, &instance.filters, &ca_file)
-        .map(Some)
         .map_err(|why| cannot_load("SSL private key", path, &why.to_string()))
+        .and_then(|made| names().map(|()| Some(made)))
 }
 
 /// Makes the clients of the server at `at` of [`State::servers`].
