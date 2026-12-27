@@ -127,6 +127,13 @@ Reading `early_back.py` differences:
 - Datagrams in another order: put `runtime/reorder.py` between client and server. The reference
   differs from itself then (about a third of 30 random `early_back.py` cases), so run it twice and
   read only what differs from both runs.
+- An answer which hangs on the order of two packets of the server shows with `runtime/spread.py`
+  between client and server: it keeps them apart, so the client acts on one before the next. The
+  reference answers 502 when `STOP_SENDING` comes before the response, 200 when both are read at
+  once. The closing period shows with it too: count the datagrams of each side.
+- To see the frames our client sends, trace the serving reference (`trace quic sink stderr level
+  developer verbosity clean start now` under `traces`, with `expose-experimental-directives`): the
+  `RX frm` lines give STREAM offsets and RESET_STREAM.
 - With `nbthread` above 1 the reference keeps a session per thread and server: after a restart of
   the server `bc_resumed` differs by which thread took the request.
 
