@@ -10,6 +10,8 @@ of its own for what is written. Compare two outputs with early_cmp.py. The
 reference differs from itself in about a third of the random cases: `SD--` or
 `----` in the client's log, `504 sH` of a `wait-for-handshake` whose handshake
 has long ended, `502 SH` after a lost Finished, `<timeout>`. Run it twice.
+With `no-tls-tickets` the reference as a client with `http-reuse never` resumes nothing,
+where ours does; with the default reuse it resumes too. That is the client's doing.
 """
 import os, sys, time, subprocess, re, socket, atexit
 sys.dont_write_bytecode = True

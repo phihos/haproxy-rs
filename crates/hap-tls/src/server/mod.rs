@@ -1398,11 +1398,6 @@ impl Server {
                 allowed,
             });
         }
-        // With `no-tls-tickets` C's QUIC connections are never resumed, unlike
-        // those over TCP.
-        if quic && !context.tickets {
-            config.send_tls13_tickets = 0;
-        }
         let verifies = context.verify != Verify::None;
         if let Some(hello) = received.and_then(crate::hello::client_hello)
             && generated_key.is_some()
