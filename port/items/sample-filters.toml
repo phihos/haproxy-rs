@@ -1,0 +1,17 @@
+title = "Filters: callbacks in the order and number of C's stream task"
+status = "ready"
+priority = 5
+depends_on = ["sample-fastcgi-filters", "lua-services"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/tcp/filtering.rs", "crates/hap-proxy/src/lua/host.rs"]
+subsystems = []
+upstream = ["src/filters.c: flt_analyze, flt_tcp_payload, flt_http_payload", "src/stream.c: process_stream", "src/hlua.c: hlua_flt_*"]
+vtc = []
+details = """
+random_filters.py of compare-filters, 100 cases of seed 88100: 83 as in C, which agrees with itself on all.
+mode tcp with `probe` (5 of 21 differing cases of seed 6100): ours calls the request callbacks while the response is passing, C only after the response's end_analyze (tcp/filtering.rs: run, which also passes on a change in `written`, and response()).
+http `probe` (5 of 21): one or two `payload req eom=false` calls more or fewer. Say first whether it follows from how the request is read in pieces, and copy C's reads if so.
+A Lua filter which sets the body length of a bodyless request to chunked (3): C sends `connection: close` before `transfer-encoding: chunked`, ours after it (set_body_len in lua/host.rs).
+Not sorted: upper_hold (3, 18), forward (37, 76, 86), `limit 3 res` with trailers (39), set (57). HEAD with the `remove` filter was not looked at.
+FastCGI, if time is left: STDIN record boundaries of bodies larger than a buffer (91 of 100 of random_cases.py seed 88100 are the same), which follow from how C's client buffer and output buffer take turns.
+Give the figure of 100 cases with a new seed before and after. Goal: 95.
+"""

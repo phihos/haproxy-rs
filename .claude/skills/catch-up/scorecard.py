@@ -61,3 +61,9 @@ features = load("port/parity/feature-differences.json")["reference"]
 print(f"-vv features        {len(features)} missing")
 last = json.loads((ROOT / "port/parity/progress.jsonl").read_text().splitlines()[-1])
 print("stay complete       " + ", ".join(f"{k} {last[k][0]}/{last[k][1]}" for k in ("configs", "test_suite_configs", "tests")))
+samples = ROOT / "port/runtime-samples.jsonl"  # lines of compare-with-reference's sample_runtime.py
+if samples.exists():
+    taken = json.loads(samples.read_text().splitlines()[-1])
+    low = {name: a["figure"] for name, a in taken["areas"].items() if a["figure"] is not None and a["figure"] < 95}
+    print(f"running proxy       {taken['total']}% of new random cases as C ({taken['time'][:16]}, {taken['commit']})"
+          + "".join(f", {name} {figure}" for name, figure in sorted(low.items(), key=lambda x: x[1])))

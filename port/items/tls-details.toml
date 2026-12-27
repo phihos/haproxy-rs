@@ -18,4 +18,5 @@ in mode tcp after the connect; more kinds of failed handshakes in ssl_bc_err. Re
 From cli-ssl: add ssl crt-list refuses npn and ktls.
 From ocsp-runtime: not tried are QUIC and stalled handshakes while an OCSP response is replaced, a CLI peer that never reads `show ssl ocsp-response`, a reload or hard-stop-after with updates under way, speed. Responses signed with DSA are not verified. `show ssl ocsp-response` prints some rare extensions and key types as raw bytes (SCT list, CrlID, restricted RSA-PSS keys, explicit EC parameters).
 ACME over HTTPS (compare-acme, https-other-name and https-ip-only): for a certificate with another name C sends the alert internal_error, ours certificate_unknown.
+Runtime sample, seed 93539000 of handshakes.py: r001-verifyfile and r008-crl differ, not examined.
 """
