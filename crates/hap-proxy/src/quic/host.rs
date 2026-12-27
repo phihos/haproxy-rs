@@ -106,7 +106,9 @@ impl Needs for Host {
             .choose_quic(&hello, name, &self.hello)
             .map_err(|refusal| refusal.alert())?;
         // `qc_register_alpn()`: the only protocol there is for QUIC here.
-        if chosen.config.alpn_protocols.first().map(Vec::as_slice) != Some(b"h3") {
+        let alpn = chosen.config.alpn_protocols.first().map(Vec::as_slice);
+        // "hq-interop" passes the configuration only with `tune.quic.interop`.
+        if !alpn.is_some_and(|a| a.starts_with(b"h3") || super::hq::is_alpn(a)) {
             return Err(NO_APPLICATION_PROTOCOL);
         }
         let connection =

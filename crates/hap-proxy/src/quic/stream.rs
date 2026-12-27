@@ -368,10 +368,15 @@ impl H3Response<'_> {
             .blocks()
             .position(|b| *b == Block::EndOfHeaders)
             .is_some_and(|at| at + 1 == message.blocks().count());
-        let Ok(frame) =
-            h3::response_head(message, self.sending.max_headers, self.sending.room, false)
-        else {
-            return Err(self.unwritable());
+        // HTTP/0.9 sends the body only.
+        let hq = self.hq();
+        let frame = if hq {
+            Vec::new()
+        } else {
+            match h3::response_head(message, self.sending.max_headers, self.sending.room, false) {
+                Ok(frame) => frame,
+                Err(_) => return Err(self.unwritable()),
+            }
         };
         while let Some(block) = message.pop_front() {
             if block == Block::EndOfHeaders {
@@ -380,7 +385,9 @@ impl H3Response<'_> {
         }
         let tunnel = self.method == Method::Connect && (200..300).contains(&status);
         let end = ended && last && !interim && !tunnel;
-        write_part(&self.link, self.id, &frame, end, inactivity, true).await?;
+        if !frame.is_empty() || end {
+            write_part(&self.link, self.id, &frame, end, inactivity, true).await?;
+        }
         self.sent.any = true;
         if !interim {
             self.sent.head = true;
@@ -390,6 +397,12 @@ impl H3Response<'_> {
             self.sent.done = end;
         }
         Ok(())
+    }
+
+    /// Whether the streams carry HTTP/0.9.
+    fn hq(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.app.as_ref().is_some_and(|app| app.hq)
     }
 
     /// Whether what is sent after the head is thrown away.
@@ -436,7 +449,9 @@ impl Response for H3Response<'_> {
                     let mut frame = Vec::new();
                     if !self.bodyless() && !data.is_empty() {
                         frame.reserve(data.len() + 16);
-                        h3::data_header(&mut frame, data.len() as u64, false);
+                        if !self.hq() {
+                            h3::data_header(&mut frame, data.len() as u64, false);
+                        }
                         frame.extend_from_slice(&data);
                     }
                     if !frame.is_empty() || end {
@@ -446,13 +461,18 @@ impl Response for H3Response<'_> {
                     self.sent.done |= end;
                 }
                 Next::Trailers => {
-                    let Ok(frame) = h3::trailers(
-                        message,
-                        self.sending.drop_trailers,
-                        self.sending.max_headers,
-                        self.sending.room,
-                    ) else {
-                        return Err(self.unwritable());
+                    let frame = if self.hq() {
+                        None
+                    } else {
+                        let Ok(frame) = h3::trailers(
+                            message,
+                            self.sending.drop_trailers,
+                            self.sending.max_headers,
+                            self.sending.room,
+                        ) else {
+                            return Err(self.unwritable());
+                        };
+                        frame
                     };
                     while message.pop_front().is_some() {}
                     let frame = frame.unwrap_or_default();
@@ -598,6 +618,11 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
     let id = client.id;
     let sent = client.response;
     let ended = app.streams.get(&id).is_none_or(|s| s.ended);
+    let local_close = if app.hq {
+        super::hq::local_close
+    } else {
+        h3::local_close
+    };
     if !sent.done && !conn.silent {
         let why = if client.kill {
             LocalClose::KillConnection
@@ -606,7 +631,7 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
         } else {
             LocalClose::Abort
         };
-        match h3::local_close(why) {
+        match local_close(why) {
             LocalAction::Finish => {
                 conn.quic.streams().write(id, &[], true);
             }
@@ -621,7 +646,7 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
     // What is left of the request is not wanted.
     if !ended
         && !conn.silent
-        && let LocalAction::StopReading(code) = h3::local_close(LocalClose::Read)
+        && let LocalAction::StopReading(code) = local_close(LocalClose::Read)
     {
         // What the response ended with leaves first: a client which is told to
         // stop sending may look at nothing that comes later.

@@ -73,6 +73,8 @@ pub(super) struct Head {
 /// The HTTP/3 state of a connection which has been accepted.
 pub(super) struct App {
     pub(super) h3: h3::Connection,
+    /// The streams carry HTTP/0.9 instead, and nothing of HTTP/3 is used.
+    pub(super) hq: bool,
     pub(super) streams: HashMap<u64, H3Stream>,
     /// That of the connection; each request has its own copy.
     pub(super) session: Session,
@@ -109,9 +111,11 @@ impl App {
         frontend: Arc<Totals>,
         capacity: usize,
         peer_uni: u64,
+        hq: bool,
     ) -> Result<App, Code> {
         let mut app = App {
             h3,
+            hq,
             streams: HashMap::new(),
             session,
             frontend,
@@ -126,6 +130,9 @@ impl App {
             freed: 0,
             hardening: None,
         };
+        if hq {
+            return Ok(app);
+        }
         let settings = app.h3.start(peer_uni)?;
         let id = mux.open(false).map_err(|_| Code::H3_INTERNAL_ERROR)?;
         mux.set_unrestricted(id);
@@ -194,7 +201,7 @@ impl App {
             self.requested = true;
             self.opening.insert(id, Instant::now());
         }
-        if let Some(code) = refused {
+        if let Some(code) = refused.filter(|_| !self.hq) {
             self.abort(mux, id, code);
         }
         self.receive(mux, id)
@@ -224,6 +231,10 @@ impl App {
             }
             return Ok(());
         };
+        if self.hq {
+            self.receive_hq(mux, id);
+            return Ok(());
+        }
         if let Some(profile) = &self.hardening {
             self.h3.set_hardening(profile.get());
         }
@@ -275,8 +286,14 @@ impl App {
             self.abort(mux, id, code);
             return Ok(());
         }
+        self.serve(mux, id);
+        Ok(())
+    }
+
+    /// Gives a request whose head is there to a task.
+    fn serve(&mut self, mux: &mut Mux, id: u64) {
         let Some(stream) = self.streams.get_mut(&id) else {
-            return Ok(());
+            return;
         };
         if stream.head && !stream.served && !stream.failed {
             stream.served = true;
@@ -293,7 +310,55 @@ impl App {
                 self.shut_down(mux);
             }
         }
-        Ok(())
+    }
+
+    /// Reads an HTTP/0.9 request (`hq_interop_rcv_buf_req()`). Nothing is
+    /// read on unidirectional streams, and nothing after the request.
+    fn receive_hq(&mut self, mux: &mut Mux, id: u64) {
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        while !stream.failed {
+            let Some((data, fin)) = mux.read(id) else {
+                break;
+            };
+            let length = data.len();
+            if length == 0 && !fin {
+                break;
+            }
+            if id & 2 == 0 && !stream.head && length != 0 {
+                match super::hq::request(data) {
+                    super::hq::Request::Path(path) => {
+                        stream.head = super::hq::head(path, fin, &mut stream.message);
+                        stream.failed = !stream.head;
+                    }
+                    super::hq::Request::Truncated => {
+                        // What C writes on its standard error.
+                        if length >= self.capacity {
+                            eprintln!("content too big");
+                            stream.failed = true;
+                        } else {
+                            eprintln!("truncated stream");
+                        }
+                        break;
+                    }
+                    super::hq::Request::Malformed => {
+                        eprintln!("malformed stream");
+                        stream.failed = true;
+                        break;
+                    }
+                }
+            } else if fin && stream.served {
+                stream.message.set_eom();
+            }
+            mux.consume(id, length);
+            if fin {
+                stream.ended = true;
+                break;
+            }
+        }
+        stream.readable.notify_one();
+        self.serve(mux, id);
     }
 
     /// Says goodbye (`qcc_app_shutdown()`, `h3_shutdown()`).
@@ -444,7 +509,8 @@ mod tests {
                 relaxed: false,
             },
         );
-        let app = App::start(&mut mux, h3, session, Arc::default(), 16384, 3).expect("HTTP/3");
+        let app =
+            App::start(&mut mux, h3, session, Arc::default(), 16384, 3, false).expect("HTTP/3");
         (mux, app)
     }
 

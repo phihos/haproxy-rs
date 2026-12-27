@@ -396,8 +396,12 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     session::count_mux(shared, &session, 3);
 
     let peer_uni = quic.peer_parameters().initial_max_streams_uni;
+    let hq = quic
+        .tls()
+        .and_then(|tls| tls.alpn_protocol())
+        .is_some_and(super::hq::is_alpn);
     let mux = quic.streams();
-    match http3(shared, session, new.frontend.clone(), mux, peer_uni) {
+    match http3(shared, session, new.frontend.clone(), mux, peer_uni, hq) {
         Ok(app) => Taken::Accepted(Box::new(app), (slot, None)),
         Err(code) => {
             link.closing = Some(code);
@@ -414,6 +418,7 @@ pub(super) fn http3(
     frontend: Arc<Totals>,
     mux: &mut Mux,
     peer_uni: u64,
+    hq: bool,
 ) -> Result<App, Code> {
     let proxy = &shared.proxies[session.frontend];
     let mut options = shared.client_parser;
@@ -430,7 +435,7 @@ pub(super) fn http3(
         },
     );
     let capacity = shared.message_capacity();
-    let mut app = App::start(mux, h3, session, frontend, capacity, peer_uni)?;
+    let mut app = App::start(mux, h3, session, frontend, capacity, peer_uni, hq)?;
     app.hardening = Some(profile);
     Ok(app)
 }
@@ -655,7 +660,13 @@ impl Task {
         // What the streams have said leaves before the connection closes.
         conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
         if let Some(code) = conn.closing.take() {
-            quic.close(ConnectionError::application(code.0));
+            // HTTP/0.9 has no codes of its own.
+            let hq = conn.app.as_ref().is_some_and(|app| app.hq);
+            quic.close(if hq && (code == Code::H3_NO_ERROR || code.0 == 0) {
+                ConnectionError::transport(0)
+            } else {
+                ConnectionError::application(code.0)
+            });
             conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
         }
         turn.datagrams = std::mem::take(&mut conn.out);

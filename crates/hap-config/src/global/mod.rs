@@ -177,7 +177,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("cpu-set", cpu::cpu_set_keyword),
     keyword("cpu-affinity", cpu::cpu_affinity),
     keyword("acme.scheduler", services::acme_scheduler),
-    unserved("tune.quic.interop", quic::interop),
+    keyword("tune.quic.interop", quic::interop),
     keyword("tune.quic.listen", quic::on_off),
     keyword("tune.quic.mem.tx-max", quic::number),
     keyword("tune.quic.sec.stateless-reset-rate", quic::number),

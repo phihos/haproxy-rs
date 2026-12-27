@@ -33,6 +33,7 @@ pub(crate) mod backend;
 mod conn;
 pub(crate) use conn::elasticity;
 mod host;
+mod hq;
 pub(crate) mod qmux;
 mod rules;
 mod stats;
