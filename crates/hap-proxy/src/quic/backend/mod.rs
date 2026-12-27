@@ -41,7 +41,7 @@ pub use stream::Handle;
 
 use super::conn::{now, transmit};
 use super::qmux::Wire;
-use super::{BURST, DATAGRAM_LIMIT, set_alarm, tx_memory};
+use super::{BURST, DATAGRAM_LIMIT, tx_memory};
 use crate::filters::load;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::Failure;
@@ -854,8 +854,6 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
     let idle = millis(proxy.timeouts.server);
     let fin = millis(proxy.timeouts.server_fin).or(idle);
     let mut announced = false;
-    let alarm = sleep_until(Instant::now());
-    tokio::pin!(alarm);
     loop {
         let (out, deadline, parked, over) = {
             let mut conn = link.borrow_mut();
@@ -938,7 +936,6 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
                 break;
             }
         }
-        let armed = set_alarm(alarm.as_mut(), deadline);
         let claim = tokio::select! {
             biased;
             claimed = async {
@@ -955,7 +952,7 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
                 None
             }
             () = wake.notified() => None,
-            () = &mut alarm, if armed => None,
+            () = sleep_to(deadline) => None,
         };
         {
             let mut conn = link.borrow_mut();
