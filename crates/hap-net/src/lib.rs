@@ -28,7 +28,7 @@ pub use connect::{
     ConnectError, ConnectErrorKind, ConnectOptions, Connecting, DetachedConnecting, KeepAlive,
     PortRange, Priority, Report, SourceBind, StreamError, Transparent, connect, connect_datagrams,
 };
-pub use debug::{LOADED_OBJECTS, close_in_place, raise};
+pub use debug::{Described, LOADED_OBJECTS, close_in_place, describe, raise};
 pub use inherited::{Ends, InheritedFds, socket_ends, socket_info};
 pub use listen::{
     BindOptions, Endpoint, ErrorFlags, Receiver, Status, Suspended, bind_receiver,

@@ -151,8 +151,8 @@ pub(in crate::cli) fn close(client: &mut Client, args: &Args<'_>) -> Answer {
     }
     // What C's table holds are its sockets; anything open can be closed
     // `hard`.
-    let kind = std::fs::metadata(format!("/proc/self/fd/{fd}")).map(|m| m.file_type());
-    let socket = fd > 2 && kind.is_ok_and(|k| std::os::unix::fs::FileTypeExt::is_socket(&k));
+    let socket =
+        fd > 2 && hap_net::describe(fd).is_some_and(|d| d.mode & libc::S_IFMT == libc::S_IFSOCK);
     if args.get(4) != b"hard" && !socket {
         return Ok(info("File descriptor was already closed.\n"));
     }
