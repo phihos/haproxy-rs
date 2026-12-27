@@ -458,6 +458,30 @@ mod tests {
     }
 
     #[test]
+    fn a_ca_key_on_any_curve_which_handshakes_sign_with_signs() {
+        struct None_;
+        impl crate::store::key::PassPhrases for None_ {
+            fn next(&mut self, _: usize) -> Option<Vec<u8>> {
+                None
+            }
+        }
+        // secp256k1, secp521r1 and the two Brainpool curves.
+        for group in [22, 25, 26, 27] {
+            let kind = crate::store::generate::KeyKind::Ec(group);
+            let pem = crate::store::generate::private_key(kind).expect("a key");
+            let key = crate::store::key::read(&pem, &mut None_).expect("read");
+            let Algorithm::Ec(curve) = key.algorithm else {
+                panic!("group {group}");
+            };
+            let signer = ecdsa_of::signing_key(&key, curve, false)
+                .and_then(|k| k.choose_scheme(&[SignatureScheme::ECDSA_NISTP256_SHA256]))
+                .expect("signs with SHA-256");
+            let signature = signer.sign(b"to be signed").expect("signature");
+            assert_eq!(signature.first(), Some(&0x30), "group {group}");
+        }
+    }
+
+    #[test]
     fn without_a_cache_every_call_makes_one() {
         let cache = Generated::new(0);
         for _ in 0..2 {

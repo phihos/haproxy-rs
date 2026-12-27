@@ -9,7 +9,7 @@ mod cafile;
 mod certificate;
 mod crtlist;
 mod decrypt;
-mod generate;
+pub(crate) mod generate;
 mod jwt;
 pub mod key;
 mod names;
