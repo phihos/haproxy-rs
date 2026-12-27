@@ -335,7 +335,9 @@ impl Handle {
             message.set_eom();
             something = true;
         }
-        let over = stream.reset || stream.stopped && !stream.ended || conn.gone;
+        // `STOP_SENDING` alone ends nothing of the response, which the server
+        // may send after it (`qcc_recv_stop_sending()`).
+        let over = stream.reset || conn.gone;
         let ended = stream.ended;
         if something {
             // The decoding may have waited for the room.
@@ -375,7 +377,6 @@ impl Handle {
                     && !stream.ended
                     && !stream.failed
                     && !stream.reset
-                    && !stream.stopped
                     && !conn.gone;
                 if !(nothing || std::mem::take(&mut held)) {
                     return;
