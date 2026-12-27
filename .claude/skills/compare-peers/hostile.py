@@ -348,6 +348,7 @@ def main():
     ap.add_argument("--split", action="store_true", help="send in pieces")
     ap.add_argument("--tls", action="store_true", help="speak to them through TLS")
     ap.add_argument("--keep-going", type=int, default=3)
+    ap.add_argument("--only", type=int, default=0, help="send case N of the seed alone, 20 times, and count the replies")
     ap.add_argument("--cases", type=int, default=0, help="so many connections instead of a time, and a SAMPLE line")
     args = ap.parse_args()
     reference, ours = os.path.abspath(args.reference), os.path.abspath(args.ours)
@@ -372,6 +373,19 @@ def main():
                 cuts = sorted(rng.sample(range(1, len(data)), min(len(data) - 1, rng.choice([1, 5, 40])))) if len(data) > 1 else []
                 chunks = [data[a:b] for a, b in zip([0] + cuts, cuts + [len(data)])]
             damage = RECORDS.randrange(1 << 16) if args.tls and RECORDS.random() < 0.15 else None
+            if args.only:
+                cases += 1
+                if cases == args.only:
+                    print("chunks", [c.hex() for c in chunks], "damage", damage)
+                    for who, instance in zip("CR", pair):
+                        seen = {}
+                        for _ in range(20):
+                            reply, how = exchange(instance.port, chunks, damage=damage)
+                            seen[(reply.hex()[:80], how)] = seen.get((reply.hex()[:80], how), 0) + 1
+                            instance.clear()
+                        print(who, seen)
+                    return
+                continue
             results = []
             for instance in pair:
                 reply, how = exchange(instance.port, chunks, damage=damage)
