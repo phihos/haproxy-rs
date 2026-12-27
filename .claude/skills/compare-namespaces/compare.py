@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """compare.py <reference haproxy> <our haproxy> [case...]  (as root)"""
-import os, re, shutil, signal, socket, subprocess, sys, tempfile, time
+import os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lab
@@ -340,6 +340,105 @@ frontend f
     out = run(b, cfg, act)
     s.close()
     return out
+
+
+def arrivals(port):
+    """A listener of `port` in every namespace; what each was sent first."""
+    seen, listeners = [], []
+    for ns in (None, "a", "b"):
+        with lab.inns(ns):
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            s.listen(20)
+
+        def run(s=s, ns=ns):
+            while True:
+                try:
+                    c, _ = s.accept()
+                    c.settimeout(2)
+                    seen.append((str(ns), c.recv(100)[:8]))
+                    c.close()
+                except OSError:
+                    return
+
+        threading.Thread(target=run, daemon=True).start()
+        listeners.append(s)
+    return seen, listeners
+
+
+def done(listeners):
+    for s in listeners:
+        s.shutdown(socket.SHUT_RDWR)
+        s.close()
+
+
+@case
+def agents(b):
+    """The agents of SPOE and the applications of FastCGI."""
+    with open(f"{TMP}/spoe.conf", "w") as f:
+        f.write("[agent]\nspoe-agent a\n    messages m\n    option var-prefix v\n    timeout processing 500ms\n"
+                "    use-backend agents\nspoe-message m\n    args ip=src\n    event on-frontend-http-request\n")
+    out = []
+    for line in ("namespace b", "namespace *", ""):
+        for kind in ("spoe", "fcgi"):
+            seen, listeners = arrivals(9300)
+            if kind == "spoe":
+                cfg = FRONT + f"    filter spoe engine agent config {TMP}/spoe.conf\n    http-request return status 200\nbackend agents\n    mode spop\n    timeout server 300ms\n    server s 127.0.0.1:9300 {line}\n"
+            else:
+                cfg = f"fcgi-app app\n    docroot TMP\n" + FRONT + f"    default_backend x\nbackend x\n    use-fcgi-app app\n    retries 0\n    timeout server 300ms\n    server s 127.0.0.1:9300 proto fcgi {line}\n"
+            def act(_):
+                got = [lab.ask(ns, port).split(" <")[0] for ns, port in ((None, 8000), ("a", 8001), ("b", 8002))]
+                return got + sorted({f"{ns} {d}" for ns, d in seen})
+            out += [kind, line, *run(b, cfg, act)[:-1]]
+            done(listeners)
+    return out
+
+
+@case
+def lua(b):
+    """A script's own connections are the process's, whoever asked."""
+    with open(f"{TMP}/s.lua", "w") as f:
+        f.write("""core.register_service("s", "http", function(applet)
+    local body = "none"
+    local sock = core.tcp()
+    sock:settimeout(1)
+    if sock:connect("127.0.0.1", 9000) then
+        sock:send("GET / HTTP/1.0\\r\\n\\r\\n")
+        body = sock:receive("*a")
+        body = body:match("\\r\\n\\r\\n(.*)$") or "?"
+        sock:close()
+    end
+    local hc = core.httpclient():get{url="http://127.0.0.1:9000/"}
+    body = body .. " " .. tostring(hc.body)
+    applet:set_status(200)
+    applet:add_header("content-length", #body)
+    applet:start_response()
+    applet:send(body)
+end)
+""")
+    return run(b, FRONT + "    http-request use-service lua.s\n", reach(((None, 8000), ("a", 8001), ("b", 8002))), glob=f"    lua-load {TMP}/s.lua")
+
+
+@case
+def rhttp(b):
+    """`bind rhttp@` dials with the server's namespace."""
+    out = []
+    for line in ("namespace b", "namespace a", ""):
+        seen, listeners = arrivals(9400)
+        cfg = f"backend r\n    server s 127.0.0.1:9400 proto h2 {line}\nfrontend f\n    bind rhttp@r/s nbconn 1\n    default_backend x\nbackend x\n    server s 127.0.0.1:9000\n"
+        def act(_):
+            return sorted({f"{ns} {d}" for ns, d in seen})
+        out += [line, *run(b, "global\n    expose-experimental-directives\n" + cfg, act, wait=0.8)[:-1]]
+        done(listeners)
+    return out
+
+
+@case
+def reload_interface(b):
+    first = "frontend f\n    bind 127.0.0.1:8001 namespace a interface lo\n    bind 127.0.0.1:8002 interface lo\n    bind 127.0.0.1:8000\n    default_backend x\nbackend x\n    server s 127.0.0.1:9000\n"
+    second = "frontend f\n    bind 127.0.0.1:8001 namespace a\n    bind 127.0.0.1:8002 namespace b interface lo\n    bind 127.0.0.1:8000 interface lo\n    default_backend x\nbackend x\n    server s 127.0.0.1:9000\n"
+    return reload_with(b, first, first) + reload_with(b, first, second)
 
 
 ALL = FRONT + "    default_backend x\nbackend x\n    server s 127.0.0.1:9000 namespace b\n"
