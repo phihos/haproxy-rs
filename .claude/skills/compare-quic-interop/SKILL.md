@@ -108,7 +108,8 @@ a server which answers with a HelloRetryRequest gets no early data at all.
 (`SEED=n` for random cases). With `nbthread` above 1 compare the reference with itself first. To see the
 frames of 0-RTT packets, print `payload.bytes` in `hap-quic`'s `connection/tx.rs` for a moment:
 the packets on the wire are protected. `runtime/quic_resume.py` tells which connections a bind line
-resumes.
+resumes: with stateful tickets that hangs on whether the connection which gave the ticket is
+still there, so vary `GAP` and `RU` before calling two answers different.
 
 ## Speed: `runtime/speed.py`
 

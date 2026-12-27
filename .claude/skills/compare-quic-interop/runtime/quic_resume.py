@@ -1,5 +1,5 @@
 """Which connections resume against a QUIC bind line, per server-line and bind-line options:
-    quic_resume.py <server binary> <base port> [client binary]     (RU=never|always|safe)
+    quic_resume.py <server binary> <base port> [client binary]     (RU=never|always|safe, GAP=seconds between requests)
 S e0 is printed per request: resumed/early. Uses <base> and <base+1>."""
 import subprocess,sys,time,socket,shutil,os,tempfile
 srv,base=sys.argv[1],int(sys.argv[2]); cli=sys.argv[3] if len(sys.argv)>3 else "/home/user/upstream/ref/haproxy"
@@ -18,7 +18,7 @@ def one(bopts,sopts,reuse,tcp=False,glob2=""):
         try:
             c=socket.create_connection(("127.0.0.1",base+1),3); c.settimeout(3); c.sendall(b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"); c.recv(999); c.close()
         except OSError: pass
-        time.sleep(.3)
+        time.sleep(float(os.environ.get("GAP",".3")))
     pc.terminate(); ps.terminate(); pc.wait()
     out=ps.communicate()[0]
     if os.environ.get("DBG"): print(out[-600:], open(work+"/s.err").read()[-600:])
