@@ -22,7 +22,7 @@ effect, is named only in your report, marked private: not in code, tests, commit
 A connection which stays open or a stream which waits in C because of a mistake is copied too, as long as `maxconn` or another limit bounds it;
 only the CPU it may burn there is not.
 
-- Your first command is `.claude/skills/catch-up/seed_target.sh`: it copies the libraries that are built already, and the first build takes a third of the time.
+- Your first command is `.claude/skills/catch-up/seed_target.sh`: it copies the libraries that are built already, and starts the first build, which goes on while you read the item and the C code: do not wait for it.
 - While you write, `cargo check -p <crate>` shows errors in a few seconds; build only to run something. Make all edits of one step, then build once.
 - Work in small steps: read the C code for one behaviour, write it with its unit tests, run it against the reference, go on.
 - Stay inside the item's `touches`; others work in parallel. If the change truly needs more, say so in your report.
@@ -33,9 +33,13 @@ only the CPU it may burn there is not.
 - Keep what the crate table of `docs/ARCHITECTURE.md` says about I/O. Files, name resolution and the environment reach
   such a crate through a trait or function of the caller; the configuration's variables are not those of the process.
 - Four cores are shared by everyone. A script that starts one process after another uses a pool of two workers. Limit fuzzers and
-  stress runs by time: about a minute per command, several seeds side by side in one call rather than one long run, and as many
-  cases in total as the behaviour needs. Scripts that mostly wait (clients, servers, pauses) run ten at a time: a loop over case files
-  is `cases.sh` of compare-http-exchanges. What really takes longer (a build of everything, constant garbage collection) goes to the
+  stress runs by time: about a minute per command, and as many cases in total as the behaviour needs.
+- Comparisons which do not depend on each other never run one after another: the reference against itself, the build from before and yours, and each seed of them, go into
+  one call of `.claude/skills/catch-up/side.py DIR LABEL='COMMAND' ...`. Calls of more than two minutes, most of them comparisons in turn, were half the time of nine items, on a machine half idle; side by side
+  takes a third. Results of the reference and of the old build stay in DIR: run them again only if the script or the seed has changed. Case files go through `cases.sh` of compare-http-exchanges.
+- Never wait in a loop or in the foreground for more than two minutes while a next point is open: start the command in the background, read the C code of the next point, and
+  look at the result when its end is reported.
+- What really takes longer (a build of everything, constant garbage collection) goes to the
   background while you work on; never sleep a fixed time for a command of your own. Start it with
   `run_in_background` and go on, its end is reported to you; or wait in a loop that ends with it and has a limit:
   `for i in $(seq 280); do grep -q "all gates pass\|failed\|error" log && break; sleep 2; done`. Ten fixed sleeps cost an hour in one day. Unit tests run in every item's gates: a crate's tests take seconds. A test that

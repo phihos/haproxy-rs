@@ -91,3 +91,6 @@ load average that never came. One case depends on the clock: `port/configs/auth-
 Priorities go upwards: 1 is the most urgent. When one test, or one group of strictness cases, waits for a small part of a large item, cut that part out and start it first.
 
 When you settle a question which a running implementer may meet as well (why a test fails, what a setting means), tell them at once: one spent half an hour on a test failure whose cause was already written down in another item.
+
+When asked whether work is slow, measure before changing anything: the transcripts give the wall time by kind of command. On 27 December nine implementers waited for tools 80 to 90% of
+their time while the machine was half idle: calls over two minutes, most of them comparisons run in turn, were half of it. `side.py` came from that. Builds after an edit (8 s) were no problem.
