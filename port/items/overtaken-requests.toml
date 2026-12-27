@@ -1,0 +1,13 @@
+title = "HTTP/2 requests which an error or a reset of the client overtakes, and two SPOE cases"
+status = "ready"
+priority = 6
+depends_on = ["sample-unexamined", "filters-ends"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/spop/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_process_demux(), h2_frt_transfer_data()", "src/backend.c: back_handle_st_con()", "src/stream.c"]
+vtc = []
+details = """
+From sample-unexamined, h2frames.py seed 33310000 case r008; compare-http-exchanges has the rule. With trailers C sends the whole request to the server, even when the error or the reset is in the same write: its demultiplexer waits at the trailers until the stream has taken the body. Ours waits too (h2/demux.rs, Step::Wait), then drops the request while it connects, and the server sees a connection with nothing on it: how an abandoned client is treated during the connect, in stream/.
+Without trailers C does not connect when the error follows; ours sometimes connects and sends nothing when it comes in the next write. A large body followed by SHUT, RESET or CLOSE differs in 4 to 6 of 42 cases made by hand, C from itself in 0 to 2. Yielding between reads in h2/mod.rs made it worse.
+SPOE: back-filter (smax of the agent server 2, C 1: the next exchange starts before the first has released the server; releasing earlier breaks group-twice, two-engines and maxconn). rnd005 of SPOE_RANDOM=33310000: with an agent max-frame-size of 256 C opens a third connection, ours two. Why the retry count decides whether a given-up exchange waits is not derived from C (back_handle_st_con holds an abort while there is data to send).
+"""

@@ -1,0 +1,14 @@
+title = "Runtime sample: retries, timeouts, queues, logs, HTTP/3 and the last of HTTP/1 and FastCGI"
+status = "ready"
+priority = 6
+depends_on = ["sample-unexamined"]
+touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/fcgi/"]
+subsystems = []
+upstream = ["src/stream.c", "src/backend.c", "src/queue.c", "src/log.c"]
+vtc = []
+details = """
+Not started in sample-checks-tls and sample-unexamined. One look each, sorted by cause, C against itself first; generators that go by timing are corrected first.
+retries.py seed 23010 and seed 33310000 cases 33310001 and 33310003; timeline.py seed 33310000 case 14 (204, POST, chunk all, Expect: 100-continue) and case 6; order of roundrobin; timeouts r013; http3 case 14; log_backend.py; log_profile.py; queues.py seed 23500000 case 23500013; random_cases.py (FastCGI) seed 23500000 case 4 and seed 33310000 case 3.
+TLS: the frontend `lists` says `no shared signature algorithms` where C says `no suitable signature algorithm` (seed 771100, r085).
+Goal: 97 of 100 in http1-exchange, retries, timeouts, queues, logs, http3 with a seed not used while fixing.
+"""
