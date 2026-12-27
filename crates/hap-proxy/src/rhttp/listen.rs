@@ -317,7 +317,9 @@ async fn accept(
                 Some(process) => match admit(shared, &listener.socket, process) {
                     // Counted when it was begun.
                     Ok(admitted) => {
-                        shared.totals.lock().connections -= 1;
+                        let mut totals = shared.totals.lock();
+                        totals.connections = totals.connections.saturating_sub(1);
+                        drop(totals);
                         return Ok(admitted);
                     }
                     Err((_, wait)) => wait,
