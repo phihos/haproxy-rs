@@ -756,7 +756,15 @@ impl<'a, R: Recorder> Run<'a, R> {
                 }
                 match timeout_at(self.deadline, connecting.ready()).await {
                     Ok(Ok(())) => Ok(Ok(connecting.into_transport())),
-                    Ok(Err(error)) => Ok(Err(error)),
+                    Ok(Err(error)) => {
+                        // The multiplexer of an HTTP check has read the end of
+                        // a proxy which closed, so it gets a FIN.
+                        let closed = ConnectErrorKind::Socks4(ErrorCode::Socks4Recv, None);
+                        if error.0 == closed && !tls && self.http() {
+                            connecting.into_transport().set_linger_risk(false);
+                        }
+                        Ok(Err(error))
+                    }
                     Err(elapsed) => match connecting.take_error() {
                         // What the time's end finds on the socket counts.
                         Some(errno) => {
