@@ -189,6 +189,7 @@ pub(super) async fn body<'a, C: Client>(
         && !client.split().0.complete()
         && !filters.sent_end(Direction::Request)
     {
+        filters.looked_again();
         let mut empty = Message::new(0);
         match filters.payload(Direction::Request, &mut empty, Some(stream), false) {
             Ok(Some(mut given)) => {

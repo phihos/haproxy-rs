@@ -112,6 +112,7 @@ pub(crate) struct Chain {
     scripted: std::cell::Cell<bool>,
     /// A `trace` filter is among them, which is to be told of the analysers.
     traced: std::cell::Cell<bool>,
+    looked_again: std::cell::Cell<bool>,
     info: Rc<StreamInfo>,
     /// What the response's analysers are to be once a server is connected.
     response_analysers: std::cell::Cell<u32>,
@@ -205,6 +206,7 @@ impl Chain {
             state: RefCell::default(),
             scripted: std::cell::Cell::new(false),
             traced: std::cell::Cell::new(false),
+            looked_again: std::cell::Cell::new(false),
             info: Rc::new(info),
             response_analysers: std::cell::Cell::new(0),
             hooked: std::cell::Cell::new(false),
@@ -646,6 +648,17 @@ impl Chain {
     /// filters again.
     pub fn moved(&self, direction: Direction) -> bool {
         self.state.borrow().flows[side(direction)].moved
+    }
+
+    /// The request's filters have been asked again for what they had made room for, which C does once the
+    /// server is connected to: nothing of it is left to do then.
+    pub fn looked_again(&self) {
+        self.looked_again.set(true);
+    }
+
+    /// Whether [`Chain::looked_again`] was said since this was last asked.
+    pub fn take_looked_again(&self) -> bool {
+        self.looked_again.take()
     }
 
     /// Whether what [`Chain::payload`] has passed on cannot be written to an HTTP/1 peer (see [`Body::torn`]).

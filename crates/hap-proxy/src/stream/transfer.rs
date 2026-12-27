@@ -2418,7 +2418,7 @@ async fn send_request(
     // As much as a buffer takes may be held back by the filters.
     let limit = shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity());
     // What the filters held back before the server was connected goes first.
-    let mut due = filtered.is_some_and(|f| !f.sent_end(Direction::Request));
+    let mut due = filtered.is_some_and(|f| !f.take_looked_again() && !f.sent_end(Direction::Request));
     let tune = &shared.global.tune;
     let (size, filled) = (
         tune.bufsize as usize,
@@ -2943,6 +2943,8 @@ async fn receive_response<'r>(
     let mut server_timeout = stream.timeouts.server(&backend.timeouts);
     let mut client_timeout = stream.timeouts.client();
     let mut closed = false;
+    // Something of the body went on: the filters are asked again before more is parsed.
+    let mut made_room = false;
     let mut head_done = false;
     let mut counted = false;
     let mut rules = ResponseRules::default();
@@ -3054,6 +3056,18 @@ async fn receive_response<'r>(
         if forwarded && !source.top_up(stream.response.free_data()).await {
             closed = true;
         }
+        // Behind a rest which filters have left no room for, C reads on before it parses.
+        if head_done
+            && !made_room
+            && !closed
+            && !source.is_done()
+            && filters
+                .as_ref()
+                .is_some_and(|f| f.filters_data(Direction::Response))
+            && !source.top_up(shared.global.tune.bufsize as usize).await
+        {
+            closed = true;
+        }
         let held_back = filters.as_ref().map_or(0, |f| f.held(Direction::Response));
         let used = stream.response.used() + held_back;
         let held = log::payload(&stream.response);
@@ -3069,6 +3083,9 @@ async fn receive_response<'r>(
         };
         let record = errors_of_response(stream, progress, back);
         let (before, was_done) = (stream.response.used(), source.is_done());
+        // The filters are asked again for the room they have made before any more is taken in.
+        let asks_again = std::mem::take(&mut made_room) && !closed && !source.is_done();
+        let room = if asks_again { 0 } else { room };
         let parsed = source.parse(&mut stream.response, room, record);
         if stream.response.used() > before || source.is_done() && !was_done {
             progress.server_read();
@@ -3427,11 +3444,12 @@ async fn receive_response<'r>(
         }
         // What has gone out makes room, which wakes the filters.
         if went {
+            made_room = true;
             parked!(yield_now().await);
             continue;
         }
         if let Some(filters) = filters.as_ref().filter(|_| filter_waits) {
-            if parsed.consumed != 0 && source.has_more() {
+            if (parsed.consumed != 0 || asks_again) && source.has_more() {
                 continue;
             }
             let wake = filters.wake(Direction::Response);

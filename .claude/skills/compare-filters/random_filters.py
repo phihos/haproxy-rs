@@ -160,7 +160,9 @@ def run(binary, c, directory):
         try:
             for part in c["send"]:
                 client.sendall(part)
-                time.sleep(0.02)
+                # Long enough for the pieces to arrive one by one: with 20 ms the reference has at times
+                # two of them at its first read, and the callbacks' number differs from itself.
+                time.sleep(0.1)
             while data := client.recv(65536):
                 got += data
         except socket.timeout:
