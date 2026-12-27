@@ -5,6 +5,7 @@
 use hmac::{Hmac, KeyInit, Mac};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::signature::hazmat::PrehashSigner;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use rsa::Pkcs1v15Sign;
 use rsa::traits::PublicKeyParts;
 use sha2::{Digest, Sha256, Sha384, Sha512};
@@ -39,7 +40,10 @@ fn magnitude(number: &[u8]) -> &[u8] {
 macro_rules! point {
     ($secret:ty, $scalar:expr) => {{
         let secret = <$secret>::from_slice($scalar).ok()?;
-        let point = secret.public_key().to_sec1_bytes();
+        // `to_sec1_bytes()` compresses the points of some curves.
+        let public = secret.public_key();
+        let point = public.as_affine().to_sec1_point(false);
+        let point = point.as_bytes();
         let (x, y) = point.get(1..)?.split_at(point.len() / 2);
         (x.to_vec(), y.to_vec())
     }};

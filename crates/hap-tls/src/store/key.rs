@@ -185,11 +185,15 @@ impl PrivateKey {
             Algorithm::Rsa | Algorithm::RsaPss => {
                 rsa_public(own).is_some() && rsa_public(own) == rsa_public(&public.key)
             }
-            // Points may be written compressed, with the x coordinate only.
-            // One of a single byte is the point at infinity, nobody's key.
-            Algorithm::Ec(_) if own.len() > 1 && own.len() != public.key.len() => {
+            // A certificate may hold its point compressed or hybrid. One of a
+            // single byte is the point at infinity, nobody's key.
+            Algorithm::Ec(curve) if curve != Curve::Other => {
+                own.len() > 1 && public_point(curve, &public.key).is_ok_and(|p| p == *own)
+            }
+            // On a curve that has been forgotten only the x coordinate tells.
+            Algorithm::Ec(_) if own.len() != public.key.len() => {
                 let short = own.len().min(public.key.len());
-                own.get(1..short) == public.key.get(1..short)
+                short > 1 && own.get(1..short) == public.key.get(1..short)
             }
             _ => *own == public.key,
         }
