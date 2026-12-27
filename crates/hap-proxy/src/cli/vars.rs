@@ -327,6 +327,10 @@ fn set(client: &mut Client, args: &Args<'_>) -> Answer {
         VarValue::Format(format) => {
             // Its session counts as a connection, its line as a request.
             shared.totals.lock().connections += 1;
+            // Of no proxy a lock criteria could name.
+            let traced = || crate::trace::session::internal(&made, usize::MAX);
+            crate::trace::session::opened(&shared, traced);
+            crate::trace::session::closed(&shared, traced);
             context.session = Some(Default::default());
             context.request = shared.logs.requests.fetch_add(1, Ordering::Relaxed);
             Some(Data::Str(format.render(&mut context, bufsize)))

@@ -21,6 +21,7 @@ use super::{AppState, LearnState, Peer, Section, SessionRef, State, flag, resync
 use crate::Owner;
 use crate::runtime::Shared;
 use crate::trace::peers::{Of, St, event};
+use crate::trace::session::internal;
 
 /// `PEER_RESYNC_TIMEOUT`, `PEER_RECONNECT_TIMEOUT` and
 /// `PEER_LOCAL_RECONNECT_TIMEOUT`
@@ -457,13 +458,20 @@ async fn run(shared: Arc<Shared>, section: Arc<Section>) {
             }
         };
         for connect in connects.drain(..) {
-            spawn_local(session::outgoing(
+            let outgoing = session::outgoing(
                 shared.clone(),
                 section.clone(),
                 connect.at,
                 connect.id,
                 connect.notify,
-            ));
+            );
+            let shared = shared.clone();
+            spawn_local(async move {
+                let id = connect.id;
+                crate::trace::session::opened(&shared, || internal(&id, usize::MAX));
+                outgoing.await;
+                crate::trace::session::closed(&shared, || internal(&id, usize::MAX));
+            });
         }
         let wait = match next {
             0 => Duration::from_secs(3600),

@@ -63,6 +63,16 @@ fn lines(
     });
 }
 
+/// The session of an applet which connects for the process, of no listener.
+/// `at` is something of it which stays where it is while it lasts.
+pub(crate) fn internal<T>(at: &T, frontend: usize) -> Traced {
+    Traced {
+        session: std::ptr::from_ref(at).addr(),
+        frontend,
+        listener: 0,
+    }
+}
+
 #[inline]
 pub(crate) fn opened(shared: &Shared, traced: impl FnOnce() -> Traced) {
     if shared.logs.trace.on(SOURCE) {
