@@ -383,6 +383,15 @@ for event in ["on-client-session", "on-frontend-http-request", "on-server-sessio
              messages="spoe-message m\n    args src\n    event %s\n" % event)
 
 
+# A processing given up before the agent has said `HELLO`: the exchange's stream stays with its connection.
+for wait in [0.4, 1.4, 2.4, 4.4]:
+    case("noready-%d" % (wait * 10), agent={"hello": "never"}, options=ERRS, processing="300ms",
+         steps=[get("a"), ("sleep", wait)])
+    # The second exchange takes the connection of the first, which is not ready either.
+    case("noready-kept-%d" % (wait * 10), agent={"hello": "never"}, options=ERRS, processing="1200ms",
+         steps=[get("a"), ("sleep", wait)])
+
+
 def drawn(seed, count):
     """Random combinations of what the agent does, the settings and the requests: cases `rnd000`..."""
     r = random.Random(seed)

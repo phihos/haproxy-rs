@@ -136,6 +136,14 @@ async fn run(
         }
     };
     let mut cancelled = cancelled;
+    let mut answer = Some(answer);
+    // What the filter is told, once.
+    let mut tell = |result: Answer| {
+        if let Some(answer) = answer.take() {
+            let _ = answer.send(result);
+            poke.notify_one();
+        }
+    };
     // The stream of the connection, which is let go of once the filter has had
     // the answer and gone on: what it sends then finds the connection taken.
     let mut held = None;
@@ -161,6 +169,10 @@ async fn run(
         // A connection under way is made all the same, and kept.
         if given_up && !gone && progress.connecting.get() {
             progress.stopped.set(true);
+            // The filter does not wait for that.
+            if let Some(result) = &result {
+                tell(result.clone());
+            }
             let _ = attempts.await;
         }
         (result, given_up)
@@ -177,8 +189,7 @@ async fn run(
     stream.both(|c| c.bytes += bytes);
     let gone_already = given_up && result.is_none();
     if let Some(result) = result {
-        let _ = answer.send(result);
-        poke.notify_one();
+        tell(result);
     }
     if !gone_already && !gone {
         let _ = cancelled.await;
@@ -246,6 +257,9 @@ async fn attempts(
                 // `ACK` is whole. A connection kept from before counts as
                 // established, ready or not.
                 let mut end = if reused { server_end() } else { connect_end };
+                // One given up while a later attempt waits on a connection kept from before which is not ready
+                // waits for it all the same, within `timeout server`. A first attempt goes at once.
+                progress.connecting.set(reused && stream.record.retries > 0);
                 loop {
                     let expired = async {
                         match end {
@@ -258,6 +272,12 @@ async fn attempts(
                         event = call.event() => Some(event),
                         () = expired => None,
                     };
+                    if matches!(event, Some(Event::Ready | Event::Sent)) {
+                        progress.connecting.set(false);
+                        if progress.stopped.get() {
+                            return Err(status(error::IO));
+                        }
+                    }
                     match event {
                         Some(Event::Ready) => {
                             ready = true;
