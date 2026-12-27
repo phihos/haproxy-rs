@@ -317,7 +317,9 @@ fn keep_workers(
          running worker will be kept. Please, check {check} and memory limits and reload \
          {program}."
     ));
-    diag.prefix = None;
+    // C's `usermsgs_clr("config")` is in effect for as long as such a master
+    // lives: what it says goes on being about the configuration.
+    diag.prefix = Some("config");
     let settings = master::Settings {
         options,
         master_id: master::master_id(env, worker_id),

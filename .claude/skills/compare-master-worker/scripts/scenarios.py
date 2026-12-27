@@ -85,6 +85,18 @@ def ask(line, path='master.sock'):
 for line in ['@9 show info', '@@9', '@@!1 help', 'prompt x', 'set severity-output foo', 'set severity-output', '@nothing']: ask(line)
 for line in ['operator', 'expert-mode on', 'experimental-mode on', 'mcli-debug-mode on', 'user']: ask(line, 'user.sock')
 ''',
+    # A reload which fails before any worker is made sends the master to go on by itself (recovery mode).
+    # Both end there, because the CLI socket cannot be bound again.
+    'recovery-no-socket': '''
+os.mkdir('d'); cfg(); start(['-W','-S','unix@master.sock','-S','unix@d/s.sock'])
+cfg(g='master-worker nonsense'); os.rename('d','e'); show('reload'); time.sleep(0.5); alive()
+''',
+    'recovery-unreadable': '''
+os.chmod('.',0o777); os.mkdir('d'); os.chmod('d',0o777); cfg(); os.chmod('a.cfg',0o644)
+H0,H=H,'setpriv'
+start(['--reuid=65534','--regid=65534','--clear-groups',H0,'-W','-S','unix@master.sock','-S','unix@d/s.sock'])
+os.chmod('a.cfg',0); os.rename('d','e'); show('reload'); time.sleep(0.5); alive()
+''',
     'first-start-bad': '''
 cfg(p='\\nfrontend bad\\n    nonsense\\n'); start(); alive()
 ''',
@@ -204,7 +216,8 @@ for f in ['out', 'err']:
 
 def normal(binary, text):
     pids = {}
-    text = text.replace(binary, "HAPROXY")
+    text = re.sub(r"\[\w+\.main\(\)\]", "[HAPROXY.main()]", text.replace(binary, "HAPROXY"))
+    text = text.replace("reload %s." % os.path.basename(binary), "reload HAPROXY.")
     text = re.sub(r"/tmp/mwf\w+", "DIR", text)
     text = re.sub(r"\d+d\d\dh\d\dm\d\ds", "UP", text)
     number = lambda m: "P%d" % pids.setdefault(m.group(0), len(pids))
