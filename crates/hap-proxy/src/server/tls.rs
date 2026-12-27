@@ -178,9 +178,6 @@ fn client(
     if global.ssl.property_query.is_some() {
         return Err("'ssl-propquery'".to_string());
     }
-    if ssl.npn.is_some() {
-        return Err("'npn' (rustls has ALPN only)".to_string());
-    }
     if ssl.post_handshake_auth {
         return Err("'pha' (rustls does not offer it)".to_string());
     }
@@ -236,9 +233,8 @@ fn client(
         security_level: store.options.security_level,
         skip_self_issued_ca: global.ssl.skip_self_issued_ca,
         max_record,
-        // A check neither offers nor keeps a session
-        // (`CO_FL_SSL_NO_CACHED_INFO`).
-        reuse: !check && !ssl.no_reuse,
+        reuse: !ssl.no_reuse,
+        check,
         tickets: !ssl.no_tickets,
         quic,
     })
@@ -317,12 +313,14 @@ impl Clients {
         if used(server) || server.settings.ssl.inherited {
             let offered = server.settings.ssl.alpn.as_deref();
             let made = client(global, server, offered, files, false).map_err(refused)?;
-            self.traffic.write().insert(at, Arc::new(made));
+            let traffic = Arc::new(made);
+            self.traffic.write().insert(at, traffic.clone());
             let ws = server.settings.websocket;
             if proxy.mode == Mode::Http
                 && let Some(offered) = websocket_alpn(ws, offered)
             {
                 let made = client(global, server, Some(offered), files, false).map_err(refused)?;
+                let made = made.sharing(&traffic);
                 self.websockets.write().insert(at, Arc::new(made));
             }
         }
@@ -330,7 +328,10 @@ impl Clients {
             let key = (at.0, at.1, offered.to_vec());
             if let Entry::Vacant(entry) = self.checks.write().entry(key) {
                 let offered = (!offered.is_empty()).then_some(offered);
-                let made = client(global, server, offered, files, true).map_err(refused)?;
+                let mut made = client(global, server, offered, files, true).map_err(refused)?;
+                if let Some(traffic) = self.traffic.read().get(&at) {
+                    made = made.sharing(traffic);
+                }
                 entry.insert(Arc::new(made));
             }
         }
@@ -442,6 +443,16 @@ impl Clients {
                 Ok((alpn, made))
             })
             .collect::<Result<_, String>>()?;
+        let shared = |made: Client| match &traffic {
+            Some(traffic) => made.sharing(traffic),
+            None => made,
+        };
+        let websocket = websocket.map(shared);
+        let checks: Vec<(Vec<u8>, Client)> = checks;
+        let checks = checks
+            .into_iter()
+            .map(|(alpn, made)| (alpn, shared(made)))
+            .collect();
         Ok(Remade {
             traffic,
             websocket,
@@ -556,7 +567,7 @@ pub(crate) fn allow_early(
     if stream.websocket && clients.websockets.read().contains_key(&at) {
         return None;
     }
-    let listed = http && settings.ssl.alpn.is_some();
+    let listed = http && settings.ssl.negotiates();
     if listed {
         attempt.learn = Some(key.clone());
     }
@@ -670,7 +681,7 @@ impl Attempt {
             shared: shared.clone(),
             backend,
             server,
-            connect: client.connect(name),
+            connect: client.connect(crate::runtime::current_thread().index, name),
             header: header.to_vec(),
             transcript: Transcript::default(),
             keys: Some(Arc::default()),

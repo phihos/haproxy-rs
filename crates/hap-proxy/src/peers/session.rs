@@ -527,7 +527,8 @@ async fn open(shared: &Shared, section: &Section, at: usize, id: u64) -> Option<
             let mut transport = connecting.established().await.ok()?;
             if let Some((client, name)) = &config.tls {
                 let permit = shared.tls.connections.take()?;
-                let mut prepared = client.connect(name.as_deref());
+                let mut prepared =
+                    client.connect(crate::runtime::current_thread().index, name.as_deref());
                 prepared.offer();
                 let mut transcript = hap_net::Transcript::default();
                 let done = transport

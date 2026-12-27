@@ -372,7 +372,7 @@ async fn open(shared: &Shared, peer: &Peer) -> Option<Transport> {
 async fn secure(shared: &Shared, peer: &Peer, mut transport: Transport) -> Option<Transport> {
     if let Some((client, name)) = &peer.tls {
         let permit = shared.tls.connections.take()?;
-        let mut prepared = client.connect(name.as_deref());
+        let mut prepared = client.connect(crate::runtime::current_thread().index, name.as_deref());
         prepared.offer();
         let mut transcript = Transcript::default();
         let done = transport

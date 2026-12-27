@@ -749,7 +749,6 @@ impl BindLine {
     /// What of the line the runtime does not do yet, as a start names it.
     pub(crate) fn unserved(&self) -> Vec<&'static str> {
         let settings = [
-            (self.tls_asks(|t| t.npn.is_some()), "bind npn"),
             (self.tls_asks(|t| t.ktls), "bind ktls"),
             (
                 self.tls.enabled

@@ -85,6 +85,7 @@ fn tls_client(shared: &Shared) -> Option<&Client> {
             skip_self_issued_ca: global.ssl.skip_self_issued_ca,
             max_record,
             reuse: true,
+            check: false,
             tickets: !defaults.no_tickets,
             quic: false,
         })
@@ -101,7 +102,7 @@ async fn handshake(shared: &Shared, transport: &mut Transport) -> bool {
     let Some(permit) = shared.tls.connections.take() else {
         return false;
     };
-    let mut connect = client.connect(None);
+    let mut connect = client.connect(crate::runtime::current_thread().index, None);
     connect.offer();
     let mut transcript = Transcript::default();
     let result = transport

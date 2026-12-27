@@ -127,6 +127,7 @@ fn client(ca: &CaFile, verify_host: Option<&[u8]>, verify: bool, tls13: bool) ->
         ca_file: Some(ca),
         security_level: 2,
         reuse: true,
+        check: false,
         tickets: true,
         ..ServerSpec::default()
     })
@@ -210,7 +211,7 @@ fn names_are_verified_before_anything_is_sent() {
 
 /// A handshake in memory, and what the fetches are told of it.
 fn seen(server: &Arc<ServerConfig>, client: &Client) -> (ConnectionData, Option<Reason>) {
-    let connect = client.connect(Some(b"a.example"));
+    let connect = client.connect(0, Some(b"a.example"));
     let near = ClientConnection::new(connect.config.clone(), connect.name.clone()).expect("client");
     let mut near = rustls::Connection::from(near);
     let mut far = ServerConnection::new(server.clone()).expect("server");
@@ -270,7 +271,7 @@ fn a_refused_certificate_leaves_what_was_agreed_before() {
     for tls13 in [false, true] {
         let client = client(&ca, Some(b"b.example"), true, tls13);
         // Without SNI the name is that of `verifyhost`.
-        let connect = client.connect(None);
+        let connect = client.connect(0, None);
         assert!(connect.data(Handshake::default()).suite.is_none());
         let client = Client::new(ServerSpec {
             tls12: !tls13,
@@ -302,7 +303,7 @@ fn a_quic_client_offers_the_suite_of_initial_packets_without_taking_it() {
         .expect("client")
     };
     let aes128 = Some(rustls::CipherSuite::TLS13_AES_128_GCM_SHA256);
-    let other = client(b"TLS_AES_256_GCM_SHA384").connect(None);
+    let other = client(b"TLS_AES_256_GCM_SHA384").connect(0, None);
     assert_eq!(other.unwanted, aes128);
     let offered: Vec<_> = other
         .config
@@ -312,7 +313,7 @@ fn a_quic_client_offers_the_suite_of_initial_packets_without_taking_it() {
         .collect();
     assert_eq!(offered.last().map(|s| s.suite()), aes128);
     assert_eq!(offered.len(), 2);
-    let selected = client(b"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256").connect(None);
+    let selected = client(b"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256").connect(0, None);
     assert_eq!(selected.unwanted, None);
 }
 
@@ -324,7 +325,7 @@ fn key_shares(curves: &[u8]) -> Vec<u16> {
         ..ServerSpec::default()
     })
     .expect("client");
-    let connect = client.connect(None);
+    let connect = client.connect(0, None);
     let mut connection = ClientConnection::new(connect.config, connect.name).expect("connection");
     let mut hello = Vec::new();
     while connection.wants_write() {

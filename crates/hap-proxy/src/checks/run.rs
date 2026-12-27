@@ -1162,7 +1162,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 self.failed(fault, false);
                 return Flow::Stop;
             };
-            let mut with = client.connect(name.as_deref());
+            let mut with = client.connect(crate::runtime::current_thread().index, name.as_deref());
             let keys = Some(Arc::<Keys>::default());
             let config = match &keys {
                 Some(keys) => with.logging(keys.clone()),
@@ -1308,7 +1308,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         self.stage = Stage::Handshake;
         self.ctx.peer = Some(peer);
-        let mut with = client.connect(name.as_deref());
+        let mut with = client.connect(crate::runtime::current_thread().index, name.as_deref());
         let keys = Some(Arc::<Keys>::default());
         let config = match &keys {
             Some(keys) => with.logging(keys.clone()),

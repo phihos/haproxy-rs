@@ -421,7 +421,7 @@ const OTHER_KEYWORDS: &[Keyword] = &[
 ];
 
 /// Keywords which are read as C reads them, but with which nothing starts, so `-dK` does not list them.
-const UNSERVED: &[&str] = &["ktls", "npn"];
+const UNSERVED: &[&str] = &["ktls"];
 
 fn keywords() -> impl Iterator<Item = &'static Keyword> {
     TLS_KEYWORDS.iter().chain(OTHER_KEYWORDS)

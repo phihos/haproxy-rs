@@ -560,7 +560,7 @@ async fn connect_as_asked(how: &Secured) -> io::Result<Made> {
     let Some(permit) = how.connections.take() else {
         return Err(io::ErrorKind::OutOfMemory.into());
     };
-    let mut prepared = client.connect(told.name.as_deref());
+    let mut prepared = client.connect(crate::runtime::current_thread().index, told.name.as_deref());
     prepared.offer();
     let handshake = async move {
         let mut transcript = hap_net::Transcript::default();

@@ -10,6 +10,7 @@ mod sessions;
 mod tests;
 mod verify;
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rustls::client::{
@@ -73,6 +74,9 @@ pub struct ServerSpec<'a> {
     pub max_record: u32,
     /// Not with `no-ssl-reuse`.
     pub reuse: bool,
+    /// It is a health check's, which offers no session and takes away the one
+    /// its thread has (`CO_FL_SSL_NO_CACHED_INFO`).
+    pub check: bool,
     /// Not with `no-tls-tickets`, which TLS 1.2 alone takes notice of.
     pub tickets: bool,
     /// For QUIC, which is TLS 1.3 with suites that protect packets.
@@ -166,9 +170,10 @@ impl Signer for Unsigned {
     }
 }
 
-/// The configuration made for one server name, with its sessions.
+/// The configuration made for one server name on one thread.
 struct Made {
     sni: Option<Vec<u8>>,
+    verifier: Arc<verify::Verifier>,
     config: Arc<ClientConfig>,
     sessions: Arc<sessions::Store>,
 }
@@ -185,8 +190,12 @@ pub struct Client {
     tickets: bool,
     /// See [`Connect::unwanted`].
     unwanted: Option<rustls::CipherSuite>,
-    /// For the server name of the last connection.
-    last: Mutex<Option<Arc<Made>>>,
+    /// Those of the server, which its other clients may share.
+    sessions: Arc<sessions::Sessions>,
+    /// Whether it is a health check's.
+    check: bool,
+    /// For the server name of each thread's last connection.
+    last: Mutex<BTreeMap<usize, Arc<Made>>>,
 }
 
 impl std::fmt::Debug for Client {
@@ -456,11 +465,31 @@ impl Client {
             reuse: spec.reuse,
             tickets: spec.tickets && level < 3,
             unwanted,
-            last: Mutex::new(None),
+            sessions: Arc::default(),
+            check: spec.check,
+            last: Mutex::default(),
         })
     }
 
-    fn make(&self, sni: Option<&[u8]>, wire: Option<&ServerName<'static>>) -> Made {
+    /// Has this client keep and offer the sessions of `of`, another one of the
+    /// same server: C has them in the server, whatever a connection offers by
+    /// ALPN.
+    pub fn sharing(mut self, of: &Client) -> Client {
+        self.sessions = of.sessions.clone();
+        // rustls ties a session to the certificate it was made with.
+        let creds = &of.base.client_auth_cert_resolver;
+        self.base.client_auth_cert_resolver = creds.clone();
+        self
+    }
+
+    /// `other` is the verifier another thread has for the same name.
+    fn make(
+        &self,
+        thread: usize,
+        sni: Option<&[u8]>,
+        wire: Option<&ServerName<'static>>,
+        other: Option<Arc<verify::Verifier>>,
+    ) -> Made {
         let mut config = self.base.clone();
         // What was sent is what counts, and `verifyhost` only without it.
         let name = match (sni, &self.verify_host) {
@@ -468,37 +497,54 @@ impl Client {
             (None, Some(host)) => Some((host.clone(), false)),
             (None, None) => None,
         };
-        config
-            .dangerous()
-            .set_certificate_verifier(Arc::new(verify::Verifier {
+        let verifier = self.sessions.verifier(sni).or(other).unwrap_or_else(|| {
+            Arc::new(verify::Verifier {
                 trust: self.trust.clone(),
                 name,
                 schemes: self.schemes.clone(),
                 groups: self.groups.clone(),
                 supported: crate::crypto::algorithms(),
-            }));
-        config.enable_sni = wire.is_some();
-        let sessions = Arc::new(sessions::Store::default());
-        config.resumption = if self.reuse {
-            Resumption::store(sessions.clone()).tls12_resumption(if self.tickets {
-                Tls12Resumption::SessionIdOrTickets
-            } else {
-                Tls12Resumption::SessionIdOnly
             })
+        });
+        config
+            .dangerous()
+            .set_certificate_verifier(verifier.clone());
+        config.enable_sni = wire.is_some();
+        let sessions = Arc::new(sessions::Store {
+            sessions: self.sessions.clone(),
+            thread,
+            sni: sni.map(<[u8]>::to_vec),
+            check: self.check,
+            verifier: verifier.clone(),
+        });
+        let tls12 = if self.tickets {
+            Tls12Resumption::SessionIdOrTickets
+        } else {
+            Tls12Resumption::SessionIdOnly
+        };
+        config.resumption = if self.check {
+            let eraser = Arc::new(sessions::Eraser {
+                sessions: self.sessions.clone(),
+                thread,
+            });
+            Resumption::store(eraser).tls12_resumption(tls12)
+        } else if self.reuse {
+            Resumption::store(sessions.clone()).tls12_resumption(tls12)
         } else {
             Resumption::disabled()
         };
         Made {
             sni: sni.map(<[u8]>::to_vec),
+            verifier,
             config: Arc::new(config),
             sessions,
         }
     }
 
-    /// What a connection with the value of `sni`, if it has one, is made
-    /// with. A name that is not a DNS name, such as an address, is verified
+    /// What a connection of `thread` with the value of `sni`, if it has one, is
+    /// made with. A name that is not a DNS name, such as an address, is verified
     /// against but not sent, as rustls sends no other.
-    pub fn connect(&self, sni: Option<&[u8]>) -> Connect {
+    pub fn connect(&self, thread: usize, sni: Option<&[u8]>) -> Connect {
         let sni = sni.and_then(server_name);
         let wire = sni
             .and_then(|s| std::str::from_utf8(s).ok())
@@ -506,12 +552,13 @@ impl Client {
             .map(|n| ServerName::DnsName(n.to_owned()));
         let made = {
             let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-            match &*last {
-                // A session belongs to the name it was made with.
+            match last.get(&thread) {
                 Some(made) if made.sni.as_deref() == sni => made.clone(),
                 _ => {
-                    let made = Arc::new(self.make(sni, wire.as_ref()));
-                    *last = Some(made.clone());
+                    let mut others = last.values().filter(|m| m.sni.as_deref() == sni);
+                    let other = others.next().map(|m| m.verifier.clone());
+                    let made = Arc::new(self.make(thread, sni, wire.as_ref(), other));
+                    last.insert(thread, made.clone());
                     made
                 }
             }

@@ -324,7 +324,7 @@ pub(super) async fn connected<C: Client>(
     let tls_on = state.servers[server].use_ssl() == 1;
     let fcgi = server_line.settings.mux.is_some_and(|m| m.name == "fcgi");
     let fixed = (fcgi || server_line.settings.mux.is_some_and(|m| m.name == "h2"))
-        && !(tls_on && ssl.alpn.is_some())
+        && !(tls_on && ssl.negotiates())
         && !(!fcgi && stream.websocket && server_line.settings.websocket == Websocket::H1);
     let max_reuse = server_line.settings.max_reuse;
     let (mut pending, mut single) = (None, None);
@@ -434,7 +434,7 @@ pub(super) async fn connected<C: Client>(
     opening.leaving_seen = client.split().0.body_size() <= room as u64;
     // C installs HTTP/1 on a connection before it is made, unless a handshake
     // has to say what it speaks. The request is then forwarded towards it.
-    let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.alpn.is_some());
+    let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.negotiates());
     let attached = speaks_h1 && forwards_early(&shared);
     let idle = Cell::new(false);
     let (limit, used) = (stream.timeouts.client(), stream.request.used());
@@ -551,7 +551,7 @@ pub(super) async fn connected<C: Client>(
         return Connected::Ended(answer(stream, client, Local::Error(503)).await);
     };
     // With early data the multiplexer is there before the handshake.
-    let negotiated = tls_on && ssl.alpn.is_some() && agreed.is_none();
+    let negotiated = tls_on && ssl.negotiates() && agreed.is_none();
     list(stream, &connection, negotiated);
     opened_stream(stream, client, handle).await
 }

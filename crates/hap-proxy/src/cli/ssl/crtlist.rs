@@ -119,9 +119,8 @@ fn read(
     }
     let settings = line.settings;
     if let Some(settings) = &settings {
-        let asked = [(settings.npn.is_some(), "npn"), (settings.ktls, "ktls")];
-        if let Some((_, word)) = asked.iter().find(|(set, _)| *set) {
-            return Err(text(&[b"'", word.as_bytes(), b"' is not served yet"]));
+        if settings.ktls {
+            return Err(text(&[b"'ktls' is not served yet"]));
         }
     }
     let list = &state.lists[name];

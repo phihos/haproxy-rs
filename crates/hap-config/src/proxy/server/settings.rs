@@ -290,6 +290,14 @@ pub struct SslSettings {
     pub inherited: bool,
 }
 
+impl SslSettings {
+    /// Whether the line names protocols, so that the handshake has a say in
+    /// what is spoken on the connection.
+    pub fn negotiates(&self) -> bool {
+        self.alpn.is_some() || self.npn.is_some()
+    }
+}
+
 /// `quic-cc-algo`
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Congestion {
