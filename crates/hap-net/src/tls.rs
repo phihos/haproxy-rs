@@ -16,7 +16,9 @@ use std::task::{Context, Poll, Waker, ready};
 
 use rustls::pki_types::ServerName;
 use rustls::server::{Acceptor, ClientHello};
-use rustls::{ClientConfig, ClientConnection, CommonState, Connection, ProtocolVersion, ServerConfig};
+use rustls::{
+    ClientConfig, ClientConnection, CommonState, Connection, ProtocolVersion, ServerConfig,
+};
 use socket2::Socket;
 use tokio::io::ReadBuf;
 use tokio::io::unix::AsyncFd;
