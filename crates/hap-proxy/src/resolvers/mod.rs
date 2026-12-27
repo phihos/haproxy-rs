@@ -152,6 +152,7 @@ impl Resolvers {
                             settings.ssl.enabled == 1
                                 || settings.proxy_protocol.intersects(header)
                                 || settings.source.address.is_some()
+                                || settings.socks4.is_some()
                         });
                         Endpoints {
                             asked,
@@ -538,6 +539,7 @@ fn dialed(shared: &Shared, at: (usize, usize), server: &Server) -> Option<Secure
         options: ConnectOptions {
             max_fd: shared.max_fd,
             source: crate::server::connect::bind_of(None, settings, None, None),
+            socks4: settings.socks4_proxy(),
             ..ConnectOptions::default()
         },
         header: header?,

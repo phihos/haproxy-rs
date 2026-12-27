@@ -58,6 +58,10 @@ class NameServer:
             plain.settimeout(5)
             self.seen.add(f'from={plain.getpeername()[0]}')
             first = plain.recv(1, socket.MSG_PEEK)
+            if first == b'\x04':
+                self.seen.add(f'socks4={plain.recv(64)[:8].hex()}'.replace(f'{self.port:04x}', 'PORT'))
+                plain.sendall(b'\x00\x5a' + bytes(6))
+                first = plain.recv(1, socket.MSG_PEEK)
             # A PROXY header comes before the hello.
             if first in (b'P', b'\r'):
                 head = plain.recv(64, socket.MSG_PEEK)
@@ -103,7 +107,7 @@ def run(binary, line, ask, glob, count):
     ns = NameServer(ask)
     config = (f'global\n stats socket @cli@ level admin\n{glob}defaults\n timeout connect 1s\n'
               ' timeout client 1s\n timeout server 1s\nresolvers r\n'
-              f' nameserver n tcp@127.0.0.1:{ns.port} {line}\n'
+              f' nameserver n tcp@127.0.0.1:{ns.port} {line.replace("@port@", str(ns.port))}\n'
               ' timeout resolve 100ms\n timeout retry 100ms\n hold valid 100ms\n'
               'backend b\n server s x.example:80 resolvers r init-addr none resolve-prefer ipv4\n')
     config = config.replace('@dir@', WORK)
@@ -139,6 +143,8 @@ CASES = [
     ('send-proxy-v2-ssl', 'send-proxy-v2-ssl-cn ssl verify none'),
     ('source', 'source 127.0.0.2'),
     ('source-ssl', 'source 127.0.0.3 ssl verify none'),
+    ('socks4', 'socks4 127.0.0.1:@port@'),
+    ('socks4-ssl', 'socks4 127.0.0.1:@port@ ssl verify none'),
     # What stops a start and `-c` does not see.
     ('no-ca', 'ssl'),
     ('no-ca-required', 'ssl verify required'),
