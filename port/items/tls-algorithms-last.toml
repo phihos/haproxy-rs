@@ -1,0 +1,19 @@
+title = "TLS algorithms: ML-DSA and what the new suites and curves leave open"
+status = "ready"
+priority = 30
+depends_on = ["tls-algorithms-more"]
+touches = ["crates/hap-tls/src/crypto/", "crates/hap-tls/src/algorithms/support.rs", "crates/hap-tls/src/server/", "crates/hap-tls/src/client/"]
+subsystems = []
+upstream = ["OpenSSL 3.5: the algorithms the reference offers by default", "docs/DEVIATIONS.md"]
+vtc = []
+details = """
+Left by tls-algorithms-more, under the same conditions (docs/ARCHITECTURE.md, Cryptography).
+1. What differs in a start or an answer: a server line whose suite list the security level empties (CCM8 alone without @SECLEVEL=0) refuses the start, C starts and answers 503; the order of messages at level 4; the order in which an ECDSA client key takes its hash; the alert and the log after unusable DH parameters.
+2. SHA-224, as far as rustls lets it: client certificates on bind lines, a server line with SHA-224 signature algorithms alone (refuses the start), a server which asks for RSA+SHA224 alone (gets 503).
+3. DSA: signatures of OCSP responses (ocsp/verify.rs), certificates signed with SHA-384 and SHA-512 (written, not proven). RSASSA-PSS with SHA-1 on certificates.
+4. ML-DSA certificates (crate ml-dsa): check first that the version in question has no open advisory (rustsec.org/packages/ml-dsa.html; one of 2025 about timing) and is maintained. If a condition fails, say so in the report and leave it.
+5. ACME account and certificate keys on the new curves.
+6. Not tried: peers which stall, close half way or send byte by byte, and memory, on the CCM, secp256k1, brainpool and DSA paths; security levels and CCM over QUIC.
+handshakes.py seed 58123 cases r216 and r270 differ.
+ARIA and Camellia suites, P-224, Ed448, X448 and brainpoolP512r1 stay out: no released crate meets the conditions.
+"""
