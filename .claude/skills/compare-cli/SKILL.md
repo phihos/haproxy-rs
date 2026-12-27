@@ -18,6 +18,16 @@ and prints what each command gets (`{dir}` is a scratch copy of the config's dir
 Use it to learn what C does before writing code. Build from inside the worktree: `cargo --manifest-path` from
 elsewhere takes the default toolchain, not the project's, and builds everything again.
 
+## Commands nobody knows
+
+`scripts/help_random.py <reference haproxy> target/debug/haproxy <seed> 800` compares what both propose for unknown and
+incomplete lines. Ties go to the command C registers first (`cli/order.rs`); a new command of C's goes into that list
+where C has it. To read C's list, attach gdb to the reference and walk `cli_keywords.list` (`struct cli_kw_list`,
+`kw[].str_kw`).
+
+Commands which C's `atoi()` or `#id` lets reach `GLOBAL` (`disable frontend #x`) pause the stats socket you ask on:
+keep one connection open with `prompt`, or the next command waits forever.
+
 ## Bytes in names and arguments
 
 `scripts/bytes_random.py <reference haproxy> target/debug/haproxy <seed> 1000` for whatever puts a name or an argument into a
