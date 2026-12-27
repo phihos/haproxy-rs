@@ -4,6 +4,7 @@
 //! `ChangeCipherSpec` and the master secret.
 //! C: `SSL_get_finished()`, `SSL_get_peer_finished()`
 
+use crate::crypto::ccm;
 use graviola::aead::{AesGcm, ChaCha20Poly1305};
 use graviola::hashing::hmac::Hmac;
 use graviola::hashing::{Hash, HashContext, Sha256, Sha384};
@@ -134,6 +135,7 @@ fn expand<H: Hash>(secret: &[u8], label: &[u8], length: usize) -> Vec<u8> {
 }
 
 enum Key {
+    Ccm(Vec<u8>),
     Aes(Box<AesGcm>),
     ChaCha(ChaCha20Poly1305),
 }
@@ -141,9 +143,16 @@ enum Key {
 /// The Finished among the records which `secret` opens. Those of another
 /// key, such as early data, are passed over.
 fn tls13<H: Hash>(stream: &[u8], secret: &[u8], suite: u16) -> Option<Vec<u8>> {
-    let size = if suite == 0x1301 { 16 } else { 32 };
+    let size = if matches!(suite, 0x1301 | 0x1304 | 0x1305) {
+        16
+    } else {
+        32
+    };
     let key = expand::<H>(secret, b"key", size);
-    let key = if suite == 0x1303 {
+    let tag_size = if suite == 0x1305 { 8 } else { 16 };
+    let key = if matches!(suite, 0x1304 | 0x1305) {
+        Key::Ccm(key)
+    } else if suite == 0x1303 {
         Key::ChaCha(ChaCha20Poly1305::new(key.try_into().ok()?))
     } else {
         Key::Aes(Box::new(AesGcm::new(&key)))
@@ -152,9 +161,10 @@ fn tls13<H: Hash>(stream: &[u8], secret: &[u8], suite: u16) -> Option<Vec<u8>> {
     let mut sequence = 0_u64;
     let mut plain = Vec::new();
     for (header, content) in records(stream) {
-        let Some((body, tag)) = content.split_last_chunk::<16>() else {
+        let Some(split) = content.len().checked_sub(tag_size) else {
             continue;
         };
+        let (body, tag) = content.split_at(split);
         if header[0] != APPLICATION_DATA {
             continue;
         }
@@ -164,10 +174,13 @@ fn tls13<H: Hash>(stream: &[u8], secret: &[u8], suite: u16) -> Option<Vec<u8>> {
         }
         let mut body = body.to_vec();
         let opened = match &key {
-            Key::Aes(key) => key.decrypt(&nonce, header, &mut body, tag),
-            Key::ChaCha(key) => key.decrypt(&nonce, header, &mut body, tag),
+            Key::Aes(key) => <[u8; 16]>::try_from(tag)
+                .is_ok_and(|tag| key.decrypt(&nonce, header, &mut body, &tag).is_ok()),
+            Key::ChaCha(key) => <[u8; 16]>::try_from(tag)
+                .is_ok_and(|tag| key.decrypt(&nonce, header, &mut body, &tag).is_ok()),
+            Key::Ccm(key) => ccm::open_tls13(key, nonce, header, &mut body, tag),
         };
-        if opened.is_err() {
+        if !opened {
             continue;
         }
         sequence += 1;

@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 aes = { version = "0.9", features = ["zeroize"] }
+ccm = "0.6.1"
 cbc = { version = "0.2", features = ["alloc"] }
 crypto-bigint = { version = "0.7.12", default-features = false, features = ["alloc"] }
 des = "0.9"

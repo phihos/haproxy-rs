@@ -143,6 +143,12 @@ fn fc_has_crt(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 
 fn fc_alg_keysize<const SERVER: bool>(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     with::<SERVER>(smp, ctx, |smp, tls, _| {
+        tls.algorithm_bits().is_some_and(|bits| number(smp, bits))
+    })
+}
+
+fn fc_use_keysize<const SERVER: bool>(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    with::<SERVER>(smp, ctx, |smp, tls, _| {
         tls.cipher_bits().is_some_and(|bits| number(smp, bits))
     })
 }
@@ -724,7 +730,7 @@ pub(super) const TABLE: &[Fetch] = &[
     new_fetch("ssl_fc_sigalgs_bin", SINT_0, None, T::Bin, U::L5CLI, sigalgs),
     new_fetch("ssl_fc_sni", NONE, None, T::Str, U::L5CLI, fc_sni::<false>),
     new_fetch("ssl_fc_supported_versions_bin", SINT_0, None, T::Bin, U::L5CLI, supported_versions),
-    new_fetch("ssl_fc_use_keysize", NONE, None, T::Sint, U::L5CLI, fc_alg_keysize::<false>),
+    new_fetch("ssl_fc_use_keysize", NONE, None, T::Sint, U::L5CLI, fc_use_keysize::<false>),
     new_fetch("ssl_bc", NONE, None, T::Bool, U::L5SRV, fc::<true>),
     new_fetch("ssl_bc_alg_keysize", NONE, None, T::Sint, U::L5SRV, fc_alg_keysize::<true>),
     new_fetch("ssl_bc_alpn", NONE, None, T::Str, U::L5SRV, fc_alpn::<true>),
@@ -746,7 +752,7 @@ pub(super) const TABLE: &[Fetch] = &[
     new_fetch("ssl_bc_server_traffic_secret_0", NONE, None, T::Str, U::L5CLI, server_traffic::<true>),
     new_fetch("ssl_bc_session_id", NONE, None, T::Bin, U::L5SRV, fc_session_id::<true>),
     new_fetch("ssl_bc_sni", NONE, None, T::Str, U::L5SRV, fc_sni::<true>),
-    new_fetch("ssl_bc_use_keysize", NONE, None, T::Sint, U::L5SRV, fc_alg_keysize::<true>),
+    new_fetch("ssl_bc_use_keysize", NONE, None, T::Sint, U::L5SRV, fc_use_keysize::<true>),
     new_fetch("ssl_s_der", NONE, None, T::Bin, U::L5CLI, x_der::s),
     new_fetch("ssl_s_key_alg", NONE, None, T::Str, U::L5CLI, x_key_alg::s),
     new_fetch("ssl_s_notafter", NONE, None, T::Str, U::L5CLI, x_notafter::s),

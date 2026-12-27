@@ -55,8 +55,6 @@ const DEFAULT_SIGNATURES: [u16; 17] = [
     0x0601, 0x0303, 0x0203, 0x0301, 0x0201,
 ];
 const CHACHA: [u16; 3] = [0x1303, 0xcca8, 0xcca9];
-/// The suites and groups of 128 bits, which levels 4 and 5 refuse.
-const SMALL_SUITES: [u16; 5] = [0x1301, 0x009e, 0xc02b, 0xc02f, 0x00a8];
 
 /// `verify`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -495,10 +493,8 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
     let provider = provider();
     let (mut tls13, mut tls12) = suite_numbers(spec);
     let selected = algorithms::groups(spec.groups.unwrap_or(b"DEFAULT")).unwrap_or_default();
-    if level >= 4 {
-        tls13.retain(|id| !SMALL_SUITES.contains(id));
-        tls12.retain(|id| !SMALL_SUITES.contains(id));
-    }
+    tls13.retain(|&id| support::suite_allowed(id, level));
+    tls12.retain(|&id| support::suite_allowed(id, level));
     let tls13 = if spec.tls13 {
         support::of(tls13, &support::TLS13_SUITES)
     } else {
@@ -881,9 +877,7 @@ fn generated(base: &Context, certificate: &crate::x509::Certificate, common: &Co
     let level = common.security_level;
     let mut selected =
         algorithms::ciphers(b"DEFAULT").map_or_else(Vec::new, |c| c.iter().map(|c| c.id).collect());
-    if level >= 4 {
-        selected.retain(|id| !SMALL_SUITES.contains(id));
-    }
+    selected.retain(|&id| support::suite_allowed(id, level));
     let provider = provider();
     let tls12 = ids(&support::of(selected, &support::TLS12_SUITES));
     let tls13 = base.suites.iter().filter(|s| s.tls13().is_some()).copied();

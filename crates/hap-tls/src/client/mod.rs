@@ -36,8 +36,6 @@ const DEFAULT_SIGNATURES: [u16; 15] = [
     0x0403, 0x0503, 0x0603, 0x0807, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501,
     0x0601, 0x0203, 0x0201,
 ];
-/// The suites and groups of 128 bits, which levels 4 and 5 refuse.
-const SMALL_SUITES: [u16; 5] = [0x1301, 0x009e, 0xc02b, 0xc02f, 0x00a8];
 /// The longest server name OpenSSL takes (`TLSEXT_MAXLEN_host_name`).
 const MAX_NAME: usize = 255;
 
@@ -227,10 +225,8 @@ impl Client {
             .unwrap_or_default();
         let mut tls12: Vec<u16> = algorithms::ciphers(spec.ciphers.unwrap_or(b"DEFAULT"))
             .map_or_else(Vec::new, |c| c.iter().map(|c| c.id).collect());
-        if level >= 4 {
-            tls13.retain(|id| !SMALL_SUITES.contains(id));
-            tls12.retain(|id| !SMALL_SUITES.contains(id));
-        }
+        tls13.retain(|&id| support::suite_allowed(id, level));
+        tls12.retain(|&id| support::suite_allowed(id, level));
         if !spec.tls13 {
             tls13.clear();
         }

@@ -92,10 +92,21 @@ impl ConnectionData {
             .unwrap_or("(NONE)")
     }
 
-    /// The size of the key of the cipher, `SSL_get_cipher_bits()`.
+    /// The size of the cipher's key, the second result of
+    /// `SSL_get_cipher_bits()`.
+    pub fn algorithm_bits(&self) -> Option<u32> {
+        Some(match self.suite? {
+            0x1301 | 0x1304 | 0x1305 | 0xc02b | 0xc02f | 0xc09e | 0xc0a2 | 0xc0ac | 0xc0ae => 128,
+            _ => 256,
+        })
+    }
+
+    /// The bits the cipher counts for, `SSL_get_cipher_bits()`.
     pub fn cipher_bits(&self) -> Option<u32> {
         Some(match self.suite? {
-            0x1301 | 0xc02b | 0xc02f => 128,
+            // The strength of CCM with a tag of 8 bytes is counted as 64.
+            0x1305 | 0xc0a2 | 0xc0a3 | 0xc0ae | 0xc0af => 64,
+            0x1301 | 0x1304 | 0xc02b | 0xc02f | 0xc09e | 0xc0ac => 128,
             _ => 256,
         })
     }

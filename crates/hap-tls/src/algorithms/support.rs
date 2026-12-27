@@ -2,11 +2,23 @@
 //! All by IANA number, as rustls names them too.
 
 /// TLS 1.3 suites.
-pub const TLS13_SUITES: [u16; 3] = [0x1301, 0x1302, 0x1303];
-/// TLS 1.2 suites: ECDHE and DHE with AES-GCM or ChaCha20-Poly1305.
-pub const TLS12_SUITES: [u16; 9] = [
-    0x009e, 0x009f, 0xc02b, 0xc02c, 0xc02f, 0xc030, 0xcca8, 0xcca9, 0xccaa,
+pub const TLS13_SUITES: [u16; 5] = [0x1301, 0x1302, 0x1303, 0x1304, 0x1305];
+/// TLS 1.2 suites: ECDHE and DHE with AES-GCM, ChaCha20-Poly1305 or AES-CCM.
+pub const TLS12_SUITES: [u16; 17] = [
+    0x009e, 0x009f, 0xc02b, 0xc02c, 0xc02f, 0xc030, 0xcca8, 0xcca9, 0xccaa, 0xc09e, 0xc09f, 0xc0a2,
+    0xc0a3, 0xc0ac, 0xc0ad, 0xc0ae, 0xc0af,
 ];
+/// Whether a security level takes a suite: CCM with its tag of 8 bytes counts
+/// for 64 bits, the suites of 128 bits are too few for levels 4 and 5.
+/// C (OpenSSL 3.5): s3_lib.c: strength_bits
+pub fn suite_allowed(suite: u16, level: u8) -> bool {
+    let bits = match suite {
+        0x1305 | 0xc0a2 | 0xc0a3 | 0xc0ae | 0xc0af => 64,
+        0x1301 | 0x1304 | 0x009e | 0xc02b | 0xc02f | 0x00a8 | 0xc09e | 0xc0ac => 128,
+        _ => 256,
+    };
+    bits >= crate::store::security::LEVELS[usize::from(level.min(5))]
+}
 /// X25519MLKEM768, x25519, secp256r1, secp384r1, secp521r1 and, in TLS 1.3,
 /// ffdhe2048 to ffdhe8192.
 pub const GROUPS: [u16; 10] = [
@@ -63,7 +75,7 @@ pub fn key_share_allowed(groups: &super::Groups, level: u8) -> bool {
 }
 
 /// The suites with a finite-field Diffie-Hellman key exchange.
-pub const DHE_SUITES: [u16; 3] = [0x009e, 0x009f, 0xccaa];
+pub const DHE_SUITES: [u16; 7] = [0x009e, 0x009f, 0xccaa, 0xc09e, 0xc09f, 0xc0a2, 0xc0a3];
 /// ECDSA on P-256, P-384 and P-521, Ed25519, and RSA, both paddings and both
 /// kinds of key; in TLS 1.2 with SHA-224 and SHA-1 too.
 pub const SIGNATURES: [u16; 17] = [
