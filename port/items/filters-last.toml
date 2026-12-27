@@ -1,0 +1,15 @@
+title = "The last filtered bodies which differ, and TLS clients which leave"
+status = "ready"
+priority = 10
+depends_on = ["filters-ends", "log-with-response", "overtaken-requests"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/filtering.rs", "crates/hap-net/src/splice.rs", "crates/hap-proxy/src/session/"]
+subsystems = []
+upstream = ["src/http_ana.c", "src/stream.c", "src/filters.c", "src/hlua.c"]
+vtc = []
+details = """
+Left by filters-ends (skill compare-filters: random_filters.py, load.py).
+1. Over HTTP/1 with TLS nothing sees a client's close behind unread bytes once the filters are full (`gone_unread` in h1/front.rs has no socket there). Give load.py TLS, show it, then let the session keep a handle which only tells the hang-up.
+2. Cases of random_filters.py (seed case): 51737 98 (response) and 424242 40, one more round of response payload calls in ours; 51737 93, two more tcp response rounds in C; 6100 37, 76 and 86, more `forward` calls in C; 424242 62 (`set - both`, offset out of range), C answers PH and the server gets data, ours PR and nothing; 615243 29, the log's state is `sD` in C and `--` in ours; 84300 72, the request byte count of the log is off by 8; 93100 1, 6, 36, 59, 84 and 94, not sorted by cause.
+3. Not looked at: boundaries of FastCGI STDIN records, HEAD with `remove`, `msg:may_recv()` with a full buffer, held bytes against the room for reading on HTTP/2 and HTTP/3.
+4. A unit test for a held tcp stream which nothing can move (`stuck` in tcp/filtering.rs).
+"""

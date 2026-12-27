@@ -1,0 +1,17 @@
+title = "What is logged and sent when an HTTP/2 or reversed connection goes wrong"
+status = "ready"
+priority = 9
+depends_on = ["h2-idle-ping", "log-with-response"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/rhttp/", "crates/hap-proxy/src/stream/ends.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2c_frt_recv_preface, h2c_bck_send_preface, h2_release, h2_detach", "src/proto_rhttp.c"]
+vtc = []
+details = """
+Found with the scripts of h2-idle-ping (skill compare-http-exchanges, "HTTP/2 timers against scripted peers"); all of it happens without `idle-ping` too.
+1. A client whose first frame is bad or partial: ours logs `term_events` with `m9` where C's is empty, and does not count `h2_detected_conn_protocol_errors`.
+2. `term_events` of requests to HTTP/2 servers: C `{f1,m1,e1,S2s1,E2E1,,}`, ours `{f1,m1,e1,s1S1,E1,,}`; also a server added at run time which refuses the connection.
+3. A private connection to an HTTP/2 server (`timeout server 400ms`, `http-reuse safe`): before the reset ours sends one more `RST_STREAM 1 CANCEL`.
+4. Reversed connections before they are taken over: `h2_settings_rcvd` and `CumConns` differ (cases act-ack, act-never, act-server-only, act-no-settings, act-no-settings-ack of idle_ping.py), and where the gateway never acknowledges SETTINGS ours sends GOAWAY PROTOCOL_ERROR, C none.
+Then look at what h2-idle-ping did not try: random_idle_ping.py cases r9-26 and r9-50, TLS with ALPN on both sides, input of the peer split at every byte, health checks over HTTP/2 with `idle-ping`, a connection taken over by another thread while a ping is out, and which timeout runs before the client's first byte (`timeout client` alone in C, case f-nothing-type).
+Settle first which cases the reference answers alike twice.
+"""
