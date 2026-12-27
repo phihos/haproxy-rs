@@ -4,6 +4,7 @@
 pub(crate) mod ccm;
 mod curves;
 pub(crate) mod dhe;
+mod dsa;
 mod ecdsa;
 mod legacy;
 mod p521;
@@ -129,6 +130,7 @@ pub(crate) fn signed(
         || sha1::signed_md5_sha224(a, b, c, d, e)
         || pss::signed(a, b, c, d, e)
         || any_parameters(a, b, c, d, e)
+        || dsa::signed(a, b, c, d, e)
 }
 
 /// `signed` for the algorithms of the list whose parameters are not those the
