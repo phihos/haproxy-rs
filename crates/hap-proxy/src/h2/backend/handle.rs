@@ -55,6 +55,9 @@ pub struct Handle {
     refused: Cell<bool>,
     /// The stream of the proxy has left without shutting its end.
     unshut: Cell<bool>,
+    /// The end was shut while the stream of the proxy went on, so what it
+    /// says is written before the connection goes.
+    heard: Cell<bool>,
 }
 
 /// What [`drain`] moved.
@@ -156,6 +159,7 @@ impl Handle {
             sent: Notify::new(),
             refused: Cell::new(false),
             unshut: Cell::new(false),
+            heard: Cell::new(false),
         }
     }
 
@@ -164,6 +168,12 @@ impl Handle {
     /// (`do_l7_retry`, `sc_reset_endp`).
     pub fn leave_unshut(&self) {
         self.unshut.set(true);
+    }
+
+    /// The request is to be sent again for a failure, which has shut the
+    /// stream before it is given up (`do_l7_retry`).
+    pub fn shut_before_leaving(&self) {
+        self.heard.set(true);
     }
 
     pub fn server(&self) -> &Rc<Server> {
@@ -699,7 +709,7 @@ impl Drop for Handle {
             let leaving = conn.attached == 1 && conn.done_for();
             let closed = conn.server.as_ref().is_none_or(|s| s.closed);
             let broken = closed || conn.goaway_failed || conn.err_pending;
-            let usable = !leaving && !broken && conn.phase < Phase::Error;
+            let usable = (!leaving || self.heard.get()) && !broken && conn.phase < Phase::Error;
             if let Some(stream) = conn.streams.get(&sid) {
                 self.abort.set(stream.abort.map(u64::from));
                 self.seen.set(stream.seen);
@@ -760,6 +770,7 @@ impl Drop for Handle {
         // for the stream (its reset) is never written.
         let mut conn = self.link.borrow_mut();
         let dropped = conn.attached == 0
+            && !self.heard.get()
             && !conn.done_for()
             && conn.server.as_ref().is_some_and(|s| s.closing);
         if dropped {
