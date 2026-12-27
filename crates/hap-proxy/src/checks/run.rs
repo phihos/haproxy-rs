@@ -45,6 +45,10 @@ use crate::server::mux::Server;
 use crate::server::reuse::{self, Demand, Found};
 use crate::server::state::Operational;
 use crate::server::{destination, millis, tls};
+use crate::trace::check::event;
+use crate::trace::{level, session};
+
+mod trace;
 
 /// What one run has to say, recorded as C records it: possibly more than once.
 pub trait Recorder {
@@ -240,6 +244,14 @@ pub struct Run<'a, R: Recorder> {
     agent: Option<agent::Target>,
     /// What broke the connection while something had come.
     broken: Option<Fault>,
+    /// For the traces: where C's check would stand.
+    phase: trace::Phase,
+    /// An expect rule has asked for more, and C's next wake says it again.
+    again: bool,
+    /// The lines written before those of a read which found nothing.
+    before: Option<u64>,
+    /// For the traces: the result recorded which the server does not have yet.
+    pending: Option<Status>,
 }
 
 /// What `send-state` tells the server (`httpchk_build_status_header`).
@@ -336,6 +348,10 @@ impl<'a, R: Recorder> Run<'a, R> {
             broken: None,
             asked: 0,
             taken: 0,
+            phase: trace::Phase::default(),
+            again: false,
+            before: None,
+            pending: None,
         }
     }
 
@@ -348,6 +364,15 @@ impl<'a, R: Recorder> Run<'a, R> {
     fn record(&mut self, status: Status, description: &[u8]) {
         if let Some(outcome) = status.outcome() {
             self.result = Some(outcome);
+        }
+        self.devel(
+            event::RUN,
+            "src/check.c:458",
+            "set_server_check_status",
+            "in",
+        );
+        if status.outcome().is_some() && self.tracing() {
+            self.pending = Some(status);
         }
         self.recorder.record(status, description, self.code);
     }
@@ -404,6 +429,14 @@ impl<'a, R: Recorder> Run<'a, R> {
         if self.result.is_some() {
             return;
         }
+        // C takes `errno` after its line, which may have been the first of
+        // standard error.
+        let written = self.before.take().unwrap_or_else(hap_net::lines_written);
+        self.failing(expired);
+        let mut fault = fault;
+        if !expired && hap_net::first_line_left_enotty(written) {
+            fault.errno = Some(libc::ENOTTY);
+        }
         let message = fault.message(&self.step_text());
         let status = match (self.stage, expired) {
             (Stage::Connecting, false) => Status::L4Connection,
@@ -421,7 +454,8 @@ impl<'a, R: Recorder> Run<'a, R> {
                 }
             }
         };
-        self.record(status, &message);
+        self.report_error(|run| run.record(status, &message));
+        self.failed_lines(expired);
     }
 
     fn expired(&mut self) -> Flow {
@@ -828,6 +862,17 @@ impl<'a, R: Recorder> Run<'a, R> {
     }
 
     async fn connect(&mut self, at: usize, connect: &'a Connect) -> Flow {
+        self.proto(
+            event::EVAL | event::CONNECT,
+            "src/tcpcheck.c:2934",
+            "eval connect rule",
+        );
+        self.devel(
+            event::CONNECT,
+            "src/tcpcheck.c:1673",
+            "tcpcheck_eval_connect",
+            "entering",
+        );
         // Between two connections of an HTTP check the first is closed in
         // good order.
         if self.http()
@@ -879,6 +924,14 @@ impl<'a, R: Recorder> Run<'a, R> {
         if let Some(key) = &pool
             && let Some(flow) = self.reuse(key).await
         {
+            if matches!(flow, Flow::Next) {
+                self.state(
+                    event::CONNECT,
+                    "src/tcpcheck.c:1756",
+                    "check performed with connection reuse",
+                );
+                self.connected_lines();
+            }
             return flow;
         }
         // Nothing connects to a server of reverse HTTP: without an address of
@@ -965,6 +1018,12 @@ impl<'a, R: Recorder> Run<'a, R> {
                 Some(_) => H1Connection::new(h1_back),
                 None => H1Connection::with_stream(h1_back),
             });
+        self.devel(
+            event::CONNECT,
+            "src/tcpcheck.c:1840",
+            "tcpcheck_eval_connect",
+            "set port",
+        );
         let connecting = match hap_net::connect(&address, port, &options) {
             Ok(connecting) => connecting,
             Err(error) => {
@@ -993,6 +1052,14 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.ctx.local = connecting.local_address().ok().and_then(|p| p.inet());
         self.ctx.peer = inet(&address, port);
         let mut connecting = connecting;
+        for (at, what) in [
+            ("src/tcpcheck.c:1943", "try to install mux now"),
+            ("src/tcpcheck.c:2007", "not connected yet"),
+        ] {
+            self.devel(event::CONNECT, at, "tcpcheck_eval_connect", what);
+        }
+        self.connected_lines();
+        self.pause();
         let reached = match timeout_at(self.deadline, connecting.reached()).await {
             Ok(Ok(())) => {
                 // Through a SOCKS4 proxy the connection itself is made once
@@ -1054,6 +1121,19 @@ impl<'a, R: Recorder> Run<'a, R> {
             }
             Err(_) => return self.expired(),
         };
+        self.resume();
+        self.proto(event::EVAL, "src/tcpcheck.c:2882", "resume rule evaluation");
+        self.proto(
+            event::EVAL | event::CONNECT,
+            "src/tcpcheck.c:2934",
+            "eval connect rule",
+        );
+        self.devel(
+            event::CONNECT,
+            "src/tcpcheck.c:1673",
+            "tcpcheck_eval_connect",
+            "entering",
+        );
         if connect.linger {
             connection.set_linger_risk(false);
         }
@@ -1183,7 +1263,17 @@ impl<'a, R: Recorder> Run<'a, R> {
         if let Some(limit) = millis(proxy.timeouts.check) {
             self.deadline = Instant::now() + limit;
         }
+        self.connected_lines();
         Flow::Next
+    }
+
+    fn connected_lines(&self) {
+        self.devel(
+            event::CONNECT,
+            "src/tcpcheck.c:2023",
+            "tcpcheck_eval_connect",
+            "leaving",
+        );
     }
 
     /// Writes into the lease of a connection just made what the next to use it
@@ -1396,6 +1486,29 @@ impl<'a, R: Recorder> Run<'a, R> {
     }
 
     async fn send(&mut self, send: &Send) -> Flow {
+        let events = event::SEND | event::TX_DATA;
+        self.proto(
+            event::EVAL | event::SEND,
+            "src/tcpcheck.c:2944",
+            "eval send rule",
+        );
+        self.devel(
+            events,
+            "src/tcpcheck.c:2041",
+            "tcpcheck_eval_send",
+            "entering",
+        );
+        let flow = self.send_request(send).await;
+        self.devel(
+            event::SEND,
+            "src/tcpcheck.c:2234",
+            "tcpcheck_eval_send",
+            "leaving",
+        );
+        flow
+    }
+
+    async fn send_request(&mut self, send: &Send) -> Flow {
         let request = match self.outgoing(send) {
             Ok(request) => request,
             Err((status, why)) => {
@@ -1428,6 +1541,15 @@ impl<'a, R: Recorder> Run<'a, R> {
         if self.quic {
             self.failed(Fault::default(), false);
             return Flow::Stop;
+        }
+        if request.parts.is_some() || !request.bytes.is_empty() {
+            self.say(
+                level::DATA,
+                event::SEND | event::TX_DATA,
+                "src/tcpcheck.c:2213",
+                None,
+                "send data",
+            );
         }
         if self.h2.is_some() {
             return match request.parts {
@@ -1523,6 +1645,14 @@ impl<'a, R: Recorder> Run<'a, R> {
             self.ctx.received.extend_from_slice(&got);
             self.ctx.received.is_empty()
         };
+        if self.tracing() {
+            // HTTP/1 reads for itself and has the error before the rules
+            // run; a raw connection finds it when they read.
+            let broken = fault.is_some() && nothing;
+            let ended = if self.http() { self.ctx.ended } else { broken };
+            self.before = nothing.then(hap_net::lines_written);
+            self.read_lines(self.http() && broken, ended, nothing);
+        }
         // Without anything, a failed connection says why. An HTTP response
         // which stops in its head is a failed connection too.
         if nothing && (fault.is_some() || self.http() && self.ctx.ended) {
@@ -1616,8 +1746,16 @@ impl<'a, R: Recorder> Run<'a, R> {
         let Action::Expect(rule) = &step.action else {
             return Flow::Next;
         };
+        let again = std::mem::take(&mut self.again);
+        if !again {
+            self.proto(
+                event::EVAL | event::EXPECT,
+                "src/tcpcheck.c:2950",
+                "eval expect rule",
+            );
+        }
         if self.must_read {
-            if let Err(flow) = self.receive().await {
+            if let Err(flow) = self.receive_step(again).await {
                 return flow;
             }
             self.must_read = false;
@@ -1629,13 +1767,43 @@ impl<'a, R: Recorder> Run<'a, R> {
             last_step: self.talking(at + 1).is_none(),
         };
         let last = self.last_read();
+        let what = if self.http() {
+            ("src/tcpcheck.c:2369", "tcpcheck_eval_expect_http")
+        } else {
+            ("src/tcpcheck.c:2689", "tcpcheck_eval_expect")
+        };
+        let custom = self.rules.protocol == Protocol::Agent;
+        let empty = self.ctx.response.as_ref().is_none_or(Message::is_empty);
+        let invalid = self.invalid;
+        // C does not look at the rule before the response has a head.
+        let silent = self.http() && empty && !last && !invalid;
+        if !silent {
+            self.devel(event::EXPECT, what.0, what.1, "entering");
+        }
         let eval = if self.http() {
             self.expect_http(about, last)
         } else {
             expect::raw(about, &mut self.ctx, last, &mut self.code)
         };
+        if silent {
+        } else if !custom {
+            self.expect_lines(&eval, invalid, empty, last);
+        } else {
+            self.agent_line("src/tcpcheck.c:1371", "entering");
+        }
         if let Some((status, message)) = &eval.report {
             self.record(*status, message);
+        }
+        if custom {
+            self.agent_line("src/tcpcheck.c:1586", "leaving");
+        }
+        let leave = if self.http() {
+            "src/tcpcheck.c:2659"
+        } else {
+            "src/tcpcheck.c:2819"
+        };
+        if !silent {
+            self.devel(event::EXPECT, leave, what.1, "leaving");
         }
         if eval.stop && self.agent.is_some() && self.result.is_none() {
             self.unanswered().await
@@ -1643,10 +1811,170 @@ impl<'a, R: Recorder> Run<'a, R> {
             Flow::Stop
         } else if eval.wait {
             self.must_read = true;
+            self.again = true;
             Flow::Again(rule.head)
         } else {
             Flow::Next
         }
+    }
+
+    /// `receive`, in the lines of the wake C has for it.
+    /// A rule which has asked for more (`again`) has left without a look of
+    /// its own at the socket.
+    async fn receive_step(&mut self, again: bool) -> Result<(), Flow> {
+        if !self.tracing() {
+            return self.receive().await;
+        }
+        if !again {
+            let events = event::RX_DATA;
+            // The connect rule before has asked to be woken by what comes.
+            let subscribed = self.at.is_some_and(|at| {
+                let before = self.rules.steps[..at].iter().rev();
+                let mut talking = before.filter(|step| {
+                    !matches!(step.action, Action::Variable(_) | Action::Comment(_))
+                });
+                matches!(talking.next(), Some(step) if matches!(step.action, Action::Connect(_)))
+            });
+            let waiting = if subscribed {
+                "src/tcpcheck.c:2283"
+            } else {
+                "src/tcpcheck.c:2331"
+            };
+            self.devel(
+                events,
+                "src/tcpcheck.c:2280",
+                "tcpcheck_eval_recv",
+                "entering",
+            );
+            self.devel(
+                events,
+                waiting,
+                "tcpcheck_eval_recv",
+                "waiting for response",
+            );
+            self.devel(
+                events,
+                "src/tcpcheck.c:2340",
+                "tcpcheck_eval_recv",
+                "leaving",
+            );
+        }
+        self.pause();
+        let h2 = self.h2.is_some();
+        let received = self.receive().await;
+        // Its reading says nothing of what has come.
+        if h2 && received.is_ok() {
+            self.read_lines(false, false, false);
+        }
+        received
+    }
+
+    /// The lines of a wake which has read, `failed` where the connection did.
+    fn read_lines(&mut self, failed: bool, ended: bool, nothing: bool) {
+        self.resume();
+        // C sees an error of the connection before it looks at the rules.
+        if failed {
+            return;
+        }
+        self.proto(event::EVAL, "src/tcpcheck.c:2882", "resume rule evaluation");
+        self.proto(
+            event::EVAL | event::EXPECT,
+            "src/tcpcheck.c:2950",
+            "eval expect rule",
+        );
+        let events = event::RX_DATA;
+        self.devel(
+            events,
+            "src/tcpcheck.c:2280",
+            "tcpcheck_eval_recv",
+            "entering",
+        );
+        if nothing && ended {
+            // An empty buffer after an error, or HTTP's end of the stream.
+            self.error(
+                event::RX_DATA | event::RX_ERROR,
+                "src/tcpcheck.c:2326",
+                "connection error during recv",
+            );
+        } else if nothing && self.http() {
+            self.devel(
+                events,
+                "src/tcpcheck.c:2331",
+                "tcpcheck_eval_recv",
+                "waiting for response",
+            );
+        } else {
+            self.say(
+                level::DATA,
+                events,
+                "src/tcpcheck.c:2334",
+                None,
+                "data received",
+            );
+        }
+        self.devel(
+            events,
+            "src/tcpcheck.c:2340",
+            "tcpcheck_eval_recv",
+            "leaving",
+        );
+    }
+
+    /// What C says of an expect rule it has evaluated.
+    fn expect_lines(&self, eval: &Eval, invalid: bool, empty: bool, last: bool) {
+        let failed = event::EXPECT | event::ERROR;
+        if eval.wait {
+            let at = if self.http() {
+                "src/tcpcheck.c:2383"
+            } else {
+                "src/tcpcheck.c:2797"
+            };
+            let function = if self.http() {
+                "tcpcheck_eval_expect_http"
+            } else {
+                "tcpcheck_eval_expect"
+            };
+            self.devel(event::EXPECT, at, function, "waiting for more data");
+        } else if self.http() {
+            if !eval.stop && self.disabled_status() {
+                self.state(
+                    event::EXPECT,
+                    "src/tcpcheck.c:2397",
+                    "404 response & disable-404",
+                );
+            } else if !eval.stop {
+                self.state(
+                    event::EXPECT,
+                    "src/tcpcheck.c:2652",
+                    "expect rule succeeded",
+                );
+            } else {
+                if invalid {
+                    self.error(failed, "src/tcpcheck.c:2374", "invalid response");
+                } else if empty && last {
+                    self.error(failed, "src/tcpcheck.c:2381", "empty response received");
+                } else {
+                    self.state(failed, "src/tcpcheck.c:2648", "expect rule failed");
+                }
+                self.state(failed, "src/tcpcheck.c:2663", "expect rule failed");
+            }
+        } else if eval.stop {
+            self.state(failed, "src/tcpcheck.c:2809", "expect rule failed");
+        } else {
+            self.state(
+                event::EXPECT,
+                "src/tcpcheck.c:2803",
+                "expect rule succeeded",
+            );
+        }
+    }
+
+    fn agent_line(&self, at: &'static str, message: &str) {
+        self.devel(event::EXPECT, at, "tcpcheck_agent_expect_reply", message);
+    }
+
+    fn disabled_status(&self) -> bool {
+        self.rules.disable_on_404 && self.code == 404 && self.up()
     }
 
     /// What is left of a run whose agent has said nothing which gives a
@@ -1694,16 +2022,38 @@ impl<'a, R: Recorder> Run<'a, R> {
 
     /// The result of a ruleset whose steps have all passed.
     fn passed(&mut self) {
+        if self.at.is_some() {
+            self.devel(
+                event::EVAL,
+                "src/tcpcheck.c:2998",
+                "tcpcheck_main",
+                "eval tcp-check result",
+            );
+        }
+        let said = self.passed_result();
+        let (at, message) = if said {
+            (
+                "src/tcpcheck.c:3009",
+                "tcp-check conditionally passed (disable-404)",
+            )
+        } else {
+            ("src/tcpcheck.c:3035", "tcp-check passed")
+        };
+        self.proto(event::EVAL, at, message);
+    }
+
+    /// Records it, and says whether it was the 404 of `disable-on-404`.
+    fn passed_result(&mut self) -> bool {
         let Some(at) = self.at else {
             self.record(Status::L7Ok, b"(tcp-check)");
-            return;
+            return false;
         };
         let step: &Step = &self.rules.steps[at];
         match &step.action {
             Action::Expect(rule) => {
                 if self.rules.disable_on_404 && self.code == 404 && self.up() {
                     self.record(Status::L7OkConditional, b"");
-                    return;
+                    return true;
                 }
                 let about = About {
                     step,
@@ -1729,6 +2079,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             }
             _ => self.record(Status::L7Ok, b"(tcp-check)"),
         }
+        false
     }
 
     /// Runs the steps and closes the connection.
@@ -1739,6 +2090,16 @@ impl<'a, R: Recorder> Run<'a, R> {
         let rules = self.rules;
         let mut at = 0;
         let mut stopped = false;
+        self.starts();
+        // The session of the run (`session_new(&checks_fe, ..)`).
+        let session = std::ptr::from_ref(&self).addr();
+        let traced = move || session::Traced {
+            session,
+            frontend: usize::MAX,
+            listener: 0,
+        };
+        session::opened(self.shared, traced);
+        self.proto(event::EVAL, "src/tcpcheck.c:2910", "start rules evaluation");
         while let Some(step) = rules.steps.get(at) {
             self.code = 0;
             let flow = match &step.action {
@@ -1772,7 +2133,9 @@ impl<'a, R: Recorder> Run<'a, R> {
         if !stopped {
             self.passed();
         }
+        self.ends();
         self.close();
+        session::closed(self.shared, traced);
         (self.result, self.recorder)
     }
 }

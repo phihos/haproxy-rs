@@ -5,6 +5,7 @@
 //! A source which is off costs the one load of [`Tracer::on`]. Who writes a
 //! line asks that first and builds the [`Context`] and the text only then.
 
+pub(crate) mod check;
 pub(crate) mod session;
 
 use std::io::Write as _;
@@ -19,8 +20,26 @@ use crate::runtime::Shared;
 
 /// How detailed a line is (`enum trace_level`).
 pub(crate) mod level {
+    pub const ERROR: usize = 0;
+    pub const PROTO: usize = 2;
     pub const STATE: usize = 3;
+    pub const DATA: usize = 4;
     pub const DEVELOPER: usize = 5;
+}
+
+/// The number of each source among [`Traces::sources`].
+pub(crate) mod source {
+    pub const CHECK: usize = 11;
+    pub const SESSION: usize = 15;
+}
+
+/// The settings of a source which its description of an object depends on
+/// (`src->level`, `src->verbosity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Shown {
+    /// 0 is `quiet`, 1 the source's first decoding (`clean`), and so on.
+    pub verbosity: usize,
+    pub level: usize,
 }
 
 /// What a line is about, as far as the writer knows: the objects a source can
@@ -79,7 +98,7 @@ pub(crate) struct Place {
 struct Passed {
     /// The sink's number.
     sink: Option<usize>,
-    verbosity: usize,
+    shown: Shown,
 }
 
 /// The trace settings while the process runs.
@@ -167,7 +186,10 @@ impl Tracer {
         let passed =
             (report & place.events != 0 && place.level <= settings.level).then_some(Passed {
                 sink: settings.sink,
-                verbosity: settings.verbosity,
+                shown: Shown {
+                    verbosity: settings.verbosity,
+                    level: settings.level,
+                },
             });
         let next = match () {
             _ if stop & place.events != 0 => Some(Run::Stopped),
@@ -195,13 +217,30 @@ fn front(out: &mut Vec<u8>, thread: usize, name: &str, place: &Place) {
     }
 }
 
+/// Writes one `TRACE()` line: the text of the call and, unless the verbosity
+/// is `quiet`, what the source says of its object. Ask [`Tracer::on`] first.
+pub(crate) fn say(
+    shared: &Shared,
+    place: &Place,
+    context: &Context,
+    message: &str,
+    about: impl FnOnce(Shown, &mut Vec<u8>),
+) {
+    write(shared, place, context, |shown, line| {
+        line.extend_from_slice(message.as_bytes());
+        if shown.verbosity != 0 {
+            about(shown, line);
+        }
+    });
+}
+
 /// Writes the line of `place` if its source wants it; `text` gets the
-/// source's verbosity. Ask [`Tracer::on`] first.
+/// source's settings. Ask [`Tracer::on`] first.
 pub(crate) fn write(
     shared: &Shared,
     place: &Place,
     context: &Context,
-    text: impl FnOnce(usize, &mut Vec<u8>),
+    text: impl FnOnce(Shown, &mut Vec<u8>),
 ) {
     let Some(passed) = shared.logs.trace.judge(place, context) else {
         return;
@@ -213,7 +252,7 @@ pub(crate) fn write(
     let thread = crate::runtime::current_thread().index;
     let name = Traces::sources()[place.source].name;
     front(&mut line, thread, name, place);
-    text(passed.verbosity, &mut line);
+    text(passed.shown, &mut line);
     // `LOG_HEADER_NONE`
     let header = Header {
         format: WireFormat::Unset,
@@ -282,8 +321,10 @@ mod tests {
     }
 
     #[test]
-    fn the_session_source_is_where_it_says() {
-        assert_eq!(Traces::sources()[session::SOURCE].name, "session");
+    fn the_sources_are_where_they_say() {
+        for (at, name) in [(source::CHECK, "check"), (source::SESSION, "session")] {
+            assert_eq!(Traces::sources()[at].name, name);
+        }
         assert!(Traces::sources().len() <= 32);
     }
 

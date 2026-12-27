@@ -4,8 +4,7 @@
 use super::{Context, Place, level, write};
 use crate::runtime::Shared;
 
-/// The source's number among [`Traces::sources`](hap_config::sections::traces::Traces::sources).
-pub(crate) const SOURCE: usize = 15;
+pub(crate) const SOURCE: usize = super::source::SESSION;
 
 /// `sess_new`
 const NEW: u64 = 1;

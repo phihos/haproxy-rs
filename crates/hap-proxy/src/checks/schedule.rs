@@ -22,6 +22,8 @@ use super::{Kind, agent, external, load, pass_on};
 use crate::log;
 use crate::runtime::{Shared, ThreadInfo, random};
 use crate::server::state::{self, Change, Operational};
+use crate::trace::check::{self as trace, Stage, event};
+use crate::trace::level;
 
 /// Takes a result of one of a server's checks, and says it where
 /// `log-health-checks` does. C: set_server_check_status
@@ -133,6 +135,21 @@ pub fn notify(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, outcome:
     let settings = run.settings();
     let check = run.check(kind).snapshot();
     let tracked = shared.proxies[at].servers[number].tracked;
+    // Said where C's check_notify_*() get past their guards.
+    let traced = |at: &'static str, events: u64, message: &str| {
+        let how = (level::STATE, events, at, None);
+        let agent = kind == Kind::Agent;
+        let external = false;
+        trace::outside(
+            shared,
+            server,
+            agent,
+            external,
+            how,
+            Stage::Running,
+            message,
+        );
+    };
     let followed_down = tracked.is_some_and(|(p, s)| {
         shared.states[p].servers[s].settings().operational == Operational::Stopped
     });
@@ -162,8 +179,28 @@ pub fn notify(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, outcome:
         {
             return;
         }
-    } else if settings.maint {
-        return;
+        if to == Operational::Running {
+            traced(
+                "src/check.c:626",
+                event::END | event::SUCCESS,
+                "health-check succeeded, set server RUNNING",
+            );
+        } else {
+            traced(
+                "src/check.c:655",
+                event::END | event::SUCCESS,
+                "health-check condionnaly succeeded, set server STOPPING",
+            );
+        }
+    } else {
+        traced(
+            "src/check.c:592",
+            event::END | event::FAILURE,
+            "health-check failed, set server DOWN",
+        );
+        if settings.maint {
+            return;
+        }
     }
     let reason = reason(shared, server, kind);
     pass_on(shared, server, Change::Health(to), &reason, kind);
@@ -246,11 +283,15 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
             (outcome, records.found)
         }
         CheckTarget::External { command, path } => {
+            external_line(shared, server, kind);
             let found = external::check(shared, server, command.as_deref(), path.as_deref()).await;
             (found.status.outcome(), vec![found])
         }
     };
     let say = || {
+        if matches!(check.target, CheckTarget::External { .. }) {
+            external_line(shared, server, kind);
+        }
         for found in &found {
             record(
                 shared,
@@ -273,9 +314,59 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
         if !handlers {
             say();
         }
+        if let CheckTarget::Rules(_) = &check.target {
+            report_line(shared, server, kind, outcome);
+        }
         notify(shared, server, kind, outcome);
+        if let CheckTarget::Rules(_) = &check.target {
+            let how = (
+                level::DEVELOPER,
+                event::TASK_WAKE,
+                "src/check.c:1479",
+                Some("process_chk_conn"),
+            );
+            trace::outside(
+                shared,
+                server,
+                kind == Kind::Agent,
+                false,
+                how,
+                Stage::Sleeping,
+                "leaving",
+            );
+        }
     }
     health.lock().in_progress = false;
+}
+
+/// `set_server_check_status()` of an external check, which has no other lines.
+fn external_line(shared: &Shared, server: (usize, usize), kind: Kind) {
+    let how = (
+        level::DEVELOPER,
+        event::RUN,
+        "src/check.c:458",
+        Some("set_server_check_status"),
+    );
+    let agent = kind == Kind::Agent;
+    trace::outside(shared, server, agent, true, how, Stage::Running, "in");
+}
+
+/// What `process_chk_conn()` says before it passes the result on.
+fn report_line(shared: &Shared, server: (usize, usize), kind: Kind, outcome: Option<Outcome>) {
+    let (at, events, message) = match outcome {
+        Some(Outcome::Failed) => ("src/check.c:1395", event::FAILURE, "report failure"),
+        Some(Outcome::ConditionalPass) => (
+            "src/check.c:1400",
+            event::SUCCESS,
+            "report conditional success",
+        ),
+        Some(Outcome::Passed) => ("src/check.c:1405", event::SUCCESS, "report success"),
+        _ => return,
+    };
+    let events = event::TASK_WAKE | event::END | events;
+    let how = (level::DEVELOPER, events, at, Some("process_chk_conn"));
+    let agent = kind == Kind::Agent;
+    trace::outside(shared, server, agent, false, how, Stage::Running, message);
 }
 
 /// The interval with `spread-checks` applied, in milliseconds.
