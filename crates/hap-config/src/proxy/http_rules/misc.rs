@@ -280,7 +280,8 @@ pub(super) fn do_log(a: &mut Args) -> Parsed {
         RuleSet::TcpConnection => "tcp-req-conn",
         RuleSet::TcpSession => "tcp-req-sess",
         RuleSet::TcpContent => "tcp-req-cont",
-        RuleSet::TcpResponse | RuleSet::QuicInitial => "tcp-res-cont",
+        RuleSet::TcpResponse => "tcp-res-cont",
+        RuleSet::QuicInitial => "quic-init",
     };
     Ok(Action::DoLog {
         origin,

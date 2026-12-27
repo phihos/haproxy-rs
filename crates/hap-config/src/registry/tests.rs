@@ -175,18 +175,6 @@ fn keywords_left_out_are_noted() {
         let name = line.split(' ').next().unwrap_or_default();
         assert!(!lines("global").iter().any(|l| l == name), "{name}");
     }
-    for &name in proxy::keywords::UNSERVED {
-        let line = match name {
-            "quic-initial" => "quic-initial reject",
-            _ => panic!("a line for {name}"),
-        };
-        let config = format!("{proxy}listen l\n bind quic4@:443 ssl\n bind :80\n {line}\n");
-        let (noted, messages) = noted(&config);
-        assert!(
-            noted.iter().any(|n| n.starts_with(name)),
-            "{name}: {messages:?}"
-        );
-    }
     let option = |name: &str| format!("{proxy}listen l\n bind :80\n option {name}\n");
     let listed = lines("listen");
     for (table, name) in proxy::options::all_names().enumerate() {

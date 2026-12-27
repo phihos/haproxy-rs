@@ -77,6 +77,7 @@ fn rules(section: &Proxy) -> impl Iterator<Item = &HttpRule> {
         &section.http_response,
         &section.http_after_response,
         &section.redirects,
+        &tcp.quic_initial,
         &tcp.connection,
         &tcp.session,
         &tcp.content,

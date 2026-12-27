@@ -667,11 +667,11 @@ fn quic_initial(line: &mut Line) -> Outcome {
     let action = statement.arg(1);
     let table = RuleSet::QuicInitial.actions();
     let mut at = 1;
-    let (action_parsed, name) = match action_names::lookup(table, action) {
-        Some(name @ "accept") => (Action::Allow, name),
-        Some(name @ "reject") => (Action::Reject, name),
-        Some(name @ "dgram-drop") => (Action::DropDatagram, name),
-        Some(name @ "send-retry") => (Action::SendRetry, name),
+    let action_parsed = match action_names::lookup(table, action) {
+        Some("accept") => Action::Allow,
+        Some("reject") => Action::Reject,
+        Some("dgram-drop") => Action::DropDatagram,
+        Some("send-retry") => Action::SendRetry,
         Some(name) => {
             let keyword = actions::keyword(name);
             let mut args = Args {
@@ -686,7 +686,7 @@ fn quic_initial(line: &mut Line) -> Outcome {
             // Only `do-log` is left, which every name in the table has.
             let parsed = keyword.map_or(Ok(Action::Allow), |k| (k.parse)(&mut args));
             at = args.at;
-            (parsed.map_err(Failure::Alert)?, name)
+            parsed.map_err(Failure::Alert)?
         }
         None => {
             let missing = if action.is_empty() {
@@ -717,7 +717,5 @@ fn quic_initial(line: &mut Line) -> Outcome {
         file: line.context.file.to_vec(),
         line: line.context.line,
     });
-    let served = [first, b" ", name.as_bytes()].concat();
-    line.context.not_served(&served);
     conflict.map_or(Ok(()), |message| Err(Failure::Warning(message)))
 }

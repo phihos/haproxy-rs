@@ -34,6 +34,7 @@ mod conn;
 pub(crate) use conn::elasticity;
 mod host;
 pub(crate) mod qmux;
+mod rules;
 mod stream;
 mod streams;
 
@@ -54,7 +55,7 @@ use std::time::Duration;
 use hap_config::global::Global;
 use hap_core::freq::FreqCtr;
 use hap_net::{Datagrams, Receiver};
-use hap_quic::connection::accept::{self, Decision, Load, Verdict};
+use hap_quic::connection::accept::{self, Decision, Load};
 use hap_quic::recovery::TxMemory;
 use hap_quic::{Cid, ClusterSecret};
 use parking_lot::Mutex;
@@ -321,13 +322,21 @@ impl Listener {
         };
         let now = self.shared.clock.now() as u32;
         let wall = wall_seconds();
+        let arrival = rules::Arrival {
+            proxy: self.proxy,
+            bind: self.bind,
+            socket: self.socket.place(),
+            thread: self.thread,
+            source: from,
+            destination: to.map(|ip| SocketAddr::new(ip, self.port)),
+        };
         let decision = accept::accept(
             bytes,
             from,
             &listener,
             load,
             &quic.secret,
-            |_| Verdict::Accept,
+            |_| rules::run(&self.shared, &arrival),
             &mut self.listening.resets.lock(),
             now,
             wall,

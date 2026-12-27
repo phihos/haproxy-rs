@@ -474,7 +474,11 @@ pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, rule: &Do
     let mut event = Event {
         origin: rule.origin,
         profile: rule.profile.and_then(|name| shared.logs.profile(name)),
-        render: &mut |format| format.render(&mut context, size),
+        // Each rendering without a stream takes a number of its own (`sess_build_logline_orig`).
+        render: &mut |format| {
+            context.number = shared.logs.requests.fetch_add(1, Ordering::Relaxed);
+            format.render(&mut context, size)
+        },
     };
     let local_time = shared.local_time;
     shared
@@ -717,8 +721,20 @@ impl Context for Failed<'_> {
         self.session.tls.as_deref()
     }
 
+    /// The rules of `quic-initial` run for a datagram, with no connection to
+    /// ask.
     fn connection_error(&self) -> Option<ConnectionError> {
-        Some(connection_error(self.code))
+        (self.origin != "quic-init").then(|| connection_error(self.code))
+    }
+
+    fn connection(&self) -> Addresses {
+        if self.origin == "quic-init" {
+            return Addresses {
+                source: None,
+                destination: None,
+            };
+        }
+        self.client()
     }
 
     /// Without a stream there is the connection, and the mux once a request
