@@ -17,7 +17,6 @@ use tokio::time::{Duration, Instant, sleep_until, timeout_at};
 
 use crate::h2::{Config, Conn, Demux, Events, Expiry, Parsing, Phase, Ping, Turn};
 use crate::runtime::Shared;
-use crate::runtime::counters::h2;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::millis;
 use crate::session::Session;
@@ -260,7 +259,10 @@ async fn exchange(
             break;
         }
         if conn.phase >= Phase::Error {
-            conn.goaway();
+            // One whose SETTINGS never came says no goodbye.
+            if conn.phase == Phase::Error {
+                conn.goaway();
+            }
             let last = std::mem::take(&mut conn.out);
             drop(transport.write_all(&last).await);
             return Err(Failed::Connection);
@@ -286,8 +288,6 @@ async fn exchange(
     if told_to_go(&demux.buffer) {
         return Err(Failed::Connection);
     }
-    // C counts the first SETTINGS twice.
-    conn.count(h2::SETTINGS_RECEIVED);
     flush_counts(shared, place.backend, &mut conn);
     let output = std::mem::take(&mut conn.out);
     let frontend = Config::new(shared);

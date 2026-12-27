@@ -257,8 +257,10 @@ async fn connection(shared: Arc<Shared>, thread: ThreadInfo, listener: Arc<Liste
     };
     let load = &listener.load[thread.index];
     let mut session = new_session(&shared, thread, &listener);
-    // A preconnect under way keeps a stopping process (`jobs`).
+    // A preconnect under way keeps a stopping process (`jobs`). C makes its
+    // session, which is counted, ahead of the connection.
     shared.jobs.fetch_add(1, Ordering::AcqRel);
+    shared.totals.lock().connections += 1;
     let made = dial::dial(&shared, &mut session, listener.place).await;
     let accepted = match made {
         Ok(mut turned) => match accept(&shared, &listener, &mut session).await {
@@ -313,7 +315,11 @@ async fn accept(
             released.as_mut().enable();
             let wait = match reserve(shared) {
                 Some(process) => match admit(shared, &listener.socket, process) {
-                    Ok(admitted) => return Ok(admitted),
+                    // Counted when it was begun.
+                    Ok(admitted) => {
+                        shared.totals.lock().connections -= 1;
+                        return Ok(admitted);
+                    }
                     Err((_, wait)) => wait,
                 },
                 None => None,
