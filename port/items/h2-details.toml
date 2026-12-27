@@ -1,5 +1,5 @@
 title = "HTTP/2 to clients: the differences left"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = ["h2-frontend", "h2-servers"]
 touches = ["crates/hap-proxy/src/h2/"]
