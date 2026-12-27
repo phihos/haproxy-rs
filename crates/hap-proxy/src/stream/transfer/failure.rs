@@ -149,6 +149,11 @@ pub(super) async fn response_failed<C: Client>(
     if matches!(cause, b'S' | b's' | b'P') && !early {
         stream.count_tracked(Event::HttpFail);
     }
+    // C: `http_response_forward_body` counts its own for backend and server;
+    // the frontend's goes by the termination state.
+    if [cause, phase] == *b"ID" && started {
+        stream.both(|c| c.internal_errors += 1);
+    }
     stream.end(&[cause, phase]);
     match local {
         // Nothing can be said once the response is under way.
