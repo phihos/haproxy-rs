@@ -261,6 +261,9 @@ pub struct Stream<'a> {
     pub(crate) server_cut: bool,
     /// The server's close is what ends the response.
     pub(crate) until_close: bool,
+    /// The server ended a response short of its length, which the mux of a
+    /// client of HTTP/1 refuses to send.
+    pub(crate) short_of_length: bool,
     /// What `term_events` says of the layers above the sockets.
     pub(crate) ends: ends::Ends,
     /// Nothing is to be said of how it ended: the client is to send the
@@ -397,6 +400,7 @@ impl<'a> Stream<'a> {
             cached: None,
             server_cut: false,
             until_close: false,
+            short_of_length: false,
             ends: Default::default(),
             unlogged: false,
             unread: false,

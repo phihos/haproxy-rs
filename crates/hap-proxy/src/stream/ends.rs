@@ -276,6 +276,11 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             }
             ends.stream.report(Place::Stream, true, event::PROTO_ERR);
         }
+        // `h1_snd_buf` refusing the end of a message shorter than announced.
+        if stream.short_of_length {
+            client(Place::Endpoint, event::PROTO_ERR, &mut ends);
+            client(Place::Stream, event::SND_ERR, &mut ends);
+        }
         // The ends of the stream shut both sides.
         let server_seen = ends.stream.has_of(
             true,
