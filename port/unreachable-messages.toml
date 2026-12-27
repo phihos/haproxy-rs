@@ -866,6 +866,6 @@
 "src/hlua.c: hlua_filter_init_per_thread: *message handler error*" = "only running says it: skills/compare-with-reference/scripts/runtime_messages.py, case lua-filter-handler-error"
 "src/cli.c: mworker_cli_master_proxy_new_listener: *error encountered while processing*" = "only the way of starting says it: skills/compare-with-reference/scripts/launch.py, case master-cli-keyword-fails-silently"
 "src/haproxy.c: step_init_2: Fatal errors found in configuration*" = "two of the three places are reached; the first follows a pre-check function, which fails only without memory"
-"src/cli.c: _getsocks_send_one: Failed to transfer sockets*" = "said when the other end closes in between: skills/compare-master-worker/scripts/getsocks.py, case count-then-close 300 listeners"
+"src/cli.c: _getsocks_send_one: Failed to transfer sockets*" = "said when the other end closes in between: skills/compare-with-reference/scripts/getsocks.py, case count-then-close 300 listeners"
 "src/proto_quic.c: quic_connect_server: *tproxy*" = "only running says it: skills/compare-with-reference/scripts/runtime_messages.py, case quic-connect-tproxy-source-other-family"
 "src/proto_sockpair.c: sockpair_bind_receiver: not enough free sockets*" = "only the way of starting says it: skills/compare-with-reference/scripts/launch.py, case inherited-sockpair-above-maxsock"
