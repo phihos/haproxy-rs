@@ -79,7 +79,8 @@ def case(number):
     elif protocol == 'spop':
         lines.append('  option spop-check')
         mode = 'spop'
-    lines.append('  timeout check %s' % pick('100ms', '150ms'))
+    # A server which answers in pieces takes 100ms: the recv's quiet moment and its pause.
+    lines.append('  timeout check %s' % pick('150ms', '200ms'))
     replies = [http_reply() if protocol in ('http', 'l4') else line_reply(protocol) for _ in range(2)]
     plans = [plan_of(replies[0]), plan_of(replies[0]), plan_of(replies[1])]
     order = [pick(0, 0, 1, 2) for _ in range(4)]
@@ -89,11 +90,10 @@ def case(number):
 
     server = 'check inter 400ms rise %d fall %d' % (pick(1, 2), pick(1, 2, 3))
     server += pick('', '', ' backup', ' weight 3', ' observe layer4', ' on-marked-down shutdown-sessions')
-    # The proxy is asked and killed between two checks, when none is under way.
-    seconds = pick(1.4, 1.8)
-    found = {'name': 'r%03d-%s' % (number, protocol), 'mode': mode, 'servers': {'s1': plan}, 'seconds': seconds,
+    # The proxy is asked and killed between two checks, when none is under way: the next starts `inter` after the end.
+    found = {'name': 'r%03d-%s' % (number, protocol), 'mode': mode, 'servers': {'s1': plan},
              'config': 'backend b\n%s\n  server s {s1} %s\n' % ('\n'.join(lines), server),
-             'cli': [(seconds - 0.06, 'show stat b 4 -1'), (seconds - 0.03, 'show servers state b')]}
+             'after': ('s1', pick(3, 4), 0.15), 'cli': [(0, 'show stat b 4 -1'), (0, 'show servers state b')]}
     return found
 
 

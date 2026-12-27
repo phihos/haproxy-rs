@@ -12,6 +12,9 @@ A case file defines CASES, a list of dicts:
              function (number, seconds since start) -> list of steps
     seconds  how long the proxy runs
     cli      [(seconds, command)], answers are compared
+    after    (server, n, delay): instead of at their times, ask the `cli` commands, then kill the proxy, `delay` seconds
+             after the n-th connection of that server has ended. For what must not meet a check under way: the time of
+             a check moves by the durations of the ones before it.
     requests [(seconds, path)], or with a body to POST a third item, sent to {fe}, the address of a frontend the config binds; what
              the client gets is compared
     options  extra lines of `defaults` (default: log-health-checks)
@@ -196,7 +199,8 @@ def run(case, binary):
         proc = subprocess.Popen([binary, '-f', tmp + '/c.cfg', '-db'] + case.get('args', []),
                                 stdout=log, stderr=log)
         answers = []
-        acts = [(at, 'cli', text) for at, text in case.get('cli', [])]
+        after = case.get('after')
+        acts = [(at, 'cli', text) for at, text in case.get('cli', []) if not after]
         acts += [(at, 'get', request) for at, *request in case.get('requests', [])]
         try:
             for at, kind, text in sorted(acts, key=lambda c: c[0]):
@@ -206,7 +210,17 @@ def run(case, binary):
                         answers.append((text, command(tmp + '/sock', text)))
                     else:
                         answers.append(('request ' + ' '.join(text), get(fields['fe'], *text)))
-            time.sleep(max(0, start + case.get('seconds', 1.0) - time.monotonic()))
+            if after:
+                name, count, delay = after
+                server = servers[name]
+                while len(server.seen) - server.open < count and time.monotonic() - start < 6:
+                    time.sleep(0.01)
+                time.sleep(delay)
+                for _, text in case.get('cli', []):
+                    if proc.poll() is None and os.path.exists(tmp + '/sock'):
+                        answers.append((text, command(tmp + '/sock', text)))
+            else:
+                time.sleep(max(0, start + case.get('seconds', 1.0) - time.monotonic()))
         finally:
             if (proc.poll() or 0) < 0:
                 CRASHED.append((binary, case['name']))
