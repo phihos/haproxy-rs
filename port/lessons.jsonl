@@ -169,3 +169,4 @@
 {"item": "quic-speed", "refusals": {"formatting differs": 1}, "lesson": "growth over a few rounds is no leak yet: wait until closing connections are gone and compare the plateau with the reference"}
 {"item": "servers-reclaim", "refusals": {"formatting differs": 1}, "lesson": "where something is dropped early, ask what its absence means to each reader: no TLS client meant plain text"}
 {"item": "h2-idle-ping", "refusals": {}, "lesson": "scripted peers need TCP_NODELAY, and timers which end together make the reference differ from itself"}
+{"item": "filters-ends", "refusals": {}, "lesson": "a load of clients and servers which stall or leave, then counting streams at rest, finds what comparing single exchanges does not"}
