@@ -2950,6 +2950,8 @@ async fn receive_response<'r>(
     // Something of the body went on: the filters are asked again before more is parsed.
     let mut made_room = false;
     let mut reads_on = false;
+    // The next round is for a rest only: the filters are not called if it gives nothing.
+    let mut rest_only = false;
     let mut head_done = false;
     let mut counted = false;
     let mut rules = ResponseRules::default();
@@ -3376,8 +3378,10 @@ async fn receive_response<'r>(
                     .as_ref()
                     .filter(|f| f.filters_data(Direction::Response));
                 let mut filtered = None;
+                let nothing_new = std::mem::take(&mut rest_only) && parsed.consumed == 0 && !closed;
                 if let Some(filters) = data_filters
                     && !client.complete()
+                    && !nothing_new
                 {
                     let capacity = shared.message_capacity();
                     let mut taken = std::mem::replace(&mut stream.response, Message::new(0));
@@ -3451,6 +3455,7 @@ async fn receive_response<'r>(
         }
         if let Some(filters) = filters.as_ref().filter(|_| filter_waits) {
             if (parsed.consumed != 0 || asks_again) && source.has_more() {
+                rest_only = asks_again;
                 continue;
             }
             let wake = filters.wake(Direction::Response);
