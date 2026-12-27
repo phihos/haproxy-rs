@@ -42,10 +42,19 @@ listen li
 """
 
 
+_ports, _ports_lock = set(), threading.Lock()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port which no other case of this run has had."""
+    while True:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with _ports_lock:
+            if port not in _ports:
+                _ports.add(port)
+                return port
 
 
 def read_request(conn, buf):
@@ -175,11 +184,15 @@ def run(binary, case, base):
         time.sleep(0.05)
     finally:
         proc.kill()
-        proc.wait()
+        out = proc.communicate()[0]
         server.sock.close()
         os.unlink(f.name)
     seen = [b"".join(r) for r in server.seen]
-    return {"client": got, "closed": closed, "server": seen}
+    result = {"client": got, "closed": closed, "server": seen}
+    if os.environ.get("LOG"):
+        # What `log stdout` of the configuration has written; alerts aside.
+        result["log"] = [x for x in out.decode(errors="replace").splitlines() if not x.startswith("[")]
+    return result
 
 
 def main():

@@ -843,6 +843,7 @@ pub async fn serve(
     let complete = head.message.eom();
     // A request which turned out bad before it was looked at is refused as
     // one which could not be read.
+    let had = crate::log::payload(&head.message);
     let message = if malformed {
         Message::new(shared.message_capacity())
     } else {
@@ -851,6 +852,8 @@ pub async fn serve(
     let mut stream = Stream::new(shared, &mut session, message, false);
     if malformed {
         stream.refuse_head();
+        // What was read of it counts all the same.
+        stream.record.bytes_in = had;
     }
     // The client has given up before the request was looked at: the rules run
     // but nothing is sent.

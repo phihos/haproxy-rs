@@ -18,6 +18,18 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/limits.py         # max
 python3 -B .claude/skills/compare-http-exchanges/scripts/timeouts.py -v    # what starts a timeout anew
 ```
 
+`LOG=1 exchange.py CASES.py` also diffs the log: give CONFIG `log stdout format raw daemon`, `log global` and a
+`log-format` without times (`%ST %tsc %B %U`). Status, termination state and byte counts often differ where client and
+server see the same.
+
+Why the reference does something: run it by hand with `-dt h1:state:minimal` (or `h1:data:advanced`, which shows the HTX
+blocks; sources `h1`, `h2`, `stream`; `-dt help`). The traces name the line of C which refused or closed. Data which
+"passes" only without `tune.disable-fast-forward` (`-dZf`) never goes through HTX.
+
+A `-db` process killed while its server script still sleeps says nothing about how a stream would have ended: give the
+client a `wait` beyond the timeouts, and make one server script close early and one stay, since a client's end often
+only shows once the server answers the half-close.
+
 `timeouts.py` runs some 46 peers which send in pieces (heads, chunk sizes, trailers, H2 frames, FastCGI records,
 uploads, tunnels, request heads) at once, in 15 seconds. A timeout in C counts from the last time something complete
 was handed on (`sc_ep_report_read_activity`), not from the last byte read, and a write counts for the reading side too
