@@ -847,7 +847,8 @@ impl Stream<'_> {
             // does one for a `mode tcp` backend which an HTTP stream could not
             // be given to (`sw_failed`).
             b'I' if state != b'C'
-                && (self.pipe.is_some() || self.shared.proxies[self.backend].mode == Mode::Http) =>
+                && (self.pipe.is_some()
+                    || self.shared.proxies[self.backend].mode == Mode::Http) =>
             {
                 self.front(|c| c.internal_errors += 1);
             }

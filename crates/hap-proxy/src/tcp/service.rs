@@ -71,8 +71,8 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
             return;
         };
         receive(pipe, &mut io);
-        io.room = bufsize
-            .saturating_sub(pipe.output(Side::Server) + pipe.received(Side::Server).len());
+        io.room =
+            bufsize.saturating_sub(pipe.output(Side::Server) + pipe.received(Side::Server).len());
         let step = service.run(&mut io, stream);
         let Some(pipe) = &mut stream.pipe else {
             return;
