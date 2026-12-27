@@ -7,6 +7,7 @@ mod connect;
 mod connect_mux;
 mod failure;
 mod forward;
+mod replay;
 mod reply;
 mod request;
 mod response;

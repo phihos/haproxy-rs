@@ -5,7 +5,6 @@ use crate::cli::errors as show_errors;
 use crate::filters::{Facts, Failed};
 use crate::h1::Glitched;
 use crate::h1::{Exchange, response_options, server_modes, write_all};
-use crate::log;
 use crate::stream::client::{Client, Request, RequestError, Response};
 use crate::stream::count::counting;
 use crate::stream::phases::Intercept;
@@ -17,7 +16,6 @@ use hap_http::h1::{MsgFlags, Parser};
 use hap_http::message::{LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::ErrorCode;
-use hap_sample::Direction;
 use std::cell::{Cell, RefCell};
 use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
@@ -26,35 +24,12 @@ use super::connect::Upstream;
 use super::failure::{
     early_refused, request_failed, request_filter_failed, response_failed, retries,
 };
+use super::replay::{Replay, Written, outgoing_request, write_head};
 use super::reply::{Local, answer};
-use super::request::{
-    client_has_left, max_rewrite, receive_all_arrived, receive_arrived, send_request,
-};
+use super::request::{client_has_left, send_request};
 use super::response::receive_response;
 use super::server_side::{Server, to_application};
 use super::{Progress, ResponseError, UploadError};
-
-/// The request as it went out, kept to be sent again (`l7_buffer`).
-pub(super) struct Replay {
-    /// The request which the choice of another server looks at.
-    request: Message,
-    /// As the filters left it, which HTTP/2 writes anew.
-    sent: Message,
-    /// As it went over HTTP/1, if it has.
-    written: Option<Written>,
-}
-
-/// An HTTP/1 request head, and what writing it has told.
-#[derive(Clone)]
-struct Written {
-    head: Vec<u8>,
-    method: Method,
-    generated_key: Option<[u8; 24]>,
-    upgrade_asked: bool,
-    exchange: Exchange,
-    server_name_at: Option<usize>,
-    request_flags: u32,
-}
 
 /// Sends the request and passes the response on. `None` if the request is to
 /// be sent again, which `replay` then has.
@@ -87,90 +62,30 @@ pub(super) async fn forward<C: Client>(
         .request
         .request_line()
         .map_or(Method::Other, |line| line.method);
-    // What a layer 7 retry may need again, and the request as it is to go
-    // out.
-    let mut announced = 0;
-    let mut message = if let Some(replay) = replay {
-        replay.sent.clone()
-    } else {
-        let retry_on = shared.proxies[stream.backend].connections.retry_on;
-        let may_retry = !(retry_on - RetryOn::CONN_FAILED).is_empty() && !stream.no_l7_retry;
-        // What has arrived of the body by now counts as here: a multiplexed
-        // client may not have been asked for it yet.
-        if may_retry && filters.is_none() {
-            let held = log::payload(&stream.request);
-            receive_arrived(client, &mut stream.request, max_rewrite(&shared)).await;
-            stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
-            stream.body_sizes[0] = client.split().0.body_size();
-        }
-        // Only a request which is here as a whole can be sent again.
-        let request = (may_retry
-            && client.split().0.complete()
-            // What filters still hold is not there to be sent again.
-            && filters.as_ref().is_none_or(|f| f.held(Direction::Request) == 0))
-        .then(|| stream.request.clone());
-        // What filters have made of the body is not what the client announced.
-        let filtered = filters
-            .as_ref()
-            .is_some_and(|f| f.filters_data(Direction::Request));
-        announced = if filtered {
-            0
-        } else {
-            client.split().0.announced()
-        };
-        // Once the server is there nothing is kept free for rules any more,
-        // and the application is sent what the whole buffer takes.
-        if to_application(&server) {
-            let held = log::payload(&stream.request);
-            receive_all_arrived(client, &mut stream.request).await;
-            stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
-            stream.body_sizes[0] = client.split().0.body_size();
-        }
-        let empty = Message::new(shared.message_capacity());
-        let sent = std::mem::replace(&mut stream.request, empty);
-        stream.sent.req_out += log::payload(&sent);
-        // Only a request which is here as a whole can be sent again.
-        if let Some(request) = request {
-            *replay = Some(Replay {
-                request,
-                sent: sent.clone(),
-                written: None,
-            });
-        }
-        sent
-    };
-    let sent_method;
-    let generated_key;
-    let upgrade_asked;
-    let request_flags;
-    let (mut head, mut server_name_at) = (Vec::new(), None);
-    let written = replay.as_ref().and_then(|r| r.written.clone());
-    match &mut server {
+    let (mut message, announced) =
+        outgoing_request(stream, client, to_application(&server), replay).await;
+    let written = match &mut server {
         Server::H1 {
             writer,
             request_writer,
             ..
-        } => match written {
-            Some(kept) => {
-                head = kept.head;
-                exchange = kept.exchange;
-                sent_method = kept.method;
-                generated_key = kept.generated_key;
-                upgrade_asked = kept.upgrade_asked;
-                server_name_at = kept.server_name_at;
-                request_flags = kept.request_flags;
-            }
-            None => {
-                if request_writer
-                    .write(
-                        &mut exchange,
-                        &mut message,
-                        announced,
-                        shared.closes(stream.backend),
-                        &mut head,
-                    )
-                    .is_err()
-                {
+        } => match replay.as_ref().and_then(|r| r.written.clone()) {
+            Some(kept) => kept,
+            None => match write_head(
+                request_writer,
+                exchange,
+                &mut message,
+                announced,
+                shared.closes(stream.backend),
+                method,
+            ) {
+                Ok(written) => {
+                    if let Some(replay) = replay {
+                        replay.written = Some(written.clone());
+                    }
+                    written
+                }
+                Err(head) => {
                     // The server has what preceded the fault.
                     let timeout = stream.timeouts.server(&backend.timeouts);
                     let _ = write_all(writer, &head, timeout).await;
@@ -178,40 +93,30 @@ pub(super) async fn forward<C: Client>(
                     stream.end(b"IH");
                     return Some(answer(stream, client, Local::Error(500)).await);
                 }
-                // The server's answer is checked against a key made up here.
-                generated_key = request_writer.generated_key;
-                upgrade_asked = request_writer.upgrades();
-                server_name_at = request_writer.server_name_at;
-                request_flags = request_writer.stream_flags(&exchange);
-                // The method may have been changed by a rule.
-                sent_method = if head.starts_with(b"HEAD ") {
-                    Method::Head
-                } else if head.starts_with(b"CONNECT ") {
-                    Method::Connect
-                } else {
-                    method
-                };
-                if let Some(replay) = replay {
-                    replay.written = Some(Written {
-                        head: head.clone(),
-                        method: sent_method,
-                        generated_key,
-                        upgrade_asked,
-                        exchange: exchange.clone(),
-                        server_name_at,
-                        request_flags,
-                    });
-                }
-            }
+            },
         },
         Server::H2(_) => {
             let line = message.request_line();
-            sent_method = line.map_or(method, |line| line.method);
-            upgrade_asked = line.is_some_and(|line| line.flags.has(LineFlags::CONN_UPG));
-            generated_key = None;
-            request_flags = 0;
+            Written {
+                head: Vec::new(),
+                method: line.map_or(method, |line| line.method),
+                generated_key: None,
+                upgrade_asked: line.is_some_and(|line| line.flags.has(LineFlags::CONN_UPG)),
+                exchange,
+                server_name_at: None,
+                request_flags: 0,
+            }
         }
-    }
+    };
+    let Written {
+        mut head,
+        method: sent_method,
+        generated_key,
+        upgrade_asked,
+        mut exchange,
+        server_name_at,
+        request_flags,
+    } = written;
     // Named anew for each attempt: a request sent again may go elsewhere.
     if let Some(at) = server_name_at
         && let Some(line) = options::server_name_header(stream)
