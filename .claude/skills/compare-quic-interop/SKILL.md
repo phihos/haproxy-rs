@@ -122,6 +122,8 @@ Reading `early_back.py` differences:
 - The reference sends `STOP_SENDING` before the frames of its response (`qcc_io_send()`), so what
   a client does on it must not give the response up. A front proxy which answers with `return`
   sends it for every request with a body.
+- `early_ends.py`: how `hang` splits between 502 and 504, and the totals, follow the load of the
+  machine (the hanging server closes the oldest beyond 40). The same binary has given 30 and 393.
 - With `nbthread` above 1 the reference keeps a session per thread and server: after a restart of
   the server `bc_resumed` differs by which thread took the request.
 
