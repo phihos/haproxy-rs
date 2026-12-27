@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use graviola::hashing::Sha256;
 use graviola::signing::{ecdsa, rsa};
+use rustls::SignatureScheme;
 use rustls::pki_types::PrivateKeyDer;
 use sha1::{Digest, Sha1};
 
-use crate::crypto::dhe;
+use crate::crypto::{dhe, ecdsa as ecdsa_of};
 use crate::store::{CertificateData, tlv, utc_time};
 use crate::x509::der::{Der, DerError};
 use crate::x509::{Algorithm, Certificate, Curve};
@@ -29,6 +30,8 @@ enum Signer {
     Rsa(Box<rsa::SigningKey>),
     P256(ecdsa::SigningKey<ecdsa::P256>),
     P384(ecdsa::SigningKey<ecdsa::P384>),
+    /// One on another curve, which the handshakes' own signer signs with.
+    Ec(Box<dyn rustls::sign::Signer>),
     /// A kind of key OpenSSL has no default digest for: nothing is signed.
     Without,
 }
@@ -65,6 +68,10 @@ impl Signer {
                 }
                 _ => return None,
             }),
+            Algorithm::Ec(curve) => Signer::Ec(
+                ecdsa_of::signing_key(&data.key, curve, false)?
+                    .choose_scheme(&[SignatureScheme::ECDSA_NISTP256_SHA256])?,
+            ),
             _ => return None,
         })
     }
@@ -87,6 +94,7 @@ impl Signer {
             Signer::Rsa(key) => key.sign_pkcs1_sha256(&mut out, message).ok()?.len(),
             Signer::P256(key) => key.sign_asn1::<Sha256>(&[message], &mut out).ok()?.len(),
             Signer::P384(key) => key.sign_asn1::<Sha256>(&[message], &mut out).ok()?.len(),
+            Signer::Ec(key) => return key.sign(message).ok(),
             Signer::Without => return None,
         };
         out.truncate(length);

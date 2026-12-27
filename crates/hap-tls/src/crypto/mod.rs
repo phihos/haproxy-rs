@@ -5,7 +5,7 @@ pub(crate) mod ccm;
 mod curves;
 pub(crate) mod dhe;
 mod dsa;
-mod ecdsa;
+pub(crate) mod ecdsa;
 mod koblitz;
 mod legacy;
 mod p521;

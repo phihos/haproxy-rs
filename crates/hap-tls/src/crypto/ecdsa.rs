@@ -100,7 +100,7 @@ macro_rules! graviola_key {
 }
 
 /// The signing key of an elliptic curve key on one of the three curves.
-pub(super) fn signing_key(
+pub(crate) fn signing_key(
     key: &PrivateKey,
     curve: Curve,
     tls13: bool,
