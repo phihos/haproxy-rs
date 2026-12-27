@@ -19,6 +19,8 @@ use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::server::{SslSettings, Verify, Websocket};
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_net::{Ended, ErrorCode, HandshakeError, Outcome, Transcript, Transport, Without};
+use hap_quic::connection::early_parameters;
+use hap_quic::transport_params::TransportParameters;
 use hap_sample::{SmpType, opt};
 use hap_tls::client::{Client, Connect as Prepared, Handshake, Reason, ServerSpec};
 use hap_tls::connection::ConnectionData;
@@ -58,7 +60,24 @@ type Removed = ((usize, usize), Vec<Vec<u8>>);
 const KEPT_REMOVED: usize = 64;
 
 /// By backend and server.
-type Negotiated = HashMap<(usize, usize), (Key, Vec<u8>)>;
+type Negotiated = HashMap<(usize, usize), (Key, Kept)>;
+
+/// What a server has said of itself (`path_params`).
+#[derive(Debug, Clone)]
+pub(crate) struct Kept {
+    pub protocol: Vec<u8>,
+    /// Over QUIC, what may be sent ahead of its next handshake.
+    pub parameters: Option<TransportParameters>,
+    /// The server's state when it said so ([`standing`]).
+    since: (u64, u64),
+}
+
+/// What tells whether a server has gone down or come back since: C forgets
+/// what it has said then (`srv_reset_path_parameters()`).
+fn standing(shared: &Shared, at: (usize, usize)) -> (u64, u64) {
+    let counters = shared.states[at.0].servers[at.1].counters.lock();
+    (counters.down_transitions, counters.last_change)
+}
 
 /// What a handshake which began with early data has come to, there once it
 /// has ended.
@@ -343,6 +362,30 @@ impl Clients {
         }
     }
 
+    /// Writes down what the server has said, unless it is known to agree to
+    /// `protocol` already: what came with it the first time stays.
+    fn keep(
+        &self,
+        at: (usize, usize),
+        key: &Key,
+        protocol: &[u8],
+        parameters: Option<TransportParameters>,
+        since: (u64, u64),
+    ) {
+        let kept =
+            self.negotiated.read().get(&at).is_some_and(|(k, kept)| {
+                k == key && kept.protocol == protocol && kept.since == since
+            });
+        if !kept {
+            let said = Kept {
+                protocol: protocol.to_vec(),
+                parameters,
+                since,
+            };
+            self.negotiated.write().insert(at, (key.clone(), said));
+        }
+    }
+
     /// What connections to the server for its traffic are made with.
     pub(crate) fn of_traffic(&self, backend: usize, server: usize) -> Option<Arc<Client>> {
         self.traffic.read().get(&(backend, server)).cloned()
@@ -452,6 +495,9 @@ pub struct Attempt {
     without: Without,
     /// Keeps the protocol the server agrees to for connections like this.
     learn: Option<Key>,
+    /// Over QUIC, the protocol and the parameters to start with before the
+    /// handshake ends.
+    ahead: Option<(Vec<u8>, TransportParameters)>,
 }
 
 /// What `stream` needs for a connection to `server`, if that has TLS.
@@ -530,8 +576,11 @@ pub(crate) fn allow_early(
     if listed {
         // Without knowing what the server speaks nothing can be written yet.
         let negotiated = clients.negotiated.read();
-        let kept = negotiated.get(&at).filter(|(k, _)| k == key)?;
-        protocol = Some(kept.1.clone());
+        let since = standing(&stream.shared, at);
+        let kept = negotiated
+            .get(&at)
+            .filter(|(k, kept)| k == key && kept.since == since)?;
+        protocol = Some(kept.1.protocol.clone());
     }
     attempt.early = Some(Late::default());
     // What the multiplexer makes of a failure which it has written nothing
@@ -546,6 +595,43 @@ pub(crate) fn allow_early(
         (true, false) => Without::Unheard,
     };
     protocol
+}
+
+/// Says whether the streams of a new QUIC connection of `stream` are had
+/// before its handshake ends: the server line has `allow-0rtt` and a server
+/// like this one has been spoken to (`connect_server`, `qc_new_conn()`).
+/// `attempt` then has what that connection starts with, and learns it for
+/// the next one.
+pub(crate) fn quic_ahead(stream: &Stream<'_>, server: usize, key: &Key, attempt: &mut Attempt) {
+    let backend = &stream.shared.proxies[stream.backend];
+    let settings = &backend.servers[server].settings;
+    if !settings.ssl.early_data {
+        return;
+    }
+    let at = (stream.backend, server);
+    let clients = &stream.shared.tls.servers;
+    attempt.learn = Some(key.clone());
+    let negotiated = clients.negotiated.read();
+    let since = standing(&stream.shared, at);
+    let found = negotiated
+        .get(&at)
+        .filter(|(k, kept)| k == key && kept.since == since);
+    let Some((_, kept)) = found else {
+        return;
+    };
+    let Some(parameters) = kept.parameters.clone() else {
+        return;
+    };
+    attempt.early = Some(Late::default());
+    attempt.ahead = Some((kept.protocol.clone(), parameters));
+    // C then counts the connection as made, at once.
+    let client_early = stream.session.early.is_some();
+    attempt.offered = client_early
+        || stream.record.retries == 0
+            && backend
+                .connections
+                .retry_on
+                .contains(RetryOn::EARLY_DATA_REJECTED);
 }
 
 /// Whether `at` is to be reached with TLS and what for is gone, the server
@@ -595,6 +681,7 @@ impl Attempt {
             offered: false,
             without: Without::Wait,
             learn: None,
+            ahead: None,
         }
     }
 }
@@ -734,7 +821,67 @@ impl Attempt {
             offered: self.offered,
             without: self.without,
             learn: self.learn.clone(),
+            ahead: None,
         }
+    }
+
+    /// What a QUIC connection starts with if its streams do not wait for the
+    /// handshake ([`quic_ahead`]).
+    pub(crate) fn ahead(&self) -> Option<&(Vec<u8>, TransportParameters)> {
+        self.ahead.as_ref()
+    }
+
+    /// Whether C counts such a connection as made before its handshake ends.
+    pub(crate) fn counts_as_made(&self) -> bool {
+        self.offered
+    }
+
+    /// The attempt as what goes with a QUIC connection once it is made: it
+    /// is told how the handshake ends, if that is still to come, and keeps
+    /// what the server says for the next connection.
+    pub(crate) fn follow(&self) -> Attempt {
+        let mut following = self.fork();
+        following.early = self.early.clone();
+        following.connect = self.connect.clone();
+        following
+    }
+
+    /// The handshake of a QUIC connection which its streams have not waited
+    /// for has ended.
+    pub(crate) fn quic_ended(
+        &mut self,
+        transcript: Transcript,
+        completed: Option<&CommonState>,
+        failed: Option<&rustls::Error>,
+    ) {
+        let failure = self.quic_done(transcript, completed, failed);
+        let connection = completed.filter(|_| failure.is_none());
+        if let Some(late) = &self.early
+            && let Some(data) = self.data_of(connection, false)
+        {
+            // Told once.
+            let _ = late.end.set(LateOutcome {
+                data: Arc::new(data),
+                error: self.error,
+            });
+        }
+    }
+
+    /// Keeps the server's transport parameters `peer` once it has given a
+    /// session (`ssl_sess_new_srv_cb()`). `true` if nothing is left to do.
+    pub(crate) fn learnt(&self, protocol: Option<&[u8]>, peer: &TransportParameters) -> bool {
+        let (Some(key), Some(protocol)) = (&self.learn, protocol) else {
+            return true;
+        };
+        if !self.connect.has_new_ticket() {
+            return false;
+        }
+        let at = (self.backend, self.server);
+        let parameters = Some(early_parameters(peer));
+        let clients = &self.shared.tls.servers;
+        let since = standing(&self.shared, at);
+        clients.keep(at, key, protocol, parameters, since);
+        true
     }
 
     /// The handshake which early data has overtaken has ended
@@ -782,16 +929,8 @@ impl Attempt {
             return;
         };
         let at = (self.backend, self.server);
-        let negotiated = &self.shared.tls.servers.negotiated;
-        let kept = negotiated
-            .read()
-            .get(&at)
-            .is_some_and(|(k, p)| k == key && p == protocol);
-        if !kept {
-            negotiated
-                .write()
-                .insert(at, (key.clone(), protocol.to_vec()));
-        }
+        let since = standing(&self.shared, at);
+        self.shared.tls.servers.keep(at, key, protocol, None, since);
     }
 
     /// The TLS side of a QUIC connection, which its transport drives, with
@@ -801,10 +940,13 @@ impl Attempt {
         version: rustls::quic::Version,
         params: Vec<u8>,
     ) -> Result<rustls::quic::ClientConnection, rustls::Error> {
-        let config = match &self.keys {
+        let mut config = match &self.keys {
             Some(keys) => self.connect.logging(keys.clone()),
             None => self.connect.config.clone(),
         };
+        if self.ahead.is_some() {
+            Arc::make_mut(&mut config).enable_early_data = true;
+        }
         let name = self.connect.name.clone();
         self.connect.offer();
         rustls::quic::ClientConnection::new(config, version, name, params)

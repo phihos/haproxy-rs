@@ -455,9 +455,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 _ => keys.map(|keys| &keys.local),
             };
             match (keys, &mut self.one_rtt) {
-                (Some(mut keys), _) => {
-                    outgoing.write(datagram, &payload.bytes, padding, &mut keys)
-                }
+                (Some(mut keys), _) => outgoing.write(datagram, &payload.bytes, padding, &mut keys),
                 (None, Some(one_rtt)) if application => {
                     outgoing.write(datagram, &payload.bytes, padding, one_rtt)
                 }
@@ -571,9 +569,14 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if new_data {
             let mut records = Vec::new();
             let room = payload.left();
-            let done = self
-                .streams
-                .fill_ends(room, &mut payload.bytes, &mut records);
+            // A client which gives a stream up before its handshake is over
+            // says so only with 1-RTT keys, and what comes behind waits too.
+            let done = if self.sends_early() {
+                self.streams.wants_to_send_ends()
+            } else {
+                self.streams
+                    .fill_ends(room, &mut payload.bytes, &mut records)
+            };
             let ends = records.len();
             if !done && data {
                 let room = payload.left();

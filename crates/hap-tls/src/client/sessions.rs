@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rustls::NamedGroup;
@@ -31,11 +32,16 @@ struct Kept {
 }
 
 #[derive(Default)]
-pub(super) struct Store(Mutex<Kept>);
+pub(super) struct Store(Mutex<Kept>, AtomicU64);
 
 impl Store {
     fn lock(&self) -> MutexGuard<'_, Kept> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many tickets of TLS 1.3 there have ever been.
+    pub(super) fn tickets(&self) -> u64 {
+        self.1.load(Ordering::Relaxed)
     }
 
     pub(super) fn known(&self) -> Known {
@@ -85,6 +91,7 @@ impl ClientSessionStore for Store {
             kept.tls13.pop_front();
         }
         kept.tls13.push_back(value);
+        self.1.fetch_add(1, Ordering::Relaxed);
     }
 
     fn take_tls13_ticket(&self, _: &ServerName<'static>) -> Option<Tls13ClientSessionValue> {

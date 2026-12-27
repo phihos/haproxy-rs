@@ -65,9 +65,7 @@ pub(in crate::proxy) fn unusable(settings: &ServerSettings) -> Vec<&'static str>
         tls12,
         tls13,
     };
-    // Nothing is sent before the handshake of a QUIC connection ends.
-    let early = (settings.quic && ssl.early_data).then_some("allow-0rtt over QUIC");
-    selection.unusable().chain(early).collect()
+    selection.unusable().collect()
 }
 
 pub(super) fn no_ssl(t: &mut Target) -> Result<(), Problem> {

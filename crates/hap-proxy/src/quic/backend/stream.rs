@@ -98,6 +98,11 @@ impl Handle {
         conn.listing.lease.as_ref().and_then(|l| l.tls.clone())
     }
 
+    pub(crate) fn late(&self) -> Option<crate::server::tls::Late> {
+        let conn = self.link.borrow();
+        conn.listing.lease.as_ref().and_then(|l| l.late.clone())
+    }
+
     pub fn log_addresses(&self) -> (Option<LogAddress>, Option<LogAddress>) {
         let conn = self.link.borrow();
         conn.listing

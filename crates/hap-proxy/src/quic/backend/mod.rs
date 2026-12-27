@@ -462,12 +462,56 @@ impl From<Failure> for Refused {
     }
 }
 
-/// A connection whose handshake is done, not yet of any backend's lists.
+/// A connection for the proxy's streams, not yet of any backend's lists:
+/// its handshake is done, or they do not wait for it.
 pub(crate) struct Made {
     conn: Conn,
     member: Member,
     socket: Datagrams,
     control: u64,
+    after: After,
+}
+
+/// What a connection's task still has to do for the handshake.
+struct After {
+    tls: Attempt,
+    /// Its end is still to be told of, with the protocol it is to agree to.
+    pending: Option<Vec<u8>>,
+    /// The server's parameters are still to be kept.
+    learning: bool,
+}
+
+impl After {
+    /// Acts on how far the handshake of `conn` has come; `over` if nothing
+    /// more will come of it.
+    fn look(&mut self, conn: &mut Conn, over: bool) {
+        if self.pending.is_none() && !self.learning {
+            return;
+        }
+        let Some(quic) = conn.quic.quic() else {
+            return;
+        };
+        let complete = quic.state() >= Handshake::Complete;
+        // A connection which is over with no handshake and nothing refused
+        // by TLS leaves no error behind.
+        if (complete || over && quic.tls_error().is_some())
+            && let Some(protocol) = self.pending.take()
+        {
+            let transcript = std::mem::take(&mut quic.host().transcript);
+            let agreed = quic.tls().and_then(|t| t.alpn_protocol());
+            let other = complete && agreed != Some(protocol.as_slice());
+            let completed = quic.tls().filter(|_| complete && !other);
+            self.tls.quic_ended(transcript, completed, quic.tls_error());
+            self.learning &= completed.is_some();
+            if other {
+                conn.closing.get_or_insert(Code::H3_NO_ERROR);
+            }
+        }
+        if self.learning && complete {
+            let protocol = quic.tls().and_then(|t| t.alpn_protocol());
+            self.learning = !self.tls.learnt(protocol, quic.peer_parameters());
+        }
+    }
 }
 
 impl Made {
@@ -492,6 +536,7 @@ impl Made {
             self.socket,
             self.control,
             self.member,
+            self.after,
         ));
         Some(server)
     }
@@ -562,9 +607,14 @@ fn start_h3(conn: &mut Conn, peer_uni: u64) -> Option<u64> {
 }
 
 /// A connection to a server for the proxy's streams: the handshake, and
-/// HTTP/3 started on it. `tls` sees what becomes of it.
+/// HTTP/3 started on it. `tls` sees what becomes of it. With
+/// [`Attempt::ahead`] the handshake is begun only, and goes on with the
+/// connection.
 pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, Refused> {
     let shared = dial.shared;
+    if let Some((protocol, parameters)) = tls.ahead().cloned() {
+        return connect_ahead(dial, tls, protocol, parameters).await;
+    }
     let shaken = match shake(dial, |version, params| tls.quic(version, params)).await {
         Ok(shaken) => shaken,
         Err(broken) => {
@@ -618,11 +668,64 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
     if !send(shared, &socket, peer, out).await {
         return Err(Failure::Refused.into());
     }
+    let after = After {
+        tls: tls.follow(),
+        pending: None,
+        learning: true,
+    };
     Ok(Made {
         conn,
         member,
         socket,
         control,
+        after,
+    })
+}
+
+/// [`connect`] with HTTP/3 started on what the server said before: the first
+/// datagrams leave with what there is to say, the streams' own with the rest
+/// (`qc_send_mux()`).
+async fn connect_ahead(
+    dial: Dial<'_>,
+    tls: &mut Attempt,
+    protocol: Vec<u8>,
+    parameters: TransportParameters,
+) -> Result<Made, Refused> {
+    let shared = dial.shared;
+    let peer_uni = parameters.initial_max_streams_uni;
+    let began = begin(dial, Some(parameters), |version, params| {
+        tls.quic(version, params)
+    });
+    let (mut conn, socket) = match began {
+        Ok(began) => began,
+        Err(broken) => {
+            return Err(match broken.socket {
+                Some(why) => Refused {
+                    failure: Failure::of_unbegun(why),
+                    error: why.code(),
+                },
+                None => Failure::Refused.into(),
+            });
+        }
+    };
+    let Some(control) = start_h3(&mut conn, peer_uni) else {
+        return Err(Failure::Refused.into());
+    };
+    let (mut membership, asks) = Membership::new(shared, crate::runtime::current_thread().index);
+    membership.belong(Some(List::Backend));
+    // The first datagram leaves with the task, which by then has what the
+    // stream writes.
+    let after = After {
+        tls: tls.follow(),
+        pending: Some(protocol),
+        learning: true,
+    };
+    Ok(Made {
+        conn,
+        member: (membership, asks),
+        socket,
+        control,
+        after,
     })
 }
 
@@ -635,6 +738,21 @@ pub(crate) async fn shake(
         Vec<u8>,
     ) -> Result<rustls::quic::ClientConnection, rustls::Error>,
 ) -> Result<Shaken, Broken> {
+    let (shared, place) = (dial.shared, dial.place);
+    let (conn, socket) = begin(dial, None, tls)?;
+    handshake(shared, place, conn, socket).await
+}
+
+/// The socket and the connection, with nothing sent yet. `early` is what the
+/// server is known to allow, for data ahead of the handshake.
+fn begin(
+    dial: Dial<'_>,
+    early: Option<TransportParameters>,
+    tls: impl FnOnce(
+        rustls::quic::Version,
+        Vec<u8>,
+    ) -> Result<rustls::quic::ClientConnection, rustls::Error>,
+) -> Result<(Conn, Datagrams), Broken> {
     let Dial {
         shared,
         place,
@@ -721,13 +839,14 @@ pub(crate) async fn shake(
             peer,
             token: token.unwrap_or_default(),
             tls: client,
+            early,
         },
         host::Host::default(),
         mux,
         now(shared),
     );
     let conn = new_conn(shared, place, Wire::Quic(Box::new(quic)));
-    handshake(shared, place, conn, socket).await
+    Ok((conn, socket))
 }
 
 /// A connection to the server of `place` on what `wire` carries.
@@ -944,6 +1063,7 @@ async fn run(
     socket: Datagrams,
     control: u64,
     (mut member, mut asks): Member,
+    mut after: After,
 ) {
     let shared = server.shared().clone();
     let (place, peer, wake) = {
@@ -966,6 +1086,7 @@ async fn run(
             let mut conn = link.borrow_mut();
             let conn = &mut *conn;
             advance(&shared, place, conn);
+            after.look(conn, false);
             if conn.quic.is_open()
                 && let Err(code) = conn.process()
             {
@@ -1095,6 +1216,7 @@ async fn run(
         }
         yield_now().await;
     }
+    after.look(&mut link.borrow_mut(), true);
     server.unlist();
     link.borrow_mut().abandon();
     forget(&server, &link);

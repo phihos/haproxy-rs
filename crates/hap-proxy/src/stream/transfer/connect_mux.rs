@@ -85,6 +85,8 @@ pub(super) async fn connected_over_quic<C: Client>(
     let (Some(mut tls), Some(peer)) = (tls, server_address) else {
         return connect_failed(stream, client, server::Failure::Refused).await;
     };
+    server::tls::quic_ahead(stream, place.server, &lease.key, &mut tls);
+    let ahead = tls.ahead().is_some();
     let made = {
         let (mut request, _) = client.split();
         let dial = crate::quic::backend::Dial {
@@ -128,7 +130,11 @@ pub(super) async fn connected_over_quic<C: Client>(
                 mux: server::ServerMux::None,
                 probe: None,
                 tls: tls.data_of(None, true).map(Arc::new),
-                error: Some(refused.error),
+                // None for an attempt which was given up while it was made.
+                error: Some(refused.error).filter(|_| {
+                    let given_up = [server::Failure::Aborted, server::Failure::Timeout];
+                    !given_up.contains(&refused.failure)
+                }),
                 late: None,
             });
             // Of QUIC only the socket can fail to be begun.
@@ -142,7 +148,12 @@ pub(super) async fn connected_over_quic<C: Client>(
     let Some(made) = made else {
         return connect_failed(stream, client, server::Failure::Refused).await;
     };
-    let data = tls.data_of(made.tls(), false).map(Arc::new);
+    let data = match ahead {
+        true => tls.data_of(None, !tls.counts_as_made()),
+        false => tls.data_of(made.tls(), false),
+    };
+    let data = data.map(Arc::new);
+    let late = tls.early.clone();
     stream.record.source_address = made.local_address().map(LogAddress::Ip);
     stream.server_established();
     stream.server_conn = Some(server::ServerConn {
@@ -151,11 +162,12 @@ pub(super) async fn connected_over_quic<C: Client>(
         probe: None,
         tls: data.clone(),
         error: Some(error),
-        late: None,
+        late: late.clone(),
     });
     stream.observe(Observed::Connected);
     let mut lease = lease;
     lease.tls = data;
+    lease.late = late;
     lease.log_addresses = (stream.record.source_address, stream.record.server_address);
     // Its task stays on this thread.
     lease.bound = true;

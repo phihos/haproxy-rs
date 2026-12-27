@@ -338,7 +338,10 @@ fn a_client_sends_early_data() {
         let connection = pair.server.as_mut().expect("accepted");
         assert!(connection.state() < State::Complete);
         assert_eq!(connection.early_ready(), takes);
-        assert_eq!(connection.streams().received_len(), if takes { 5 } else { 0 });
+        assert_eq!(
+            connection.streams().received_len(),
+            if takes { 5 } else { 0 }
+        );
         pair.run(20_000);
         let connection = pair.server.as_mut().expect("accepted");
         assert_eq!(connection.streams().received_len(), 5);

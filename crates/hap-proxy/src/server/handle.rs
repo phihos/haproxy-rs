@@ -62,12 +62,12 @@ impl Handle {
         each!(self, h => h.tls())
     }
 
-    /// `ServerConn::late` of the connection; none of QUIC has any.
+    /// `ServerConn::late` of the connection.
     pub(crate) fn late(&self) -> Option<crate::server::tls::Late> {
         match self {
             Handle::H2(h) => h.late(),
             Handle::Fcgi(h) => h.late(),
-            Handle::Quic(_) => None,
+            Handle::Quic(h) => h.late(),
         }
     }
 

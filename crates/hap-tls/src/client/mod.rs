@@ -12,7 +12,11 @@ mod verify;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rustls::client::{ClientConfig, ResolvesClientCert, Resumption, Tls12Resumption};
+use rustls::client::{
+    ClientConfig, KeyShareSelection, KeyShareSelector, ResolvesClientCert, Resumption,
+    Tls12Resumption,
+};
+use rustls::crypto::SupportedKxGroup;
 use rustls::pki_types::{DnsName, ServerName};
 use rustls::sign::{CertifiedKey, Signer, SigningKey};
 use rustls::{CertificateError, SignatureAlgorithm, SignatureScheme};
@@ -90,6 +94,20 @@ impl ResolvesClientCert for Credentials {
     }
 }
 
+/// A key share of the group which is listed first, and of no other.
+#[derive(Debug)]
+struct FirstShare;
+
+impl KeyShareSelector for FirstShare {
+    fn select_key_shares(
+        &self,
+        _: Option<usize>,
+        _: &[&'static dyn SupportedKxGroup],
+    ) -> KeyShareSelection {
+        KeyShareSelection::new().with(0)
+    }
+}
+
 /// The key of a certificate which the level of the context refuses to send:
 /// the handshake of a server which asks for it fails.
 #[derive(Debug)]
@@ -162,6 +180,8 @@ pub struct Connect {
     made: Arc<Made>,
     /// What is known of the session which is offered.
     offered: sessions::Known,
+    /// The tickets the server had given before this connection.
+    tickets: u64,
     /// A suite which is offered without having been selected, for QUIC: a
     /// connection which ends up with it is not to be used. rustls makes no
     /// QUIC client without `TLS_AES_128_GCM_SHA256` among what it offers.
@@ -180,6 +200,12 @@ impl Connect {
         let mut config = ClientConfig::clone(&self.config);
         config.key_log = keys;
         Arc::new(config)
+    }
+
+    /// Whether the server has given a ticket since this connection was made
+    /// ready.
+    pub fn has_new_ticket(&self) -> bool {
+        self.made.sessions.tickets() > self.tickets
     }
 
     /// The handshake failed: its session is not to be used again.
@@ -383,6 +409,15 @@ impl Client {
             Some(key) => builder.with_client_cert_resolver(Arc::new(Credentials(key))),
             None => builder.with_no_client_auth(),
         };
+        // OpenSSL sends one key share for a list which marks none with `*`,
+        // two for its default.
+        let has = |what: &[u8]| {
+            let list = spec.groups.unwrap_or(b"DEFAULT");
+            list.windows(what.len()).any(|w| w == what)
+        };
+        if !has(b"*") && !has(b"DEFAULT") {
+            base.kx_selector = &FirstShare;
+        }
         base.alpn_protocols = spec.alpn.to_vec();
         base.max_fragment_size =
             (spec.max_record > 0).then(|| (spec.max_record as usize).clamp(27, 16384) + 5);
@@ -465,6 +500,7 @@ impl Client {
             name: wire
                 .unwrap_or_else(|| ServerName::IpAddress(std::net::Ipv4Addr::UNSPECIFIED.into())),
             offered: made.sessions.known(),
+            tickets: made.sessions.tickets(),
             made,
             unwanted: self.unwanted,
         }
