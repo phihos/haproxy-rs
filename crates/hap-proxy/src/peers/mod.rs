@@ -13,6 +13,7 @@ mod session;
 mod show;
 mod sync;
 mod teach;
+mod turn;
 mod wire;
 
 use hap_net::ConnectOptions;
