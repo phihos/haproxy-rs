@@ -574,16 +574,16 @@ async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
             Assign::Refused(why) => break why,
             Assign::Wait(ticket) => ticket,
         };
-        // The pipe is apart while it is watched.
-        let mut pipe = stream.pipe.take();
+        // The pipe stays the stream's, which may be ended while it waits.
+        let timeout = stream.queue_timeout();
         let waited = {
+            let pipe = stream.pipe.as_deref_mut();
             let gone = std::pin::pin!(async {
-                client_gone(pipe.as_deref_mut()).await;
+                client_gone(pipe).await;
                 false
             });
-            ticket.wait(stream.queue_timeout(), gone).await
+            ticket.wait(timeout, gone).await
         };
-        stream.pipe = pipe;
         match stream.leave_queue(waited) {
             Step::Connect(server) => return Some(server),
             Step::Choose => {}
