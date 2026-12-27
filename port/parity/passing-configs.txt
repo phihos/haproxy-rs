@@ -621,6 +621,9 @@ port/configs/server-state-missing.cfg
 port/configs/server-state-version.cfg
 port/configs/server-template-resolve.cfg
 port/configs/server-transport-bad.cfg
+port/configs/servers-default-server-name.cfg
+port/configs/servers-fqdn-invalid.cfg
+port/configs/servers-from-in-peers.cfg
 port/configs/servers-healthcheck-http.cfg
 port/configs/servers-healthcheck-tcp.cfg
 port/configs/servers-httpcheck-order.cfg
@@ -628,11 +631,13 @@ port/configs/servers-httpcheck-rules.cfg
 port/configs/servers-httpchk-version.cfg
 port/configs/servers-keywords.cfg
 port/configs/servers-names.cfg
+port/configs/servers-observe-tcp.cfg
 port/configs/servers-peers-mixing.cfg
 port/configs/servers-peers-noport.cfg
 port/configs/servers-peers-table-name.cfg
 port/configs/servers-peers-two-binds.cfg
 port/configs/servers-priority-offset.cfg
+port/configs/servers-resolvers-socket.cfg
 port/configs/servers-resolvers-time.cfg
 port/configs/servers-tcpcheck-expect.cfg
 port/configs/servers-tcpcheck-rules.cfg

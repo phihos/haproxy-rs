@@ -3,7 +3,7 @@
   "alone": 3,
   "cause": "runs, but behaves differently",
   "examples": [
-   "reg-tests/spoe/largeframe.vtc",
+   "reg-tests/log/log_backend.vtc",
    "reg-tests/quic/ssl_crt-list_ciphersuites.vtc",
    "reg-tests/ssl/ssl_conn_samples.vtc"
   ],
