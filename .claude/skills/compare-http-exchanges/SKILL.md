@@ -570,3 +570,16 @@ first bytes of the connections `dev` makes. Every line is to equal CC's.
 Which threads serve a `bind` line: `http-request return ... hdr t %[thread]` and many connections.
 `scripts/bind_layout.py SEED COUNT <reference> <ours>` does it for random `bind` lines over 1 to 3 thread groups and
 counts apart what differs only through `id` words.
+
+## HTTP/2 timers against scripted peers (`idle-ping`)
+
+`idle_ping.py CASES` runs a scripted client, server or reversal gateway on a time line against both proxies and diffs
+frames with their times, the log, `term_events` and the counters (`cases_idle_ping.py`); `random_idle_ping.py` generates
+cases for it, `idle_ping_load.py BINARY` is the load run and `rhttp_elasticity.py BINARY` shows what reversed
+connections take from `tune.streams-elasticity`.
+
+- A scripted peer needs `TCP_NODELAY`: otherwise its ACK waits behind TCP's delayed one and a short interval ends the
+  connection in both proxies, at random.
+- Where two timers end together (`idle-ping` equal to `http-request` or `http-keep-alive`) the reference itself varies.
+  Keep them apart, and keep the peer's steps away from the moments a timer ends, before comparing anything.
+- A peer must not acknowledge SETTINGS it was not sent; `bind rhttp@` needs `expose-experimental-directives`.
