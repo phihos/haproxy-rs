@@ -321,7 +321,8 @@ fn health_check(proxy: &Proxy, server: &Server, rules: Option<Arc<Ruleset>>) -> 
     let tls = if !overridden && ((check.use_ssl == 0 && ssl != -1) || check.use_ssl == ssl) {
         ssl == 1
     } else {
-        check.use_ssl == 1
+        // QUIC is nothing without TLS, `check-ssl` or not.
+        check.use_ssl == 1 || over_quic(server)
     };
     let section = rules.as_ref().and_then(|r| r.section.as_ref());
     let vars = match section {

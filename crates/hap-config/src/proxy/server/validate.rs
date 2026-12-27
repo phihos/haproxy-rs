@@ -440,7 +440,13 @@ fn check_tls(
         } else {
             b"verify is enabled but no CA file specified."
         };
-        prefix.alert(diag, message);
+        // `ssl_sock_prepare_srv_ctx()` names no server: what reads a file
+        // puts it there, which nothing does for one added at run time.
+        if added {
+            diag.alert(message.to_vec());
+        } else {
+            prefix.alert(diag, message);
+        }
         errors += 1;
     }
     for message in refused_lists(names, ssl) {
