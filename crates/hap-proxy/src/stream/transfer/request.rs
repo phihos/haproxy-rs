@@ -14,6 +14,8 @@ use hap_net::SpliceHandle;
 use hap_net::Transport;
 use hap_sample::Direction;
 use std::cell::RefCell;
+use std::future::{Future, poll_fn};
+use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, WriteHalf};
 use tokio::task::yield_now;
@@ -436,8 +438,17 @@ pub(super) async fn send_request(
         return Ok(());
     }
     // abortonclose, which HTTP has unless told otherwise
-    client.gone(Some(&progress.client_sent)).await;
-    if progress.client_unheard.get() {
+    // C reads a client's end which has come with its request before the
+    // server is written to, and passes it on before the connection goes.
+    let at_once = {
+        let mut left = std::pin::pin!(client.gone(Some(&progress.client_sent)));
+        let at_once = poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await;
+        if !at_once {
+            left.await;
+        }
+        at_once
+    };
+    if progress.client_unheard.get() || at_once {
         // The server is told all the same, unless the client had sent more
         // which keeps its end from being read, and the response goes on until
         // it ends or `timeout server` does.
@@ -446,7 +457,9 @@ pub(super) async fn send_request(
         {
             let _ = server.shutdown().await;
         }
-        std::future::pending::<()>().await;
+        if progress.client_unheard.get() {
+            std::future::pending::<()>().await;
+        }
     }
     Err(RequestError::Closed.into())
 }
