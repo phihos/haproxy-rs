@@ -181,10 +181,15 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         0
     };
     let tags = if floats { RATE } else { GAUGE };
-    set(
-        inf::SSL_FRONTEND_SESSION_REUSE_PCT,
-        Field::u32(tags, reused),
-    );
+    let field = if floats {
+        Field {
+            tags,
+            value: Value::Float(reused as f64),
+        }
+    } else {
+        Field::u32(tags, reused)
+    };
+    set(inf::SSL_FRONTEND_SESSION_REUSE_PCT, field);
     let Rate {
         now: keys,
         max: max_keys,

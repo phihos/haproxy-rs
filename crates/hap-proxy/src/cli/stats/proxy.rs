@@ -27,6 +27,8 @@ use crate::server::state::{self, Operational, Settings};
 const KEY: Tags = *b"KGP";
 const KEY_OF_SERVICE: Tags = *b"KGS";
 const NAME: Tags = *b"KNS";
+/// A name which the configuration gives to a part of a service.
+const CONFIG_NAME: Tags = *b"CNS";
 const SETTING: Tags = *b"CGS";
 const LIMIT: Tags = *b"CLP";
 const STATUS: Tags = *b"SGP";
@@ -823,7 +825,7 @@ fn server_line(
     {
         let followed = &shared.proxies[p];
         let name = [&followed.name[..], b"/", &followed.servers[s].name].concat();
-        line.set(px::TRACKED, Field::str(NAME, name));
+        line.set(px::TRACKED, Field::str(CONFIG_NAME, name));
     }
     if settings.warming.is_some() && !settings.drain && line.wants(px::THROTTLE) {
         let part = shared.states[at].balancer.warming_part(server);
@@ -884,7 +886,7 @@ fn server_line(
             line.set(px::ADDR, Field::str(SETTING, text));
         }
         if let Some(cookie) = shared.states[at].cookies.of(server) {
-            line.set(px::COOKIE, Field::str(NAME, cookie.to_vec()));
+            line.set(px::COOKIE, Field::str(CONFIG_NAME, cookie.to_vec()));
         }
     }
     if config.settings.pool_max_conn != -1 {
@@ -1009,7 +1011,7 @@ fn backend_line(
     if selection.legends {
         let cookie = &proxy.persistence.cookie.name;
         if !cookie.is_empty() {
-            line.set(px::COOKIE, Field::str(NAME, cookie.clone()));
+            line.set(px::COOKIE, Field::str(CONFIG_NAME, cookie.clone()));
         }
         line.set(px::ALGO, Field::str(SETTING, algorithm(&proxy.balance)));
     }
