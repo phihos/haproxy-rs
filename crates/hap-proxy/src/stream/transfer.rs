@@ -2626,18 +2626,21 @@ async fn send_request(
             // or no longer can, the client's leaving does.
             // The response will not wake this side any more.
             let ends_alone = progress.response_done.get() || progress.response_stuck.get();
+            // With the response through or stuck nothing else ends the stream, and the filters may have left
+            // no room to read the client's end into.
+            let left = async {
+                match ends_alone {
+                    true => client.gone_unread().await,
+                    false => client.gone(None).await,
+                }
+            };
             tokio::select! {
                 biased;
                 () = turn => Ok(()),
                 // The response can be through meanwhile, or stuck.
                 () = progress.answered.notified(), if !ends_alone => Ok(()),
-                () = client.gone(None), if progress.server_timeout.get().is_none() || ends_alone => {
+                () = left, if ends_alone || progress.server_timeout.get().is_none() => {
                     Err(RequestError::Closed)
-                }
-                // With the response through or stuck, the filters full and no time of theirs, nothing can move the
-                // request again, and the client's leaving is not seen with unread bytes in front of it.
-                () = quiet(client_timeout), if ends_alone && wake.is_none() => {
-                    Err(RequestError::TimedOut)
                 }
             }
         };
@@ -2726,14 +2729,6 @@ fn written(result: Result<(), SendError>) -> Result<bool, UploadError> {
         // The response side learns what has happened; a request which HTTP/2
         // cannot carry is a stream which failed.
         Err(SendError::Gone | SendError::Unwritable | SendError::Short) => Ok(false),
-    }
-}
-
-/// Ends after `limit`, never without one.
-async fn quiet(limit: Option<Duration>) {
-    match limit {
-        Some(limit) => sleep_until(Instant::now() + limit).await,
-        None => std::future::pending().await,
     }
 }
 

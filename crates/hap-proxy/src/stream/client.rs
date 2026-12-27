@@ -81,6 +81,12 @@ pub trait Request {
     /// `sent` is set once there is something of it.
     async fn gone(&mut self, sent: Option<&Cell<bool>>);
 
+    /// Like [`Request::gone`], for a request which will never be read further: over HTTP/1 the client's
+    /// leaving is seen although what it sent before is still unread.
+    async fn gone_unread(&mut self) {
+        self.gone(None).await;
+    }
+
     /// Like [`Request::gone`], but over HTTP/1 a request which is not whole
     /// waits no longer than `limit` after the client was last heard, and true
     /// says that this time has passed. `used` is what the stream holds of the

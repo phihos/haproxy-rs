@@ -5,7 +5,7 @@
 
 use crate::meter;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll, ready};
@@ -13,6 +13,7 @@ use std::task::{Context, Poll, ready};
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, SpliceFFlags, fcntl, splice};
 use socket2::Socket;
+use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 
 /// `SPLICE_FULL_HINT`: with this much in a pipe it is not filled further.
@@ -274,6 +275,26 @@ impl Drop for Pipe {
 pub struct SpliceHandle(pub(crate) Weak<AsyncFd<Socket>>);
 
 impl SpliceHandle {
+    /// Waits until the peer has closed or reset, also behind bytes which nobody takes. It looks through a
+    /// descriptor of its own, so that what the connection's reader waits for is left alone.
+    pub async fn hung_up(&self) -> io::Result<()> {
+        let Some(io) = self.0.upgrade() else {
+            return Ok(());
+        };
+        let socket = io.get_ref().as_fd().try_clone_to_owned()?;
+        drop(io);
+        // SAFETY: the descriptor is owned by the `AsyncFd` which registers it, so it stays open and the same
+        // until that deregisters it.
+        let socket = unsafe { AsyncFd::register_with_interest(socket, Interest::READABLE) }?;
+        loop {
+            let mut ready = socket.readable().await?;
+            if ready.ready().is_read_closed() {
+                return Ok(());
+            }
+            ready.clear_ready();
+        }
+    }
+
     /// Waits until something may have arrived.
     pub fn poll_readable(&self, cx: &mut Context<'_>) -> Poll<()> {
         let Some(io) = self.0.upgrade() else {

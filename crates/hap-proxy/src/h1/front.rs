@@ -446,6 +446,23 @@ impl Request for H1Request<'_> {
         }
     }
 
+    async fn gone_unread(&mut self) {
+        // Reading tells while there is room; TLS has no other way.
+        let Some(socket) = self.splice else {
+            return self.gone(None).await;
+        };
+        let hung_up = async {
+            if socket.hung_up().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = self.gone(None) => {}
+            () = hung_up => {}
+        }
+    }
+
     async fn gone_or_idle(&mut self, limit: Option<Duration>, used: usize, attached: bool) -> bool {
         let Some(limit) = limit else {
             self.gone(None).await;

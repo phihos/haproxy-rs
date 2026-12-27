@@ -333,10 +333,7 @@ async def client(ports, opts, seen):
     except Exception:
         pass
     seen[protocol] = seen.get(protocol, 0) + 1
-    if end != "abort":
-        writer.close()
-        await asyncio.sleep(0.3)
-    # A close waits for what is still to be written, which the proxy may never read: gone is gone.
+    # With a reset: a close waits behind what is still to be written, which the proxy may never read.
     abort(writer)
 
 

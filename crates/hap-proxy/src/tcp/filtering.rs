@@ -259,7 +259,9 @@ fn abandon(stream: &mut Stream<'_>, side: Side) {
 /// Whether nothing of the two connections can change while filters still hold some of what came.
 fn stuck(pipe: &Pipe) -> bool {
     let sides = [Side::Client, Side::Server];
-    sides.iter().any(|&side| !pipe.received(side).is_empty())
+    // Only after an error or a timeout, as C takes the payload analysers off then.
+    pipe.cause().is_some()
+        && sides.iter().any(|&side| !pipe.received(side).is_empty())
         && sides.iter().all(|&side| {
             pipe.output(side) == 0
                 && (pipe.ended(side) || pipe.received(side).len() >= pipe.limit(side))
