@@ -1,5 +1,5 @@
 title = "Early data: what is left, over TCP and QUIC"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["early-data-quic-servers"]
 touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-tls/src/", "crates/hap-net/src/tls.rs", "crates/hap-proxy/src/server/tls.rs"]
