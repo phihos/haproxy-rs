@@ -740,10 +740,12 @@ pub(super) async fn receive_response<'r>(
                     if behind == Some(Behind::Ended) {
                     } else if behind.is_some() && message.status_line().is_some() {
                         let mut head = take_head(&mut message);
-                        let sent = parked!(client.send(&mut head, 0, client_timeout).await);
-                        sent.map_err(|_| ResponseError::ClientGone)?;
-                        // What came with the head is refused either way.
-                        if !message.is_empty() {
+                        if message.is_empty() {
+                            message = head;
+                        } else {
+                            // What came with the head is refused.
+                            drop(guard);
+                            let _ = client.send(&mut head, 0, client_timeout).await;
                             return Err(ResponseError::ClientGone);
                         }
                     } else if let Some(behind) = behind
@@ -758,9 +760,12 @@ pub(super) async fn receive_response<'r>(
                             && !closed
                             && source.buffered() == 0
                         {
-                            parked!(yield_now().await);
-                            let read =
-                                parked!(source.fill_before(None, Some(Instant::now())).await);
+                            // Nothing looks at the stream before the send
+                            // below has taken it again.
+                            drop(guard);
+                            yield_now().await;
+                            let read = source.fill_before(None, Some(Instant::now())).await;
+                            guard = cell.borrow_mut();
                             closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
                         }
                         if behind == Behind::Refused || closed && !passed_before {
@@ -1025,5 +1030,26 @@ pub(super) async fn receive_response<'r>(
                 closed = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_came_behind_a_head_stays_and_becomes_tunnel_bytes() {
+        let mut message = Message::new(1024);
+        for block in [Block::EndOfHeaders, Block::Data(b"abc".to_vec())] {
+            message.push(block).unwrap();
+        }
+        message.set_eom();
+        let mut head = take_head(&mut message);
+        assert!(matches!(head.pop_front(), Some(Block::EndOfHeaders)));
+        assert!(head.is_empty());
+        as_tunnel(&mut message);
+        assert!(message.eom());
+        assert!(matches!(message.pop_front(), Some(Block::Tunnel(d)) if d == b"abc"));
+        assert!(message.is_empty());
     }
 }
