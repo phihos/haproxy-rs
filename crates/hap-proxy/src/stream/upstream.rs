@@ -167,6 +167,11 @@ impl Source<'_> {
         }
     }
 
+    /// Whether the server ended a response short of its announced length.
+    pub fn cut_short(&self) -> bool {
+        matches!(self, Source::H2 { stream: Handle::H2(stream), .. } if stream.cut_short())
+    }
+
     /// Says that filters keep bytes of the body which count against the message's room.
     pub fn set_held(&mut self, held: bool) {
         if let Source::H1 { parser, .. } = self {

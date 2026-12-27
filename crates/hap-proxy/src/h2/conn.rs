@@ -249,6 +249,10 @@ pub struct H2s {
     /// The refusal of its response was never passed on to the stream of the
     /// proxy, which goes on waiting (see `Conn::untold`).
     pub unheard: bool,
+    /// Trailers have arrived behind data which was not taken: the stream of
+    /// the proxy waits until they have been read.
+    pub behind: bool,
+    pub asked: bool,
     /// Of a stream to a server.
     pub seen: Seen,
     /// What an extended CONNECT to a server asked to speak.
@@ -279,11 +283,25 @@ pub struct Seen {
     pub held: bool,
     /// The server ended a response which was short of its length.
     pub cut: bool,
+    /// The response was refused. The endpoint is told that it is cut off
+    /// only when the stream takes what there is of it.
+    pub untaken: bool,
 }
 
 impl Seen {
     pub fn note(&mut self, event: u8) {
         self.events.report(Place::Endpoint, true, event);
+    }
+
+    /// The stream of the proxy has looked at a response which was refused.
+    pub fn take_refused(&mut self) {
+        if std::mem::take(&mut self.untaken) {
+            self.note(if self.cut {
+                event::SHUTR
+            } else {
+                event::TRUNCATED_SHUTR
+            });
+        }
     }
 }
 
@@ -640,7 +658,9 @@ impl Conn {
             if self.config.back {
                 if stream.flags.end_received || stream.seen.cut {
                     stream.seen.note(event::SHUTR);
-                } else if stream.flags.reset_received || stream.flags.reset_sent {
+                } else if (stream.flags.reset_received || stream.flags.reset_sent)
+                    && !stream.seen.untaken
+                {
                     stream.seen.note(event::TRUNCATED_SHUTR);
                 }
             }

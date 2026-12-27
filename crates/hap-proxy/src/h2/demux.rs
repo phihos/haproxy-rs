@@ -117,6 +117,9 @@ pub struct Demux {
     block: Vec<u8>,
     joining: bool,
     ended: bool,
+    /// How much of the frame and of its stream there was when it was last
+    /// counted.
+    counted: Option<(usize, usize)>,
 }
 
 enum Step {
@@ -326,6 +329,7 @@ impl Demux {
             stream.unheard = false;
             stream.readable.notify_one();
         }
+        self.counted = None;
         self.frame = Some(Current {
             ft: header.ft,
             flags: header.flags,
@@ -400,17 +404,15 @@ impl Demux {
         }
         let available = self.buffer.len() - *at;
         let whole = available >= current.left;
-        if whole {
-            let counted = match current.ft {
-                frame_type::SETTINGS => Some(h2::SETTINGS_RECEIVED),
-                frame_type::DATA => Some(h2::DATA_RECEIVED),
-                frame_type::RST_STREAM => Some(h2::RST_RECEIVED),
-                frame_type::GOAWAY => Some(h2::GOAWAY_RECEIVED),
-                _ => None,
-            };
-            if let Some(what) = counted {
-                conn.count(what);
-            }
+        let counted = match current.ft {
+            frame_type::SETTINGS => Some(h2::SETTINGS_RECEIVED),
+            frame_type::DATA => Some(h2::DATA_RECEIVED),
+            frame_type::RST_STREAM => Some(h2::RST_RECEIVED),
+            frame_type::GOAWAY => Some(h2::GOAWAY_RECEIVED),
+            _ => None,
+        };
+        if let Some(what) = counted {
+            self.count_pass(conn, what, (available.min(current.left), 0));
         }
         match current.ft {
             frame_type::SETTINGS => {
@@ -543,6 +545,16 @@ impl Demux {
                 self.drop_frame(at, current)
             }
             _ => self.drop_frame(at, current),
+        }
+    }
+
+    /// Counts a frame as C does, which counts each pass over one that is not
+    /// dealt with: here each pass which finds more of it, or its stream with
+    /// less left to take.
+    fn count_pass(&mut self, conn: &mut Conn, what: usize, found: (usize, usize)) {
+        if self.counted != Some(found) {
+            self.counted = Some(found);
+            conn.count(what);
         }
     }
 
@@ -796,23 +808,50 @@ impl Demux {
     ) -> Step {
         let sid = current.sid;
         let back = conn.config.back;
-        // A server's next head waits until the last one has been taken:
-        // HEADERS are not flow controlled, and a stream holds no more than one
-        // (`H2_CF_DEM_SFULL`).
-        if back
-            && conn
-                .streams
-                .get(&sid)
-                .is_some_and(|s| s.state < State::Error && !s.rx.heads.is_empty())
-        {
+        let arrived = self.block.len() + self.buffer.len() - *at;
+        // A server's next head waits until the last one has been taken, and
+        // its trailers until the data has: HEADERS are not flow controlled,
+        // and a stream holds no more than one (`H2_CF_DEM_SFULL`).
+        let waits = conn
+            .streams
+            .get(&sid)
+            .filter(|s| back && s.state < State::Error && !s.asked)
+            .map_or(0, |s| s.rx.heads.len() + s.rx.length);
+        if waits != 0 {
+            self.count_pass(conn, h2::HEADERS_RECEIVED, (arrived, waits));
             self.held_up = true;
             if let Some(stream) = conn.streams.get_mut(&sid) {
                 stream.seen.held = true;
+                // A block which is all there is looked at before the
+                // stream of the proxy gets on with the data.
+                stream.behind = stream.flags.headers_received
+                    && current.flags & flag::END_HEADERS != 0
+                    && self.buffer.len() - *at >= current.left;
             }
             return Step::Wait;
         }
-        conn.count(h2::HEADERS_RECEIVED);
+        if back && let Some(stream) = conn.streams.get_mut(&sid) {
+            (stream.behind, stream.asked) = (false, false);
+        }
         let exists = sid <= conn.max_id;
+        // Trailers go into the stream's buffer once the data is out of it
+        // (`H2_CF_DEM_SFULL`). What fits the buffer of the request is out of
+        // it whether the stream has come to forward it or not, as soon as the
+        // stream has looked at its request.
+        let room = parsing.capacity.saturating_sub(parsing.max_rewrite);
+        if exists
+            && !back
+            && let Some(s) = conn.streams.get_mut(&sid)
+        {
+            s.unparsed =
+                s.state < State::Error && s.rx.length != 0 && (!s.settled || s.rx.length > room);
+            if s.unparsed {
+                let left = s.rx.length;
+                self.count_pass(conn, h2::HEADERS_RECEIVED, (arrived, left));
+                return Step::Wait;
+            }
+        }
+        self.count_pass(conn, h2::HEADERS_RECEIVED, (arrived, 0));
         if !exists {
             if sid & 1 == 0 {
                 conn.glitch(1);
@@ -842,21 +881,6 @@ impl Demux {
             () if exists => events.errors += 1,
             () => events.refused += 1,
         };
-        // Trailers go into the stream's buffer once the data is out of it
-        // (`H2_CF_DEM_SFULL`). What fits the buffer of the request is out of
-        // it whether the stream has come to forward it or not, as soon as the
-        // stream has looked at its request.
-        let room = parsing.capacity.saturating_sub(parsing.max_rewrite);
-        if exists
-            && !back
-            && let Some(s) = conn.streams.get_mut(&sid)
-        {
-            s.unparsed =
-                s.state < State::Error && s.rx.length != 0 && (!s.settled || s.rx.length > room);
-            if s.unparsed {
-                return Step::Wait;
-            }
-        }
         let fragments = match self.header_block(conn, at, current) {
             Ok(HeaderBlock::Complete { fragments }) => fragments,
             Ok(HeaderBlock::Incomplete) => {
@@ -1039,6 +1063,9 @@ impl Demux {
             gone: false,
             malformed,
             unheard: false,
+            behind: false,
+            asked: false,
+
             seen: Default::default(),
             upgrade: Vec::new(),
             readable: Default::default(),
@@ -1155,6 +1182,8 @@ pub fn reset(conn: &mut Conn, sid: u32, ft: u8, code: ErrorCode) -> ErrorCode {
         conn.rst(sid, code);
     }
     if let Some(stream) = conn.streams.get_mut(&sid) {
+        // C says nothing of a second reset: it adds the same event.
+        let again = stream.flags.reset_sent && stream.state == State::Closed;
         stream.flags.reset_sent = true;
         stream.gone = true;
         let said = match code {
@@ -1164,7 +1193,7 @@ pub fn reset(conn: &mut Conn, sid: u32, ft: u8, code: ErrorCode) -> ErrorCode {
             ErrorCode::InternalError => Some(event::INTERNAL_ERR),
             _ => Some(OTHER_ERR),
         };
-        if let Some(event) = said {
+        if let Some(event) = said.filter(|_| !again) {
             stream.seen.note(event);
         }
         conn.close(sid);

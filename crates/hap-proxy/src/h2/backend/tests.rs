@@ -352,3 +352,39 @@ fn what_the_endpoint_of_a_stream_is_told() {
     feed(&mut conn, &mut demux, &whole);
     assert_eq!(ends(&conn, 3), "E2");
 }
+
+#[test]
+fn a_response_which_ends_short_of_its_length_gives_its_head_first() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    let flags = flag::END_HEADERS | flag::END_STREAM;
+    let fields = [(":status", "200"), ("content-length", "9")];
+    feed(&mut conn, &mut demux, &head(1, flags, &fields));
+    assert_eq!(conn.glitches.load(std::sync::atomic::Ordering::Relaxed), 2);
+    let stream = conn.streams.get_mut(&1).expect("stream");
+    assert!(!stream.malformed);
+    assert_eq!(stream.error, ErrorCode::ProtocolError);
+    let mut message = Message::new(16344);
+    assert!(drain(stream, &mut message, false, 16344).is_ok());
+    assert!(!message.is_empty() && !message.eom());
+}
+
+#[test]
+fn trailers_wait_for_the_data_and_are_counted_again() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    let mut bytes = head(1, flag::END_HEADERS, &[(":status", "200")]);
+    bytes.extend(frame(frame_type::DATA, 0, 1, b"ok"));
+    bytes.extend(head(1, flag::END_HEADERS | flag::END_STREAM, &[("x", "y")]));
+    feed(&mut conn, &mut demux, &bytes);
+    assert!(!conn.streams[&1].flags.end_received);
+    assert!(conn.streams[&1].behind);
+    let counted = conn.counts[crate::runtime::counters::h2::HEADERS_RECEIVED];
+    let stream = conn.streams.get_mut(&1).expect("stream");
+    stream.asked = true;
+    feed(&mut conn, &mut demux, &[0]);
+    assert!(conn.streams[&1].flags.end_received);
+    assert!(conn.counts[crate::runtime::counters::h2::HEADERS_RECEIVED] > counted);
+}

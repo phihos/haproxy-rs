@@ -28,6 +28,46 @@ pub(in super::super) fn headers(
     };
     if stream.state >= State::Error {
         let code = stream.error;
+        let head_taken = stream.flags.headers_received;
+        let tunnel = stream.flags.tunnel;
+        let short = stream.flags.content_length && stream.body_len != 0;
+        // C decodes the block for the sake of the table, and counts what is
+        // wrong with it.
+        let options = parsing.current();
+        let mut checks = Checks::new(&options);
+        let mut scratch = Message::new(parsing.capacity);
+        let bad = if !head_taken {
+            let mut about = MsgFlags::default();
+            if !end {
+                about.set(MsgFlags::BODY);
+            }
+            let mut length = 0;
+            hap_http::h2::response(
+                list,
+                &mut scratch,
+                &mut about,
+                &mut length,
+                None,
+                &mut checks,
+            )
+            .is_err()
+                || scratch.free() < parsing.max_rewrite
+                || end && about.has(MsgFlags::RSP_1XX)
+                || end
+                    && about.has(MsgFlags::BODY_CL)
+                    && length > 0
+                    && !about.has(MsgFlags::BODYLESS_RSP)
+        } else if !tunnel && !end {
+            conn.glitch(1);
+            conn.count(h2::CONNECTION_ERRORS);
+            conn.fail(ErrorCode::ProtocolError);
+            return;
+        } else {
+            tunnel || short || trailers_to_message(list, &mut scratch, true, &mut checks).is_err()
+        };
+        if bad {
+            conn.glitch(1);
+        }
         if conn.untold.take() == Some(sid)
             && let Some(stream) = conn.streams.get_mut(&sid)
         {
@@ -49,14 +89,29 @@ pub(in super::super) fn headers(
             return;
         }
         let short = seen.content_length && stream.body_len != 0 && !seen.bodyless_response;
-        if tunnel || trailers_to_message(list, &mut message, true, &mut checks).is_err() || short {
+        if tunnel {
+            // C counts these twice.
+            conn.count(h2::STREAM_ERRORS);
+            cut_off(conn, sid);
+            return;
+        }
+        if trailers_to_message(list, &mut message, true, &mut checks).is_err() {
             refuse(conn, sid);
             return;
         }
         if let Some(stream) = conn.streams.get_mut(&sid) {
             stream.rx.trailers = Some(message);
         }
-        conn.end_received(sid);
+        if short {
+            // They are passed on, and then the stream is in error. C takes
+            // the response for ended all the same.
+            if let Some(stream) = conn.streams.get_mut(&sid) {
+                stream.seen.cut = true;
+            }
+            cut_off(conn, sid);
+        } else {
+            conn.end_received(sid);
+        }
         return;
     }
     let mut about = MsgFlags::default();
@@ -87,14 +142,12 @@ pub(in super::super) fn headers(
     );
     let interim = about.has(MsgFlags::RSP_1XX);
     let bodyless = seen.bodyless_response || about.has(MsgFlags::BODYLESS_RSP);
-    if converted.is_err()
-        || message.free() < parsing.max_rewrite
-        || end && interim
-        || end && about.has(MsgFlags::BODY_CL) && length > 0 && !bodyless
-    {
+    if converted.is_err() || message.free() < parsing.max_rewrite {
         refuse(conn, sid);
         return;
     }
+    // Refused too, but the head is there to be taken before the error.
+    let cut = end && (interim || about.has(MsgFlags::BODY_CL) && length > 0 && !bodyless);
     let Some(stream) = conn.streams.get_mut(&sid) else {
         return;
     };
@@ -117,13 +170,15 @@ pub(in super::super) fn headers(
         stream.flags.tunnel = false;
     }
     stream.flags.headers_received |= !interim;
-    if end {
+    if end && !cut {
         message.set_eom();
     }
     stream.rx.heads.push_back(message);
     stream.readable.notify_one();
     stream.writable.notify_one();
-    if end {
+    if cut {
+        cut_off(conn, sid);
+    } else if end {
         conn.end_received(sid);
     } else {
         conn.count_receiving(sid);
@@ -133,11 +188,23 @@ pub(in super::super) fn headers(
 /// A response which cannot be taken (`HTX_FL_PARSING_ERROR`): the stream is
 /// reset.
 fn refuse(conn: &mut Conn, sid: u32) {
-    conn.glitch(1);
-    conn.count(h2::STREAM_ERRORS);
     if let Some(stream) = conn.streams.get_mut(&sid) {
         stream.malformed = true;
         stream.readable.notify_one();
+    }
+    cut_off(conn, sid);
+}
+
+/// Resets the stream for what its server said; what of the response has been
+/// taken in stays to be passed on.
+fn cut_off(conn: &mut Conn, sid: u32) {
+    // C reports the glitch where the block is decoded and again where it is
+    // handled.
+    conn.glitch(1);
+    conn.glitch(1);
+    conn.count(h2::STREAM_ERRORS);
+    if let Some(stream) = conn.streams.get_mut(&sid) {
+        stream.seen.untaken = true;
     }
     stream_error(conn, sid, ErrorCode::ProtocolError);
     reset(conn, sid, frame_type::HEADERS, ErrorCode::ProtocolError);

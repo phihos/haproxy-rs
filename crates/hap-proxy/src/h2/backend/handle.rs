@@ -20,7 +20,7 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use super::super::conn::{
-    ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,
+    Conn, ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,
 };
 use super::super::stream::{send_data, turn};
 use super::task;
@@ -110,14 +110,17 @@ pub(super) fn drain(
     something |= moved != 0;
     // Data and trailers come after the head.
     let drained = stream.rx.data.is_empty() && stream.rx.heads.is_empty();
-    if drained && stream.flags.end_received && !message.eom() && !tunnel {
+    if drained && !message.eom() && !tunnel {
         if let Some(mut trailers) = stream.rx.trailers.take() {
             while let Some(block) = trailers.pop_front() {
                 message.push(block).map_err(|_| ())?;
             }
+            something = true;
         }
-        message.set_eom();
-        something = true;
+        if stream.flags.end_received {
+            message.set_eom();
+            something = true;
+        }
     }
     Ok(Drained {
         something,
@@ -502,7 +505,16 @@ impl Handle {
             return Taken::Failed;
         };
         if stream.malformed {
+            stream.seen.take_refused();
+            // What was not looked at before the bad block counts as received.
+            let _ = drain(stream, message, tunnel, limit);
             return Taken::Invalid;
+        }
+        // What waits behind the data is read before any of it is looked at.
+        if stream.behind && conn.phase < Phase::Error && stream.state < StreamState::Error {
+            stream.asked = true;
+            conn.wake.notify_one();
+            return Taken::Nothing;
         }
         let Ok(drained) = drain(stream, message, tunnel, limit) else {
             return Taken::Invalid;
@@ -524,6 +536,9 @@ impl Handle {
             conn.wake.notify_one();
         }
         if something {
+            stream_refused(conn, sid);
+        }
+        if something {
             Taken::Something
         } else if over || ended && tunnel {
             Taken::Failed
@@ -542,6 +557,12 @@ impl Handle {
             && conn.phase < Phase::Error
             && conn.server.as_ref().is_some_and(|s| !s.closed);
         let waiting = unheard
+            || stream.asked
+                && !stream.gone
+                && !stream.malformed
+                && !stream.flags.end_received
+                && stream.state < StreamState::Error
+                && conn.phase < Phase::Error
             || stream.rx.heads.is_empty()
                 && stream.rx.data.is_empty()
                 && !stream.flags.end_received
@@ -584,7 +605,7 @@ impl Handle {
     pub fn has_more(&self) -> bool {
         let conn = self.link.borrow();
         conn.streams.get(&self.sid.get()).is_some_and(|s| {
-            !s.rx.heads.is_empty() || !s.rx.data.is_empty() || s.rx.trailers.is_some()
+            !s.asked && (!s.rx.heads.is_empty() || !s.rx.data.is_empty() || s.rx.trailers.is_some())
         })
     }
 
@@ -597,6 +618,14 @@ impl Handle {
                 && s.rx.data.is_empty()
                 && s.rx.trailers.is_none()
         })
+    }
+
+    /// Whether the server ended a response which was short of its length.
+    pub fn cut_short(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.sid.get())
+            .is_some_and(|s| s.seen.cut)
     }
 
     /// Whether the server closed a tunnel cleanly.
@@ -620,6 +649,13 @@ impl Handle {
         conn.streams
             .get(&self.sid.get())
             .map_or_else(Default::default, |s| s.hardening)
+    }
+}
+
+/// See [`Seen::take_refused`].
+fn stream_refused(conn: &mut Conn, sid: u32) {
+    if let Some(stream) = conn.streams.get_mut(&sid) {
+        stream.seen.take_refused();
     }
 }
 
@@ -726,6 +762,9 @@ impl H2s {
             gone: false,
             malformed: false,
             unheard: false,
+            behind: false,
+            asked: false,
+
             seen: Default::default(),
             upgrade: Vec::new(),
             readable: Default::default(),

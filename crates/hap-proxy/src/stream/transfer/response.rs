@@ -742,7 +742,7 @@ pub(super) async fn receive_response<'r>(
                     let _ = message.push(crate::filters::torn_trailers());
                 }
                 if data_filters.is_none() || !message.is_empty() || message.eom() {
-                    progress.head_sent.set(true);
+                    let head_before = progress.head_sent.replace(true);
                     if progress.client_sent.get() {
                         client.early_data();
                     }
@@ -798,7 +798,11 @@ pub(super) async fn receive_response<'r>(
                         .early
                         .as_ref()
                         .is_some_and(|e| e.has_failed());
+                    // C sees the server's error ahead of what the client's
+                    // side cannot write, when both come with the head.
+                    let server_first = !head_before && source.cut_short() && sent.is_err();
                     sent.map_err(|error| match error {
+                        SendError::Unwritable if server_first => ResponseError::ServerClosed,
                         // C logs the head which HTTP/2 cannot encode so.
                         SendError::Unwritable if unsendable => ResponseError::ClientGone,
                         SendError::TimedOut => ResponseError::ClientTimeout(done),

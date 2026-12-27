@@ -150,7 +150,8 @@ impl Handle {
     /// received.
     pub fn counts_refused(&self) -> bool {
         match self {
-            Handle::H2(_) | Handle::Quic(_) => false,
+            Handle::H2(_) => true,
+            Handle::Quic(_) => false,
             Handle::Fcgi(h) => h.counts_refused(),
         }
     }
