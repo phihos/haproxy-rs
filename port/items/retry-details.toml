@@ -2,7 +2,7 @@ title = "Retries of filtered and HTTP/3 requests; equal cookies after a change o
 status = "ready"
 priority = 9
 depends_on = ["cookie-runtime-details", "resolvers-details"]
-touches = ["crates/hap-proxy/src/stream/transfer/replay.rs", "crates/hap-proxy/src/stream/transfer/request.rs", "crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/cli/persistence.rs"]
+touches = ["crates/hap-proxy/src/server/state.rs", "crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/stream/transfer/replay.rs", "crates/hap-proxy/src/stream/transfer/request.rs", "crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/cli/servers.rs", "crates/hap-proxy/src/cli/persistence.rs"]
 subsystems = []
 upstream = ["src/server.c: srv_check_for_dup_dyncookie(), srv_set_addr_desc()", "src/stream.c, src/http_ana.c: do_l7_retry()"]
 vtc = []
@@ -11,4 +11,6 @@ Left by cookie-runtime-details.
 The warning of two equal dynamic cookies is missing when a resolver or Lua changes an address: call `warn_of_equal_cookies(shared, server, true)` in `resolvers::change_address` after `cookies.moved`, and remove the two calls in cli/servers.rs.
 A request with a body and `retry-on` of a status takes in what has arrived of the body before it goes out (`receive_arrived` in stream/transfer.rs), but not when the stream has filters: compare with C, with compression, a bandwidth limit and a Lua filter.
 HTTP/3 clients with `retry-on` were not compared. An HTTP/1 client which sends its head and the body right behind it in two writes is retried by one side and not by the other, by chance: find what C goes by.
+Left by balance-details: a slowstart after `set server health up` which leaves `stopping` counts in C (server_recalc_eweight) from the last change of state, ours from now (server/state.rs, came_up); read, not run. queues.py 150 777000, cases 777026 and 777103: %ac and %fc are higher when several queued streams are woken at once.
+Never compared: compare.py and doresolve.py on a quiet machine, `do-resolve` under load, the statistics page for a server in maintenance by resolution. Load and memory with servers which change state under traffic.
 """

@@ -11,4 +11,5 @@ At two threads C served 485,000 requests a second and ours 327,000, at one threa
 Suspects: the lock of a server's list of streams, which every stream takes (C has a list per thread), counters written by all threads, the queue and the balancing state.
 Find what is shared with perf or by switching one thing off at a time, not by reading. Each change is kept only with its figure, and nothing observable changes: counters, balancing order and `show sess` as before.
 One queue per backend and server serves all thread groups; C has one per group (since frontend-threads): decide it here, with the order in which waiting requests of several groups are served.
+Left by balance-details, costs in instructions: `set server state maint/ready` and `set weight` with 5,000 roundrobin servers 116k against 42k of C (ours a debug build: measure a release build first); the start with 5,000 servers 2.2G against 323M, with static-rr 8.9G against 3.9G before the table was made cheaper. `assign` in stream/queue.rs walks all servers for each stream queued while no server holds one: look what C does.
 """
