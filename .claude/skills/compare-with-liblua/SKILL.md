@@ -126,6 +126,18 @@ There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
 - Redirect a probe to a file: piped through `grep` while `timeout` ends the process, `core.Alert` lines can be lost.
 - `timeout N haproxy & p=$!` gives the pid of `timeout`: for `/proc/$p/status` start haproxy alone.
 
+## Start-up, CLI streams and CPU
+
+- What `register_init` sees differs from what a load sees: give the configuration a listener or a stats socket, run
+  with `-db` (never `-c`, which does not run it), and compare messages in order. Setters at load time need `lua-load`
+  in a second `global` section below the proxies.
+- Fetches of a CLI stream: one `core.register_cli` command which prints `txn.f[name](txn.f)` for every name, over a
+  `unix@` and a TCP stats socket, run twice on the reference first to drop what varies.
+- `callgrind` fails with "can not open cache simulation output file" on haproxy started as root, which chroots by
+  itself: put `chroot /` into `global`.
+- Before profiling a CPU factor, watch VmRSS and the fault count (`/proc/<pid>/stat`) under the same load: a factor
+  of 2 was a heap which was never collected.
+
 ## Events and CertCache
 
 - A script which subscribes with a named function per list (server, `PROXY`, `get_patref("virt@map")`) and logs name,
