@@ -8,6 +8,7 @@ after the count is told of a failed send or of a missing answer is a race, in bo
 """
 import array
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -30,6 +31,13 @@ def run(binary, how, binds, level):
                     break
                 time.sleep(0.02)
             time.sleep(0.2)
+            if how == "again":
+                # Two askers, and between them the process is told to stop.
+                early = socket.socket(socket.AF_UNIX)
+                early.settimeout(3)
+                early.connect(f"{top}/s")
+                early.sendall(b"prompt\n")
+                early.recv(99)
             asker = socket.socket(socket.AF_UNIX)
             asker.settimeout(3)
             asker.connect(f"{top}/s")
@@ -43,6 +51,15 @@ def run(binary, how, binds, level):
                 got.append(asker.recv(4))
                 if how == "count-then-close":
                     asker.close()
+                elif how == "again":
+                    asker.recvmsg(1 << 16, socket.CMSG_SPACE(253 * 4))
+                    asker.sendall(struct.pack("i", 0))
+                    time.sleep(0.3)
+                    process.send_signal(signal.SIGUSR1)
+                    time.sleep(0.3)
+                    early.sendall(b"_getsocks\n")
+                    time.sleep(0.5)
+                    got.append(early.recv(999))
                 elif how == "never-ack":
                     time.sleep(2.5)
                     got.append(len(asker.recv(100000)))
@@ -74,7 +91,8 @@ def run(binary, how, binds, level):
 
 ADMIN = "level admin expose-fd listeners"
 CASES = [("close", 1, ADMIN), ("shut", 1, ADMIN), ("count-then-close", 1, ADMIN), ("never-ack", 1, ADMIN),
-         ("count-then-close", 300, ADMIN), ("never-ack", 300, ADMIN), ("one-then-close", 300, ADMIN), ("all", 300, ADMIN), ("all", 1, "level admin")]
+         ("count-then-close", 300, ADMIN), ("never-ack", 300, ADMIN), ("one-then-close", 300, ADMIN), ("all", 300, ADMIN), ("all", 1, "level admin"),
+         ("again", 1, ADMIN)]
 
 
 def main():
