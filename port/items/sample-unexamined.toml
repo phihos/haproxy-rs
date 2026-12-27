@@ -1,5 +1,5 @@
 title = "Runtime sample: SPOE"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["sample-checks-tls"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/log/"]
