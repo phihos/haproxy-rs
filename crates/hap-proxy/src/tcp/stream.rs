@@ -591,8 +591,22 @@ async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
         }
     };
     // A client which failed or was silent for too long says so itself.
-    if let (Refusal::Gone, Some(cause)) = (refused, pipe(stream).and_then(|p| p.cause())) {
-        stream.end(&[cause, b'Q']);
+    let cause = pipe(stream).and_then(|p| p.cause());
+    match (refused, cause) {
+        // With no analyser left, C takes the client's error for one in the transfer, queued or not
+        // (`process_stream`).
+        // Ending so counts the abort.
+        (Refusal::Gone, Some(b'C')) => {
+            stream.end(b"CD");
+            return None;
+        }
+        (Refusal::Gone, Some(cause)) => stream.end(&[cause, b'Q']),
+        // One which closed in order is not counted as an abort.
+        (Refusal::Gone, None) => {
+            stream.end(b"CQ");
+            return None;
+        }
+        _ => {}
     }
     stream.refused(refused);
     None
