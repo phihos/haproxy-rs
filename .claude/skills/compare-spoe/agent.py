@@ -4,10 +4,14 @@ Used by drive.py; `Agent(script)` listens on a free port. The script is a dict:
   hello: how AGENT-HELLO answers (see HELLO below), default "ok"
   acks:  one entry per NOTIFY, in the order they arrive on any connection,
          the last one serving the rest (see ACK below), default ["ok"]
+  tls:   a server certificate and key in one PEM file: the agent speaks TLS
+  unix:  the path it listens on instead of a port
+  socks4: a SOCKS4 request is read and granted before the first frame
   noread: after AGENT-HELLO nothing is read until `resume` is set; then all
          that has come is taken and only its end is noted
 """
 import socket
+import ssl
 import struct
 import threading
 import time
@@ -156,14 +160,14 @@ class Agent:
         self.conns = 0
         self.closing = False
         self.resume = threading.Event()
-        self.sock = socket.socket()
+        self.sock = socket.socket(socket.AF_UNIX if "unix" in script else socket.AF_INET)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if script.get("noread"):
             # So that the proxy is the one which holds what is not read.
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        self.sock.bind(("127.0.0.1", 0))
+        self.sock.bind(script["unix"] if "unix" in script else ("127.0.0.1", 0))
         self.sock.listen(64)
-        self.port = self.sock.getsockname()[1]
+        self.port = 0 if "unix" in script else self.sock.getsockname()[1]
         self.open = []
         threading.Thread(target=self.accept, daemon=True).start()
 
@@ -216,6 +220,18 @@ class Agent:
     def serve(self, c, number):
         lock = threading.Lock()
         try:
+            if self.script.get("socks4"):
+                head = self.read(c, 8)
+                while self.read(c, 1) != b"\0":
+                    pass
+                self.note("c%d socks4 %d %d to %s" % (number, head[0], head[1], socket.inet_ntoa(head[4:8])))
+                c.sendall(b"\0\x5a\0\0\0\0\0\0")
+            if "tls" in self.script:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.load_cert_chain(self.script["tls"])
+                c = context.wrap_socket(c, server_side=True)
+                with self.lock:
+                    self.open.append(c)
             while True:
                 kind, flags, sid, fid, payload, length = self.frames(c)
                 if kind == 1:

@@ -10,6 +10,7 @@ replaced. CASES_JOBS sets how many run at once (default 8).
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -134,6 +135,7 @@ def rounded(seconds):
 
 def normalise(line):
     line = re.sub(r"^(\[\w+\]\s+)\(\d+\)", r"\1(PID)", line)
+    line = re.sub(r"(orker) \(\d+\)", r"\1 (PID)", line)
     line = re.sub(r"^(SPOE: \[\S+\] <\S+> sid=\d+ st=\d+) (-?\d+)",
                   lambda m: "%s %s" % (m[1], rounded(int(m[2]) / 1000)), line)
     line = re.sub(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "UUID", line)
@@ -170,7 +172,14 @@ def stats(path):
 def run(binary, name, case):
     root = tempfile.mkdtemp(prefix="spoe-")
     out = []
-    ag = agentlib.Agent(case.get("agent", {}))
+    script = dict(case.get("agent", {}))
+    if script.get("tls"):
+        script["tls"] = caselib.pem(root)
+    if script.get("unix"):
+        script["unix"] = os.path.join(root, "agent.sock")
+    if script.get("unix"):
+        case = dict(case, agent_addr="unix@" + script["unix"])
+    ag = agentlib.Agent(script)
     server = Server()
     server.delay = case.get("server_delay", 0)
     fe = free_port()
@@ -178,7 +187,8 @@ def run(binary, name, case):
     for file, text in conf.items():
         with open(os.path.join(root, file), "w") as f:
             f.write(text)
-    proc = subprocess.Popen([binary, "-db", "-f", os.path.join(root, "haproxy.cfg")],
+    # As master and worker the step ("reload",) has a new worker take over while the old one finishes.
+    proc = subprocess.Popen([binary, "-W" if case.get("master") else "-db", "-f", os.path.join(root, "haproxy.cfg")],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     log, events = [], []
     reader = threading.Thread(target=lambda: log.extend(proc.stdout.read().decode("latin1").split("\n")))
@@ -208,6 +218,9 @@ def run(binary, name, case):
                     client(fe, step[2], seen)
                 seen = [re.sub(r" after=\S+", "", line) for line in seen]
                 out.extend("%d times %s" % (seen.count(line), line) for line in sorted(set(seen)))
+            elif step[0] == "reload":
+                proc.send_signal(signal.SIGUSR2)
+                time.sleep(0.4)
             elif step[0] == "resume":
                 ag.resume.set()
                 time.sleep(0.3)

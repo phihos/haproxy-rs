@@ -2,6 +2,7 @@
 import os
 import random
 import struct
+import subprocess
 
 from agent import disconnect, frame, set_var, string, typed, unset_var, varint
 
@@ -60,7 +61,7 @@ backend agents
     timeout connect %(agent_connect)s
     timeout server %(agent_server)s
     %(spop)s
-    server a 127.0.0.1:%(agent_port)s %(srv)s
+    server a %(agent_addr)s %(srv)s
 """ % {
         "nbthread": "" if c.get("sections") else "nbthread %d" % c.get("nbthread", 1), "root": root, "fe": fe, "server": server, "agent": agent,
         "global": "\n    ".join(c.get("global", [])),
@@ -75,9 +76,18 @@ backend agents
         "agent_server": c.get("agent_server", "3s"),
         "agent_connect": c.get("agent_connect", "1s"),
         "spop": "\n    ".join(c.get("spop", [])),
-        "srv": c.get("srv", ""), "agent_port": c.get("agent_port", agent),
+        "srv": c.get("srv", "").replace("AGENT", str(agent)),
+        "agent_addr": c.get("agent_addr", "127.0.0.1:%s" % c.get("agent_port", agent)),
     }
     return {"haproxy.cfg": cfg, "spoe.conf": spoe}
+
+
+def pem(root):
+    """A certificate with its key, made in `root`."""
+    path = os.path.join(root, "agent.pem")
+    subprocess.run("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=agent "
+                   "-keyout %s -out %s.crt 2>/dev/null && cat %s.crt >> %s" % (path, path, path, path), shell=True, check=True)
+    return path
 
 
 def get(beh="", **opts):
@@ -416,7 +426,34 @@ for name, lines in [
          show="http-request set-header x-v %[var(sess.spoe.score)],%[var(sess.w)],%[var(txn.v)],%[var(sess.x)],%[var(txn.r)]")
 
 
+# What is between the proxy and the agent.
+THREE = [get("one"), ("sleep", 0.1), get("two"), ("sleep", 0.1), get("three")]
+for name, kw in [
+    ("tls", dict(agent={"tls": True}, srv="ssl verify none")),
+    ("tls-alpn", dict(agent={"tls": True}, srv="ssl verify none alpn spop/2.0 sni str(agent)")),
+    ("tls-verify", dict(agent={"tls": True}, srv="ssl")),
+    ("tls-threads", dict(agent={"tls": True}, srv="ssl verify none", nbthread=4)),
+    # Without a `chroot` the reference, as root, makes one of its own, and the path is not there.
+    ("unix", dict(agent={"unix": True}, **{"global": ["chroot /"]})),
+    ("socks4", dict(agent={"socks4": True}, srv="socks4 127.0.0.1:AGENT")),
+    ("send-proxy", dict(srv="send-proxy-v2")),
+    ("check", dict(srv="check inter 200ms")),
+]:
+    case("to-" + name, options=ERRS, steps=THREE, **kw)
+
+
+# A reload while an exchange is under way, and while its connection waits.
+for name, ack, steps in [
+    ("busy", ("late", 1.0, set_var("sess", "score", typed("int32", 7))),
+     [("bg", get("one")), ("sleep", 0.2), ("reload",), get("two"), ("wait",), ("sleep", 0.3)]),
+    ("idle", "ok", [get("one"), ("sleep", 0.2), ("reload",), get("two"), ("sleep", 0.3)]),
+]:
+    case("reload-" + name, agent={"acks": [ack, "ok"]}, options=ERRS, steps=steps, processing="3s", master=True,
+         sort=True)
+
+
 def drawn(seed, count):
+
     """Random combinations of what the agent does, the settings and the requests: cases `rnd000`..."""
     r = random.Random(seed)
 
