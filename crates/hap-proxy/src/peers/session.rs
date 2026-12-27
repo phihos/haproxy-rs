@@ -2,7 +2,10 @@
 //! both ways.
 //! C: peers.c: peer_io_handler(), peer_session_init(), init_connected_peer()
 
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use hap_core::freq::tick;
@@ -61,10 +64,31 @@ impl Input {
         (self.room + 2 + wire::MAX_LENGTH_BYTES).saturating_sub(self.buffer.len())
     }
 
-    /// Reads what there is room for. False at the end of the stream.
+    /// Waits for something to read and takes all that is there, as far as
+    /// there is room: C reads up to a buffer before the messages are taken,
+    /// and what has arrived together is learnt together. False at the end of
+    /// the stream.
     async fn read(&mut self, reader: &mut (impl AsyncRead + Unpin)) -> bool {
-        let space = self.space().min(4096);
-        self.buffer.reserve(space);
+        if !self.read_once(reader).await {
+            return false;
+        }
+        // An end or an error found now is found again by the next call.
+        while self.space() > 0 {
+            let mut more = pin!(self.read_once(reader));
+            let read = poll_fn(|context| match more.as_mut().poll(context) {
+                Poll::Ready(read) => Poll::Ready(read),
+                Poll::Pending => Poll::Ready(false),
+            });
+            if !read.await {
+                break;
+            }
+        }
+        true
+    }
+
+    async fn read_once(&mut self, reader: &mut (impl AsyncRead + Unpin)) -> bool {
+        let space = self.space();
+        self.buffer.reserve(space.min(4096));
         matches!(
             reader.take(space as u64).read_buf(&mut self.buffer).await,
             Ok(1..)
