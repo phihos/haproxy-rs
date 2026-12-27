@@ -569,7 +569,10 @@ async fn run(shared: Arc<Shared>, section: usize) {
     let streams = this.endpoints.iter().enumerate();
     let secured = streams
         .filter(|(_, endpoints)| endpoints.stream.is_some())
-        .map(|(number, endpoints)| dialed(&shared, (section, number), endpoints.asked.as_deref()?));
+        .map(|(number, endpoints)| {
+            let server = endpoints.asked.as_deref()?;
+            Some(dialed(&shared, (section, number), server))
+        });
     let net = Rc::new(Net::new(
         &this.endpoints,
         counters.into_iter(),

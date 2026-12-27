@@ -263,7 +263,9 @@ impl Pool {
 
 struct Stream {
     peer: Peer,
-    asked: Option<Secured>,
+    /// `Some(None)` where what its line asks for cannot be had: nothing is
+    /// connected to then.
+    asked: Option<Option<Secured>>,
     /// The server's `maxconn`; 0 is no limit.
     max: usize,
     pool: RefCell<Pool>,
@@ -311,7 +313,7 @@ impl<D: Deliver> Net<D> {
     pub fn new(
         addresses: &[Endpoints],
         counters: impl Iterator<Item = Arc<Counters>>,
-        secured: impl Iterator<Item = Option<Secured>>,
+        secured: impl Iterator<Item = Option<Option<Secured>>>,
         connect: Duration,
         deliver: D,
     ) -> Net<D> {
@@ -612,8 +614,10 @@ impl AsyncWrite for Handshaking {
 }
 
 async fn connect(stream: &Stream) -> io::Result<Box<dyn Duplex>> {
-    if let Some(how) = &stream.asked {
-        return connect_as_asked(how).await;
+    match &stream.asked {
+        Some(Some(how)) => return connect_as_asked(how).await,
+        Some(None) => return Err(io::ErrorKind::ConnectionRefused.into()),
+        None => {}
     }
     let peer = &stream.peer;
     Ok(match peer {
