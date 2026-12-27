@@ -232,8 +232,12 @@ fn listeners<'a>(
             add(&mut all, global, line, owner, frontend, backlog);
         }
     }
-    // C binds protocol by protocol, in this order.
-    all.sort_by_key(|l| rank(l.protocol).0);
+    // C binds protocol by protocol, in this order. Within one, the listeners
+    // which `shards` adds come after all the others.
+    all.sort_by_key(|l| {
+        let added = l.member.is_some_and(|m| m.shard != 0);
+        (rank(l.protocol).0, added)
+    });
     all
 }
 

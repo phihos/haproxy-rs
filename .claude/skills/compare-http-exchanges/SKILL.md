@@ -565,3 +565,5 @@ first bytes of the connections `dev` makes. Every line is to equal CC's.
 `shards` and thread groups show as the number of sockets per port in `/proc/net/tcp` (state `0A`), as one line each in
 `show stat` of a frontend with `option socket-stats` (their `sid`), and listener GUIDs only in `dump stats-file`.
 Which threads serve a `bind` line: `http-request return ... hdr t %[thread]` and many connections.
+`scripts/bind_layout.py SEED COUNT <reference> <ours>` does it for random `bind` lines over 1 to 3 thread groups and
+counts apart what differs only through `id` words.

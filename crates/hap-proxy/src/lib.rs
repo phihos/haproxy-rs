@@ -569,6 +569,25 @@ fn guid_of(
     Some(guid)
 }
 
+/// The `bind` lines, as frontend and place in it, of whose listeners none has
+/// the line's `id`.
+fn lost_ids(
+    sockets: &[(Owner, Option<Receiver>, Option<Member>)],
+) -> std::collections::HashSet<(usize, usize)> {
+    let mut lost = std::collections::HashSet::new();
+    let mut kept = std::collections::HashSet::new();
+    for &(owner, _, member) in sockets {
+        if let Owner::Frontend { proxy, bind } = owner {
+            match member {
+                Some(member) if !member.keeps_id => lost.insert((proxy, bind)),
+                _ => kept.insert((proxy, bind)),
+            };
+        }
+    }
+    lost.retain(|line| !kept.contains(line));
+    lost
+}
+
 /// The number of a frontend's listener: its line's `id`, else the first after
 /// the listener before it which is not `taken`.
 fn luid(taken: &mut std::collections::HashSet<u32>, id: Option<u32>, previous: u32) -> u32 {
@@ -594,6 +613,8 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
     // What each frontend's lines ask for, and what has been given
     // (`listener_get_next_id`).
     let mut taken = vec![std::collections::HashSet::new(); shared.proxies.len()];
+    // An `id` which none of its line's listeners keeps is free for others.
+    let lost = lost_ids(&setup.sockets);
     let mut command_sockets = 0;
     let mut sockets = Vec::new();
     let load: rhttp::Load = threads.iter().map(|_| AtomicU32::new(0)).collect();
@@ -608,7 +629,11 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
                 let id = binds[bind].id.filter(|_| member.is_none_or(|m| m.keeps_id));
                 let taken = &mut taken[proxy];
                 if taken.is_empty() {
-                    taken.extend(binds.iter().filter_map(|b| b.id));
+                    let kept = binds
+                        .iter()
+                        .enumerate()
+                        .filter(|&(at, _)| !lost.contains(&(proxy, at)));
+                    taken.extend(kept.filter_map(|(_, b)| b.id));
                 }
                 numbers[proxy] = luid(taken, id, numbers[proxy]);
                 (binds[bind].max_conn, numbers[proxy])
