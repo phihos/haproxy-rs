@@ -336,5 +336,18 @@ mod tests {
             };
             assert!(DecryptKey::from_rsa(&numbers).is_none());
         }
+        // No exponent, which the crate cannot take, and a number too wide
+        // for its place.
+        for (d, dp) in [(&[][..], &odd[..]), (&odd, &long)] {
+            let numbers = RsaNumbers {
+                n: &n,
+                e: &[1, 0, 1],
+                d,
+                p: &odd,
+                q: &odd,
+                crt: [dp, &odd, &odd],
+            };
+            assert!(DecryptKey::from_rsa(&numbers).is_none());
+        }
     }
 }
