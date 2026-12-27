@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Damaged PEM as payloads of `set ssl cert`, `ca-file` and `crl-file`, each
 committed, through both binaries until the time is up.
+A difference counts if processes which did nothing else show it too.
 
     python3 -B ssl_fuzz.py <reference dir> <our haproxy> [seed [seconds [limit]]]
 
@@ -33,15 +34,19 @@ limit = int(sys.argv[5]) if len(sys.argv) > 5 else 8
 content = files()
 damage["SEEDS"] = [content[n].encode() for n in ("a.pem", "d.pem", "b.pem", "root.crt", "empty.crl", "c.key")]
 
-runs = []
-for binary in (reference, ours):
-    fe, li = cli_compare.free_ports(2)
-    runs.append(cli_compare.Run(binary, dict(fe=fe, li=li, s1=1), 16384, SSL_CONFIG))
-
 TARGETS = [("cert", "a.pem", ""), ("cert", "a.pem", ".key"), ("cert", "a.pem", ".issuer"),
            ("ca-file", "root.crt", ""), ("crl-file", "c.crl", "")]
-for run in runs:
-    run.talk("adm", [b"new ssl crl-file " + run.dir.encode() + b"/c.crl\n"])
+
+
+def start():
+    """A process of each binary."""
+    runs = []
+    for binary in (reference, ours):
+        fe, li = cli_compare.free_ports(2)
+        runs.append(cli_compare.Run(binary, dict(fe=fe, li=li, s1=1), 16384, SSL_CONFIG))
+    for run in runs:
+        run.talk("adm", [b"new ssl crl-file " + run.dir.encode() + b"/c.crl\n"])
+    return runs
 
 
 def answer(run, command):
@@ -49,9 +54,26 @@ def answer(run, command):
     return out.replace(run.dir, "DIR")
 
 
+def alone(commands):
+    """Whether new processes differ too. What OpenSSL says of a damaged PEM
+    block depends on what the process did before (its queue of errors)."""
+    fresh = start()
+    try:
+        for command in commands:
+            theirs, mine = (answer(run, command) for run in fresh)
+            if theirs != mine:
+                return theirs, mine
+        return None
+    finally:
+        for run in fresh:
+            run.stop()
+
+
+runs = start()
+
 r = random.Random(seed)
 end = time.time() + seconds
-cases = differ = 0
+cases = differ = history = 0
 try:
     while time.time() < end and differ < limit:
         cases += 1
@@ -66,13 +88,20 @@ try:
         for command in commands:
             theirs, mine = (answer(run, command) for run in runs)
             if theirs != mine:
+                confirmed = alone(commands)
+                if confirmed is None:
+                    history += 1
+                    for run in runs:
+                        answer(run, commands[2])
+                    break
+                theirs, mine = confirmed
                 differ += 1
                 print(f"--- seed {seed} case {cases} {kind}{suffix}: {command[:60]!r}\n{body!r}")
                 print(f"reference: {theirs!r}\nours: {mine!r}")
                 for run in runs:
                     answer(run, commands[2])
                 break
-    print(f"seed {seed}: {cases} cases, {differ} differ")
+    print(f"seed {seed}: {cases} cases, {differ} differ, {history} more only in the long-lived processes")
 finally:
     for run in runs:
         run.stop()
