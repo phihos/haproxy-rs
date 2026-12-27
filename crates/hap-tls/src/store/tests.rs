@@ -870,3 +870,26 @@ fn a_curve_that_is_none() {
         assert_eq!(read(parameters, true).err(), pkcs8, "{parameters:?}");
     }
 }
+
+/// What a PKCS#8 key wraps is complained of by the kind of key.
+#[test]
+fn a_broken_key_inside_pkcs8() {
+    use key::KeyError;
+    let value = |tag: u8, content: &[u8]| [&[tag, content.len() as u8], content].concat();
+    for (algorithm, inner, said) in [
+        (
+            &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01][..],
+            2,
+            KeyError::RsaKey,
+        ),
+        (&[0x2b, 0x65, 0x70], 31, KeyError::EdKey),
+        (&[0x2b, 0x65, 0x71], 32, KeyError::EdKey),
+    ] {
+        let identifier = value(0x30, &value(0x06, algorithm));
+        let inner = value(0x04, &value(0x04, &vec![1; inner]));
+        let fields = [value(0x02, &[0]), identifier, inner].concat();
+        let pem = pem(b"PRIVATE KEY", &value(0x30, &fields));
+        let read = key::read(&pem, &mut NoPhrases(&mut Vec::new()));
+        assert_eq!(read.map(|_| ()).err(), Some(said));
+    }
+}

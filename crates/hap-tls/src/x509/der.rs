@@ -34,6 +34,10 @@ pub enum DerError {
     ExplicitLength,
     /// A public key that is not a point of its curve.
     Point,
+    /// What a PKCS#8 key wraps is no RSA key.
+    RsaKey,
+    /// What a PKCS#8 key wraps is no Edwards curve key.
+    EdKey,
     /// Nothing where a value is read.
     TooSmall,
     TypeNotConstructed,
@@ -72,6 +76,8 @@ impl DerError {
             Self::BitsLeft => "invalid bit string bits left",
             Self::ExplicitLength => "explicit length mismatch",
             Self::Point => "decode error",
+            Self::RsaKey => "private key decode error",
+            Self::EdKey => "invalid encoding",
             Self::TooSmall => "too small",
             Self::TypeNotConstructed => "type not constructed",
             Self::Group => "unknown group",

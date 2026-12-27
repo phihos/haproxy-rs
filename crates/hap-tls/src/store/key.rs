@@ -38,6 +38,10 @@ pub enum KeyError {
     Point,
     /// A PKCS#8 key on a curve nothing is known of.
     UnknownGroup,
+    /// A PKCS#8 key whose RSA half cannot be read.
+    RsaKey,
+    /// A PKCS#8 key whose Edwards curve half cannot be read.
+    EdKey,
 }
 
 impl KeyError {
@@ -55,6 +59,8 @@ impl KeyError {
             Self::Header(said) => said,
             Self::Point => "error:0800008E:elliptic curve routines::decode error",
             Self::UnknownGroup => "error:08000081:elliptic curve routines::unknown group",
+            Self::RsaKey => "error:03000091:digital envelope routines::private key decode error",
+            Self::EdKey => "error:08000066:elliptic curve routines::invalid encoding",
         }
     }
 }
@@ -297,6 +303,8 @@ impl Failure {
             DerError::FieldMissing => KeyError::MissingField,
             DerError::Point => KeyError::Point,
             DerError::Group => KeyError::UnknownGroup,
+            DerError::RsaKey => KeyError::RsaKey,
+            DerError::EdKey => KeyError::EdKey,
             _ => KeyError::Malformed,
         })
     }
@@ -575,6 +583,17 @@ fn ed25519_public(seed: &[u8]) -> Option<Vec<u8>> {
     Some(key.public_key().as_bytes().to_vec())
 }
 
+/// The private key of an Edwards curve: an OCTET STRING of the curve's
+/// length. What follows it is not looked at.
+fn edwards(inner: &[u8], length: usize) -> Result<&[u8], DerError> {
+    Der::new(inner)
+        .expect(der::OCTET_STRING)
+        .ok()
+        .map(|seed| seed.content)
+        .filter(|seed| seed.len() == length)
+        .ok_or(DerError::EdKey)
+}
+
 fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
     let (algorithm, bits, public) = match format {
         Format::Pkcs1 => {
@@ -625,11 +644,12 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
             }
             match algorithm {
                 Algorithm::Rsa | Algorithm::RsaPss => {
-                    let (bits, public) = rsa(inner)?;
+                    let (bits, public) = rsa(inner).map_err(|_| DerError::RsaKey)?;
                     (algorithm, bits, Some(public))
                 }
                 Algorithm::Ec(curve) => {
-                    let (scalar, _, public) = sec1(inner)?;
+                    // Whatever is wrong inside, OpenSSL says the same.
+                    let (scalar, _, public) = sec1(inner).map_err(|_| DerError::Point)?;
                     if public.is_some_and(|p| !on_curve(curve, p)) {
                         return Err(DerError::Point);
                     }
@@ -638,10 +658,13 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
                     (algorithm, curve.bits(), public)
                 }
                 Algorithm::Ed25519 => {
-                    let seed = Der::new(inner).expect(der::OCTET_STRING)?.content;
+                    let seed = edwards(inner, 32)?;
                     (algorithm, 256, ed25519_public(seed))
                 }
-                Algorithm::Ed448 => (algorithm, 456, None),
+                Algorithm::Ed448 => {
+                    edwards(inner, 57)?;
+                    (algorithm, 456, None)
+                }
                 // DSA's public half would take arithmetic on big numbers.
                 Algorithm::Dsa | Algorithm::Other => (algorithm, 0, None),
                 Algorithm::Unknown => return Err(DerError::WrongTag),
