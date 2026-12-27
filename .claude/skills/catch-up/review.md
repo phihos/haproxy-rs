@@ -58,6 +58,8 @@ A fix is proven by a reproduction that still fails on the build without it: one 
 A keyword which `-c` takes is no proof that it does anything. For each setting of a diff, and each one a report calls missing, run one case where only its value differs and see the difference:
 `tune.h1.fe.glitches-threshold` had passed every gate and nothing read it. A random case ends well after every timer in it: three of 45 differed only because the wait ended on a timeout.
 
+A refusal of the start needs the question who could tell that the setting does nothing. If nobody can, it is no refusal; if C ignores it in some modes, ours starts there too.
+
 A deviation is accepted only if it is impossible to avoid with Rust-only dependencies. That C is wrong is no reason: its mistakes are copied, without asking the owner (`docs/ARCHITECTURE.md`, rule 1). "Our library does not have it" is no such reason: ask whether the
 library takes it from outside, whether another crate has it, or whether we can write it. Until that is answered it is open work, with an item.
 
