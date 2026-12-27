@@ -102,13 +102,22 @@ impl State {
 
     /// Runs the functions of `core.register_init`, each once; false stops the start (`hlua_post_init_state`).
     pub(crate) fn run_inits(&mut self, host: &mut dyn Host, errors: &mut Vec<Vec<u8>>) -> bool {
-        let inits = std::mem::take(&mut lock(&self.data).inits);
-        inits.into_iter().all(|init| {
-            self.with_memory(|state| {
-                let function = state.lua.deref_ref(&init);
-                state.run_init(function, host, errors)
-            })
-        })
+        // C walks the list while the functions add to it, so one registered by another runs too.
+        loop {
+            let inits = std::mem::take(&mut lock(&self.data).inits);
+            if inits.is_empty() {
+                return true;
+            }
+            let done = inits.into_iter().all(|init| {
+                self.with_memory(|state| {
+                    let function = state.lua.deref_ref(&init);
+                    state.run_init(function, host, errors)
+                })
+            });
+            if !done {
+                return false;
+            }
+        }
     }
 
     fn run_init(

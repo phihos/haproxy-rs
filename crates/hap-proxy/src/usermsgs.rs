@@ -11,6 +11,8 @@
 use std::cell::RefCell;
 use std::io::Write as _;
 
+use hap_config::diag::Aside;
+
 /// `USER_MESSAGES_BUFSIZE`: a message which has no room left is not kept.
 const SIZE: usize = 1024;
 
@@ -23,6 +25,12 @@ struct Messages {
 
 thread_local! {
     static MESSAGES: RefCell<Messages> = RefCell::default();
+    static STARTING: RefCell<Option<Aside>> = const { RefCell::new(None) };
+}
+
+/// While `register_init` runs, what is said goes the way of start-up's messages; `None` ends that.
+pub(crate) fn starting(aside: Option<Aside>) {
+    STARTING.set(aside);
 }
 
 /// `usermsgs_clr()`: forgets the messages of this thread; `cli` is whether the
@@ -62,6 +70,14 @@ fn put(label: &str, context: &[u8], message: &[u8], end: &[u8], quiet: bool) {
         }
         m.cli
     });
+    if STARTING.with_borrow(|starting| {
+        starting
+            .as_ref()
+            .inspect(|a| a.say(label, message))
+            .is_some()
+    }) {
+        return;
+    }
     if quiet {
         return;
     }

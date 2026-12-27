@@ -460,6 +460,11 @@ impl Certificates {
 /// one.
 pub(crate) struct Lock(pub Arc<Shared>);
 
+/// What `CertCache.set` in a `register_init` function leaves behind.
+pub(crate) fn keep_locked(shared: &Shared) {
+    shared.tls.certificates.busy.store(true, Ordering::Release);
+}
+
 impl Lock {
     /// `HA_SPIN_TRYLOCK(CKCH_LOCK)`
     pub fn take(shared: &Arc<Shared>) -> Option<Lock> {

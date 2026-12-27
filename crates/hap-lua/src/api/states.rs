@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use hap_sample::Keywords;
 
 use super::{
-    FilterClassInfo, Function, Host, LoadError, Platform, RuleKind, Settings, State, World, lock,
+    FilterClassInfo, FilterConf, Function, Host, LoadError, Platform, RuleKind, Settings, State,
+    Subscribed, World, lock,
 };
 
 /// What a state counts towards `tune.lua.maxmem`, which limits all states together.
@@ -243,6 +244,25 @@ impl States {
             }
         }
         names
+    }
+
+    /// `new` of the filter `name` as a `filter` line with `args` makes it, if the state of `lua-load` has it:
+    /// C sets those up when the configuration has been checked, before `register_init`.
+    pub fn init_shared_filter(
+        &mut self,
+        name: &[u8],
+        args: &[Vec<u8>],
+        host: &mut dyn Host,
+    ) -> Option<Result<FilterConf, Vec<u8>>> {
+        self.shared.filter_class(name)?;
+        Some(self.shared.init_filter(name, args, host))
+    }
+
+    /// The events subscribed to while the scripts were loaded so far.
+    pub fn take_subscriptions(&mut self) -> Vec<Subscribed> {
+        let mut all = self.shared.take_subscriptions();
+        all.append(&mut self.first.take_subscriptions());
+        all
     }
 
     /// Whether a script has said that it sends the mails of the `mailers` sections.

@@ -5,6 +5,7 @@
 //! own for `lua-load-per-thread`. No lock is held while a function waits.
 
 mod action;
+pub(crate) mod boot;
 pub(crate) mod cli_stream;
 pub(crate) mod command;
 pub(crate) mod events;
@@ -19,7 +20,7 @@ mod world;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::CertificateUpdate;
@@ -142,18 +143,48 @@ pub(crate) struct Engine {
     pub(crate) sockets: socket::Sockets,
     /// Subscriptions made before the threads ran, whose tasks they start.
     pending: Mutex<Vec<Subscribed>>,
+    /// The `register_init` functions run: nothing listens yet.
+    booting: AtomicBool,
+    /// The addresses a `register_init` function has given to servers, which the first thread applies.
+    addresses: Mutex<Vec<((usize, usize), crate::resolvers::Target)>>,
 }
 
+/// The `new` of a filter line which has run at start: the proxy, the line's place among the proxy's
+/// filters, and what it gave.
+pub type StartedFilter = ((usize, usize), FilterConf);
+
 impl Engine {
-    pub fn new(mut states: Vec<State>) -> Engine {
-        let events = Arc::new(events::Events::default());
-        let mut pending = Vec::new();
+    pub fn new(states: Vec<State>) -> Engine {
+        let mut engine = Engine::default();
+        engine.adopt(states, Vec::new());
+        engine
+    }
+
+    /// Whatever happens from now on is queued for these, until their tasks start.
+    pub fn queue_for(&self, subscriptions: Vec<Subscribed>) {
+        for subscribed in subscriptions {
+            self.events.add(&subscribed);
+            self.pending.lock().push(subscribed);
+        }
+    }
+
+    /// Keeps a change of address for the first thread to make.
+    pub fn defer_address(&self, server: (usize, usize), target: crate::resolvers::Target) {
+        self.addresses.lock().push((server, target));
+    }
+
+    pub fn booting(&self) -> bool {
+        self.booting.load(Ordering::Relaxed)
+    }
+
+    pub fn set_booting(&self, booting: bool) {
+        self.booting.store(booting, Ordering::Relaxed);
+    }
+
+    /// Takes the states there are once `register_init` has run.
+    pub fn adopt(&mut self, mut states: Vec<State>, filters: Vec<StartedFilter>) {
         for state in &mut states {
-            for subscribed in state.take_subscriptions() {
-                // Whatever happens from now on is queued for them.
-                events.add(&subscribed);
-                pending.push(subscribed);
-            }
+            self.queue_for(state.take_subscriptions());
         }
         let slot = |state: State| Slot {
             keywords: state.keywords(),
@@ -162,12 +193,10 @@ impl Engine {
             state: Mutex::new(state),
             owner: AtomicUsize::new(0),
         };
-        Engine {
-            states: states.into_iter().map(slot).collect(),
-            confs: Default::default(),
-            events,
-            sockets: Default::default(),
-            pending: Mutex::new(pending),
+        self.states = states.into_iter().map(slot).collect();
+        let mut confs = self.confs.write();
+        for ((proxy, number), conf) in filters {
+            confs.insert((0, proxy, number), Arc::new(conf));
         }
     }
 
@@ -215,6 +244,14 @@ impl Engine {
     /// Starts the tasks registered while the configuration was read, on the thread `thread`: those of its state
     /// and, on the first, those of the shared one.
     pub fn start_tasks(&self, shared: &Arc<Shared>, thread: usize) {
+        if thread == 0 {
+            for (server, target) in std::mem::take(&mut *self.addresses.lock()) {
+                let shared = shared.clone();
+                tokio::task::spawn_local(async move {
+                    crate::cli::servers::change_address(&shared, server, target);
+                });
+            }
+        }
         for at in [(thread == 0).then_some(0), Some(thread + 1)]
             .into_iter()
             .flatten()

@@ -4,6 +4,7 @@
 //! C: `bind_listeners()`, `protocol_bind_all()`.
 
 use std::os::fd::OwnedFd;
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use hap_net::{
     BindOptions, Endpoint, ErrorFlags, InheritedFds, OldSockets, Receiver, Status, bind_receiver,
     listener_backlog,
 };
-use hap_proxy::Owner;
+use hap_proxy::{Owner, Planned};
 
 /// How often C tries again while old processes still hold addresses.
 const RETRIES: u32 = 200;
@@ -34,11 +35,11 @@ pub trait OldProcesses {
 }
 
 /// One address of one port.
-struct Listener<'a> {
-    line: &'a BindLine,
+struct Listener {
+    line: Arc<BindLine>,
     owner: Owner,
     /// How messages name the proxy: `frontend x`.
-    frontend: (&'a str, &'a [u8]),
+    frontend: (&'static str, Vec<u8>),
     backlog: u32,
     protocol: Protocol,
     endpoint: Endpoint,
@@ -54,6 +55,10 @@ struct Listener<'a> {
     shares: Option<usize>,
     /// Its address has a listener before this one.
     further: bool,
+    /// What `bind rhttp@` finds of its server.
+    reverse: Option<Status>,
+    /// Its proxy has been stopped, so it is never bound.
+    stopped: bool,
 }
 
 /// What listening has come to.
@@ -61,6 +66,47 @@ enum Listening {
     Socket(Receiver),
     /// `bind rhttp@` has a server instead of a socket.
     Reverse,
+}
+
+/// Every listener to be, made while the sections are at hand: they are moved to the runtime before the
+/// sockets are bound.
+pub struct Plan(Vec<Listener>);
+
+/// `max_conn` is what a proxy without `maxconn` gets.
+pub fn plan(
+    global: &Global,
+    (proxies, forwards, peers): (&[Proxy], &[LogForward], &[PeersSection]),
+    max_conn: u32,
+) -> Plan {
+    let mut all = listeners(global, proxies, forwards, peers, max_conn);
+    for listener in all.iter_mut().filter(|l| l.protocol == Protocol::Rhttp) {
+        listener.reverse = Some(reverse_status(&listener.line, proxies));
+    }
+    Plan(all)
+}
+
+impl Plan {
+    /// The listeners in the order of the configuration.
+    pub fn declared(&self) -> Vec<Planned> {
+        let mut all: Vec<&Listener> = self.0.iter().collect();
+        all.sort_by_key(|l| l.declared);
+        let planned = all.into_iter().map(|l| Planned {
+            owner: l.owner,
+            endpoint: l.endpoint.clone(),
+            member: l.member,
+            reverse: l.protocol == Protocol::Rhttp,
+        });
+        planned.collect()
+    }
+
+    /// Leaves out the listeners of the frontends `stopped` names.
+    pub fn stop(&mut self, stopped: impl Fn(usize) -> bool) {
+        for listener in &mut self.0 {
+            if let Owner::Frontend { proxy, .. } = listener.owner {
+                listener.stopped = stopped(proxy);
+            }
+        }
+    }
 }
 
 /// The number of addresses `global` listens on.
@@ -81,18 +127,19 @@ pub fn further(
 }
 
 /// The sockets of one `bind` line.
-fn add<'a>(
-    all: &mut Vec<Listener<'a>>,
+fn add(
+    all: &mut Vec<Listener>,
     global: &Global,
-    line: &'a BindLine,
+    line: &BindLine,
     owner: Owner,
-    frontend: (&'a str, &'a [u8]),
+    frontend: (&'static str, &[u8]),
     backlog: u32,
 ) {
     // `tune.quic.listen off` leaves them unbound.
     if line.quic_transport && !global.quic.listen {
         return;
     }
+    let shared = Arc::new(line.clone());
     for listen in &line.listen {
         let parsed = &listen.address;
         let Some(protocol) = parsed.protocol else {
@@ -145,9 +192,9 @@ fn add<'a>(
                     .zip(binds)
                     .enumerate()
                     .map(|(at, (member, shares))| Listener {
-                        line,
+                        line: shared.clone(),
                         owner,
-                        frontend,
+                        frontend: (frontend.0, frontend.1.to_vec()),
                         backlog,
                         protocol,
                         endpoint: endpoint.clone(),
@@ -157,6 +204,8 @@ fn add<'a>(
                         member,
                         shares,
                         further: at > 0,
+                        reverse: None,
+                        stopped: false,
                     }),
             );
         }
@@ -164,13 +213,13 @@ fn add<'a>(
 }
 
 /// Every socket to bind, `max_conn` being what a proxy without `maxconn` gets.
-fn listeners<'a>(
-    global: &'a Global,
-    proxies: &'a [Proxy],
-    forwards: &'a [LogForward],
-    peers: &'a [PeersSection],
+fn listeners(
+    global: &Global,
+    proxies: &[Proxy],
+    forwards: &[LogForward],
+    peers: &[PeersSection],
     max_conn: u32,
-) -> Vec<Listener<'a>> {
+) -> Vec<Listener> {
     let mut all = Vec::new();
     for (bind, line) in global.stats.sockets.iter().enumerate() {
         // The CLI frontend's `maxconn`.
@@ -315,20 +364,19 @@ fn bind_once(
     all: &mut [Listener],
     options: &dyn Fn(&Listener) -> BindOptions,
     (inherited, old_sockets): (&mut InheritedFds, &mut OldSockets),
-    proxies: &[Proxy],
     verbose: bool,
     diag: &mut Diagnostics,
 ) -> ErrorFlags {
     let mut flags = ErrorFlags::empty();
     for listener in all
         .iter_mut()
-        .filter(|l| l.bound.is_none() && l.shares.is_none())
+        .filter(|l| l.bound.is_none() && l.shares.is_none() && !l.stopped)
     {
-        if listener.protocol == Protocol::Rhttp {
-            let status = reverse_status(listener.line, proxies);
+        if let Some(status) = &listener.reverse {
             flags |= status.flags;
-            let place = (listener.line, listener.protocol, listener.frontend);
-            report("Starting", place, &status, verbose, diag);
+            let frontend = (listener.frontend.0, &listener.frontend.1[..]);
+            let place = (&*listener.line, listener.protocol, frontend);
+            report("Starting", place, status, verbose, diag);
             listener.bound = status.flags.is_empty().then_some(Listening::Reverse);
             continue;
         }
@@ -343,7 +391,8 @@ fn bind_once(
         let (status, receiver) = bind_receiver(&listener.endpoint, owned.or(transferred), &options);
         let receiver = receiver.map(|r| if taken { r.transferred() } else { r });
         flags |= status.flags;
-        let place = (listener.line, listener.protocol, listener.frontend);
+        let frontend = (listener.frontend.0, &listener.frontend.1[..]);
+        let place = (&*listener.line, listener.protocol, frontend);
         report("Binding", place, &status, verbose, diag);
         if !(status.flags & !ErrorFlags::WARN).is_empty() {
             if status.flags.contains(ErrorFlags::ABORT) {
@@ -366,7 +415,7 @@ fn bind_once(
 }
 
 fn bind_options(global: &Global, listener: &Listener, max_fd: Option<i32>) -> BindOptions {
-    let line = listener.line;
+    let line = &listener.line;
     BindOptions {
         backlog: listener.backlog,
         no_reuseport: !global.reuseport,
@@ -410,7 +459,7 @@ pub fn bind_master(
     let mut none = OldSockets::default();
     let sources = (&mut inherited, &mut none);
     // C's `protocol_bind_all()` with no old process to wait for: every message.
-    let flags = bind_once(&mut all, &options, sources, &[], true, diag);
+    let flags = bind_once(&mut all, &options, sources, true, diag);
     if flags.intersects(ErrorFlags::all() - ErrorFlags::WARN) {
         return None;
     }
@@ -466,21 +515,20 @@ fn share_sockets(all: &mut [Listener]) {
 /// alerts of a failure.
 pub fn bind_all(
     global: &Global,
-    (proxies, forwards, peers): (&[Proxy], &[LogForward], &[PeersSection]),
+    Plan(mut all): Plan,
     old_sockets: &mut OldSockets,
-    (max_conn, max_fd): (u32, i64),
+    max_fd: i64,
     old: &mut dyn OldProcesses,
     program: &str,
     diag: &mut Diagnostics,
 ) -> Option<Bound> {
     let options = |listener: &Listener| bind_options(global, listener, i32::try_from(max_fd).ok());
-    let mut all = listeners(global, proxies, forwards, peers, max_conn);
     let mut inherited = InheritedFds::default();
     let mut retry = RETRIES;
     let flags = loop {
         let verbose = retry == 0 || !old.any();
         let sources = (&mut inherited, &mut *old_sockets);
-        let flags = bind_once(&mut all, &options, sources, proxies, verbose, diag);
+        let flags = bind_once(&mut all, &options, sources, verbose, diag);
         let again = flags & (ErrorFlags::RETRYABLE | ErrorFlags::FATAL) == ErrorFlags::RETRYABLE;
         if !again || !old.any() || retry == 0 {
             break flags;

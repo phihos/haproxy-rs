@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 
 use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
+use hap_config::filters::FilterConfig;
 use hap_config::global::Global;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Mode, Proxies};
@@ -201,6 +202,19 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
     hap_proxy::filters_initialized(&proxies.list);
+    let hostname = process::host_name();
+    let mailers = hap_proxy::mailers(&proxies.list, &mailers, &hostname);
+    let mut lua = lua;
+    if let Some(states) = &mut lua {
+        crate::lua::set_environment(env);
+        states.set_settings(global.lua.settings());
+        states.set_world(hap_proxy::config_world(&proxies.list, mailers.clone()));
+    }
+    let patterns = &mut proxies.sample.patterns;
+    let Some(lua_filters) = start_filters(lua.as_mut(), &proxies.list, &global, patterns, diag)
+    else {
+        return 1;
+    };
     let Some(limits) = limits::compute(&input, &mut OpenFiles, verbose, diag) else {
         return 1;
     };
@@ -245,19 +259,140 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     if diag.verbose || options.debug {
         diag.print_err("Using epoll() as the polling mechanism.\n");
     }
-    // `hlua_post_init()`
-    let patterns = &mut proxies.sample.patterns;
-    let hostname = process::host_name();
-    let mailers = hap_proxy::mailers(&proxies.list, &mailers, &hostname);
-    // C has no buffers for loggers while it reads the configuration, so what the scripts logged there is gone.
+    // `hlua_post_init()`. C has no buffers for loggers while it reads the configuration, so what the
+    // scripts logged so far is gone.
     diag.held_logs.clear();
-    let mut lua = lua;
-    if let Some(states) = &mut lua {
-        states.set_world(hap_proxy::config_world(&proxies.list, mailers.clone()));
-    }
-    let Some(lua) = start_lua(lua, &global, patterns, env, threads, diag) else {
+    // `lua-load` has one state for every thread, which needs one table of descriptors.
+    if lua
+        .as_ref()
+        .is_some_and(hap_lua::api::States::shares_a_state)
+        && global.no_effect.fd_tables_per_thread_group
+        && global.thread_groups.len() > 1
+    {
+        diag.alert_unterminated(
+            "tune.fd.tables per-thread-groups is incompatible with lua-load, please use lua-load-per-thread",
+        );
         return 1;
+    }
+    let max_conn = u32::try_from(limits.maxconn).unwrap_or(0);
+    let mut plan = listeners::plan(&global, (&proxies.list, &forwards, &peers.list), max_conn);
+    let places: Vec<ThreadInfo> = layout
+        .iter()
+        .enumerate()
+        .map(|(index, &(group, _))| ThreadInfo { index, group })
+        .collect();
+    let restrict = Arc::new(Restrictions {
+        cpus,
+        new_privileges: global.insecure_setuid,
+        forks: global.insecure_fork,
+    });
+    let on_thread = restrict.clone();
+    let after = restrict.clone();
+    let restrict_first = restrict.clone();
+    // What the descriptor limit is to be set to; C has not set it yet when `register_init` runs.
+    let ulimit_n = match input.ulimit_n {
+        0 => limits.maxsock,
+        n => i64::from(n),
     };
+    let info = ProcessInfo {
+        ulimit_n: 0,
+        max_sockets: u64::try_from(limits.maxsock).unwrap_or(0),
+        max_pipes: u32::try_from(limits.max_pipes).unwrap_or(0),
+        hard_max_conn: max_conn,
+        memory_mb: u64::try_from(input.memory).unwrap_or(0),
+        warnings: 0,
+        boot_ms: booting.elapsed().as_millis() as u64,
+    };
+    tls.connections
+        .limit
+        .store(limits.max_ssl_conn, Ordering::Relaxed);
+    let default_filters = proxies.default_filters();
+    let log_sections = hap_proxy::LogSections {
+        traces,
+        sinks: std::mem::take(&mut proxies.sample.sinks),
+        rings,
+        forwards,
+        profiles: log_profiles,
+        loggers,
+        applications: fcgi_apps
+            .list
+            .iter()
+            .flat_map(|a| a.loggers.clone())
+            .collect(),
+    };
+    let listening_on_checks = proxies.check_sockets();
+    let list = std::mem::take(&mut proxies.list);
+    let http_clients = std::mem::take(&mut proxies.http_clients);
+    let vars = std::mem::take(&mut proxies.sample.vars);
+    let master_id = worker.as_ref().map(|w| w.master_id.clone());
+    let startup_log = Arc::new(OnceLock::new());
+    let shown_log = startup_log.clone();
+    let planned = plan.declared();
+    let child_boot = input.boot;
+    let setup = Setup {
+        netns,
+        http_clients,
+        acme,
+        master_id,
+        startup_log,
+        early_logs: Vec::new(),
+        process: info,
+        developer: Default::default(),
+        tls,
+        global: global.clone(),
+        vars,
+        patterns: Vec::new(),
+        http_errors,
+        userlists,
+        hardening: hardening.clone(),
+        caches,
+        fcgi_apps,
+        default_filters,
+        proxies: list,
+        runtime: None,
+        env: env.clone(),
+        hostname,
+        mailers,
+        lua_filters,
+        threads: places,
+        sockets: Vec::new(),
+        max_conn,
+        max_fd: i32::try_from(limits.maxsock).ok(),
+        local_time: process::local_time,
+        child_setup: Arc::new(process::child_setup(child_boot, false)),
+        lua: Vec::new(),
+        quiet: diag.quiet && !diag.verbose,
+        traces: options.debug && (!diag.quiet || diag.verbose),
+        log_sections,
+        peers,
+        resolvers,
+        old_processes: options.old_pids.len(),
+        on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
+        on_threads_started: Box::new(|| {}),
+        seed: process::random_seed(),
+    };
+    let mut served = match hap_proxy::boot(setup, planned) {
+        Ok(served) => served,
+        Err(error) => {
+            diag.warning(error);
+            return 1;
+        }
+    };
+    served.stop(&proxies.stopped);
+    if let Some(states) = lua {
+        let aside = diag.aside();
+        let patterns = &mut proxies.sample.patterns;
+        let mut loader = hap_config::global::Loader::new(diag, &process::Host, &global, patterns);
+        if let Err(failed) = served.post_init(states, &mut loader, aside) {
+            for error in failed.errors {
+                diag.alert(error);
+            }
+            return 1;
+        }
+        diag.settle();
+    }
+    // What a `register_init` function has stopped never listens.
+    plan.stop(|proxy| served.stopped(proxy));
     let mut needed = Needed {
         network: global.net_admin_needed,
         system: global.sys_admin_needed,
@@ -297,12 +432,11 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
             }
         }
     }
-    let max_conn = u32::try_from(limits.maxconn).unwrap_or(0);
     let Some(bound) = listeners::bind_all(
         &global,
-        (&proxies.list, &forwards, &peers.list),
+        plan,
         &mut old_sockets,
-        (max_conn, limits.maxsock),
+        limits.maxsock,
         &mut old,
         program,
         diag,
@@ -315,7 +449,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         worker.forget_old();
     }
     // A worker always has its `master-socket`.
-    if listening == proxies.check_sockets() && worker.is_none() {
+    if listening == listening_on_checks && worker.is_none() {
         diag.alert(main(
             "No enabled listener found (check for 'bind' directives) ! Exiting.",
         ));
@@ -453,16 +587,6 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
-    let places: Vec<ThreadInfo> = layout
-        .iter()
-        .enumerate()
-        .map(|(index, &(group, _))| ThreadInfo { index, group })
-        .collect();
-    let restrict = Restrictions {
-        cpus,
-        new_privileges: global.insecure_setuid,
-        forks: global.insecure_fork,
-    };
     // C refuses a descriptor numbered from `maxsock` up. Ours holds more than
     // C does before the first connection: each thread has a descriptor of its
     // own for every socket it accepts on, and three for its event loop besides
@@ -482,58 +606,23 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         let names = listeners::environment_list(command_sockets.into_iter().map(|(_, r)| r));
         let _ = env.set(b"HAPROXY_CLI", &names, true);
     }
-    let restrict = Arc::new(restrict);
-    let on_thread = restrict.clone();
-    let after = restrict.clone();
-    let restrict_first = restrict.clone();
-    // What the descriptor limit was set to.
-    let ulimit_n = match input.ulimit_n {
-        0 => limits.maxsock,
-        n => i64::from(n),
-    };
     let info = ProcessInfo {
         ulimit_n: u64::try_from(ulimit_n).unwrap_or(0),
-        max_sockets: u64::try_from(limits.maxsock).unwrap_or(0),
-        max_pipes: u32::try_from(limits.max_pipes).unwrap_or(0),
-        hard_max_conn: max_conn,
-        memory_mb: u64::try_from(input.memory).unwrap_or(0),
         warnings: diag.warnings(),
         boot_ms: booting.elapsed().as_millis() as u64,
+        ..info
     };
     let developer = post_mortem.report();
-    tls.connections
-        .limit
-        .store(limits.max_ssl_conn, Ordering::Relaxed);
     let patterns = proxies.sample.patterns.files().to_vec();
     hap_sample::pattern::number_files(&patterns);
-    let default_filters = proxies.default_filters();
-    let log_sections = hap_proxy::LogSections {
-        traces,
-        sinks: std::mem::take(&mut proxies.sample.sinks),
-        rings,
-        forwards,
-        profiles: log_profiles,
-        loggers,
-        applications: fcgi_apps
-            .list
-            .iter()
-            .flat_map(|a| a.loggers.clone())
-            .collect(),
-    };
-    let list = std::mem::take(&mut proxies.list);
-    let http_clients = std::mem::take(&mut proxies.http_clients);
-    let vars = std::mem::take(&mut proxies.sample.vars);
     let runtime = hap_config::dynamic::Runtime::new(
         proxies,
         global.clone(),
         env.clone(),
         facts,
         Box::new(process::Host),
-        hardening.clone(),
+        hardening,
     );
-    let master_id = worker.as_ref().map(|w| w.master_id.clone());
-    let startup_log = Arc::new(OnceLock::new());
-    let shown_log = startup_log.clone();
     let invoked = String::from_utf8_lossy(invoked).into_owned();
     let on_threads_started: Box<dyn FnOnce()> = match worker {
         Some(worker) => Box::new(move || {
@@ -550,55 +639,24 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
             Box::new(move || after.seal_process())
         }
     };
-    let setup = Setup {
-        netns,
-        http_clients,
-        acme,
-        master_id,
-        startup_log,
-        early_logs: std::mem::take(&mut diag.held_logs),
-        process: info,
-        developer,
-        tls,
-        global,
-        vars,
-        patterns,
-        http_errors,
-        userlists,
-        hardening,
-        caches,
-        fcgi_apps,
-        default_filters,
-        proxies: list,
+    let quiet = diag.quiet && !diag.verbose;
+    let late = hap_proxy::Late {
+        env: Some(env),
+        process: Some(info),
+        developer: Some(developer),
+        patterns: Some(patterns),
         runtime: Some(Box::new(runtime)),
-        env,
-        hostname,
-        mailers,
-        threads: places,
-        sockets: bound,
-        max_conn,
         max_fd: i32::try_from(limits.maxsock + extra as i64).ok(),
-        local_time: process::local_time,
-        child_setup: Arc::new(process::child_setup(
-            input.boot,
-            diag.quiet && !diag.verbose,
-        )),
-        lua,
-        quiet: diag.quiet && !diag.verbose,
-        traces: options.debug && (!diag.quiet || diag.verbose),
-        log_sections,
-        peers,
-        resolvers,
-        old_processes: options.old_pids.len(),
-        on_thread_start: Arc::new(move |thread| on_thread.enter_thread(thread)),
-        on_threads_started,
-        seed: process::random_seed(),
+        child_setup: Some(Arc::new(process::child_setup(child_boot, quiet))),
+        quiet: Some(quiet),
+        traces: Some(options.debug && (!diag.quiet || diag.verbose)),
+        on_threads_started: Some(on_threads_started),
     };
     // C's first thread binds itself before it creates the others: a thread
     // without processors of its own keeps those of thread 1, as does the one
     // `/proc/<pid>` shows.
     restrict_first.bind(0);
-    hap_proxy::serve(setup, &mut |message| diag.warning(message))
+    served.serve(late, bound, &mut |message| diag.warning(message))
 }
 
 /// What C says when no poller could be used. Its figures are those of
@@ -618,40 +676,40 @@ fn no_poller(maxconn: i32, maxsock: i64) -> String {
     )
 }
 
-/// Loads the scripts of the other threads and runs the `register_init` functions. `None` ends the start.
-fn start_lua(
-    states: Option<hap_lua::api::States>,
+/// `new` of the `filter` lines whose filters `lua-load` registered, which C runs with the other checks of
+/// the configuration. `None` ends the start.
+fn start_filters(
+    states: Option<&mut hap_lua::api::States>,
+    proxies: &[hap_config::proxy::Proxy],
     global: &Global,
     patterns: &mut hap_sample::pattern::PatternStore,
-    env: &Environment,
-    threads: usize,
     diag: &mut Diagnostics,
-) -> Option<Vec<hap_lua::api::State>> {
-    let Some(mut states) = states else {
+) -> Option<Vec<hap_proxy::StartedFilter>> {
+    let Some(states) = states else {
         return Some(Vec::new());
     };
-    // `lua-load` has one state for every thread, which needs one table of descriptors.
-    if states.shares_a_state()
-        && global.no_effect.fd_tables_per_thread_group
-        && global.thread_groups.len() > 1
-    {
-        diag.alert_unterminated(
-            "tune.fd.tables per-thread-groups is incompatible with lua-load, please use lua-load-per-thread",
-        );
-        return None;
-    }
-    crate::lua::set_environment(env);
-    states.set_settings(global.lua.settings());
-    let mut loader = hap_config::global::Loader::new(diag, &process::Host, global, patterns);
-    match states.post_init(threads, &mut loader) {
-        Ok(states) => Some(states),
-        Err(failed) => {
-            for error in failed.errors {
-                diag.alert(error);
+    let mut started = Vec::new();
+    for (at, proxy) in proxies.iter().enumerate().filter(|(_, p)| !p.disabled) {
+        for (number, filter) in proxy.filters.all.iter().enumerate() {
+            let FilterConfig::Lua(config) = &filter.config else {
+                continue;
+            };
+            let mut loader =
+                hap_config::global::Loader::new(diag, &process::Host, global, patterns);
+            match states.init_shared_filter(&config.name, &config.args, &mut loader) {
+                None => {}
+                Some(Ok(conf)) => started.push(((at, number), conf)),
+                Some(Err(error)) => {
+                    let text = [b"Lua filter '", &config.name[..], b"' : ", &error].concat();
+                    diag.alert_unterminated(text);
+                    let name = String::from_utf8_lossy(&proxy.name);
+                    diag.alert(format!("Failed to initialize filters for proxy '{name}'."));
+                    return None;
+                }
             }
-            None
         }
     }
+    Some(started)
 }
 
 /// The content of the `tls-ticket-keys` files.

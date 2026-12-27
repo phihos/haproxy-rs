@@ -17,6 +17,8 @@ pub struct CertificateUpdate {
 }
 
 /// A string as C reads it, up to its first NUL.
+const UNDER_LOCK: &[u8] = b"CertCache already under lock";
+
 fn text(lua: &Lua, value: Value) -> Option<Vec<u8>> {
     match value {
         Value::Int(_) | Value::Float(_) => Some(lua.number_text(value).into_bytes()),
@@ -59,7 +61,14 @@ fn set(lua: &mut Lua, data: &Shared) -> Outcome {
     let data_of = data.clone();
     Ok(Action::Host(Box::new(move |lua, host| {
         if let Err(why) = host.set_certificate(&update) {
-            return Err(lua.error_from_host(why));
+            // C says where it was called from for the lock alone (`luaL_error`, else `lua_error`).
+            if why == UNDER_LOCK {
+                return Err(lua.error_from_host(why));
+            }
+            return Err(match lua.intern_collecting(&why) {
+                Ok(value) => lua.raise(value),
+                Err(error) => error,
+            });
         }
         if !waits {
             return Ok(Action::Return(0));

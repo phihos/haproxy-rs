@@ -604,6 +604,8 @@ pub struct Proxies {
     pub(crate) tcpchecks: Option<TcpChecks>,
     /// The proxy of the HTTP client, which no listing of the others has.
     pub http_clients: Vec<Proxy>,
+    /// Those a script has stopped while it was loaded, which never listen or check.
+    pub stopped: Vec<usize>,
 }
 
 impl Proxies {

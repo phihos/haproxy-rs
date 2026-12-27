@@ -187,7 +187,11 @@ fn pass_on(
     let before = state.servers[number].settings();
     let warming = before.warming;
     let (events, passed, requeued) = state::apply(proxy, state, number, change, &cause);
-    for event in events {
+    let booting = shared.lua.booting();
+    for event in events
+        .into_iter()
+        .filter(|e| !(booting && e.unsaid_at_start))
+    {
         let logged = event.logged.as_deref();
         announce(
             shared,
@@ -198,7 +202,8 @@ fn pass_on(
             logged,
         );
     }
-    if warming.is_none() && state.servers[number].settings().warming.is_some() {
+    // Those which warm up at start get their task with the threads.
+    if !booting && warming.is_none() && state.servers[number].settings().warming.is_some() {
         schedule::warm_up(shared.clone(), (at, number));
     }
     if shared.lua.events.wanted() {

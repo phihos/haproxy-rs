@@ -9,8 +9,10 @@ use hap_core::ip::format_ip;
 use hap_lua::api::{MailersInfo, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, World};
 use hap_stick::Table;
 
+use crate::diag::Diagnostics;
 use crate::proxy::server::{STATIC_WEIGHTS, max_conn_request, weight_request};
-use crate::proxy::{Caps, Proxy};
+use crate::proxy::{Caps, Proxies, Proxy};
+use hap_core::msg;
 
 struct ParsedServer {
     info: Mutex<ServerInfo>,
@@ -32,6 +34,8 @@ pub(super) struct Parsed {
     proxies: Vec<ParsedProxy>,
     /// What `set_maxconn` of the script has changed, for the configuration to take.
     changed: Arc<Mutex<Vec<Limits>>>,
+    /// The proxies the script has stopped.
+    stopped: Arc<Mutex<Vec<usize>>>,
 }
 
 fn server(server: &crate::proxy::server::Server) -> ParsedServer {
@@ -109,19 +113,40 @@ impl Parsed {
     /// The world, and what [`Parsed::apply`] takes after the script has run.
     pub(super) fn of(proxies: &[Proxy], bufsize: u32) -> (Arc<dyn World>, Changes) {
         let changed = Arc::new(Mutex::new(Vec::new()));
+        let stopped = Arc::new(Mutex::new(Vec::new()));
         let world = Arc::new(Parsed {
             proxies: proxies.iter().map(|p| proxy(p, bufsize)).collect(),
             changed: changed.clone(),
+            stopped: stopped.clone(),
         });
-        (world, Changes(changed))
+        (world, Changes(changed, stopped))
     }
 }
 
 /// What a script has changed of the sections read so far.
-pub(super) struct Changes(Arc<Mutex<Vec<Limits>>>);
+pub(super) struct Changes(Arc<Mutex<Vec<Limits>>>, Arc<Mutex<Vec<usize>>>);
 
 impl Changes {
-    pub(super) fn apply(&self, proxies: &mut [Proxy]) {
+    pub(super) fn apply(&self, sections: &mut Proxies, diag: &mut Diagnostics) {
+        let proxies = &mut sections.list;
+        // A proxy stopped before it listens is never checked; C says it for a frontend.
+        for &at in self.1.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+            let proxy = &mut proxies[at];
+            if proxy.disabled || sections.stopped.contains(&at) {
+                continue;
+            }
+            sections.stopped.push(at);
+            if proxy.caps.contains(Caps::FE) {
+                diag.warning(msg!(
+                    "Proxy {} stopped (cumulated conns: FE: 0, BE: 0).",
+                    proxy.name
+                ));
+            }
+            for server in &mut proxy.servers {
+                server.settings.check.enabled = false;
+                server.settings.agent.enabled = false;
+            }
+        }
         for &((proxy, server), (max_conn, min_conn)) in
             self.0.lock().unwrap_or_else(PoisonError::into_inner).iter()
         {
@@ -133,9 +158,15 @@ impl Changes {
 }
 
 impl World for Parsed {
-    // C: a proxy which does not listen yet is not paused or resumed, and has no streams. `stop` is refused.
-    fn proxy_command(&self, _: usize, command: ProxyCommand) -> bool {
-        command != ProxyCommand::Stop
+    // C: a proxy which does not listen yet is not paused or resumed, and has no streams.
+    fn proxy_command(&self, at: usize, command: ProxyCommand) -> bool {
+        if command == ProxyCommand::Stop {
+            self.stopped
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(at);
+        }
+        true
     }
 
     fn proxies(&self) -> Vec<usize> {

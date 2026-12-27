@@ -586,7 +586,10 @@ pub(crate) fn update_address(
     let Some(changes) = resolvers::differences(shared, server, target) else {
         return b"nothing changed".to_vec();
     };
-    if later {
+    if later && shared.lua.booting() {
+        // No task runs yet.
+        shared.lua.defer_address(server, target);
+    } else if later {
         let shared = shared.clone();
         tokio::task::spawn_local(async move {
             resolvers::change_address(&shared, server, target, false);
@@ -597,6 +600,16 @@ pub(crate) fn update_address(
         warn_of_equal_cookies(shared, server, true);
     }
     format!("{changes} by '{by}'").into_bytes()
+}
+
+/// The change which [`update_address`] has left for later.
+pub(crate) fn change_address(
+    shared: &Arc<Shared>,
+    server: (usize, usize),
+    target: resolvers::Target,
+) {
+    resolvers::change_address(shared, server, target, false);
+    warn_of_equal_cookies(shared, server, true);
 }
 
 /// `srv_update_check_addr_port`: where the checks of a server go.

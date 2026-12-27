@@ -21,6 +21,7 @@ use hap_config::bind::AccessLevel;
 
 use super::command::{Args, Client, Command, Reply, Severity, error};
 use state::Lock;
+pub(crate) use state::keep_locked;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(

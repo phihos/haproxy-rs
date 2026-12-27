@@ -1,7 +1,7 @@
 //! All diagnostics of start-up, in C's format. Nothing else reports problems.
 
 use hap_core::msg;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::rc::Rc;
@@ -111,7 +111,9 @@ pub struct Diagnostics {
     pub prefix: Option<&'static str>,
     /// What goes in front of the next message only (`usermsgs_ctx`).
     context: Option<Vec<u8>>,
-    exec_path_shown: bool,
+    exec_path_shown: Rc<Cell<bool>>,
+    /// What an [`Aside`] has said, which the log has not taken yet.
+    said_aside: Rc<RefCell<Vec<Vec<u8>>>>,
     /// The message being written has no newline.
     unterminated: bool,
     warned: bool,
@@ -133,7 +135,8 @@ impl Diagnostics {
             zero_warning: false,
             prefix: None,
             context: None,
-            exec_path_shown: false,
+            exec_path_shown: Rc::default(),
+            said_aside: Rc::default(),
             unterminated: false,
             held_logs: Vec::new(),
             warned: false,
@@ -263,15 +266,29 @@ impl Diagnostics {
     }
 
     fn show_exec_path(&mut self) {
-        if self.exec_path_shown {
+        if self.exec_path_shown.replace(true) {
             return;
         }
-        self.exec_path_shown = true;
-        let version = msg!("haproxy version is {}", hap_core::version::version());
-        self.print_bare("NOTICE", version.as_slice());
-        if let Some(path) = &self.exec_path {
-            let message = [&b"path to executable is "[..], path].concat();
+        let notices: Vec<_> = exec_path_notices(self.exec_path.as_deref()).collect();
+        for message in notices {
             self.print_bare("NOTICE", &message);
+        }
+    }
+
+    /// Where what else speaks during start-up, while these diagnostics are lent out, says it.
+    pub fn aside(&self) -> Aside {
+        Aside {
+            shown: self.exec_path_shown.clone(),
+            said: self.said_aside.clone(),
+            exec_path: self.exec_path.clone(),
+            silent: self.silent(),
+        }
+    }
+
+    /// Takes into the log what an [`Aside`] has said.
+    pub fn settle(&mut self) {
+        for line in self.said_aside.take() {
+            self.log.push(line);
         }
     }
 
@@ -290,6 +307,7 @@ impl Diagnostics {
     }
 
     fn emit(&mut self, label: &str, prefix: Option<&str>, message: &[u8]) {
+        self.settle();
         let tag = format!("[{label}]");
         // Asked each time: daemon mode writes from a forked process.
         let pid = std::process::id();
@@ -313,6 +331,47 @@ impl Diagnostics {
                 line.push(b'\n');
             }
             self.print_err(line);
+        }
+    }
+}
+
+fn exec_path_notices(exec_path: Option<&[u8]>) -> impl Iterator<Item = Vec<u8>> {
+    let version = msg!("haproxy version is {}", hap_core::version::version());
+    let path = exec_path.map(|path| [&b"path to executable is "[..], path].concat());
+    std::iter::once(version.as_slice().to_vec()).chain(path)
+}
+
+/// `print_message()` while starting, for what has no hold of [`Diagnostics`]: the same notices before the
+/// first message, on the standard error, and into the same log.
+#[derive(Debug)]
+pub struct Aside {
+    shown: Rc<Cell<bool>>,
+    said: Rc<RefCell<Vec<Vec<u8>>>>,
+    exec_path: Option<Vec<u8>>,
+    silent: bool,
+}
+
+impl Aside {
+    /// Says `message`, without its line feed, as a `label` of `ALERT`, `WARNING` or `NOTICE`.
+    pub fn say(&self, label: &str, message: &[u8]) {
+        if label != "NOTICE" && !self.shown.replace(true) {
+            for notice in exec_path_notices(self.exec_path.as_deref()) {
+                self.line("NOTICE", &notice);
+            }
+        }
+        self.line(label, message);
+    }
+
+    fn line(&self, label: &str, message: &[u8]) {
+        let tag = format!("[{label}]");
+        let pid = std::process::id();
+        let mut line = format!("{tag:<10} ({pid}) : ").into_bytes();
+        line.extend_from_slice(message);
+        self.said.borrow_mut().push(line.clone());
+        if !self.silent {
+            line.push(b'\n');
+            // Without a standard error there is nobody to tell.
+            let _ = std::io::stderr().lock().write_all(&line);
         }
     }
 }

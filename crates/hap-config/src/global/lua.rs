@@ -192,6 +192,13 @@ impl<'a> Loader<'a> {
     }
 }
 
+impl Loader<'_> {
+    /// The lines logged for the loggers since this was last asked.
+    pub fn take_held(&mut self) -> Vec<(u8, Vec<u8>)> {
+        std::mem::take(&mut self.diag.held_logs)
+    }
+}
+
 impl Host for Loader<'_> {
     fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
         lookup_name(self.patterns.files(), name).cloned()
@@ -378,7 +385,7 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
     } else {
         states.load(words, &mut loader)
     };
-    changes.apply(&mut context.proxies.list);
+    changes.apply(context.proxies, context.diag);
     context.proxies.sample.keywords = Arc::new(states.keywords().clone());
     let names = states.filter_names();
     context.proxies.sample.lua_filters = names

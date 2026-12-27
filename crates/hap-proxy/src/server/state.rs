@@ -339,6 +339,8 @@ pub struct Event {
     pub message: Vec<u8>,
     /// What the `log` lines say where it is not `message`.
     pub logged: Option<Vec<u8>>,
+    /// C says nothing of it while the process starts (`MODE_STARTING`).
+    pub unsaid_at_start: bool,
 }
 
 const EMERG: u8 = 0;
@@ -683,8 +685,11 @@ pub fn apply(
             level,
             message,
             logged: None,
+            unsaid_at_start: false,
         });
     };
+    // Whether what this change says of maintenance or drain is kept back while the process starts.
+    let mut starting_up = false;
     let was_stopping = before.operational == Operational::Stopping || before.drain;
     let stopped = after.operational == Operational::Stopped;
     let up = if stopped { "DOWN" } else { "UP" };
@@ -713,6 +718,7 @@ pub fn apply(
         Change::Maint(true) | Change::InheritedMaint(true) | Change::ResolveMaint(true)
             if !before.maint =>
         {
+            starting_up = true;
             let forced = after.forced_maint;
             if before.operational == Operational::Stopped {
                 let via = tracked(forced);
@@ -807,6 +813,7 @@ pub fn apply(
         match (before.drain, after.drain) {
             (false, true) => {
                 let via = tracked(after.forced_drain);
+                starting_up = true;
                 say(
                     NOTICE,
                     msg!(
@@ -852,6 +859,11 @@ pub fn apply(
         }
         counters.last_change = now_seconds;
         counters.loaded_change = None;
+    }
+    if starting_up {
+        for event in &mut events {
+            event.unsaid_at_start = true;
+        }
     }
     count_backend(proxy, state, had, &mut events);
     // Trackers follow a change of state, or one of the flags which hold them.
@@ -903,6 +915,7 @@ fn count_backend(proxy: &Proxy, state: &ProxyState, had: (u32, u32), events: &mu
                 kind(proxy),
                 proxy.name
             )),
+            unsaid_at_start: true,
         });
     } else if count(had) == 0 && count(now) != 0 {
         let now_seconds = epoch_seconds();
@@ -968,6 +981,7 @@ pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &[u8]) -> (bool, 
             msg!(" via {}", via)
         };
         Event {
+            unsaid_at_start: false,
             alert: false,
             level: NOTICE,
             message: msg!(

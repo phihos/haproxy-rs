@@ -51,7 +51,7 @@ mod log;
 mod lua;
 mod ocsp;
 mod peers;
-pub use lua::{Mailers, config_world, mailers};
+pub use lua::{Mailers, StartedFilter, config_world, mailers};
 mod persistence;
 mod quic;
 mod resolvers;
@@ -78,7 +78,7 @@ mod watchdog;
 
 use hap_core::netns::Netns;
 use hap_core::slots::Slots;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -223,6 +223,8 @@ pub struct Setup {
     pub lua: Vec<hap_lua::api::State>,
     /// What `get_mailers` says of each proxy.
     pub mailers: lua::Mailers,
+    /// The `new` of the filter lines of `lua-load`, which has run.
+    pub lua_filters: Vec<StartedFilter>,
     /// The filters of the named `defaults` sections, which the CLI shows.
     pub default_filters: Vec<(Vec<u8>, hap_config::filters::Filters)>,
     /// The master's `HAPROXY_MASTER_ID`, in master-worker mode.
@@ -540,9 +542,6 @@ fn accepting_threads(
         .collect()
 }
 
-/// What the threads share, and the sockets each of them accepts from.
-type Prepared = (Arc<Shared>, Vec<(Socket, Receiver)>);
-
 /// The server, its name as written and `nbconn` of a `bind rhttp@` line.
 /// Start-up has checked that it can be had.
 fn reverse_of(shared: &Shared, owner: Owner) -> Option<(Place, Vec<u8>, u32)> {
@@ -582,12 +581,10 @@ fn guid_of(
 
 /// The `bind` lines, as frontend and place in it, of whose listeners none has
 /// the line's `id`.
-fn lost_ids(
-    sockets: &[(Owner, Option<Receiver>, Option<Member>)],
-) -> std::collections::HashSet<(usize, usize)> {
+fn lost_ids(planned: &[Planned]) -> std::collections::HashSet<(usize, usize)> {
     let mut lost = std::collections::HashSet::new();
     let mut kept = std::collections::HashSet::new();
-    for &(owner, _, member) in sockets {
+    for &Planned { owner, member, .. } in planned {
         if let Owner::Frontend { proxy, bind } = owner {
             match member {
                 Some(member) if !member.keeps_id => lost.insert((proxy, bind)),
@@ -613,26 +610,90 @@ fn luid(taken: &mut std::collections::HashSet<u32>, id: Option<u32>, previous: u
     number
 }
 
-/// The shared state and the sockets as the threads take them.
-fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String> {
+/// A listener which has no socket yet: where it will listen.
+pub struct Planned {
+    pub owner: Owner,
+    pub endpoint: Endpoint,
+    pub member: Option<Member>,
+    /// `bind rhttp@`, which never has a socket.
+    pub reverse: bool,
+}
+
+impl Planned {
+    fn of(sockets: &[(Owner, Option<Receiver>, Option<Member>)]) -> Vec<Planned> {
+        let planned = sockets.iter().map(|(owner, receiver, member)| Planned {
+            owner: *owner,
+            endpoint: receiver.as_ref().map_or_else(
+                || Endpoint {
+                    address: Address::Rhttp,
+                    port: 0,
+                    mptcp: false,
+                    datagram: false,
+                },
+                |r| r.endpoint().clone(),
+            ),
+            member: *member,
+            reverse: receiver.is_none(),
+        });
+        planned.collect()
+    }
+}
+
+/// What the threads share, before anything listens: C runs `register_init` here, with the proxies, the
+/// servers, the tables and the certificates made, and no socket bound.
+pub struct Booting {
+    shared: Arc<Shared>,
+    /// Which threads are to have each listener's socket, by the listener's place.
+    members: Vec<Option<Member>>,
+    threads: Vec<ThreadInfo>,
+    /// What [`Booting::serve`] takes.
+    setup: Setup,
+    /// The states of the scripts, once [`Booting::post_init`] has run.
+    states: Option<Vec<hap_lua::api::State>>,
+}
+
+/// What start-up only has once the sockets are bound and the process is restricted. What is `None` stays
+/// as [`boot`] took it from the [`Setup`].
+#[derive(Default)]
+pub struct Late {
+    pub env: Option<Environment>,
+    pub process: Option<ProcessInfo>,
+    pub developer: Option<Developer>,
+    pub patterns: Option<Vec<Arc<PatternFile>>>,
+    pub runtime: Option<Box<hap_config::dynamic::Runtime>>,
+    pub max_fd: Option<i32>,
+    pub child_setup: Option<ChildSetup>,
+    pub quiet: Option<bool>,
+    pub traces: Option<bool>,
+    pub on_threads_started: Option<Box<dyn FnOnce()>>,
+}
+
+/// Makes what the threads share. `planned` are the listeners in the order of the configuration.
+pub fn boot(mut setup: Setup, planned: Vec<Planned>) -> Result<Booting, String> {
+    filters::bwlim::start_clock();
+    let threads = std::mem::take(&mut setup.threads);
     let mut global = std::mem::take(&mut setup.global);
     // Rules never get more than half of a buffer (`init`).
     let half = i32::try_from(global.tune.bufsize / 2).unwrap_or(i32::MAX);
     global.tune.max_rewrite = global.tune.max_rewrite.min(half);
-    let mut shared = shared(setup, global, threads);
+    let mut shared = shared(&mut setup, global, &threads);
     let mut numbers = vec![0_u32; shared.proxies.len()];
     // What each frontend's lines ask for, and what has been given
     // (`listener_get_next_id`).
     let mut taken = vec![std::collections::HashSet::new(); shared.proxies.len()];
     // An `id` which none of its line's listeners keeps is free for others.
-    let lost = lost_ids(&setup.sockets);
+    let lost = lost_ids(&planned);
     let mut command_sockets = 0;
-    let mut sockets = Vec::new();
-    let load: rhttp::Load = threads.iter().map(|_| AtomicU32::new(0)).collect();
     // How many listeners each `bind` line has had (`guid_idx`).
     let mut of_line = std::collections::HashMap::new();
-    for (owner, receiver, member) in std::mem::take(&mut setup.sockets) {
-        let accepting = accepting_threads(&shared, owner, member, threads);
+    let mut members = Vec::new();
+    for planned in planned {
+        let Planned {
+            owner,
+            endpoint,
+            member,
+            reverse,
+        } = planned;
         let (limit, number) = match owner {
             Owner::Frontend { proxy, bind } => {
                 let binds = &shared.proxies[proxy].binds;
@@ -662,50 +723,23 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
                 (line.max_conn, line.id.unwrap_or(bind as u32 + 1))
             }
         };
-        let connections = Arc::new(AtomicU32::new(0));
         // A `bind rhttp@` line has no socket: `nbconn` is its limit.
-        let reverse = receiver
-            .is_none()
-            .then(|| reverse_of(&shared, owner))
-            .flatten();
-        let limit = reverse.as_ref().map_or(limit, |&(_, _, wanted)| wanted);
-        let socket = Socket::new(
-            owner,
-            shared.listeners.len(),
-            connections.clone(),
-            limit,
-            accepting,
-        );
-        let endpoint = receiver.as_ref().map_or_else(
-            || Endpoint {
-                address: Address::Rhttp,
-                port: 0,
-                mptcp: false,
-                datagram: false,
-            },
-            |r| r.endpoint().clone(),
-        );
-        let held = receiver.as_ref().and_then(|r| r.try_clone().ok());
-        let netns = receiver.as_ref().and_then(|r| r.options().netns.clone());
-        if let Some(receiver) = receiver {
-            sockets.push((socket, receiver));
-        } else if let Some((place, name, wanted)) = reverse
-            && let Owner::Frontend { proxy, bind } = owner
-        {
-            let of = (proxy, bind);
-            let to = (place, name);
-            let listener = rhttp::Listener::new(socket, of, to, wanted, load.clone());
-            shared.reverse.push(Arc::new(listener));
-        }
+        let wanted = reverse.then(|| reverse_of(&shared, owner)).flatten();
+        let limit = wanted.as_ref().map_or(limit, |&(_, _, wanted)| wanted);
+        let netns = match owner {
+            Owner::Frontend { proxy, bind } => shared.proxies[proxy].binds[bind].namespace.clone(),
+            _ => None,
+        };
         let guid = guid_of(&shared, owner, &mut of_line);
+        members.push(member);
         shared.listeners.push(ListenerState {
             guid,
             owner,
             endpoint,
             number,
-            socket: Mutex::new(held),
+            socket: Mutex::new(None),
             counters: Mutex::default(),
-            connections,
+            connections: Arc::new(AtomicU32::new(0)),
             max_connections: limit,
             suspended: AtomicBool::new(false),
             netns,
@@ -719,53 +753,227 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
     stats_file::load(&shared, &preload);
     let shared = Arc::new(shared);
     shared.logs.attach(&shared);
-    Ok((shared, sockets))
-}
-
-/// Serves until the process is told to stop and its connections have ended.
-/// `warn` shows a warning as start-up does. Returns the exit code.
-pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
-    filters::bwlim::start_clock();
-    runtime::block_signals();
-    let on_thread_start = setup.on_thread_start.clone();
-    let threads = std::mem::take(&mut setup.threads);
-    let (shared, sockets) = match prepare(&mut setup, &threads) {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            warn(error);
-            return 1;
-        }
-    };
     for (level, line) in std::mem::take(&mut setup.early_logs) {
         let cut = &line[..line.len().min(shared.logs.size.saturating_sub(1))];
         shared.logs.send_global(level, cut, shared.local_time);
     }
-    shared
-        .lua
-        .attach(&shared, std::mem::take(&mut setup.mailers));
-    if shared.lua.init_filters(&shared, threads.len()).is_err() {
-        return 1;
+    Ok(Booting {
+        shared,
+        members,
+        threads,
+        setup,
+        states: None,
+    })
+}
+
+struct Attached {
+    shared: Arc<Shared>,
+    accepted: Vec<(Socket, Receiver)>,
+    threads: Vec<ThreadInfo>,
+    setup: Setup,
+}
+
+impl Booting {
+    /// Takes the sockets, in the order of the listeners, and serves until the process is told to stop and
+    /// its connections have ended. A listener of a proxy which has been stopped since has none. `setup`
+    /// gives what [`boot`] has left in it. `warn` shows a warning as start-up does.
+    /// `hlua_post_init()`: the states of the other threads, whose scripts `loader` serves, and the
+    /// `register_init` functions. `aside` takes what the process says meanwhile.
+    pub fn post_init(
+        &mut self,
+        states: hap_lua::api::States,
+        loader: &mut hap_config::global::Loader<'_>,
+        aside: hap_config::diag::Aside,
+    ) -> Result<(), hap_lua::api::PostInit> {
+        let mailers = self.setup.mailers.clone();
+        let threads = self.threads.len();
+        let done = lua::boot::post_init(&self.shared, mailers, states, threads, loader, aside)?;
+        self.states = Some(done);
+        Ok(())
     }
-    // Before the restrictions of `on_threads_started`.
-    let signals = match runtime::Signals::new() {
-        Ok(signals) => signals,
-        Err(error) => {
-            warn(format!("Cannot take signals: {error}"));
+
+    /// Stops, without a word, the proxies a script has stopped while it was loaded.
+    pub fn stop(&self, proxies: &[usize]) {
+        for &at in proxies {
+            if at < self.shared.states.len() {
+                self.shared.states[at].set_status(runtime::Status::Stopped);
+            }
+        }
+    }
+
+    /// Whether a script has stopped the proxy at `proxy`.
+    pub fn stopped(&self, proxy: usize) -> bool {
+        let states = &self.shared.states;
+        (proxy < states.len()) && states[proxy].status() == runtime::Status::Stopped
+    }
+
+    /// What the threads are to share and accept from, with the sockets in the order of the listeners,
+    /// and what is left of the [`Setup`].
+    fn attach(
+        self,
+        late: Late,
+        sockets: Vec<(Owner, Option<Receiver>, Option<Member>)>,
+    ) -> Result<Attached, &'static str> {
+        let Booting {
+            shared,
+            members,
+            threads,
+            mut setup,
+            states,
+        } = self;
+        // Nothing else holds it: what `register_init` had is weak.
+        let Some(mut shared) = Arc::into_inner(shared) else {
+            return Err("Cannot start: register_init has kept the process's state");
+        };
+        if let Some(env) = late.env {
+            shared.env = env;
+        }
+        if let Some(process) = late.process {
+            shared
+                .warnings
+                .fetch_add(process.warnings, Ordering::Relaxed);
+            shared.process = process;
+        }
+        if let Some(developer) = late.developer {
+            shared.developer = developer;
+        }
+        if let Some(patterns) = late.patterns {
+            shared.patterns = patterns;
+        }
+        if let Some(runtime) = late.runtime {
+            shared.runtime = Mutex::new(Some(runtime));
+        }
+        if let Some(max_fd) = late.max_fd {
+            shared.max_fd = Some(max_fd);
+        }
+        if let Some(child_setup) = late.child_setup {
+            shared.child_setup = child_setup;
+        }
+        if let Some(quiet) = late.quiet {
+            shared.quiet = quiet;
+        }
+        if let Some(traces) = late.traces {
+            shared.traces = traces;
+        }
+        let filters = std::mem::take(&mut setup.lua_filters);
+        // Without `post_init`, the states there are came with the `Setup`.
+        if let Some(states) = states {
+            shared.lua.adopt(states, filters);
+        }
+        let mut accepted = Vec::new();
+        let load: rhttp::Load = threads.iter().map(|_| AtomicU32::new(0)).collect();
+        let mut bound = sockets.into_iter();
+        for (at, &member) in members.iter().enumerate() {
+            let owner = shared.listeners[at].owner;
+            if let Owner::Frontend { proxy, .. } = owner
+                && shared.states[proxy].status() == runtime::Status::Stopped
+            {
+                continue;
+            }
+            let Some((_, receiver, _)) = bound.next() else {
+                break;
+            };
+            let accepting = accepting_threads(&shared, owner, member, &threads);
+            let listener = &shared.listeners[at];
+            let socket = Socket::new(
+                owner,
+                at,
+                listener.connections.clone(),
+                listener.max_connections,
+                accepting,
+            );
+            if let Some(receiver) = receiver {
+                let listener = &mut shared.listeners[at];
+                listener.endpoint = receiver.endpoint().clone();
+                listener.socket = Mutex::new(receiver.try_clone().ok());
+                listener.netns = receiver.options().netns.clone();
+                accepted.push((socket, receiver));
+            } else if let Some((place, name, wanted)) = reverse_of(&shared, owner)
+                && let Owner::Frontend { proxy, bind } = owner
+            {
+                let of = (proxy, bind);
+                let to = (place, name);
+                let listener = rhttp::Listener::new(socket, of, to, wanted, load.clone());
+                shared.reverse.push(Arc::new(listener));
+            }
+        }
+        shared.logs.detach();
+        let shared = Arc::new(shared);
+        shared.logs.attach(&shared);
+        setup.on_threads_started = match late.on_threads_started {
+            Some(started) => started,
+            None => setup.on_threads_started,
+        };
+        Ok(Attached {
+            shared,
+            accepted,
+            threads,
+            setup,
+        })
+    }
+
+    pub fn serve(
+        self,
+        late: Late,
+        sockets: Vec<(Owner, Option<Receiver>, Option<Member>)>,
+        warn: &mut dyn FnMut(String),
+    ) -> u8 {
+        runtime::block_signals();
+        let Attached {
+            shared,
+            accepted,
+            threads,
+            mut setup,
+        } = match self.attach(late, sockets) {
+            Ok(attached) => attached,
+            Err(error) => {
+                warn(error.into());
+                return 1;
+            }
+        };
+        let on_thread_start = setup.on_thread_start.clone();
+        shared
+            .lua
+            .attach(&shared, std::mem::take(&mut setup.mailers));
+        if shared.lua.init_filters(&shared, threads.len()).is_err() {
             return 1;
         }
-    };
-    // While there is one thread.
-    runtime::grow_descriptor_table();
-    let on_threads_started = std::mem::replace(&mut setup.on_threads_started, Box::new(|| {}));
-    let running = match runtime::start(&shared, &threads, sockets, on_thread_start) {
-        Ok(running) => running,
+        // Before the restrictions of `on_threads_started`.
+        let signals = match runtime::Signals::new() {
+            Ok(signals) => signals,
+            Err(error) => {
+                warn(format!("Cannot take signals: {error}"));
+                return 1;
+            }
+        };
+        // While there is one thread.
+        runtime::grow_descriptor_table();
+        let on_threads_started = std::mem::replace(&mut setup.on_threads_started, Box::new(|| {}));
+        let running = match runtime::start(&shared, &threads, accepted, on_thread_start) {
+            Ok(running) => running,
+            Err(error) => {
+                warn(format!("Cannot start the threads: {error}"));
+                return 1;
+            }
+        };
+        on_threads_started();
+        runtime::supervise(&shared, running, &signals);
+        filters::trace::deinitialized(shared.proxies.live().map(|(_, p)| p));
+        0
+    }
+}
+
+/// Serves until the process is told to stop and its connections have ended: [`boot`] and what follows it
+/// in one, for a [`Setup`] which has its sockets. `warn` shows a warning as start-up does. Returns the exit
+/// code.
+pub fn serve(mut setup: Setup, warn: &mut dyn FnMut(String)) -> u8 {
+    let sockets = std::mem::take(&mut setup.sockets);
+    let planned = Planned::of(&sockets);
+    match boot(setup, planned) {
+        Ok(booting) => booting.serve(Late::default(), sockets, warn),
         Err(error) => {
-            warn(format!("Cannot start the threads: {error}"));
-            return 1;
+            warn(error);
+            1
         }
-    };
-    on_threads_started();
-    runtime::supervise(&shared, running, &signals);
-    filters::trace::deinitialized(shared.proxies.live().map(|(_, p)| p));
-    0
+    }
 }

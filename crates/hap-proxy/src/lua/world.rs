@@ -206,6 +206,12 @@ thread_local! {
     static BUFFER: RefCell<Vec<Option<stats::Named>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// `STATS_LEN`: the columns of `show info` and `show stat` are filled into one array.
+fn columns() -> usize {
+    use crate::cli::stats::columns::INFO;
+    PROXY.len().max(INFO.len())
+}
+
 /// The world while the threads run.
 pub(super) struct Running {
     pub shared: Weak<Shared>,
@@ -260,7 +266,22 @@ impl World for Running {
     fn info(&self) -> Option<Vec<(&'static str, Stat)>> {
         use crate::cli::stats::{Value, columns::INFO, info};
         let shared = self.shared.upgrade()?;
-        let fields = info::fields(&shared, false).into_iter().zip(INFO);
+        let all = info::fields(&shared, false);
+        // `get_stats` fills the same columns, and finds what is left here.
+        BUFFER.with_borrow_mut(|buffer| {
+            buffer.clear();
+            buffer.resize(columns(), None);
+            for (column, field) in buffer.iter_mut().zip(&all) {
+                *column = field.as_ref().map(|field| match field.value().clone() {
+                    Value::S32(v) => stats::Named::Number(v.into()),
+                    Value::U32(v) => stats::Named::Number(v.into()),
+                    Value::U64(v) => stats::Named::Number(v.into()),
+                    Value::Float(v) => stats::Named::Number(v as i128),
+                    Value::Str(text) => stats::Named::Text(text),
+                });
+            }
+        });
+        let fields = all.into_iter().zip(INFO);
         let held = fields.filter_map(|(field, (name, _))| {
             let value = match field?.value().clone() {
                 Value::S32(v) => Stat::Signed(v.into()),
@@ -290,7 +311,7 @@ impl World for Running {
             _ => Some(stats::line_of(&shared, at, object)),
         };
         BUFFER.with_borrow_mut(|buffer| {
-            buffer.resize(PROXY.len(), None);
+            buffer.resize(columns(), None);
             for (column, value) in line.iter().flat_map(stats::written) {
                 buffer[column] = value;
             }
@@ -357,9 +378,11 @@ impl World for Running {
         let (Some(proxy), Some(state)) = (shared.proxies.get(at), shared.states.get(at)) else {
             return false;
         };
-        // A disabled or stopped proxy stays as it is, and only a frontend can be paused.
+        // A disabled or stopped proxy stays as it is, and only a frontend can be paused. One which does not
+        // listen yet has nothing to pause.
         let gone = proxy.disabled || state.status() == Status::Stopped;
         match command {
+            ProxyCommand::Pause | ProxyCommand::Resume if shared.lua.booting() => {}
             ProxyCommand::Pause if !gone && proxy.caps.contains(Caps::FE) => {
                 proxies::pause(&shared, at);
             }

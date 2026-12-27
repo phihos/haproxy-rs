@@ -133,6 +133,10 @@ impl Engine {
                 if (self.filter_state(name, state.saturating_sub(1)) == Some(0)) != (state == 0) {
                     continue;
                 }
+                // Start-up has made those of `lua-load`, and `add backend` needs its own.
+                if self.confs.read().contains_key(&(state, proxy, number)) {
+                    continue;
+                }
                 let early = thread.is_none();
                 let mut host = StartHost { shared, early };
                 let conf = self

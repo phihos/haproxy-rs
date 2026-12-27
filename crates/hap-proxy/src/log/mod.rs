@@ -330,6 +330,11 @@ impl Logs {
     }
 
     /// Lets the log backends find their servers.
+    /// Forgets what [`Logs::attach`] was told: the state moves once `register_init` has run.
+    pub fn detach(&mut self) {
+        self.shared = Default::default();
+    }
+
     pub fn attach(&self, shared: &Arc<Shared>) {
         // Set once, before anything runs.
         let _ = self.shared.set(Arc::downgrade(shared));

@@ -215,6 +215,7 @@ impl Proxying {
             early_logs: Vec::new(),
             resolvers: Default::default(),
             mailers: Vec::new(),
+            lua_filters: Vec::new(),
             tls: Default::default(),
             lua,
             vars: std::mem::take(&mut parser.proxies.sample.vars),
@@ -254,9 +255,14 @@ impl Proxying {
         let threads: Vec<ThreadInfo> = (0..threads)
             .map(|index| ThreadInfo { index, group: 0 })
             .collect();
-        let (shared, sockets) = prepare(&mut setup, &threads).expect("setup");
-        let running = runtime::start(&shared, &threads, sockets, setup.on_thread_start.clone())
-            .expect("threads");
+        setup.threads = threads.clone();
+        let sockets = std::mem::take(&mut setup.sockets);
+        let planned = crate::Planned::of(&sockets);
+        let booting = crate::boot(setup, planned).expect("setup");
+        let attached = booting.attach(Default::default(), sockets).expect("setup");
+        let shared = attached.shared;
+        let start = attached.setup.on_thread_start.clone();
+        let running = runtime::start(&shared, &threads, attached.accepted, start).expect("threads");
         Proxying {
             shared,
             running: Some(running),
