@@ -814,7 +814,6 @@ impl H2s {
             unheard: false,
             behind: false,
             asked: false,
-
             seen: Default::default(),
             upgrade: Vec::new(),
             readable: Default::default(),
