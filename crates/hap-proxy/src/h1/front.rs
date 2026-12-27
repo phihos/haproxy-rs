@@ -360,8 +360,13 @@ impl Request for H1Request<'_> {
         message: &mut Message,
         inactivity: Option<Duration>,
     ) -> Result<(), RequestError> {
+        // C reads while its buffer has room, so what is left of one read and
+        // what has come since go into one message.
         // The end of the client's side is left for the next read.
-        if self.held.is_some() && !self.parser.is_done() && !self.reader.buffer.is_empty() {
+        if (self.held.is_some() || self.parser.body_left().is_some())
+            && !self.parser.is_done()
+            && !self.reader.buffer.is_empty()
+        {
             tokio::select! {
                 biased;
                 read = self.reader.fill() => match read {

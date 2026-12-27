@@ -12,6 +12,10 @@ use tokio::time::{Instant, timeout, timeout_at};
 pub(crate) const BUFFER_HEADER: usize = 40;
 /// C: h1_recv
 const SMALL_REST: usize = 128;
+/// What C keeps free of each read: what a message of one block needs of the
+/// buffer besides its bytes (`HTX_BUF_OVERHEAD`). A body read in full then
+/// fills a message, and leaves nothing behind for one of its own.
+const READ_OVERHEAD: usize = BUFFER_HEADER + 16;
 
 /// Why nothing more came.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +107,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// Whether the buffer C would have, holding `used` bytes of a message
     /// besides, has no room for more.
     pub fn full(&self, used: usize) -> bool {
-        self.buffer.len() + used + BUFFER_HEADER >= self.capacity
+        self.buffer.len() + used + READ_OVERHEAD >= self.capacity
     }
 
     /// Reads once into the free room of the buffer and returns how much came.
@@ -114,6 +118,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         }
         let room = self
             .capacity
+            .saturating_sub(READ_OVERHEAD)
             .saturating_sub(self.buffer.len())
             .min(self.most);
         if room == 0 {

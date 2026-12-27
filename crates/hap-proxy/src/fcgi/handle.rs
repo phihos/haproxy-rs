@@ -129,6 +129,20 @@ pub(super) fn stdin_room(bufsize: usize, queued: usize, ends: bool) -> usize {
     free.saturating_sub(kept).clamp(1, MAX_CONTENT)
 }
 
+/// How much of `len` bytes at hand the next STDIN record takes. C packs a
+/// record into what a buffer with something in it has left only where all of it
+/// fits there, save the empty record which ends the body, and the buffer is
+/// hardly used or the data small; else it takes another buffer.
+/// C: fcgi_strm_send_stdin
+pub(super) fn stdin_take(bufsize: usize, queued: usize, len: usize, ends: bool) -> usize {
+    let whole = len.min(stdin_room(bufsize, 0, ends));
+    let small = queued <= bufsize / 4 || whole <= bufsize / 4;
+    if queued == 0 || whole + 8 > bufsize.saturating_sub(queued) || !small {
+        return whole;
+    }
+    whole.min(stdin_room(bufsize, queued, ends))
+}
+
 /// The text and port of an end of the client's connection.
 fn end(address: Option<SocketAddr>) -> (Vec<u8>, u16) {
     match address {
@@ -391,11 +405,8 @@ impl Handle {
             self.room(inactivity).await?;
             let mut conn = self.link.borrow_mut();
             let queued = conn.out.len() + conn.writing;
-            let (part, left) = rest.split_at(rest.len().min(stdin_room(
-                conn.bufsize,
-                queued,
-                ends_in_data,
-            )));
+            let take = stdin_take(conn.bufsize, queued, rest.len(), ends_in_data);
+            let (part, left) = rest.split_at(take);
             put_record(&mut conn.out, kind::STDIN, id, part);
             conn.wake.notify_one();
             rest = left;
