@@ -629,7 +629,9 @@ pub(super) const LATER: &[Fetch] = &[
         port(smp, ctx.server_connection().and_then(|c| c.destination))
     }),
     fetch("bc_reused", NONE, None, T::Bool, U::L4SRV, |_, smp, ctx| {
-        ctx.as_log().is_some_and(|log| {
+        // Of a stream only: the line of a session which has none says `-`.
+        let stream = ctx.termination_state().is_some();
+        ctx.as_log().filter(|_| stream).is_some_and(|log| {
             smp.set_bool(log.counts().reused);
             true
         })
