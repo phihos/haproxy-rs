@@ -2455,7 +2455,8 @@ async fn send_request(
                             filters.payload(Direction::Request, &mut taken, None, false)
                         };
                         message = Message::new(shared.message_capacity());
-                        given.map_err(UploadError::Filter)?
+                        let given = given.map_err(UploadError::Filter)?;
+                        given.map(|given| filters.pace(Direction::Request, given))
                     }
                     None => None,
                 };
@@ -3383,8 +3384,9 @@ async fn receive_response<'r>(
                     let given =
                         filters.payload(Direction::Response, &mut taken, Some(stream), closed);
                     stream.response = Message::new(capacity);
-                    filtered =
-                        given.map_err(|failed| ResponseError::Filter(failed, Stage::Body))?;
+                    filtered = given
+                        .map_err(|failed| ResponseError::Filter(failed, Stage::Body))?
+                        .map(|given| filters.pace(Direction::Response, given));
                 }
                 let more = match data_filters {
                     Some(_) => 0,

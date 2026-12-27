@@ -664,6 +664,18 @@ impl Chain {
         self.looked_again.take()
     }
 
+    /// For a caller which calls [`Chain::payload`] again while it is [`Chain::moved`]: of what that has given,
+    /// what is to be written now (see [`Sends`]).
+    pub fn pace(&self, direction: Direction, given: Message) -> Message {
+        let last = self.sent_end(direction) || self.torn(direction);
+        let flow = &mut self.state.borrow_mut().flows[side(direction)];
+        // A trailer field passed in part moves on with nothing to write.
+        let unwritten = flow.moved && given.is_empty();
+        let (now, writes) = flow.sends.pace(given, last);
+        flow.moved = writes || unwritten;
+        now
+    }
+
     /// Whether what [`Chain::payload`] has passed on cannot be written to an HTTP/1 peer (see [`Body::torn`]).
     pub fn torn(&self, direction: Direction) -> bool {
         self.state.borrow().flows[side(direction)].body.torn
@@ -812,6 +824,7 @@ impl Chain {
             let flow = &mut state.flows[side];
             flow.body = body;
             flow.passed = passed;
+            flow.moved = moved;
             let already = flow.sent_end;
             flow.sent_end |= complete;
             already
@@ -822,14 +835,6 @@ impl Chain {
         if complete {
             out.set_eom();
         }
-        // A trailer field passed in part moves on with nothing to write.
-        let unwritten = moved && out.is_empty();
-        let torn = self.torn(direction);
-        let (out, writes) = self.state.borrow_mut().flows[side]
-            .sends
-            .pace(out, complete || torn);
-        let moved = writes || unwritten;
-        self.state.borrow_mut().flows[side].moved = moved;
         if complete && !already {
             for &at in &list {
                 if let Some(filter) = self.filter(at) {
