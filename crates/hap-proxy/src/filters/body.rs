@@ -110,24 +110,29 @@ impl Body {
         if !self.data.is_empty() {
             return Ok(gone);
         }
-        let mut left = upto - gone;
+        // Nothing of the trailer section has been passed.
+        if upto == gone {
+            return Ok(gone);
+        }
+        // C's HTTP/1 multiplexer counts the whole of what it was given to write against the fields, the data
+        // in front of them included, and takes the end of the section with the last one which fits.
+        // C: h1_snd_buf, h1_make_trailers
+        let mut left = upto;
         let mut whole = 0;
         for block in &self.trailers {
-            let Some(rest) = left.checked_sub(size(block)) else {
-                break;
-            };
-            left = rest;
+            if matches!(block, Block::Trailer(_)) {
+                let Some(rest) = left.checked_sub(size(block)) else {
+                    break;
+                };
+                left = rest;
+            }
             gone += size(block);
             whole += 1;
         }
         for block in self.trailers.drain(..whole) {
             out.push(block)?;
         }
-        if !self.trailers.iter().any(|b| matches!(b, Block::Trailer(_))) {
-            self.torn = false;
-        } else if whole > 0 || left > 0 {
-            self.torn = true;
-        }
+        self.torn = !self.trailers.is_empty();
         Ok(gone)
     }
 }
@@ -154,17 +159,27 @@ mod tests {
     }
 
     #[test]
-    fn a_prefix_which_ends_within_the_trailer_fields_is_torn() {
-        for (upto, torn) in [(5, false), (6, true), (7, false)] {
+    fn the_data_of_the_same_write_counts_for_the_trailer_fields() {
+        // The field is 2 bytes: what is passed of it does not matter where the data before it was as long.
+        for upto in [6, 7, 8] {
             let mut body = body();
-            assert!(body.forward(upto, &mut Message::new(100)).is_ok());
-            assert_eq!(body.torn, torn, "{upto}");
+            let mut out = Message::new(100);
+            assert!(body.forward(upto, &mut out).is_ok());
+            assert!(!body.torn && body.len() == 0, "{upto}");
+            assert_eq!(sent(&out).len(), 3, "{upto}");
         }
-        // The rest of the field, passed later, mends it.
+    }
+
+    #[test]
+    fn a_field_which_a_write_is_too_short_for_is_torn() {
         let mut torn = body();
-        assert!(torn.forward(6, &mut Message::new(100)).is_ok());
-        assert!(torn.forward(2, &mut Message::new(100)).is_ok());
+        assert!(torn.forward(5, &mut Message::new(100)).is_ok());
         assert!(!torn.torn);
+        assert!(torn.forward(1, &mut Message::new(100)).is_ok());
+        assert!(torn.torn);
+        // The rest of the field, passed later, mends it.
+        assert!(torn.forward(2, &mut Message::new(100)).is_ok());
+        assert!(!torn.torn && torn.len() == 0);
     }
 
     #[test]
@@ -175,10 +190,10 @@ mod tests {
         assert_eq!(body.forward(2, &mut out), Ok(2));
         assert_eq!(sent(&out), [Block::Data(b"he".to_vec())]);
         assert_eq!(body.data(0, 10), b"llo");
-        // Part of a trailer field stays until the rest of it is passed.
+        // A write which is as long as the fields takes them.
         let mut out = Message::new(1000);
-        assert_eq!(body.forward(4, &mut out), Ok(3));
-        assert_eq!(body.len(), 3);
+        assert_eq!(body.forward(4, &mut out), Ok(6));
+        assert_eq!(body.len(), 0);
     }
 
     #[test]
