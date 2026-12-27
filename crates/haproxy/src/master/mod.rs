@@ -395,10 +395,6 @@ impl Master {
                 diag.alert("Can't create the master's CLI.");
                 return 1;
             };
-            if line.tls.enabled {
-                diag.alert("'ssl' on the master CLI is not implemented yet");
-                return 1;
-            }
             lines.push(line);
         }
         let recovery = log.is_none();
