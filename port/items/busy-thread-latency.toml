@@ -1,5 +1,5 @@
 title = "How long a new connection waits on a thread which is busy with others"
-status = "active"
+status = "done"
 priority = 1
 depends_on = ["h2-details"]
 touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/watchdog/"]
