@@ -68,7 +68,11 @@ impl Early {
         match self {
             // C leaves room for one more block than it needs.
             Early::Head(used) if message.is_empty() => {
-                message.free_data().saturating_sub(used + BLOCK_OVERHEAD)
+                match message.free_data().saturating_sub(used + BLOCK_OVERHEAD) {
+                    // Nothing fits beside such a head: the data goes on its own.
+                    0 => usize::MAX,
+                    room => room,
+                }
             }
             Early::Rest(left) => left,
             _ => usize::MAX,
@@ -80,7 +84,10 @@ impl Early {
         match self {
             // The multiplexer held one buffer of data.
             Early::Head(_) if moved != 0 => {
-                Early::Rest(message.capacity().saturating_sub(BLOCK_OVERHEAD + moved))
+                match message.capacity().saturating_sub(BLOCK_OVERHEAD + moved) {
+                    0 => Early::No,
+                    left => Early::Rest(left),
+                }
             }
             Early::Head(used) => Early::Head(used),
             _ => Early::No,
@@ -876,5 +883,7 @@ mod early_tests {
         let early = early.taken(16257, &message);
         assert_eq!(early.room(&message), 79);
         assert_eq!(early.taken(79, &message).room(&message), usize::MAX);
+        // A head which leaves no room must not hold the body back.
+        assert_eq!(Early::Head(16340).room(&message), usize::MAX);
     }
 }
