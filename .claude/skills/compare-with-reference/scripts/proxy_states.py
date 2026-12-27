@@ -150,6 +150,12 @@ SCENARIOS = [
         "frontend a\n bind abnsz@haproxy-states-{tag}\n bind 127.0.0.1:{port2}\n default_backend l\n",
         enable_mixed_busy,
     ),
+    (
+        "enable-abns-groups",
+        " thread-groups 2\n nbthread 2",
+        "frontend a\n bind abnsz@haproxy-states-{tag}\n default_backend l\n",
+        enable_abns_busy,
+    ),
     ("pause-unix", "", "frontend u\n bind {dir}/u.sock\n default_backend l\n", disable_unix),
 ]
 

@@ -229,14 +229,24 @@ pub(crate) fn resume(shared: &Shared, at: usize) -> bool {
         return true;
     }
     let proxy = &shared.proxies[at];
-    for socket in sockets(shared, at) {
+    // C's frontend has a listener's clones before the listener itself, and
+    // they cannot be resumed while its socket is closed.
+    let mut order: Vec<usize> = sockets(shared, at).collect();
+    order.sort_by_key(|&socket| match control::source_of(shared, socket) {
+        Some(source) => (source, 0, socket),
+        None => (socket, 1, socket),
+    });
+    for socket in order {
         if !control::resume_listener(shared, socket) {
             let listener = &shared.listeners[socket];
             let port = listener.endpoint.port;
             let what = if port != 0 {
                 format!("Port {port} busy")
             } else {
-                format!("Bind on socket {} busy", listener.number)
+                // C's clone has the number of its source.
+                let numbered = control::source_of(shared, socket).unwrap_or(socket);
+                let number = shared.listeners[numbered].number;
+                format!("Bind on socket {number} busy")
             };
             let message = msg!(
                 "{} while trying to enable {} {}.",

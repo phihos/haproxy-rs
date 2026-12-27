@@ -290,7 +290,7 @@ fn inet_name(endpoint: &Endpoint) -> String {
 }
 
 /// `sa2str()` of a UNIX address.
-fn unix_name(address: &Address) -> Vec<u8> {
+pub fn unix_name(address: &Address) -> Vec<u8> {
     let c_string = |b: &[u8]| b.split(|&c| c == 0).next().unwrap_or_default().to_vec();
     match address {
         Address::Unix(path) => c_string(path),
@@ -319,6 +319,14 @@ struct Failure(ErrorFlags, String);
 const FATAL_ALERT: ErrorFlags = ErrorFlags::FATAL.union(ErrorFlags::ALERT);
 const RETRY_ALERT: ErrorFlags = ErrorFlags::RETRYABLE.union(ErrorFlags::ALERT);
 
+/// What listening on a receiver which is not bound comes to.
+pub fn not_bound(name: &[u8]) -> Status {
+    Status {
+        flags: FATAL_ALERT,
+        message: Some([&b"receiving socket not bound for ["[..], name, b"]"].concat()),
+    }
+}
+
 /// Binds and listens anew where [`Receiver::suspend`] has unbound, with what
 /// each of the two steps has to say (`default_resume_listener`). The receiver
 /// is there if it listens.
@@ -326,18 +334,7 @@ pub fn rebind(endpoint: &Endpoint, options: &BindOptions) -> (Vec<Status>, Optio
     let (status, bound) = bind_receiver(endpoint, None, options);
     let Some(bound) = bound else {
         // C goes on to listen on what it could not bind.
-        let unbound = Status {
-            flags: FATAL_ALERT,
-            message: Some(
-                [
-                    &b"receiving socket not bound for ["[..],
-                    &unix_name(&endpoint.address),
-                    b"]",
-                ]
-                .concat(),
-            ),
-        };
-        return (vec![status, unbound], None);
+        return (vec![status, not_bound(&unix_name(&endpoint.address))], None);
     };
     let (listening, bound) = bound.listen(options);
     (vec![status, listening], bound)

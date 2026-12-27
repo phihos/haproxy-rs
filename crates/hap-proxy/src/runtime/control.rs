@@ -263,6 +263,16 @@ fn backlog(shared: &Shared, at: usize) -> u32 {
     }
 }
 
+/// The listener whose socket the one at `at` has a copy of (C's cloned
+/// listener): an earlier one of the same `bind` line at the same address.
+pub(crate) fn source_of(shared: &Shared, at: usize) -> Option<usize> {
+    let listener = &shared.listeners[at];
+    (0..at).find(|&other| {
+        let other = &shared.listeners[other];
+        other.owner == listener.owner && other.endpoint == listener.endpoint
+    })
+}
+
 /// Binds the abstract socket of the listener at `at` again, with what C says
 /// of a failure.
 fn rebind(shared: &Shared, at: usize) -> bool {
@@ -270,8 +280,45 @@ fn rebind(shared: &Shared, at: usize) -> bool {
     let Some(options) = listener.unbound.lock().clone() else {
         return false;
     };
+    if let Some(source) = source_of(shared, at) {
+        return share(shared, at, source);
+    }
     let (statuses, receiver) = hap_net::rebind(&listener.endpoint, &options);
-    let protocol = listener.protocol();
+    say_of_resuming(shared, at, statuses);
+    let Some(receiver) = receiver else {
+        return false;
+    };
+    *listener.socket.lock() = Some(receiver);
+    listener.unbound.lock().take();
+    true
+}
+
+/// A cloned listener does not bind: it takes another copy of the socket of
+/// its source, which has to be bound first.
+fn share(shared: &Shared, at: usize, source: usize) -> bool {
+    let listener = &shared.listeners[at];
+    let source = &shared.listeners[source];
+    let bound = source.unbound.lock().is_none();
+    let copy = bound.then(|| {
+        source
+            .socket
+            .lock()
+            .as_ref()
+            .map(|socket| socket.try_clone())
+    });
+    let Some(Some(Ok(copy))) = copy else {
+        let name = hap_net::unix_name(&listener.endpoint.address);
+        say_of_resuming(shared, at, vec![hap_net::not_bound(&name)]);
+        return false;
+    };
+    *listener.socket.lock() = Some(copy);
+    listener.unbound.lock().take();
+    true
+}
+
+/// What C says of an attempt to resume.
+fn say_of_resuming(shared: &Shared, at: usize, statuses: Vec<hap_net::Status>) {
+    let protocol = shared.listeners[at].protocol();
     for status in statuses {
         let label = if status.flags.contains(ErrorFlags::ALERT) {
             "ALERT"
@@ -288,12 +335,6 @@ fn rebind(shared: &Shared, at: usize) -> bool {
         .concat();
         tell(shared, label, &message);
     }
-    let Some(receiver) = receiver else {
-        return false;
-    };
-    *listener.socket.lock() = Some(receiver);
-    listener.unbound.lock().take();
-    true
 }
 
 /// Whether the listener at `at` is in C's `LI_PAUSED`: suspended, and its socket
