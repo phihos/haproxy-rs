@@ -229,6 +229,8 @@ pub struct Proxy {
     pub mode: Mode,
     /// A `mode` line said so, here or in the defaults.
     pub explicit_mode: bool,
+    /// `mode haterm`: an HTTP frontend which answers every request itself.
+    pub haterm: bool,
     pub disabled: bool,
     pub description: Option<Vec<u8>>,
 
@@ -403,6 +405,7 @@ impl Proxy {
             forced_uuid: false,
             mode: Mode::default(),
             explicit_mode: false,
+            haterm: false,
             disabled: false,
             description: None,
             max_conn,
@@ -477,6 +480,7 @@ impl Proxy {
         self.disabled = from.disabled;
         self.explicit_mode = from.explicit_mode;
         self.mode = from.mode;
+        self.haterm = from.haterm;
         self.server_defaults = from.server_defaults.inherit();
         self.unnamed_defaults |= from.unnamed_defaults;
         self.options.inherit(&from.options, self.caps);

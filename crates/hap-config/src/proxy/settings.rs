@@ -70,11 +70,14 @@ pub(super) fn mode(line: &mut Line) -> Outcome {
                   200' instead.",
             ]));
         }
-        // `haterm` is not served, so only its own refusal is known.
-        b"haterm" if !line.proxy.caps.contains(Caps::FE) => {
-            return Err(alert(&[
-                b"mode haterm is only applicable on proxies with frontend capability.",
-            ]));
+        // To every check and message this is HTTP.
+        b"haterm" => {
+            if !line.proxy.caps.contains(Caps::FE) {
+                return Err(alert(&[
+                    b"mode haterm is only applicable on proxies with frontend capability.",
+                ]));
+            }
+            Mode::Http
         }
         _ => return Err(alert(&[b"unknown proxy mode '", value, b"'."])),
     };
@@ -85,7 +88,12 @@ pub(super) fn mode(line: &mut Line) -> Outcome {
             b" is only applicable on proxies with backend capability.",
         ]));
     }
+    let haterm = value == b"haterm";
     line.proxy.mode = mode;
+    line.proxy.haterm = haterm;
+    if haterm {
+        line.context.not_served(b"mode haterm");
+    }
     line.proxy.explicit_mode |= line.proxy.caps.contains(Caps::DEF);
     Ok(())
 }
