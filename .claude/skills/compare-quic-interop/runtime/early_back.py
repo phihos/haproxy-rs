@@ -146,6 +146,9 @@ CASES = {
   "restart-noallow-20k": dict(restart=dict(bind=""), bodies=(0, 20000, 0)),
   # The server which comes back takes early data, the one before did not.
   "restart-allow": dict(sopts=dict(bind=""), restart=dict(), bodies=(0, 0, 0, 0)),
+  # A request too large to be kept is not sent again.
+  "rules425-sizes": dict(sopts=dict(rules="  http-request deny status 425 if { ssl_fc_early_rcvd }"), bodies=(0, 14000, 16000, 20000, 100000)),
+  "rules425-sizes-always": dict(sopts=dict(rules="  http-request deny status 425 if { ssl_fc_early_rcvd }"), copts=dict(reuse="always"), bodies=(0, 16000, 20000)),
   # Answered before the whole body has left: `SD--`.
   "sizes": dict(bodies=(0, 4000, 8000, 12000, 15000, 20000, 40000)),
   "restart-noallow-16k": dict(restart=dict(bind=""), bodies=(0, 16000, 0), copts=dict(retry="all-retryable-errors")),
