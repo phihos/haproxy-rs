@@ -1,0 +1,99 @@
+//! The lines of the source `ssl`, of the handshakes of `bind` lines.
+//! C: ssl_trace.c: ssl_trace(), ssl_sock.c: ssl_sock_handshake(),
+//! ssl_clienthello.c: ssl_sock_switchctx_cbk()
+
+use std::io::Write as _;
+
+use hap_net::ErrorCode;
+
+use super::{Context, Place, level, source, write};
+use crate::runtime::Shared;
+
+pub(crate) const SOURCE: usize = source::SSL;
+
+/// `SSL_EV_CONN_*`
+pub(crate) mod event {
+    pub const ERR: u64 = 1 << 3;
+    pub const VERIFY: u64 = 1 << 10;
+    pub const HANDSHAKE: u64 = 1 << 9;
+    pub const SWITCHCTX: u64 = 1 << 12;
+    pub const CHOOSE_SNI: u64 = 1 << 13;
+}
+
+/// C's connection flags while a handshake runs, which no other state here
+/// stands for; with the connection's end seen; and what a failure adds.
+pub(crate) const HANDSHAKING: u32 = 0x0880_0300;
+pub(crate) const BROKEN: u32 = 0x0884_0300;
+pub(crate) const ERRED: u32 = 0x0010_0000;
+
+/// The connection a line is about.
+#[derive(Clone, Copy)]
+pub(crate) struct Conn<'a> {
+    pub frontend: &'a [u8],
+    pub id: usize,
+    pub flags: u32,
+    /// `conn->err_code` and what OpenSSL says, which the lines of an error
+    /// print.
+    pub error: Option<(ErrorCode, Option<(u32, &'a str)>)>,
+}
+
+/// Writes one line. Ask [`super::Tracer::on`] first.
+pub(crate) fn line(
+    shared: &Shared,
+    (level, events, at, function): (usize, u64, &'static str, Option<&'static str>),
+    conn: Conn<'_>,
+    message: &str,
+) {
+    let place = Place {
+        source: SOURCE,
+        level,
+        events,
+        at,
+        function,
+    };
+    let context = Context {
+        connection: conn.id,
+        ..Context::default()
+    };
+    write(shared, &place, &context, |shown, line| {
+        line.extend_from_slice(message.as_bytes());
+        // Nothing but the message in `clean`.
+        if shown.verbosity <= 1 {
+            return;
+        }
+        line.extend_from_slice(b" : [F(");
+        line.extend_from_slice(conn.frontend);
+        let _ = write!(line, ")] conn={:#x}(0x{:08x})", conn.id, conn.flags);
+        // `simple` says no more but of an error.
+        if shown.verbosity == 2 || (shown.verbosity == 3 && events & event::ERR == 0) {
+            return;
+        }
+        if let Some((code, openssl)) = conn.error {
+            let _ = write!(
+                line,
+                " err_code={} err_str=\"{}\"",
+                code as u32,
+                code.text()
+            );
+            if let Some((number, text)) = openssl {
+                let _ = write!(line, " ssl_err_code={number} ssl_err_str=\"{text}\"");
+            }
+        }
+    });
+}
+
+/// The developer and state lines of one handshake.
+pub(crate) fn step(
+    shared: &Shared,
+    conn: Conn<'_>,
+    (events, at): (u64, &'static str),
+    function: Option<&'static str>,
+    message: &str,
+) {
+    let level = match function {
+        Some(_) => level::DEVELOPER,
+        None if events & event::ERR != 0 && conn.error.is_some() => level::ERROR,
+        None => level::STATE,
+    };
+    line(shared, (level, events, at, function), conn, message);
+}

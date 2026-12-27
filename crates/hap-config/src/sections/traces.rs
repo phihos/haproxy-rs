@@ -236,7 +236,7 @@ impl Traces {
     }
 
     /// The sources the runtime writes the lines of.
-    const WRITTEN: &[&str] = &["peers", "check", "session"];
+    const WRITTEN: &[&str] = &["ssl", "peers", "check", "session"];
 
     /// Whether the source may write as it is set up: it runs or waits, or
     /// follows one which can lock on something.

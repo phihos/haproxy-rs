@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 
-WRITTEN = ["peers", "check", "session"]
+WRITTEN = ["ssl", "peers", "check", "session"]
 SRC = ("h2 fcgi spop acme ssl h3 quic qcm h1 stream peers check applet filter pt session haterm").split()
 
 CONFIG = """global

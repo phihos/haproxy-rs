@@ -8,6 +8,7 @@
 pub(crate) mod check;
 pub(crate) mod peers;
 pub(crate) mod session;
+pub(crate) mod ssl;
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -30,6 +31,7 @@ pub(crate) mod level {
 
 /// The number of each source among [`Traces::sources`].
 pub(crate) mod source {
+    pub const SSL: usize = 4;
     pub const PEERS: usize = 10;
     pub const CHECK: usize = 11;
     pub const SESSION: usize = 15;
@@ -325,6 +327,7 @@ mod tests {
     #[test]
     fn the_sources_are_where_they_say() {
         for (at, name) in [
+            (source::SSL, "ssl"),
             (source::PEERS, "peers"),
             (source::CHECK, "check"),
             (source::SESSION, "session"),

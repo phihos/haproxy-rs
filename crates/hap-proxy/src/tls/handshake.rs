@@ -11,7 +11,7 @@ use hap_tls::connection::{ConnectionData, Early};
 use hap_tls::finished;
 use hap_tls::hello;
 use hap_tls::server::{Chosen, Outcome, Refusal};
-use hap_tls::x509::Certificate;
+use hap_tls::x509::{Algorithm, Certificate};
 use rustls::{
     AlertDescription, Error, HandshakeKind, PeerIncompatible, PeerMisbehaved, ProtocolVersion,
 };
@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use crate::runtime::Shared;
 use crate::session::Session;
+use crate::trace::ssl::{self as trace, event};
 
 /// Why a handshake ended the connection.
 #[derive(Debug)]
@@ -452,6 +453,18 @@ pub async fn accept(
         .tls_versions(None)
         .1;
     let mut transcript = Transcript::default();
+    let traced = shared.logs.trace.on(trace::SOURCE);
+    let id = std::ptr::from_ref(transport).addr();
+    let during = trace::Conn {
+        frontend: &shared.proxies[session.frontend].name,
+        id,
+        flags: trace::HANDSHAKING,
+        error: None,
+    };
+    if traced {
+        let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
+        trace::step(shared, during, at, Some("ssl_sock_handshake"), "entering");
+    }
     // With `proto` on the line C does not wait for ALPN to serve early data.
     let fixed = shared.proxies[session.frontend].binds[bind].mux.is_some();
     let result = transport
@@ -462,8 +475,14 @@ pub async fn accept(
                     .iter()
                     .any(|&s| (0x1301..=0x1305).contains(&u16::from(s)));
             let name = hello.server_name().map(str::as_bytes);
+            if traced {
+                extension(shared, during, name);
+            }
             match server.choose_received(hello, name, received) {
                 Ok(found) => {
+                    if traced {
+                        picked(shared, during, &found.certificate);
+                    }
                     let choice = Choice {
                         config: found.config.clone(),
                         abandon: found.fails,
@@ -472,6 +491,9 @@ pub async fn accept(
                     Ok(choice)
                 }
                 Err(refusal) => {
+                    if traced && matches!(refusal, Refusal::Name) {
+                        refused(shared, during, name);
+                    }
                     offer.refusal = Some(refusal);
                     Err(refusal.alert())
                 }
@@ -504,6 +526,12 @@ pub async fn accept(
             .as_deref()
             .and_then(|text| u32::from_str_radix(text.get(6..14)?, 16).ok())
             .unwrap_or(0);
+        if traced {
+            if let Some((ca, number)) = outcome.and_then(|o| Some((o.refused_ca?, o.result))) {
+                unverified(shared, during, failure.code, ca, number);
+            }
+            broke_off(shared, during, failure.code, data.error_text.as_deref());
+        }
         session.tls = Some(Rc::new(data));
         return Err(failure);
     }
@@ -535,5 +563,122 @@ pub async fn accept(
     });
     session.tls = Some(Rc::new(data));
     session.early = transport.early_data().cloned();
+    if traced {
+        if let Some(outcome) = chosen.as_ref().map(|c| c.verification.outcome()) {
+            ignored(shared, during, outcome);
+        }
+        let at = (event::HANDSHAKE, "src/ssl_sock.c:6972");
+        trace::step(shared, during, at, None, "Successful SSL_do_handshake");
+        let at = (event::HANDSHAKE, "src/ssl_sock.c:7007");
+        trace::step(shared, during, at, Some("ssl_sock_handshake"), "leaving");
+    }
     Ok(())
+}
+
+/// What the callback which chooses the certificate says first.
+fn extension(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
+    let function = Some("ssl_sock_switchctx_cbk");
+    let entering = (event::SWITCHCTX, "src/ssl_clienthello.c:171");
+    trace::step(shared, conn, entering, function, "entering");
+    if name.is_some() {
+        let at = (event::SWITCHCTX, "src/ssl_clienthello.c:263");
+        trace::step(shared, conn, at, None, "Server_name extension parsed");
+    } else {
+        let at = (event::SWITCHCTX | event::ERR, "src/ssl_clienthello.c:265");
+        trace::step(shared, conn, at, None, "No server_name extension");
+    }
+}
+
+/// `ssl_sock_choose_sni_ctx()` has found a certificate.
+fn picked(shared: &Shared, conn: trace::Conn<'_>, certificate: &Certificate) {
+    let (at, message) = match certificate.public_key.algorithm {
+        Algorithm::Ec(_) => ("src/ssl_clienthello.c:112", "ECDSA node picked"),
+        Algorithm::Rsa | Algorithm::RsaPss => ("src/ssl_clienthello.c:115", "RSA node picked"),
+        _ => ("src/ssl_clienthello.c:118", "Anonymous node picked"),
+    };
+    let events = event::CHOOSE_SNI;
+    let function = Some("ssl_sock_choose_sni_ctx");
+    let entering = (events, "src/ssl_clienthello.c:47");
+    trace::step(shared, conn, entering, function, "entering");
+    trace::step(shared, conn, (events, at), None, message);
+    let leaving = (events, "src/ssl_clienthello.c:128");
+    trace::step(shared, conn, leaving, function, "leaving");
+    let leaving = (event::SWITCHCTX, "src/ssl_clienthello.c:566");
+    let function = Some("ssl_sock_switchctx_cbk");
+    trace::step(shared, conn, leaving, function, "leaving");
+}
+
+/// No certificate for the name, which `strict-sni` allows to be the end.
+fn refused(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
+    let events = event::SWITCHCTX | event::ERR;
+    let conn = trace::Conn {
+        error: Some((ErrorCode::SslHandshake, None)),
+        ..conn
+    };
+    if name.is_none() {
+        let message = "No server_name provided and 'strict-sni' enabled";
+        let at = (events, "src/ssl_clienthello.c:275");
+        trace::step(shared, conn, at, None, message);
+    }
+    let at = (events, "src/ssl_clienthello.c:549");
+    trace::step(shared, conn, at, None, "No suitable SSL context found");
+}
+
+/// `ssl_sock_bind_verifycbk()` refusing the certificate.
+fn unverified(shared: &Shared, conn: trace::Conn<'_>, code: ErrorCode, ca: bool, number: u32) {
+    let (at, message) = if ca {
+        ("src/ssl_sock.c:1995", "Verify callback error (ca)")
+    } else {
+        ("src/ssl_sock.c:2013", "Verify callback error (crt)")
+    };
+    let conn = trace::Conn {
+        error: Some((code, Some((number, "(null)")))),
+        ..conn
+    };
+    let events = event::VERIFY | event::ERR;
+    trace::step(shared, conn, (events, at), None, message);
+}
+
+/// And letting an error pass.
+fn ignored(shared: &Shared, conn: trace::Conn<'_>, outcome: Outcome) {
+    let events = event::VERIFY;
+    if outcome.ca_error != 0 {
+        let at = (events, "src/ssl_sock.c:1988");
+        trace::step(shared, conn, at, None, "Ignored ca-related error");
+    }
+    if outcome.certificate_error != 0 {
+        let at = (events, "src/ssl_sock.c:2006");
+        trace::step(shared, conn, at, None, "Ignored crt-related error");
+    }
+}
+
+/// The handshake has failed.
+fn broke_off(shared: &Shared, conn: trace::Conn<'_>, code: ErrorCode, error: Option<&str>) {
+    let number = error
+        .and_then(|text| u32::from_str_radix(text.get(6..14)?, 16).ok())
+        .unwrap_or(0);
+    let text = error.unwrap_or("error:00000000:lib(0)::reason(0)");
+    let events = event::HANDSHAKE | event::ERR;
+    let conn = trace::Conn {
+        error: Some((code, Some((number, text)))),
+        ..conn
+    };
+    // What OpenSSL says nothing of is the connection's end.
+    let ended = number == 0;
+    let conn = trace::Conn {
+        flags: if ended { trace::BROKEN } else { conn.flags },
+        ..conn
+    };
+    let (at, message) = if ended {
+        ("src/ssl_sock.c:6938", "Syscall error")
+    } else {
+        ("src/ssl_sock.c:6967", "Other error")
+    };
+    trace::step(shared, conn, (events, at), None, message);
+    let conn = trace::Conn {
+        flags: conn.flags | trace::ERRED,
+        ..conn
+    };
+    let at = (events, "src/ssl_sock.c:7019");
+    trace::step(shared, conn, at, None, "handshake error");
 }
