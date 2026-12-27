@@ -309,6 +309,18 @@ impl Clients {
 }
 
 impl Clients {
+    /// Drops the clients of a server removed at run time, each of which keeps
+    /// room for its sessions.
+    pub(crate) fn remove(&self, at: (usize, usize), server: &Server) {
+        self.traffic.write().remove(&at);
+        self.websockets.write().remove(&at);
+        self.negotiated.write().remove(&at);
+        let mut checks = self.checks.write();
+        for offered in connects(server).filter_map(|c| check_alpn(server, c)) {
+            checks.remove(&(at.0, at.1, offered.to_vec()));
+        }
+    }
+
     /// What connections to the server for its traffic are made with.
     pub(crate) fn of_traffic(&self, backend: usize, server: usize) -> Option<Arc<Client>> {
         self.traffic.read().get(&(backend, server)).cloned()

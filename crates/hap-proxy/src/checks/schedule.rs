@@ -313,6 +313,10 @@ async fn task(
         tokio::select! {
             () = sleep_until(due) => {}
             () = health.wake.notified() => {
+                // Its server has been removed.
+                if shared.proxies[server.0].servers.is_removed(server.1) {
+                    return;
+                }
                 // Something asks for an earlier look.
                 let sooner = Instant::now()
                     + Duration::from_millis(interval(&shared, server, kind).into());

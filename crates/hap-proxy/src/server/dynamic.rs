@@ -8,7 +8,7 @@
 //!   It starts in maintenance, so that the balancer does not choose it.
 //! * Only a server in maintenance which nothing uses is removed. It stays
 //!   where it is, marked, with what it has counted; its connections are
-//!   closed and its check ends.
+//!   closed, its TLS clients dropped and its checks end.
 //!
 //! C: server.c: cli_parse_add_server, srv_check_for_deletion, srv_unregister;
 //! proxy.c: be_check_for_deletion, be_unregister, proxy_process_purge
@@ -230,6 +230,9 @@ pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
     }
     shared.proxies[backend].servers.remove(at);
     shared.states[backend].servers.remove(at);
+    // After the server is marked: a check which finds its client gone sees that.
+    let server = &shared.proxies[backend].servers[at];
+    shared.tls.servers.remove((backend, at), server);
     // Its handlers find it gone, as C's do.
     crate::lua::events::removed(shared, (backend, at));
     run.idle.clear();

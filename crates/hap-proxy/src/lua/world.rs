@@ -249,7 +249,7 @@ impl World for Running {
         let rid = shared.lua.events.rid((at, number));
         let mut info = server_info(server, state.servers.get(number)?, rid);
         info.queued = state.balancer.load().queued(number);
-        info.present = proxy.servers.live().any(|(n, _)| n == number);
+        info.present = !proxy.servers.is_removed(number);
         Some(info)
     }
 

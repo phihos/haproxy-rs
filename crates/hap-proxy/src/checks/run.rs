@@ -667,6 +667,11 @@ impl<'a, R: Recorder> Run<'a, R> {
                 .servers
                 .of_check(self.ctx.backend, self.ctx.server, alpn)
         });
+        // The server has been removed, and what it took TLS with is gone:
+        // nothing more is sent to it.
+        if tls && client.is_none() && proxy.servers.is_removed(self.ctx.server) {
+            return Flow::Stop;
+        }
         let name = client.as_ref().and_then(|_| self.server_name(connect));
         let send_proxy = connect.send_proxy || connect.default && self.check.send_proxy;
 

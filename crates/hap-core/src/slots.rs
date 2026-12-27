@@ -12,11 +12,15 @@
 //!   made once. Reading takes no lock: an index into the vector, or one atomic
 //!   load more for an added entry, so a request pays nothing for it.
 //! * A number is never used again. Removing only marks the entry
-//!   ([`Slots::remove`]); [`Slots::live`] passes it by. A thread which holds
-//!   the number still, having chosen the server just before it went, finds it,
-//!   in maintenance and without connections, not another server in its place.
-//!   The price is that what an entry owns stays until the process ends; the
-//!   caller drops the heavy parts.
+//!   ([`Slots::remove`]), in a bitmap which [`Slots::live`] passes over 64
+//!   numbers at a time, so that what was removed costs a walk next to nothing.
+//!   A thread which holds the number still, having chosen the server just
+//!   before it went, finds it, in maintenance and without connections, not
+//!   another server in its place. The price is that the entry itself stays
+//!   until the process ends, as this safe code hands out references to it
+//!   without counting them; what it owns elsewhere, the caller drops.
+//! * An added entry is a box of its own: room not yet used in a chunk costs a
+//!   pointer and not an entry.
 //! * Whoever adds an entry to parallel lists (a server's line and its state)
 //!   adds to the list readers start from last.
 //!
@@ -26,7 +30,7 @@
 
 use std::fmt;
 use std::ops::{Index, IndexMut};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// The first chunk of added entries holds this many, each later one twice as
@@ -34,25 +38,14 @@ use std::sync::{Mutex, OnceLock};
 const FIRST: usize = 8;
 const CHUNKS: usize = 28;
 
-struct Entry<T> {
-    value: T,
-    removed: AtomicBool,
-}
-
-impl<T> Entry<T> {
-    fn new(value: T) -> Entry<T> {
-        Entry {
-            value,
-            removed: AtomicBool::new(false),
-        }
-    }
-}
-
-type Chunk<T> = Box<[OnceLock<Entry<T>>]>;
+type Chunk<T> = Box<[OnceLock<Box<T>>]>;
 
 pub struct Slots<T> {
-    base: Vec<Entry<T>>,
+    base: Vec<T>,
     chunks: [OnceLock<Chunk<T>>; CHUNKS],
+    /// A set bit for each number removed, 64 numbers to a word; the words are
+    /// placed as added entries are.
+    gone: [OnceLock<Box<[AtomicU64]>>; CHUNKS],
     /// Entries in the chunks, published once they are written.
     added: AtomicUsize,
     adding: Mutex<()>,
@@ -79,7 +72,9 @@ impl<T> Slots<T> {
         self.len() == 0
     }
 
-    fn entry(&self, at: usize) -> Option<&Entry<T>> {
+    /// The entry `at`, removed or not.
+    #[inline]
+    pub fn get(&self, at: usize) -> Option<&T> {
         match at.checked_sub(self.base.len()) {
             None => self.base.get(at),
             Some(n) => {
@@ -87,33 +82,25 @@ impl<T> Slots<T> {
                     return None;
                 }
                 let (chunk, index) = place(n);
-                self.chunks[chunk].get()?[index].get()
+                self.chunks[chunk].get()?[index].get().map(Box::as_ref)
             }
         }
-    }
-
-    /// The entry `at`, removed or not.
-    pub fn get(&self, at: usize) -> Option<&T> {
-        self.entry(at).map(|e| &e.value)
     }
 
     /// For the configuration, before anything is added at run time.
     pub fn get_mut(&mut self, at: usize) -> Option<&mut T> {
         if let Some(n) = at.checked_sub(self.base.len()) {
             let (chunk, index) = place(n);
-            return Some(
-                &mut self.chunks.get_mut(chunk)?.get_mut()?[index]
-                    .get_mut()?
-                    .value,
-            );
+            let slot = &mut self.chunks.get_mut(chunk)?.get_mut()?[index];
+            return slot.get_mut().map(Box::as_mut);
         }
-        self.base.get_mut(at).map(|e| &mut e.value)
+        self.base.get_mut(at)
     }
 
     /// Appends before the list is shared.
     pub fn push(&mut self, value: T) {
         if *self.added.get_mut() == 0 {
-            self.base.push(Entry::new(value));
+            self.base.push(value);
         } else {
             self.add(value);
         }
@@ -122,12 +109,12 @@ impl<T> Slots<T> {
     /// Takes the last entry off before the list is shared.
     pub fn pop(&mut self) -> Option<T> {
         if *self.added.get_mut() == 0 {
-            return self.base.pop().map(|e| e.value);
+            return self.base.pop();
         }
         let n = *self.added.get_mut() - 1;
         let (chunk, index) = place(n);
         *self.added.get_mut() = n;
-        Some(self.chunks[chunk].get_mut()?[index].take()?.value)
+        self.chunks[chunk].get_mut()?[index].take().map(|b| *b)
     }
 
     /// Appends while others read, and returns the number of the entry.
@@ -138,21 +125,33 @@ impl<T> Slots<T> {
         let slots = self.chunks[chunk]
             .get_or_init(|| (0..FIRST << chunk).map(|_| OnceLock::new()).collect());
         // Nothing was written there: `added` counts what was.
-        let _ = slots[index].set(Entry::new(value));
+        let _ = slots[index].set(Box::new(value));
         self.added.store(n + 1, Ordering::Release);
         self.base.len() + n
     }
 
     /// Marks the entry `at` as gone. Its number and value stay.
     pub fn remove(&self, at: usize) {
-        if let Some(entry) = self.entry(at) {
-            entry.removed.store(true, Ordering::Release);
+        if at >= self.len() {
+            return;
         }
+        let (chunk, index) = place(at / 64);
+        let words = self.gone[chunk]
+            .get_or_init(|| (0..FIRST << chunk).map(|_| AtomicU64::new(0)).collect());
+        words[index].fetch_or(1 << (at % 64), Ordering::Release);
+    }
+
+    /// The removed among the 64 numbers which `at` is one of.
+    #[inline]
+    fn gone(&self, at: usize) -> u64 {
+        let (chunk, index) = place(at / 64);
+        self.gone[chunk]
+            .get()
+            .map_or(0, |words| words[index].load(Ordering::Acquire))
     }
 
     pub fn is_removed(&self, at: usize) -> bool {
-        self.entry(at)
-            .is_none_or(|e| e.removed.load(Ordering::Acquire))
+        at >= self.len() || self.gone(at) & (1 << (at % 64)) != 0
     }
 
     /// Every entry there ever was, in order, so that the position is the
@@ -166,11 +165,12 @@ impl<T> Slots<T> {
     }
 
     /// The entries still there, each with its number.
-    pub fn live(&self) -> impl DoubleEndedIterator<Item = (usize, &T)> {
-        (0..self.len()).filter_map(|at| {
-            let entry = self.entry(at)?;
-            (!entry.removed.load(Ordering::Acquire)).then_some((at, &entry.value))
-        })
+    pub fn live(&self) -> Live<'_, T> {
+        Live {
+            slots: self,
+            front: 0,
+            back: self.len(),
+        }
     }
 
     /// Whether an entry is still there.
@@ -191,14 +191,62 @@ impl<T> Slots<T> {
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        let base = self.base.iter_mut().map(|e| &mut e.value);
+        let base = self.base.iter_mut();
         let added = self.chunks.iter_mut().filter_map(OnceLock::get_mut);
         base.chain(
             added
                 .flat_map(|chunk| chunk.iter_mut())
                 .filter_map(OnceLock::get_mut)
-                .map(|e| &mut e.value),
+                .map(Box::as_mut),
         )
+    }
+}
+
+/// [`Slots::live`]
+pub struct Live<'a, T> {
+    slots: &'a Slots<T>,
+    front: usize,
+    back: usize,
+}
+
+impl<'a, T> Iterator for Live<'a, T> {
+    type Item = (usize, &'a T);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.front < self.back {
+            let there = !self.slots.gone(self.front) >> (self.front % 64);
+            if there == 0 {
+                self.front = (self.front / 64 + 1) * 64;
+                continue;
+            }
+            let at = self.front + there.trailing_zeros() as usize;
+            if at >= self.back {
+                break;
+            }
+            self.front = at + 1;
+            return Some((at, self.slots.get(at)?));
+        }
+        None
+    }
+}
+
+impl<T> DoubleEndedIterator for Live<'_, T> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        while self.front < self.back {
+            let last = self.back - 1;
+            let there = !self.slots.gone(last) << (63 - last % 64);
+            if there == 0 {
+                self.back = last - last % 64;
+                continue;
+            }
+            let at = last - there.leading_zeros() as usize;
+            if at < self.front {
+                break;
+            }
+            self.back = at;
+            return Some((at, self.slots.get(at)?));
+        }
+        None
     }
 }
 
@@ -283,6 +331,7 @@ impl<T> Default for Slots<T> {
         Slots {
             base: Vec::new(),
             chunks: [const { OnceLock::new() }; CHUNKS],
+            gone: [const { OnceLock::new() }; CHUNKS],
             added: AtomicUsize::new(0),
             adding: Mutex::new(()),
         }
@@ -292,7 +341,7 @@ impl<T> Default for Slots<T> {
 impl<T> From<Vec<T>> for Slots<T> {
     fn from(values: Vec<T>) -> Slots<T> {
         Slots {
-            base: values.into_iter().map(Entry::new).collect(),
+            base: values,
             ..Slots::default()
         }
     }
@@ -344,6 +393,25 @@ mod tests {
         assert!(slots.is_removed(50) && !slots.is_removed(51));
         assert_eq!(slots.live().count(), 98);
         assert_eq!((slots[50], slots.get(100)), (50, None));
+    }
+
+    #[test]
+    fn a_walk_passes_what_was_removed() {
+        let slots: Slots<usize> = (0..70).collect();
+        for value in 70..2000 {
+            slots.add(value);
+        }
+        let left = [0, 63, 64, 127, 700, 1999];
+        for at in (0..2000).filter(|at| !left.contains(at)) {
+            slots.remove(at);
+        }
+        slots.remove(5000);
+        assert!(slots.live().map(|(at, _)| at).eq(left));
+        assert!(slots.live().rev().map(|(_, v)| *v).eq(left.into_iter().rev()));
+        let mut both = slots.live();
+        assert_eq!(both.next_back(), Some((1999, &1999)));
+        assert!(both.map(|(at, _)| at).eq([0, 63, 64, 127, 700]));
+        assert!(slots.is_removed(5000) && !slots.is_removed(127));
     }
 
     #[test]

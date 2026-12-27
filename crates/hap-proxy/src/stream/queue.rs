@@ -456,7 +456,7 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         // Nobody is at work whose end would wake it (`ready_srv`).
         if load.total_served() == 0 {
             // Only one whose count is 0 says that it is ready.
-            for server in (0..proxy.servers.len()).filter(|&s| load.served(s) == 0) {
+            for (server, _) in proxy.servers.live().filter(|&(s, _)| load.served(s) == 0) {
                 dequeue(state, &mut queues, server);
             }
         }
