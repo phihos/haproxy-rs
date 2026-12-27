@@ -19,7 +19,6 @@ use hap_config::sections::cache::CacheSection;
 use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
-use hap_core::features;
 use hap_net::OldSockets;
 use hap_proxy::{Owner, ProcessInfo, Setup, ThreadInfo};
 use nix::unistd::Uid;
@@ -238,19 +237,20 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     }
 
     let mut old = OldPids::new(&options.old_pids, options.terminate_old);
-    // `list_pollers()` and `list_filter_classes()`
-    if diag.verbose || options.debug {
-        diag.print_err(format!(
-            "{}\nAvailable filter classes :\n\t<none>\n\n",
-            output::poller_text(features::has)
-        ));
-    }
     // `init_pollers()`: only epoll runs here, but `noepoll`, `nopoll`, `-de`
     // and `-dp` decide as in C which one is named and whether any will do.
-    let off = |switch| {
+    let off = |switch: &str| {
         options.switches.disabled.contains(&switch)
             || global.no_effect.disabled_pollers.contains(&switch)
     };
+    // `list_pollers()` and `list_filter_classes()`
+    if diag.verbose || options.debug {
+        diag.print_err(format!(
+            "{}\n{}",
+            output::poller_text(off, u64::try_from(limits.maxsock).unwrap_or(0)),
+            output::FILTER_CLASSES
+        ));
+    }
     let Some(poller) = poller(
         off,
         global.no_effect.fd_tables_per_thread_group,

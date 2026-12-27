@@ -145,8 +145,11 @@ fn start(
     // A `pidfile` line then comes second.
     global.pid_file = options.pid_file.as_ref().map(|p| p.as_bytes().to_vec());
     global.insecure_fork = options.insecure_fork;
-    // `-dS`, `-dF` and `-dZ`; the configuration can only turn off more.
+    // `-dS`, `-dG`, `-dR`, `-dF` and `-dZ`; the configuration can only turn
+    // off more.
     let disabled = &options.switches.disabled;
+    global.getaddrinfo &= !disabled.contains(&"GETADDRINFO");
+    global.reuseport &= !disabled.contains(&"REUSEPORT");
     global.splice &= !disabled.contains(&"SPLICE");
     global.tune.fast_forward &= !disabled.contains(&"FAST-FORWARD");
     global.tune.zero_copy_forwarding &= !options.no_zero_copy;
