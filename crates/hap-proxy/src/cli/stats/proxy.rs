@@ -1,6 +1,7 @@
 //! `show stat`: one line for each frontend, listener, server and backend.
 //! C: stats-proxy.c
 
+use hap_core::msg;
 use std::sync::atomic::Ordering;
 
 use hap_config::proxy::options::Flags;
@@ -605,21 +606,21 @@ fn server_status(
     settings: &Settings,
     check: &CheckState,
     agent: &CheckState,
-    via: Option<&str>,
-) -> String {
+    via: Option<&[u8]>,
+) -> Vec<u8> {
     if settings.resolve_maint {
-        return "MAINT (resolution)".to_string();
+        return "MAINT (resolution)".into();
     }
     if settings.inherited_maint {
-        return format!("MAINT (via {})", via.unwrap_or_default());
+        return msg!("MAINT (via {})", via.unwrap_or_default());
     }
     if settings.maint {
-        return "MAINT".to_string();
+        return "MAINT".into();
     }
     let full = check.health == check.rise + check.fall - 1;
     let going = |what: &str, now: i32, of: i32| format!("{what} {now}/{of}");
     let up = check.health - check.rise + 1;
-    match settings.operational {
+    let text = match settings.operational {
         Operational::Running => {
             let falling = check.enabled && check.health < check.rise + check.fall - 1;
             match (settings.drain, falling) {
@@ -639,7 +640,8 @@ fn server_status(
             going("DOWN", check.health, check.rise)
         }
         Operational::Stopped => "DOWN".to_string(),
-    }
+    };
+    text.into()
 }
 
 /// The server at the end of the tracking chain of the one at `server`.
@@ -814,11 +816,7 @@ fn server_line(
     if line.wants(px::STATUS) {
         let via = config.tracked.map(|(p, s)| {
             let followed = &shared.proxies[p];
-            format!(
-                "{}/{}",
-                String::from_utf8_lossy(&followed.name),
-                String::from_utf8_lossy(&followed.servers[s].name)
-            )
+            msg!("{}/{}", followed.name, followed.servers[s].name)
         });
         let end = followed_to_the_end(shared, (at, server));
         let reference = shared.states[end.0].servers[end.1].health.snapshot();

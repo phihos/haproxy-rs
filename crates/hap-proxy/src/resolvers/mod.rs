@@ -458,7 +458,7 @@ pub enum Refused {
 }
 
 /// `set server <b>/<s> fqdn`: what is to be said.
-pub fn set_fqdn(shared: &Arc<Shared>, server: ServerId, name: &[u8]) -> Result<String, Refused> {
+pub fn set_fqdn(shared: &Arc<Shared>, server: ServerId, name: &[u8]) -> Result<Vec<u8>, Refused> {
     let resolvers = &shared.resolvers;
     let Some(&section) = resolvers.members.get(&server) else {
         return Err(Refused::NoResolution);

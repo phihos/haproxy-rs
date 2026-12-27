@@ -1,5 +1,6 @@
 //! `show cache`. C: cache.c: cli_parse_show_cache, cli_io_handler_show_cache
 
+use hap_core::msg;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -48,10 +49,11 @@ fn show(client: &mut Client, _: &Args<'_>) -> Answer {
         let mut text = String::new();
         let start = from.unwrap_or_default();
         if from.is_none() {
-            let name = String::from_utf8_lossy(cache.name()).into_owned();
+            out.extend(msg!("{}: ", format!("{address:#x}")));
+            out.extend_from_slice(cache.name());
             let _ = writeln!(
                 text,
-                "{address:#x}: {name} (shctx:{:#x}, available blocks:{})",
+                " (shctx:{:#x}, available blocks:{})",
                 address - 64,
                 cache.available()
             );

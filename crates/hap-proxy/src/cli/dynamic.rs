@@ -1,6 +1,7 @@
 //! `add server`, `del server`, `purge server` and `purge all servers`.
 //! C: server.c: cli_parse_add_server and those after it
 
+use hap_core::msg;
 use std::sync::atomic::Ordering;
 
 use hap_config::bind::AccessLevel;
@@ -108,10 +109,11 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     let refused = |why: &str| {
-        error(format!(
-            "Backend does not support dynamic servers : {} '{}' {why}.\n",
+        error(msg!(
+            "Backend does not support dynamic servers : {} '{}' {}.\n",
             proxy.type_name(),
-            String::from_utf8_lossy(&proxy.name)
+            proxy.name,
+            why
         ))
     };
     if !state.balancer.takes_any_weight() {
@@ -220,13 +222,9 @@ fn named(client: &Client, text: &[u8]) -> Result<(usize, usize), Reply> {
     Ok((at, server))
 }
 
-fn name_of(client: &Client, (backend, at): (usize, usize)) -> String {
+fn name_of(client: &Client, (backend, at): (usize, usize)) -> Vec<u8> {
     let proxy = &client.shared.proxies[backend];
-    format!(
-        "{}/{}",
-        String::from_utf8_lossy(&proxy.name),
-        String::from_utf8_lossy(&proxy.servers[at].name)
-    )
+    msg!("{}/{}", proxy.name, proxy.servers[at].name)
 }
 
 fn del_server(client: &mut Client, args: &Args<'_>) -> Answer {
@@ -236,7 +234,7 @@ fn del_server(client: &mut Client, args: &Args<'_>) -> Answer {
     let server = named(client, args.get(2))?;
     dynamic::removable(&shared, server, false).map_err(removal_refused)?;
     dynamic::remove(&shared, server);
-    notice(&shared, "Server deleted.");
+    notice(&shared, b"Server deleted.");
     Ok(info("Server deleted.\n"))
 }
 
@@ -275,11 +273,11 @@ fn purge_server(client: &mut Client, args: &Args<'_>) -> Answer {
     let name = name_of(client, server);
     if dynamic::removable(&shared, server, false).is_ok() {
         dynamic::remove(&shared, server);
-        notice(&shared, &format!("Server {name} deleted."));
+        notice(&shared, &msg!("Server {} deleted.", name));
         Ok(info("Server deleted.\n"))
     } else {
         flag(client, server);
-        notice(&shared, &format!("Server '{name}' flagged for deletion."));
+        notice(&shared, &msg!("Server '{}' flagged for deletion.", name));
         Ok(info("Server scheduled for purge.\n"))
     }
 }
@@ -308,11 +306,11 @@ fn purge_all_servers(client: &mut Client, args: &Args<'_>) -> Answer {
         let name = name_of(client, server);
         if dynamic::removable(&shared, server, false).is_ok() {
             dynamic::remove(&shared, server);
-            notice(&shared, &format!("Server '{name}' deleted."));
+            notice(&shared, &msg!("Server '{}' deleted.", name));
             removed += 1;
         } else {
             flag(client, server);
-            notice(&shared, &format!("Server '{name}' flagged for deletion."));
+            notice(&shared, &msg!("Server '{}' flagged for deletion.", name));
             scheduled += 1;
         }
     }

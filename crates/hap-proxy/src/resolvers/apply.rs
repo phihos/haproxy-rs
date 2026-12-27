@@ -97,9 +97,9 @@ impl World for Servers<'_> {
         }
     }
 
-    fn notice(&mut self, server: ServerId, message: String) {
+    fn notice(&mut self, server: ServerId, message: Vec<u8>) {
         let proxy = &self.shared.proxies[server.0];
-        let message = message.strip_suffix('\n').unwrap_or(&message);
+        let message = message.strip_suffix(b"\n").unwrap_or(&message);
         log::proxy_event(self.shared, proxy, NOTICE, message);
     }
 
@@ -197,7 +197,7 @@ pub fn change_address(shared: &Arc<Shared>, server: ServerId, target: Target, re
                     name(shared, server)
                 );
                 let proxy = &shared.proxies[backend];
-                announce(shared, proxy, false, NOTICE, &message, None);
+                announce(shared, proxy, false, NOTICE, message.as_bytes(), None);
             }
         }
     }
@@ -222,5 +222,5 @@ fn say(shared: &Shared, server: ServerId, target: Target, by: &Updater) {
     };
     let message = format!("{}: {changes} by '{by}'.", name(shared, server));
     let proxy = &shared.proxies[server.0];
-    announce(shared, proxy, false, NOTICE, &message, None);
+    announce(shared, proxy, false, NOTICE, message.as_bytes(), None);
 }

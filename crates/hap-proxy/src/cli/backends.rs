@@ -1,6 +1,7 @@
 //! `publish`, `unpublish`, `del` and `purge backend`.
 //! C: proxy.c: cli_parse_publish_backend and those after it
 
+use hap_core::msg;
 use std::sync::atomic::Ordering;
 
 use hap_config::bind::AccessLevel;
@@ -134,16 +135,17 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
         Ok(made) => {
             say(&made.said);
             let text = match made.no_dynamic_servers {
-                Some(why) => {
-                    format!("New backend registered (no support for dynamic servers: {why})")
-                }
-                None => "New backend registered".to_string(),
+                Some(why) => msg!(
+                    "New backend registered (no support for dynamic servers: {})",
+                    why
+                ),
+                None => b"New backend registered".to_vec(),
             };
             let at = find(&shared, name, Caps::BE);
             if let Some(at) = at {
                 crate::lua::events::proxy(&shared, at, proxy_kind::ADD);
             }
-            notice(&shared, &format!("{text}."));
+            notice(&shared, &msg!("{}.", text));
             Ok(info(usermsgs::take()))
         }
     }
@@ -169,9 +171,9 @@ fn set_published(client: &mut Client, args: &Args<'_>, published: bool) -> Answe
     };
     crate::lua::events::proxy(&shared, at, kind);
     let said = if published {
-        "Backend published."
+        &b"Backend published."[..]
     } else {
-        "Backend unpublished."
+        b"Backend unpublished."
     };
     notice(&shared, said);
     Ok(info(usermsgs::take()))
@@ -198,7 +200,7 @@ fn delete(client: &mut Client, args: &Args<'_>) -> Answer {
     let _one_at_a_time = shared.changes.lock();
     let at = dynamic::backend_removable(&shared, args.get(2), false).map_err(refused)?;
     dynamic::remove_backend(&shared, at);
-    notice(&shared, "Backend deleted.");
+    notice(&shared, b"Backend deleted.");
     // Whatever this thread has said since something cleared it.
     Ok(info(usermsgs::take()))
 }
@@ -212,11 +214,10 @@ fn purge(client: &mut Client, args: &Args<'_>) -> Answer {
     let shared = client.shared.clone();
     let _one_at_a_time = shared.changes.lock();
     let name = args.get(2);
-    let shown = String::from_utf8_lossy(name);
     match dynamic::backend_removable(&shared, name, true) {
         Ok(at) => {
-            let name = String::from_utf8_lossy(&shared.proxies[at].name);
-            notice(&shared, &format!("Backend '{name}' deleted."));
+            let name = &shared.proxies[at].name;
+            notice(&shared, &msg!("Backend '{}' deleted.", name));
             dynamic::remove_backend(&shared, at);
             Ok(info("Backend deleted.\n"))
         }
@@ -224,7 +225,7 @@ fn purge(client: &mut Client, args: &Args<'_>) -> Answer {
             let at = find(&shared, name, Caps::BE).ok_or_else(|| error("No such backend.\n"))?;
             shared.states[at].to_purge.store(true, Ordering::Relaxed);
             shared.purge.notify_one();
-            notice(&shared, &format!("Backend '{shown}' flagged for deletion."));
+            notice(&shared, &msg!("Backend '{}' flagged for deletion.", name));
             Ok(info("Backend scheduled for purge.\n"))
         }
         Err(refusal) => Err(refused(refusal)),

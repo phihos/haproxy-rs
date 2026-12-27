@@ -39,7 +39,7 @@ impl World for Seen {
         self.targets.insert(server, target);
     }
     fn set_weight(&mut self, _: ServerId, _: u16) {}
-    fn notice(&mut self, _: ServerId, _: String) {}
+    fn notice(&mut self, _: ServerId, _: Vec<u8>) {}
     fn log(&mut self, message: String) {
         panic!("{message}");
     }

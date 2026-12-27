@@ -4,6 +4,7 @@
 //! the client's connections.
 //! C: http_ana.c, http_ext.c, session.c, proto_tcp.c
 
+use hap_core::msg;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -117,12 +118,12 @@ pub(crate) fn report_blocked(stream: &Stream<'_>) {
     let server = stream
         .server
         .map_or(&b"<dispatch>"[..], |at| &backend.servers[at].name);
-    let message = format!(
+    let message = msg!(
         "Blocking cacheable cookie in response from instance {}, server {}.",
-        String::from_utf8_lossy(&backend.name),
-        String::from_utf8_lossy(server),
+        backend.name,
+        server,
     );
-    crate::usermsgs::say("ALERT", b"", message.as_bytes(), shared.quiet);
+    crate::usermsgs::say("ALERT", b"", &message, shared.quiet);
     crate::log::proxy_event(shared, backend, 1, &message);
 }
 

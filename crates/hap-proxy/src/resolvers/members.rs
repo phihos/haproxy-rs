@@ -4,6 +4,7 @@
 //! srvrq_resolution_error_cb(), srv_set_fqdn(); resolvers.c:
 //! resolv_check_response()
 
+use hap_core::msg;
 use std::collections::VecDeque;
 use std::fmt::Display;
 
@@ -531,26 +532,24 @@ impl Engine {
         name: &[u8],
         updater: impl Display,
         now: u64,
-    ) -> String {
+    ) -> Vec<u8> {
         let old = self.members.get(&server).and_then(|m| m.hostname.clone());
-        let text = String::from_utf8_lossy(name);
         let message = if old.as_deref() == Some(name) {
-            "no need to change the FDQN".to_owned()
+            b"no need to change the FDQN".to_vec()
         } else if name.len() > wire::MAX_NAME || invalid_prefix_char(name).is_some() {
-            format!("invalid fqdn '{text}'")
+            msg!("invalid fqdn '{}'", name)
         } else {
             let of = world.name(server);
-            let old = old.as_deref().map(String::from_utf8_lossy);
-            let old = old.as_deref().unwrap_or("(null)");
+            let old = old.as_deref().unwrap_or(b"(null)");
             match self.set_fqdn(world, server, name, now) {
                 Ok(()) => {
                     world.renamed(server);
-                    format!("{of} changed its FQDN from {old} to {text}")
+                    msg!("{} changed its FQDN from {} to {}", of, old, name)
                 }
-                Err(Unset) => format!("could not update {of} FQDN"),
+                Err(Unset) => msg!("could not update {} FQDN", of),
             }
         };
-        format!("{message} by '{updater}'\n")
+        msg!("{} by '{}'\n", message, updater.to_string())
     }
 }
 

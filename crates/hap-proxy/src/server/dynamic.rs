@@ -13,6 +13,7 @@
 //! C: server.c: cli_parse_add_server, srv_check_for_deletion, srv_unregister;
 //! proxy.c: be_check_for_deletion, be_unregister, proxy_process_purge
 
+use hap_core::msg;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -176,11 +177,7 @@ pub fn rename(shared: &Shared, server: (usize, usize), to: &[u8]) -> Result<(), 
     crate::lua::events::altered(shared, server, hap_lua::api::kind::SERVER_NAME);
     notice(
         shared,
-        &format!(
-            "Server {} renamed from '{}'.",
-            name_of(shared, server),
-            String::from_utf8_lossy(&old)
-        ),
+        &msg!("Server {} renamed from '{}'.", name_of(shared, server), old),
     );
     Ok(())
 }
@@ -311,17 +308,13 @@ pub fn remove_backend(shared: &Shared, at: usize) {
 }
 
 /// What `ha_notice` prints for a change.
-pub fn notice(shared: &Shared, text: &str) {
-    crate::usermsgs::say("NOTICE", b"", text.as_bytes(), shared.quiet);
+pub fn notice(shared: &Shared, text: &[u8]) {
+    crate::usermsgs::say("NOTICE", b"", text, shared.quiet);
 }
 
-fn name_of(shared: &Shared, (backend, at): (usize, usize)) -> String {
+fn name_of(shared: &Shared, (backend, at): (usize, usize)) -> Vec<u8> {
     let proxy = &shared.proxies[backend];
-    format!(
-        "{}/{}",
-        String::from_utf8_lossy(&proxy.name),
-        String::from_utf8_lossy(&proxy.servers[at].name)
-    )
+    msg!("{}/{}", proxy.name, proxy.servers[at].name)
 }
 
 /// `srv_cancel_purge`: an administrative state was asked for.
@@ -329,15 +322,15 @@ pub fn cancel_purge(shared: &Shared, server: (usize, usize)) {
     let run = &shared.states[server.0].servers[server.1];
     if run.to_purge.swap(false, Ordering::Relaxed) {
         let name = name_of(shared, server);
-        notice(shared, &format!("Server '{name}' purge cancelled."));
+        notice(shared, &msg!("Server '{}' purge cancelled.", name));
     }
 }
 
 /// `proxy_cancel_purge`
 pub fn cancel_backend_purge(shared: &Shared, at: usize) {
     if shared.states[at].to_purge.swap(false, Ordering::Relaxed) {
-        let name = String::from_utf8_lossy(&shared.proxies[at].name);
-        notice(shared, &format!("Backend '{name}' purge cancelled."));
+        let name = &shared.proxies[at].name;
+        notice(shared, &msg!("Backend '{}' purge cancelled.", name));
     }
 }
 
@@ -355,7 +348,7 @@ fn purge_pass(shared: &Shared) -> bool {
             let server = (at, number);
             if removable(shared, server, false).is_ok() {
                 let name = name_of(shared, server);
-                notice(shared, &format!("Server '{name}' purged."));
+                notice(shared, &msg!("Server '{}' purged.", name));
                 remove(shared, server);
             } else {
                 waiting = true;
@@ -363,8 +356,7 @@ fn purge_pass(shared: &Shared) -> bool {
         }
         if state.to_purge.load(Ordering::Relaxed) {
             if state.current.load(Ordering::Relaxed) == 0 {
-                let name = String::from_utf8_lossy(&proxy.name);
-                notice(shared, &format!("Backend '{name}' purged."));
+                notice(shared, &msg!("Backend '{}' purged.", proxy.name));
                 remove_backend(shared, at);
             } else {
                 waiting = true;

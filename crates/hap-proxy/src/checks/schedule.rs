@@ -3,6 +3,7 @@
 //! C: check.c: process_chk_conn(), start_checks(), set_server_check_status(),
 //! check_notify_failure(), check_notify_success(), check_notify_stopping()
 
+use hap_core::msg;
 use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -63,7 +64,7 @@ pub fn record(
     }
     let server = &proxy.servers[number];
     let outcome = status.outcome();
-    let mut line = format!(
+    let mut line = msg!(
         "{} check for {}server {}/{} {}{}",
         match kind {
             Kind::Health => "Health",
@@ -74,8 +75,8 @@ pub fn record(
         } else {
             ""
         },
-        String::from_utf8_lossy(&proxy.name),
-        String::from_utf8_lossy(&server.name),
+        proxy.name,
+        server.name,
         if outcome == Some(Outcome::ConditionalPass) {
             "conditionally "
         } else {
@@ -86,14 +87,14 @@ pub fn record(
         } else {
             "succeeded"
         },
-    )
-    .into_bytes();
+    );
     let duration = u64::try_from(after.duration).ok();
     append_info(&mut line, status, after.code, &after.description, duration);
     let weight = run.settings().weight;
     line.extend_from_slice(format!(", status: {}", after.counts(weight)).as_bytes());
-    let message = format!("{}.", String::from_utf8_lossy(&line));
-    crate::usermsgs::say("WARNING", b"", message.as_bytes(), shared.quiet);
+    line.push(b'.');
+    let message = line;
+    crate::usermsgs::say("WARNING", b"", &message, shared.quiet);
     shared
         .warnings
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

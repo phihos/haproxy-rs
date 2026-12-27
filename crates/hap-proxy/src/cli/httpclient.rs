@@ -1,6 +1,7 @@
 //! `httpclient <method> <uri>` of the command line, in expert mode.
 //! C: httpclient_cli.c
 
+use hap_core::msg;
 use std::io::Write as _;
 
 use hap_config::bind::AccessLevel;
@@ -24,14 +25,13 @@ fn httpclient(client: &mut Client, args: &Args<'_>) -> Answer {
     let first = args.get(at);
     if first.starts_with(b"-") {
         if first != b"--" {
-            let word = String::from_utf8_lossy(first);
-            return Err(refused(&format!(": Unknown '{word}' optional keyword")));
+            return Err(refused(&msg!(": Unknown '{}' optional keyword", first)));
         }
         at += 1;
     }
     let (method, url) = (args.get(at), args.get(at + 1));
     if method.is_empty() || url.is_empty() {
-        return Err(refused(": not enough parameters"));
+        return Err(refused(b": not enough parameters"));
     }
     let mut request = Request::new(method, url);
     if let Some(payload) = args.payload {
@@ -44,12 +44,12 @@ fn httpclient(client: &mut Client, args: &Args<'_>) -> Answer {
         .and_then(|http| http.start(&client.shared, current_thread(), request).ok());
     match started {
         Some(exchange) => Ok(Reply::Http(exchange)),
-        None => Err(refused("")),
+        None => Err(refused(b"")),
     }
 }
 
-fn refused(why: &str) -> Reply {
-    error(format!("Can't start the HTTP client{why}.\n"))
+fn refused(why: &[u8]) -> Reply {
+    error(msg!("Can't start the HTTP client{}.\n", why))
 }
 
 /// Sends the response to the client of the command line as it comes, and

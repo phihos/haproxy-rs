@@ -144,7 +144,7 @@ pub(crate) fn apply(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
             }
             // With no `slowstart` it stays starting until a check says more.
             if settings.warming.is_some() && slow_start != 0 {
-                super::state::warm(proxy, state, number, "");
+                super::state::warm(proxy, state, number, b"");
                 let since = run.counters.lock().last_change;
                 run.change(|s| {
                     if let Some(warming) = &mut s.warming {

@@ -1,6 +1,7 @@
 //! Commands on frontends and on the limits of the process.
 //! C: proxy.c, cli.c
 
+use hap_core::msg;
 use std::sync::atomic::Ordering;
 
 use hap_config::bind::AccessLevel;
@@ -118,11 +119,11 @@ pub(crate) fn announce(
     proxy: &Proxy,
     alert: bool,
     level: u8,
-    message: &str,
-    logged: Option<&str>,
+    message: &[u8],
+    logged: Option<&[u8]>,
 ) {
     let label = if alert { "ALERT" } else { "WARNING" };
-    crate::usermsgs::say(label, b"", message.as_bytes(), shared.quiet);
+    crate::usermsgs::say(label, b"", message, shared.quiet);
     if !alert {
         shared.warnings.fetch_add(1, Ordering::Relaxed);
     }
@@ -196,8 +197,7 @@ pub(crate) fn pause(shared: &Shared, at: usize) -> bool {
     control::wake(shared);
     if !all {
         let proxy = &shared.proxies[at];
-        let name = String::from_utf8_lossy(&proxy.name);
-        let message = format!("{} {name} failed to enter pause mode.", kind(proxy));
+        let message = msg!("{} {} failed to enter pause mode.", kind(proxy), proxy.name);
         announce(shared, proxy, false, log::WARNING, &message, None);
     }
     all
@@ -229,7 +229,6 @@ pub(crate) fn resume(shared: &Shared, at: usize) -> bool {
         return true;
     }
     let proxy = &shared.proxies[at];
-    let name = String::from_utf8_lossy(&proxy.name);
     for socket in sockets(shared, at) {
         if !control::resume_listener(shared, socket) {
             let listener = &shared.listeners[socket];
@@ -239,7 +238,12 @@ pub(crate) fn resume(shared: &Shared, at: usize) -> bool {
             } else {
                 format!("Bind on socket {} busy", listener.number)
             };
-            let message = format!("{what} while trying to enable {} {name}.", kind(proxy));
+            let message = msg!(
+                "{} while trying to enable {} {}.",
+                what,
+                kind(proxy),
+                proxy.name
+            );
             announce(shared, proxy, false, log::WARNING, &message, None);
             // What another port had enabled is paused again (`resume_proxy`).
             for socket in sockets(shared, at) {
@@ -280,9 +284,9 @@ pub(crate) fn stop(shared: &Shared, at: usize) {
     }
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
-    let message = format!(
+    let message = msg!(
         "Proxy {} stopped (cumulated conns: FE: {}, BE: {}).",
-        String::from_utf8_lossy(&proxy.name),
+        proxy.name,
         state.front.lock().connections,
         state.back.lock().sessions,
     );

@@ -3,6 +3,7 @@
 //! backend and the messages.
 //! C: server.c: srv_update_status, srv_set_admin_flag
 
+use hap_core::msg;
 use std::sync::atomic::{AtomicBool, AtomicI8, AtomicU32, Ordering};
 
 use hap_config::proxy::options::Flags;
@@ -315,7 +316,7 @@ pub struct Cause<'a> {
     /// The state of the tracked server, if the server has one.
     pub followed: Option<Operational>,
     /// The tracked server as `proxy/server`, empty without one.
-    pub via: &'a str,
+    pub via: &'a [u8],
 }
 
 impl ServerState {
@@ -334,9 +335,9 @@ pub struct Event {
     pub alert: bool,
     /// The level of the line for the `log` lines.
     pub level: u8,
-    pub message: String,
+    pub message: Vec<u8>,
     /// What the `log` lines say where it is not `message`.
-    pub logged: Option<String>,
+    pub logged: Option<Vec<u8>>,
 }
 
 const EMERG: u8 = 0;
@@ -630,15 +631,15 @@ pub fn apply(
     let requeued = requeue(proxy, state, at, &before, &after);
     let (active, backups) = state.balancer.counts();
     let mut events = Vec::new();
-    let name = format!(
+    let name = msg!(
         "{}Server {}/{}",
         if server.settings.backup {
             "Backup "
         } else {
             ""
         },
-        String::from_utf8_lossy(&proxy.name),
-        String::from_utf8_lossy(&server.name),
+        proxy.name,
+        server.name,
     );
     let sessions = run.current.load(Ordering::Relaxed);
     let left = state.balancer.load().queued(at);
@@ -662,11 +663,12 @@ pub fn apply(
             )
         }
     };
-    let mut say = |level: u8, message: String| {
+    let mut say = |level: u8, mut message: Vec<u8>| {
+        message.push(b'.');
         events.push(Event {
             alert: false,
             level,
-            message: format!("{message}."),
+            message,
             logged: None,
         });
     };
@@ -675,11 +677,11 @@ pub fn apply(
     let up = if stopped { "DOWN" } else { "UP" };
     // The server whose state this one follows, unless a command spoke.
     let tracked = |forced: bool| match cause.via {
-        "" => String::new(),
-        _ if forced => String::new(),
-        via => format!(" via {via}"),
+        b"" => Vec::new(),
+        _ if forced => Vec::new(),
+        via => msg!(" via {}", via),
     };
-    let reason = String::from_utf8_lossy(cause.reason);
+    let reason = cause.reason;
     let mode = |drain: bool| if drain { "DRAIN" } else { "READY" };
     match change {
         Change::Health(to) => {
@@ -692,7 +694,7 @@ pub fn apply(
             let via = tracked(false);
             say(
                 level,
-                format!("{name} {what}{reason}{via}{}", more(stopped)),
+                msg!("{} {}{}{}{}", name, what, reason, via, more(stopped)),
             );
         }
         Change::Maint(true) | Change::InheritedMaint(true) | Change::ResolveMaint(true)
@@ -703,15 +705,23 @@ pub fn apply(
                 let via = tracked(forced);
                 say(
                     NOTICE,
-                    format!("{name} was DOWN and now enters maintenance{reason}{via}"),
+                    msg!(
+                        "{} was DOWN and now enters maintenance{}{}",
+                        name,
+                        reason,
+                        via
+                    ),
                 );
             } else {
                 let level = if was_stopping { NOTICE } else { ALERT };
                 let via = tracked(forced);
                 say(
                     level,
-                    format!(
-                        "{name} is going DOWN for maintenance{reason}{via}{}",
+                    msg!(
+                        "{} is going DOWN for maintenance{}{}{}",
+                        name,
+                        reason,
+                        via,
                         more(true)
                     ),
                 );
@@ -720,8 +730,10 @@ pub fn apply(
         Change::Maint(false) if !after.maint => {
             say(
                 NOTICE,
-                format!(
-                    "{name} is {up}/{} (leaving forced maintenance)",
+                msg!(
+                    "{} is {}/{} (leaving forced maintenance)",
+                    name,
+                    up,
                     mode(after.drain)
                 ),
             );
@@ -729,16 +741,23 @@ pub fn apply(
         Change::InheritedMaint(false) if !after.maint => {
             say(
                 NOTICE,
-                format!("{name} is {up}/{} (leaving maintenance)", mode(after.drain)),
+                msg!(
+                    "{} is {}/{} (leaving maintenance)",
+                    name,
+                    up,
+                    mode(after.drain)
+                ),
             );
         }
         // The cause of these two is the name of the host.
         Change::ResolveMaint(false) if !after.maint => {
             say(
                 NOTICE,
-                format!(
-                    "{} ('{reason}') is {up}/{} (resolves again)",
+                msg!(
+                    "{} ('{}') is {}/{} (resolves again)",
                     name,
+                    reason,
+                    up,
                     mode(after.drain)
                 ),
             );
@@ -747,18 +766,27 @@ pub fn apply(
             let via = tracked(false);
             say(
                 NOTICE,
-                format!("{name} ('{reason}') resolves again but remains in maintenance{via}"),
+                msg!(
+                    "{} ('{}') resolves again but remains in maintenance{}",
+                    name,
+                    reason,
+                    via
+                ),
             );
         }
         Change::Maint(false) => {
             let via = tracked(false);
             say(
                 NOTICE,
-                format!("{name} is leaving forced maintenance but remains in maintenance{via}"),
+                msg!(
+                    "{} is leaving forced maintenance but remains in maintenance{}",
+                    name,
+                    via
+                ),
             );
         }
         Change::InheritedMaint(false) => {
-            say(NOTICE, format!("{name} remains in forced maintenance"));
+            say(NOTICE, msg!("{} remains in forced maintenance", name));
         }
         _ => {}
     }
@@ -768,23 +796,29 @@ pub fn apply(
                 let via = tracked(after.forced_drain);
                 say(
                     NOTICE,
-                    format!("{name} enters drain state{reason}{via}{}", more(stopped)),
+                    msg!(
+                        "{} enters drain state{}{}{}",
+                        name,
+                        reason,
+                        via,
+                        more(stopped)
+                    ),
                 );
             }
             (true, false) if before.forced_drain => {
-                say(NOTICE, format!("{name} is {up} (leaving forced drain)"));
+                say(NOTICE, msg!("{} is {} (leaving forced drain)", name, up));
             }
             (true, false) => {
                 let via = tracked(false);
-                say(NOTICE, format!("{name} is {up} (leaving drain){via}"));
+                say(NOTICE, msg!("{} is {} (leaving drain){}", name, up, via));
             }
             // Still draining after leaving maintenance, or one kind of drain.
             (true, true) if !matches!(change, Change::Health(_) | Change::Weight(_)) => {
                 if after.forced_drain {
-                    say(NOTICE, format!("{name} remains in forced drain mode"));
+                    say(NOTICE, msg!("{} remains in forced drain mode", name));
                 } else {
                     let via = tracked(false);
-                    say(NOTICE, format!("{name} remains in drain mode{via}"));
+                    say(NOTICE, msg!("{} remains in drain mode{}", name, via));
                 }
             }
             _ => {}
@@ -851,15 +885,11 @@ fn count_backend(proxy: &Proxy, state: &ProxyState, had: (u32, u32), events: &mu
         events.push(Event {
             alert: true,
             level: EMERG,
-            message: format!(
-                "{} '{}' has no server available!",
-                kind(proxy),
-                String::from_utf8_lossy(&proxy.name)
-            ),
-            logged: Some(format!(
+            message: msg!("{} '{}' has no server available!", kind(proxy), proxy.name),
+            logged: Some(msg!(
                 "{} {} has no server available!",
                 kind(proxy),
-                String::from_utf8_lossy(&proxy.name)
+                proxy.name
             )),
         });
     } else if count(had) == 0 && count(now) != 0 {
@@ -878,7 +908,7 @@ fn count_backend(proxy: &Proxy, state: &ProxyState, had: (u32, u32), events: &mu
 /// comes what C says at the end, as the server coming up once more. `via`
 /// names the server it tracks, or is empty.
 /// C: server_warmup
-pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &str) -> (bool, Option<Event>) {
+pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &[u8]) -> (bool, Option<Event>) {
     let server = &proxy.servers[at];
     let run = &state.servers[at];
     let settings = run.settings();
@@ -912,20 +942,24 @@ pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &str) -> (bool, O
             ""
         };
         let via = if via.is_empty() {
-            String::new()
+            Vec::new()
         } else {
-            format!(" via {via}")
+            msg!(" via {}", via)
         };
         Event {
             alert: false,
             level: NOTICE,
-            message: format!(
-                "{which}Server {}/{} is UP{via}. {} active and {} backup servers online.{backup} \
-                 {requeued} sessions requeued, {} total in queue.",
-                String::from_utf8_lossy(&proxy.name),
-                String::from_utf8_lossy(&server.name),
+            message: msg!(
+                "{}Server {}/{} is UP{}. {} active and {} backup servers online.{} \
+                 {} sessions requeued, {} total in queue.",
+                which,
+                proxy.name,
+                server.name,
+                via,
                 active,
                 backups,
+                backup,
+                requeued,
                 state.balancer.load().queued(at)
             ),
             logged: None,

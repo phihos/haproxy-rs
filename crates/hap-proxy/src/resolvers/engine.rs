@@ -71,7 +71,7 @@ pub trait World {
     fn set_target(&mut self, server: ServerId, target: Target, by: Updater);
     fn set_weight(&mut self, server: ServerId, weight: u16);
     /// To the backend's log servers only.
-    fn notice(&mut self, server: ServerId, message: String);
+    fn notice(&mut self, server: ServerId, message: Vec<u8>);
     /// To the global log servers.
     fn log(&mut self, message: String);
     /// Whether the process stops and the proxy with it.

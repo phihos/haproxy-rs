@@ -4,6 +4,7 @@
 //! A backend made at run time is one more entry of the lists of `hap_core::slots`: its state and
 //! its log lines are pushed before the proxy itself, which makes it visible.
 
+use hap_core::msg;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -19,7 +20,7 @@ use crate::runtime::ProxyState;
 pub(crate) struct Made {
     pub said: Vec<Said>,
     /// Why the new backend takes no server at run time.
-    pub no_dynamic_servers: Option<String>,
+    pub no_dynamic_servers: Option<Vec<u8>>,
 }
 
 /// Makes and publishes the backend (unpublished for switching rules), unless it cannot be.
@@ -64,8 +65,11 @@ pub(crate) fn add(
         state.unpublished.store(true, Ordering::Relaxed);
         let no_dynamic_servers = (!state.balancer.takes_any_weight()).then(|| {
             let kind = proxy.type_name();
-            let name = String::from_utf8_lossy(&proxy.name);
-            format!("{kind} '{name}' uses a non dynamic load balancing method")
+            msg!(
+                "{} '{}' uses a non dynamic load balancing method",
+                kind,
+                proxy.name
+            )
         });
         shared.states.add(state);
         shared

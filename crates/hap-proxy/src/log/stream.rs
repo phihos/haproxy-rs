@@ -40,14 +40,14 @@ pub(crate) fn compiled(
 
 /// Says something about a proxy to its `log` lines (`send_log`), unless it is
 /// neither TCP nor HTTP.
-pub(crate) fn proxy_event(shared: &Shared, proxy: &Proxy, level: u8, message: &str) {
+pub(crate) fn proxy_event(shared: &Shared, proxy: &Proxy, level: u8, message: impl AsRef<[u8]>) {
     if !matches!(proxy.mode, Mode::Tcp | Mode::Http | Mode::Log) {
         return;
     }
     let Some(at) = shared.proxies.iter().position(|p| std::ptr::eq(p, proxy)) else {
         return;
     };
-    let line = [message.as_bytes(), b"\n"].concat();
+    let line = [message.as_ref(), b"\n"].concat();
     say(shared, at, level, &line);
 }
 

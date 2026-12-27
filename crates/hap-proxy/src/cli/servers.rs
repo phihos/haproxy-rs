@@ -2,6 +2,7 @@
 //! and `set maxconn server`.
 //! C: server.c
 
+use hap_core::msg;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::Arc;
 
@@ -300,38 +301,38 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             .fqdn
             .as_deref()
             .filter(|n| n.starts_with(b"_"));
-        let line = format!(
-            "{} {} {} {} {} {operational} {admin} {} {} {} {} {} {} {check_state} {agent_state} \
-             {} {} {} {} {} {} {} {} {} {}\n",
+        let hostname = shared
+            .resolvers
+            .hostname((at, number))
+            .unwrap_or_else(|| server.address.fqdn.clone().filter(|_| record.is_none()));
+        let service = shared
+            .resolvers
+            .service((at, number))
+            // C: finalize takes the record from a server without a
+            // `resolvers` section, one added at run time keeps it.
+            .or(record.filter(|_| run.is_dynamic()));
+        let line = msg!(
+            "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
             proxy.uuid,
-            String::from_utf8_lossy(&proxy.name),
+            proxy.name,
             server.id,
-            String::from_utf8_lossy(&server.name),
+            server.name,
             dumped(Some(&settings.address)),
+            operational,
+            admin,
             settings.weight,
             server.settings.weight,
             epoch_seconds().saturating_sub(since),
             check.status.number(),
             check.result,
             check.health,
+            check_state,
+            agent_state,
             u8::from(proxy.forced_uuid),
             u8::from(server.forced_id),
-            shared
-                .resolvers
-                .hostname((at, number))
-                .unwrap_or_else(|| server.address.fqdn.clone().filter(|_| record.is_none()))
-                .map_or_else(
-                    || "-".to_string(),
-                    |n| String::from_utf8_lossy(&n).into_owned()
-                ),
+            hostname.as_deref().unwrap_or(b"-"),
             settings.port,
-            shared
-                .resolvers
-                .service((at, number))
-                // C: finalize takes the record from a server without a
-                // `resolvers` section, one added at run time keeps it.
-                .or(record.filter(|_| run.is_dynamic()))
-                .map_or("-".into(), String::from_utf8_lossy),
+            service.unwrap_or(&b"-"[..]),
             run.use_ssl(),
             check.port,
             dumped(configured),
@@ -346,7 +347,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             ),
             agent.port,
         );
-        out.extend_from_slice(line.as_bytes());
+        out.extend(line);
     }
 }
 
@@ -358,10 +359,10 @@ fn conn_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
         let run = &state.servers[number];
         let settings = run.settings();
         let counts = run.idle.counts();
-        let line = format!(
+        let line = msg!(
             "{}/{} {}/{} {} {} - {} {} {} {} {} {} {} {} {} {}",
-            String::from_utf8_lossy(&proxy.name),
-            String::from_utf8_lossy(&server.name),
+            proxy.name,
+            server.name,
             proxy.uuid,
             server.id,
             dumped(Some(&settings.address)),
@@ -377,7 +378,7 @@ fn conn_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             server.settings.pool_max_conn,
             counts.shared(),
         );
-        out.extend_from_slice(line.as_bytes());
+        out.extend(line);
         // A server which keeps no connections has no counts of them.
         if server.settings.pool_max_conn != 0 {
             for count in run.idle.idle_by_thread(shared.threads as usize) {
@@ -478,23 +479,22 @@ const NO_AGENT: &str = "agent checks are not enabled on this server";
 /// `srv_update_agent_addr_port`: where the agent checks of a server go. What
 /// is wrong with either leaves both.
 fn agent_target(client: &Client, at: Target, address: Option<&[u8]>, port: Option<&[u8]>) -> Reply {
-    let warning = |message: String| Reply::Message(Severity::Warning, message.into());
+    let warning = |message: Vec<u8>| Reply::Message(Severity::Warning, message);
     let run = &client.shared.states[at.proxy].servers[at.server];
     if !run.agent.lock().enabled {
-        return warning(NO_AGENT.to_string());
+        return warning(NO_AGENT.into());
     }
     let address = match address {
         Some(text) => match parse_ip(text, None, Some(&resolve)) {
             Some(ip) => Some(ip),
             None => {
-                let shown = String::from_utf8_lossy(text);
-                return warning(format!("invalid addr '{shown}'"));
+                return warning(msg!("invalid addr '{}'", text));
             }
         },
         None => None,
     };
     let port = match port.map(new_port) {
-        Some(Err(why)) => return warning(why.to_string()),
+        Some(Err(why)) => return warning(why.into()),
         Some(Ok(port)) => Some(port),
         None => None,
     };
@@ -633,19 +633,18 @@ pub(crate) fn update_address(
 
 /// `srv_update_check_addr_port`: where the checks of a server go.
 fn check_target(client: &Client, at: Target, address: Option<&[u8]>, port: Option<&[u8]>) -> Reply {
-    let warning = |message: String| Reply::Message(Severity::Warning, message.into());
+    let warning = |message: Vec<u8>| Reply::Message(Severity::Warning, message);
     let run = &client.shared.states[at.proxy].servers[at.server];
     if !run.health.lock().enabled {
-        return warning("health checks are not enabled on this server".to_string());
+        return warning("health checks are not enabled on this server".into());
     }
     // C parses the address with no kind of address allowed, so that every
     // one of them is refused.
     if let Some(text) = address {
-        let shown = String::from_utf8_lossy(text);
-        return warning(format!("invalid addr '{shown}'"));
+        return warning(msg!("invalid addr '{}'", text));
     }
     let new_port = match port.map(new_port) {
-        Some(Err(why)) => return warning(why.to_string()),
+        Some(Err(why)) => return warning(why.into()),
         Some(Ok(port)) => Some(port),
         None => None,
     };
@@ -785,7 +784,7 @@ fn set_server(client: &mut Client, args: &Args<'_>) -> Answer {
             needs("set server <b>/<s> fqdn requires a FQDN.\n")?;
             let server = (at.proxy, at.server);
             return match resolvers::set_fqdn(&client.shared, server, value) {
-                Ok(message) => Ok(Reply::Message(Severity::Warning, message.into())),
+                Ok(message) => Ok(Reply::Message(Severity::Warning, message)),
                 Err(resolvers::Refused::NoResolution) => Err(error(
                     "set server <b>/<s> fqdn failed because no resolution is configured.\n",
                 )),

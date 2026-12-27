@@ -18,6 +18,7 @@ mod run;
 mod schedule;
 pub mod status;
 
+use hap_core::msg;
 use hap_core::slots::Slots;
 use std::sync::Arc;
 
@@ -161,13 +162,9 @@ fn inherit(states: &Slots<ProxyState>, (at, number): (usize, usize)) {
 }
 
 /// `proxy/server`
-fn path(shared: &Shared, (at, number): (usize, usize)) -> String {
+fn path(shared: &Shared, (at, number): (usize, usize)) -> Vec<u8> {
     let proxy = &shared.proxies[at];
-    format!(
-        "{}/{}",
-        String::from_utf8_lossy(&proxy.name),
-        String::from_utf8_lossy(&proxy.servers[number].name)
-    )
+    msg!("{}/{}", proxy.name, proxy.servers[number].name)
 }
 
 /// Makes a change to a server and, where C does, to those which track it.
