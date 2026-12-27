@@ -126,6 +126,8 @@ pub(super) struct PeerConfig {
     /// What its `server` line asks of a connection, but for the limit on
     /// descriptors.
     pub options: ConnectOptions,
+    /// `usesrc` asks for an address nobody gives: it is never connected to.
+    pub no_address: bool,
 }
 
 /// What one peer knows of one table (`struct shared_table`).
@@ -463,13 +465,20 @@ impl Section {
                         }),
                 };
                 let shard = peer.server.as_ref().map_or(0, |s| s.shard);
+                let mut no_address = false;
                 let options = server.map_or_else(ConnectOptions::default, |s| {
                     let ports = connect::port_range(&s.settings);
                     let ports = ports.as_ref();
-                    connect::options(global, None, None, &s.address, &s.settings, ports)
+                    let source = connect::clientless_source(None, &s.settings, ports);
+                    no_address = source.is_err();
+                    ConnectOptions {
+                        source: source.ok().flatten(),
+                        ..connect::options(global, None, None, &s.address, &s.settings, ports)
+                    }
                 });
                 PeerConfig {
                     options,
+                    no_address,
                     name: peer.name.clone(),
                     local: peer.local,
                     address,

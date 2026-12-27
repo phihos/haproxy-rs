@@ -350,15 +350,24 @@ async fn open(shared: &Shared, section: &Section, at: usize, id: u64) -> Option<
         max_fd: shared.max_fd,
         ..config.options.clone()
     };
+    if config.no_address {
+        return None;
+    }
     for retries in (0..=RETRIES).rev() {
+        let connecting = match connect(&config.address, config.port, &options) {
+            Ok(connecting) => connecting,
+            Err(error) => {
+                // C names it after the local peer.
+                let local = &section.peers[section.local].name;
+                drop(server::connect::say(shared, local, error));
+                // As for a ring's server: at once, or not at all.
+                if error.stream_error() == hap_net::StreamError::Internal {
+                    break;
+                }
+                continue;
+            }
+        };
         let connecting = async {
-            let connecting = connect(&config.address, config.port, &options)
-                .map_err(|error| {
-                    // C names it after the local peer.
-                    let local = &section.peers[section.local].name;
-                    drop(server::connect::say(shared, local, error));
-                })
-                .ok()?;
             let mut transport = connecting.established().await.ok()?;
             if let Some((client, name)) = &config.tls {
                 let permit = shared.tls.connections.take()?;

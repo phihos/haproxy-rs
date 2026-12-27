@@ -158,6 +158,23 @@ pub fn bind_of(
     })
 }
 
+/// The `source` of the connections which no client is behind, those of peers,
+/// rings and log backends: an address which `usesrc` names is taken over, and
+/// for what it would take from a client or a request there is none, so that
+/// such a connection is never made (`alloc_bind_address`).
+pub(crate) fn clientless_source(
+    backend: Option<&Proxy>,
+    settings: &ServerSettings,
+    ports: Option<&Arc<PortRange>>,
+) -> Result<Option<SourceBind>, NoAddress> {
+    let taken = match source(backend, settings).and_then(|s| s.usesrc) {
+        None => None,
+        Some(UseSource::Address(address)) => inet(address),
+        Some(_) => return Err(NoAddress),
+    };
+    Ok(bind_of(backend, settings, ports, taken))
+}
+
 /// The options of a connection to a server which follow from the
 /// configuration: of its `server` line and, but for the servers of rings and
 /// peers, of its backend. What depends on the request or on the caller is

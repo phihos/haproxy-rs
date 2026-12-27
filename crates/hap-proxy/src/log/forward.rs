@@ -52,6 +52,8 @@ struct Peer {
     /// The proxy and server whose address is that of the moment, which
     /// `set server` changes.
     of: Option<(usize, usize)>,
+    /// `usesrc` asks for an address nobody gives: it is never connected to.
+    no_address: bool,
     /// The name of the `ring` section, which messages give as the backend's.
     ring: Vec<u8>,
     /// What its `server` line asks of a connection, but for the limit on
@@ -96,8 +98,13 @@ fn peer(
         .then(|| clients.of_traffic(key.0, key.1))
         .flatten()
         .map(|client| (client, server_name(server)));
+    // The `source` of a log backend is its servers' too.
+    let backend = (proxy.mode == Mode::Log).then_some(proxy);
+    let ports = connect::port_range(&server.settings);
+    let source = connect::clientless_source(backend, &server.settings, ports.as_ref());
     Ok(Peer {
         address: address(server),
+        no_address: source.is_err(),
         port: server.address.port as u16,
         counted: server.settings.log_proto == LogProto::OctetCount,
         max_reuse: server.settings.max_reuse,
@@ -107,19 +114,17 @@ fn peer(
         retries: proxy.retries.max(0) as u32,
         of: None,
         ring: proxy.name.clone(),
-        options: {
-            let ports = connect::port_range(&server.settings);
-            ConnectOptions {
-                socks4: server.settings.socks4_proxy(),
-                ..connect::options(
-                    &shared.global,
-                    None,
-                    None,
-                    &server.address,
-                    &server.settings,
-                    ports.as_ref(),
-                )
-            }
+        options: ConnectOptions {
+            socks4: server.settings.socks4_proxy(),
+            source: source.ok().flatten(),
+            ..connect::options(
+                &shared.global,
+                None,
+                backend,
+                &server.address,
+                &server.settings,
+                ports.as_ref(),
+            )
         },
     })
 }
@@ -200,6 +205,7 @@ pub(super) fn implicit(
         of: None,
         ring: Vec::new(),
         options: ConnectOptions::default(),
+        no_address: false,
     };
     Some(Forwarder::new(peer, Reader::attach(ring)?))
 }
@@ -308,6 +314,9 @@ async fn open(shared: &Shared, peer: &Peer) -> Option<Transport> {
         max_fd: shared.max_fd,
         ..peer.options.clone()
     };
+    if peer.no_address {
+        return None;
+    }
     for retries in (0..=peer.retries).rev() {
         let (address, port) = peer
             .of
