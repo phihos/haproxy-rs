@@ -324,6 +324,8 @@ async fn run<Q: Request, R: Response>(
         {
             return End::Close;
         }
+        // C's mux sends it before the stream runs again, which may reset.
+        yield_now().await;
     }
     if head.eom() {
         // Within one turn of C's loop its clock stands, and `X-req` says 0.
