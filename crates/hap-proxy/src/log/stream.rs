@@ -87,10 +87,13 @@ pub(crate) fn accepted(stream: &mut Stream<'_>) {
         return;
     }
     if proxy.log_steps().is_some() {
-        // There is no transaction yet to have a status.
+        // There is no transaction yet to have a status, and no room for
+        // captured headers yet (C: frontend_accept).
         let without = std::mem::replace(&mut stream.no_status, true);
+        let captured = std::mem::take(&mut stream.captured);
         step(stream, Step::Accept, "txn_accept");
         stream.no_status = without;
+        stream.captured = captured;
         return;
     }
     if compiled(&proxy.logging.format).is_some() {
