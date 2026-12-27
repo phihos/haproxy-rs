@@ -552,7 +552,6 @@ impl Pair {
                     host,
                     TestStreams::new(Side::Server),
                     time(self.now),
-                    &mut Default::default(),
                 );
                 server.receive(datagram, from, time(self.now));
                 self.server = Some(server);
