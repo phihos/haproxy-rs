@@ -43,6 +43,15 @@ What differs for a reason:
   stream is counted only when C's stream is woken, which data alone does not do: `scripts/contstats.py` shows when.
   Expect steps of five seconds, and earlier ones at timeouts set before (`timeout connect`), not one per piece.
 
+`scripts/h1bytes.py <reference> <ours> [global line]` compares `h1_bytes_in/out` per body size and framing: C
+counts twice what it forwards without the stream (`stream/count.rs`, `Forwarding`), so the columns depend on
+`tune.disable-fast-forward`, the zero-copy settings, filters and how the reads fall.
+
+Which of C's several increments made a number: run the reference under `gdb -batch -x bp.gdb --args` with a
+breakpoint per line which increments it (`break stream.c:2460`, `commands`, `echo at-2460\n`, `continue`, `end`)
+and give the wrapper to the comparison as `REF`. Print only a marker: a local is often optimised out, and the
+error ends the script of commands.
+
 ## The statistics page
 
 `scripts/stats_page.py <reference haproxy> target/debug/haproxy <config> [-r traffic.sh] "/stats" "-u a:b /stats;csv"`
