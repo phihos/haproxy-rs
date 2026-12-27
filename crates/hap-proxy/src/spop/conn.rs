@@ -299,18 +299,17 @@ impl Conn {
     /// Takes it off the idle list, for a stream of its thread.
     fn unpark(&self) -> bool {
         let mut state = self.state.borrow_mut();
-        let Some((_, id)) = state.parked.take() else {
-            return false;
+        let State { parked, lease, .. } = &mut *state;
+        let taken = match (parked.as_ref(), lease.as_mut()) {
+            (Some((_, id)), Some(lease)) => idle::resume(&self.shared, lease, *id),
+            _ => false,
         };
-        let taken = state
-            .lease
-            .as_mut()
-            .is_some_and(|lease| idle::resume(&self.shared, lease, id));
-        if !taken {
-            // It has just been purged.
-            state.done = true;
+        // Else it has been purged or another thread has claimed it, which the
+        // task is about to hear.
+        if taken {
+            *parked = None;
+            self.wake.notify_one();
         }
-        self.wake.notify_one();
         taken
     }
 
