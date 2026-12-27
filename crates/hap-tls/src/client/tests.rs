@@ -315,3 +315,50 @@ fn a_quic_client_offers_the_suite_of_initial_packets_without_taking_it() {
     let selected = client(b"TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256").connect(None);
     assert_eq!(selected.unwanted, None);
 }
+
+/// The groups a ClientHello has a key share for.
+fn key_shares(curves: &[u8]) -> Vec<u16> {
+    let client = Client::new(ServerSpec {
+        tls13: true,
+        groups: Some(curves),
+        ..ServerSpec::default()
+    })
+    .expect("client");
+    let connect = client.connect(None);
+    let mut connection = ClientConnection::new(connect.config, connect.name).expect("connection");
+    let mut hello = Vec::new();
+    while connection.wants_write() {
+        connection.write_tls(&mut hello).expect("write");
+    }
+    let two = |at: usize| usize::from(u16::from_be_bytes([hello[at], hello[at + 1]]));
+    // Record and handshake headers, version, random, session ID, suites and
+    // compression methods.
+    let mut at = 5 + 4 + 2 + 32;
+    at += 1 + usize::from(hello[at]);
+    at += 2 + two(at);
+    at += 1 + usize::from(hello[at]) + 2;
+    // key_share
+    while two(at) != 51 {
+        at += 4 + two(at + 2);
+    }
+    let end = at + 6 + two(at + 4);
+    let mut at = at + 6;
+    let mut groups = Vec::new();
+    while at < end {
+        groups.push(two(at) as u16);
+        at += 4 + two(at + 2);
+    }
+    groups
+}
+
+#[test]
+fn a_key_share_is_sent_for_each_marked_group_or_the_first() {
+    let (mlkem, x25519, p256, p384) = (4588, 29, 23, 24);
+    assert_eq!(key_shares(b"X25519:P-256"), [x25519]);
+    assert_eq!(key_shares(b"P-256:X25519"), [p256]);
+    assert_eq!(key_shares(b"*X25519:*P-256"), [x25519, p256]);
+    assert_eq!(key_shares(b"X25519:*P-384"), [p384]);
+    assert_eq!(key_shares(b"DEFAULT"), [mlkem, x25519]);
+    assert_eq!(key_shares(b"default"), [mlkem, x25519]);
+    assert_eq!(key_shares(b"?X25519:?P-256 / ?P-384"), [x25519]);
+}

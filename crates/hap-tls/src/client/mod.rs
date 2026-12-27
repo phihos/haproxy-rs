@@ -94,17 +94,41 @@ impl ResolvesClientCert for Credentials {
     }
 }
 
-/// A key share of the group which is listed first, and of no other.
+/// The key shares of a group list: of the groups it marks, or of the first
+/// where it marks none. OpenSSL sends these however the server chose before.
 #[derive(Debug)]
-struct FirstShare;
+struct Shares(Vec<u16>);
 
-impl KeyShareSelector for FirstShare {
+impl Shares {
+    /// The one selector for `marked`, which a configuration wants for ever.
+    /// There are only as many as there are lists of four groups.
+    fn of(marked: Vec<u16>) -> &'static Shares {
+        static MADE: Mutex<Vec<&'static Shares>> = Mutex::new(Vec::new());
+        let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&shares) = made.iter().find(|s| s.0 == marked) {
+            return shares;
+        }
+        let shares = Box::leak(Box::new(Shares(marked)));
+        made.push(shares);
+        shares
+    }
+}
+
+impl KeyShareSelector for Shares {
     fn select_key_shares(
         &self,
         _: Option<usize>,
-        _: &[&'static dyn SupportedKxGroup],
+        supported: &[&'static dyn SupportedKxGroup],
     ) -> KeyShareSelection {
-        KeyShareSelection::new().with(0)
+        let mut selection = KeyShareSelection::new();
+        let mut any = false;
+        for (at, group) in supported.iter().enumerate() {
+            if self.0.contains(&u16::from(group.name())) {
+                selection.insert(at);
+                any = true;
+            }
+        }
+        if any { selection } else { selection.with(0) }
     }
 }
 
@@ -409,15 +433,12 @@ impl Client {
             Some(key) => builder.with_client_cert_resolver(Arc::new(Credentials(key))),
             None => builder.with_no_client_auth(),
         };
-        // OpenSSL sends one key share for a list which marks none with `*`,
-        // two for its default.
-        let has = |what: &[u8]| {
-            let list = spec.groups.unwrap_or(b"DEFAULT");
-            list.windows(what.len()).any(|w| w == what)
-        };
-        if !has(b"*") && !has(b"DEFAULT") {
-            base.kx_selector = &FirstShare;
-        }
+        let marked = selected_groups
+            .key_shares
+            .iter()
+            .copied()
+            .filter(|&g| g != 0);
+        base.kx_selector = Shares::of(marked.collect());
         base.alpn_protocols = spec.alpn.to_vec();
         base.max_fragment_size =
             (spec.max_record > 0).then(|| (spec.max_record as usize).clamp(27, 16384) + 5);
