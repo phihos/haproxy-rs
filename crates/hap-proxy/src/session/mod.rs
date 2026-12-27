@@ -352,9 +352,10 @@ async fn read_request(
     let mut message = Message::new(shared.message_capacity());
     let mut state = shared.state.subscribe();
     // When a soft stop wants this idle connection gone, and whether that has
-    // been decided.
+    // been decided. C wakes once those which are idle as it stops: one which
+    // becomes idle later is kept as any other (`h1_process`).
     let mut leave_by = None;
-    let mut looked = false;
+    let mut looked = shared.stops_proxies();
     loop {
         // The preface of HTTP/2 may come where a request would.
         let preface = if message.is_empty() {
