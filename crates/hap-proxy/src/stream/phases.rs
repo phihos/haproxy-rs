@@ -605,15 +605,16 @@ async fn request_rules<'a, C: Client>(
                     // C gives the name up with its client and lets the rules
                     // go on; what they answer is lost.
                     () = request.gone(None) => {
-                        stream.client_left = true;
+                        stream.abandoned_by_client(true);
                         at.refuse(Refusal::Unable);
                     }
                 }
                 stream.entities.resume();
             }
             Verdict::Wait(wait) => {
+                let paused = matches!(wait, Wait::Pause(_));
                 hold_request(stream, client, wait).await?;
-                if !stream.client_left {
+                if paused || !stream.client_left {
                     stream.entities.resume();
                 }
             }
@@ -897,8 +898,8 @@ fn bodyless(message: &Message, method_is_connect: bool) -> bool {
             .is_some_and(|flags| flags.has(LineFlags::BODYLESS))
 }
 
-/// Waits as a request rule asks. A client that leaves ends the stream, as it
-/// does under `abortonclose`.
+/// Waits as a request rule asks. A client that leaves ends the wait, or under
+/// `abortonclose` the stream.
 async fn hold_request<'a, C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
@@ -907,7 +908,6 @@ async fn hold_request<'a, C: Client>(
     let shared = stream.shared.clone();
     let timeout = stream.timeouts.client();
     let gone = Intercept::Abort(*b"CR");
-    let left = |stream: &mut Stream<'_>| stream.record.request = stream.elapsed();
     match wait {
         // `http_process` sees to it.
         Wait::Lua(_) => Ok(()),
@@ -932,15 +932,15 @@ async fn hold_request<'a, C: Client>(
             }
             Ok(())
         }
+        // The rules go on, and what they would send is lost; the stream ends
+        // once they are done, ahead of the server.
         Wait::Pause(delay) => {
             let (mut request, _) = client.split();
             tokio::select! {
-                () = sleep(delay) => Ok(()),
-                () = request.gone(None) => {
-                    left(stream);
-                    Err(gone)
-                }
+                () = sleep(delay) => {}
+                () = request.gone(None) => stream.abandoned_by_client(true),
             }
+            Ok(())
         }
         Wait::Interim(mut message) => {
             let (_, mut response) = client.split();
