@@ -64,9 +64,21 @@ verification error (C gives it a ticket it will not take, we give none, so only 
 two tables at the top of `handshakes.py`. A new setting is one line in each.
 
 Differences that are expected (rustls, not yet served): groups and suites which
-neither rustls-graviola nor `hap-tls/src/crypto` has (static RSA, CBC); `rsa_pss_pss_*` of a TLS 1.2 client or in a
-CertificateRequest; another key share where one tuple of `curves` has several groups; `certificate_required` instead of `handshake_failure` without a certificate in TLS 1.2; the list
-of signature algorithms in a CertificateRequest.
+neither rustls-graviola nor `hap-tls/src/crypto` has (static RSA, CBC); a CertificateRequest of ours names neither
+`rsa_pss_pss_*` nor SHA-224; `certificate_required` instead of `handshake_failure` without a certificate in TLS 1.2; the
+list of signature algorithms in a CertificateRequest. Before reading a difference as one of ours:
+
+- A TLS 1.2 client whose `-curves` the line has none of still succeeds with the reference, with static RSA (no
+  `Server Temp Key`): leave those out of a random comparison of groups.
+- A client which cannot go on after its own check sends an alert and closes; the reference logs `unexpected message` or
+  `Connection closed during SSL handshake` by chance. Count the two as one.
+- At level 4 or higher with no shared key share, the reference says `no suitable key share` and ours names the
+  signature algorithms: the order of the two checks differs.
+- `s_client -curves` without the curve of an ECDSA certificate fails in TLS 1.2 with both: add the curve to `-curves`,
+  also for `s_server` and on `server` lines.
+
+For what a `server` line signs with, run `s_server -Verify 3 -client_sigalgs LIST -www` and read `Peer signing digest`:
+the reference takes the first of the server's list that it has, not its own first.
 
 ## TLS to servers
 

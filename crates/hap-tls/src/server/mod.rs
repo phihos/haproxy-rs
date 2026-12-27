@@ -153,16 +153,31 @@ impl From<VerifierBuilderError> for BuildError {
     }
 }
 
-/// The signing key with the order of preference of the server, which OpenSSL
-/// applies (`SSL_OP_CIPHER_SERVER_PREFERENCE`).
+/// The signing key with the order OpenSSL applies: the context's own on a
+/// server (`SSL_OP_CIPHER_SERVER_PREFERENCE`), the peer's on a client, which
+/// does not set that option. rustls does not say which version asks, and an
+/// ECDSA key signs with its own scheme alone in TLS 1.3, so for one the peer's
+/// order counts where it names PKCS#1 or SHA-1, which TLS 1.3 has not.
 #[derive(Debug)]
 pub(crate) struct Preferred {
     key: Arc<dyn SigningKey>,
     order: Vec<SignatureScheme>,
+    of_the_peer: bool,
 }
 
 impl SigningKey for Preferred {
     fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
+        let older = || {
+            offered
+                .iter()
+                .any(|&s| matches!(u16::from(s), 0x0201 | 0x0203 | 0x0401 | 0x0501 | 0x0601))
+        };
+        if self.of_the_peer && (self.key.algorithm() != SignatureAlgorithm::ECDSA || older()) {
+            return offered
+                .iter()
+                .filter(|s| self.order.contains(s))
+                .find_map(|&s| self.key.choose_scheme(&[s]));
+        }
         self.order
             .iter()
             .filter(|s| offered.contains(s))
@@ -708,7 +723,14 @@ pub(crate) fn certified(
         .chain(sent_chain(data, skip_self_issued_ca))
         .map(|c| c.der.to_vec().into())
         .collect();
-    let certified = CertifiedKey::new(certificates, Arc::new(Preferred { key, order }));
+    let certified = CertifiedKey::new(
+        certificates,
+        Arc::new(Preferred {
+            key,
+            order,
+            of_the_peer: matches!(signs, Signs::Client { .. }),
+        }),
+    );
     Ok(certified)
 }
 
@@ -1120,6 +1142,7 @@ impl Server {
             let key = Preferred {
                 key: instance.signer[older].clone(),
                 order,
+                of_the_peer: false,
             };
             Arc::new(CertifiedKey::new(chain, Arc::new(key)))
         });
