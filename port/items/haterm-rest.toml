@@ -1,8 +1,8 @@
 title = "mode haterm over HTTP/3, and its small differences"
 status = "ready"
-priority = 9
+priority = 7
 depends_on = ["haterm-mode", "transfer-parts"]
-touches = ["crates/hap-proxy/src/haterm/", "crates/hap-config/src/parse.rs", "crates/hap-proxy/src/h2/stream.rs"]
+touches = ["crates/hap-proxy/src/haterm/", "crates/hap-config/src/parse.rs"]
 subsystems = []
 upstream = ["src/haterm.c", "src/mux_h2.c", "src/h3.c"]
 vtc = []
