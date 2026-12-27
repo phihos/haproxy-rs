@@ -170,6 +170,18 @@ groups, commands on the stats socket between the requests, held streams. All but
 side) must be identical. `leastconn` only takes a step where C has no draw to make: among servers of equal load C
 picks one of three queues by chance.
 
+## When which server differs after commands
+
+- `balance.py` names at most three cases; `ALL=1` prints every step up to the difference with the reference's answer.
+  Set the same `CHANGES` when you rebuild a case in a script of your own, or the steps are others.
+- To see why the reference chose, attach `gdb -q -batch -p PID -x FILE` to it: it has symbols, and `commands` blocks on
+  `assign_server_and_queue`, `process_srv_queue` or `pendconn_add` print its state (`ready_srv`, `lbprm`, queue
+  lengths) without changing what it does. The warmup task of a server with `slowstart` looks at the queues every
+  second, so what a queued request meets depends on where that tick falls.
+- Instructions instead of seconds: `valgrind --tool=lackey --basic-counts=yes`, ended with SIGINT, prints
+  `guest instrs`; run once with few and once with many commands and take the difference. callgrind and cachegrind
+  write nothing here, as haproxy lowers the descriptor limit below their output file.
+
 ## Compression and other filters that change bytes
 
 `exchange.py cases_compression.py` compares the compressed bytes. They are the same only where both proxies flush at
