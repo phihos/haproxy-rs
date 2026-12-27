@@ -658,6 +658,10 @@ port/configs/ssl-f-use-twice.cfg
 port/configs/ssl-fetch-args.cfg
 port/configs/ssl-global-bad.cfg
 port/configs/ssl-lists-bad.cfg
+port/configs/start-acl-binary-too-long.cfg
+port/configs/start-address-no-protocol.cfg
+port/configs/start-address-port-chars.cfg
+port/configs/start-crt-path-too-long.cfg
 port/configs/state-files-bad.cfg
 port/configs/stats-conflict.cfg
 port/configs/stats-file-invalid.cfg
