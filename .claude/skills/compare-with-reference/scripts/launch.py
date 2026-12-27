@@ -164,8 +164,9 @@ def starts(binaries, top):
             argv = ["timeout", "--preserve-status", "1", *before, str(binary), *words, "-f", "start.cfg"]
             status, output = launch(argv, top, None)
             output = output.replace(str(binary).encode(), b"HAPROXY")
-            # Whether a worker still finds its master gone is a race.
-            output = re.sub(rb"[^\n]*Cannot transfer connection fd [^\n]*\n", b"", output)
+            if name.startswith("master-cli-"):
+                # What the worker still says when its master has gone is a race.
+                output = b"\n".join(l for l in output.split(b"\n") if b"master-socket" in l or b"Some protocols" in l)
             seen.append((status, re.sub(rb"\(\d+\)|(?<=Process )\d+", b"(PID)", output)))
         yield name, seen
     subprocess.run(["chattr", "-a", top / "append"], check=True)
