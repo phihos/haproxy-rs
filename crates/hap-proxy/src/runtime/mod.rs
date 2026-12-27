@@ -232,6 +232,34 @@ pub(crate) fn start(
     Ok(Running { handles, ended })
 }
 
+/// `busy-polling`: the thread asks for events again at once instead of
+/// sleeping until there are some, so the hooks of a sleeping thread are not
+/// run: the loops and the idle share are counted here instead, by whether a
+/// connection was served since the last look. It ends with the thread's other
+/// tasks.
+async fn busy_poll(shared: Arc<Shared>, index: usize) {
+    let mut seen = crate::watchdog::polls();
+    loop {
+        filters::load::sleeping();
+        tokio::task::yield_now().await;
+        let polls = crate::watchdog::polls();
+        if polls != seen {
+            seen = polls;
+            if let Some(activity) = shared.activity.get(index) {
+                activity
+                    .loops
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            continue;
+        }
+        filters::load::woken();
+        if let Some((_, idle)) = shared.idle.get(index) {
+            let now = filters::load::idle_percent();
+            idle.store(now, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
 fn run_thread(
     shared: Arc<Shared>,
     place: ThreadInfo,
@@ -293,6 +321,9 @@ fn run_thread(
             // And for what is added and removed at run time.
             spawn_local(crate::server::dynamic::purge_task(shared.clone()));
             spawn_local(crate::checks::added(shared.clone(), place));
+        }
+        if shared.global.no_effect.busy_polling {
+            spawn_local(busy_poll(shared.clone(), place.index));
         }
         let handed = spawn_local(listener::serve_queue(
             shared.clone(),

@@ -64,6 +64,11 @@ fn add(counter: &AtomicU32, by: u32) {
     counter.store(now.wrapping_add(by), Ordering::Relaxed);
 }
 
+/// How often the connections of the calling thread have been polled.
+pub(crate) fn polls() -> u32 {
+    own(|slot| slot.polls.load(Ordering::Relaxed)).unwrap_or(0)
+}
+
 /// One watched thread.
 #[derive(Debug)]
 struct Watched {
