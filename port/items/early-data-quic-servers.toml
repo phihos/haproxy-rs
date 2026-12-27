@@ -1,0 +1,17 @@
+title = "Early data to servers over QUIC, and what is left of early data"
+status = "ready"
+priority = 8
+depends_on = ["early-data-quic"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-tls/src/client/", "crates/hap-proxy/src/server/tls.rs"]
+subsystems = []
+upstream = ["src/quic_ssl.c", "src/quic_tls.c", "src/mux_quic.c: early data of the backend", "src/ssl_sock.c: ssl_sock_handshake()"]
+vtc = []
+details = """
+1. `allow-0rtt` on `quic4@` servers refuses the start. Needed: hap-quic as a client which remembers the transport parameters of the session, sends 0-RTT packets and deals with their refusal; a backend which uses the connection before its handshake ends; `retry-on 0rtt-rejected` and 425. Proof: runtime/early.py of compare-quic-interop turned round, the reference serving. A unit test of the half-RTT path of a server too: hap-quic's tests have no 0-RTT client.
+2. Not explained, bind lines with allow-0rtt: a closed connection still counts in %ac/%fc when the next request follows within 150 ms; with `wait-for-handshake` the reference often answers a 0-RTT request with 504, ours answers it; a lost Finished and a response 2 s later: C's reaches the client at 3 s, ours at 2 s.
+3. `no-tls-tickets` on a QUIC line: the reference resumes a session once and then makes full handshakes, with its client on `http-reuse never` none; ours resumes always (reg-tests/quic/tls13_resume_stateful.vtc must go on passing). Find what C does there.
+4. TCP, early data above the limit: C passes nothing on and logs nothing, ours may pass 8138 bytes to the server and logs 400 CH, CC or CR. Copy C.
+5. CA keys of `ca-sign-file` other than RSA, P-256 and P-384 refuse the start; the session_key samples do where a line allows TLS 1.3; SPOP connections send no early data.
+6. TCP to servers: a reset or an end during the handshake gives `bc_err` 34 at times where C says 48; a thread which claims a connection still being made with early data makes its own, where the plain path hands it over.
+Not tried: large bodies to a server which never reads, a refusal after a large early body, speed, `ws h1` and `send-proxy`, `http-reuse always` on many threads; over QUIC a reload or soft stop, master-worker, datagrams which arrive in another order.
+"""
