@@ -1,5 +1,5 @@
 title = "QUIC: quic-initial rules, show quic, statistics, traces"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["quic-frontend"]
 touches = ["crates/hap-proxy/src/quic/", "crates/hap-proxy/src/cli/"]
