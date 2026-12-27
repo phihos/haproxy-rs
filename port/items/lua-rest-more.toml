@@ -1,0 +1,18 @@
+title = "Lua: sockets, the ends of streams and what was never compared"
+status = "ready"
+priority = 11
+depends_on = ["lua-cli-applets", "transfer-parts"]
+touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/src/api/", "crates/hap-sample/src/fetch/stream.rs", "crates/hap-sample/src/conv/string.rs"]
+subsystems = []
+upstream = ["src/hlua.c", "src/hlua_fcn.c", "src/sample.c: sample_conv_concat()"]
+vtc = []
+details = """
+Left by lua-cli-applets, which found how to probe commands (skill compare-with-liblua).
+The stream of a CLI command: `src_is_local`, `dst_is_local` and `fc_src_is_local` give nothing over a UNIX socket, C 1 (look at a `unix@` frontend too); `fe_sess_rate` 0 for 1, `term_events` nil for `{,,,,,-,-}`, `fc_unacked` and perhaps other values of TCP_INFO nil.
+With `tune.bufsize.large` C still joins a long `concat`, ours gives nothing.
+Sockets: the pause between two connect attempts, 70 sockets at maxconn 20; `show sess` says CON where C says TAR; not among the holders of `show fd`.
+A CLI connection whose client does not close stays in C until its timeout (softstop.py).
+After act.DONE in http-response: with a body not complete then and a server which closes, C ends after `timeout client`; with a close-delimited body ours logs PH, C --. After `shutdown session` C's client sees the end about 3 s later. tcp_service_end.py `line big`: %U is 32768 in C, 49152 in ours.
+Never compared: TLS of a Lua socket to IPv6 or byte by byte; SERVER_INETADDR from resolvers; events of ACL references; the new verdicts with a filter; examples/lua/acme-gandi-livedns.
+CPU: registered fetches cost 2.3 to 2.5 times C's; get_stats was not measured.
+"""
