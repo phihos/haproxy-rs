@@ -43,6 +43,12 @@ renewed by what is read or written.
   `show servers conn` set `nbthread 1` (the default here is 4).
 - The `check_started`, `check_running` and `check_active` rows of `show activity` show which checks hold a turn under
   `tune.max-checks-per-thread`. Where a check runs is chance in C: compare totals and rates, over several runs.
+- A case's `global` lines configure both: `checks.py` says `refused` and counts them when neither starts, and `-v` or the
+  `SAMPLE` line's `reached` shows whether anything ran at all. Twenty "same" of a refused configuration prove nothing.
+- With `check-reuse-pool`, ask between two checks (`inter 300ms`: at 1.4s, not 1.25s), and compare the reference with
+  itself on the same seed: an HTTP/2 server which sends HEADERS and DATA apart races, and under load so does the CLI.
+- A script of your own in the directory of another must not be named like a module (`dis.py`, `csv.py`): every script
+  beside it then imports it.
 - A QUIC server's HTTP check sends its request in C; a test server refuses one without a `host` header, which reads as
   "Socket error". Give `http-check send hdr host a` before concluding anything from a check over QUIC.
 
