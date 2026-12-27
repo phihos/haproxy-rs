@@ -1066,6 +1066,14 @@ impl Server {
         // A generated certificate is signed with whatever the level of the
         // process takes.
         let chosen_key = generated_key.as_ref().unwrap_or(&instance.key[older]);
+        // The version is agreed before anything of it is chosen.
+        let lowest_is_13 = context
+            .versions
+            .iter()
+            .all(|v| v.version == rustls::ProtocolVersion::TLSv1_3);
+        if !quic && !tls13 && lowest_is_13 {
+            return Err(Refusal::Version);
+        }
         // `tls1_set_server_sigalgs()`: with nothing in common it ends here,
         // whatever the version.
         let offered = hello.signature_schemes();

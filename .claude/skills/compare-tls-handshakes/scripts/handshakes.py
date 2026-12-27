@@ -142,17 +142,20 @@ def drawn(seed, count):
     return c
 
 
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+def free_ports(count):
+    """Held all at once: two frontends on one port would share it, and a case would reach either."""
+    held = [socket.socket() for _ in range(count)]
+    for s in held:
+        s.bind(("127.0.0.1", 0))
+    ports = [s.getsockname()[1] for s in held]
+    for s in held:
+        s.close()
+    return ports
 
 
 class Proxy:
     def __init__(self, binary, directory, pki, name):
-        self.ports = {front: free_port() for front in FRONTENDS}
+        self.ports = dict(zip(FRONTENDS, free_ports(len(FRONTENDS))))
         config = ["global", "    log stdout format raw local0", "defaults", "    mode http", "    log global",
                   "    option httplog", "    timeout client 3s", "    timeout server 3s", "    timeout connect 3s"]
         for front, options in FRONTENDS.items():
