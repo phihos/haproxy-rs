@@ -163,6 +163,23 @@ impl Timers {
     }
 }
 
+/// Returns `time` after the frontend has begun to stop: C's GOAWAY cannot be
+/// written either, so the connection has the client's time from then on.
+async fn stopped_for(shared: &Shared, frontend: usize, time: Option<Duration>) {
+    let mut state = shared.state.subscribe();
+    while !shared.closing(frontend) {
+        // `shutdown frontend` is not announced.
+        tokio::select! {
+            Ok(()) = state.changed() => {}
+            () = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
+    }
+    match time {
+        Some(time) => tokio::time::sleep(time).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// A time below `limit`, any of them.
 pub(crate) fn within(limit: Duration) -> Duration {
     let millis = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
@@ -569,7 +586,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     if repaired {
         // In repair mode C closes it when its socket is looked at again.
         flush_counts(&shared, session.frontend, &link);
-        let _ = transport.readable().await;
+        tokio::select! {
+            _ = transport.readable() => {}
+            () = stopped_for(&shared, session.frontend, client) => {}
+        }
     }
     if attach.is_none() {
         let mut conn = link.borrow_mut();
