@@ -176,7 +176,7 @@ fn keywords_left_out_are_noted() {
         assert!(!lines("global").iter().any(|l| l == name), "{name}");
     }
     let bind = |option: &str| format!("{proxy}frontend f\n bind :80 {option}\n");
-    for option in ["cc reno", "nice 1", "tcp-ss 1", "idle-ping 1s"] {
+    for option in ["idle-ping 1s", "shards 2"] {
         assert!(!noted(&bind(option)).0.is_empty(), "{option}");
     }
     for &name in proxy::keywords::UNSERVED {

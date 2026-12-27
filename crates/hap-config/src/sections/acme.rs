@@ -30,7 +30,7 @@ pub const SECTION: Section = Section {
 };
 
 /// The keywords of the section, in C's registration order.
-const KEYWORDS: &[&str] = &[
+pub(crate) const KEYWORDS: &[&str] = &[
     "directory",
     "contact",
     "account-key",

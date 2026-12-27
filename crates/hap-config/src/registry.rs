@@ -198,8 +198,7 @@ pub fn configuration_keywords(lua: Option<&States>) -> Vec<KeywordList> {
         list("crt-list", with_values("", bind::listed_brackets())),
         list("crt-store", owned(sections::crt_store::KEYWORDS)),
         list("traces", owned(sections::traces::KEYWORDS.iter().copied())),
-        // Nothing starts with an `acme` section.
-        list("acme", Vec::new()),
+        list("acme", owned(sections::acme::KEYWORDS.iter().copied())),
         // C prints this table as it is.
         list(
             "http-hardening",

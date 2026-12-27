@@ -755,9 +755,6 @@ impl BindLine {
                     && self.shards_given,
                 "bind shards",
             ),
-            (self.nice != 0, "bind nice"),
-            (self.cc.is_some(), "bind cc"),
-            (self.tcp_ss != 0, "bind tcp-ss"),
         ];
         settings
             .iter()

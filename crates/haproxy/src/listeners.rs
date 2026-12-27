@@ -322,6 +322,8 @@ fn bind_options(global: &Global, listener: &Listener, max_fd: Option<i32>) -> Bi
         md5sig: line.tcp_md5sig.clone(),
         interface: line.interface.clone(),
         mss: line.mss,
+        congestion: line.cc.clone(),
+        save_syn: line.tcp_ss.into(),
         rcvbuf: global.tune.frontend_rcvbuf,
         sndbuf: global.tune.frontend_sndbuf,
         defer_accept: line.defer_accept,
