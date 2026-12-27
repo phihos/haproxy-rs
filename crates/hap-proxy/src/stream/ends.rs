@@ -121,6 +121,9 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     // Before anything else: what its own connection tells the stream.
     let h2 = match server.map(|c| &c.mux) {
         Some(ServerMux::H2(link, sid, _, left)) if connected && !outline.tcp => {
+            if outline.closes {
+                crate::h2::backend::client_leaves(link);
+            }
             crate::h2::backend::server_stream(link, sid.get(), left)
         }
         _ => None,

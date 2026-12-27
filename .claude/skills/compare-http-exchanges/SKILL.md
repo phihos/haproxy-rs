@@ -624,6 +624,13 @@ connections take from `tune.streams-elasticity`.
 
 After any change of how much is read or when a buffer counts as full, `scripts/full_buffer.py <ours>`: heads, targets, trailers and chunk lines around 16 kB from both sides. A read with no room waits for ever unless the parser refuses at the same size.
 
+What goes wrong at either end shows in `term_events`, the glitch counts and `h2_*` counters:
+`scripts/random_h2_ends.py` combines server answers with their ends (backend) and client
+openings with faults (frontend). A case's `reply` gives the server's frames with delays and
+`SHUT`, `RESET`, `CLOSE`; `keep_te` keeps `term_events` in the log. Join what is due at once
+into one write (whether headers and data arrive in one read shows in the events), and do not
+let `until` fall where two timeouts add up.
+
 ## `mode haterm` (no server: the frontend answers)
 
 - `scripts/haterm_random.py SEED CASES` runs random URIs, versions and bodies against one reference and one of ours;

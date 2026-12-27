@@ -26,7 +26,7 @@ use crate::server::mux::{Listing, Multiplexed, Server};
 
 pub use super::conn::Link;
 pub use handle::{Handle, Taken};
-pub(crate) use handle::{ServerStream, probe, server_stream};
+pub(crate) use handle::{ServerStream, client_leaves, probe, server_stream};
 pub use task::{Parked, Pending, Setup, resume, reversed, start_check, start_connecting};
 
 /// What only a connection to a server has.

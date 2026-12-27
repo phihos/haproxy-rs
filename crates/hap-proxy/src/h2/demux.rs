@@ -727,6 +727,8 @@ impl Demux {
                 conn.count(h2::STREAM_ERRORS);
                 if let Some(stream) = conn.streams.get_mut(&sid) {
                     stream.seen.cut = true;
+                    let taken = stream.flags.headers_received && stream.rx.heads.is_empty();
+                    stream.seen.late = taken && !stream.seen.held;
                 }
                 stream_error(conn, sid, ErrorCode::ProtocolError);
                 return self.reset_stream(conn, at, current, ErrorCode::ProtocolError);

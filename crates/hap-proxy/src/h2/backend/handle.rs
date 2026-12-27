@@ -688,6 +688,15 @@ impl Drop for Handle {
         }
         task::flush_counts(self.server.shared(), &self.link);
         self.server.detached(self.thread);
+        // C destroys at once a connection nobody keeps, and what was queued
+        // for the stream (its reset) is never written.
+        let mut conn = self.link.borrow_mut();
+        let dropped = conn.attached == 0
+            && !conn.done_for()
+            && conn.server.as_ref().is_some_and(|s| s.closing);
+        if dropped {
+            conn.out.clear();
+        }
     }
 }
 
@@ -736,6 +745,21 @@ pub(crate) struct ServerStream {
     pub closed: bool,
     /// The connection failed by an error of our own.
     pub failed: bool,
+}
+
+/// The client's connection ends with a stream which was on `link`. C destroys
+/// a connection of the session's own with the session, and what was queued for
+/// the stream (its reset) is never written.
+pub(crate) fn client_leaves(link: &Link) {
+    let mut conn = link.borrow_mut();
+    let private = conn
+        .server
+        .as_ref()
+        .and_then(|s| s.lease.as_ref())
+        .is_some_and(|l| l.private);
+    if private && conn.attached == 0 {
+        conn.out.clear();
+    }
 }
 
 pub(crate) fn server_stream(link: &Link, sid: u32, left: &Cell<Seen>) -> Option<ServerStream> {
