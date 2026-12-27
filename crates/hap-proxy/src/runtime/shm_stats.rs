@@ -61,6 +61,10 @@ const BOOT_TIME_WRAP: u32 = 20;
 
 static SEGMENT: OnceLock<Arc<Segment>> = OnceLock::new();
 
+/// Where the objects of a GUID are, one per thread group. A listener and a
+/// proxy or server go by the flag.
+type Objects = HashMap<(Vec<u8>, bool), Box<[usize]>>;
+
 /// The shared file of this process.
 #[derive(Debug)]
 pub struct Segment {
@@ -77,7 +81,7 @@ pub struct Segment {
     /// What makes `CLOCK_MONOTONIC` the clock the processes of the file share.
     offset: u64,
     /// The objects of each GUID and side, by thread group, 0 for none.
-    objects: Mutex<HashMap<(Vec<u8>, bool), Box<[usize]>>>,
+    objects: Mutex<Objects>,
     /// When a reuse last failed, 0 for not.
     last_failed: AtomicU32,
     released: AtomicBool,
