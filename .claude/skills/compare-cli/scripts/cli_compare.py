@@ -105,6 +105,11 @@ defaults dhash
     mode http
     balance hash nofetch
 
+# No server can be added to what these make.
+defaults dstatic
+    mode http
+    balance static-rr
+
 defaults dhashres
     mode http
     balance hash res.hdr(x)
@@ -1058,6 +1063,8 @@ CASES["maps levels"] = [
 
 
 CASES["dynamic"] = [
+    cli("add backend nodyn from dstatic\nadd server nodyn/x 127.0.0.1:1\n"),
+    cli("add server li/dyn 127.0.0.1:1\nadd server li/follows 127.0.0.1:1 track li/dyn\n"),
     cli("add backend a/b from d1\nadd backend x from zz\nadd backend x from nomode\nadd backend x from logm\n"),
     cli("add backend li from d1\nadd backend y from d1 guid taken\nadd backend y from d1 guid 'a b'\n"),
     cli("add backend z from d1\nadd backend z from d1\nadd backend y from d1 mode foo\nadd backend\n"),

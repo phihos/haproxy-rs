@@ -7,13 +7,18 @@ A case is a configuration ({d} a directory of its own, {p} the frontend's port, 
 requests (python escapes), `cli:<command>` to the socket {d}/s.sock, `sleep:<seconds>`. Answers, standard output and standard
 error are compared with ports, pointers and times masked.
 """
-import subprocess, sys, socket, time, tempfile, os, re, difflib
+import subprocess, sys, socket, time, tempfile, os, re, difflib, threading
+from pathlib import Path
 def port():
     s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); return p
 def run(exe, cfg, reqs, files={}):
     d=tempfile.mkdtemp(prefix="rules-rt-")
     p,p2=port(),port()
     for name, text in files.items():
+        if callable(text):
+            # A server of the case's own, on {p2}.
+            text(p2)
+            continue
         os.makedirs(os.path.dirname(d+"/"+name), exist_ok=True)
         open(d+"/"+name,"w").write(text.replace("{d}",d))
     open(d+"/c.cfg","w").write(cfg.replace("{d}",d).replace("{p2}",str(p2)).replace("{p}",str(p)))
@@ -334,6 +339,42 @@ CASES["lua-per-thread-directory-gone"] = ("""global
     lua-load {d}/rm.lua
     lua-load-per-thread x.lua
 """, [], {"e/keep": "", "rm.lua": 'os.remove("{d}/e/keep") os.remove("{d}/e")\n'})
+
+
+# server.c: what a changing and a vanishing name say
+def name_server(port):
+    """127.0.0.1 for three queries, 127.0.0.2 for three, NXDOMAIN for eight, then 127.0.0.2 again."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "compare-resolvers"))
+    import dns
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", port))
+
+    def serve():
+        asked = 0
+        while True:
+            data, peer = s.recvfrom(4096)
+            query = dns.Query(data)
+            asked += 1
+            if 6 < asked <= 14:
+                s.sendto(dns.reply(query, rcode=3), peer)
+            else:
+                records = [dns.a(query.name, "127.0.0.1" if asked <= 3 else "127.0.0.2")] if query.kind == dns.A else []
+                s.sendto(dns.reply(query, records), peer)
+
+    threading.Thread(target=serve, daemon=True).start()
+
+
+CASES["resolvers-address-changes"] = (HEAD + """resolvers r
+    nameserver n 127.0.0.1:{p2}
+    timeout resolve 100ms
+    timeout retry 100ms
+    hold valid 50ms
+    hold nx 100ms
+frontend f
+    bind 127.0.0.1:{p}
+backend b
+    server s a.test:80 resolvers r init-addr none resolve-prefer ipv4
+""", ["sleep:2.5"], {"ns": name_server})
 
 
 def main():
