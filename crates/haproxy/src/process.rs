@@ -732,13 +732,17 @@ pub fn process_cpu_seconds() -> f64 {
     clock_nanos(libc::CLOCK_PROCESS_CPUTIME_ID) as f64 / 1e9
 }
 
-/// A seed for the random choices of the runtime.
+/// A seed for the random choices of the runtime. By system call: once the
+/// process has been moved into an empty root, there is no `/dev/urandom`.
 pub fn random_seed() -> u64 {
-    let mut bytes = [0; 8];
+    let mut bytes = [0u8; 8];
+    // SAFETY: the pointer and length are those of `bytes`.
+    let got = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
     // Without a source of randomness the process id still differs.
-    match File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)) {
-        Ok(()) => u64::from_ne_bytes(bytes),
-        Err(_) => u64::from(std::process::id()),
+    if got == bytes.len() as isize {
+        u64::from_ne_bytes(bytes)
+    } else {
+        u64::from(std::process::id())
     }
 }
 

@@ -96,8 +96,9 @@ case("name-fe-only", rule("use_backend be", "http-send-name-header x-fe") + "bac
 FAIL = [REQ, CLOSE]
 case("name-retry", rule("http-send-name-header x-srv", "option forwardfor", "retry-on all-retryable-errors", "retries 2",
      "server s2 127.0.0.1:{s1}", "balance first"), serve=[REQ, b"HTTP/1.1 503 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", CLOSE])
-# The reference starts its round-robin at either server, so this one differs in
-# some runs: rerun it.
+# Without a `balance` line the server is drawn at random, so this one differs in
+# some runs: rerun it. (Round robin itself always starts at the first server of
+# the accepting thread group: group n starts at server n.)
 case("name-redispatch", rule("http-send-name-header x-srv", "option forwardfor", "retry-on all-retryable-errors", "retries 3",
      "option redispatch 1", "server s2 127.0.0.1:{s1}"), serve=[REQ, b"HTTP/1.1 503 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", CLOSE], wait=3)
 
