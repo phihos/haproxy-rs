@@ -296,6 +296,25 @@ impl Lua {
         }
     }
 
+    /// Runs the pending finalizers which are functions of the host: they need nothing of it, so they
+    /// need not wait for the next instructions.
+    pub(crate) fn finalize_host_objects(&mut self) {
+        for _ in 0..self.heap.to_finalize.len() {
+            let Some(object) = self.heap.to_finalize.pop_front() else {
+                break;
+            };
+            let finalizer = self.metamethod(object, Event::Gc);
+            if let Value::Function(f) = finalizer
+                && matches!(self.function(f), Some(Function::Host { .. }))
+            {
+                // Errors in finalizers are only warnings.
+                let _ = self.call(finalizer, &[object]);
+            } else {
+                self.heap.to_finalize.push_back(object);
+            }
+        }
+    }
+
     /// Keeps a value the host has just been given until instructions run.
     fn pin(&mut self, value: Value) -> Value {
         self.pinned.push(value);

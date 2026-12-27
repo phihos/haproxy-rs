@@ -841,6 +841,7 @@ impl State {
             let open = lock(&state.data).sockets.load(Ordering::Relaxed);
             if context.sockets && open != 0 {
                 state.lua.collect_garbage();
+                state.lua.finalize_host_objects();
             }
         });
     }
