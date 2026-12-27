@@ -151,10 +151,15 @@ pub(in crate::cli) fn close(client: &mut Client, args: &Args<'_>) -> Answer {
     }
     // What C's table holds are its sockets; anything open can be closed
     // `hard`.
-    let socket =
-        fd > 2 && hap_net::describe(fd).is_some_and(|d| d.mode & libc::S_IFMT == libc::S_IFSOCK);
+    let format = hap_net::describe(fd).map(|d| d.mode & libc::S_IFMT);
+    let socket = fd > 2 && format == Some(libc::S_IFSOCK);
     if args.get(4) != b"hard" && !socket {
         return Ok(info("File descriptor was already closed.\n"));
+    }
+    // What has no type is the runtime's own, without which no thread goes on:
+    // C's ends at its next `epoll_ctl()`.
+    if format == Some(0) {
+        trap();
     }
     // One which is not open is refused, and C says nothing about that.
     let _ = hap_net::close_in_place(fd);
