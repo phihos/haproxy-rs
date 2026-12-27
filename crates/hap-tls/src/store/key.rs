@@ -10,6 +10,7 @@ use std::fmt;
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer};
 
 use super::decrypt;
+use crate::jose::Named;
 use crate::pem::{Block, PemError, Reader, cipher_info};
 use crate::x509::der::{self, Der, DerError, context};
 use crate::x509::{Algorithm, Curve, PublicKey, algorithm_identifier, rsa_public};
@@ -185,7 +186,8 @@ impl PrivateKey {
                 rsa_public(own).is_some() && rsa_public(own) == rsa_public(&public.key)
             }
             // Points may be written compressed, with the x coordinate only.
-            Algorithm::Ec(_) if own.len() != public.key.len() => {
+            // One of a single byte is the point at infinity, nobody's key.
+            Algorithm::Ec(_) if own.len() > 1 && own.len() != public.key.len() => {
                 let short = own.len().min(public.key.len());
                 own.get(1..short) == public.key.get(1..short)
             }
@@ -615,6 +617,29 @@ pub(super) fn on_curve(curve: Curve, point: &[u8]) -> bool {
     }
 }
 
+/// The public point written in a private key, uncompressed, as
+/// `EC_POINT_oct2point()` takes it: compressed and hybrid ones too, and a
+/// single zero for the point at infinity, which no certificate has.
+fn public_point(curve: Curve, written: &[u8]) -> Result<Vec<u8>, DerError> {
+    let oid = match curve {
+        Curve::P224 => "1.3.132.0.33",
+        Curve::P256 => "1.2.840.10045.3.1.7",
+        Curve::P384 => "1.3.132.0.34",
+        Curve::P521 => "1.3.132.0.35",
+        Curve::Secp256k1 => "1.3.132.0.10",
+        Curve::BrainpoolP256 => "1.3.36.3.3.2.8.1.1.7",
+        Curve::BrainpoolP384 => "1.3.36.3.3.2.8.1.1.11",
+        // Which curve it is has been forgotten: taken as it stands.
+        Curve::Other => return Ok(written.to_vec()),
+    };
+    if written == [0] {
+        return Ok(written.to_vec());
+    }
+    let curve = Named::by_oid(oid).ok_or(DerError::Point)?.params();
+    let (x, y) = curve.decode(written).ok_or(DerError::Point)?;
+    curve.encode(&x, &y).ok_or(DerError::Point)
+}
+
 /// The public point of a scalar, on the curves there is code for.
 fn point(curve: Curve, scalar: &[u8]) -> Option<Vec<u8>> {
     use graviola::key_agreement::{p256, p384};
@@ -713,10 +738,7 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
             })?;
             // OpenSSL needs the curve.
             let curve = curve.ok_or(DerError::WrongTag)?;
-            if public.is_some_and(|p| !on_curve(curve, p)) {
-                return Err(DerError::Point);
-            }
-            let public = public.map(<[u8]>::to_vec);
+            let public = public.map(|p| public_point(curve, p)).transpose()?;
             let public = public.or_else(|| point(curve, scalar));
             (Algorithm::Ec(curve), curve.bits(), public)
         }
@@ -755,10 +777,7 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
                 Algorithm::Ec(curve) => {
                     // Whatever is wrong inside, OpenSSL says the same.
                     let (scalar, _, public) = sec1(inner).map_err(|_| DerError::Point)?;
-                    if public.is_some_and(|p| !on_curve(curve, p)) {
-                        return Err(DerError::Point);
-                    }
-                    let public = public.map(<[u8]>::to_vec);
+                    let public = public.map(|p| public_point(curve, p)).transpose()?;
                     let public = public.or_else(|| point(curve, scalar));
                     (algorithm, curve.bits(), public)
                 }

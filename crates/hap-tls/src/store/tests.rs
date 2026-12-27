@@ -946,3 +946,28 @@ MC4CAQAwBQYDK2VwBCIEIM+JNoyvyEw/57uTY/C24gRdKRoksgk0OJ0l0zo+HGZw
     assert!(key::read(file, &mut Phrase(b"secret")).is_ok());
     assert!(key::read(file, &mut Phrase(b"wrong")).is_err());
 }
+
+/// The public point of a private key is one as OpenSSL decodes it.
+#[test]
+fn the_point_written_in_a_private_key() {
+    use key::KeyError;
+    // `ECPrivateKey` on prime256v1 with what is given as its public key.
+    let file = |point: &[u8]| {
+        let bits = [&[0x03, point.len() as u8 + 1, 0], point].concat();
+        let public = [&[0xa1, bits.len() as u8][..], &bits].concat();
+        let curve = [0xa0, 10, 6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7];
+        let fields = [&[2, 1, 1, 4, 1, 1][..], &curve, &public].concat();
+        let der = [&[0x30, fields.len() as u8][..], &fields].concat();
+        pem(b"EC PRIVATE KEY", &der)
+    };
+    let read = |point: &[u8]| {
+        let file = file(point);
+        key::read(&file, &mut NoPhrases(&mut Vec::new()))
+            .map(|_| ())
+            .err()
+    };
+    assert_eq!(read(&[0]), None);
+    for bad in [&[][..], &[0, 0], &[5; 65], &[2; 34]] {
+        assert_eq!(read(bad), Some(KeyError::Point), "{bad:?}");
+    }
+}
