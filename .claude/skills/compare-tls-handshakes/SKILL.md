@@ -85,6 +85,7 @@ the reference takes the first of the server's list that it has, not its own firs
 ```sh
 s=.claude/skills/compare-tls-handshakes/scripts
 python3 -I $s/servers.py ../upstream/ref/haproxy target/debug/haproxy [name-part]   # answers, stats, logs
+python3 -I $s/serversresume.py ../upstream/ref/haproxy target/debug/haproxy        # resumption by thread, name, restart
 python3 -I $s/serversload.py target/debug/haproxy 1 30   # 4 threads: does a request cross to another name?
 python3 -I $s/serversretry.py ../upstream/ref/haproxy target/debug/haproxy          # retries, redispatch, replays, queues
 python3 -I $s/serversamples.py ../upstream/ref/haproxy target/debug/haproxy [name-part]  # ssl_bc_*, ssl_s_*, bc_err
@@ -104,6 +105,15 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
 - A missing client certificate in TLS 1.3 shows after the handshake: the reference's retries then vary from run to run.
 - `openssl s_server` without `-quiet` sends a KeyUpdate on the line `k` of its stdin, which shows whether an idle
   connection survives one. Python's `ssl` with `suppress_ragged_eofs=False` tells `close_notify` from a bare close.
+
+## Speed, and keys made by hand
+
+- A handshake of a release build costs less CPU than the reference's here; bulk transfer more (records and the AES-GCM of
+  the two libraries). `rsa` takes 2.4 ms for an RSA-2048 decryption and 0.25 ms to build the key, OpenSSL 0.6 ms for
+  both: microbenchmarks in a temporary `#[test]` with `cargo test --release -p hap-tls` tell them apart in seconds.
+- Crafted RSA JSON web keys: send the key in a request header (`req.fhdr`), as `str()` cannot take its commas. Which
+  keys OpenSSL still decrypts with follows from `rsa_ossl_mod_exp()`: its result by the theorem, else with `d`.
+- `valgrind` cannot write its file under haproxy's lowered descriptor limit.
 
 ## What is worth knowing
 
