@@ -165,7 +165,7 @@ pub(super) async fn send_request(
             }
             server_reads = written(result)?;
             progress.server_wrote();
-            given_up(stream, server_reads, progress)?;
+            given_up(stream.aborts_request(), server_reads, progress)?;
             if let server::handle::Handle::Fcgi(request) = &**stream {
                 match request.refusal() {
                     Some(crate::fcgi::Refusal::NotWhole) => return Err(UploadError::NotWhole),
@@ -300,7 +300,7 @@ pub(super) async fn send_request(
                                 )
                                 .await;
                             server_reads = written(result)?;
-                            given_up(stream, server_reads, progress)?;
+                            given_up(stream.aborts_request(), server_reads, progress)?;
                             if some {
                                 progress.server_wrote();
                             }
@@ -494,12 +494,12 @@ pub(super) fn max_rewrite(shared: &Shared) -> usize {
 
 /// A QUIC server which has answered and wants no more of the request has
 /// ended it, not only stopped reading.
-fn given_up(
-    stream: &server::handle::Handle,
+pub(super) fn given_up(
+    aborts: bool,
     reads: bool,
     progress: &Progress,
 ) -> Result<(), UploadError> {
-    if reads || !stream.aborts_request() {
+    if reads || !aborts {
         return Ok(());
     }
     progress.server_failed.set(true);

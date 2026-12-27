@@ -256,6 +256,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_server_which_gives_the_request_up_has_aborted() {
+        let progress = Progress::default();
+        // It still reads, or has only stopped reading.
+        assert!(request::given_up(true, true, &progress).is_ok());
+        assert!(request::given_up(false, false, &progress).is_ok());
+        assert!(!progress.server_failed.get());
+        // Noted, and left to the response side while it is running.
+        assert!(request::given_up(true, false, &progress).is_ok());
+        assert!(progress.server_failed.get() && progress.request_sent.get());
+        progress.response_done.set(true);
+        let after = request::given_up(true, false, &progress);
+        assert!(matches!(after, Err(UploadError::ServerGone)));
+    }
+
+    #[test]
     fn server_timeout_counts_from_activity() {
         let second = Duration::from_secs(1);
         let long_ago = Instant::now();
