@@ -324,10 +324,11 @@ pub(crate) fn layout(resolved: &[u64; GROUPS], shards: u32) -> Vec<Member> {
     // A clone for another group takes the number with it, and loses it.
     let single = |at: usize| of_shards.get(at).is_some_and(|own| own.len() == 1);
     let numbered = usize::from(shards > 1);
-    if single(0) && single(numbered) {
-        if let Some(member) = of_shards.get_mut(numbered).and_then(|own| own.first_mut()) {
-            member.keeps_id = true;
-        }
+    if single(0)
+        && single(numbered)
+        && let Some(member) = of_shards.get_mut(numbered).and_then(|own| own.first_mut())
+    {
+        member.keeps_id = true;
     }
     let mut first_of_all = None;
     let mut all = Vec::new();
