@@ -1,5 +1,5 @@
 title = "The log line goes out with the end of the response, not a turn later"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["sample-requests-rest", "filters-ends"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/log/"]
