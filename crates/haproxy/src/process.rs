@@ -637,10 +637,9 @@ pub fn child_setup(boot: (u64, u64), quiet: bool) -> impl Fn(&mut std::process::
         let prepare = move || {
             if let Ok((soft, hard)) = getrlimit(Resource::RLIMIT_NOFILE)
                 && (soft < boot.0 || hard < boot.1)
+                && setrlimit(Resource::RLIMIT_NOFILE, boot.0, boot.1).is_err()
             {
-                if setrlimit(Resource::RLIMIT_NOFILE, boot.0, boot.1).is_err() {
-                    warn_limits(boot, quiet);
-                }
+                warn_limits(boot, quiet);
             }
             // Marked rather than closed: the descriptor which carries the
             // error of `exec()` back has to live until then.
