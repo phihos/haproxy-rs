@@ -1,5 +1,5 @@
 title = "Lua: sockets, ends of transactions and what was never compared"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["lua-init"]
 touches = ["crates/hap-lua/src/heap.rs", "crates/hap-lua/src/vm/", "crates/hap-lua/src/stdlib/string/", "crates/hap-proxy/src/lua/", "crates/hap-lua/src/api/", "crates/hap-sample/src/fetch/stream.rs", "crates/hap-proxy/src/tcp/service.rs", "crates/hap-proxy/src/stream/transfer/"]
