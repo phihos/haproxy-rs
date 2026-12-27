@@ -144,6 +144,8 @@ CASES = {
   "less-data-16k": dict(restart=dict(glob="  tune.bufsize 4096"), bodies=(0, 16000, 0), copts=dict(retry="all-retryable-errors")),
   "less-data-20k": dict(restart=dict(glob="  tune.bufsize 4096"), bodies=(0, 20000, 0), copts=dict(retry="0rtt-rejected 425")),
   "restart-noallow-20k": dict(restart=dict(bind=""), bodies=(0, 20000, 0)),
+  # The server which comes back takes early data, the one before did not.
+  "restart-allow": dict(sopts=dict(bind=""), restart=dict(), bodies=(0, 0, 0, 0)),
   # Answered before the whole body has left: `SD--`.
   "sizes": dict(bodies=(0, 4000, 8000, 12000, 15000, 20000, 40000)),
   "restart-noallow-16k": dict(restart=dict(bind=""), bodies=(0, 16000, 0), copts=dict(retry="all-retryable-errors")),
