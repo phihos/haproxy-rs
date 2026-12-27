@@ -1,5 +1,5 @@
 title = "Checks over pooled connections, and smaller gaps of checks"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["checks-details"]
 touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/server/idle.rs", "crates/hap-proxy/src/server/reuse.rs"]
