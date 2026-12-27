@@ -1042,7 +1042,12 @@ impl Attempt {
 
 /// The handshakes of the backend and the server, and the keys made
 /// (`ssl_sock_update_counters()`): `resumed` is `None` for one which failed.
-pub(crate) fn count_handshake(shared: &Shared, backend: usize, server: usize, resumed: Option<bool>) {
+pub(crate) fn count_handshake(
+    shared: &Shared,
+    backend: usize,
+    server: usize,
+    resumed: Option<bool>,
+) {
     let state = &shared.states[backend];
     for counters in [&state.back, &state.servers[server].counters] {
         let mut counters = counters.lock();

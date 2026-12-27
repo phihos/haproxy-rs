@@ -443,7 +443,7 @@ fn check_tls(
         // `ssl_sock_prepare_srv_ctx()` names no server: what reads a file
         // puts it there, which nothing does for one added at run time.
         if added {
-            diag.alert(message.to_vec());
+            diag.alert(message);
         } else {
             prefix.alert(diag, message);
         }
