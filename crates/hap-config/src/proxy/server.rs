@@ -1,6 +1,7 @@
 //! `server`, `default-server` and `server-template` lines.
 //! C: server.c: parse_server(), srv_init_addr()
 
+mod change;
 mod check;
 mod dynamic;
 mod name;
@@ -16,6 +17,7 @@ mod validate;
 pub(crate) use options::listed as listed_options;
 use std::net::IpAddr;
 
+pub use change::{STATIC_WEIGHTS, max_conn_request, weight_request};
 pub use name::Name;
 
 use crate::proxy::checks::{AgentCheck, Protocol, RulesetId, ServerCheck};

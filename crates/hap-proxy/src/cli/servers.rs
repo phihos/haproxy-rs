@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::Caps;
+use hap_config::proxy::server::{STATIC_WEIGHTS, max_conn_request};
 use hap_core::addr::{Address, IpFamily, parse_ip};
 use hap_core::ip::format_ip;
 use hap_core::number::{atol, strtol};
@@ -152,29 +153,7 @@ pub(crate) const READY: [Change; 2] = [Change::Drain(false), Change::Maint(false
 pub(crate) const MAINT: [Change; 2] = [Change::Maint(true), Change::Drain(false)];
 pub(crate) const DRAIN: [Change; 2] = [Change::Drain(true), Change::Maint(false)];
 
-/// The new weight `text` asks for (`server_parse_weight_change_request`).
-pub(crate) fn weight(text: &[u8], initial: u16) -> Result<u16, &'static str> {
-    if text.is_empty() {
-        return Err("Require <weight> or <weight%>.\n");
-    }
-    let (value, used) = strtol(text, 10);
-    let rest = &text[used..];
-    let value = if used == 0 {
-        return Err("Empty weight string empty or preceded by garbage\n");
-    } else if rest == b"%" {
-        if value < 0 {
-            return Err("Relative weight must be positive.\n");
-        }
-        (i64::from(initial) * value.min(25600) / 100).min(256)
-    } else if !(0..=256).contains(&value) {
-        return Err("Absolute weight can only be between 0 and 256 inclusive.\n");
-    } else if !rest.is_empty() {
-        return Err("Trailing garbage in weight string\n");
-    } else {
-        value
-    };
-    Ok(value as u16)
-}
+pub(crate) use hap_config::proxy::server::weight_request as weight;
 
 /// `server_parse_weight_change_request`
 pub(crate) fn new_weight(
@@ -186,9 +165,7 @@ pub(crate) fn new_weight(
     let weight = weight(text, initial)?;
     let balancer = &shared.states[proxy].balancer;
     if weight != 0 && weight != initial && !balancer.takes_any_weight() {
-        return Err(
-            "Backend is using a static LB algorithm and only accepts weights '0%' and '100%'.\n",
-        );
+        return Err(STATIC_WEIGHTS);
     }
     change(shared, (proxy, server), &[Change::Weight(weight)]);
     Ok(())
@@ -552,20 +529,11 @@ pub(crate) fn new_max_conn(
     (proxy, server): (usize, usize),
     text: &[u8],
 ) -> Result<(), &'static str> {
-    if text.is_empty() {
-        return Err("Require <maxconn>.\n");
-    }
-    let (value, used) = strtol(text, 10);
-    if used == 0 {
-        return Err("maxconn string empty or preceded by garbage\n");
-    }
-    if used != text.len() {
-        return Err("Trailing garbage in maxconn string\n");
-    }
+    let value = max_conn_request(text)?;
     let state = &shared.states[proxy];
     let load = state.balancer.load();
-    state.servers[server].change(|settings| settings.max_conn = value as u32);
-    load.set_max_conn(server, value as u32);
+    state.servers[server].change(|settings| settings.max_conn = value);
+    load.set_max_conn(server, value);
     // More may be waiting than the server could take.
     queue::dequeue(state, &mut state.queues.lock(), server);
     Ok(())

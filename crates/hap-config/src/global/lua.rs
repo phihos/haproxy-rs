@@ -365,7 +365,8 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
         return Ok(());
     };
     let bufsize = context.global.tune.bufsize;
-    states.set_world(Parsed::of(&context.proxies.list, bufsize));
+    let (world, changes) = Parsed::of(&context.proxies.list, bufsize);
+    states.set_world(world);
     let mut loader = Loader::new(
         context.diag,
         context.system,
@@ -377,6 +378,7 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
     } else {
         states.load(words, &mut loader)
     };
+    changes.apply(&mut context.proxies.list);
     context.proxies.sample.keywords = Arc::new(states.keywords().clone());
     let names = states.filter_names();
     context.proxies.sample.lua_filters = names

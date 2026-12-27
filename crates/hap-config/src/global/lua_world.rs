@@ -2,17 +2,19 @@
 //! reading them has got. No number has been given out yet, and nothing runs.
 
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hap_core::addr::Address;
 use hap_core::ip::format_ip;
-use hap_lua::api::{MailersInfo, ProxyCommand, ProxyInfo, ServerInfo, World};
+use hap_lua::api::{MailersInfo, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, World};
 use hap_stick::Table;
 
+use crate::proxy::server::{STATIC_WEIGHTS, max_conn_request, weight_request};
 use crate::proxy::{Caps, Proxy};
 
 struct ParsedServer {
-    info: ServerInfo,
+    info: Mutex<ServerInfo>,
+    min_conn: Mutex<u32>,
     address: Vec<u8>,
 }
 
@@ -23,7 +25,14 @@ struct ParsedProxy {
     table: Option<hap_stick::Settings>,
 }
 
-pub(super) struct Parsed(Vec<ParsedProxy>);
+/// `maxconn` and `minconn` of a server, by the numbers of the proxy and the server.
+type Limits = ((usize, usize), (u32, u32));
+
+pub(super) struct Parsed {
+    proxies: Vec<ParsedProxy>,
+    /// What `set_maxconn` of the script has changed, for the configuration to take.
+    changed: Arc<Mutex<Vec<Limits>>>,
+}
 
 fn server(server: &crate::proxy::server::Server) -> ParsedServer {
     let settings = &server.settings;
@@ -46,7 +55,11 @@ fn server(server: &crate::proxy::server::Server) -> ParsedServer {
         present: true,
         ..ServerInfo::default()
     };
-    ParsedServer { info, address }
+    ParsedServer {
+        info: Mutex::new(info),
+        min_conn: Mutex::new(settings.min_conn),
+        address,
+    }
 }
 
 /// The names of the listeners of a proxy before the threads run: only `name` has named one by now,
@@ -67,7 +80,10 @@ pub fn listener_names(proxy: &Proxy) -> Vec<Vec<u8>> {
 
 fn proxy(proxy: &Proxy, bufsize: u32) -> ParsedProxy {
     let servers: Vec<ParsedServer> = proxy.servers.iter().map(server).collect();
-    let backups = servers.iter().filter(|s| s.info.backup).count() as u32;
+    let backups = servers
+        .iter()
+        .filter(|s| s.info.lock().unwrap_or_else(PoisonError::into_inner).backup)
+        .count() as u32;
     let info = ProxyInfo {
         name: proxy.name.clone(),
         uuid: if proxy.forced_uuid {
@@ -90,8 +106,29 @@ fn proxy(proxy: &Proxy, bufsize: u32) -> ParsedProxy {
 }
 
 impl Parsed {
-    pub(super) fn of(proxies: &[Proxy], bufsize: u32) -> Arc<dyn World> {
-        Arc::new(Parsed(proxies.iter().map(|p| proxy(p, bufsize)).collect()))
+    /// The world, and what [`Parsed::apply`] takes after the script has run.
+    pub(super) fn of(proxies: &[Proxy], bufsize: u32) -> (Arc<dyn World>, Changes) {
+        let changed = Arc::new(Mutex::new(Vec::new()));
+        let world = Arc::new(Parsed {
+            proxies: proxies.iter().map(|p| proxy(p, bufsize)).collect(),
+            changed: changed.clone(),
+        });
+        (world, Changes(changed))
+    }
+}
+
+/// What a script has changed of the sections read so far.
+pub(super) struct Changes(Arc<Mutex<Vec<Limits>>>);
+
+impl Changes {
+    pub(super) fn apply(&self, proxies: &mut [Proxy]) {
+        for &((proxy, server), (max_conn, min_conn)) in
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).iter()
+        {
+            let settings = &mut proxies[proxy].servers[server].settings;
+            settings.max_conn = max_conn;
+            settings.min_conn = min_conn;
+        }
     }
 }
 
@@ -102,19 +139,76 @@ impl World for Parsed {
     }
 
     fn proxies(&self) -> Vec<usize> {
-        (0..self.0.len()).collect()
+        (0..self.proxies.len()).collect()
     }
 
     fn proxy(&self, proxy: usize) -> Option<ProxyInfo> {
-        Some(self.0.get(proxy)?.info.clone())
+        Some(self.proxies.get(proxy)?.info.clone())
     }
 
     fn servers(&self, proxy: usize) -> Vec<usize> {
-        (0..self.0.get(proxy).map_or(0, |p| p.servers.len())).collect()
+        (0..self.proxies.get(proxy).map_or(0, |p| p.servers.len())).collect()
     }
 
     fn server(&self, proxy: usize, server: usize) -> Option<ServerInfo> {
-        Some(self.0.get(proxy)?.servers.get(server)?.info.clone())
+        Some(
+            self.proxies
+                .get(proxy)?
+                .servers
+                .get(server)?
+                .info
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        )
+    }
+
+    fn command(
+        &self,
+        proxy: usize,
+        server: usize,
+        command: ServerCommand<'_>,
+    ) -> Option<Option<Vec<u8>>> {
+        let found = self.proxies.get(proxy)?.servers.get(server)?;
+        match command {
+            ServerCommand::Weight(text) => {
+                let initial = found
+                    .info
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .weight as u16;
+                let why = match weight_request(text, initial) {
+                    Ok(weight) if weight != 0 && weight != initial => STATIC_WEIGHTS,
+                    // C ends by a signal for these two.
+                    Ok(_) => return None,
+                    Err(why) => why,
+                };
+                Some(Some(why.into()))
+            }
+            ServerCommand::MaxConn(text) => {
+                let max_conn = match max_conn_request(text) {
+                    Ok(max_conn) => max_conn,
+                    Err(why) => return Some(Some(why.into())),
+                };
+                let mut info = found.info.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut min_conn = found
+                    .min_conn
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                // A limit which was not dynamic stays so.
+                if info.max_conn == *min_conn {
+                    *min_conn = max_conn;
+                }
+                info.max_conn = max_conn;
+                let limits = (max_conn, *min_conn);
+                self.changed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(((proxy, server), limits));
+                Some(None)
+            }
+            _ => None,
+        }
     }
 
     fn mailers(&self, _: usize) -> Option<Arc<MailersInfo>> {
@@ -122,17 +216,24 @@ impl World for Parsed {
     }
 
     fn server_address(&self, proxy: usize, server: usize) -> Option<Vec<u8>> {
-        Some(self.0.get(proxy)?.servers.get(server)?.address.clone())
+        Some(
+            self.proxies
+                .get(proxy)?
+                .servers
+                .get(server)?
+                .address
+                .clone(),
+        )
     }
 
     fn listeners(&self, proxy: usize) -> Vec<(Vec<u8>, usize)> {
-        let found = self.0.get(proxy).into_iter();
+        let found = self.proxies.get(proxy).into_iter();
         let names = found.flat_map(|p| p.listeners.iter());
         names.cloned().zip(0..).collect()
     }
 
     fn stick_table(&self, proxy: usize) -> Option<(Arc<Table>, u32)> {
-        let settings = self.0.get(proxy)?.table.clone()?;
+        let settings = self.proxies.get(proxy)?.table.clone()?;
         Some((Table::new(settings), 0))
     }
 }
