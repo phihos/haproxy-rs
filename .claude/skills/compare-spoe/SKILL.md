@@ -11,12 +11,16 @@ R=<reference dir>            # port.py where
 python3 $S/compare.py $R/haproxy target/debug/haproxy              # all cases
 python3 $S/compare.py $R/haproxy target/debug/haproxy ack-disco0   # one, with its diff
 python3 $S/mem.py $R/haproxy                                       # memory per misbehaviour
+python3 $S/speed.py $R/haproxy 4 64 8 [close]                       # requests a second, agent which answers at once
+SPOE_RANDOM=seed:100 python3 $S/compare.py $R/haproxy target/debug/haproxy rnd   # random cases only
 ```
 
 - `agent.py` is the agent; its answers are data (`hello` and `acks` of a case). `cases.py` holds the cases, `drive.py`
   prints a transcript per case. Add a case rather than a script.
-- The proxy of a case has one thread unless it says otherwise: with more, the reference shares idle connections between
-  threads and ours does not, so `connect`, `reuse` and the numbers of the connections differ.
+- The proxy of a case has one thread unless it says otherwise (`nbthread`). Both take over idle connections of other
+  threads, so sequential requests give one connection with any number of threads.
+- Run as root without a `chroot`, the reference makes a `chroot` of its own, in which a `unix@` server's path is not:
+  give the case `"global": ["chroot /"]`.
 
 ## Which time limit runs for an exchange
 
@@ -38,11 +42,18 @@ Run a differing case again, alone, before looking for a cause. These move from r
 A rate which moves with the machine's load, such as how often `largeframe.vtc` fails, is compared by short runs of both
 in turn, with several at once: two long runs one after the other differ by more than the two proxies do.
 
-In the random cases (`SPOE_RANDOM=seed:n`), C disagrees with itself on a few of 100, mostly by which connection is
+In the random cases, 75 to 90 of 100 get a `NOTIFY` to the agent. `back-filter` differs in the `smax` of the agent's
+server in most runs (which of two exchange streams' ends comes first), and `parent-`/`to-` cases cover the rules of
+the agents' backend and what is between proxy and agent. C disagrees with itself on a few of 100, mostly by which connection is
 still there; run C twice before reading a difference as ours. A case which ends a stream while the filter waits needs
 `abort` on a step (cases `abort-*`), one which gives up before `HELLO` cases `noready*`.
 
 ## Behaviour of the reference worth knowing
+
+- An exchange's stream runs the agents' backend's `tcp-request content`, `use-server`, stick and `tcp-response content`
+  rules; `psess.`, `ptxn.`, `preq.` and `pres.` read the asking stream's variables, and storing in them does nothing.
+- What `spop_snd_buf` writes at once clears no idle time: no `spop_process` follows it.
+- A connection whose `max-reuse` is spent is closed when its last stream leaves, without a `DISCONNECT`.
 
 - An exchange is a stream of its own on the SPOP backend: it has its counters, queue, retries and `timeout server`,
   and its connection may outlive it in the server's pool (`timeout server` is its idle time).
