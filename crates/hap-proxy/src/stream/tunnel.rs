@@ -389,6 +389,64 @@ async fn down_stream(
     }
 }
 
+/// Whether the server has closed behind what has been read of it, as far as
+/// can be told without waiting.
+async fn has_closed(server: &mut Reader<ReadHalf<Transport>>) -> bool {
+    loop {
+        let read = tokio::select! {
+            biased;
+            read = server.fill_now() => read,
+            () = std::future::ready(()) => return false,
+        };
+        if let Err(error) = read {
+            return error == ReadError::Closed;
+        }
+    }
+}
+
+/// The tunnel of a server which had closed already when it was set up: C's
+/// multiplexer has closed its connection by then. What the client sent with
+/// its request cannot be passed on. Whether it had sent nothing.
+#[expect(clippy::too_many_arguments)]
+async fn server_gone(
+    shared: &Shared,
+    server: (&mut Reader<ReadHalf<Transport>>, &mut Parser),
+    client_request: &mut impl Request,
+    client_response: &mut impl Response,
+    splice: Splice<'_>,
+    activity: &Activity,
+    (sent, received): (&Cell<u64>, &Cell<u64>),
+    forwarding: Option<Forwarding<'_>>,
+) -> Result<bool, Broken> {
+    down(
+        shared,
+        server,
+        client_response,
+        splice,
+        activity,
+        received,
+        forwarding,
+    )
+    .await?;
+    activity.server_closed.set(true);
+    let mut message = Message::new(shared.message_capacity());
+    tokio::select! {
+        biased;
+        _ = client_request.receive(&mut message, None) => {}
+        () = std::future::ready(()) => {}
+    }
+    while let Some(block) = message.pop_front() {
+        if let Block::Tunnel(data) = block {
+            sent.set(sent.get() + data.len() as u64);
+        }
+    }
+    if sent.get() == 0 {
+        Ok(true)
+    } else {
+        Err(Broken::Server)
+    }
+}
+
 /// Notes that the server's direction is over.
 async fn closing(
     activity: &Activity,
@@ -470,6 +528,7 @@ pub(super) async fn run(
         )
     };
     let contstats = stream.counts_running();
+    let switched = stream.status == 101;
     let counted = Counted {
         stream: &mut *stream,
         sent: &sent,
@@ -477,8 +536,51 @@ pub(super) async fn run(
     };
     let mut activity = Activity::new();
     activity.server_limit = server_first;
+    // Only an HTTP/1 client has been seen to matter.
+    let gone = match &mut server {
+        Server::H1(reader, ..) if !client_response.multiplexed() => has_closed(reader).await,
+        _ => false,
+    };
     let both = async {
         match &mut server {
+            Server::H1(reader, parser, writer, socket) if gone => {
+                let silent = server_gone(
+                    &shared,
+                    (reader, parser),
+                    &mut client_request,
+                    &mut client_response,
+                    Splice {
+                        lane: lane_down,
+                        server: socket.as_ref(),
+                        proxies,
+                    },
+                    &activity,
+                    (&sent, &received),
+                    downward,
+                )
+                .await?;
+                // Behind a `101` a client with nothing more is closed with the
+                // response; a `CONNECT` waits for it.
+                if silent && !switched {
+                    let splice = Splice {
+                        lane: lane_up,
+                        server: socket.as_ref(),
+                        proxies,
+                    };
+                    let server = To::H1(writer);
+                    up(
+                        &shared,
+                        &mut client_request,
+                        server,
+                        splice,
+                        &activity,
+                        &sent,
+                        upward,
+                    )
+                    .await?;
+                }
+                Ok(())
+            }
             Server::H1(reader, parser, writer, socket) => tokio::try_join!(
                 up(
                     &shared,
@@ -562,6 +664,10 @@ pub(super) async fn run(
         && let Server::H1(_, _, writer, _) = &mut server
     {
         let _ = writer.shutdown().await;
+    }
+    // C: process_stream counts the error of the server's side apart from the abort.
+    if ended == Err(Broken::Server) && matches!(server, Server::H1(..)) {
+        stream.both(|c| c.failed_responses += 1);
     }
     match ended {
         Ok(()) | Err(Broken::Idle) if activity.server_silent.get() => stream.end(b"sD"),
