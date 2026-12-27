@@ -115,11 +115,10 @@ fn rep(lua: &mut Lua) -> Outcome {
     let total = (n * s.len() as u64 + (n - 1) * sep.len() as u64) as usize;
     let mut out = Buffer::new();
     out.reserve(lua, total)?;
-    for i in 0..n {
-        if i > 0 {
-            out.push(lua, &sep)?;
-        }
-        out.push(lua, &s)?;
+    out.push(lua, &s)?;
+    if n > 1 {
+        out.push(lua, &sep)?;
+        out.repeat_to(total);
     }
     out.finish(lua)?;
     Ok(Action::Return(1))

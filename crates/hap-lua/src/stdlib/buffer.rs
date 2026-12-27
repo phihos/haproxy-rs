@@ -76,6 +76,15 @@ impl Buffer {
         Ok(())
     }
 
+    /// Appends what is in the buffer to itself until it holds `length` bytes, copying twice as much each time.
+    /// The room must have been reserved.
+    pub fn repeat_to(&mut self, length: usize) {
+        while !self.data.is_empty() && self.data.len() < length {
+            let more = self.data.len().min(length - self.data.len());
+            self.data.extend_from_within(..more);
+        }
+    }
+
     /// Charges what has been collected to the heap before Lua code runs.
     pub fn hold(&mut self, lua: &mut Lua) -> Result<(), LuaError> {
         if self.slot == 0 {

@@ -94,6 +94,8 @@ pub struct Lua {
     /// Values the collector keeps although no Lua value reaches them yet: what the host has just made, and what an
     /// operation holds while it allocates. Emptied when instructions run again.
     pub(crate) pinned: Vec<Value>,
+    /// Where `..` puts strings together, kept so that a loop does not allocate it again each time round.
+    pub(crate) joined: Vec<u8>,
     free_refs: Vec<usize>,
     pub(crate) type_metatables: [Option<TableRef>; Type::COUNT],
     pub(crate) event_names: Vec<Value>,
@@ -159,6 +161,7 @@ impl Lua {
             system: Box::new(NoSystem),
             refs: Vec::new(),
             pinned: Vec::new(),
+            joined: Vec::new(),
             free_refs: Vec::new(),
             type_metatables: [None; Type::COUNT],
             event_names,

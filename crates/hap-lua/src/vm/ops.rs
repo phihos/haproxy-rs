@@ -181,6 +181,9 @@ fn number_order(a: Value, b: Value, or_equal: bool) -> Option<bool> {
     })
 }
 
+/// The largest buffer of `..` which is kept for the next one.
+const MAX_KEPT: usize = 1 << 20;
+
 impl Lua {
     /// Equality without metamethods.
     pub fn raw_equal(&self, a: Value, b: Value) -> bool {
@@ -471,7 +474,20 @@ impl Lua {
                 while first > 0 && text(self.thread.stack[a + first - 1]) {
                     first -= 1;
                 }
-                let mut joined = Vec::new();
+                // The lengths first, so that the bytes are copied only once. A number counts with room for any.
+                let length = (first..n)
+                    .map(|i| match self.thread.stack[a + i] {
+                        Value::Str(s) => self.heap.str(s).len(),
+                        _ => 32,
+                    })
+                    .fold(0, usize::saturating_add);
+                let room = match self.heap.limit {
+                    0 => length,
+                    limit => length.min(limit),
+                };
+                let mut joined = std::mem::take(&mut self.joined);
+                joined.clear();
+                joined.try_reserve(room).map_err(|_| self.memory_error())?;
                 for i in first..n {
                     if let Some(s) = self.string_like(self.thread.stack[a + i]) {
                         if self.heap.limit != 0 && joined.len() + s.len() > self.heap.limit {
@@ -481,6 +497,9 @@ impl Lua {
                     }
                 }
                 self.thread.stack[a + first] = self.intern_collecting(&joined)?;
+                if joined.capacity() <= MAX_KEPT {
+                    self.joined = joined;
+                }
                 n = first + 1;
                 continue;
             }

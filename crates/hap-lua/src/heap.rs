@@ -7,7 +7,7 @@
 //! The sizes counted are those C Lua would use for the same objects, approximately.
 
 use std::any::Any;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use crate::bytecode::Proto;
@@ -113,10 +113,53 @@ impl UserData {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutOfMemory;
 
+/// The longest string which is hashed (`LUAI_MAXSHORTLEN`).
+const MAX_HASHED: usize = 40;
+
+/// Which strings exist, so that equal ones share a handle.
+///
+/// Short ones are found by a keyed hash. Longer ones are never hashed: they are ordered by length, then by bytes, so
+/// that finding one costs a few comparisons which mostly stop at the length or the first differing byte, and whoever
+/// chooses the text cannot make lookups degenerate.
+#[derive(Default)]
+pub(crate) struct Interned {
+    short: HashMap<Arc<[u8]>, u32>,
+    long: BTreeMap<usize, BTreeMap<Arc<[u8]>, u32>>,
+}
+
+impl Interned {
+    fn get(&self, bytes: &[u8]) -> Option<u32> {
+        if bytes.len() <= MAX_HASHED {
+            self.short.get(bytes).copied()
+        } else {
+            self.long.get(&bytes.len())?.get(bytes).copied()
+        }
+    }
+
+    fn insert(&mut self, data: Arc<[u8]>, index: u32) {
+        if data.len() <= MAX_HASHED {
+            self.short.insert(data, index);
+        } else {
+            self.long.entry(data.len()).or_default().insert(data, index);
+        }
+    }
+
+    pub fn remove(&mut self, bytes: &[u8]) {
+        if bytes.len() <= MAX_HASHED {
+            self.short.remove(bytes);
+        } else if let Some(same) = self.long.get_mut(&bytes.len()) {
+            same.remove(bytes);
+            if same.is_empty() {
+                self.long.remove(&bytes.len());
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Heap {
     pub strings: Arena<Arc<[u8]>>,
-    pub interned: HashMap<Arc<[u8]>, u32>,
+    pub interned: Interned,
     pub tables: Arena<Table>,
     pub functions: Arena<Function>,
     pub userdata: Arena<UserData>,
@@ -170,7 +213,7 @@ impl Heap {
     }
 
     pub fn intern(&mut self, bytes: &[u8]) -> Result<StrRef, OutOfMemory> {
-        if let Some(&i) = self.interned.get(bytes) {
+        if let Some(i) = self.interned.get(bytes) {
             return Ok(StrRef(i));
         }
         self.charge(25 + bytes.len())?;
@@ -258,5 +301,34 @@ impl Heap {
             Value::UserData(u) => self.userdata.get(u.index())?.metatable,
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_strings_share_a_handle_at_every_length() {
+        let mut heap = Heap::default();
+        let lengths = [0, 1, MAX_HASHED, MAX_HASHED + 1, 1000];
+        let made: Vec<StrRef> = lengths
+            .iter()
+            .map(|&n| heap.intern(&vec![b'a'; n]).unwrap())
+            .collect();
+        for (&n, &s) in lengths.iter().zip(&made) {
+            assert_eq!(heap.intern(&vec![b'a'; n]).unwrap(), s);
+            assert_eq!(heap.str(s).len(), n);
+        }
+        let mut other = vec![b'a'; 1000];
+        other[999] = b'b';
+        let other = heap.intern(&other).unwrap();
+        assert_ne!(other, made[4]);
+        for n in lengths {
+            heap.interned.remove(&vec![b'a'; n]);
+        }
+        assert_eq!(heap.interned.long.len(), 1);
+        heap.interned.remove(heap.str(other).to_vec().as_slice());
+        assert!(heap.interned.long.is_empty() && heap.interned.short.is_empty());
     }
 }
