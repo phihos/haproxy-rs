@@ -111,11 +111,6 @@ impl Body {
             return Ok(gone);
         }
         let mut left = upto - gone;
-        let fields = self
-            .trailers
-            .iter()
-            .filter(|b| matches!(b, Block::Trailer(_)));
-        self.torn |= left > 0 && left < fields.map(size).sum::<usize>();
         let mut whole = 0;
         for block in &self.trailers {
             let Some(rest) = left.checked_sub(size(block)) else {
@@ -127,6 +122,11 @@ impl Body {
         }
         for block in self.trailers.drain(..whole) {
             out.push(block)?;
+        }
+        if !self.trailers.iter().any(|b| matches!(b, Block::Trailer(_))) {
+            self.torn = false;
+        } else if whole > 0 || left > 0 {
+            self.torn = true;
         }
         Ok(gone)
     }
@@ -160,6 +160,11 @@ mod tests {
             assert!(body.forward(upto, &mut Message::new(100)).is_ok());
             assert_eq!(body.torn, torn, "{upto}");
         }
+        // The rest of the field, passed later, mends it.
+        let mut torn = body();
+        assert!(torn.forward(6, &mut Message::new(100)).is_ok());
+        assert!(torn.forward(2, &mut Message::new(100)).is_ok());
+        assert!(!torn.torn);
     }
 
     #[test]

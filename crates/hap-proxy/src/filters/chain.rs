@@ -667,7 +667,7 @@ impl Chain {
     /// For a caller which calls [`Chain::payload`] again while it is [`Chain::moved`]: of what that has given,
     /// what is to be written now (see [`Sends`]).
     pub fn pace(&self, direction: Direction, given: Message) -> Message {
-        let last = self.sent_end(direction) || self.torn(direction);
+        let last = self.sent_end(direction);
         let flow = &mut self.state.borrow_mut().flows[side(direction)];
         // A trailer field passed in part moves on with nothing to write.
         let unwritten = flow.moved && given.is_empty();
@@ -678,7 +678,9 @@ impl Chain {
 
     /// Whether what [`Chain::payload`] has passed on cannot be written to an HTTP/1 peer (see [`Body::torn`]).
     pub fn torn(&self, direction: Direction) -> bool {
-        self.state.borrow().flows[side(direction)].body.torn
+        let flow = &self.state.borrow().flows[side(direction)];
+        // What waits for the next wake has not met the multiplexer yet, and the rest may join it.
+        flow.body.torn && !flow.sends.holds()
     }
 
     /// Whether the end of the message has gone through.

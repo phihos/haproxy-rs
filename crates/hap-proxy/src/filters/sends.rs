@@ -14,6 +14,11 @@ pub(crate) struct Sends {
 }
 
 impl Sends {
+    /// Whether something waits for the next wake.
+    pub fn holds(&self) -> bool {
+        self.left.is_some()
+    }
+
     /// Takes what the filters have passed on and gives what is to be written now. True if they are to be
     /// called again, because something is or will be written. With `last` nothing is kept back.
     pub fn pace(&mut self, mut passed: Message, last: bool) -> (Message, bool) {
