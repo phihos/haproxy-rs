@@ -11,4 +11,5 @@ Left by checks-details. `check-reuse-pool` refuses the start: a check takes an i
 `tune.max-checks-per-thread` does not move checks between threads (C chooses by load and at random: find what can be observed).
 Not looked at: checks in `need_conn_est`, `bc_err` with a `proto h2` server which refuses, `socks4` on a server line of a peers section.
 `socks4` with a `quic4@` server: ours leaves the proxy out silently and connects directly. Refuse the start and name the setting, -c goes on as in C; add the line for docs/DEVIATIONS.md. Do not try the reference with traffic on it.
+From connect-rest, compare.py of compare-namespaces, case check_fails: C's first `is DOWN` line names "Inappropriate ioctl for device" where the failure's own log line is the first the logger writes to a stdout or stderr which is no terminal (the isatty() of that leaves ENOTTY); else "Invalid argument" as ours. log/ has to say that a line was such a first one, checks/run.rs to use it.
 """

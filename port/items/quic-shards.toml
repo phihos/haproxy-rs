@@ -12,4 +12,5 @@ Left by frontend-threads.
 2. `thread-group` lines without `thread-groups` or `nbthread`, with lines which leave a group empty or with a `cpu-map`: C keeps `nbtgroups` 1, ours counts the groups of the layout; `maxsock` is one or two higher and an automatic `maxconn` can differ. placement.py of compare-privileges shows it (seeds 5000-5299 and 7000-7199, one case each).
 3. `nice 0` on a `stats socket` line shows -64 in `show sess all`, 0 in C.
 4. On a machine with several nodes C's master binds itself to the usable processors; ours does not (made-up trees only so far).
+From connect-rest: around the idle timeout C kept the sockets of QUIC connections to servers slightly longer in one run; not looked at. IPv6 `source` and `usesrc` towards QUIC servers have no unit test (this machine has no IPv6).
 """
