@@ -1,0 +1,159 @@
+//! The proxy's own responses, and sending one in place of a server's.
+
+use crate::errors;
+use crate::log;
+use crate::server::millis;
+use crate::stream::client::{Client, Request, Response};
+use crate::stream::phases::{self};
+use crate::stream::{Outcome, Stream};
+use hap_config::proxy::http_rules::Reply;
+use hap_http::message::{Block, Message};
+use hap_stick::Event;
+
+use super::*;
+
+/// A response made by the proxy.
+#[derive(Debug)]
+pub(in crate::stream) enum Local<'a> {
+    Reply(&'a Reply),
+    /// One a rule has built.
+    Made(Box<Message>),
+    Error(u16),
+}
+
+fn build_message(stream: &mut Stream<'_>, local: Local<'_>) -> (u16, Option<Message>) {
+    let shared = stream.shared.clone();
+    let sources = stream.reply_sources(&shared);
+    let (status, message) = match local {
+        Local::Error(status) => (status, sources.error_message(status, stream)),
+        Local::Made(message) => {
+            let status = message.status_line().map_or(500, |line| line.status);
+            (status, Ok(*message))
+        }
+        Local::Reply(reply) => {
+            stream.status = reply.status;
+            (reply.status, sources.reply(reply, stream))
+        }
+    };
+    match message {
+        Ok(message) => (status, Some(message)),
+        Err(errors::TooLarge) => (500, errors::default_message(500, shared.limits)),
+    }
+}
+
+/// A response of the proxy's own after `http-after-response`: if the rules fail
+/// on it they run on a `500`, and if they fail again that goes out as it is
+/// (`http_reply_and_close`).
+fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message> {
+    let (mut status, mut message) = build_message(stream, local);
+    stream.record.answered = true;
+    // C: `http_forward_proxy_resp()`; no server has given a status.
+    stream.record.server_status.get_or_insert(0);
+    let mut rules = true;
+    loop {
+        stream.status = status;
+        stream.response = message?;
+        // Nothing is not a response: no rules see an empty error file.
+        if !rules || stream.response.status_line().is_none() || phases::after_response(stream) {
+            let empty = Message::new(stream.shared.message_capacity());
+            return Some(std::mem::replace(&mut stream.response, empty));
+        }
+        rules = status != 500;
+        status = 500;
+        let shared = stream.shared.clone();
+        message = stream
+            .reply_sources(&shared)
+            .error_message(500, stream)
+            .ok()
+            // The last attempt cannot fail.
+            .or_else(|| errors::default_message(500, shared.limits));
+    }
+}
+
+/// Sends a response of the proxy's own and ends the request
+/// (`http_reply_and_close`).
+pub(in crate::stream) async fn answer<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    local: Local<'_>,
+) -> Outcome {
+    let Some(mut message) = finished_message(stream, local) else {
+        return Outcome::Close;
+    };
+    if stream.termination[0] != b'-' {
+        client.split().1.failed();
+    }
+    if std::mem::take(&mut stream.challenged) {
+        stream.count_tracked(Event::HttpErr);
+    }
+    // An empty error file answers by closing, at once and whatever is left of
+    // the request (`http_reply_and_close`).
+    if stream.client_left || message.status_line().is_none() {
+        return Outcome::Close;
+    }
+    // C: `http_forward_proxy_resp()`: nothing of the payload goes to a `HEAD`.
+    if stream.request_method.as_deref() == Some(b"HEAD") {
+        skip_payload(&mut message);
+    }
+    client.notice_early().await;
+    let shared = stream.shared.clone();
+    let timeout = stream.timeouts.client();
+    let drains = client.drains();
+    {
+        let (mut request, mut response) = client.split();
+        stream.sent.res_out += log::payload(&message);
+        if response.send(&mut message, 0, timeout).await.is_err() {
+            return Outcome::Close;
+        }
+        if drains {
+            stream.unread = !request.complete();
+        } else {
+            stream.record.bytes_in += arrived(&mut request, &shared).await;
+        }
+    }
+    if client.keeps_alive() {
+        Outcome::KeepAlive
+    } else {
+        Outcome::Close
+    }
+}
+
+/// Drops the data blocks of a message (`htx_skip_msg_payload`).
+fn skip_payload(message: &mut Message) {
+    let ends = message.eom();
+    let mut kept = Message::new(message.capacity());
+    while let Some(block) = message.pop_front() {
+        if !matches!(block, Block::Data(_)) {
+            // What has fitted before fits again.
+            let _ = kept.push(block);
+        }
+    }
+    if ends {
+        kept.set_eom();
+    }
+    *message = kept;
+}
+
+/// Answers a request which has failed with the error of `status`, after which the connection closes, once
+/// what is left of the request has come or been given up.
+pub(in crate::stream) async fn refuse<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    status: u16,
+) -> Outcome {
+    client.close_after();
+    if let Some(mut message) = finished_message(stream, Local::Error(status)) {
+        let timeout = millis(
+            stream.shared.proxies[stream.session.frontend]
+                .timeouts
+                .client,
+        );
+        let drains = client.drains();
+        let (request, mut response) = client.split();
+        stream.sent.res_out += log::payload(&message);
+        if response.send(&mut message, 0, timeout).await.is_ok() {
+            stream.unread = drains && !request.complete();
+        }
+    }
+    Outcome::Close
+}
