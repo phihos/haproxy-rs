@@ -6,7 +6,8 @@ is gone. Run it for the reference and for ours and diff the statuses and logs:
     earlydown.py <binary> <base port> <reference directory> [mux:session:how:retries...]
 
 mux: h2alpn proto h1alpn h1 tcp. session: early (takes early data), plain
-(takes none), none. how: refused timeout rst rst-now fin. Without cases, all of
+(takes none), none. how: refused timeout rst rst-now fin hang (accepts, never
+answers). Without cases, all of
 those worth comparing (about five minutes). Refusals and timeouts are stable;
 after a reset or FIN the reference differs from itself in bc_err, and at times
 in SH or SC: run it twice before believing such a difference.
@@ -52,11 +53,13 @@ def run(mux,sess,how,retries):
         else:
             l.listen(50)
             def serve():
+                accepted=[]
                 while True:
                     try: c,_=l.accept()
                     except OSError: return
                     if how=='rst': c.recv(9999); c.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
                     if how=='fin': c.recv(9999)
+                    if how=='hang': accepted.append(c); continue
                     if how=='rst-now': c.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0))
                     c.close()
             threading.Thread(target=serve,daemon=True).start()
@@ -69,7 +72,7 @@ def run(mux,sess,how,retries):
 def every():
     for m in MUXES:
         for s in ('early','plain','none'): yield f'{m}:{s}:refused:5'
-        for h in ('timeout','rst','fin','rst-now'):
+        for h in ('timeout','rst','fin','rst-now','hang'):
             for s in ('early','plain'): yield f'{m}:{s}:{h}:5'
         yield f'{m}:early:refused:0'; yield f'{m}:none:timeout:5'
 for c in sys.argv[4:] or every():

@@ -93,6 +93,15 @@ and sends `CONNECTION_CLOSE` only once the stream data is acknowledged.
 To see what the client thinks of a connection, give its `global` a `stats socket` and send it
 `trace qmux sink stderr; trace qmux level developer; trace qmux start now` (`trace quic ...` for the transport).
 
+## Early data: `runtime/early.py`
+
+The reference is the only 0-RTT client at hand. Its server line needs `allow-0rtt`, `http-reuse
+never` and `retry-on 0rtt-rejected`, and it sends early data from its second request on; what the
+server saw is `%[ssl_fc_early_rcvd]/%[ssl_fc_has_early]`. A handshake which never ends is made with
+`early_relay.py`, which drops everything a client sends after its first datagram. `early.py` has
+the fixed cases and `SEED=n` random ones, `early_cmp.py` compares. The default QUIC curves matter:
+a server which answers with a HelloRetryRequest gets no early data at all.
+
 ## Speed: `runtime/speed.py`
 
 `speed.py listener|server|h1|ret BIN CONNS REQUESTS RATE SIZE` with release builds; `sample.py` is the profiler (there
