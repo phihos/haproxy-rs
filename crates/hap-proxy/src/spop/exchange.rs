@@ -195,6 +195,9 @@ async fn run(
         let _ = cancelled.await;
     }
     yield_now().await;
+    if let Some(call) = held.as_mut().filter(|_| given_up) {
+        call.abandon();
+    }
     drop(held);
     stream.release_server();
     stream.release_backend();
@@ -259,6 +262,7 @@ async fn attempts(
                 let mut end = if reused { server_end() } else { connect_end };
                 // One given up while a later attempt waits on a connection kept from before which is not ready
                 // waits for it all the same, within `timeout server`. A first attempt goes at once.
+                // C: back_handle_st_con takes no abort while the stream connects and has data to send.
                 progress.connecting.set(reused && stream.record.retries > 0);
                 loop {
                     let expired = async {

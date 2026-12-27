@@ -391,6 +391,13 @@ for wait in [0.4, 1.4, 2.4, 4.4]:
     case("noready-kept-%d" % (wait * 10), agent={"hello": "never"}, options=ERRS, processing="1200ms",
          steps=[get("a"), ("sleep", wait)])
 
+# The same with the exchange still waiting when its time on the connection is over: the connection is not closed then.
+case("noready-waited", agent={"hello": "never"}, options=ERRS, processing="5s", steps=[get("a"), ("sleep", 1.4)])
+
+# An `AGENT-HELLO` for a stream holds up the connection for as long as the stream is there, not for longer.
+case("hello-for-stream", agent={"acks": [("raw", lambda s, f: frame(101, b"", s, f)), "ok"]}, options=ERRS,
+     processing="2s", agent_server="400ms", steps=[get("a"), ("sleep", 0.1), get("b"), ("sleep", 0.1), get("c")])
+
 
 def drawn(seed, count):
     """Random combinations of what the agent does, the settings and the requests: cases `rnd000`..."""

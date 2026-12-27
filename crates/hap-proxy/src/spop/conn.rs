@@ -110,7 +110,9 @@ struct State {
     /// asks for it there.
     parked: Option<(oneshot::Receiver<Claim>, u64)>,
     lease: Lease,
-    /// Since when it has had no stream.
+    /// When it ends with no stream on it. It is set when the last one leaves
+    /// and none is set, and cleared by what is read or written while there
+    /// is one: a stream which joins and gets nothing across leaves it armed.
     deadline: Option<Instant>,
     /// Frames are no more taken off what comes in.
     jammed: bool,
@@ -142,9 +144,16 @@ pub(crate) struct Stream {
     conn: Rc<Conn>,
     token: u64,
     events: mpsc::UnboundedReceiver<Event>,
+    /// Nobody waited for its exchange any more when it left.
+    abandoned: bool,
 }
 
 impl Stream {
+    pub(crate) fn abandon(&mut self) {
+        self.abandoned = true;
+    }
+
+
     pub(crate) async fn event(&mut self) -> Event {
         self.events.recv().await.unwrap_or(Event::Eos)
     }
@@ -152,7 +161,7 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        self.conn.detach(self.token);
+        self.conn.detach(self.token, self.abandoned);
     }
 }
 
@@ -264,7 +273,6 @@ impl Conn {
             let mut state = self.state.borrow_mut();
             state.next_token += 1;
             state.carried += 1;
-            state.deadline = None;
             state.available = available;
             let token = state.next_token;
             state.slots.push(Slot {
@@ -283,11 +291,12 @@ impl Conn {
             conn: self.clone(),
             token,
             events,
+            abandoned: false,
         }
     }
 
     /// A stream leaves (`spop_detach`).
-    fn detach(self: &Rc<Conn>, token: u64) {
+    fn detach(self: &Rc<Conn>, token: u64, abandoned: bool) {
         let room = {
             let mut state = self.state.borrow_mut();
             state.slots.retain(|s| s.token != token);
@@ -303,7 +312,13 @@ impl Conn {
         if state.done {
             return;
         }
-        state.deadline = self.timeouts.idle.map(|t| Instant::now() + t);
+        // One whose time has passed while a stream waited for its own end is
+        // armed again; an abandoned one ends first, and the time stands.
+        let now = Instant::now();
+        state.deadline = state
+            .deadline
+            .filter(|at| abandoned || *at > now)
+            .or_else(|| self.timeouts.idle.map(|t| now + t));
         if state.phase == Phase::Closed {
             // It stays open for that long, which nothing but the time bounds.
             state.done = state.deadline.is_none();
@@ -431,6 +446,9 @@ impl State {
     /// Takes the frames off `input` (`spop_process_demux`).
     fn receive(&mut self, input: &mut Vec<u8>) {
         let mut at = 0;
+        // What held the input up last time is looked at again: its stream may
+        // have gone, and then it is skipped like any frame of a gone stream.
+        self.jammed = false;
         while self.phase != Phase::Closed && !self.jammed {
             let Some((head, used)) = frame::header(&input[at..]) else {
                 break;
@@ -489,6 +507,15 @@ impl State {
             let Some(payload) = input[at + used..].get(..head.length as usize) else {
                 break;
             };
+            // A `HELLO` or `DISCONNECT` of a stream stays where it is, and
+            // holds up what is behind it, for as long as the stream is there.
+            if !ignored
+                && head.stream != 0
+                && matches!(head.kind, frame::AGENT_HELLO | frame::AGENT_DISCONNECT)
+            {
+                self.jammed = true;
+                break;
+            }
             at += used + payload.len();
             match head.kind {
                 _ if ignored => {}
@@ -522,13 +549,10 @@ impl State {
                         }
                     }
                 }
-                // A `HELLO` or `DISCONNECT` of a stream stays where it is for
-                // good.
-                frame::AGENT_HELLO | frame::AGENT_DISCONNECT => self.jammed = true,
                 _ => {}
             }
         }
-        if self.phase == Phase::Error || self.jammed {
+        if self.phase == Phase::Error {
             input.clear();
         } else {
             input.drain(..at);
@@ -619,8 +643,16 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
                 }
             } => Woken::Expired,
         };
+        if matches!(woken, Woken::Read(_) | Woken::Written(_)) {
+            let mut state = conn.state.borrow_mut();
+            if !state.slots.is_empty() {
+                state.deadline = None;
+            }
+        }
         match woken {
-            Woken::Told => {}
+            // A stream which comes wakes the connection, and what the frames
+            // of one which has gone held up is then read.
+            Woken::Told if !conn.state.borrow().jammed => {}
             Woken::Read(Ok(0)) => {
                 let mut state = conn.state.borrow_mut();
                 if !input.is_empty() && state.phase < Phase::Error && !state.jammed {
@@ -629,8 +661,10 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
                 state.end(false);
                 break;
             }
-            Woken::Read(Ok(read)) => {
-                input.extend_from_slice(&scratch[..read]);
+            woken @ (Woken::Told | Woken::Read(Ok(_))) => {
+                if let Woken::Read(Ok(read)) = woken {
+                    input.extend_from_slice(&scratch[..read]);
+                }
                 let mut state = conn.state.borrow_mut();
                 state.receive(&mut input);
                 state.answer();
