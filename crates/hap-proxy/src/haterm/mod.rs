@@ -326,7 +326,8 @@ async fn run<Q: Request, R: Response>(
         }
     }
     if head.eom() {
-        exchange.ended = Some(Instant::now());
+        // Within one turn of C's loop its clock stands, and `X-req` says 0.
+        exchange.ended = Some(exchange.begun);
     } else {
         exchange.body = data_length(head);
     }
