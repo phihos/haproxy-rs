@@ -152,7 +152,9 @@ fn stats(line: &mut Line) -> Outcome {
             if let Some(at) = line.proxy.stats_index {
                 // As in `page()`.
                 let page = Arc::get_mut(&mut line.context.proxies.stats_pages[at]);
-                page.expect("no proxy has the page yet").show.remove(Show::VERSION);
+                page.expect("no proxy has the page yet")
+                    .show
+                    .remove(Show::VERSION);
             }
         }
         b"show-version" => page(line).show |= Show::VERSION,

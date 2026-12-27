@@ -13,7 +13,7 @@ use super::input::{self, Command as Line};
 use super::{
     acme, backends, cache, debug, dynamic, engine, errors,
     events::{self, Follow},
-    filters, general, hardening, httpclient, patterns, peers, persistence, proxies, quic,
+    filters, general, hardening, httpclient, order, patterns, peers, persistence, proxies, quic,
     resolvers, servers, sessions, ssl, stats, tables, trace, vars, wait,
 };
 use crate::runtime::Shared;
@@ -370,7 +370,9 @@ impl Client {
         let scripts = scripts
             .iter()
             .map(|(words, line)| (&words[..], Some(*line)));
-        usage_of(built_in.chain(scripts), &args.words)
+        let mut known: Vec<Shown> = built_in.chain(scripts).collect();
+        known.sort_by_key(|(words, _)| order::rank(words));
+        usage_of(known.into_iter(), &args.words)
     }
 }
 
@@ -447,12 +449,13 @@ pub fn usage<'c>(
     visible: impl Iterator<Item = (&'c [&'c str], &'c str)> + Clone,
     words: &[Vec<u8>],
 ) -> Vec<u8> {
-    let visible: Vec<Owned> = visible
+    let mut visible: Vec<Owned> = visible
         .map(|(w, text)| {
             let words = w.iter().map(|w| w.as_bytes()).collect();
             (words, listed_line(text).map(str::as_bytes))
         })
         .collect();
+    visible.sort_by_key(|(words, _)| order::rank(words));
     usage_of(visible.iter().map(|(w, line)| (&w[..], *line)), words)
 }
 

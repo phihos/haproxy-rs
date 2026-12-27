@@ -36,8 +36,8 @@ use crate::trace::session as trace;
 use crate::{Owner, cli};
 
 use self::spread::{Balance, Handed};
-use crate::runtime::NO_CONNECTION;
 pub use self::spread::{Inbox, Queues, queues};
+use crate::runtime::NO_CONNECTION;
 
 /// One connection in a count with a limit, 0 being none. It gives back what it
 /// took when it goes, and nothing else.

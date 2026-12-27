@@ -152,7 +152,10 @@ fn frontend(client: &Client, name: &[u8]) -> Result<Frontend, Reply> {
     if name.is_empty() {
         return Err(error("A frontend name is expected.\n"));
     }
-    if name.strip_prefix(b"#").is_some_and(|number| atoi(number) == 0) {
+    if name
+        .strip_prefix(b"#")
+        .is_some_and(|number| atoi(number) == 0)
+    {
         return Ok(Frontend::Cli);
     }
     let found = find(&client.shared, name, Caps::FE);

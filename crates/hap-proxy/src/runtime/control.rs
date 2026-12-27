@@ -231,7 +231,9 @@ pub(crate) fn stop_cli(shared: &Shared) {
     for at in listeners_of(shared, Member::Cli) {
         if !is_unstoppable(shared, at) {
             suspend_socket(shared, at);
-            shared.listeners[at].suspended.store(true, Ordering::Release);
+            shared.listeners[at]
+                .suspended
+                .store(true, Ordering::Release);
             shared.listeners[at].socket.lock().take();
         }
     }
