@@ -251,8 +251,10 @@ impl std::fmt::Debug for View {
 
 impl StoresServerSessions for View {
     fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
+        // OpenSSL gives the client a session which it will not take, and so
+        // one which is not kept is still said to be.
         if !(self.allowed)() {
-            return false;
+            return true;
         }
         if let Some(last) = &self.last {
             *last.key() = Some(key.clone());
@@ -435,10 +437,12 @@ impl ProducesTickets for Tickets {
     }
 
     fn encrypt(&self, plain: &[u8]) -> Option<Vec<u8>> {
-        if !(self.allowed)() {
-            return None;
-        }
-        let expires = now() + u64::from(self.lifetime);
+        // One which may not be taken up has expired when it is made.
+        let expires = if (self.allowed)() {
+            now() + u64::from(self.lifetime)
+        } else {
+            0
+        };
         let sealed = [&expires.to_be_bytes()[..], &self.kept.wrap(plain)].concat();
         self.keys.seal(sealed)
     }
@@ -472,6 +476,18 @@ mod tests {
             early_age: None,
             last: None,
         }
+    }
+
+    #[test]
+    fn a_ticket_after_a_verification_error_is_given_but_not_taken() {
+        let tickets = Tickets {
+            keys: Arc::default(),
+            kept: kept(1),
+            lifetime: 300,
+            allowed: Arc::new(|| false),
+        };
+        let ticket = tickets.encrypt(b"session").expect("ticket");
+        assert_eq!(tickets.decrypt(&ticket), None);
     }
 
     #[test]
