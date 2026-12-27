@@ -1,5 +1,5 @@
 title = "The debug commands of the CLI, and four keywords without an item"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["dump-options", "cli-dumps"]
 touches = ["crates/hap-proxy/src/cli/engine/", "crates/hap-proxy/src/cli/debug.rs", "crates/hap-config/src/global/mod.rs"]
