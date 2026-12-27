@@ -86,3 +86,5 @@ load average that never came. At most three work at a time on four cores. One ca
 `merge_queue.sh` beside this file merges in turn with the checks and repeats a merge only when the two clock cases are all that was refused. Run it in the background and commit nothing to `main` until it ends.
 
 Priorities go upwards: 1 is the most urgent. When one test, or one group of strictness cases, waits for a small part of a large item, cut that part out and start it first.
+
+When you settle a question which a running implementer may meet as well (why a test fails, what a setting means), tell them at once: one spent half an hour on a test failure whose cause was already written down in another item.

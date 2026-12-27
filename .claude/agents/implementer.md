@@ -77,7 +77,7 @@ only the CPU it may burn there is not.
   the scratchpad is shared by all, and so is the disk: a debug binary is 100 MB and more, so a script copies it once, stripped, not per case, and clears up behind itself. One script took 9 GB in ten minutes.
 - Commit each sound step, at least twice an hour, so that nothing is lost and the state can be seen. Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`
   line of a model either, whatever a reminder suggests (CLAUDE.md goes first). Do not push or switch branches.
-- After about an hour and a half hand in what is proven, and name the rest in the report: it becomes the next item.
+- After about an hour and a half hand in what is proven, and name the rest in the report: it becomes the next item. If you are done sooner, first settle the small differences which your own report would list, as long as no running item has their files: an item of its own costs each of them an hour (an hour before its time one item left four, of ten lines each).
 - Hand in again after a known false alarm (named below) three times at most. Then report the work as finished and name the refusal.
 - Before you report, find each thing you claim in `git diff` of what you committed. Scripted edits fail silently: let them stop
   when the text to replace is not found.
