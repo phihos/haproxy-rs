@@ -8,6 +8,7 @@ use crate::server;
 use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stream::Stream;
 use crate::stream::client::{APPLICATION_KEEPS, Client, Request, RequestError, SendError};
+use crate::stream::count::{Consumer, Forwarding};
 use crate::stream::upstream::Sink;
 use hap_http::message::Message;
 use hap_net::SpliceHandle;
@@ -180,6 +181,21 @@ pub(super) async fn send_request(
     let filtered = filters
         .as_ref()
         .filter(|f| f.filters_data(Direction::Request));
+    // Of a connection of HTTP/1 to one of another multiplexer (C: h1_fastfwd).
+    let mut forwarding = None;
+    if filtered.is_none() {
+        let consumer = match &server {
+            Sink::H1 { .. } => Some(Consumer::H1(&shared.states[backend].h1_back)),
+            Sink::H2 { stream, .. } => match **stream {
+                server::handle::Handle::H2(_) => Some(Consumer::H2),
+                server::handle::Handle::Quic(_) => Some(Consumer::Quic),
+                server::handle::Handle::Fcgi(_) => None,
+            },
+        };
+        let front = stream.borrow().session.frontend;
+        let producer = &shared.states[front].h1_front;
+        forwarding = consumer.and_then(|to| Forwarding::new(&shared.global, producer, to));
+    }
     // As much as a buffer takes may be held back by the filters.
     let limit = shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity());
     // What the filters held back before the server was connected goes first.
@@ -334,6 +350,9 @@ pub(super) async fn send_request(
         if let Some(filters) = filtered {
             client.filtered(filters.held(Direction::Request));
         }
+        let left = forwarding
+            .as_ref()
+            .and_then(|_| client.unbuffered_body_left());
         let received = if let Some((to, from, count)) = spliced {
             let taken = take_request(shared, &from, count, client_timeout, progress).await;
             match taken {
@@ -405,7 +424,11 @@ pub(super) async fn send_request(
         received?;
         let got = log::payload(&message).saturating_sub(held);
         progress.received.set(progress.received.get() + got);
-        lane.streamer.received(client.take_read(), size, filled);
+        let read = client.take_read();
+        if let Some(forwarding) = &mut forwarding {
+            forwarding.read(read, left);
+        }
+        lane.streamer.received(read, size, filled);
         due = true;
     }
     if let Some(filters) = filtered {

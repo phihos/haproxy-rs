@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use hap_config::global::Global;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Mode};
 use hap_sample::Direction;
@@ -41,6 +42,89 @@ pub(crate) fn class(status: u16) -> usize {
     match status / 100 {
         n @ 1..=5 => usize::from(n),
         _ => 0,
+    }
+}
+
+/// The mux a body is forwarded to.
+#[derive(Clone, Copy)]
+pub(crate) enum Consumer<'a> {
+    H1(&'a counters::H1),
+    H2,
+    Quic,
+}
+
+/// What `h1_bytes_in` and `h1_bytes_out` count twice of a body which C passes
+/// from one multiplexer to the other without its stream (C: h1_fastfwd,
+/// h1_done_ff). The sockets' meters count every byte once; this adds the rest:
+/// for an HTTP/1 consumer all of it, for an HTTP/1 producer what its
+/// multiplexer had read by itself when the forwarding began.
+pub(crate) struct Forwarding<'a> {
+    producer: &'a counters::H1,
+    consumer: Consumer<'a>,
+    /// The last read ended inside the data it began in.
+    inside: bool,
+    /// What one read takes, and what of the data which follows forwarded data
+    /// C still passes through the stream.
+    buffer: u64,
+    through: u64,
+}
+
+impl<'a> Forwarding<'a> {
+    /// `None` where the settings have C pass the data through the stream.
+    /// The caller sees to it that no filter looks at it.
+    pub(crate) fn new(
+        global: &Global,
+        producer: &'a counters::H1,
+        consumer: Consumer<'a>,
+    ) -> Option<Forwarding<'a>> {
+        let takes = match consumer {
+            Consumer::H1(_) => global.no_effect.h1_zero_copy_send,
+            Consumer::H2 => global.no_effect.h2_zero_copy_send,
+            Consumer::Quic => global.no_effect.quic_zero_copy_send,
+        };
+        let forwards = global.tune.fast_forward
+            && global.tune.zero_copy_forwarding
+            && global.no_effect.h1_zero_copy_recv
+            && takes;
+        forwards.then_some(Forwarding {
+            producer,
+            consumer,
+            inside: false,
+            // Less `HTX_BUF_OVERHEAD`, which is 56 bytes.
+            buffer: (global.tune.bufsize.max(0) as u64).saturating_sub(56),
+            through: 0,
+        })
+    }
+
+    /// `n` bytes have been read behind a head which has been passed on, `left`
+    /// being what was then to be read of the data under way, if there was one.
+    pub(crate) fn read(&mut self, n: usize, left: Option<u64>) {
+        let n = n as u64;
+        let ended = std::mem::replace(&mut self.inside, false);
+        let Some(left) = left.filter(|_| n != 0) else {
+            return;
+        };
+        // C reads no further than the end of the data while it forwards, so
+        // its next read begins there and takes a buffer through the stream.
+        let through = match self.through {
+            through if left > through => through,
+            _ => 0,
+        };
+        let data = n.min(left).saturating_sub(through);
+        self.through = through.saturating_sub(n.min(left));
+        self.inside = n < left;
+        if data == 0 {
+            return;
+        }
+        if let Consumer::H1(consumer) = self.consumer {
+            consumer.sent(data);
+        }
+        if !ended {
+            self.producer.received(data);
+        }
+        if !self.inside {
+            self.through = self.buffer.saturating_sub(n - left.min(n));
+        }
     }
 }
 

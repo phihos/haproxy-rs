@@ -73,6 +73,12 @@ pub trait Request {
     /// one piece.
     fn announced(&self) -> u64;
 
+    /// What is left of the data under way of a connection of HTTP/1 which
+    /// has not been read either: what [`crate::stream::count::Forwarding::read`] takes.
+    fn unbuffered_body_left(&self) -> Option<u64> {
+        None
+    }
+
     /// The length of the body as announced so far: `content-length`, or the
     /// chunks begun (`sedesc->kip`).
     fn body_size(&self) -> u64;

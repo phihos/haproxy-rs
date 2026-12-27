@@ -278,6 +278,16 @@ impl Source<'_> {
         }
     }
 
+    /// What is left of the data under way of an HTTP/1 server which has not
+    /// been read either: what [`Forwarding::read`](super::count::Forwarding::read)
+    /// takes.
+    pub fn unbuffered_body_left(&self) -> Option<u64> {
+        match self {
+            Source::H1 { reader, parser, .. } => crate::h1::unread(parser, reader),
+            Source::H2 { .. } => None,
+        }
+    }
+
     /// Bytes of a chunk announced and not there.
     pub fn announced(&self) -> u64 {
         match self {

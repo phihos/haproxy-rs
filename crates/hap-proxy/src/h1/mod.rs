@@ -8,6 +8,7 @@ mod reader;
 mod tests;
 
 pub use encode::{Exchange, Modes, Want, WriteError, Writer};
+pub(crate) use front::unread;
 pub use front::{Front, Refused};
 pub(crate) use reader::BUFFER_HEADER;
 pub use reader::{ReadError, Reader, write_all};

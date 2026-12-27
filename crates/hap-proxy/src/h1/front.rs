@@ -283,6 +283,15 @@ impl Client for Front {
     }
 }
 
+/// What is left of the data under way which has not been read either.
+pub(crate) fn unread<R>(parser: &Parser, reader: &Reader<R>) -> Option<u64>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let left = parser.body_left()?;
+    Some(left.saturating_sub(reader.buffer.len() as u64)).filter(|&left| left != 0)
+}
+
 /// Server-sent events are passed on as they come
 /// (`http_process_res_common`).
 fn streams_events(message: &Message) -> bool {
@@ -440,6 +449,10 @@ impl Request for H1Request<'_> {
 
     fn body_size(&self) -> u64 {
         self.parser.body_len()
+    }
+
+    fn unbuffered_body_left(&self) -> Option<u64> {
+        unread(self.parser, self.reader)
     }
 
     async fn gone(&mut self, sent: Option<&Cell<bool>>) {
