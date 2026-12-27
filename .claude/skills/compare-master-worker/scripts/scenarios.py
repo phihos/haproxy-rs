@@ -82,6 +82,9 @@ def ask(line, path='master.sock'):
         while d := s.recv(4096): r+=d
     except OSError: pass
     print(repr(line), r.decode()); s.close()
+# The list a reload passes on, and the socket a worker shares with the master.
+show('@1 show cli sockets'); show('reload')
+print([e for e in open('/proc/%d/environ'%p.pid,'rb').read().split(b'\\0') if e.startswith(b'HAPROXY_PROCESSES=')])
 for line in ['@9 show info', '@@9', '@@!1 help', 'prompt x', 'set severity-output foo', 'set severity-output', '@nothing']: ask(line)
 for line in ['operator', 'expert-mode on', 'experimental-mode on', 'mcli-debug-mode on', 'user']: ask(line, 'user.sock')
 ''',
@@ -220,6 +223,7 @@ def normal(binary, text):
     text = text.replace("reload %s." % os.path.basename(binary), "reload HAPROXY.")
     text = re.sub(r"/tmp/mwf\w+", "DIR", text)
     text = re.sub(r"\d+d\d\dh\d\dm\d\ds", "UP", text)
+    text = re.sub(r"(sockpair@|;fd=|;cfd=|;pid=|;timestamp=)\d+", r"\1N", text)
     number = lambda m: "P%d" % pids.setdefault(m.group(0), len(pids))
     text = re.sub(r"(?<=\()\d+(?=\))|(?m:^\d+(?= +(master|worker)))", number, text)
     text = re.sub(r"(?m)^(P\d+) +", r"\1 ", text)

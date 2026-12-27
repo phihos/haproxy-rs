@@ -442,7 +442,6 @@ impl Master {
         let names = crate::listeners::environment_list(&listeners);
         let _ = env.set(b"HAPROXY_MASTER_CLI", &names, true);
         if let Some(master) = start.procs.iter_mut().find(|p| !p.is_worker()) {
-            master.version = hap_core::version::version().into();
             // C forgets the failures as it enters its loop, also the one
             // which made a recovery.
             master.failed_reloads = 0;
