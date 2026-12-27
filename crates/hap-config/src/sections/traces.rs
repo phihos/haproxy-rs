@@ -12,6 +12,7 @@ use super::too_many_args;
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Section, Statement};
 use crate::sections::ring::Sinks;
+use crate::unserved::Unserved;
 
 pub const SECTION: Section = Section {
     name: "traces",
@@ -131,6 +132,8 @@ pub struct Settings {
     pub events: [u64; 4],
     /// What the source is locked on now (`lockon_ptr`), 0 for nothing.
     pub locked: usize,
+    /// The line of a `traces` section which made it write; none if `-dt` did.
+    started: Option<(Vec<u8>, u32)>,
 }
 
 impl Default for Settings {
@@ -144,6 +147,7 @@ impl Default for Settings {
             follow: None,
             events: [u64::MAX, 0, 0, 0],
             locked: 0,
+            started: None,
         }
     }
 }
@@ -229,6 +233,41 @@ fn find_source(name: &[u8]) -> Option<usize> {
 impl Traces {
     pub fn sources() -> &'static [Source] {
         sources::SOURCES
+    }
+
+    /// The sources the runtime writes the lines of.
+    const WRITTEN: &[&str] = &["session"];
+
+    /// Whether the source may write as it is set up: it runs or waits, or
+    /// follows one which can lock on something.
+    fn wants(&self, at: usize) -> bool {
+        let follows = |origin: &Settings| origin.run != Run::Stopped && origin.lock.is_some();
+        self.settings[at].run != Run::Stopped
+            || self.settings[at]
+                .follow
+                .is_some_and(|origin| follows(&self.settings[origin]))
+    }
+
+    /// The sources which may write and whose lines would be missing, each
+    /// with the line of the configuration which started it.
+    fn unwritten(&self) -> impl Iterator<Item = (&'static str, Option<&(Vec<u8>, u32)>)> {
+        let all = sources::SOURCES.iter().zip(&self.settings).enumerate();
+        all.filter(|&(at, (source, _))| self.wants(at) && !Self::WRITTEN.contains(&source.name))
+            .map(|(_, (source, settings))| (source.name, settings.started.as_ref()))
+    }
+
+    pub(crate) fn report_unserved(&self, unserved: &mut Unserved) {
+        for (_, started) in self.unwritten() {
+            if let Some((file, line)) = started {
+                unserved.add(b"trace", file, *line);
+            }
+        }
+    }
+
+    /// The sources `-dt` has started whose lines would be missing.
+    pub fn unwritten_by_command(&self) -> Vec<&'static str> {
+        let by_command = self.unwritten().filter(|(_, started)| started.is_none());
+        by_command.map(|(name, _)| name).collect()
     }
 
     /// The position of the source `name` or whose alias it is.
@@ -715,6 +754,7 @@ impl Traces {
                 settings.sink = Some(STDERR);
                 settings.lock = None;
                 settings.locked = 0;
+                settings.started = None;
             }
         }
     }
@@ -732,7 +772,17 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
     let sinks = &mut context.proxies.sample.sinks;
     let mut sinks = Declaring { sinks, place };
     let words = |at| statement.arg(at);
-    match context.sections.traces.statement(words, &mut sinks) {
+    let traces = &mut context.sections.traces;
+    let wanted: Vec<bool> = (0..traces.settings.len())
+        .map(|at| traces.wants(at))
+        .collect();
+    let said = traces.statement(words, &mut sinks);
+    for (at, wanted) in wanted.into_iter().enumerate() {
+        if !wanted && traces.wants(at) {
+            traces.settings[at].started = Some((place.0.to_vec(), place.1));
+        }
+    }
+    match said {
         None => {}
         // Notices and warnings do not count as warnings of the section.
         Some(Said::Notice(text)) => {
@@ -821,5 +871,11 @@ mod tests {
         assert_eq!(traces.settings[0].run, Run::Stopped);
         traces.command(b"").expect("taken");
         assert_eq!(traces.settings[0].run, Run::Running);
+        let missing = traces.unwritten_by_command();
+        assert_eq!(missing.len(), Traces::sources().len() - 1);
+        assert!(!missing.contains(&"session"));
+        let mut session = Traces::default();
+        session.command(b"session:data").expect("taken");
+        assert!(session.unwritten_by_command().is_empty());
     }
 }

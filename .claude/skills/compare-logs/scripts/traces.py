@@ -90,7 +90,9 @@ def clean(t, binary):
     return re.sub(r"(?m)^ \[[.wR]\] (?=(%s) )" % other, " [*] ", t).rstrip()
 
 
-def word(r):
+def word(r, config=False):
+    """One `trace` statement. In a `traces` section (`config`) only a source in WRITTEN is started: ours refuses the
+    start for the others."""
     src = r.choice(["session"] * 8 + SRC + ["all", "0", "zz", ""])
     event = ["sess_new", "sess_end", "sess_err", "any", "none", "now", "+sess_new", "-sess_end", "!sess_new",
              "--sess_new", "rx_data", "zz", "-any", "+now", "", "-"]
@@ -108,6 +110,9 @@ def word(r):
         "follow": r.choice(follow),
         "foo": "x",
     }
+    if config and src not in WRITTEN:
+        for k in ("start", "pause", "follow"):
+            del cmds[k]
     words = ["trace", src]
     for _ in range(r.choice([0, 1, 1, 1, 2, 2, 3])):
         k = r.choice(list(cmds))
@@ -119,13 +124,13 @@ def word(r):
 
 def entry(r):
     """One entry of `-dt`."""
-    name = r.choice(["session", "session", "session", "h1", "all", "", "zz"])
+    name = r.choice(WRITTEN * 4 + ["zz"])
     fields = [name]
     if r.random() < 0.7:
         fields.append(r.choice(["", "error", "user", "state", "developer", "zz"]))
         if r.random() < 0.4:
             own = ["", "quiet", "default"]
-            fields.append(r.choice(own if name == "session" else own + ["clean", "zz", "a:b"]))
+            fields.append(r.choice(own if name == "session" else own + ["a:b"]))
     return ":".join(fields)
 
 
@@ -141,7 +146,7 @@ def case(seed):
     formats = ["timed", "raw", "iso", "short", "rfc5424", "rfc3164", "priority", "local"]
     extra = "ring r1\n    size 40000\n    format %s\n" % r.choice(formats)
     if r.random() < 0.4:
-        statements = [word(r) for _ in range(r.randint(1, 4))]
+        statements = [word(r, config=True) for _ in range(r.randint(1, 4))]
         extra += "traces\n" + "".join("    %s\n" % s for s in statements if s.split()[1:])
     args = []
     if r.random() < 0.3:

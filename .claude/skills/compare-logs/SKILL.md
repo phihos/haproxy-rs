@@ -62,3 +62,5 @@ rings and on standard error. About 150 cases in eight minutes a worker; give two
   the process is stopped, or the lines change places.
 - Source `session` has no verbosity names: the reference does not survive `-dt session::<unknown>`, keep it out.
 - `show trace <source>`, `trace <source> event|lock|verbosity` answer the whole table of a source without traffic.
+- Ours refuses the start where a `traces` section or `-dt` starts a source not in `Traces::WRITTEN`; `-c` and the
+  command line take it. Add a source there, and to WRITTEN in the script, once its lines are written.

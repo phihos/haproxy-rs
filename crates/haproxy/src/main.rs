@@ -447,6 +447,12 @@ fn finish(
     if options.dump_config.is_some() {
         return 0;
     }
+    let unwritten = parser.sections.traces.unwritten_by_command();
+    if !unwritten.is_empty() {
+        let names = unwritten.join(", ");
+        diag.alert(format!("-dt: traces are not implemented yet for: {names}"));
+        return 1;
+    }
     if !parser.post_check(diag) {
         return 1;
     }

@@ -310,7 +310,25 @@ fn trace_statements() {
     let mine = traces.settings[0].sink.expect("a sink");
     let sink = &parser.proxies.sample.sinks.list()[mine];
     assert_eq!(sink.description, b"parsing [t.cfg:2] : traces");
-    assert!(parser.unserved.settings().is_empty());
+    let [setting] = parser.unserved.settings() else {
+        panic!("one setting");
+    };
+    assert_eq!(
+        (setting.keyword.as_slice(), setting.line),
+        (&b"trace"[..], 5)
+    );
+    for served in [
+        "trace h1 start now\n trace 0",
+        "trace session start now",
+        "trace h1 follow session\n trace session start now",
+    ] {
+        let parser = accepted(&format!("traces\n {served}\n"));
+        assert!(parser.unserved.settings().is_empty(), "{served}");
+    }
+    // What follows a source which locks writes too.
+    let parser =
+        accepted("traces\n trace session lock session start now\n trace h1 follow session\n");
+    assert_eq!(parser.unserved.settings().len(), 1);
     says(
         "traces",
         &[
