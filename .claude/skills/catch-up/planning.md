@@ -95,3 +95,6 @@ When you settle a question which a running implementer may meet as well (why a t
 When asked whether work is slow, measure before changing anything: the transcripts give the wall time by kind of command. On 27 December nine implementers waited for tools 80 to 90% of
 their time while the machine was half idle: calls over two minutes, most of them comparisons run in turn, were half of it. `side.py` came from that. Builds after an edit (8 s) were no problem.
 After side.py and the rule against long waits, the next four waited 73 to 77% of their time, and in calls over two minutes 0 to 29% instead of half; builds (20 to 35%, about 70 s each with four beside each other) are now the largest part.
+
+Every ten merges, or after a refused merge whose test passes when repeated, run `race_sweep.py`: the gates repeat a failing test and so hide one which fails now and then. The first sweep (27 December, 8 rounds, 6 minutes) found four tests, all of which fail as often with C.
+A gate which refuses finished work for its time limit is to be profiled at the second refusal, not repeated: five hand-ins, 5 to 15 minutes each, went to strictness cases which waited for our joining of Lua strings.
