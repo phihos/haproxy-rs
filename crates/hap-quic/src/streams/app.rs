@@ -244,7 +244,7 @@ impl Mux {
     /// The bytes of streams which have left for the first time since this was
     /// last asked: what C counts as sent (`qcm_ctrl_send()`).
     pub fn take_sent(&mut self) -> u64 {
-        let more = self.credit.real - self.told;
+        let more = self.credit.real.saturating_sub(self.told);
         self.told = self.credit.real;
         more
     }

@@ -14,8 +14,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
 
 use super::client::{Request, RequestError, Response};
-use super::count::counting;
-use super::count::{Forwarding, Mux};
+use super::count::{Forwarding, Mux, counting};
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
 use crate::h2::backend::Taken;
