@@ -10,7 +10,6 @@ use crate::x509::der::{self, Der, DerError, Value, context};
 use crate::x509::{Time, unix_time};
 
 const REASON: &[u8] = &[0x55, 0x1d, 21];
-const NUMBER: &[u8] = &[0x55, 0x1d, 20];
 const DELTA: &[u8] = &[0x55, 0x1d, 27];
 const ISSUING_POINT: &[u8] = &[0x55, 0x1d, 28];
 const CERTIFICATE_ISSUER: &[u8] = &[0x55, 0x1d, 29];
@@ -52,8 +51,6 @@ pub struct Crl {
     delta: bool,
     /// Some critical extension, of the list or of an entry, is not handled.
     pub critical: bool,
-    /// Some extension cannot be read.
-    pub invalid: bool,
     pub signature: Signature,
 }
 
@@ -145,7 +142,6 @@ impl Crl {
             authority_key: None,
             delta: false,
             critical: false,
-            invalid: false,
             signature: signature.clone(),
         };
         if let Some(wrapper) = tbs.optional(context(0))? {
@@ -157,81 +153,82 @@ impl Crl {
         Ok(out)
     }
 
+    /// One that cannot be read, or that is there twice, counts as absent.
     fn read_extensions(&mut self, list: &[u8]) -> Result<(), DerError> {
-        let mut seen: Vec<&[u8]> = Vec::new();
-        let mut number = false;
-        for Extension {
-            oid,
-            critical,
-            value,
-        } in extensions(list)?
-        {
-            let known = [ISSUING_POINT, AUTHORITY_KEY_ID, NUMBER, DELTA].contains(&oid);
-            self.invalid |= known && seen.contains(&oid);
-            seen.push(oid);
-            match oid {
-                ISSUING_POINT => match issuing_point(value, &self.issuer) {
-                    Ok(point) => self.point = Some(point),
-                    Err(_) => self.invalid = true,
-                },
-                AUTHORITY_KEY_ID => match info::authority_key(value) {
-                    Ok(key) => self.authority_key = Some(key),
-                    Err(_) => self.invalid = true,
-                },
-                NUMBER | DELTA => {
-                    self.invalid |= Der::new(value).expect(der::INTEGER).is_err();
-                    number |= oid == NUMBER;
-                    self.delta |= oid == DELTA;
-                }
-                _ => {}
-            }
-            // The number of a list is not handled when it is critical.
-            self.critical |= critical && !(known && oid != NUMBER);
-        }
-        self.invalid |= self.delta && !number;
+        let extensions = extensions(list)?;
+        let only = |wanted: &[u8]| {
+            let mut found = extensions.iter().filter(|e| e.oid == wanted);
+            found.next().filter(|_| found.next().is_none())
+        };
+        self.point = only(ISSUING_POINT).and_then(|e| issuing_point(e.value, &self.issuer).ok());
+        self.authority_key = only(AUTHORITY_KEY_ID).and_then(|e| info::authority_key(e.value).ok());
+        self.delta = only(DELTA).is_some_and(|e| Der::new(e.value).expect(der::INTEGER).is_ok());
+        // The number of a list is not handled when it is critical.
+        self.critical |= extensions
+            .iter()
+            .any(|e| e.critical && ![ISSUING_POINT, AUTHORITY_KEY_ID, DELTA].contains(&e.oid));
         Ok(())
     }
 
     fn read_entries(&mut self, content: &[u8]) -> Result<(), DerError> {
         let mut entries = Der::new(content);
         let mut issuers = None;
+        // Past an extension that cannot be read, no entry's are looked at.
+        let mut unreadable = false;
         while !entries.is_empty() {
             let mut entry = entries.enter(der::SEQUENCE)?;
             let serial = entry.expect(der::INTEGER)?.content.to_vec();
             entry.any()?;
             let mut removed = false;
-            if let Some(list) = entry.optional(der::SEQUENCE)? {
-                for Extension {
-                    oid,
-                    critical,
-                    value,
-                } in extensions(list.content)?
-                {
-                    if oid == CERTIFICATE_ISSUER {
-                        let found = Der::new(value)
+            if unreadable {
+                issuers = None;
+            }
+            if let Some(list) = entry.optional(der::SEQUENCE)?
+                && !unreadable
+            {
+                let extensions = extensions(list.content)?;
+                let only = |wanted: &[u8]| {
+                    let mut found = extensions.iter().filter(|e| e.oid == wanted);
+                    let first = found.next();
+                    match (first, found.next()) {
+                        (first, None) => Ok(first),
+                        _ => Err(()),
+                    }
+                };
+                let named = only(CERTIFICATE_ISSUER).and_then(|e| {
+                    e.map(|e| {
+                        Der::new(e.value)
                             .expect(der::SEQUENCE)
-                            .and_then(|v| names::list(v.content));
-                        match found {
-                            Ok(found) => {
-                                issuers = Some(
-                                    found
-                                        .into_iter()
-                                        .filter(|n| n.kind == names::DIRECTORY)
-                                        .map(|n| n.value)
-                                        .collect(),
-                                );
-                            }
-                            Err(_) => self.invalid = true,
-                        }
-                    } else {
-                        self.critical |= critical;
+                            .and_then(|v| names::list(v.content))
+                            .map_err(drop)
+                    })
+                    .transpose()
+                });
+                match named {
+                    Ok(None) => {}
+                    Ok(Some(found)) => {
+                        let found = found.into_iter().filter(|n| n.kind == names::DIRECTORY);
+                        issuers = Some(found.map(|n| n.value).collect());
                     }
-                    if oid == REASON {
-                        match Der::new(value).expect(ENUMERATED) {
-                            Ok(reason) => removed = reason.content == [REMOVE],
-                            Err(_) => self.invalid = true,
-                        }
+                    Err(()) => {
+                        issuers = None;
+                        unreadable = true;
                     }
+                }
+                let reason = only(REASON).and_then(|e| {
+                    e.map(|e| Der::new(e.value).expect(ENUMERATED).map_err(drop))
+                        .transpose()
+                });
+                match reason {
+                    Ok(reason) if !unreadable => {
+                        removed = reason.is_some_and(|r| r.content == [REMOVE]);
+                    }
+                    _ => unreadable = true,
+                }
+                if !unreadable {
+                    self.critical |= extensions
+                        .iter()
+                        .any(|e| e.critical && e.oid != CERTIFICATE_ISSUER);
                 }
             }
             self.revoked.push(Entry {

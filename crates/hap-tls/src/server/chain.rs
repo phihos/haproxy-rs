@@ -10,6 +10,7 @@ use rustls_pki_types::SignatureVerificationAlgorithm;
 
 use super::crl::{self, Crl};
 use super::info::{self, ALL_REASONS, Info, Signature, signature_kind};
+use super::resources::{self, Fault};
 use crate::crypto::signed;
 use crate::store::security::weak;
 use crate::x509::{Algorithm, Certificate};
@@ -454,8 +455,7 @@ impl<'a> Run<'a, '_> {
         let list = found.list;
         let issuer = self.chain[found.issuer];
         let good = self.fail_if(issuer.may_not(info::CRL_SIGN), depth, KEYUSAGE_NO_CRL_SIGN)
-            && self.fail_if(found.score & crl::SCOPE == 0, depth, DIFFERENT_CRL_SCOPE)
-            && self.fail_if(list.invalid, depth, INVALID_EXTENSION);
+            && self.fail_if(found.score & crl::SCOPE == 0, depth, DIFFERENT_CRL_SCOPE);
         if !good {
             return false;
         }
@@ -568,12 +568,20 @@ impl<'a> Run<'a, '_> {
         true
     }
 
-    /// The delegations of RFC 3779 are not evaluated.
+    /// The delegations of RFC 3779, `X509v3_asid_validate_path()` and then
+    /// `X509v3_addr_validate_path()`.
     fn check_resources(&mut self) -> bool {
-        (0..self.chain.len()).all(|depth| {
-            let resources = self.chain[depth].resources;
-            self.fail_if(resources, depth, UNNESTED_RESOURCE)
-        })
+        let numbers: Vec<_> = self.chain.iter().map(|c| c.numbers.as_ref()).collect();
+        let blocks: Vec<_> = self.chain.iter().map(|c| c.blocks.as_ref()).collect();
+        let mut complain = |depth, fault| {
+            let code = match fault {
+                Fault::Form => INVALID_EXTENSION,
+                Fault::Unnested => UNNESTED_RESOURCE,
+            };
+            self.fail(depth, code)
+        };
+        resources::check_numbers(&numbers, &mut complain)
+            && resources::check_blocks(&blocks, &mut complain)
     }
 }
 

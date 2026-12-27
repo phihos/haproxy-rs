@@ -255,11 +255,96 @@ fn email(name: &[u8], base: &[u8]) -> Result<(), u32> {
     permitted(name[name_at + 1..].eq_ignore_ascii_case(host))
 }
 
-/// An internationalized address. Names of the constraint written as A-labels
-/// are not converted, so nothing is said to match them.
+/// The delta of Punycode's variable-length integers for the next character.
+fn adapt(delta: u32, points: u32, first: bool) -> u32 {
+    let mut delta = if first { delta / 700 } else { delta / 2 };
+    delta += delta / points;
+    let mut k = 0;
+    while delta > 35 * 26 / 2 {
+        delta /= 35;
+        k += 36;
+    }
+    k + 36 * delta / (delta + 38)
+}
+
+/// `ossl_punycode_decode()` of at most `most` characters.
+fn punycode(input: &[u8], most: usize) -> Option<Vec<u32>> {
+    let basic = input.iter().rposition(|&c| c == b'-').unwrap_or(0);
+    if basic > most || !input[..basic].is_ascii() {
+        return None;
+    }
+    let mut out: Vec<u32> = input[..basic].iter().map(|&c| c.into()).collect();
+    let mut rest = input[basic + usize::from(basic > 0)..].iter().peekable();
+    let (mut n, mut i, mut bias) = (0x80_u32, 0_u32, 72_u32);
+    while rest.peek().is_some() {
+        let (old, mut weight, mut k) = (i, 1_u32, 36_u32);
+        loop {
+            let digit = match *rest.next()? {
+                c @ b'A'..=b'Z' => c - b'A',
+                c @ b'a'..=b'z' => c - b'a',
+                c @ b'0'..=b'9' => c - b'0' + 26,
+                _ => return None,
+            };
+            let digit = u32::from(digit);
+            i = i.checked_add(digit.checked_mul(weight)?)?;
+            let threshold = k.saturating_sub(bias).clamp(1, 26);
+            if digit < threshold {
+                break;
+            }
+            weight = weight.checked_mul(36 - threshold)?;
+            k = k.checked_add(36)?;
+        }
+        let points = u32::try_from(out.len()).ok()? + 1;
+        bias = adapt(i - old, points, old == 0);
+        n = n.checked_add(i / points)?;
+        i %= points;
+        if out.len() >= most {
+            return None;
+        }
+        out.insert(i as usize, n);
+        i += 1;
+    }
+    Some(out)
+}
+
+/// `ossl_a2ulabel()` into a buffer of `size` bytes with its NUL: the labels
+/// that begin with `xn--` are decoded, the others stay.
+fn u_labels(name: &[u8], size: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    for (number, label) in name.split(|&c| c == b'.').enumerate() {
+        if number > 0 {
+            out.push(b'.');
+        }
+        match label.strip_prefix(b"xn--") {
+            None => out.extend_from_slice(label),
+            Some(encoded) => {
+                for code in punycode(encoded, 512)? {
+                    let mut bytes = [0; 4];
+                    match char::from_u32(code) {
+                        Some(c) => out.extend_from_slice(c.encode_utf8(&mut bytes).as_bytes()),
+                        // A surrogate is written out like any other.
+                        None if code <= 0xffff => {
+                            out.push(0xe0 | (code >> 12) as u8);
+                            out.push(0x80 | ((code >> 6) & 0x3f) as u8);
+                            out.push(0x80 | (code & 0x3f) as u8);
+                        }
+                        None => return None,
+                    }
+                }
+            }
+        }
+        if out.len() >= size {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// An internationalized address. The domain of the constraint is converted
+/// from its A-labels.
 fn eai(value: &[u8], base: &[u8]) -> Result<(), u32> {
-    if base.contains(&0) || base.windows(4).any(|w| w.eq_ignore_ascii_case(b"xn--")) {
-        return Err(UNSPECIFIED);
+    if base.contains(&0) {
+        return Err(UNSUPPORTED_NAME_SYNTAX);
     }
     let mut value = Der::new(value);
     let Ok(text) = value.expect(UTF8_STRING) else {
@@ -270,9 +355,13 @@ fn eai(value: &[u8], base: &[u8]) -> Result<(), u32> {
         return Err(UNSUPPORTED_NAME_SYNTAX);
     };
     if base.first() == Some(&b'.') {
-        return permitted(tail(text, base).is_some_and(|t| t.eq_ignore_ascii_case(base)));
+        // What OpenSSL looks for at the end of such an address.
+        let mut domain = b".".to_vec();
+        domain.extend(u_labels(base, 255).ok_or(UNSPECIFIED)?);
+        return permitted(tail(text, &domain).is_some_and(|t| t.eq_ignore_ascii_case(&domain)));
     }
-    permitted(text[at + 1..].eq_ignore_ascii_case(base))
+    let domain = u_labels(base, 256).ok_or(UNSPECIFIED)?;
+    permitted(text[at + 1..].eq_ignore_ascii_case(&domain))
 }
 
 /// The host of a URI with a scheme.
@@ -365,5 +454,21 @@ mod tests {
         assert!(looks_like_host(b"a-b.example"));
         assert!(!looks_like_host(b"John Doe"));
         assert!(!looks_like_host(b"localhost"));
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn a_labels_are_decoded() {
+        let decoded = |name: &str| u_labels(name.as_bytes(), 256);
+        assert_eq!(
+            decoded("xn--bcher-kva.example"),
+            Some("bücher.example".into())
+        );
+        assert_eq!(decoded(".XN--a.b"), Some(".XN--a.b".into()));
+        assert_eq!(decoded("xn--!!"), None);
     }
 }

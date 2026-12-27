@@ -226,7 +226,9 @@ impl ClientCertVerifier for Verifier {
                 }
                 self.ignore_crt
             };
-            let go_on = code < 128 && ignored & (1 << code) != 0;
+            // C keeps the bit it looks up in an `int`, so of each 64 codes
+            // only the first half can be ignored, `all` or not.
+            let go_on = code < 128 && code % 64 < 32 && ignored & (1 << code) != 0;
             if !go_on {
                 outcome.refused_ca = Some(depth > 0);
                 refused = code;

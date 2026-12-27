@@ -11,6 +11,7 @@ pub(crate) mod info;
 mod keys;
 pub(crate) mod name;
 pub(crate) mod names;
+mod resources;
 mod resume;
 mod select;
 #[cfg(test)]

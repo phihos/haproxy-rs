@@ -7,6 +7,7 @@
 use super::constraints::Constraints;
 use super::name;
 use super::names::{self, GeneralName};
+use super::resources::{Blocks, Numbers};
 use crate::x509::der::{self, Der, DerError, context};
 use crate::x509::{Algorithm, Certificate};
 
@@ -47,7 +48,8 @@ const EXT_KEY_USAGE: &[u8] = &[0x55, 0x1d, 37];
 const NS_CERT_TYPE: &[u8] = &[0x60, 0x86, 0x48, 1, 0x86, 0xf8, 0x42, 1, 1];
 const PROXY_CERT_INFO: &[u8] = &[0x2b, 6, 1, 5, 5, 7, 1, 14];
 /// The address and AS number delegation of RFC 3779.
-const RESOURCES: [&[u8]; 2] = [&[0x2b, 6, 1, 5, 5, 7, 1, 7], &[0x2b, 6, 1, 5, 5, 7, 1, 8]];
+const IP_ADDRESS_BLOCKS: &[u8] = &[0x2b, 6, 1, 5, 5, 7, 1, 7];
+const AS_NUMBERS: &[u8] = &[0x2b, 6, 1, 5, 5, 7, 1, 8];
 /// Those which may be critical without being looked at here:
 /// certificatePolicies, policyMappings, policyConstraints, inhibitAnyPolicy
 /// and OCSP noCheck.
@@ -207,7 +209,8 @@ pub struct Info {
     pub name_constraints: Option<Constraints>,
     pub points: Vec<Point>,
     pub proxy: bool,
-    pub resources: bool,
+    pub blocks: Option<Blocks>,
+    pub numbers: Option<Numbers>,
     pub unhandled_critical: bool,
     /// The content of the public key's `AlgorithmIdentifier`.
     pub key_algorithm: Vec<u8>,
@@ -366,6 +369,8 @@ impl Info {
                 self.name_constraints = Some(Constraints::parse(only(value, der::SEQUENCE)?)?);
             }
             DISTRIBUTION_POINTS => self.points = points(value)?,
+            IP_ADDRESS_BLOCKS => self.blocks = Some(Blocks::parse(value)?),
+            AS_NUMBERS => self.numbers = Some(Numbers::parse(value)?),
             PROXY_CERT_INFO => {
                 only(value, der::SEQUENCE)?;
                 self.proxy = true;
@@ -398,9 +403,10 @@ impl Info {
                 NAME_CONSTRAINTS,
                 DISTRIBUTION_POINTS,
                 PROXY_CERT_INFO,
+                IP_ADDRESS_BLOCKS,
+                AS_NUMBERS,
             ];
             alternative_names |= oid == SUBJECT_ALT_NAME || oid == ISSUER_ALT_NAME;
-            self.resources |= RESOURCES.contains(&oid);
             let known = read.contains(&oid);
             // Twice is as good as unreadable to OpenSSL.
             if known && (seen.contains(&oid) || self.extension(oid, value).is_err()) {
@@ -408,9 +414,8 @@ impl Info {
             }
             seen.push(oid);
             // Key identifiers may not be critical.
-            let supported = OTHERS.contains(&oid)
-                || RESOURCES.contains(&oid)
-                || known && oid != SUBJECT_KEY_ID && oid != AUTHORITY_KEY_ID;
+            let supported =
+                OTHERS.contains(&oid) || known && oid != SUBJECT_KEY_ID && oid != AUTHORITY_KEY_ID;
             self.unhandled_critical |= critical && !supported;
         }
         if self.proxy && (self.constraints == Some(true) || alternative_names) {
@@ -440,7 +445,8 @@ impl Info {
             name_constraints: None,
             points: Vec::new(),
             proxy: false,
-            resources: false,
+            blocks: None,
+            numbers: None,
             unhandled_critical: false,
             key_algorithm: Vec::new(),
             explicit_curve: false,
