@@ -84,6 +84,9 @@ pub(crate) struct Conn {
     pub(super) gone: bool,
     /// The connection is to be closed with this error of HTTP/3.
     pub(super) closing: Option<Code>,
+    /// The closing is a stream's which takes its connection along: what is not
+    /// out yet is not sent.
+    pub(super) killed: bool,
     /// `silent-drop`: nothing more is said.
     pub(super) silent: bool,
     /// The TTL which `silent-drop` wants a TCP connection left with.
@@ -693,7 +696,9 @@ impl Task {
             return None;
         }
         // What the streams have said leaves before the connection closes.
-        conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
+        if !conn.killed {
+            conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
+        }
         if let Some(code) = conn.closing.take() {
             // HTTP/0.9 has no codes of its own.
             let hq = conn.app.as_ref().is_some_and(|app| app.hq);
@@ -945,6 +950,7 @@ pub(super) async fn run(
         wake: wake.clone(),
         gone: false,
         closing: None,
+        killed: false,
         silent: false,
         drop_ttl: 0,
         held: None,

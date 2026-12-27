@@ -538,7 +538,9 @@ async fn respond<Q: Request, R: Response>(
         Content::Lines
     };
     let status = params.status as u16;
-    let interim = (100..200).contains(&status) && status != 101;
+    // To HTTP/1 a response of this status is interim; the muxes of HTTP/2
+    // and 3 send what follows it like any other.
+    let interim = (100..200).contains(&status) && status != 101 && !response.multiplexed();
     let mut left = params.to_write;
     let mut added = 0;
     let mut in_a_row = 0;
@@ -615,6 +617,11 @@ async fn respond<Q: Request, R: Response>(
         }
         if left == 0 {
             return Err(End::Abort(params.abort_connection));
+        }
+        // With `?G=1` over HTTP/3 what was added before the last piece is out
+        // when the connection goes, and the last piece is not.
+        if response.multiplexed() && params.abort_connection {
+            yield_now().await;
         }
         // With `?p=` the next piece is 0 to 15 ms later.
         let later = match params.piece {

@@ -421,6 +421,7 @@ pub(crate) async fn serve(
         wake: wake.clone(),
         gone: false,
         closing: None,
+        killed: false,
         silent: false,
         drop_ttl: 0,
         held: None,

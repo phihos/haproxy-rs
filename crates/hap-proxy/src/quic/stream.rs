@@ -395,7 +395,8 @@ impl H3Response<'_> {
             }
         }
         let tunnel = self.method == Method::Connect && (200..300).contains(&status);
-        let end = ended && last && !interim && !tunnel;
+        // An interim head which has the end of the message ends the stream.
+        let end = ended && last && !tunnel;
         if !frame.is_empty() || end {
             write_part(&self.link, self.id, &frame, end, inactivity, true).await?;
         }
@@ -407,6 +408,7 @@ impl H3Response<'_> {
             self.sent.tunnel = tunnel;
             self.sent.done = end;
         }
+        self.sent.done |= end;
         Ok(())
     }
 
@@ -646,10 +648,17 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
             LocalAction::Finish => {
                 conn.quic.streams().write(id, &[], true);
             }
-            LocalAction::Reset(code) => conn.quic.streams().reset(id, code.0),
-            LocalAction::ResetAndClose(code) => {
+            // A connection which is closing for an error says no more of its
+            // streams.
+            LocalAction::Reset(code) if conn.closing.is_none() => {
                 conn.quic.streams().reset(id, code.0);
+            }
+            LocalAction::Reset(_) => {}
+            // The CONNECTION_CLOSE says it all: C sends no RESET_STREAM
+            // ahead of it.
+            LocalAction::ResetAndClose(code) => {
                 conn.closing = Some(code);
+                conn.killed = true;
             }
             LocalAction::StopReading(code) => conn.quic.streams().stop_sending(id, code.0),
         }
@@ -657,6 +666,7 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
     // What is left of the request is not wanted.
     if !ended
         && !conn.silent
+        && !conn.killed
         && let LocalAction::StopReading(code) = local_close(LocalClose::Read)
     {
         // What the response ended with leaves first: a client which is told to
