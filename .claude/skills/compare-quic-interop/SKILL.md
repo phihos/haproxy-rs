@@ -117,3 +117,21 @@ order, losses as `RcvbufErrors` in `/proc/net/snmp`.
 - Python threads and `RLIMIT_AS` of the script do not go together: set the limit on the child with `resource.prlimit`.
 - Thousands of short connections a second to 127.0.0.1 can stall `connect()` for seconds with either binary, the
   proxy idle: look at its descriptors and CPU before looking for a leak or a hang.
+
+## What the proxy shows and logs of QUIC, with the reference as client
+
+For `quic-initial` rules, `show quic`, the `quic_*` and `h3_*` columns and hq-interop no client of ours is needed: a
+second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT ssl verify none alpn h3` and
+`curl` drives that one.
+
+- Another `source 127.0.0.N` for each server line gives the rules of the server side something to tell apart.
+- `http-reuse never` on the client makes every request a connection of its own; without it requests race the reuse and
+  now and then one gets a 503 from the client, with either server.
+- hq-interop needs `tune.quic.interop fe` (with `expose-experimental-directives`) in both processes and
+  `alpn hq-interop` on both lines. The client refuses nothing this way, so requests which HTTP/0.9 cannot say are not
+  tried with it.
+- Ports are shared by all running items: a port in the usual ranges may be taken, and then the client does not start
+  or requests reach another item's server. Choose unusual ones and read the client's log when answers look random.
+- `show quic`: replace addresses, IDs and pointers before comparing; `fd=`, `cwnd`, `sentbytes` differ by nature.
+  Compare `show stat` twice with the reference first: `quic_sent_pkt`, `quic_retry_*` and
+  `quic_transp_err_*` vary from run to run.
