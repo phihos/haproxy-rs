@@ -200,13 +200,15 @@ defaults
             s = socket.socket(socket.AF_UNIX)
             s.settimeout(3)
             s.connect(work + '/s.sock')
-            s.sendall(b'show stat b 4 -1\n')
+            s.sendall(case.get('cli', 'show stat b 4 -1').encode() + b'\n')
             data = b''
             while True:
                 d = s.recv(65536)
                 if not d:
                     break
                 data += d
+            if 'cli' in case:
+                raise OSError(data.decode())
             rows = [r.split(',') for r in data.decode().splitlines() if r]
             names = rows[0]
             row = dict(zip(names, rows[1]))
