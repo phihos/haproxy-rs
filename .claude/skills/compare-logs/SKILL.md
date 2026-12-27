@@ -51,3 +51,14 @@ python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/ha
 
 `reg-tests/log/log_backend.vtc` listens on the fixed port 127.0.0.1:1514. While another checkout runs it (the gates of
 another item), its syslog expectations fail, with the reference too. Run it alone before looking for a cause in your change.
+
+## Traces
+
+`scripts/traces.py` compares random `trace` commands, `traces` sections and `-dt` arguments, with their lines in
+rings and on standard error. About 150 cases in eight minutes a worker; give two workers two ports.
+
+- Every command line connection is a session too: its lines are part of what the reference writes.
+- A session ends after its client has seen the end of the connection: wait 100 ms before the next step, and before
+  the process is stopped, or the lines change places.
+- Source `session` has no verbosity names: the reference does not survive `-dt session::<unknown>`, keep it out.
+- `show trace <source>`, `trace <source> event|lock|verbosity` answer the whole table of a source without traffic.
