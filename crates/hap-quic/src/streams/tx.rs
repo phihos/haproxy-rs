@@ -38,9 +38,24 @@ pub(super) struct TxStream {
     released: bool,
     /// Not held to the congestion window.
     pub unrestricted: bool,
+    /// The most buffers it has had, and when it was first looked at.
+    most: usize,
+    pub born: Option<u32>,
 }
 
 impl TxStream {
+    pub fn released(&self) -> bool {
+        self.released
+    }
+
+    pub fn buffers(&self) -> super::dump::Buffers {
+        super::dump::Buffers {
+            count: self.buffers.len(),
+            most: self.most,
+            bytes: self.buffers.iter().map(|b| b.data.len() as u64).sum(),
+        }
+    }
+
     pub fn active_buffer(&self) -> Option<&TxBuf> {
         self.buffers.back().filter(|_| self.active)
     }
@@ -85,6 +100,7 @@ impl TxStream {
             size,
             ..TxBuf::default()
         });
+        self.most = self.most.max(self.buffers.len());
         self.active = true;
     }
 

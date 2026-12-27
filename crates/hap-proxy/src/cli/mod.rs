@@ -29,6 +29,7 @@ mod resolvers;
 pub(crate) mod servers;
 mod sessions;
 pub(crate) use servers::weight;
+mod quic;
 pub(crate) mod ssl;
 pub(crate) mod stats;
 pub(crate) mod tables;
@@ -240,6 +241,9 @@ async fn serve(
                         Reply::Sockets => {
                             hand_over = true;
                             break 'connection;
+                        }
+                        Reply::Quic(which, format) => {
+                            client.shared.quic.listed.dump(which, format).await
                         }
                         Reply::Silent => Vec::new(),
                         Reply::Message(severity, text) => message(&client, severity, &text),

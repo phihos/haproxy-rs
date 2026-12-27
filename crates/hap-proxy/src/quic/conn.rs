@@ -34,6 +34,7 @@ use tokio::time::{Instant, sleep_until};
 
 use super::host::Host;
 use super::qmux::Wire;
+use super::show::{self, List, Membership, MuxView, View};
 use super::stream::{self, Sending};
 use super::streams::{App, Head, Timeouts};
 use super::{
@@ -90,6 +91,8 @@ pub(crate) struct Conn {
     pub(super) out: Vec<Vec<u8>>,
     /// When the pacer lets more go.
     pub(super) pace: Option<Instant>,
+    /// The datagrams of the last turn the pacer counted, for `show quic`.
+    pub(super) paced: usize,
 }
 
 pub(crate) type Link = Rc<RefCell<Conn>>;
@@ -103,6 +106,9 @@ impl Conn {
             return;
         };
         self.pace = flush(quic, &mut self.app, &mut self.out, time);
+        if quic.stream_datagrams() > 0 {
+            self.paced = quic.stream_datagrams();
+        }
     }
 }
 
@@ -474,6 +480,8 @@ pub(super) fn glitches(shared: &Shared, app: &App, counted: &mut u32) -> Option<
 /// The task of one connection.
 struct Task {
     new: New,
+    /// Its place among the connections `show quic` names.
+    member: Membership,
     link: Link,
     /// The process's count, until the connection is accepted.
     process: Option<Reserved>,
@@ -647,6 +655,10 @@ impl Task {
             conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
         }
         turn.datagrams = std::mem::take(&mut conn.out);
+        if quic.stream_datagrams() > 0 {
+            conn.paced = quic.stream_datagrams();
+        }
+        quic.streams().stamp(time.ms);
         let phase = quic.phase();
         if phase != Phase::Open
             && !conn.gone
@@ -661,6 +673,16 @@ impl Task {
         if phase != Phase::Open && conn.app.as_ref().is_none_or(|app| app.attached == 0) {
             self.release();
         }
+        // A closing connection is named only while its requests hold it.
+        self.member.belong(match phase {
+            Phase::Open => Some(List::Frontend),
+            Phase::Closing | Phase::Draining => conn
+                .app
+                .as_ref()
+                .is_some_and(|app| app.attached > 0)
+                .then_some(List::Closing),
+            Phase::Dead => None,
+        });
         if phase == Phase::Dead {
             // The last words are still to be sent.
             return (!turn.datagrams.is_empty()).then_some(turn);
@@ -687,6 +709,41 @@ impl Task {
             .flatten()
             .min();
         Some(turn)
+    }
+
+    fn segmented(&self, bytes: u64) {
+        if let Wire::Quic(quic) = &mut self.link.borrow_mut().quic {
+            quic.count_segmented(bytes);
+        }
+    }
+
+    /// Answers `show quic`.
+    fn show(&self, question: show::Question) {
+        let time = now(&self.new.shared);
+        let mut conn = self.link.borrow_mut();
+        let conn = &mut *conn;
+        let Wire::Quic(quic) = &mut conn.quic else {
+            return;
+        };
+        let snapshot = quic.snapshot(time.ms);
+        let mux = match &conn.app {
+            _ if conn.gone => MuxView::Released,
+            None => MuxView::None,
+            Some(app) => MuxView::Ready {
+                attached: app.attached,
+                paced: quic.recovery().pacing().then_some(conn.paced),
+                streams: quic.streams_ref(),
+            },
+        };
+        let view = View {
+            back: false,
+            owner: &self.new.shared.proxies[self.new.proxy].name,
+            snapshot,
+            descriptor: self.own.as_ref().map_or(-1, |s| s.descriptor()),
+            local: self.new.destination,
+            mux,
+        };
+        question.answer(&self.member, &view, time.ms);
     }
 
     /// The peer's address and how far the connection is.
@@ -836,7 +893,10 @@ pub(super) async fn run(
         drop_ttl: 0,
         out: Vec::new(),
         pace: None,
+        paced: 0,
     }));
+    let (mut member, mut asks) = Membership::new(&shared, new.thread.index);
+    member.belong(Some(List::Frontend));
     let mut half_open = Gauge::new(new.frontend.clone(), |f| &f.half_open);
     if !new.initial.validated {
         half_open.enter();
@@ -844,6 +904,7 @@ pub(super) async fn run(
     let mut handshake = Gauge::new(new.listening.clone(), |l| &l.handshakes);
     handshake.enter();
     let mut task = Task {
+        member,
         link,
         process: Some(process),
         over: false,
@@ -912,6 +973,9 @@ pub(super) async fn run(
             if sent.is_err() {
                 break;
             }
+            if gso {
+                task.segmented(hap_net::segmented_bytes(&turn.datagrams));
+            }
         }
         if task
             .transport()
@@ -942,6 +1006,7 @@ pub(super) async fn run(
                     yield_now().await;
                 }
             }
+            question = asks.next() => task.show(question),
             () = wake.notified() => {}
             () = &mut released, if task.full => {}
             (state, alive) = &mut changed, if watching => {

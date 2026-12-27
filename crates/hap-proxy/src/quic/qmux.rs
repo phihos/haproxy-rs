@@ -425,6 +425,7 @@ pub(crate) async fn serve(
         drop_ttl: 0,
         out: Vec::new(),
         pace: None,
+        paced: 0,
     }));
     let sending = conn::sending(&shared, proxy);
     // Unsent data is not waited for with more.

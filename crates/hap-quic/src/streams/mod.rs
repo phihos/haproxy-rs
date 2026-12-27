@@ -20,6 +20,8 @@
 
 mod app;
 mod buffer;
+mod dump;
+pub use dump::{Buffers, Descriptor, Received, Sent, StreamDump};
 mod elasticity;
 mod rx;
 mod send;
@@ -145,6 +147,7 @@ struct Stream {
     offset: u64,
     offset_max: u64,
     buffers: BTreeMap<u64, RxBuf>,
+    buffers_most: usize,
     /// The limit announced and the one before the last raise.
     max_data: u64,
     max_data_base: u64,
@@ -178,6 +181,7 @@ impl Stream {
             offset: 0,
             offset_max: 0,
             buffers: BTreeMap::new(),
+            buffers_most: 0,
             max_data,
             max_data_base: 0,
             max_data_frame: None,

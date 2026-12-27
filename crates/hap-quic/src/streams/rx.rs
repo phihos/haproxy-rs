@@ -161,6 +161,7 @@ impl Mux {
                     let aligned = offset - offset % size;
                     let end = aligned.saturating_add(size);
                     stream.buffers.insert(aligned, RxBuf::new(aligned, end));
+                    stream.buffers_most = stream.buffers_most.max(stream.buffers.len());
                     aligned
                 }
             };

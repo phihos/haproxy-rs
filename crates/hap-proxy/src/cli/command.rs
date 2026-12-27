@@ -13,8 +13,8 @@ use super::input::{self, Command as Line};
 use super::{
     acme, backends, cache, debug, dynamic, engine, errors,
     events::{self, Follow},
-    filters, general, hardening, httpclient, patterns, peers, persistence, proxies, resolvers,
-    servers, sessions, ssl, stats, tables, trace, vars, wait,
+    filters, general, hardening, httpclient, patterns, peers, persistence, proxies, quic,
+    resolvers, servers, sessions, ssl, stats, tables, trace, vars, wait,
 };
 use crate::runtime::Shared;
 use crate::stream::registry::Entry;
@@ -46,6 +46,8 @@ pub(super) enum Reply {
     /// The listening sockets, sent to the client as descriptors, after which
     /// the connection ends.
     Sockets,
+    /// What the QUIC connections say of themselves.
+    Quic(crate::quic::show::Which, crate::quic::show::Format),
     /// What a server answers to a request of the command line.
     Http(crate::httpclient::Exchange),
     /// A command a script has registered, which runs with the connection.
@@ -155,6 +157,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     resolvers::COMMANDS,
     events::COMMANDS,
     trace::COMMANDS,
+    quic::COMMANDS,
     ssl::COMMANDS,
     wait::COMMANDS,
     vars::COMMANDS,

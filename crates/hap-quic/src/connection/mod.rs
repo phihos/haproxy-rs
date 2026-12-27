@@ -23,11 +23,13 @@ mod crypto;
 mod handshake;
 mod retransmit;
 mod rx;
+mod snapshot;
 mod space;
 mod streams;
 #[cfg(test)]
 mod tests;
 mod tx;
+pub use snapshot::{Snapshot, SpaceSnapshot};
 
 use std::cell::Cell;
 use std::net::SocketAddr;
@@ -163,6 +165,8 @@ pub struct Counters {
     pub stream_data_blocked: u64,
     pub streams_blocked_bidi: u64,
     pub streams_blocked_uni: u64,
+    /// The bytes which left as segments of one call, as the caller says.
+    pub segmented_bytes: u64,
 }
 
 enum Tls {

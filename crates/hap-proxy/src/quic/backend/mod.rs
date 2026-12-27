@@ -10,6 +10,7 @@ mod host;
 mod qmux;
 mod stream;
 
+use super::show::{self, List, Membership, MuxView, View};
 use crate::session::MuxFacts;
 use hap_sample::ConnInfo;
 use std::cell::RefCell;
@@ -138,6 +139,8 @@ pub(crate) struct Conn {
     shutting: bool,
     out: Vec<Vec<u8>>,
     pace: Option<Instant>,
+    /// The datagrams of the last turn the pacer counted, for `show quic`.
+    paced: usize,
     /// [`Mux::freed`] when the streams were last looked at.
     freed: u64,
     /// When something last happened, for `timeout server`.
@@ -307,6 +310,44 @@ impl Conn {
             *freed = mux.freed();
             streams.retain(|&id, s| s.held || mux.has(id));
         });
+        if quic.stream_datagrams() > 0 {
+            self.paced = quic.stream_datagrams();
+        }
+        quic.streams().stamp(time.ms);
+    }
+
+    /// Answers `show quic`.
+    fn show(
+        &mut self,
+        shared: &Shared,
+        socket: &Datagrams,
+        member: &Membership,
+        question: show::Question,
+    ) {
+        let time = now(shared);
+        let Wire::Quic(quic) = &mut self.quic else {
+            return;
+        };
+        let snapshot = quic.snapshot(time.ms);
+        let place = self.listing.place;
+        let mux = if self.gone {
+            MuxView::Released
+        } else {
+            MuxView::Ready {
+                attached: self.attached,
+                paced: quic.recovery().pacing().then_some(self.paced),
+                streams: quic.streams_ref(),
+            }
+        };
+        let view = View {
+            back: true,
+            owner: &shared.proxies[place.backend].servers[place.server].name,
+            snapshot,
+            descriptor: socket.descriptor(),
+            local: socket.local_address().ok(),
+            mux,
+        };
+        question.answer(member, &view, time.ms);
     }
 }
 
@@ -406,6 +447,7 @@ impl From<Failure> for Refused {
 /// A connection whose handshake is done, not yet of any backend's lists.
 pub(crate) struct Made {
     conn: Conn,
+    member: Member,
     socket: Datagrams,
     control: u64,
 }
@@ -426,7 +468,13 @@ impl Made {
         self.conn.listing.lease = Some(lease);
         let link: Link = Rc::new(RefCell::new(self.conn));
         let server = Server::quic(shared, link.clone());
-        spawn_local(run(server.clone(), link, self.socket, self.control));
+        spawn_local(run(
+            server.clone(),
+            link,
+            self.socket,
+            self.control,
+            self.member,
+        ));
         Some(server)
     }
 }
@@ -447,6 +495,7 @@ pub(crate) struct Broken {
 /// A connection whose handshake is over, and nothing above it yet.
 pub(crate) struct Shaken {
     conn: Conn,
+    member: Member,
     socket: Datagrams,
     /// What the handshake saw.
     pub transcript: Transcript,
@@ -518,6 +567,7 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
     };
     let Shaken {
         mut conn,
+        member,
         socket,
         transcript,
     } = shaken;
@@ -552,6 +602,7 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
     }
     Ok(Made {
         conn,
+        member,
         socket,
         control,
     })
@@ -690,6 +741,7 @@ fn new_conn(shared: &Shared, place: Place, wire: Wire<host::Host>) -> Conn {
         shutting: false,
         out: Vec::new(),
         pace: None,
+        paced: 0,
         freed: 0,
         active: Instant::now(),
     }
@@ -748,6 +800,9 @@ fn timer(shared: &Shared, conn: &Conn) -> Option<Instant> {
         .map(|at| Instant::now() + Duration::from_millis(tick::remain(time.ms, at).max(0) as u64))
 }
 
+/// A connection's place among those `show quic` names.
+type Member = (Membership, show::Asks);
+
 async fn send(shared: &Shared, socket: &Datagrams, peer: SocketAddr, out: Vec<Vec<u8>>) -> bool {
     if out.is_empty() {
         return true;
@@ -789,6 +844,9 @@ async fn handshake(
             socket: None,
         }
     };
+    let (mut membership, mut asks) =
+        Membership::new(shared, crate::runtime::current_thread().index);
+    membership.belong(Some(List::Backend));
     loop {
         let done = advance(shared, place, &mut conn);
         let time = now(shared);
@@ -812,6 +870,7 @@ async fn handshake(
                 }
                 yield_now().await;
             }
+            question = asks.next() => conn.show(shared, &socket, &membership, question),
             () = sleep_to(deadline) => {}
         }
     }
@@ -822,6 +881,7 @@ async fn handshake(
         .unwrap_or_default();
     Ok(Shaken {
         conn,
+        member: (membership, asks),
         socket,
         transcript,
     })
@@ -840,7 +900,13 @@ fn forget(server: &Server, link: &Link) {
 }
 
 /// The task of a connection.
-async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
+async fn run(
+    server: Rc<Server>,
+    link: Link,
+    socket: Datagrams,
+    control: u64,
+    (mut member, mut asks): Member,
+) {
     let shared = server.shared().clone();
     let (place, peer, wake) = {
         let conn = link.borrow();
@@ -919,6 +985,12 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
                         .flatten(),
                 )
                 .min();
+            // A closing connection is named only while streams hold it.
+            member.belong(match phase {
+                Phase::Open => Some(List::Backend),
+                Phase::Closing | Phase::Draining => (conn.attached > 0).then_some(List::Closing),
+                Phase::Dead => None,
+            });
             let over = conn.silent || phase == Phase::Dead;
             (out, deadline, conn.listing.parked.take(), over)
         };
@@ -927,6 +999,11 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
             forget(&server, &link);
         }
         let mut parked = parked.filter(|_| !announced);
+        if shared.global.quic.be.udp_gso
+            && let Some(quic) = link.borrow_mut().quic.quic()
+        {
+            quic.count_segmented(hap_net::segmented_bytes(&out));
+        }
         if !send(&shared, &socket, peer, out).await || over {
             break;
         }
@@ -955,6 +1032,10 @@ async fn run(server: Rc<Server>, link: Link, socket: Datagrams, control: u64) {
                 None
             }
             () = wake.notified() => None,
+            question = asks.next() => {
+                link.borrow_mut().show(&shared, &socket, &member, question);
+                None
+            }
             () = sleep_to(deadline) => None,
         };
         {

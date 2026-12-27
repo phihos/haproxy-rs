@@ -35,6 +35,7 @@ pub(crate) use conn::elasticity;
 mod host;
 pub(crate) mod qmux;
 mod rules;
+pub(crate) mod show;
 mod stream;
 mod streams;
 
@@ -123,6 +124,8 @@ pub(crate) struct Quic {
     committed: Mutex<HashMap<usize, Arc<AtomicU32>>>,
     /// Bytes of the congestion windows of all connections.
     tx_memory: Arc<AtomicU64>,
+    /// The connections `show quic` names.
+    pub(crate) listed: show::Registry,
 }
 
 impl Quic {
@@ -149,6 +152,7 @@ impl Quic {
             frontends: Mutex::default(),
             committed: Mutex::default(),
             tx_memory: Arc::default(),
+            listed: show::Registry::default(),
         }
     }
 

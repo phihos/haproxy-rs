@@ -149,6 +149,11 @@ impl Datagrams {
         self.socket.local_addr()
     }
 
+    /// Its descriptor, which `show quic` names.
+    pub fn descriptor(&self) -> i32 {
+        self.socket.as_raw_fd()
+    }
+
     pub fn port(&self) -> u16 {
         self.port
     }
@@ -318,6 +323,20 @@ fn ignore_transient(sent: io::Result<()>) -> io::Result<()> {
 /// The most segments of one call, and the most bytes of them.
 const SEGMENTS: usize = 64;
 const SEGMENTED: usize = 65_000;
+
+/// The bytes of `datagrams` which [`Datagrams::send_all`] sends as segments.
+pub fn segmented_bytes(datagrams: &[Vec<u8>]) -> u64 {
+    let mut rest = datagrams;
+    let mut bytes = 0;
+    while !rest.is_empty() {
+        let (run, after) = rest.split_at(segments(rest).min(rest.len()));
+        rest = after;
+        if run.len() > 1 {
+            bytes += run.iter().map(|d| d.len() as u64).sum::<u64>();
+        }
+    }
+    bytes
+}
 
 /// How many of `datagrams` one segmented call takes.
 fn segments(datagrams: &[Vec<u8>]) -> usize {
