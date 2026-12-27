@@ -18,4 +18,5 @@ Finish this area: no further item is planned for it. Skill compare-quic-interop 
 8. Large POSTs with datagrams in another order (reorder.py) sometimes end in 502 with C's client where ours answers 200; C differs from itself in a third of the cases.
 9. `http-reuse always` under load with bodies of 20000: 66 empty answers in C, 30 to 60 times 502 in ours.
 Also unit tests for given_up(), aborts_request() and the close during the handshake.
+From checks-last, for traffic too: in the closing period C answers late datagrams of a server with CONNECTION_CLOSE again; ours ends the task once the close has left (quic/backend/mod.rs, `conn.gone && conn.attached == 0`). The first STREAM frame of a long request is 1015 or 1016 bytes in C, 1024 in ours.
 """

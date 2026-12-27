@@ -10,6 +10,7 @@ Only differences that Rust-only dependencies force, and at the end those still t
 - OpenSSL error strings in logs and samples cannot be reproduced in full.
 - 51Degrees, DeviceAtlas and WURFL are proprietary C libraries and are left out.
 - `-vv` names the Rust compiler and has no C build options; only the epoll poller exists, through tokio.
+- On a busy thread a new connection, a CLI command or a health check can wait some milliseconds longer than in C (`thread-scaling`): there are no classes of tasks, and a listener takes its turn in the same queue as the connections. A connection reads about one buffer per turn over HTTP/2 and up to four over HTTP/1.
 - Only epoll runs: `noepoll`, `nopoll`, `-de` and `-dp` change which poller is named and whether the start is refused, not how events are waited for. `tune.fail-alloc` and `no-memory-trimming` change nothing, as there are no memory pools.
 - `-dM` is checked and accepted but changes nothing: there are no memory pools to debug.
 - A parent which hands down SIGPIPE ignored is not honoured at start-up: Rust's start-up code overwrites the disposition, and ours takes the default until the configuration has been read.
