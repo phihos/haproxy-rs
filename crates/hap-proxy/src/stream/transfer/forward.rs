@@ -393,7 +393,14 @@ pub(super) async fn forward<C: Client>(
                 stream.unlogged = true;
             }
             // A response which the server's close ends is passed on as such.
-            if !stream.until_close {
+            let unsent = !client.split().1.complete();
+            // A response cut short ends the stream with the server, though none of it was passed on.
+            if unsent
+                && !progress.response_whole.get()
+                && let Server::H1 { reader, .. } = &mut server
+            {
+                while reader.fill().await.is_ok() {}
+            } else if !stream.until_close || unsent {
                 client.split().0.gone(None).await;
             }
             // Closed, not reset, as far as this side still can.

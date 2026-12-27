@@ -245,8 +245,6 @@ pub(super) async fn receive_response<'r>(
     // The next round is for a rest only: the filters are not called if it gives nothing.
     let mut rest_only = false;
     let mut head_done = false;
-    // `act.ABORT` or `act.DONE` left a response which only the server's close could end, and it had closed.
-    let mut unsent = false;
     let mut counted = false;
     let mut rules = ResponseRules::default();
     let mut behind = None;
@@ -407,6 +405,7 @@ pub(super) async fn receive_response<'r>(
         if closed
             && parsed.consumed == 0
             && content.done()
+            && (!head_done || rules.done)
             && rules.waiting.is_none()
             && rules.lua.is_none()
             && !source.end_of_input(&mut stream.response)
@@ -637,8 +636,6 @@ pub(super) async fn receive_response<'r>(
                 return Err(ResponseError::Rule(Intercept::Abort(*b"sD")));
             }
             if rules.done {
-                unsent =
-                    closed && stream.abandoned[1] && stream.until_close && !client.multiplexed();
                 stream.left_unfinished = stream.left_by_script && !source.is_done();
                 if !stream.abandoned[1]
                     && let Err(spoiled) = phases::response_cookies(stream)
@@ -771,10 +768,23 @@ pub(super) async fn receive_response<'r>(
                         client.early_data();
                     }
                     stream.sent.res_out += log::payload(message);
+                    let multiplexed = client.multiplexed();
+                    // With filters on the stream, what `act.ABORT` left of `http-response` is never passed on,
+                    // and what it left of `tcp-response content` only if the server goes on with it. Without
+                    // filters, a response which only the server's close could end is dropped once that has
+                    // come. `unlogged` tells the content rules apart.
+                    let unsent = stream.abandoned[1]
+                        && !multiplexed
+                        && match &filters {
+                            Some(_) if stream.unlogged => closed || source.is_done(),
+                            Some(_) => !stream.left_by_script,
+                            None => {
+                                !stream.unlogged && !head_before && closed && stream.until_close
+                            }
+                        };
                     if unsent {
                         return Ok(());
                     }
-                    let multiplexed = client.multiplexed();
                     let done = source.is_done();
                     let mut message = std::mem::replace(message, Message::new(0));
                     if behind == Some(Behind::Ended) {
