@@ -13,6 +13,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `hostile.py` | The script is the peer: handshakes and damaged copies of a lesson the reference taught; replies, tables, `proto_err`. `--split` sends in pieces, `--tls` speaks and damages inside TLS. |
 | `leak.py` | Each way a peer can behave for some seconds, and the growth of VmRSS. `--stuck`: how long a session whose peer reads nothing is held after each way of ending it. |
 | `mesh.py` | Five nodes of four threads written at once, one killed and started again: what each holds in the end (`--mix CRCRC`, `--no-kill`). |
+| `softstop.py` | What `show table` of a stopping process holds, over random tables, streams and peers sections. |
 | `master.py` | A master-worker reloaded while written; `show peers` and tables of a worker which an open stream keeps. |
 | `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load). |
 
@@ -39,6 +40,14 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 - A stream timeout (the hello, a silent session) closes at once; a status line which refuses is followed by a wait for the
   peer's close, and the connection holds its slot of the frontend's `maxconn` (3 per `peer` line) until then.
 - While output does not go, the stream's write timeout runs from the last byte that went, however the session ends.
+- A soft stop empties the tables of stopped proxies (`manage_proxy`), but a table of a section is first looked at
+  again after a second, and with only a local peer is released after about 7 s: watch at least that long.
+- A held entry which is the oldest of its bucket ends a round of that emptying, and rounds start in a random bucket:
+  what is left next to held entries is random in the reference.
+- A lesson asked for within one burst holds what was learnt in earlier turns (200 messages each). From the third turn
+  on the reference lags 100 entries behind (its update tasklet places 100 a run); ours places all.
+- TLS to a bind line: after a read which fails the reference closes at once, so data sent afterwards is answered by a
+  reset; after a protocol error it waits for the peer to close. To see it, send again after the end has arrived.
 - `Transport::poll_flush` does nothing: a TLS write returns only once it is on the socket.
 - An old worker shows `refcnt=0` and, in the reference, an emptied table once it has taught its successor.
 - A peer sends its local changes only; what it learnt goes out in lessons alone.
