@@ -225,6 +225,18 @@ pub struct Vars {
     /// Of the list which the `req` and `res` scopes share: whether it holds
     /// the latter.
     response: bool,
+    /// In the session's list of an SPOE agent's stream: the lists of the
+    /// stream which asks it.
+    parent: Option<Box<Parent>>,
+}
+
+/// The lists of the stream an agent's stream works for (`strm->parent`), as
+/// they were when it asked. They are read only (`var_set`, `var_unset`).
+#[derive(Debug, Default)]
+pub struct Parent {
+    sess: Vars,
+    txn: Vars,
+    reqres: Vars,
 }
 
 impl Drop for Vars {
@@ -245,6 +257,19 @@ impl Vars {
 
     pub fn holds_response(&self) -> bool {
         self.response
+    }
+
+    /// The values alone, which count for nothing.
+    pub fn snapshot(&self) -> Vars {
+        let mut copy = Vars::default();
+        copy.map.clone_from(&self.map);
+        copy.response = self.response;
+        copy
+    }
+
+    /// Makes this the session's list of a stream which has `parent`.
+    pub fn set_parent(&mut self, parent: Parent) {
+        self.parent = Some(Box::new(parent));
     }
 
     pub fn size(&self) -> u64 {
@@ -334,6 +359,43 @@ pub struct VarScopes<'a> {
 }
 
 impl VarScopes<'_> {
+    /// Takes the lists of this point for those of a parent stream.
+    pub fn as_parent(&mut self) -> Parent {
+        let copy =
+            |list: &Option<&mut Vars>| list.as_ref().map_or_else(Vars::default, |v| v.snapshot());
+        Parent {
+            sess: copy(&self.sess),
+            txn: copy(&self.txn),
+            reqres: copy(&self.reqres),
+        }
+    }
+
+    /// Runs `f` over the lists of the parent stream, if there is one, with
+    /// `desc` as a variable of its own.
+    fn of_parent<R>(
+        &mut self,
+        desc: &VarDesc,
+        f: impl FnOnce(&mut VarScopes<'_>, &VarDesc) -> R,
+    ) -> Option<R> {
+        let mut parent = self.sess.as_mut()?.parent.take()?;
+        let own = VarDesc {
+            parent: false,
+            ..desc.clone()
+        };
+        let mut scopes = VarScopes {
+            proc: &mut *self.proc,
+            sess: Some(&mut parent.sess),
+            txn: Some(&mut parent.txn),
+            reqres: Some(&mut parent.reqres),
+            check: None,
+        };
+        let done = f(&mut scopes, &own);
+        if let Some(sess) = self.sess.as_mut() {
+            sess.parent = Some(parent);
+        }
+        Some(done)
+    }
+
     /// The list in which `scope` is looked up, if it is there at this point
     /// (`get_vars`, and the check of the list's own scope).
     pub(crate) fn list(&mut self, scope: Scope) -> Option<&mut Vars> {
@@ -418,7 +480,7 @@ impl VarScopes<'_> {
     /// The value of a variable.
     pub fn get(&mut self, desc: &VarDesc) -> Option<Data> {
         if desc.parent {
-            return None;
+            return self.of_parent(desc, |scopes, desc| scopes.get(desc))?;
         }
         self.list(desc.scope)?.get(desc.hash).cloned()
     }
@@ -557,14 +619,18 @@ pub fn fetch(
     default: Option<&[u8]>,
 ) -> bool {
     let mut found = false;
-    // Only the streams of SPOE agents have a parent, whose variables are not
-    // served; for any other there is no list.
-    if desc.parent {
-        return false;
-    }
     let bufsize = ctx.bufsize();
     ctx.with_vars(&mut |scopes, limits| {
-        if scopes.list(desc.scope).is_none() {
+        // Only the streams of SPOE agents have a parent; for any other
+        // there is no list.
+        let there = if desc.parent {
+            scopes
+                .of_parent(desc, |scopes, desc| scopes.list(desc.scope).is_some())
+                .unwrap_or(false)
+        } else {
+            scopes.list(desc.scope).is_some()
+        };
+        if !there {
             return;
         }
         if let Some(data) = scopes.get(desc) {
@@ -699,5 +765,35 @@ mod tests {
         assert!(s.set(&res, Some(&value), 0, &limits));
         drop((txn, reqres));
         assert_eq!((sess.size(), proc.size()), (0, 0));
+    }
+
+    #[test]
+    fn parent_variables_are_read_only() {
+        let limits = VarLimits::default();
+        let (mut proc, mut txn) = (Vars::default(), Vars::default());
+        let mine = VarDesc::parse(b"txn.a").expect("name");
+        let theirs = VarDesc::parse(b"ptxn.a").expect("name");
+        let mut scopes = VarScopes {
+            proc: &mut proc,
+            sess: None,
+            txn: Some(&mut txn),
+            reqres: None,
+            check: None,
+        };
+        scopes.set(&mine, Some(&Data::Sint(1)), 0, &limits);
+        assert_eq!(scopes.get(&theirs), None);
+        let mut sess = Vars::default();
+        sess.set_parent(scopes.as_parent());
+        let mut agents = VarScopes {
+            proc: &mut proc,
+            sess: Some(&mut sess),
+            txn: None,
+            reqres: None,
+            check: None,
+        };
+        assert!(matches!(agents.get(&theirs), Some(Data::Sint(1))));
+        assert!(!agents.set(&theirs, Some(&Data::Sint(2)), 0, &limits));
+        assert!(!agents.unset(&theirs, &limits));
+        assert!(matches!(agents.get(&theirs), Some(Data::Sint(1))));
     }
 }

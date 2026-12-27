@@ -399,6 +399,23 @@ case("hello-for-stream", agent={"acks": [("raw", lambda s, f: frame(101, b"", s,
      processing="2s", agent_server="400ms", steps=[get("a"), ("sleep", 0.1), get("b"), ("sleep", 0.1), get("c")])
 
 
+# The agents' backend has a stream per exchange, whose rules see the variables of the client's (`psess.`, `ptxn.`,
+# `preq.`) and may store in them.
+for name, lines in [
+    ("reject", ["tcp-request content reject"]),
+    ("psess", ["tcp-request content reject if { var(psess.x) -m str abc }"]),
+    ("ptxn", ["tcp-request content reject if { var(ptxn.y) -m str def }"]),
+    ("preq", ["tcp-request content reject if { var(preq.z) -m str ghi }"]),
+    ("write", ["tcp-request content set-var(psess.w) var(ptxn.y)", "tcp-request content set-var(ptxn.v) var(preq.z)",
+               "tcp-request content unset-var(psess.x)", "tcp-response content set-var(ptxn.r) str(res)"]),
+    ("use-server", ["use-server a if { var(psess.x) -m str abc }", "balance roundrobin", "server b 127.0.0.1:1"]),
+]:
+    case("parent-" + name, spop=lines, options=ERRS, steps=GETS2[:1],
+         front=["tcp-request session set-var(sess.x) str(abc)", "tcp-request content set-var(txn.y) str(def)",
+                "tcp-request content set-var(req.z) str(ghi)"],
+         show="http-request set-header x-v %[var(sess.spoe.score)],%[var(sess.w)],%[var(txn.v)],%[var(sess.x)],%[var(txn.r)]")
+
+
 def drawn(seed, count):
     """Random combinations of what the agent does, the settings and the requests: cases `rnd000`..."""
     r = random.Random(seed)

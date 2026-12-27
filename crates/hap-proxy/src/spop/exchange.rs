@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hap_http::message::Message;
+use hap_sample::Direction;
+use hap_sample::vars::Parent;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::{spawn_local, yield_now};
@@ -18,12 +20,16 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use super::conn::{self, Event, Settings, Timeouts};
 use super::frame::error;
+use crate::persistence::stream as persistence;
 use crate::runtime::Shared;
 use crate::server::idle::{self, Key, Lease, Place, Taken, Wanted};
 use crate::server::{self, Failure, millis};
 use crate::session::Session;
+use crate::stick;
 use crate::stream::{Stream, connect_options, queue};
+use crate::tcp::handshake::{self, content_lists};
 use crate::tcp::header;
+use crate::tcp::rules::{self, Expect, Finality, Lists, Position, Verdict};
 
 /// The actions of the `ACK`, or the status the filter is to report.
 pub(crate) type Answer = Result<Vec<u8>, u32>;
@@ -42,14 +48,15 @@ pub(crate) struct Call {
     _cancel: oneshot::Sender<()>,
 }
 
-/// Sends `messages` to a server of `backend`, for the session of a client's
+/// Sends `messages`, with what the asking stream has to say of its variables,
+/// to a server of `backend`, for the session of a client's
 /// stream. `poke` is told when the answer is there, or `deadline` has passed.
 pub(crate) fn call(
     shared: &Arc<Shared>,
     origin: &Session,
     backend: usize,
     settings: Arc<Settings>,
-    messages: Vec<u8>,
+    (messages, parent): (Vec<u8>, Option<Parent>),
     deadline: Option<Instant>,
     poke: Rc<Notify>,
 ) -> Call {
@@ -62,13 +69,11 @@ pub(crate) fn call(
     };
     let (answer_in, answer) = oneshot::channel();
     let (cancel, cancelled) = oneshot::channel();
-    spawn_local(run(
-        shared.clone(),
-        apart(origin),
-        task,
-        answer_in,
-        cancelled,
-    ));
+    let session = apart(origin);
+    if let Some(parent) = parent {
+        session.vars.borrow_mut().set_parent(parent);
+    }
+    spawn_local(run(shared.clone(), session, task, answer_in, cancelled));
     Call {
         answer,
         _cancel: cancel,
@@ -126,6 +131,9 @@ async fn run(
     stream.count_stream(true);
     stream.backend = backend;
     stream.assign_backend();
+    // The rules of the backend for the request side, which see a frame which
+    // is there as a whole. C: AN_REQ_INSPECT_BE, SRV_RULES, STICKING_RULES
+    let refused = !request_rules(&mut stream);
     let kill = stream.kill.clone();
     let progress = Progress::default();
     // `timeout processing`
@@ -154,6 +162,7 @@ async fn run(
     let (result, given_up) = {
         let mut attempts = pin!(attempts(
             &mut stream,
+            refused,
             &settings,
             &messages,
             &progress,
@@ -204,6 +213,59 @@ async fn run(
     stream.count_stream(false);
 }
 
+/// The `tcp-request content` rules of the agents' backend and those which say
+/// the server; false if the stream is refused.
+fn request_rules(stream: &mut Stream<'_>) -> bool {
+    let shared = stream.shared.clone();
+    let backend = &shared.proxies[stream.backend];
+    let lists = content_lists(backend, None);
+    let passed = inspect(stream, lists, &backend.name, Direction::Request);
+    if passed {
+        persistence::use_server(stream);
+        stick::request_rules(stream);
+    } else {
+        stream.count_content_refusal(false);
+    }
+    passed
+}
+
+/// The `tcp-response content` rules, once the server is there.
+fn response_rules(stream: &mut Stream<'_>) -> bool {
+    let shared = stream.shared.clone();
+    let backend = &shared.proxies[stream.backend];
+    stream.enter_response_scope();
+    let lists = handshake::lists(backend, |p| &p.tcp.response);
+    let passed = inspect(stream, lists, &backend.name, Direction::Response);
+    if !passed {
+        stream.count_response_refusal(false);
+    }
+    passed
+}
+
+/// One look at `lists`, the last one.
+fn inspect(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &[u8], direction: Direction) -> bool {
+    if lists.iter().all(|rules| rules.is_empty()) {
+        return true;
+    }
+    let finality = Finality {
+        conditions: true,
+        actions: true,
+    };
+    let verdict = rules::run(
+        lists,
+        proxy,
+        direction,
+        finality,
+        stream,
+        &mut Expect::default(),
+        &mut Position::default(),
+    );
+    !matches!(
+        verdict,
+        Verdict::Reject | Verdict::Drop(_) | Verdict::Scripted | Verdict::Broken { .. }
+    )
+}
+
 /// How far the attempts of an exchange have got.
 #[derive(Default)]
 struct Progress {
@@ -216,12 +278,17 @@ struct Progress {
 /// and waits for the `ACK`.
 async fn attempts(
     stream: &mut Stream<'_>,
+    refused: bool,
+
     settings: &Settings,
     messages: &[u8],
     progress: &Progress,
     // The stream of the connection, which outlives this.
     held: &mut Option<conn::Stream>,
 ) -> Answer {
+    if refused {
+        return Err(status(error::IO));
+    }
     let shared = stream.shared.clone();
     let mut server = match queue::obtain(stream, None, std::future::pending::<bool>()).await {
         Ok(server) => server,
@@ -250,8 +317,9 @@ async fn attempts(
         let failure = match attempt {
             Ok((call, reused)) => {
                 let call = held.insert(call);
+                let backend = stream.backend;
                 let server_end = || {
-                    let timeouts = &shared.proxies[stream.backend].timeouts;
+                    let timeouts = &shared.proxies[backend].timeouts;
                     millis(timeouts.server).map(|limit| Instant::now() + limit)
                 };
                 let mut ready = false;
@@ -287,7 +355,14 @@ async fn attempts(
                             ready = true;
                             end = server_end();
                         }
-                        Some(Event::Sent) => end = server_end(),
+                        Some(Event::Sent) => {
+                            // C: AN_RES_INSPECT, which needs nothing from
+                            // the agent without `inspect-delay`.
+                            if !response_rules(stream) {
+                                return Err(status(error::IO));
+                            }
+                            end = server_end();
+                        }
                         Some(Event::Ack(actions)) => return Ok(actions),
                         Some(Event::Error(code)) if ready => {
                             stream.both(|c| c.failed_responses += 1);

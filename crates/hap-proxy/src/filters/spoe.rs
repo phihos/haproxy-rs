@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use hap_config::filters::spoe::{Event as On, SpoeFilter};
 use hap_config::proxy::{Caps, Mode};
-use hap_sample::vars::{VarDesc, cond};
+use hap_sample::vars::{Parent, VarDesc, cond};
 use hap_sample::{Context, Data, Direction, Sample, opt};
 use parking_lot::Mutex;
 use tokio::sync::Notify;
@@ -26,6 +26,7 @@ use crate::runtime::Shared;
 use crate::spop::conn::Settings;
 use crate::spop::exchange::{self, Call};
 use crate::spop::frame;
+use crate::tcp::handshake::{content_lists, lists};
 
 /// The status of a context (`SPOE_CTX_ERR_*`).
 const TOO_BIG: u32 = 3;
@@ -326,6 +327,7 @@ impl SpoeContext {
             self.time = -1;
             self.status = 0;
             let list = self.messages(which);
+            let shared = target.shared().clone();
             let context: &mut dyn Context = target;
             match self.encode(&list, direction, context) {
                 None => self.status = TOO_BIG,
@@ -337,13 +339,13 @@ impl SpoeContext {
                 }
                 Some(messages) => {
                     let agent = &self.agent;
-                    let shared = target.shared().clone();
+                    let parent = parent_of(&shared, agent.backend, context);
                     let call = exchange::call(
                         &shared,
                         target.session(),
                         agent.backend,
                         agent.settings.clone(),
-                        messages,
+                        (messages, parent),
                         self.deadline,
                         self.poke.clone(),
                     );
@@ -575,4 +577,24 @@ impl Drop for SpoeContext {
             }
         }
     }
+}
+
+/// What the agent's stream sees as `psess.`, `ptxn.`, `preq.` and `pres.`, if
+/// its backend has anything which could ask (`strm->parent`).
+fn parent_of(shared: &Shared, backend: usize, context: &mut dyn Context) -> Option<Parent> {
+    let proxy = &shared.proxies[backend];
+    let rules = [
+        content_lists(proxy, None),
+        lists(proxy, |p| &p.tcp.response),
+    ];
+    if rules.iter().flatten().all(|r| r.is_empty())
+        && proxy.server_rules.is_empty()
+        && proxy.stick_rules.is_empty()
+        && proxy.balance_expr.is_none()
+    {
+        return None;
+    }
+    let mut parent = None;
+    context.with_vars(&mut |scopes, _| parent = Some(scopes.as_parent()));
+    parent
 }
