@@ -406,6 +406,7 @@ port/configs/log-ring-watchers.cfg
 port/configs/log-trace-sinks.cfg
 port/configs/long-line.cfg
 port/configs/lua-actions.cfg
+port/configs/lua-bytes-names.cfg
 port/configs/lua-filters-bad.cfg
 port/configs/lua-keywords.cfg
 port/configs/lua-load-errors.cfg

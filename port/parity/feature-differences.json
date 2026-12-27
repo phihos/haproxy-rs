@@ -2,7 +2,6 @@
  "ours": [
   "-ACCEPT4",
   "-BACKTRACE",
-  "-CPU_AFFINITY",
   "-CRYPT_H",
   "-DL",
   "-FCGI",
@@ -24,7 +23,6 @@
  "reference": [
   "+ACCEPT4",
   "+BACKTRACE",
-  "+CPU_AFFINITY",
   "+CRYPT_H",
   "+DL",
   "+FCGI",
