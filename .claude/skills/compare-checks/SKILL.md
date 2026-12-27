@@ -81,8 +81,8 @@ from itself in 2 to 4 of 100 random cases; a server which sends and shuts withou
 
 `scripts/statefile_fields.py` and `scripts/statefile_reload.py` (absolute paths in `REF` and `OURS`; about a minute each).
 The first writes lines field by field, so it reaches what no dump contains; the second dumps after random CLI commands and
-loads into a changed configuration. Known differences: a time of change in the future shows negative in C; a server
-in maintenance whose line says STARTING keeps a `throttle` in C; `be_usable weight` of a backend during a `slowstart`.
+loads into a changed configuration. A server which was down when the file says STARTING keeps the effective weight of
+the first step (`throttle`, `weight`) until something computes it anew.
 `CMAINT` is not part of `SRV_ADMF_MAINT`, and `srv_set_fqdn` changes nothing without `resolvers`.
 
 ## Messages at start and on the CLI
@@ -133,6 +133,9 @@ Reload in master-worker mode, TLS checks with certificates (the `tcp-check-ssl`,
 requests (run `compare-http-exchanges/scripts/queues.py` after any change to server states).
 
 ## Before handing in (any item)
+
+- A build of an older commit for comparison gets a target directory of its own: with `CARGO_TARGET_DIR` shared between
+  two source trees cargo takes the other tree's libraries for fresh ones.
 
 - `port/items/*.toml` and `docs/DEVIATIONS.md` are protected: put the wanted change into the report. The merge replays every
   commit, so a later restore is not enough: squash until no commit of the branch touches them.

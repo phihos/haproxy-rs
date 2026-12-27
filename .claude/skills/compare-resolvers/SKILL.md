@@ -59,6 +59,8 @@ internal HTTP client proxy while it cannot be made, so its complaints repeat.
   port that changes is a new record and takes another free server.
 - `resolvers default` exists whenever `/etc/resolv.conf` does, so `show
   resolvers` lists the machine's name servers on both sides.
+- Servers of an SRV record whose names from a server state file no record takes are freed all at once, and which of
+  them then gets which record is random in C (threads): compare only cases where the names match.
 - A change of state must not cost a walk over the backend: `templates.py srv`
   with a release build shows it (C: 0.1 CPU s per 8 s). Without `perf`, sample
   with `gdb -batch -p PID -ex "thread apply all bt"` in a loop; `pgrep -x`

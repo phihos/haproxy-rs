@@ -293,3 +293,12 @@ buffer is three quarters full. A command which ends the process therefore takes 
 `CARGO_PROFILE_RELEASE_DEBUG=1 cargo build --release`, then `valgrind --tool=callgrind <haproxy> -c -f ...` and
 `callgrind_annotate [--inclusive=yes]`. The release build takes six to eight minutes on a shared machine: start it in the
 background. Instruction counts hide cache misses, so also time the run (`os.wait4` gives CPU time and peak RSS).
+
+## Counters in a `shm-stats-file`
+
+- `scripts/shm_interop.py TAG A B` runs two processes on one file, each the reference (`r`) or ours (`o`).
+  `scripts/shm_dump.py FILE` prints the file, so `-c` of the same configuration on both sides can be compared byte for byte.
+- Any configuration with the keyword writes the file, also at `-c`: every side and run gets a fresh path of its own.
+- A file of the wrong version is still added to, and `-c` without a `bind` line leaves its slot taken.
+- A second reference process starts its servers' round robin at random: make all but one `backup` before comparing per server.
+
