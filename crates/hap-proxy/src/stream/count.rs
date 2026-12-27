@@ -135,11 +135,13 @@ impl<'a> Forwarding<'a> {
 
     /// `n` bytes have been read behind a head which has been passed on, `left`
     /// being what was then to be read of the data under way, if there was one.
-    pub(crate) fn read(&mut self, n: usize, left: Option<u64>) {
+    ///
+    /// Whether forwarding reached the end of that data.
+    pub(crate) fn read(&mut self, n: usize, left: Option<u64>) -> bool {
         let n = n as u64;
         let ended = std::mem::replace(&mut self.inside, false);
         let Some(left) = left.filter(|_| n != 0) else {
-            return;
+            return false;
         };
         // C reads no further than the end of the data while it forwards, so
         // its next read begins there and takes a buffer through the stream.
@@ -150,7 +152,7 @@ impl<'a> Forwarding<'a> {
         let data = n.min(left).saturating_sub(through);
         self.through = through.saturating_sub(n.min(left));
         if data == 0 {
-            return;
+            return false;
         }
         self.inside = n < left;
         if let Consumer::H1(consumer) = self.consumer {
@@ -162,6 +164,7 @@ impl<'a> Forwarding<'a> {
         if !self.inside {
             self.through = self.buffer.saturating_sub(n - left.min(n));
         }
+        !self.inside
     }
 }
 

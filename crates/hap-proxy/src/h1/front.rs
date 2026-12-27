@@ -224,6 +224,7 @@ impl Client for Front {
         self.refused.set(self.refused_body.is_some());
         let request = H1Request {
             read: 0,
+            ended_data: false,
             splice: self.splice.as_ref(),
             reader: &mut self.reader,
             parser: &mut self.parser,
@@ -317,6 +318,8 @@ pub struct Refused {
 
 pub struct H1Request<'a> {
     read: usize,
+    /// See [`Request::take_ended_data`].
+    ended_data: bool,
     splice: Option<&'a SpliceHandle>,
     reader: &'a mut Reader<ReadHalf<Transport>>,
     parser: &'a mut Parser,
@@ -436,8 +439,12 @@ impl Request for H1Request<'_> {
             if self.parser.is_done() {
                 return Ok(());
             }
+            let under_way = unread(self.parser, self.reader);
             match self.reader.fill_before(inactivity, None).await {
-                Ok(n) => self.read = self.read.max(n),
+                Ok(n) => {
+                    self.read = self.read.max(n);
+                    self.ended_data |= under_way.is_some_and(|left| n as u64 >= left);
+                }
                 Err(ReadError::TimedOut) => return Err(RequestError::TimedOut),
                 Err(ReadError::Closed) => return Err(RequestError::Closed),
                 Err(ReadError::Failed) => return Err(RequestError::Reset),
@@ -581,6 +588,10 @@ impl Request for H1Request<'_> {
 
     fn take_read(&mut self) -> usize {
         std::mem::take(&mut self.read)
+    }
+
+    fn take_ended_data(&mut self) -> bool {
+        std::mem::take(&mut self.ended_data)
     }
 
     fn hardening(&self) -> (Hardening, Hardening) {

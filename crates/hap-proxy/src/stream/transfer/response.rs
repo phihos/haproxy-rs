@@ -981,7 +981,7 @@ pub(super) async fn receive_response<'r>(
                 && !source.is_done()
                 && stream.response.free_data() > max_rewrite
                 && filters.held(Direction::Response) + 32 < limit;
-            let timeout = server_timeout.filter(|_| progress.request_done.get());
+            let timeout = server_timeout.filter(|_| progress.server_waited_for());
             progress.response_stuck.set(!reads && wake.is_none());
             if progress.response_stuck.get() {
                 progress.answered.notify_one();
@@ -1023,7 +1023,7 @@ pub(super) async fn receive_response<'r>(
                 Wake::Event | Wake::Sent => None,
             };
             let reads = !closed && !source.is_done() && stream.response.free_data() > max_rewrite;
-            let due = progress.server_due(server_timeout.filter(|_| progress.request_done.get()));
+            let due = progress.server_due(server_timeout.filter(|_| progress.server_waited_for()));
             if reads {
                 source.read_at_most(usize::MAX);
             }
@@ -1066,7 +1066,7 @@ pub(super) async fn receive_response<'r>(
         }
         // The server's time runs once it has the whole request.
         let timeout =
-            server_timeout.filter(|_| progress.request_done.get() || progress.request_held.get());
+            server_timeout.filter(|_| progress.server_waited_for() || progress.request_held.get());
         let waiting = !progress.request_done.get();
         source.read_at_most(if head_done {
             usize::MAX

@@ -114,6 +114,10 @@ impl From<RequestError> for UploadError {
 #[derive(Default)]
 struct Progress {
     request_done: Cell<bool>,
+    /// The end of a chunk of the request has been forwarded past the stream. C's multiplexer then
+    /// takes the client to wait for the server, whose time runs from there on although the request
+    /// goes on (`h1_fastfwd`: `se_expect_data`).
+    server_expected: Cell<bool>,
     /// The end of the request has gone out to an HTTP/1 server.
     request_sent: Cell<bool>,
     /// The request is all here and its filters hold some of it, during which the server's time runs.
@@ -196,6 +200,11 @@ impl Progress {
     /// Something of the response has come.
     fn server_read(&self) {
         self.server_active.set(Some(Instant::now()));
+    }
+
+    /// Whether the server's time to answer runs.
+    fn server_waited_for(&self) -> bool {
+        self.request_done.get() || self.server_expected.get()
     }
 
     /// The server has taken something.

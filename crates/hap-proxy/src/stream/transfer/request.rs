@@ -426,8 +426,12 @@ pub(super) async fn send_request(
         let got = log::payload(&message).saturating_sub(held);
         progress.received.set(progress.received.get() + got);
         let read = client.take_read();
-        if let Some(forwarding) = &mut forwarding {
-            forwarding.read(read, left);
+        let ended_data = client.take_ended_data();
+        if let Some(forwarding) = &mut forwarding
+            && (forwarding.read(read, left) | ended_data)
+            && !progress.server_expected.replace(true)
+        {
+            progress.changed.notify_one();
         }
         lane.streamer.received(read, size, filled);
         due = true;

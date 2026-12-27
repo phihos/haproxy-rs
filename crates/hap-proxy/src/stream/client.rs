@@ -153,6 +153,12 @@ pub trait Request {
     fn take_read(&mut self) -> usize {
         0
     }
+
+    /// Whether a read inside one [`Request::receive`] has brought the rest of data which was
+    /// under way after its framing, since this was last asked.
+    fn take_ended_data(&mut self) -> bool {
+        false
+    }
 }
 
 /// The sending half of one exchange.
