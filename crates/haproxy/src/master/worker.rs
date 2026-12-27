@@ -69,6 +69,8 @@ impl Worker {
         };
         line.expose_listeners = true;
         line.unstoppable = true;
+        // One listener, however many thread groups there are.
+        line.threads.pin_first_of_group_one();
         let stats = &mut parser.global.stats;
         stats.frontend = true;
         stats.sockets.insert(0, line);

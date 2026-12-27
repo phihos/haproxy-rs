@@ -502,7 +502,12 @@ fn accepting_threads(
         Owner::Peers { section, bind } => &shared.peers.sections[section].binds[bind],
     };
     let bases: Vec<usize> = (0..=threads.iter().map(|t| t.group).max().unwrap_or(0))
-        .map(|group| threads.iter().filter(|t| t.group < group).count())
+        .map(|group| {
+            // The groups are not in the order of their threads where
+            // `thread-group` lines assign them.
+            let own = threads.iter().filter(|t| t.group == group);
+            own.map(|t| t.index).min().unwrap_or(0)
+        })
         .collect();
     let groups: Vec<ThreadGroup> = bases
         .iter()

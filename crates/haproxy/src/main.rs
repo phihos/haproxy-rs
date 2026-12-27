@@ -360,6 +360,8 @@ fn finish(
     }
     let global = &mut parser.global;
     let bound = process::affinity();
+    // Asked for before any thread is bound.
+    let _ = process::cpus_at_boot();
     let mut topology = Topology::detect(
         Path::new(topology::SYSFS),
         process::configured_cpus(),

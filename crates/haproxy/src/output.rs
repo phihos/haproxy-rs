@@ -1,5 +1,6 @@
 //! Version, usage and build information, laid out as C prints them.
 
+use hap_config::global::{MAX_GROUPS, MAX_THREADS};
 use hap_core::{features, version};
 
 use crate::process;
@@ -34,8 +35,13 @@ fn target() -> &'static str {
 
 /// The lines of `-vv` about how the program was built, which `show dev` has
 /// too.
-pub fn build_options() -> Vec<&'static str> {
-    vec![
+pub fn build_options() -> Vec<std::borrow::Cow<'static, str>> {
+    let threads = format!(
+        "Built with multi-threading support (MAX_TGROUPS={MAX_GROUPS}, MAX_THREADS={MAX_THREADS}, \
+         default={}).",
+        process::cpus_at_boot()
+    );
+    let fixed = [
         concat!("Built with Rust compiler version ", env!("BUILD_RUSTC")),
         "Built with the Prometheus exporter as a service",
         "Built with libslz for stateless compression.",
@@ -43,7 +49,9 @@ pub fn build_options() -> Vec<&'static str> {
          raw-deflate(\"deflate\"), gzip(\"gzip\")",
         "Built with PCRE2 version : 10.42 2022-12-11",
         "PCRE2 library supports JIT : no (USE_PCRE2_JIT not set)",
-    ]
+    ];
+    let fixed = fixed.into_iter().map(Into::into);
+    [threads.into()].into_iter().chain(fixed).collect()
 }
 
 /// What `-vv` adds to `-v`. Only what works is listed.

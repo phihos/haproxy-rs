@@ -460,6 +460,12 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         new_privileges: global.insecure_setuid,
         forks: global.insecure_fork,
     };
+    // C refuses a descriptor numbered from `maxsock` up. Ours holds more than
+    // C does before the first connection: each thread has a descriptor of its
+    // own for every socket it accepts on, and three for its event loop besides
+    // the three C counts. The limit is raised by those.
+    let sockets = bound.iter().filter(|(_, receiver, _)| receiver.is_some());
+    let extra = (sockets.count() + 3) * layout.len() + 8;
     let mut env = env.clone();
     let mut command_sockets: Vec<_> = bound
         .iter()
@@ -476,6 +482,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let restrict = Arc::new(restrict);
     let on_thread = restrict.clone();
     let after = restrict.clone();
+    let restrict_first = restrict.clone();
     // What the descriptor limit was set to.
     let ulimit_n = match input.ulimit_n {
         0 => limits.maxsock,
@@ -566,7 +573,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         threads: places,
         sockets: bound,
         max_conn,
-        max_fd: i32::try_from(limits.maxsock).ok(),
+        max_fd: i32::try_from(limits.maxsock + extra as i64).ok(),
         local_time: process::local_time,
         child_setup: Arc::new(process::child_setup(
             input.boot,
@@ -583,6 +590,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         on_threads_started,
         seed: process::random_seed(),
     };
+    // C's first thread binds itself before it creates the others: a thread
+    // without processors of its own keeps those of thread 1, as does the one
+    // `/proc/<pid>` shows.
+    restrict_first.bind(0);
     hap_proxy::serve(setup, &mut |message| diag.warning(message))
 }
 

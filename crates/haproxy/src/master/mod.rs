@@ -439,6 +439,14 @@ impl Master {
                 return 1;
             }
         };
+        // `step_init_3()` limits the memory of the master as of a worker.
+        let memory = options.memory_limit as i32;
+        if memory != 0 && process::limit_memory(memory).is_err() {
+            diag.alert(format!(
+                "[{program}.main()] Cannot fix MEM limit to {memory} megs."
+            ));
+            return 1;
+        }
         let names = crate::listeners::environment_list(&listeners);
         let _ = env.set(b"HAPROXY_MASTER_CLI", &names, true);
         if let Some(master) = start.procs.iter_mut().find(|p| !p.is_worker()) {

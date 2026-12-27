@@ -8,7 +8,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("ACME", true),
     ("BACKTRACE", false),
     ("CLOSEFROM", false),
-    ("CPU_AFFINITY", false),
+    ("CPU_AFFINITY", true),
     ("CRYPT_H", false),
     ("DEVICEATLAS", false),
     ("DL", false),

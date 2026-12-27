@@ -22,6 +22,8 @@ use hap_config::global::{Datagram, System};
 use hap_core::addr::{Address, IpFamily, SocketInfo};
 use hap_lua::api::Platform;
 use hap_sample::LocalTime;
+use std::sync::OnceLock;
+
 use nix::sched::{CpuSet, sched_getaffinity, sched_setaffinity};
 use nix::sys::prctl;
 use nix::sys::resource::{RLIM_INFINITY, Resource, getrlimit, setrlimit};
@@ -361,6 +363,13 @@ pub fn affinity() -> BTreeSet<u16> {
     allowed.unwrap_or_else(|_| BTreeSet::from([0]))
 }
 
+/// `thread_cpus_enabled_at_boot`: how many processors the process could run
+/// on when first asked, which is before any thread is bound.
+pub fn cpus_at_boot() -> usize {
+    static AT_BOOT: OnceLock<usize> = OnceLock::new();
+    *AT_BOOT.get_or_init(|| affinity().len().clamp(1, 1024))
+}
+
 /// The number of processors the system has.
 pub fn configured_cpus() -> usize {
     let configured = sysconf(SysconfVar::_NPROCESSORS_CONF).ok().flatten();
@@ -560,9 +569,9 @@ pub struct Restrictions {
 }
 
 impl Restrictions {
-    /// Binds the calling thread, which is number `thread`, to its processors and
-    /// keeps it from gaining privileges.
-    pub fn enter_thread(&self, thread: usize) {
+    /// `thread_bind_to_cpu_map()`: binds the calling thread to the processors
+    /// of thread number `thread`, if it has any.
+    pub fn bind(&self, thread: usize) {
         if let Some(Some(cpus)) = self.cpus.get(thread) {
             let mut set = CpuSet::new();
             for &cpu in cpus {
@@ -571,6 +580,12 @@ impl Restrictions {
             // C ignores a refusal.
             let _ = sched_setaffinity(Pid::from_raw(0), &set);
         }
+    }
+
+    /// Binds the calling thread, which is number `thread`, to its processors and
+    /// keeps it from gaining privileges.
+    pub fn enter_thread(&self, thread: usize) {
+        self.bind(thread);
         if !self.new_privileges && prctl::set_no_new_privs().is_err() {
             eprintln!(
                 "[WARNING]  Failed to disable setuid, please report to developers with detailed \

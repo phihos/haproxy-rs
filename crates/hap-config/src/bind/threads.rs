@@ -31,6 +31,13 @@ impl ThreadSet {
         self.words.iter().all(|&w| w == 0)
     }
 
+    /// `thread_set_pin_grp1()`: only the first thread of the first group.
+    pub fn pin_first_of_group_one(&mut self) {
+        *self = Self::default();
+        self.words[0] = 1;
+        self.groups = 1;
+    }
+
     /// Adds the set `text` describes: `[<group>/]<thread>[-<thread>]` and the
     /// words `all`, `odd` and `even`, separated by commas.
     pub(crate) fn add(&mut self, text: &[u8]) -> Result<(), Vec<u8>> {

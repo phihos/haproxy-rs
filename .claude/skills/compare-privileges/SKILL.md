@@ -19,3 +19,20 @@ them in the background.
 - Started by another user without a `chroot` line, haproxy moves into a new user namespace (the opportunistic chroot), and `/proc`
   then shows the sets of that namespace. Add `chroot /` or `set-dumpable` to the case to see what was kept.
 - A request which succeeds proves little about kept capabilities: a `usesrc` of a local address works without any. Read CapEff.
+
+## Where the threads may run, and what each process is limited to
+
+`python3 .claude/skills/compare-privileges/placement.py <reference>/haproxy <ours> FIRST LAST` starts random `global`
+sections under `taskset`, some with a made-up `/sys/devices/system` (`unshare -m`, the trees of
+`compare-with-reference/scripts/topology.py`), and compares `Cpus_allowed_list` of every thread of every process, their limits,
+`show info` and the messages of the start. `--show ... SEED` prints one case. Three hundred cases take about four minutes. Give
+it a stripped copy named `haproxy`.
+
+- A thread that `cpu-map` leaves out keeps what the thread which created it had, which in C is thread 1's: only a case
+  where thread 1 is mapped and another is not shows it.
+- With `-W` the master is bound to the usable processors of the topology, which differs from what it had only under a
+  made-up tree.
+- The reference starts and then answers nothing for some `thread-group` lines which give a group lower threads than an
+  earlier group has; with a `-dc` run of it use `timeout -s KILL`, since it then ignores SIGTERM too.
+- `-W` with thread groups: the master's socket pair has one listener in the worker (thread 1 of group 1), which counts in
+  `maxsock` and so in the automatic `maxconn`.
