@@ -1,0 +1,14 @@
+title = "Lua: commands on servers while the configuration is read"
+status = "ready"
+priority = 11
+depends_on = ["lua-rest-more"]
+touches = ["crates/hap-proxy/src/lua/world.rs", "crates/haproxy/src/startup.rs"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_filter_init()"]
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Skill compare-with-liblua.
+1. The parse function of a Lua filter (third argument of core.register_filter) runs while the configuration is read. In C `set_drain`, `set_maint`, `set_weight`, `set_maxconn` and `set_addr` of a Server work there, and what they set shows in register_init and at the start. Ours raises "Server:set_drain is not served yet by this implementation", and `get_weight` afterwards gives 1 where C gives 7. `World for Configured` in lua/world.rs has no `command`; startup.rs (near line 214) builds the state of the servers later. Look at every other method of Proxy, Server and Listener there too.
+2. 70 Lua sockets at maxconn 20: 47 good and 23 bad in C, 49 and 21 in ours, twice the same. Cause unknown; only if the first look explains it.
+3. New strings of 95,000 bytes take ours 0.13 s for 0.04 s: a second copy when a string is interned. `get_stats` 53.9 s of CPU for 44.4 (debug build).
+"""
