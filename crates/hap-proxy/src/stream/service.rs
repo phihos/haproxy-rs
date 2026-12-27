@@ -56,6 +56,33 @@ struct Outgoing<'a> {
     took: bool,
 }
 
+/// The end of the stream, if the `tcp-response content` rules ask for one.
+fn refused<'r>(stream: &mut Stream<'_>, look: Look) -> Result<(), End<'r>> {
+    let end = match look {
+        // What is closed is the service, and the response goes on.
+        Look::Go | Look::CloseServer => return Ok(()),
+        Look::Reject => {
+            stream.count_response_refusal(false);
+            phases::Intercept::Abort(*b"PD")
+        }
+        Look::Drop(ttl) => {
+            stream.count_response_refusal(true);
+            phases::Intercept::Drop(ttl)
+        }
+        Look::Scripted => match stream.script_reply.take() {
+            Some(message) => phases::Intercept::Made(message, *b"LH"),
+            None => {
+                stream.close_without_status();
+                phases::Intercept::Abort(*b"LH")
+            }
+        },
+        Look::Broken { internal } => {
+            phases::Intercept::Abort(if internal { *b"ID" } else { *b"PD" })
+        }
+    };
+    Err(End::Rule(end))
+}
+
 /// Moves what the service has produced into the response of the stream, as far as there is room.
 fn take_response(stream: &mut Stream<'_>, io: &mut Io) -> u64 {
     let held = log::payload(&stream.response);
@@ -158,30 +185,8 @@ impl Outgoing<'_> {
         }
         let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;
         let finished = self.ended || stream.response.free_data() <= max_rewrite;
-        match self.content.look(stream, finished) {
-            Look::Go | Look::CloseServer => {}
-            Look::Reject => {
-                stream.count_response_refusal(false);
-                return Err(End::Rule(phases::Intercept::Abort(*b"PD")));
-            }
-            Look::Drop(ttl) => {
-                stream.count_response_refusal(true);
-                return Err(End::Rule(phases::Intercept::Drop(ttl)));
-            }
-            Look::Scripted => {
-                return Err(End::Rule(match stream.script_reply.take() {
-                    Some(message) => phases::Intercept::Made(message, *b"LH"),
-                    None => {
-                        stream.close_without_status();
-                        phases::Intercept::Abort(*b"LH")
-                    }
-                }));
-            }
-            Look::Broken { internal } => {
-                let cause = if internal { *b"ID" } else { *b"PD" };
-                return Err(End::Rule(phases::Intercept::Abort(cause)));
-            }
-        }
+        let look = self.content.look(stream, finished);
+        refused(stream, look)?;
         if !self.content.done() {
             return Ok(false);
         }
@@ -392,7 +397,19 @@ pub(super) async fn run<C: Client>(
     let end = {
         let (mut request, mut response) = client.split();
         io.input_ended = request.complete() && held_back(&filters) == 0;
+        // C runs the content rules of the response before the service has run.
+        let look = out.content.look(stream, false);
+        let mut first = match look {
+            Look::CloseServer => {
+                stream.back(|c| c.failed_responses += 1);
+                Some(End::Rule(phases::Intercept::Error(502, *b"PH")))
+            }
+            look => refused(stream, look).err(),
+        };
         loop {
+            if let Some(end) = first.take() {
+                break Some(end);
+            }
             // What the filters held back goes to the service as it takes what it has.
             if let Some(filters) = &filters
                 && (filters.held(Direction::Request) > 0 || filters.holds_end(Direction::Request))
