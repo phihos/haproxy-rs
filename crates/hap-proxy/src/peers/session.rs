@@ -39,6 +39,8 @@ enum End {
     /// Also without waiting for the peer to close: a timeout of the stream
     /// has run out.
     Expired,
+    /// The same, after a read which has failed: what was taken stays taken.
+    Broken,
     /// With an error message of the protocol.
     Protocol,
     TooLong,
@@ -49,6 +51,10 @@ struct Input {
     buffer: Vec<u8>,
     /// `tune.bufsize`
     room: usize,
+    /// Reading has failed, as when what came is no TLS or a fatal alert. C
+    /// closes such a connection at once: one whose peer goes on sending is
+    /// reset, not waited for.
+    broken: bool,
 }
 
 impl Input {
@@ -56,6 +62,7 @@ impl Input {
         Input {
             buffer: Vec::new(),
             room,
+            broken: false,
         }
     }
 
@@ -72,8 +79,8 @@ impl Input {
         if !self.read_once(reader).await {
             return false;
         }
-        // An end or an error found now is found again by the next call.
-        while self.space() > 0 {
+        // An end found now is found again by the next call.
+        while !self.broken && self.space() > 0 {
             let mut more = pin!(self.read_once(reader));
             let read = poll_fn(|context| match more.as_mut().poll(context) {
                 Poll::Ready(read) => Poll::Ready(read),
@@ -87,12 +94,15 @@ impl Input {
     }
 
     async fn read_once(&mut self, reader: &mut (impl AsyncRead + Unpin)) -> bool {
+        if self.broken {
+            return false;
+        }
         let space = self.space();
         self.buffer.reserve(space.min(4096));
-        matches!(
-            reader.take(space as u64).read_buf(&mut self.buffer).await,
-            Ok(1..)
-        )
+        let read = reader.take(space as u64).read_buf(&mut self.buffer).await;
+        // An end without the close of TLS leaves nothing to wait for either.
+        self.broken = read.is_err();
+        matches!(read, Ok(1..))
     }
 
     /// The next line, without its end. `Err` if there will be none, true if
@@ -209,8 +219,9 @@ pub(crate) async fn accepted(
     let mut input = Input::new(shared.global.tune.bufsize as usize);
     let found = match hello(&section, &mut transport, &mut input).await {
         Ok(found) => found,
-        // A timeout ends the stream at once.
+        // A timeout ends the stream at once, and so does a failed read.
         Err(true) => return,
+        Err(false) if input.broken => return,
         Err(false) => {
             close(&mut transport).await;
             return;
@@ -697,6 +708,8 @@ async fn messages(
             more = input.read(&mut reader), if !closed && space > 0 => {
                 if more {
                     heard = Instant::now();
+                } else if input.broken {
+                    break End::Broken;
                 } else {
                     closed = true;
                 }
@@ -723,7 +736,7 @@ async fn messages(
         }
     };
     let message = match ending {
-        End::Close | End::Expired => None,
+        End::Close | End::Expired | End::Broken => None,
         End::Protocol => Some(wire::PROTOCOL_ERROR),
         End::TooLong => Some(wire::SIZE_LIMIT),
     };
@@ -754,7 +767,7 @@ async fn messages(
             };
             let _ = timeout(IDLE_TIMEOUT, said).await;
         }
-        if !matches!(ending, End::Expired) {
+        if !matches!(ending, End::Expired | End::Broken) {
             close(&mut reader.unsplit(writer)).await;
         }
     };
