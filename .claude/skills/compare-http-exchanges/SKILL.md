@@ -443,6 +443,16 @@ reads and `show stat`; use it wherever the moment matters. What C does (`h1_deta
 - `timeline.py`'s summary prints whole blocks: to see only the lines which differ, compare the two as multisets; the
   `server ... eof` at the very end and `body 40` beside `body 68` are noise.
 
+Ready case files of the same form, each with `STAT=1`: `cases_timeline_tcp_connect.py` (the client leaves while the
+server connection is made; a listener with a full backlog makes the connect hang), `_server_close` (FIN or reset to the
+server), `_left_in_rules` (during `pause` and `do-resolve`), `_after_rules` (failing `http-after-response`, rules over
+the stats page), `_services` (`tcp-response content` over a Lua service and a slow server), `_statuses` (statuses set by
+rules; its `101` and filter cases still differ).
+
+- Read the whole block before calling two outputs different: the reference may give the head and the tunnel's first
+  bytes in one read where ours gives two.
+- A reset which follows data (a script closing with unread input) gives `SD` or `cD` in the reference from run to run.
+
 ## Connection ends
 
 `ends.py CASES.py` compares what `exchange.py` does not: when each side saw the other close (to 0.1s) and whether the
