@@ -1,5 +1,5 @@
 //! Converters for digests, HMAC, AES and JSON web tokens, and those that name
-//! TLS codes. Declared only, with the argument checks: `served.rs` has them.
+//! TLS codes, with their argument checks.
 //! C: ssl_sample.c, ssl_utils.c, ssl_ocsp.c, sample.c (jwt), jwe.c, jwt.c
 
 use crate::args::{Arg, ArgType as A, Args, NONE, Spec};

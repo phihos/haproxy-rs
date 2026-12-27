@@ -1,14 +1,13 @@
 //! Information about the connection and the objects a stream is attached to.
-//! What is only declared so far, with its argument checks, is in [`LATER`] and
-//! `served.rs`.
 //! C: tcp_sample.c, listener.c, frontend.c, backend.c, connection.c, stconn.c,
 //! stream.c, http_htx.c, queue.c
 
 use crate::args::{Arg, ArgType, ArgType as A, Args, NONE, Spec};
 use crate::context::{ConnInfo, Context, Entity, Mux, Names, ProxyValue};
 use crate::expr::ParseEnv;
+use crate::fetch::debug::debug_str;
 use crate::place::{use_, use_ as U};
-use crate::registry::{Fetch, later_fetch, new_fetch as fetch, spec};
+use crate::registry::{Fetch, new_fetch as fetch, spec};
 use crate::sample::{Cursor, Data, Sample, SmpType as T, flag};
 use hap_core::msg;
 use hap_core::number::strtol;
@@ -551,8 +550,12 @@ pub(super) const LATER: &[Fetch] = &[
     fetch("bs.aborted", NONE, None, T::Sint, U::L5SRV, |_, smp, ctx| aborted(smp, ctx, true)),
     fetch("bs.id", NONE, None, T::Sint, U::L5SRV, |_, smp, ctx| stream_id(smp, ctx, true)),
     fetch("bs.rst_code", NONE, None, T::Sint, U::L5SRV, |_, smp, ctx| reset_code(smp, ctx, true)),
-    later_fetch("bs.debug_str", SINT_0, None, T::Str, U::L5SRV),
-    later_fetch("fs.debug_str", SINT_0, None, T::Str, U::L5CLI),
+    fetch("bs.debug_str", SINT_0, None, T::Str, U::L5SRV, |args, smp, ctx| {
+        debug_str(args, smp, ctx, true)
+    }),
+    fetch("fs.debug_str", SINT_0, None, T::Str, U::L5CLI, |args, smp, ctx| {
+        debug_str(args, smp, ctx, false)
+    }),
     fetch("fs.aborted", NONE, None, T::Sint, U::L5CLI, |_, smp, ctx| aborted(smp, ctx, false)),
     fetch("fs.id", NONE, None, T::Str, U::L5CLI, |_, smp, ctx| stream_id(smp, ctx, false)),
     fetch("fs.rst_code", NONE, None, T::Sint, U::L5CLI, |_, smp, ctx| reset_code(smp, ctx, false)),

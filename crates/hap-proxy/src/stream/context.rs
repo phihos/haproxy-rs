@@ -19,7 +19,7 @@ use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
 use hap_sample::{Addresses, Buffer, Direction, LocalTime, Measure, Names};
 use hap_sample::{Condition, Sample};
-use hap_sample::{ConnInfo, ConnectionError, Entity, Mux, ProxyValue, ServerValue};
+use hap_sample::{ConnInfo, ConnectionError, Entity, Mux, MuxKind, ProxyValue, ServerValue};
 use hap_stick::{EntryRef, Table};
 use hap_tls::connection::ConnectionData;
 
@@ -452,6 +452,29 @@ impl hap_sample::Context for Stream<'_> {
             streams: facts.streams,
             limit: facts.limit,
         }))
+    }
+
+    fn mux_kind(&self, server: bool) -> Option<MuxKind> {
+        // QUIC has no socket per connection; with one it is QMux.
+        let quic = |probe: bool| if probe { MuxKind::Qmux } else { MuxKind::Quic };
+        if server {
+            let connection = self.server_conn.as_ref()?;
+            return match &connection.mux {
+                ServerMux::H1(_) => Some(MuxKind::H1),
+                ServerMux::H2(..) => Some(MuxKind::H2),
+                ServerMux::Fcgi(..) => Some(MuxKind::Fcgi),
+                ServerMux::Quic(..) => Some(quic(connection.probe.is_some())),
+                ServerMux::None | ServerMux::Raw => None,
+            };
+        }
+        if self.session_rules || self.pipe.is_some() {
+            return None;
+        }
+        Some(match &self.session.mux {
+            ClientMux::H1(_) => MuxKind::H1,
+            ClientMux::H2(..) => MuxKind::H2,
+            ClientMux::Quic(..) => quic(self.session.probe.is_some()),
+        })
     }
 
     fn mux_stream(&self, server: bool) -> Option<Option<i64>> {

@@ -1,5 +1,5 @@
-//! Fetches of FastCGI applications and SPOE; that of SPOE is declared only:
-//! `served.rs` has it.
+//! Fetches of FastCGI applications and SPOE; that of SPOE is declared only and
+//! gives nothing.
 //! C: fcgi-app.c, flt_spoe.c
 
 use crate::args::{Arg, NONE};

@@ -145,7 +145,7 @@ pub struct ParseEnv<'a> {
     pub var_limits: VarLimits,
     /// The ACLs of the current proxy.
     pub acls: AclSet,
-    /// The keywords used that the runtime cannot answer yet (see `served`).
+    /// What is used that the runtime cannot answer yet.
     pub unanswered: Vec<&'static str>,
     /// The fetches in use of which the runtime can answer only some
     /// connections; the caller knows which ones there are.
@@ -231,9 +231,8 @@ impl<'a> ParseEnv<'a> {
         });
     }
 
-    /// Records that `keyword` is used, if the runtime cannot answer it.
+    /// Records what using `keyword` asks of the runtime.
     pub(crate) fn note_use(&mut self, keyword: &str) {
-        self.unanswered.extend(crate::served::unanswered(keyword));
         self.connection_secrets.extend(
             [
                 "ssl_bc_session_key",

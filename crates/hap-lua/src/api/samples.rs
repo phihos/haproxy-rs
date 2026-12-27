@@ -179,9 +179,6 @@ fn arguments(
             return Err(lua.error_from_host(not_served("this regex")));
         }
     }
-    if let Some(keyword) = registry::unanswered(name) {
-        return Err(lua.error_from_host(not_served(keyword)));
-    }
     Ok(args)
 }
 

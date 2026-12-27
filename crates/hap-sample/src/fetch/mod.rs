@@ -4,6 +4,7 @@ mod auth;
 mod basic;
 mod body;
 mod cookie;
+mod debug;
 mod http;
 mod htx;
 mod payload;

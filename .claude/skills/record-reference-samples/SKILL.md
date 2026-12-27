@@ -112,7 +112,7 @@ minimum, input and output types, use bits, and whether there is an argument chec
 python3 -I .claude/skills/record-reference-samples/scripts/keyword_tables.py <reference dir> > crates/hap-sample/tests/data/keywords.tsv
 ```
 
-A keyword that only needs declaring is `later_fetch` with a line in `served.rs`; its argument check is
+A keyword that only needs declaring is `later_fetch`; its argument check is
 written at once, so that `-c` is exact. `strict.py <ref> target/debug/haproxy fetch:` (and `conv:`) takes seconds but
 tries no plausible arguments: for a check, compare thousands of random argument lists in all three places (request,
 response, `log-format`; log formats are compiled after reading, so late name resolution shows there). The index check
@@ -130,10 +130,10 @@ Run the case alone. Results that change with the neighbours are C reusing memory
 - `iif` leaves its string's size unset; `json` and `be2hex` after it then succeed or fail at random.
 - Real quirks that look like this and are reproduced: `le2dec` shifts an `int`, `-m len` compares unsigned.
 
-## Keywords the runtime cannot answer
+## Keywords the runtime does not answer
 
-A `Context` method that `hap-proxy` does not implement gives nothing in silence. Its keywords are listed in
-`crates/hap-sample/src/served.rs`, which makes a start refuse them; implement the method and remove the line. A
-fetch that was only declared (`later_fetch`) loses that declaration too, or it is registered twice.
-`served/tests.rs` wants every other keyword listed with the reason it is answered. Another agent's branch is read
-with `git diff main...<branch>` from your own worktree (git in theirs is refused).
+A `Context` method that `hap-proxy` does not implement gives nothing in silence, and nothing refuses the keyword at
+start any more: implement the method before you call a fetch done (`later_fetch` declares one which gives nothing).
+Internal state which ours does not have (`debug_str`, `show fd`) is printed in C's layout with what is known and
+zeros or `(nil)` for the rest (`fetch/debug.rs`). Another agent's branch is read with `git diff main...<branch>`
+from your own worktree (git in theirs is refused).

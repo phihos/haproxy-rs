@@ -426,7 +426,6 @@ fn fetches_and_converters_of_the_transaction() {
              err(txn.c.add, txn.c, 3, 4)
              err(txn.c.map, txn.c, 'a', '/nowhere')
              err(txn.f.be_conn, txn.f, 'no')
-             err(txn.f.fs_debug_str, txn.f)
              err(txn.f.path, txn.c)",
         ),
         Settings::default(),
@@ -446,8 +445,7 @@ fn fetches_and_converters_of_the_transaction() {
         "error in arguments: map: cannot load map at runtime"
     );
     assert_eq!(said[5], "bad argument #2 to '?' (backend doesn't exist)");
-    assert!(said[6].ends_with("fs.debug_str is not served yet by this implementation"));
-    assert_eq!(said[7], "bad argument #1 to '?' ((null))");
+    assert_eq!(said[6], "bad argument #1 to '?' ((null))");
 }
 
 #[test]

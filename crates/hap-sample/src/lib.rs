@@ -23,14 +23,13 @@ pub mod place;
 pub mod regex;
 pub mod registry;
 mod sample;
-mod served;
 mod strftime;
 pub mod table;
 pub mod vars;
 
 pub use context::{
     Addresses, Buffer, Condition, ConnInfo, ConnectionError, Context, Direction, Entity, LocalTime,
-    Measure, Mux, Names, ProxyValue, ServerValue,
+    Measure, Mux, MuxKind, Names, ProxyValue, ServerValue,
 };
 pub use conv::{forwarded, mjson_find, mjson_string};
 pub use expr::{Expr, Own, ParseEnv};

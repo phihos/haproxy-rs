@@ -105,8 +105,8 @@ pub(crate) const fn spec(min: usize, types: &'static [ArgType]) -> Spec {
     Spec { min, types }
 }
 
-/// Stands for what a keyword does until somebody does it: nothing asks for it,
-/// as a start refuses the keyword (see `served`).
+/// Stands for a keyword which gives nothing: the ones only declared, and those
+/// Lua registers, which its states answer.
 fn not_served(_: &[Arg], _: &mut Sample, _: &mut dyn Context) -> bool {
     false
 }
@@ -222,11 +222,6 @@ impl Keywords {
         conv.raw = raw;
         self.convs.push(Box::leak(Box::new(conv)));
     }
-}
-
-/// Why the runtime cannot answer `keyword`, if it cannot.
-pub fn unanswered(keyword: &str) -> Option<&'static str> {
-    crate::served::unanswered(keyword)
 }
 
 /// What is wrong with one of the values given to a keyword.

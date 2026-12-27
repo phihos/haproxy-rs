@@ -203,7 +203,6 @@ fn arguments(spec: Spec) -> String {
 fn converters(lua: Option<&States>) -> String {
     let scripts = lua.map_or(&[][..], |states| states.keywords().converters());
     let mut converters: Vec<_> = samples::converters()
-        .filter(|c| samples::unanswered(c.name).is_none())
         .chain(scripts.iter().copied())
         .collect();
     converters.sort_unstable_by_key(|c| c.name);
@@ -219,7 +218,6 @@ fn converters(lua: Option<&States>) -> String {
 fn fetches(lua: Option<&States>) -> String {
     let scripts = lua.map_or(&[][..], |states| states.keywords().fetches());
     let mut fetches: Vec<_> = samples::fetches()
-        .filter(|f| samples::unanswered(f.name).is_none())
         .chain(scripts.iter().copied())
         .collect();
     fetches.sort_unstable_by_key(|f| f.name);

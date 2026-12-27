@@ -269,6 +269,12 @@ pub trait Context {
         None
     }
 
+    /// Which multiplexer that is; `None` without one, or with the
+    /// pass-through one.
+    fn mux_kind(&self, _server: bool) -> Option<MuxKind> {
+        None
+    }
+
     /// The stream of that multiplexer the transaction is on; as [`Context::mux`].
     fn mux_stream(&self, _server: bool) -> Option<Option<i64>> {
         None
@@ -558,6 +564,18 @@ pub struct Mux {
     pub streams: u32,
     /// `MUX_CTL_GET_MAXSTRM`
     pub limit: u32,
+}
+
+/// Which multiplexer a connection has, the pass-through one aside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MuxKind {
+    H1,
+    H2,
+    Fcgi,
+    Spop,
+    Quic,
+    /// The multiplexer of QUIC over a stream connection.
+    Qmux,
 }
 
 /// What `last_entity` and `waiting_entity` name.
