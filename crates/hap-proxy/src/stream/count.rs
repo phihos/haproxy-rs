@@ -121,7 +121,7 @@ impl<'a> Forwarding<'a> {
             consumer,
             inside: false,
             // Less `HTX_BUF_OVERHEAD`, which is 56 bytes.
-            buffer: (global.tune.bufsize.max(0) as u64).saturating_sub(56),
+            buffer: u64::from(global.tune.bufsize).saturating_sub(56),
             through: 0,
         })
     }
