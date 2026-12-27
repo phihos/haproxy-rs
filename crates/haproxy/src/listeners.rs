@@ -350,7 +350,8 @@ pub fn bind_master(
     let mut inherited = InheritedFds::default();
     let mut none = OldSockets::default();
     let sources = (&mut inherited, &mut none);
-    let flags = bind_once(&mut all, &options, sources, &[], diag.verbose, diag);
+    // C's `protocol_bind_all()` with no old process to wait for: every message.
+    let flags = bind_once(&mut all, &options, sources, &[], true, diag);
     if flags.intersects(ErrorFlags::all() - ErrorFlags::WARN) {
         return None;
     }

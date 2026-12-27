@@ -10,10 +10,12 @@ import ctypes
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PROXY = "listen l\n mode http\n bind 127.0.0.1:8000\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n"
@@ -93,6 +95,8 @@ STARTS = [
     ("no-dev-null-daemon", "@PROXY@", ["-D"], NO_NULL),
     ("no-dev-null-master-worker", "@PROXY@", ["-W", "-db"], NO_NULL),
     ("no-dev-null-quiet", "@PROXY@", ["-q", "-db"], NO_NULL),
+    # An address the machine does not have: an error worth another try, which a master reports too.
+    ("master-cli-address-not-local", "@PROXY@", ["-W", "-db", "-S", "192.0.2.1:18999"], []),
     ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
 ]
 
@@ -151,10 +155,7 @@ def starts(binaries, top):
     subprocess.run(["chattr", "+a", top / "append"], check=True)
     for name, config, args, wrapper in STARTS:
         # A port of its own: another program may hold the one of the cases above, which only check.
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        proxy = PROXY.replace(":8000", f":{port}")
+        proxy = PROXY.replace(":8000", f":{free_port()}")
         (top / "start.cfg").write_text(config.replace("@PROXY@", proxy).replace("@DIR@", str(top)))
         seen = []
         for binary in binaries.values():
@@ -179,6 +180,43 @@ def dangling_entry(binaries, top):
         status, output = launch([str(binary), "-c", "-f", "dangling.d"], top, None)
         seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
     return ("config-directory-dangling-entry", seen)
+
+
+def reload_with_environment(binaries, top):
+    """A master and its worker with an entry which `setenv()` refuses to restore, over one reload."""
+    seen = []
+    for binary in binaries.values():
+        (top / "reload.cfg").write_text(PROXY.replace(":8000", f":{free_port()}"))
+        read, write = os.pipe()
+        child = os.fork()
+        if child == 0:
+            os.chdir(top)
+            os.dup2(write, 1)
+            os.dup2(write, 2)
+            argv = [str(binary), "-W", "-db", "-f", "reload.cfg"]
+            words = (ctypes.c_char_p * (len(argv) + 1))(*[a.encode() for a in argv], None)
+            entries = (ctypes.c_char_p * 3)(b"=x", b"A=1", None)
+            ctypes.CDLL(None).execve(argv[0].encode(), words, entries)
+            os._exit(99)
+        os.close(write)
+        for number in (signal.SIGUSR2, signal.SIGTERM):
+            time.sleep(1)
+            os.kill(child, number)
+        output = b""
+        while chunk := os.read(read, 65536):
+            output += chunk
+        os.close(read)
+        status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+        # Master and worker write at the same time: only the lines about the environment have an order.
+        lines = [line for line in output.split(b"\n") if b"env" in line]
+        seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", b"\n".join(lines))))
+    return ("environ-no-name-master-worker", seen)
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 def paths_of_starts(top):
@@ -293,7 +331,7 @@ def main():
             status, output = launch([*wrapper, str(binary), *words], top, None)
             seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
         differ += report(name, seen)
-        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), dangling_entry(binaries, top), *command_lines(binaries, top)]:
+        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), dangling_entry(binaries, top), reload_with_environment(binaries, top), *command_lines(binaries, top)]:
             differ += report(name, seen)
     finally:
         shutil.rmtree(top, ignore_errors=True)
