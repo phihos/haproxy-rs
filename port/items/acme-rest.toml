@@ -1,5 +1,5 @@
 title = "ACME: messages, an https directory, and tasks which wait"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["acme-dns"]
 touches = ["crates/hap-proxy/src/acme/", "crates/hap-config/src/sections/acme.rs"]
