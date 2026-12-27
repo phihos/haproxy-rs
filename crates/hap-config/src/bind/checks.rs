@@ -750,10 +750,6 @@ impl BindLine {
     pub(crate) fn unserved(&self) -> Vec<&'static str> {
         let settings = [
             (self.tls_asks(|t| t.npn.is_some()), "bind npn"),
-            (
-                self.quic_transport && self.tls.enabled && self.tls.generate_certificates,
-                "bind generate-certificates",
-            ),
             (self.tls_asks(|t| t.ktls), "bind ktls"),
             (
                 self.tls.enabled

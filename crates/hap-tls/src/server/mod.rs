@@ -1091,11 +1091,9 @@ impl Server {
         let client = self.client(hello);
         // `generate-certificates`, for a name that no certificate has. The
         // key is that of the default one, whichever the client can use.
-        // Not on QUIC, where the configuration is refused at the start.
         let generated_one = self
             .generator
             .as_ref()
-            .filter(|_| !quic)
             .zip(server_name)
             .map(|(generator, name)| (generator, name.to_ascii_lowercase()))
             .filter(|(_, name)| !select::named(&self.names, &kind, name, client))
@@ -1344,8 +1342,11 @@ impl Server {
         config.max_fragment_size = self.max_fragment.filter(|_| !quic);
         // The server's order; without a common one there is none, where
         // rustls would refuse the handshake.
+        // The context which C makes for a generated certificate does not
+        // answer ALPN, without which a QUIC connection comes to nothing.
         config.alpn_protocols = hello
             .alpn()
+            .filter(|_| !(quic && generated_key.is_some()))
             .and_then(|offered| {
                 let offered: Vec<&[u8]> = offered.collect();
                 context
