@@ -451,7 +451,7 @@ impl Handle {
             return Taken::Failed;
         };
         // The buffer is being filled up first.
-        if stream.refill {
+        if stream.refill && !over {
             return Taken::Nothing;
         }
         let held = message.used();
