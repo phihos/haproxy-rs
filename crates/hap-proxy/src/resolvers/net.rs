@@ -8,16 +8,18 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::os::linux::net::SocketAddrExt;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use hap_config::proxy::server::Server;
 use hap_core::addr::Address;
-use hap_net::ConnectOptions;
+use hap_net::{ConnectOptions, Transport};
 use hap_tls::client::Client;
 use socket2::SockRef;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, Interest, ReadBuf};
 use tokio::net::{TcpStream, UdpSocket, UnixDatagram, UnixStream};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, spawn_local};
@@ -517,8 +519,9 @@ async fn close_idle(stream: Rc<Stream>) {
 trait Duplex: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Duplex for T {}
 
-/// The connection of a server with such a line, once what is said first has
-/// been.
+/// The connection of a server with such a line. `timeout resolve` bounds the
+/// connection and what comes before the handshake, which is part of the
+/// session: its queries wait for it.
 async fn connect_as_asked(how: &Secured) -> io::Result<Box<dyn Duplex>> {
     let refused = |_| io::Error::from(io::ErrorKind::ConnectionRefused);
     let connecting = hap_net::connect(&how.address, how.port, &how.options).map_err(refused)?;
@@ -532,20 +535,80 @@ async fn connect_as_asked(how: &Secured) -> io::Result<Box<dyn Duplex>> {
     };
     let mut prepared = client.connect(name.as_deref());
     prepared.offer();
-    let mut transcript = hap_net::Transcript::default();
-    let done = transport
-        .connect_tls(
-            prepared.config.clone(),
-            prepared.name.clone(),
-            &mut transcript,
-        )
-        .await;
-    if done.is_err() {
-        prepared.failed();
-        return Err(io::ErrorKind::ConnectionAborted.into());
+    let handshake = async move {
+        let mut transcript = hap_net::Transcript::default();
+        let done = transport
+            .connect_tls(
+                prepared.config.clone(),
+                prepared.name.clone(),
+                &mut transcript,
+            )
+            .await;
+        if done.is_err() {
+            prepared.failed();
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        transport.set_tls_guard(Box::new(permit));
+        Ok(transport)
+    };
+    Ok(Box::new(Handshaking::Under(Box::pin(handshake))))
+}
+
+/// A connection whose handshake whoever first reads or writes carries on.
+enum Handshaking {
+    Under(Pin<Box<dyn Future<Output = io::Result<Transport>>>>),
+    Done(Box<Transport>),
+    Failed,
+}
+
+impl Handshaking {
+    fn poll_done(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<&mut Transport>> {
+        if let Handshaking::Under(handshake) = self {
+            match ready!(handshake.as_mut().poll(cx)) {
+                Ok(transport) => *self = Handshaking::Done(Box::new(transport)),
+                Err(error) => {
+                    *self = Handshaking::Failed;
+                    return Poll::Ready(Err(error));
+                }
+            }
+        }
+        Poll::Ready(match self {
+            Handshaking::Done(transport) => Ok(transport),
+            _ => Err(io::ErrorKind::ConnectionAborted.into()),
+        })
     }
-    transport.set_tls_guard(Box::new(permit));
-    Ok(Box::new(transport))
+}
+
+impl AsyncRead for Handshaking {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let transport = ready!(self.get_mut().poll_done(cx))?;
+        Pin::new(transport).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Handshaking {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let transport = ready!(self.get_mut().poll_done(cx))?;
+        Pin::new(transport).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let transport = ready!(self.get_mut().poll_done(cx))?;
+        Pin::new(transport).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let transport = ready!(self.get_mut().poll_done(cx))?;
+        Pin::new(transport).poll_shutdown(cx)
+    }
 }
 
 async fn connect(stream: &Stream) -> io::Result<Box<dyn Duplex>> {

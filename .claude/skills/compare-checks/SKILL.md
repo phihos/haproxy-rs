@@ -68,6 +68,9 @@ look at what it printed when a case is new.
 - Two `http-check send` in one ruleset without a `connect` between make `-c` of the reference crash after its alert.
 - `expect custom` and http-check lines in a frontend inheriting a check from `defaults` crash it too.
 
+- The `PATH` of an external check is empty: a script which names `sleep`, `mkdir`
+  or `env` without their directory runs none of it and still "passes". Both
+  proxies run at once, so what a script remembers goes under `$PPID`.
 - External checks as root fail with "No such file or directory" in the reference: it chroots by default. Say
   `chroot /` in `global`.
 - The reason in brackets after a failed check is whatever `errno` still holds: "(Message too long)" comes and goes
