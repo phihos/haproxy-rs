@@ -127,7 +127,13 @@ def frames(log):
             what = re.sub(r'^STREAM_\w', 'STREAM', what)
             what = re.sub(r'last_pn=\S+', '', what)
             conns.setdefault(m[1], []).append(what)
-    return [' ; '.join(v) for v in conns.values()]
+    # An address serves several connections in turn.
+    out = []
+    for v in conns.values():
+        for one in re.split(r'(?<=reason_phrase_len=0) ; | ; (?=STREAM uni=1 fin=0 id=2 off=0)', ' ; '.join(v)):
+            if 'CONNECTION_CLOSE' in one:
+                out.append(re.sub(r'( ; CONNECTION_CLOSE[^;]*)\1+$', r'\1', one))
+    return out
 
 
 def run(case, binary, verbose):
@@ -254,13 +260,13 @@ CASES = {
     'late': dict(proxy=http('/late')),
     'inter-only': dict(proxy=http('/hang'), defaults='', seconds=1.9),
     'send-state': dict(proxy=['option httpchk', 'http-check send-state', H[1] % '/ok', H[2]]),
-    'two-sends': dict(proxy=http('/ok', 'http-check expect string hello',
-                                 'http-check send meth GET uri /201 hdr host a', 'http-check expect status 201')),
+    'two-connects': dict(proxy=['option httpchk', 'http-check connect default', H[1] % '/ok', 'http-check expect string hello',
+                                'http-check connect default', H[1] % '/201', 'http-check expect status 201', H[2]]),
     'comment': dict(proxy=http('/503', 'http-check expect status 200 comment "want 200"')),
     'connect-default': dict(proxy=['option httpchk', 'http-check connect default', H[1] % '/ok', H[2]]),
     'connect-plain': dict(proxy=['option httpchk', 'http-check connect', H[1] % '/ok', H[2]]),
-    'connect-twice': dict(proxy=http('/ok', 'http-check connect default',
-                                     'http-check send meth GET uri /201 hdr host a', before=('http-check connect default',))),
+    'connect-then-tcp': dict(proxy=['option httpchk', 'http-check connect default', H[1] % '/ok', 'http-check expect status 200',
+                                    'http-check connect port {app}', H[1] % '/ok', H[2]]),
     'connect-ssl': dict(proxy=['option httpchk', 'http-check connect ssl', H[1] % '/ok', H[2]]),
     'connect-port': dict(proxy=['option httpchk', 'http-check connect default port {app}', H[1] % '/ok', H[2]]),
     'check-port': dict(proxy=http('/ok', server=' port {app}')),

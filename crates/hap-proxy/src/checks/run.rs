@@ -599,6 +599,13 @@ impl<'a, R: Recorder> Run<'a, R> {
         Some(Flow::Next)
     }
 
+    /// Counts a handshake of the check among those of its server: a check
+    /// takes no session over (`CO_FL_SSL_NO_CACHED_INFO`).
+    fn count_handshake(&self, done: bool) {
+        let (backend, server) = (self.ctx.backend, self.ctx.server);
+        tls::count_handshake(self.shared, backend, server, done.then_some(false));
+    }
+
     /// The server's port for a `connect` step.
     fn port(&mut self, connect: &Connect, server_port: u16) -> u16 {
         let settings = &self.backend().servers[self.ctx.server].settings;
@@ -1027,6 +1034,11 @@ impl<'a, R: Recorder> Run<'a, R> {
                     },
                     _ => Fault::default(),
                 };
+                // TLS is begun with the connection in C, and counts the
+                // failure as one of its handshake.
+                if tls {
+                    self.count_handshake(false);
+                }
                 self.failed(fault, false);
                 return Flow::Stop;
             }
@@ -1071,6 +1083,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             let handshake = connection.connect_tls(config, with.name.clone(), &mut transcript);
             match timeout_at(self.deadline, handshake).await {
                 Ok(Ok(())) => {
+                    self.count_handshake(true);
                     connection.set_tls_guard(Box::new(permit));
                     self.secure = true;
                     // For the expressions of the rules which follow.
@@ -1088,6 +1101,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                         connection.set_linger_risk(false);
                     }
                     with.failed();
+                    self.count_handshake(false);
                     let fault = match &error {
                         HandshakeError::Tls { error, .. } => tls_fault(Some(error)),
                         _ => tls_fault(None),
@@ -1230,6 +1244,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                         errno: None,
                     }
                 } else {
+                    self.count_handshake(false);
                     tls_fault(broken.tls.as_ref())
                 };
                 self.failed(fault, false);
@@ -1240,9 +1255,11 @@ impl<'a, R: Recorder> Run<'a, R> {
         let negotiated = shaken.tls().and_then(|t| t.negotiated_cipher_suite());
         if with.unwanted.is_some() && negotiated.map(|s| s.suite()) == with.unwanted {
             with.failed();
+            self.count_handshake(false);
             self.failed(tls_fault(None), false);
             return Flow::Stop;
         }
+        self.count_handshake(true);
         self.ctx.local = shaken.local_address();
         self.ctx.server_tls = Some(with.data(Handshake {
             sent: &shaken.transcript.sent,

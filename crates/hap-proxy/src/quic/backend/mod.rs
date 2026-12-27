@@ -657,8 +657,7 @@ impl Shaken {
             return;
         };
         let peer = quic.peer_address();
-        let code = Code::H3_NO_ERROR.0;
-        quic.close(ConnectionError::application(code));
+        quic.close(ConnectionError::transport(0));
         self.conn.flush(now(shared));
         send(
             shared,

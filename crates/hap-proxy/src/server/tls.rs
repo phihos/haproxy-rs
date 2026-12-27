@@ -1035,22 +1035,26 @@ impl Attempt {
         Some(data)
     }
 
-    /// The handshakes of the backend and the server, and the keys made
-    /// (`ssl_sock_update_counters()`).
     fn count(&self, resumed: Option<bool>) {
-        let state = &self.shared.states[self.backend];
-        for counters in [&state.back, &state.servers[self.server].counters] {
-            let mut counters = counters.lock();
-            match resumed {
-                None => counters.ssl_failed_handshakes += 1,
-                Some(true) => counters.ssl_reused_sessions += 1,
-                Some(false) => counters.ssl_sessions += 1,
-            }
+        count_handshake(&self.shared, self.backend, self.server, resumed);
+    }
+}
+
+/// The handshakes of the backend and the server, and the keys made
+/// (`ssl_sock_update_counters()`): `resumed` is `None` for one which failed.
+pub(crate) fn count_handshake(shared: &Shared, backend: usize, server: usize, resumed: Option<bool>) {
+    let state = &shared.states[backend];
+    for counters in [&state.back, &state.servers[server].counters] {
+        let mut counters = counters.lock();
+        match resumed {
+            None => counters.ssl_failed_handshakes += 1,
+            Some(true) => counters.ssl_reused_sessions += 1,
+            Some(false) => counters.ssl_sessions += 1,
         }
-        if resumed == Some(false) {
-            let now = self.shared.clock.now();
-            self.shared.totals.lock().ssl_be_key_rate.count(now);
-        }
+    }
+    if resumed == Some(false) {
+        let now = shared.clock.now();
+        shared.totals.lock().ssl_be_key_rate.count(now);
     }
 }
 
