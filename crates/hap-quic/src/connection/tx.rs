@@ -177,7 +177,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 Space::Handshake => self.handshake.is_some(),
                 Space::Application => {
                     self.one_rtt.is_some()
-                        && (self.state >= State::Complete || self.immediate_close)
+                        && (self.state >= State::Complete
+                            || self.immediate_close
+                            || self.early_ready())
                 }
             };
             if !has_keys {

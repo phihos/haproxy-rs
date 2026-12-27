@@ -99,6 +99,17 @@ impl Client for H3Client {
         (request, response)
     }
 
+    /// The connection's task reads for the handshake; what ends the
+    /// connection ends the wait.
+    async fn handshake_done(&mut self, early: &hap_net::EarlyData) -> bool {
+        let (mut request, _) = self.split();
+        tokio::select! {
+            biased;
+            () = early.completed() => true,
+            () = request.gone(None) => false,
+        }
+    }
+
     fn keeps_alive(&self) -> bool {
         true
     }

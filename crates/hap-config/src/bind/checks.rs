@@ -751,10 +751,6 @@ impl BindLine {
         let settings = [
             (self.tls_asks(|t| t.npn.is_some()), "bind npn"),
             (
-                self.quic_transport && self.tls_asks(|t| t.early_data),
-                "bind allow-0rtt",
-            ),
-            (
                 self.quic_transport && self.tls.enabled && self.tls.generate_certificates,
                 "bind generate-certificates",
             ),

@@ -18,7 +18,7 @@ use hap_config::global::Global;
 use hap_config::proxy::options::Flags;
 use hap_core::freq::tick;
 use hap_http::h3::{self, Code};
-use hap_net::{Datagrams, Transcript};
+use hap_net::{Datagrams, EarlyData, Transcript};
 use hap_quic::connection::accept::Initial;
 use hap_quic::connection::{Accept, Config, Connection, Event, Phase, State as Handshake, Streams};
 use hap_quic::error::{CONNECTION_REFUSED, NO_ERROR};
@@ -27,6 +27,7 @@ use hap_quic::streams::{Elasticity, Load, Mux, Settings as MuxSettings};
 use hap_quic::transport_params::{LocalSettings, TransportParameters};
 use hap_quic::{Cid, ConnectionError, Side};
 use hap_stick::Event as Counted;
+use hap_tls::connection::Early;
 use rustls::HandshakeKind;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::{spawn_local, yield_now};
@@ -87,6 +88,9 @@ pub(crate) struct Conn {
     pub(super) silent: bool,
     /// The TTL which `silent-drop` wants a TCP connection left with.
     pub(super) drop_ttl: u8,
+    /// The counts of a connection which ended with requests still at work:
+    /// they are left when the last of them is.
+    pub(super) held: Option<(Admitted, Permit)>,
     /// Datagrams which are to leave.
     pub(super) out: Vec<Vec<u8>>,
     /// When the pacer lets more go.
@@ -394,6 +398,10 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     session::count(shared, &session);
     session.counters.count(Counted::Session, shared.clock);
     session::count_mux(shared, &session, 3);
+    // Its rules have seen nothing of the early data yet; the requests do.
+    if quic.early_ready() {
+        serve_early(&mut session);
+    }
 
     let peer_uni = quic.peer_parameters().initial_max_streams_uni;
     let hq = quic
@@ -408,6 +416,20 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
             Taken::Refused
         }
     }
+}
+
+/// The connection is served while its handshake goes on: the requests say so,
+/// and may wait for its end (`qcc_init()`, `qcc_recv()`: `CO_FL_EARLY_SSL_HS`
+/// and `CO_FL_EARLY_DATA`).
+fn serve_early(session: &mut Session) {
+    let early = Arc::<EarlyData>::default();
+    if let Some(data) = session.tls.as_mut() {
+        Rc::make_mut(data).early = Some(Early {
+            complete: early.complete.clone(),
+            stays: true,
+        });
+    }
+    session.early = Some(early);
 }
 
 /// Starts HTTP/3 on the streams `mux` of a client's connection, whose peer
@@ -509,6 +531,9 @@ struct Task {
     timeouts: Timeouts,
     sending: Sending,
     complete: bool,
+    /// Of a connection which is served with early data: whoever waits for
+    /// the handshake is told of it.
+    early: Option<Arc<EarlyData>>,
     /// A handshake which ended with an alert has been counted.
     alerted: bool,
     /// A limit keeps the connection from being accepted; when to look again,
@@ -567,7 +592,12 @@ impl Task {
                     }
                     self.complete = true;
                     self.handshake.leave();
-                    self.unaccepted.enter();
+                    if let Some(early) = &self.early {
+                        early.finish();
+                    }
+                    if conn.app.is_none() {
+                        self.unaccepted.enter();
+                    }
                 }
                 Event::PeerClosed(error) => {
                     if !error.application {
@@ -593,7 +623,12 @@ impl Task {
         if quic.state() != Handshake::Initial {
             self.half_open.leave();
         }
-        if self.complete && conn.app.is_none() && quic.phase() == Phase::Open {
+        let early = !self.complete && quic.early_ready();
+        if (self.complete || early) && conn.app.is_none() && quic.phase() == Phase::Open {
+            // `quic_accept_push_qc()`
+            if early {
+                self.unaccepted.enter();
+            }
             // What ends the handshake leaves before the connection is looked
             // at further.
             conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
@@ -817,6 +852,7 @@ impl Task {
                 self.retry = wait.map(|w| Instant::now() + w);
             }
             Taken::Accepted(app, admitted) => {
+                self.early = app.session.early.clone();
                 self.unaccepted.leave();
                 self.slot = Some(admitted);
                 self.active = Instant::now();
@@ -875,11 +911,14 @@ impl Task {
     }
 
     /// Takes the connection out of the table.
-    fn forget(&self) {
+    fn forget(&mut self) {
         let mut conn = self.link.borrow_mut();
         conn.gone = true;
         if let Some(app) = conn.app.as_mut() {
             app.abandon();
+            if app.attached > 0 {
+                conn.held = self.slot.take().zip(self.tls.take());
+            }
         }
         let mut table = self.new.shared.quic.table.lock();
         table.remove(&self.new.cid);
@@ -908,6 +947,7 @@ pub(super) async fn run(
         closing: None,
         silent: false,
         drop_ttl: 0,
+        held: None,
         out: Vec::new(),
         pace: None,
         paced: 0,
@@ -937,6 +977,7 @@ pub(super) async fn run(
         timeouts: timeouts(&shared, new.proxy),
         sending: sending(&shared, new.proxy),
         complete: false,
+        early: None,
         alerted: false,
         full: false,
         retry: None,

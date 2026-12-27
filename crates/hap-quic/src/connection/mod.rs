@@ -14,7 +14,8 @@
 //! [`Streams`].
 //!
 //! A server takes 0-RTT packets if the [`ServerTls`] of [`Host::accept_tls`]
-//! allows early data; a client sends none yet. A client cannot follow a server
+//! allows early data, and may then answer before the handshake is complete
+//! ([`Connection::early_ready`]); a client sends none yet. A client cannot follow a server
 //! which switches to another version, as rustls has no way to: its
 //! `version_information` offers the version it uses and no other.
 
@@ -224,6 +225,8 @@ pub struct Connection<S: Streams, H: Host> {
     one_rtt: Option<OneRtt>,
     /// A server's keys for 0-RTT packets, if it takes them.
     early: Option<DirectionalKeys>,
+    /// The client's first datagram had a token which holds.
+    token_validated: bool,
     spaces: [PnSpace<S::Record>; 3],
     recovery: Recovery<space::Carried<S::Record>>,
     /// The payload of a datagram.
@@ -316,6 +319,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             now,
         );
         connection.validate_address_if(accept.validated);
+        connection.token_validated = accept.validated;
         connection
     }
 
@@ -427,6 +431,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             handshake: None,
             one_rtt: None,
             early: None,
+            token_validated: false,
             spaces: Default::default(),
             recovery,
             mtu,
@@ -468,6 +473,16 @@ impl<S: Streams, H: Host> Connection<S, H> {
 
     pub fn state(&self) -> State {
         self.state
+    }
+
+    /// A server takes 0-RTT data of an address which a token has validated:
+    /// it serves it, and answers, before the handshake is complete. Without a
+    /// token the data waits for the handshake (`QUIC_FL_CONN_NO_TOKEN_RCVD`).
+    pub fn early_ready(&self) -> bool {
+        self.side == Side::Server
+            && self.early.is_some()
+            && self.token_validated
+            && self.state < State::Complete
     }
 
     pub fn phase(&self) -> Phase {

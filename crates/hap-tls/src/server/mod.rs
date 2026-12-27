@@ -1074,7 +1074,8 @@ impl Server {
         server_name: Option<&[u8]>,
         received: &[u8],
     ) -> Result<(Chosen, bool), Refusal> {
-        self.choose_for(hello, server_name, true, None, Asked::of(received))
+        let asked = Asked::of(received);
+        self.choose_for(hello, server_name, true, Some(received), asked)
     }
 
     fn choose_for(
@@ -1377,7 +1378,8 @@ impl Server {
             .zip(received.and_then(crate::hello::client_hello))
             .filter(|(_, hello)| crate::hello::offers_tls13(hello));
         if let Some((most, _)) = &early {
-            config.max_early_data_size = *most;
+            // QUIC has its own limit: the flow control of the streams.
+            config.max_early_data_size = if quic { u32::MAX } else { *most };
         }
         config.session_storage = Arc::new(resume::View {
             sessions: self.sessions.clone(),
@@ -1394,6 +1396,11 @@ impl Server {
                 lifetime: self.sessions.lifetime(),
                 allowed,
             });
+        }
+        // With `no-tls-tickets` C's QUIC connections are never resumed, unlike
+        // those over TCP.
+        if quic && !context.tickets {
+            config.send_tls13_tickets = 0;
         }
         let verifies = context.verify != Verify::None;
         if let Some(hello) = received.and_then(crate::hello::client_hello)

@@ -84,7 +84,7 @@ pub(crate) struct LateOutcome {
 /// `default_quic_ciphersuites` and `default_quic_curves`.
 const QUIC_SUITES: &[u8] = b"TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:\
 TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_CCM_SHA256";
-const QUIC_CURVES: &[u8] = b"X25519:P-256:P-384:P-521:X25519MLKEM768";
+pub(crate) const QUIC_CURVES: &[u8] = b"X25519:P-256:P-384:P-521:X25519MLKEM768";
 
 /// Clients by whom they are for: a commit makes them anew and a server added
 /// at run time has its own put in.

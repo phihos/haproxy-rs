@@ -16,6 +16,7 @@ use hap_tls::store::{CaFile, CertificateData};
 
 use super::{Tls, forward_key};
 use crate::server::tls::Clients;
+use crate::server::tls::QUIC_CURVES;
 
 /// `bufsize` below which C does not offer HTTP/2 on its own.
 const HTTP2_BUFFER: u32 = 16384;
@@ -64,6 +65,7 @@ fn context<'a, 'c: 'a>(
     entry: Option<&'a BindTls>,
     versions: (bool, bool),
     alpn: &'a [Vec<u8>],
+    quic: bool,
 ) -> ContextSpec<'a> {
     let text = |of: fn(&BindTls) -> &Option<Vec<u8>>| {
         entry
@@ -80,7 +82,11 @@ fn context<'a, 'c: 'a>(
         tls13: versions.1,
         ciphers: text(|t| &t.ciphers),
         ciphersuites: text(|t| &t.ciphersuites),
-        groups: text(|t| &t.curves).or_else(|| text(|t| &t.ecdhe)),
+        // A QUIC line has `default_quic_curves` of its own, which have no
+        // tuples: no client is asked for another key share.
+        groups: text(|t| &t.curves)
+            .or_else(|| text(|t| &t.ecdhe))
+            .or(quic.then_some(QUIC_CURVES)),
         sigalgs: text(|t| &t.sigalgs),
         client_sigalgs: text(|t| &t.client_sigalgs),
         alpn,
@@ -154,7 +160,14 @@ impl ServedLine<'_> {
             data,
             name,
             filters,
-            context: context(ca_file, tls, entry, versions, &alpn),
+            context: context(
+                ca_file,
+                tls,
+                entry,
+                versions,
+                &alpn,
+                self.bind.quic_transport,
+            ),
         })
     }
 }
@@ -191,7 +204,7 @@ fn line(
             data,
             name: &instance.entry.path,
             filters: &instance.entry.filters,
-            context: context(&ca_file, tls, *entry, versions, alpn),
+            context: context(&ca_file, tls, *entry, versions, alpn, bind.quic_transport),
         });
     }
     let keys = match &tls.ticket_keys {
@@ -211,7 +224,14 @@ fn line(
     let spec = LineSpec {
         instances,
         names: &tls.sni,
-        line: context(&ca_file, tls, None, bind.tls_versions(None), &line_alpn),
+        line: context(
+            &ca_file,
+            tls,
+            None,
+            bind.tls_versions(None),
+            &line_alpn,
+            bind.quic_transport,
+        ),
         strict_sni: tls.strict_sni,
         ignore_ca: tls.ca_ignore_errors,
         ignore_crt: tls.crt_ignore_errors,

@@ -423,6 +423,7 @@ pub(crate) async fn serve(
         closing: None,
         silent: false,
         drop_ttl: 0,
+        held: None,
         out: Vec::new(),
         pace: None,
         paced: 0,

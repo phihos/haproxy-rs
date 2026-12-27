@@ -916,6 +916,16 @@ async fn hold_request<'a, C: Client>(
             if let Some(early) = stream.session.early.clone()
                 && !client.handshake_done(&early).await
             {
+                // C: the rule is run once more, to end it, and still yields.
+                let shared = stream.shared.clone();
+                crate::log::proxy_event(
+                    &shared,
+                    &shared.proxies[stream.backend],
+                    // LOG_WARNING
+                    4,
+                    "Internal error: action yields while it is  no long allowed for the \
+                     http-request actions.",
+                );
                 return Err(Intercept::Error(500, *b"IR"));
             }
             Ok(())

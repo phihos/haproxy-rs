@@ -152,7 +152,8 @@ impl EarlyData {
         }
     }
 
-    fn finish(&self) {
+    /// The handshake has ended: those which wait for it go on.
+    pub fn finish(&self) {
         self.complete.store(true, Ordering::Release);
         self.completed.notify_waiters();
     }
