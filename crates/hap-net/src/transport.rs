@@ -406,17 +406,17 @@ impl Transport {
         Probe { options, ending }
     }
 
-    /// `silent-drop`: closes without the peer learning of it. With a `ttl` of
-    /// 0 the socket is put into repair mode, which needs privileges; else, or
-    /// failing that, the reset it sends lives for `ttl` hops.
-    pub fn silent_drop(mut self, ttl: u8) {
+    /// What `silent-drop` does to a socket which stays in use: it is put in
+    /// repair mode where `ttl` is 0 and that is allowed, which is then true and
+    /// nothing leaves it any more, or else its packets live `ttl` hops.
+    pub fn mute(&mut self, ttl: u8) -> bool {
         let fd = self.as_raw_fd();
         if !self.inet {
-            return;
+            return false;
         }
         if ttl == 0 && sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_REPAIR, 1).is_ok() {
             self.linger_risk = false;
-            return;
+            return true;
         }
         let socket = SockRef::from(self.socket());
         let hops = u32::from(ttl.max(1));
@@ -430,6 +430,14 @@ impl Transport {
             None => {}
         }
         self.linger_risk = true;
+        false
+    }
+
+    /// `silent-drop`: closes without the peer learning of it. With a `ttl` of
+    /// 0 the socket is put into repair mode, which needs privileges; else, or
+    /// failing that, the reset it sends lives for `ttl` hops.
+    pub fn silent_drop(mut self, ttl: u8) {
+        self.mute(ttl);
     }
 
     /// Waits until there is something to read, or the peer has closed.

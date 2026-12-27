@@ -875,7 +875,7 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome, haterm: bool) {
     if let Outcome::Drop(ttl) = outcome {
         conn.silent_drop = Some(ttl);
     }
-    let usable = !conn.goaway_failed && conn.silent_drop.is_none();
+    let usable = !conn.goaway_failed;
     if let Some(stream) = conn.streams.get(&sid)
         && usable
         && stream.state != State::Closed

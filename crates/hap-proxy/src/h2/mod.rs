@@ -301,6 +301,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     }
     // A PING has just been put among the output: its timer is already set.
     let mut pinged = false;
+    // `silent-drop` has put the socket in repair mode.
+    let mut repaired = false;
     let turned = !mute
         && loop {
             let mut events = Events::default();
@@ -340,6 +342,15 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
             }
             if link.borrow().turn == Turn::Now {
                 break true;
+            }
+            // Ahead of what the stream which was dropped still has to say. In
+            // repair mode that fails to be written, which ends the connection
+            // at once; else it goes on.
+            let dropped = link.borrow_mut().silent_drop.take();
+            if let Some(ttl) = dropped {
+                let mut transport = reader.unsplit(writer);
+                repaired = transport.mute(ttl);
+                (reader, writer) = tokio::io::split(transport);
             }
             let (log_errors, preface_seen) = (config.log, link.borrow().preface_seen);
             let mut lines = 0;
@@ -405,7 +416,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     aborted = true;
                     conn.abort_streams(conn.phase == Phase::Failed);
                 }
-                if conn.silent_drop.is_some() {
+                if repaired {
                     break false;
                 }
                 let over = closed
@@ -555,18 +566,19 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
         crate::rhttp::attached(&shared, &session, *attach, transport, conn, demux, output);
         return;
     }
+    let mut transport = reader.unsplit(writer);
+    if repaired {
+        // In repair mode C closes it when its socket is looked at again.
+        flush_counts(&shared, session.frontend, &link);
+        let _ = transport.readable().await;
+    }
     if attach.is_none() {
         let mut conn = link.borrow_mut();
         conn.counts[h2::OPEN_CONNECTIONS] -= 1;
     }
     flush_counts(&shared, session.frontend, &link);
-    let ttl = link.borrow().silent_drop;
-    let mut transport = reader.unsplit(writer);
-    if let Some(ttl) = ttl {
-        // Nothing is said and nothing is reset: in C the connection stays,
-        // mute, until its time is up.
-        sleep(client.unwrap_or(Duration::from_secs(10))).await;
-        transport.silent_drop(ttl);
+    if repaired {
+        // In repair mode nothing is said as it closes.
         return;
     }
     let _ = transport.shutdown().await;
