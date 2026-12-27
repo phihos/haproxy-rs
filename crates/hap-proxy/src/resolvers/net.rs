@@ -528,11 +528,14 @@ async fn close_idle(stream: Rc<Stream>) {
 trait Duplex: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Duplex for T {}
 
+/// A handshake which is still to be waited for.
+type Shaking = Pin<Box<dyn Future<Output = io::Result<Box<dyn Duplex>>>>>;
+
 /// A connection which has been made, and the handshake it is still to have.
 enum Made {
     Open(Box<dyn Duplex>),
     /// Not bounded in time: C takes the connection for established.
-    Secure(Pin<Box<dyn Future<Output = io::Result<Box<dyn Duplex>>>>>),
+    Secure(Shaking),
 }
 
 /// The connection of a server with such a line, up to the handshake.
@@ -677,10 +680,7 @@ impl<D: Deliver> Connection<D> {
     /// Waits for a handshake. Nothing is on the wire meanwhile, so the queries
     /// stay, for the next connection too. One which has waited as long as an
     /// answer may take gives its place up, which differs from C.
-    async fn shake(
-        &mut self,
-        mut handshake: Pin<Box<dyn Future<Output = io::Result<Box<dyn Duplex>>>>>,
-    ) -> Result<Option<Box<dyn Duplex>>, End> {
+    async fn shake(&mut self, mut handshake: Shaking) -> Result<Option<Box<dyn Duplex>>, End> {
         let now = Instant::now();
         for (_, since) in &mut self.unsent {
             *since = now;
