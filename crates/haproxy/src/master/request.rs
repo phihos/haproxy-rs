@@ -153,10 +153,12 @@ impl Session {
                 command[after] = b' ';
             }
         }
+        // A word ends at a zero byte, as C's strings do.
         let word = |at: usize| {
-            words
+            let word = words
                 .get(at)
-                .map_or(&[][..], |&(start, end)| &command[start..end])
+                .map_or(&[][..], |&(start, end)| &command[start..end]);
+            word.split(|&c| c == 0).next().unwrap_or_default()
         };
         if let Some(last) = words.len().checked_sub(1)
             && let Some(pattern) = word(last).strip_prefix(b"<<")
@@ -262,7 +264,14 @@ impl Session {
 
     /// Puts the commands which carry the session's settings in front of
     /// `command`, unless it is an empty line.
-    fn prefixed(&self, command: Vec<u8>, target: Option<i32>) -> Vec<u8> {
+    fn prefixed(&self, mut command: Vec<u8>, target: Option<i32>) -> Vec<u8> {
+        // C writes spaces over the zero bytes which end its words, and over
+        // those the client sent with them.
+        for byte in &mut command {
+            if *byte == 0 {
+                *byte = b' ';
+            }
+        }
         if command.len() <= 1 {
             return command;
         }
@@ -485,6 +494,18 @@ mod tests {
                     Some(7),
                     false
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn zero_bytes_go_on_as_spaces() {
+        let mut session = Session::new(AccessLevel::Admin);
+        assert_eq!(
+            steps(&mut session, "echo a\0 b;x\0\n"),
+            [
+                forward("echo a  b\n", None, false),
+                forward("x \n", None, false)
             ]
         );
     }
