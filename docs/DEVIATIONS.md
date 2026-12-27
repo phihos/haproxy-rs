@@ -50,6 +50,9 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 - An environment entry without `=` keeps a master's worker from starting in C, which goes on reporting `Unsupported env variable format`; ours leaves the entry alone and starts.
 - `-cc` with a variable whose value makes the condition longer than the argument: C reads behind the argument and may say `Line too long` or `Unmatched quote`; ours reads nothing there.
 - Ours differs in Lua's `req:data()` with nothing left, and in a TCP filter's `chn:set()` on a full buffer.
+- `debug dev` commands which take addresses of C's memory: `hex`, `sym`, `stream` and `task` answer as C does for an address it cannot read. `abort`, `bug`, `check`, `warn` and the watchdog's warning and panic
+  come without call trace or thread dump, and the watchdog watches only the threads which `debug dev loop` and `deadlock` block. `debug counters` lists only the conditions of `debug dev bug`, `warn` and `check`.
+  `debug dev close` leaves the end of a pipe at the number, `debug dev sched` makes at most 65536 entries at a time.
 
 ## Open work
 
