@@ -153,6 +153,8 @@ pub(crate) struct Conn {
     shutting: bool,
     out: Vec<Vec<u8>>,
     pace: Option<Instant>,
+    /// The pacer's wait which nothing but time ends.
+    held: Option<Instant>,
     /// The datagrams of the last turn the pacer counted, for `show quic`.
     paced: usize,
     /// [`Mux::freed`] when the streams were last looked at.
@@ -320,10 +322,21 @@ impl Conn {
         let Some(quic) = self.quic.quic() else {
             return;
         };
-        self.pace = transmit(quic, &mut self.out, time, |mux| {
+        // A mux which waits for the pacer is not woken by what arrives. One
+        // which began to wait during the handshake, when the round trip is
+        // only guessed, sends nothing new for a long while: what early data
+        // the server refused goes again first.
+        let held = self.held.is_some_and(|at| Instant::now() < at);
+        let pace = transmit(quic, &mut self.out, time, held, |mux| {
             *freed = mux.freed();
             streams.retain(|&id, s| s.held || mux.has(id));
         });
+        if held {
+            self.pace = self.held;
+        } else {
+            self.pace = pace;
+            self.held = pace.filter(|_| quic.state() < Handshake::Complete);
+        }
         if quic.stream_datagrams() > 0 {
             self.paced = quic.stream_datagrams();
         }
@@ -491,7 +504,9 @@ impl After {
         let Some(quic) = conn.quic.quic() else {
             return;
         };
-        let complete = quic.state() >= Handshake::Complete;
+        // The TLS stack of C ends its handshake also where the transport
+        // parameters have it close the connection.
+        let complete = quic.state() >= Handshake::Complete || quic.closed_quietly();
         // A connection which is over with no handshake and nothing refused
         // by TLS leaves no error behind.
         if (complete || over && quic.tls_error().is_some())
@@ -890,6 +905,7 @@ fn new_conn(shared: &Shared, place: Place, wire: Wire<host::Host>) -> Conn {
         shutting: false,
         out: Vec::new(),
         pace: None,
+        held: None,
         paced: 0,
         freed: 0,
         active: Instant::now(),
@@ -1134,7 +1150,8 @@ async fn run(
             }
             let out = std::mem::take(&mut conn.out);
             let phase = conn.quic.quic_ref().map_or(Phase::Dead, Connection::phase);
-            if phase != Phase::Open && !conn.gone {
+            let quiet = conn.quic.quic_ref().is_some_and(Connection::closed_quietly);
+            if phase != Phase::Open && !conn.gone && !quiet {
                 conn.abandon();
             }
             let deadline = timer(&shared, conn)
@@ -1152,7 +1169,8 @@ async fn run(
                 Phase::Closing | Phase::Draining => (conn.attached > 0).then_some(List::Closing),
                 Phase::Dead => None,
             });
-            let over = conn.silent || phase == Phase::Dead;
+            // Streams which were told nothing wait for their timeouts.
+            let over = conn.silent || phase == Phase::Dead && !(quiet && conn.attached > 0);
             (out, deadline, conn.listing.parked.take(), over)
         };
         if link.borrow().gone && !std::mem::replace(&mut announced, true) {

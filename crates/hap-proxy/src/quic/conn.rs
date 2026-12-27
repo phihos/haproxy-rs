@@ -127,7 +127,7 @@ fn flush(
     out: &mut Vec<Vec<u8>>,
     time: Time,
 ) -> Option<Instant> {
-    transmit(quic, out, time, |streams| {
+    transmit(quic, out, time, false, |streams| {
         if let Some(app) = app.as_mut() {
             app.forget_freed(streams);
         }
@@ -140,18 +140,21 @@ pub(super) fn transmit<H: hap_quic::connection::Host>(
     quic: &mut Connection<Mux, H>,
     out: &mut Vec<Vec<u8>>,
     time: Time,
+    held: bool,
     mut freed: impl FnMut(&Mux),
 ) -> Option<Instant> {
     let paced = quic.recovery().pacing();
     let mut pace = None;
     loop {
-        let limit = if paced {
+        let limit = if held {
+            0
+        } else if paced {
             quic.recovery().pace(time, 0) as usize
         } else {
             usize::MAX
         };
         let datagrams = quic.transmit(time, limit);
-        if paced {
+        if paced && !held {
             let sent = quic.stream_datagrams();
             quic.recovery().paced(sent as u32);
             if sent >= limit && quic.streams().wants_to_send() && quic.recovery().room() > 0 {

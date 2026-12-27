@@ -287,7 +287,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
             // limits once.
             Ok(peer) => self.store_peer(peer, early.is_none()),
             Err(ParameterError::Malformed) => self.alert(HANDSHAKE_FAILURE),
-            Err(ParameterError::Close(error)) => self.close(error),
+            Err(ParameterError::Close(error)) => {
+                self.quiet_close =
+                    early.is_some() && tls.is_early_data_accepted() && !self.immediate_close;
+                self.close(error);
+            }
         }
     }
 

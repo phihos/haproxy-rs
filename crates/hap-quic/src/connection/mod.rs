@@ -241,6 +241,8 @@ pub struct Connection<S: Streams, H: Host> {
     pending_bytes: usize,
     error: ConnectionError,
     immediate_close: bool,
+    /// The close is one which the streams are not told of.
+    quiet_close: bool,
     /// See [`Connection::stream_datagrams`].
     stream_datagrams: usize,
     /// The datagrams which arrived since the last CONNECTION_CLOSE and how
@@ -475,6 +477,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             pending_bytes: 0,
             error: ConnectionError::transport(crate::error::NO_ERROR),
             immediate_close: false,
+            quiet_close: false,
             stream_datagrams: 0,
             since_close: 0,
             close_every: 1,
@@ -500,6 +503,13 @@ impl<S: Streams, H: Host> Connection<S, H> {
             self.amplification.validated = true;
             self.recovery.path.validated = true;
         }
+    }
+
+    /// A server has taken early data and then allows less than was
+    /// remembered of it: the connection closes, and its streams wait on
+    /// (`quic_transport_params_store()` does not call `qc_notify_err()`).
+    pub fn closed_quietly(&self) -> bool {
+        self.quiet_close
     }
 
     pub fn side(&self) -> Side {
