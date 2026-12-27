@@ -52,6 +52,18 @@ renewed by what is read or written.
 - A QUIC server's HTTP check sends its request in C; a test server refuses one without a `host` header, which reads as
   "Socket error". Give `http-check send hdr host a` before concluding anything from a check over QUIC.
 
+## QUIC, TLS with peers of its own, `rhttp@`, load
+
+- `scripts/quic_checks.py [name-part] [-v]`: the reference as the QUIC server (its `quic` traces give the frames of each
+  check connection) in front of a scripted HTTP/1 application. `SEED=1 N=40 quic_checks.py random`. A case's `commands`
+  go to the CLI (`add server`). Stream chunk sizes of a long request and how many checks fit into the time differ.
+- `scripts/rhttp_checks.py BINARY`: a check before and after the device of a reverse connection has come and gone.
+- `scripts/quic_load.py`, `scripts/reuse_load.py` (TLS, FastCGI, peers which stall): the reference then ours per kind,
+  with memory and descriptors. `scripts/overload.py BINARY`: checks done beside slow servers under
+  `tune.max-checks-per-thread`; run it several times in turn, the reference's own figures move by a quarter.
+- `ssl_sess` and `ssl_failed_handshake` of a server count check handshakes too. A server added over the CLI takes another
+  path for almost every setting: compare the answer, the log and whether its checks pass.
+
 ## `observe` and how server connections end
 
 `scripts/observe_random.py SEED CASES` puts random `observe`/`retries`/`retry-on`/`on-error` settings in front of a
