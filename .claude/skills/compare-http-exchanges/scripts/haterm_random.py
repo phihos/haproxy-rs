@@ -118,7 +118,7 @@ def run(port, one):
     conn.close()
     # What never ends is compared by its start.
     out = normal(out)[:2 << 20]
-    if any(b"R=1" in h or b"R=2" in h for h, _ in requests):
+    if any(re.search(rb"R=[1-9]", h) for h, _ in requests):
         out = "%d bytes %r" % (len(out), out[:12])
     return out, end
 

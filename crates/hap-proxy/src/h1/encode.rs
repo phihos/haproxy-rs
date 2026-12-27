@@ -707,7 +707,7 @@ impl Writer {
         } else if last {
             // C's mux still waits for the next head and so shuts the
             // connection.
-            if response && ex.status < 200 {
+            if response && ex.status < 200 && (ex.status == 100 || ex.status >= 102) {
                 ex.want = Want::Close;
             }
             if self.chunked() && !(response && ex.bodyless_response) {
@@ -721,7 +721,7 @@ impl Writer {
 
     fn data(
         &mut self,
-        ex: &Exchange,
+        ex: &mut Exchange,
         data: &[u8],
         announced: u64,
         (last, later): (bool, bool),
@@ -766,6 +766,14 @@ impl Writer {
                     return Err(WriteError::Unwritable);
                 }
                 out.extend_from_slice(b"0\r\n\r\n");
+            }
+            // C's `h1_make_zero_copy()` marks the message done only where it
+            // has a length or chunks. A status below 100 has neither
+            // without `content-length`, so a last piece of its own leaves
+            // the connection to be shut.
+            let unframed = !has(self.flags, MsgFlags::CLEN) && !self.chunked();
+            if later && self.response() && ex.status < 100 && unframed {
+                ex.want = Want::Close;
             }
             self.progress = Progress::Done;
         }

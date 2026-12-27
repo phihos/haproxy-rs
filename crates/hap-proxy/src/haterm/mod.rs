@@ -427,7 +427,6 @@ fn head_of(
     params: &Params,
     exchange: &Exchange,
     waited: Option<Instant>,
-    multiplexed: bool,
 ) -> Vec<Block> {
     // `ultoa_o()` takes the `int` as an `unsigned long`.
     let code = (params.status as u64).to_string();
@@ -438,14 +437,8 @@ fn head_of(
         b"HTTP/1.1"
     };
     let flags = LineFlags::XFER_LEN | if with_length { LineFlags::CLEN } else { 0 };
-    let mut status = params.status as u16;
-    let mut reason: &[u8] = b"";
-    // To C's mux only 100 to 199 are interim, ours takes all below 200 so.
-    // The muxes of HTTP/2 and 3 refuse such a status.
-    if status < 100 && !multiplexed {
-        (status, reason) = (200, b"Other");
-    }
-    let mut blocks = vec![status_line(version, status, code.as_bytes(), reason, flags)];
+    let status = params.status as u16;
+    let mut blocks = vec![status_line(version, status, code.as_bytes(), b"", flags)];
     match params.keep_alive & 5 {
         1 => blocks.push(header("connection", "keep-alive")),
         4 => blocks.push(header("connection", "close")),
@@ -506,7 +499,7 @@ async fn respond<Q: Request, R: Response>(
             header("content-type", "text/plain"),
         ]
     } else {
-        head_of(stream, params, exchange, waited, response.multiplexed())
+        head_of(stream, params, exchange, waited)
     };
     let fits = blocks
         .into_iter()
