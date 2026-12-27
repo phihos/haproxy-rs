@@ -843,8 +843,12 @@ impl Stream<'_> {
             b'S' | b's' | b'P' if state == b'H' && self.status >= 500 && !self.response_refused => {
                 self.both(|c| c.failed_responses += 1);
             }
-            // Only analysers count it, none of which runs on a connect.
-            b'I' if state != b'C' => {
+            // Only analysers count it, none of which runs on a connect. Nor
+            // does one for a `mode tcp` backend which an HTTP stream could not
+            // be given to (`sw_failed`).
+            b'I' if state != b'C'
+                && (self.pipe.is_some() || self.shared.proxies[self.backend].mode == Mode::Http) =>
+            {
                 self.front(|c| c.internal_errors += 1);
             }
             _ => {}

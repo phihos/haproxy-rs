@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hap_config::proxy::options::Flags;
-use hap_config::proxy::{Mode, Proxy};
+use hap_config::proxy::{Caps, Mode, Proxy};
 use hap_http::message::Message;
 use hap_net::Transport;
 use hap_sample::Direction;
@@ -111,11 +111,19 @@ impl Drop for Pending {
                 .failed_requests += 1;
         }
         if let Some(backend) = self.backend {
-            let state = &shared.states[backend];
-            state.current.fetch_sub(1, Ordering::Relaxed);
-            if self.failed {
-                state.back.lock().client_aborts += 1;
-            }
+            shared.states[backend]
+                .current
+                .fetch_sub(1, Ordering::Relaxed);
+        }
+        // A `listen` has backend counters before a backend is chosen.
+        let counts = self.backend.or_else(|| {
+            let caps = shared.proxies[self.frontend].caps;
+            caps.contains(Caps::BE).then_some(self.frontend)
+        });
+        if self.failed
+            && let Some(backend) = counts
+        {
+            shared.states[backend].back.lock().client_aborts += 1;
         }
     }
 }
