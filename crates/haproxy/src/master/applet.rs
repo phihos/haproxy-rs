@@ -318,7 +318,8 @@ impl Applet {
                     out.extend(logs);
                 }
             }
-            // The prefixes are taken before a command gets here.
+            // A prefix written as `help` lists it, which only `@@ ` brings here.
+            ["@!<pid>"] | ["@master"] => {}
             _ => out.extend(usage(COMMANDS.iter().copied(), &words)),
         }
         true
