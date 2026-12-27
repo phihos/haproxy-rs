@@ -1243,9 +1243,12 @@ impl<'a, R: Recorder> Run<'a, R> {
                         code: Some("Connection refused"),
                         errno: None,
                     }
-                } else {
+                } else if broken.tls.is_some() || broken.alerted {
                     self.count_handshake(false);
                     tls_fault(broken.tls.as_ref())
+                } else {
+                    // A server which gave the connection up says no more.
+                    Fault::default()
                 };
                 self.failed(fault, false);
                 return Flow::Stop;

@@ -107,6 +107,8 @@ frontend f
     option http-buffer-request
     http-request set-var(txn.h) req.hdrs,regsub("\\r\\n","|",g)
     http-request set-var(txn.b) req.body
+    http-request reject if {{ path /reject }}
+    http-request silent-drop if {{ path /drop }}
     default_backend app
 backend app
     server a 127.0.0.1:{app}
@@ -144,7 +146,10 @@ def run(case, binary, verbose):
     with open(work + '/s.pem', 'w') as pem:
         pem.write(open(CERT + '.crt').read() + open(CERT + '.key').read())
     with open(work + '/front.cfg', 'w') as f:
-        f.write(FRONT.format(quic=quic, cert=work + '/s.pem', app=app.getsockname()[1]))
+        front_cfg = FRONT.format(quic=quic, cert=work + '/s.pem', app=app.getsockname()[1])
+        front_cfg = front_cfg.replace('    default_backend app\n', case.get('front', '') + '\n    default_backend app\n')
+        front_cfg = front_cfg.replace('traces\n', case.get('global_', '') + '\ntraces\n')
+        f.write(front_cfg)
     fill = dict(addr='quic4@127.0.0.1:%d' % quic, port=quic, app=app.getsockname()[1], work=work)
     config = '''global
     stats socket %s/s.sock level admin
@@ -172,6 +177,8 @@ defaults
     events = [(at, 'request') for at in case.get('requests', [])]
     if 'kill' in case:
         events.append((case['kill'], 'kill'))
+    if 'stop' in case:
+        events.append((case['stop'], 'stop'))
     answers = []
     stat = ''
     try:
@@ -179,6 +186,9 @@ defaults
             time.sleep(max(0, start + at - time.monotonic()))
             if what == 'kill':
                 front.kill()
+                continue
+            if what == 'stop':
+                front.send_signal(signal.SIGUSR1)
                 continue
             try:
                 with urllib.request.urlopen('http://127.0.0.1:%d/traffic' % front_bind, timeout=3) as r:
@@ -289,6 +299,15 @@ CASES = {
     'reuse-hang': dict(proxy=['option httpchk', H[1] % '/hang', H[2] + ' check-reuse-pool'], seconds=2.8),
     'reuse-max': dict(proxy=['option httpchk', H[1] % '/ok', H[2] + ' check-reuse-pool max-reuse 1'], seconds=2.5),
     'reuse-name': dict(proxy=['option httpchk', H[1] % '/ok', H[2] + ' check-reuse-pool sni str(a.example) check-pool-conn-name a.example'], requests=[0.7], seconds=1.3),
+    'reject': dict(proxy=http('/reject')),
+    'silent-drop': dict(proxy=http('/drop'), seconds=2.6),
+    'quic-reject': dict(proxy=http('/ok'), front='    quic-initial reject'),
+    'conn-reject': dict(proxy=http('/ok'), front='    tcp-request connection reject'),
+    'session-reject': dict(proxy=http('/ok'), front='    tcp-request session reject'),
+    'retry': dict(proxy=http('/ok'), front='    quic-initial send-retry'),
+    'no-streams': dict(proxy=http('/ok'), global_='    tune.quic.fe.stream.max-concurrent 0'),
+    'stopped-under-way': dict(proxy=http('/late'), stop=0.8, seconds=2.6),
+    'stopped': dict(proxy=http('/ok'), stop=0.8, seconds=2.0),
     'traffic': dict(proxy=http('/ok'), requests=[0.2, 0.9], seconds=1.4),
 }
 

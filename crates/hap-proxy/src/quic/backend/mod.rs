@@ -154,6 +154,8 @@ pub(crate) struct Conn {
     /// It is to be closed by the transport, with no error and nothing of the
     /// streams said ([`Hangup`]).
     bare: bool,
+    /// The server has closed it with an alert of TLS (`CRYPTO_ERROR`).
+    alerted: bool,
     out: Vec<Vec<u8>>,
     pace: Option<Instant>,
     /// The pacer's wait which nothing but time ends.
@@ -591,6 +593,8 @@ pub(crate) struct Broken {
     pub tls: Option<rustls::Error>,
     /// The server's host answered that nothing listens there.
     pub unreachable: bool,
+    /// The server refused the handshake with an alert of TLS.
+    pub alerted: bool,
     /// The socket could not be connected.
     pub socket: Option<hap_net::ConnectError>,
 }
@@ -964,6 +968,7 @@ fn new_conn(shared: &Shared, place: Place, wire: Wire<host::Host>) -> Conn {
         silent: false,
         shutting: false,
         bare: false,
+        alerted: false,
         out: Vec::new(),
         pace: None,
         held: None,
@@ -1016,6 +1021,7 @@ fn advance(shared: &Shared, place: Place, conn: &mut Conn) -> bool {
             }),
             Event::PeerClosed(error) => {
                 if !error.application {
+                    conn.alerted |= (0x100..0x200).contains(&error.code);
                     conn.totals.peer_error(error.code);
                 } else if conn.listing.lease.is_some() {
                     conn.totals.h3.peer_error(error.code);
@@ -1077,6 +1083,7 @@ async fn handshake(
             transcript,
             tls,
             unreachable,
+            alerted: conn.alerted,
             socket: None,
         }
     };
