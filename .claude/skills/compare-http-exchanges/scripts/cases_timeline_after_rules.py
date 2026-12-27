@@ -1,5 +1,4 @@
 # `http-after-response` rules which fail, per kind of answer (timeline.py, STAT=1): what is counted and logged.
-# The reject-stats cases still differ: C runs `tcp-response content` rules before a service has said anything.
 CASES=[]
 GET = b"GET / HTTP/1.1\r\nhost: a\r\n\r\n"
 BIG = "a"*3000

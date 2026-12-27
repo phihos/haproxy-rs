@@ -443,6 +443,8 @@ reads and `show stat`; use it wherever the moment matters. What C does (`h1_deta
 - `timeline.py`'s summary prints whole blocks: to see only the lines which differ, compare the two as multisets; the
   `server ... eof` at the very end and `body 40` beside `body 68` are noise.
 
+- A `timeouts.py` difference that stays when the reference is compared with itself (`OURS=` the reference) is ours:
+  compare the main checkout's binary too before looking for it in your change.
 Ready case files of the same form, each with `STAT=1`: `cases_timeline_tcp_connect.py` (the client leaves while the
 server connection is made; a listener with a full backlog makes the connect hang), `_server_close` (FIN or reset to the
 server), `_left_in_rules` (during `pause` and `do-resolve`), `_after_rules` (failing `http-after-response`, rules over
