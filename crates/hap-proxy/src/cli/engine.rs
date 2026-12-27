@@ -17,6 +17,7 @@ use nix::time::{ClockId, clock_gettime};
 use super::command::{Answer, Args, Client, Command, Reply, error};
 
 mod descriptors;
+pub(crate) mod dev;
 use crate::runtime::{Shared, current_thread};
 
 pub(super) const COMMANDS: &[Command] = &[

@@ -412,6 +412,8 @@ fn finish(
         diag.alert("Some warnings were found and 'zero-warning' is set. Aborting.");
         return 1;
     }
+    // What `show libs` of the command line answers.
+    let _ = hap_net::LOADED_OBJECTS.set(|| libs::list(true));
     if options.dump_libs {
         if let Some(path) = &options.libs_file
             && let Err(why) = libs::save(path)

@@ -1,5 +1,6 @@
-//! `debug dev log` and the profiling commands.
-//! C: debug.c: debug_parse_cli_log(), activity.c
+//! The commands of debug.c, `debug dev log` and `show dev` of which are
+//! here, and the profiling commands.
+//! C: debug.c, activity.c
 
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -9,6 +10,7 @@ use hap_config::global::TaskProfiling;
 use hap_core::anon::hash_word;
 
 use super::command::{Answer, Args, Client, Command, Reply, Restriction, error, info};
+use super::engine::dev;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -16,11 +18,136 @@ pub(super) const COMMANDS: &[Command] = &[
         "show dev                                : show debug info for developers",
         show_dev,
     ),
+    Command::new(
+        &["show", "libs"],
+        "show libs                               : show loaded object files and libraries",
+        dev::show_libs,
+    ),
+    Command {
+        words: &["debug", "counters"],
+        usage: "debug counters [?|all|bug|cnt|chk|glt]* : dump/reset rare event counters",
+        restriction: Restriction::None,
+        run: dev::counters,
+    },
+    Command {
+        words: &["debug", "dev", "abort"],
+        usage: "debug dev abort                         : call ABORT_NOW() and possibly crash",
+        restriction: Restriction::Expert,
+        run: dev::abort,
+    },
+    Command {
+        words: &["debug", "dev", "bug"],
+        usage: "debug dev bug                           : call BUG_ON() and crash",
+        restriction: Restriction::Expert,
+        run: dev::bug,
+    },
+    Command {
+        words: &["debug", "dev", "check"],
+        usage: "debug dev check                         : call CHECK_IF() and possibly crash",
+        restriction: Restriction::Expert,
+        run: dev::check,
+    },
+    Command {
+        words: &["debug", "dev", "close"],
+        usage: "debug dev close  <fd> [hard]            : close this file descriptor",
+        restriction: Restriction::Expert,
+        run: dev::close,
+    },
+    Command {
+        words: &["debug", "dev", "deadlock"],
+        usage: "debug dev deadlock [nbtask]             : deadlock between this number of tasks",
+        restriction: Restriction::Expert,
+        run: dev::deadlock,
+    },
+    Command {
+        words: &["debug", "dev", "delay"],
+        usage: "debug dev delay  [ms]                   : sleep this long",
+        restriction: Restriction::Expert,
+        run: dev::delay,
+    },
+    Command {
+        words: &["debug", "dev", "fd"],
+        usage: "debug dev fd                            : scan for rogue/unhandled FDs",
+        restriction: Restriction::Expert,
+        run: dev::fd,
+    },
+    Command {
+        words: &["debug", "dev", "exit"],
+        usage: "debug dev exit   [code]                 : immediately exit the process",
+        restriction: Restriction::Expert,
+        run: dev::exit,
+    },
+    Command {
+        words: &["debug", "dev", "hash"],
+        usage: "debug dev hash   [msg]                  : return msg hashed if anon is set",
+        restriction: Restriction::None,
+        run: dev::hash,
+    },
+    Command {
+        words: &["debug", "dev", "hex"],
+        usage: "debug dev hex    <addr> [len]           : dump a memory area",
+        restriction: Restriction::Expert,
+        run: dev::hex,
+    },
     Command {
         words: &["debug", "dev", "log"],
         usage: "debug dev log    [msg] ...              : send this msg to global logs",
         restriction: Restriction::Expert,
         run: log,
+    },
+    Command {
+        words: &["debug", "dev", "loop"],
+        usage: "debug dev loop   <ms> [isolated|warn]   : loop this long, possibly isolated",
+        restriction: Restriction::Expert,
+        run: dev::busy_loop,
+    },
+    Command {
+        words: &["debug", "dev", "panic"],
+        usage: "debug dev panic                         : immediately trigger a panic",
+        restriction: Restriction::Expert,
+        run: dev::panic,
+    },
+    Command {
+        words: &["debug", "dev", "sched"],
+        usage: "debug dev sched  {task|tasklet} [k=v]*  : stress the scheduler",
+        restriction: Restriction::Expert,
+        run: dev::sched,
+    },
+    Command {
+        words: &["debug", "dev", "stream"],
+        usage: "debug dev stream [k=v]*                 : show/manipulate stream flags",
+        restriction: Restriction::Expert,
+        run: dev::stream,
+    },
+    Command {
+        words: &["debug", "dev", "sym"],
+        usage: "debug dev sym    <addr>                 : resolve symbol address",
+        restriction: Restriction::Expert,
+        run: dev::sym,
+    },
+    Command {
+        words: &["debug", "dev", "task"],
+        usage: "debug dev task <ptr> [wake|expire|kill] : show/wake/expire/kill task/tasklet",
+        restriction: Restriction::Expert,
+        run: dev::task,
+    },
+    Command {
+        words: &["debug", "dev", "tkill"],
+        usage: "debug dev tkill  [thr] [sig]            : send signal to thread",
+        restriction: Restriction::Expert,
+        run: dev::tkill,
+    },
+    Command {
+        words: &["debug", "dev", "warn"],
+        usage: "debug dev warn                          : call WARN_ON() and possibly crash",
+        restriction: Restriction::Expert,
+        run: dev::warn,
+    },
+    Command {
+        words: &["debug", "dev", "write"],
+        usage: "debug dev write  [size]                 : write that many bytes in return",
+        restriction: Restriction::Expert,
+        run: dev::write,
     },
     Command::new(
         &["set", "profiling"],
