@@ -1221,6 +1221,13 @@ async fn run(
             let time = now(&shared);
             if !conn.silent {
                 conn.flush(time);
+                // What the sending has made room for is written at once, not
+                // when something arrives.
+                if conn.quic.is_open()
+                    && let Err(code) = conn.process()
+                {
+                    conn.closing.get_or_insert(code);
+                }
                 if let Some(code) = conn.closing.take()
                     && let Some(quic) = conn.quic.quic()
                 {
