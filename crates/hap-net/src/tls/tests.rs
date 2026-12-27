@@ -281,18 +281,23 @@ fn without_a_protocol_the_handshake_ends_before_early_data_is_handed_over() {
 
 #[test]
 fn a_client_which_leaves_after_its_early_data_fails_the_handshake() {
+    let (go, gate) = std::sync::mpsc::channel::<()>();
     resumed_with_early_data(
         b"hello",
         true,
         None,
-        // It takes the server's flight and leaves without answering it.
-        |stream| {
+        // Once the server has its early data, it takes the server's flight
+        // and leaves without answering it. Were it gone before, the server
+        // would read its end with the data and fail the handshake at once.
+        move |stream| {
+            gate.recv().expect("go");
             let mut flight = [0; 4096];
             let _ = stream.sock.read(&mut flight).expect("read");
         },
         async |mut transport| {
             let mut got = [0; 5];
             transport.read_exact(&mut got).await.expect("read");
+            go.send(()).expect("go");
             transport.write_all(b"answer").await.expect_err("write");
         },
     );
