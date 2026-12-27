@@ -16,7 +16,7 @@ use std::task::{Context, Poll, Waker, ready};
 
 use rustls::pki_types::ServerName;
 use rustls::server::{Acceptor, ClientHello};
-use rustls::{ClientConfig, ClientConnection, CommonState, Connection, ServerConfig};
+use rustls::{ClientConfig, ClientConnection, CommonState, Connection, ProtocolVersion, ServerConfig};
 use socket2::Socket;
 use tokio::io::ReadBuf;
 use tokio::io::unix::AsyncFd;
@@ -831,6 +831,15 @@ fn plain_alert(socket: &Socket, description: u8) {
     let _ = socket.send_with_flags(&[21, 3, 3, 0, 2, 2, description], libc::MSG_NOSIGNAL);
 }
 
+/// Whether a client of TLS 1.2 gave no certificate where one is required: the
+/// alert rustls has ready is one of TLS 1.3, and OpenSSL sends
+/// handshake_failure. Nothing is encrypted yet.
+fn no_certificate_before_13(error: &rustls::Error, conn: &Connection) -> bool {
+    matches!(error, rustls::Error::NoCertificatesPresented)
+        && matches!(conn, Connection::Server(_))
+        && conn.protocol_version() != Some(ProtocolVersion::TLSv1_3)
+}
+
 /// The server side of a handshake on `io`. `choose` gives the configuration
 /// for the ClientHello, which it also sees as it arrived, or the number of the
 /// alert that refuses it. Cancelling it leaves the connection unusable.
@@ -1051,7 +1060,11 @@ async fn finish(
             Ok(Ok(0)) => return Err(HandshakeError::Closed { hello: true }),
             Ok(Ok(_)) => {
                 if let Err(error) = tls.conn.process_new_packets() {
-                    let _ = tls.try_flush(io.get_ref());
+                    if no_certificate_before_13(&error, &tls.conn) {
+                        plain_alert(io.get_ref(), 40);
+                    } else {
+                        let _ = tls.try_flush(io.get_ref());
+                    }
                     return Err(HandshakeError::Tls { error, first });
                 }
                 tls.take_early();

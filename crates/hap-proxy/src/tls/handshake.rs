@@ -183,7 +183,12 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
         },
         HandshakeError::Refused if offer.refusal == Some(Refusal::Signature) => {
             if offer.tls13 {
-                no_signature()
+                // Something is shared, or the refusal would be the one above,
+                // but nothing of it signs with this key.
+                Failure {
+                    code: ErrorCode::SslHandshake,
+                    detail: Some(openssl(0x0A00_0076, "no suitable signature algorithm")),
+                }
             } else {
                 // Before TLS 1.3 the signature is part of choosing the suite.
                 Failure {
