@@ -232,7 +232,8 @@ defaults
     log = re.sub(r'duration: \d+ms', 'duration: Xms', log)
     log = [re.sub(r'\(\d+\)', '', l) for l in log.splitlines()
            if 'NOTICE' not in l and 'root user' not in l and not l.startswith('[WARNING]')]
-    reqs = [re.sub(r'REQ \d+', 'REQ', l) for l in front_log.splitlines() if l.startswith('REQ')]
+    reqs = [re.sub(r'port=\d+', 'port=P', re.sub(r'REQ \d+', 'REQ', l))[:300]
+            for l in front_log.splitlines() if l.startswith('REQ')]
     # How many checks fit into the time is left to chance at its end.
     out = {'log': log[:8], 'stat': stat, 'reqs': sorted(set(reqs)), 'frames': sorted(set(frames(front_log))),
            'answers': answers}
@@ -326,8 +327,9 @@ def random_cases(seed, count):
             lines.append('http-check disable-on-404')
         if r.random() < 0.15:
             lines.append('http-check send-state')
-        for step in range(r.choice([1, 1, 1, 2])):
-            if step or r.random() < 0.15:
+        steps, connects = r.choice([1, 1, 1, 2]), r.random() < 0.15
+        for step in range(steps):
+            if step or connects or steps > 1:
                 lines.append('http-check connect default')
             path = r.choice(['ok', 'ok', 'ok', '503', '404', '201', 'close', 'cut', 'pieces', 'chunk', 'big', 'reject', 'late', 'hang'])
             method = r.choice(['GET', 'GET', 'HEAD', 'POST', 'OPTIONS'])
