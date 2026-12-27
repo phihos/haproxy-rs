@@ -13,4 +13,5 @@ Found by resolvers-details with balance.py (compare-http-exchanges, CHANGES=0.5)
 `http-check send-state` walks all servers of the backend at each check. A maint or ready by CLI costs 2 to 4 times C's CPU with 5,000 servers. static-rr took 18 s for 200 changes where it took 13 before resolvers-details (C 110): measure on a quiet machine, find out why.
 A client which closes its side during `do-resolve`: ours closes the socket when the stream ends, C at once. During `http-request pause`: ours logs `-1 CR`, C `200 LR`.
 Rerun compare.py (default, sequence, tcp) and doresolve.py of compare-resolvers on a quiet machine: under load the reference differs from itself in up to 400 of 1000 cases. `tcp-request content do-resolve` under load and the statistics page for maintenance by resolution were never compared.
+From sample-requests-rest: round robin with a slowstart server and a backup, the order differs from step 47 on (seed 73400, rr/14).
 """

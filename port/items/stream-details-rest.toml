@@ -51,4 +51,6 @@ With `retry-on empty-response`, an interim response and then the close of the se
 Read every await in stream/ and tcp/ once for something taken and not yet owned when the future is dropped: the review found a lost server slot and lost tunnel data that way.
 With `option http-server-close` and a response whose body arrives after its head C ends the server connection with FIN, ours resets it.
 The eviction order of a full table over sockets, `srvkey addr` with IPv6 and unix servers, and limits shared over QUIC were not compared (stick-table-details).
+A server which sends its head and right behind it a trailer line or a chunk extension that fills the buffer (from 16328 bytes): C answers 502 after the retries, ours passes the 200 and what came of the body on (full_buffer.py of compare-http-exchanges, 20 of 152 cases).
+From sample-requests-rest, not examined: fastcgi seed 73400 cases 47, 62 and 79 (mostly whether the first body bytes share a buffer with the params), timeouts r025.
 """

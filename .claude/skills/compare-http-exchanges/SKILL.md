@@ -583,3 +583,5 @@ connections take from `tune.streams-elasticity`.
 - Where two timers end together (`idle-ping` equal to `http-request` or `http-keep-alive`) the reference itself varies.
   Keep them apart, and keep the peer's steps away from the moments a timer ends, before comparing anything.
 - A peer must not acknowledge SETTINGS it was not sent; `bind rhttp@` needs `expose-experimental-directives`.
+
+After any change of how much is read or when a buffer counts as full, `scripts/full_buffer.py <ours>`: heads, targets, trailers and chunk lines around 16 kB from both sides. A read with no room waits for ever unless the parser refuses at the same size.

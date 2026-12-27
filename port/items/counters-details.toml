@@ -13,4 +13,5 @@ Left by cli-counters; its script is `counters.py` of compare-cli.
 From server-guid: a server which answers 101 to a request without an upgrade counts hrsp_1xx and req_tot in C, not in ours; counters near the 64-bit maximum, which a `stats-file` can load, must wrap (see whether the debug build ends).
 Left by show errors: a head and an over-long chunk line in one packet, FastCGI flags where the application closes right after its answer, captures on QUIC frontends, a slow reader of a dump whose capture is replaced.
 For `PRI * HTTP/1.1` C has ereq one higher. h1_bytes_in and h1_bytes_out of requests with glitches differ by 2 bytes in a few cases (h1-glitches.py).
+From sample-requests-rest: a chunked HTTP/3 request with trailers which is denied logs 62 bytes in under C, 67 in ours (http3 seed 73400 case 30).
 """

@@ -20,4 +20,5 @@ From ocsp-runtime: not tried are QUIC and stalled handshakes while an OCSP respo
 ACME over HTTPS (compare-acme, https-other-name and https-ip-only): for a certificate with another name C sends the alert internal_error, ours certificate_unknown.
 Runtime sample, seed 93539000 of handshakes.py: r001-verifyfile and r008-crl differ, not examined.
 From certificates-rest: a certificate or CRL whose outer SEQUENCE has an indefinite length is refused where OpenSSL takes it, and inner indefinite lengths are not read (fuzz_pem.py seed 2001192 as bind-ca, 2005665 as bind, sign and server); 7100434 as sign says `invalid bit string bits left` in C and `wrong tag` in ours. Compressed EC points in chain certificates are not checked to lie on the curve.
+From sample-requests-rest: `handshakes.py resume-ignored-error`: after a verify error which is ignored, ours does not complete the second, resumed request.
 """
