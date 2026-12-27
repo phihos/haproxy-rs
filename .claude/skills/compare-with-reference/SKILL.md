@@ -183,6 +183,10 @@ side file next to the `.cfg`).
 
 ## Why strictness cases differ
 
+- `ours exit=timeout` on every case made from `compression/lua_validation` is load: its script builds a large string,
+  which takes ours over a second alone and more than the 10 s of a case at a load of 17. Look at `uptime`, time one case
+  with `-c`, and hand in again when the machine is quieter.
+
 ```sh
 cargo build && python3 -B .claude/skills/compare-with-reference/scripts/strict_causes.py mut:listen
 ```
