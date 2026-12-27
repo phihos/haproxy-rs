@@ -472,10 +472,15 @@ impl Lock {
     pub fn state(&self) -> MutexGuard<'_, State> {
         self.0.tls.certificates.state()
     }
+
+    /// `HA_SPIN_UNLOCK(CKCH_LOCK)`
+    pub fn release(shared: &Shared) {
+        shared.tls.certificates.busy.store(false, Ordering::Release);
+    }
 }
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        self.0.tls.certificates.busy.store(false, Ordering::Release);
+        Lock::release(&self.0);
     }
 }

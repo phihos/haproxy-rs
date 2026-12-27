@@ -20,7 +20,9 @@ const NOT_FOUND: &str =
 pub(super) fn new(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let path = file(args, 3, "'new ssl cert' expects a filename\n")?;
-    let lock = lock(client, "create a certificate")?;
+    // C: ckch_store_create()
+    let lock =
+        lock(client, "create a certificate").inspect_err(|_| Lock::release(&client.shared))?;
     let mut state = lock.state();
     if state.certificates.contains_key(path) {
         return Err(refused(&[b"Certificate '", path, b"' already exists!\n"]));
