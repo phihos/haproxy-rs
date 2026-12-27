@@ -34,7 +34,7 @@ pub use environ::ordered_environment;
 pub use inherited::{Ends, InheritedFds, open_descriptors, socket_ends, socket_info};
 pub use listen::{
     BindOptions, Endpoint, ErrorFlags, Receiver, Status, Suspended, bind_receiver,
-    listener_backlog, not_bound, rebind, unix_name,
+    listener_backlog, not_bound, not_duplicated, rebind, unix_name,
 };
 pub use meter::{Meter, count_sent, sent_rate, total_sent};
 pub use netscaler::{CipHeader, parse_netscaler_cip, recv_netscaler_cip};

@@ -327,6 +327,26 @@ pub fn not_bound(name: &[u8]) -> Status {
     }
 }
 
+/// What C says of a second listener on one socket which cannot be had
+/// (`sock_inet_bind_receiver`, `sock_unix_bind_receiver`).
+pub fn not_duplicated(endpoint: &Endpoint, error: &std::io::Error) -> Status {
+    let mut message = format!("cannot dup() receiving socket ({})", sys::error_text(error));
+    message.push_str(" for ");
+    let mut message = message.into_bytes();
+    match endpoint.address {
+        Address::Unix(_) | Address::Abns(_) | Address::Abnsz(_) => {
+            message.push(b'[');
+            message.extend(unix_name(&endpoint.address));
+            message.push(b']');
+        }
+        _ => message.extend(inet_name(endpoint).into_bytes()),
+    }
+    Status {
+        flags: ErrorFlags::RETRYABLE | ErrorFlags::ALERT,
+        message: Some(message),
+    }
+}
+
 /// Binds and listens anew where [`Receiver::suspend`] has unbound, with what
 /// each of the two steps has to say (`default_resume_listener`). The receiver
 /// is there if it listens.

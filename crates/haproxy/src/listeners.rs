@@ -17,7 +17,7 @@ use hap_config::sections::peers::PeersSection;
 use hap_core::addr::{Address, Protocol};
 use hap_net::{
     BindOptions, Endpoint, ErrorFlags, InheritedFds, OldSockets, Receiver, Status, bind_receiver,
-    listener_backlog,
+    listener_backlog, not_duplicated,
 };
 use hap_proxy::{Owner, Planned};
 
@@ -389,7 +389,18 @@ fn bind_once(
             continue;
         }
         let options = options(listener);
-        let owned: Option<OwnedFd> = listener.inherited.and_then(|fd| inherited.claim(fd).ok());
+        // A second claim of a descriptor is a `dup()` of it.
+        let owned: Option<OwnedFd> = match listener.inherited.map(|fd| inherited.claim(fd)) {
+            Some(Err(error)) if error.raw_os_error() != Some(libc::EBADF) => {
+                let status = not_duplicated(&listener.endpoint, &error);
+                flags |= status.flags;
+                let frontend = (listener.frontend.0, &listener.frontend.1[..]);
+                let place = (&*listener.line, listener.protocol, frontend);
+                report("Binding", place, &status, verbose, diag);
+                continue;
+            }
+            claimed => claimed.and_then(Result::ok),
+        };
         // A socket of the old process instead of a new one.
         let transferred = match listener.inherited {
             None => old_sockets.take(&listener.endpoint, &options),
@@ -417,6 +428,41 @@ fn bind_once(
         listener.bound = receiver.map(Listening::Socket);
         if status.flags.contains(ErrorFlags::ABORT) {
             break;
+        }
+    }
+    flags | share_sockets(all, verbose, diag)
+}
+
+/// Gives the listeners of further thread groups the sockets of those they
+/// share with. C comes to them after all the others, and says nothing of
+/// those whose socket was not bound.
+fn share_sockets(all: &mut [Listener], verbose: bool, diag: &mut Diagnostics) -> ErrorFlags {
+    let mut flags = ErrorFlags::empty();
+    for at in 0..all.len() {
+        let Some(listener) = all.get(at) else {
+            break;
+        };
+        let (Some(from), None, false) = (listener.shares, &listener.bound, listener.stopped) else {
+            continue;
+        };
+        let source = all.iter().find(|l| l.declared == from);
+        let Some(Listening::Socket(receiver)) = source.and_then(|l| l.bound.as_ref()) else {
+            flags |= ErrorFlags::RETRYABLE;
+            continue;
+        };
+        let receiver = receiver.duplicate();
+        let Some(listener) = all.get_mut(at) else {
+            break;
+        };
+        match receiver {
+            Ok(receiver) => listener.bound = Some(Listening::Socket(receiver)),
+            Err(error) => {
+                let status = not_duplicated(&listener.endpoint, &error);
+                flags |= status.flags;
+                let frontend = (listener.frontend.0, &listener.frontend.1[..]);
+                let place = (&*listener.line, listener.protocol, frontend);
+                report("Binding", place, &status, verbose, diag);
+            }
         }
     }
     flags
@@ -502,23 +548,6 @@ pub fn environment_list<'a>(receivers: impl IntoIterator<Item = &'a Receiver>) -
     names.collect::<Vec<_>>().join(&b';')
 }
 
-/// Gives the listeners of further thread groups the sockets of those they
-/// share with, `all` being in the order of their declaration.
-fn share_sockets(all: &mut [Listener]) {
-    for at in 0..all.len() {
-        let Some(from) = all.get(at).and_then(|l| l.shares) else {
-            continue;
-        };
-        let receiver = match all.get(from).and_then(|l| l.bound.as_ref()) {
-            Some(Listening::Socket(receiver)) => receiver.duplicate().ok(),
-            _ => None,
-        };
-        if let Some(listener) = all.get_mut(at) {
-            listener.bound = receiver.map(Listening::Socket);
-        }
-    }
-}
-
 /// Binds every listener, asking old processes to make room. `None` after the
 /// alerts of a failure.
 pub fn bind_all(
@@ -560,7 +589,6 @@ pub fn bind_all(
     }
     // A frontend numbers and shows its listeners as its lines name them.
     all.sort_by_key(|l| l.declared);
-    share_sockets(&mut all);
     Some(
         all.into_iter()
             .filter_map(|l| {

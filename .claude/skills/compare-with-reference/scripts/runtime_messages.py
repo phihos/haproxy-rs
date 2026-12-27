@@ -277,6 +277,13 @@ def filtered(register, head=""):
 CASES["lua-filter-new-fails"] = filtered('core.register_filter("x", F, function(f, args) error("bad " .. args[1]) end)\n')
 CASES["lua-filter-new-fails-without-text"] = filtered('core.register_filter("x", F, function(f, args) error({}) end)\n')
 
+# hlua.c: LUA_ERRERR of a filter's init, a `__close` which overflows the stack again while an overflow is handled
+CASES["lua-filter-handler-error"] = filtered('local function r() local x = r() return x end\n'
+    'core.register_filter("x", F, function(f, args)\n local t <close> = setmetatable({}, {__close=function() r() end})\n r()\nend)\n')
+
+# trace.c: _trace_get_sink() at run time
+CASES["cli-trace-sink-unknown"] = (HEAD + "frontend f\n    bind 127.0.0.1:{p}\n", ["cli:trace h1 sink nosuch"])
+
 # hlua_fcn.c and hlua.c: the deprecated attributes, and an action which may not wait any more
 CASES["lua-deprecated-attributes"] = (HEAD.replace("global\n", "global\n    tune.lua.bool-sample-conversion normal\n    lua-load {d}/s.lua\n", 1)
                                       + """frontend f

@@ -185,3 +185,14 @@ fn backlog_order() {
     assert_eq!(listener_backlog(0, 0, 5, 9), 5);
     assert_eq!(listener_backlog(3, 4, 5, 9), 3);
 }
+
+#[test]
+fn a_socket_which_cannot_be_had_twice_is_named() {
+    let error = std::io::Error::from_raw_os_error(libc::EMFILE);
+    let status = not_duplicated(&inet(19006), &error);
+    let message = status.message.unwrap_or_default();
+    assert_eq!(
+        String::from_utf8_lossy(&message),
+        "cannot dup() receiving socket (Too many open files) for [127.0.0.1:19006]"
+    );
+}
