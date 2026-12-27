@@ -798,6 +798,34 @@ fn old_version(first: &[u8]) -> bool {
             .is_some_and(|version| *version < [3, 3][..])
 }
 
+/// The record version of what a client began with, if that is a record of TLS and no ClientHello: another
+/// content type, or another message in a handshake record. OpenSSL calls it an unexpected message.
+fn not_hello(first: &[u8]) -> Option<u8> {
+    let [kind, 3, minor, high, low, rest @ ..] = first else {
+        return None;
+    };
+    let fits = u16::from_be_bytes([*high, *low]) <= 16384;
+    let other = *kind != 22 || rest.first().is_some_and(|&message| message != 1);
+    // To a handshake message it answers with TLS 1.2, to anything else with the version it was sent.
+    (fits && other).then_some(if *kind == 22 { 3 } else { *minor })
+}
+
+#[cfg(test)]
+#[test]
+fn what_is_no_hello() {
+    assert_eq!(not_hello(&[21, 3, 1, 0, 2, 2, 80]), Some(1));
+    assert_eq!(not_hello(&[22, 3, 1, 0, 4, 2, 0]), Some(3));
+    assert_eq!(not_hello(&[22, 3, 1, 0, 4, 1, 0]), None);
+    assert_eq!(not_hello(b"GET / HTTP"), None);
+}
+
+/// Whether the peer has sent its end.
+fn ended(socket: &Socket) -> bool {
+    let mut byte = [std::mem::MaybeUninit::uninit(); 1];
+    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+    matches!(socket.recv_with_flags(&mut byte, flags), Ok(0))
+}
+
 /// A fatal alert before anything is encrypted.
 fn plain_alert(socket: &Socket, description: u8) {
     let _ = socket.send_with_flags(&[21, 3, 3, 0, 2, 2, description], libc::MSG_NOSIGNAL);
@@ -860,10 +888,19 @@ pub(crate) async fn accept<C: Into<Choice>>(
                     plain_alert(socket, 70);
                     return Err(HandshakeError::OldVersion);
                 }
-                let _ = alert.write_all(&mut Wire {
-                    socket,
-                    more: false,
-                });
+                if let Some(minor) = not_hello(first) {
+                    // Where the client is gone already, OpenSSL only sees that.
+                    if ended(socket) {
+                        return Err(HandshakeError::Closed { hello: false });
+                    }
+                    let alert = [21, 3, minor, 0, 2, 2, 10];
+                    let _ = socket.send_with_flags(&alert, libc::MSG_NOSIGNAL);
+                } else {
+                    let _ = alert.write_all(&mut Wire {
+                        socket,
+                        more: false,
+                    });
+                }
                 let first = first.to_vec();
                 return Err(HandshakeError::Tls { error, first });
             }

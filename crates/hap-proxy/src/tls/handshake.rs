@@ -105,6 +105,11 @@ fn detail(error: &Error, first: &[u8]) -> Option<String> {
             said(0x0A00_010B, "wrong version number")
         };
     }
+    if let [kind, 3, _, _, _, rest @ ..] = first
+        && (*kind != 22 || rest.first().is_some_and(|&message| message != 1))
+    {
+        return said(0x0A00_00F4, "unexpected message");
+    }
     match error {
         Error::AlertReceived(alert) => said(
             0x0A00_0000 + 1000 + u32::from(u8::from(*alert)),
