@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use hap_core::addr::Address;
 use hap_core::ip::format_ip;
-use hap_lua::api::{MailersInfo, ProxyInfo, ServerInfo, World};
+use hap_lua::api::{MailersInfo, ProxyCommand, ProxyInfo, ServerInfo, World};
 use hap_stick::Table;
 
 use crate::proxy::{Caps, Proxy};
@@ -96,6 +96,11 @@ impl Parsed {
 }
 
 impl World for Parsed {
+    // C: a proxy which does not listen yet is not paused or resumed, and has no streams. `stop` is refused.
+    fn proxy_command(&self, _: usize, command: ProxyCommand) -> bool {
+        command != ProxyCommand::Stop
+    }
+
     fn proxies(&self) -> Vec<usize> {
         (0..self.0.len()).collect()
     }

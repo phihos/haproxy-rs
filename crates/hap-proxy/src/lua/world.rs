@@ -155,6 +155,11 @@ pub fn config_world(proxies: &[Proxy], mailers: Mailers) -> Arc<dyn World> {
 }
 
 impl World for Configured {
+    // C: a proxy which does not listen yet is not paused or resumed, and has no streams. `stop` is refused.
+    fn proxy_command(&self, _: usize, command: ProxyCommand) -> bool {
+        command != ProxyCommand::Stop
+    }
+
     fn proxies(&self) -> Vec<usize> {
         let numbered = self.proxies.iter().enumerate();
         numbered
