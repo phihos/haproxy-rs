@@ -1202,12 +1202,16 @@ impl Server {
         dontfail: bool,
         diag: &mut Diagnostics,
     ) -> bool {
-        let Some(name) = self.address.fqdn.clone() else {
+        // A server of an SRV record which a server state file has named goes
+        // by that name.
+        let named = self.loaded.as_ref().and_then(|l| l.service_host.clone());
+        let is_named = named.is_some();
+        let Some(name) = named.or_else(|| self.address.fqdn.clone()) else {
             return true;
         };
         // An SRV name is only ever resolved by a `resolvers` section: without
         // one the server is none of its business.
-        let service = name.starts_with(b"_");
+        let service = !is_named && name.starts_with(b"_");
         if service && self.settings.resolvers.is_none() {
             return true;
         }

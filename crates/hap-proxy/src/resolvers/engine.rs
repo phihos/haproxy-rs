@@ -247,6 +247,8 @@ pub struct Engine {
     numbers: u64,
     /// When the task is to run next.
     pub expire: Option<u64>,
+    /// When the next name from a server state file stops waiting.
+    pub(super) named_due: Option<u64>,
     /// Something was asked of the task.
     pub wake: bool,
 }
@@ -268,6 +270,7 @@ impl Engine {
             names: HashMap::new(),
             numbers: 0,
             expire: None,
+            named_due: None,
             wake: false,
         }
     }
@@ -783,6 +786,7 @@ impl Engine {
     /// Retries what has waited too long for an answer and starts what is due
     /// (`process_resolvers()`).
     pub fn process(&mut self, world: &mut dyn World, out: &mut dyn Transmit, now: u64) {
+        self.expire_named(world, now);
         let retry = u64::from(self.config.timeout_retry);
         while let Some((_, &id)) = self.asking.first_key_value() {
             let Some(resolution) = self.resolutions.get_mut(&id) else {
@@ -892,7 +896,8 @@ impl Engine {
             let from = resolution.last_resolution.unwrap_or(TICK_ZERO);
             Some(from + u64::from(wait))
         });
-        self.expire = asking.into_iter().chain(waiting).min();
+        let named = self.named_due;
+        self.expire = asking.into_iter().chain(waiting).chain(named).min();
     }
 }
 

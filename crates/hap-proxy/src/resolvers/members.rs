@@ -27,6 +27,9 @@ pub struct Member {
     pub request: Option<u64>,
     /// The `SRV` name which fills it.
     pub srvrq: Option<usize>,
+    /// Until when the name a server state file has given it waits for its
+    /// record.
+    pub named_until: Option<u64>,
     /// The record whose address it has: resolution and number.
     pub(super) address_link: Option<(u64, u64)>,
     /// The `SRV` record it serves.
@@ -39,6 +42,8 @@ pub struct Srvrq {
     pub proxy: usize,
     /// The servers no record uses.
     free: VecDeque<ServerId>,
+    /// And those which have a name already, from a server state file.
+    named: Vec<ServerId>,
 }
 
 /// What names a server cannot have.
@@ -85,6 +90,7 @@ impl Engine {
         self.srvrqs.push(Srvrq {
             proxy,
             free: VecDeque::new(),
+            named: Vec::new(),
         });
         self.attach(request, labels, wire::TYPE_SRV, now);
         at
@@ -96,6 +102,60 @@ impl Engine {
             member.srvrq = Some(srvrq);
             self.srvrqs[srvrq].free.push_back(server);
         }
+    }
+
+    /// Gives a server of an `SRV` name the host name a server state file had
+    /// for it (`srv_apply_server_state_line`).
+    pub fn offer_named(&mut self, srvrq: usize, server: ServerId, name: &[u8], until: u64) {
+        if let Some(member) = self.members.get_mut(&server) {
+            member.srvrq = Some(srvrq);
+            member.hostname = Some(name.to_vec());
+            member.named_until = Some(until);
+            self.srvrqs[srvrq].named.push(server);
+            self.named_due = Some(self.named_due.map_or(until, |due| due.min(until)));
+        }
+    }
+
+    /// The server which waits for a record with this target and port, in
+    /// either case of letters.
+    fn take_named(
+        &mut self,
+        world: &mut dyn World,
+        srvrq: usize,
+        target: &[u8],
+        port: u16,
+    ) -> Option<ServerId> {
+        let named = &self.srvrqs[srvrq].named;
+        if named.is_empty() {
+            return None;
+        }
+        let target = wire::from_labels(target)?;
+        let at = named.iter().position(|&server| {
+            let name = self.members.get(&server).and_then(|m| m.hostname.as_ref());
+            name.is_some_and(|name| name.eq_ignore_ascii_case(&target))
+                && world.current(server).target.port == port
+        })?;
+        Some(self.srvrqs[srvrq].named.remove(at))
+    }
+
+    /// Frees the servers whose name no record has taken in time
+    /// (`resolv_srvrq_expire_task`).
+    pub fn expire_named(&mut self, world: &mut dyn World, now: u64) {
+        if self.named_due.is_none_or(|due| due > now) {
+            return;
+        }
+        for srvrq in 0..self.srvrqs.len() {
+            for server in self.srvrqs[srvrq].named.clone() {
+                let until = self.members.get(&server).and_then(|m| m.named_until);
+                if until.is_some_and(|until| until <= now) {
+                    self.srvrqs[srvrq].named.retain(|&s| s != server);
+                    self.clean_up(world, server, now);
+                }
+            }
+        }
+        let waiting = self.srvrqs.iter().flat_map(|s| &s.named);
+        let untils = waiting.filter_map(|server| self.members.get(server)?.named_until);
+        self.named_due = untils.min();
     }
 
     fn unlink_address(&mut self, server: ServerId) {
@@ -440,6 +500,7 @@ impl Engine {
             Data::Target(target) => target.clone(),
             _ => return,
         };
+        let used = used.or_else(|| self.take_named(world, srvrq, &target_labels, port));
         let Some(server) = used.or_else(|| self.srvrqs[srvrq].free.pop_front()) else {
             return;
         };
@@ -447,6 +508,7 @@ impl Engine {
             return;
         };
         member.no_resolution = additional.is_some();
+        member.named_until = None;
         let (hostname, ignore_weight) = (member.hostname.is_some(), member.ignore_weight);
         let own = member.request;
         let mut target = world.current(server).target;

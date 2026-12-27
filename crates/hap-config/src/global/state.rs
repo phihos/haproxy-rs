@@ -74,6 +74,16 @@ pub struct Loaded {
     pub renamed: bool,
     /// What `srv_set_ssl()` leaves in `use_ssl`.
     pub use_ssl: Option<i8>,
+    /// The name of a server which `SRV` records fill, which it keeps until a
+    /// record with that target and its port takes it, or for too long.
+    pub service_host: Option<Vec<u8>>,
+}
+
+/// Whether `name` can be written as DNS labels (`resolv_str_to_dn_label`).
+fn labelled(name: &[u8]) -> bool {
+    let name = name.strip_suffix(b".").unwrap_or(name);
+    name.split(|&byte| byte == b'.')
+        .all(|label| (1..=63).contains(&label.len()))
 }
 
 struct Node {
@@ -572,7 +582,7 @@ impl Servers {
                     node.loaded.renamed = true;
                 }
             }
-            (Some(_), None) => {
+            (Some(fqdn), None) => {
                 if let Some(record) = record {
                     let Some(name) = service else {
                         return Some(cat(&[
@@ -592,6 +602,15 @@ impl Servers {
                             b"'. Previous state not applied",
                         ]));
                     }
+                    // `srv_prepare_for_resolution()`
+                    if !labelled(&fqdn) {
+                        return Some(cat(&[
+                            &b"can't allocate memory for DNS resolution for server '"[..],
+                            &node.name,
+                            b"'",
+                        ]));
+                    }
+                    node.loaded.service_host = Some(fqdn);
                     // The port of such a server stops being mapped.
                     node.mapped = false;
                 }
@@ -779,6 +798,7 @@ impl Node {
                 last_address: None,
                 renamed: false,
                 use_ssl: None,
+                service_host: None,
             },
             touched: false,
             next: operational,

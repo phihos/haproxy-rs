@@ -300,7 +300,9 @@ fn state_lines(shared: &Shared, at: usize, key: u32, out: &mut Vec<u8>) {
             admin,
             settings.weight,
             server.settings.weight,
-            epoch_seconds().saturating_sub(since),
+            // C prints the difference as `long`, negative for a time
+            // of change which is to come.
+            epoch_seconds().wrapping_sub(since) as i64,
             check.status.number(),
             check.result,
             check.health,

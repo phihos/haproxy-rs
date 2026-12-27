@@ -207,7 +207,19 @@ impl Resolvers {
                     .entry((at, record.clone()))
                     .or_insert_with(|| (section, engine.add_srvrq(at, record, 0)));
                 if of == section {
-                    sections[of].engine.get_mut().offer(srvrq, id);
+                    let engine = sections[of].engine.get_mut();
+                    let named = server.loaded.as_ref().and_then(|l| l.service_host.as_ref());
+                    match named {
+                        Some(name) => {
+                            // `timeout resolve` and every retry from now.
+                            let config = &engine.config;
+                            let retries = u64::try_from(config.retries).unwrap_or(0);
+                            let until = u64::from(config.timeout_resolve)
+                                + retries * u64::from(config.timeout_retry);
+                            engine.offer_named(srvrq, id, name, until);
+                        }
+                        None => engine.offer(srvrq, id),
+                    }
                 }
             }
         }

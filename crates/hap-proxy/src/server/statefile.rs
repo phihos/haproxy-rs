@@ -80,6 +80,8 @@ fn server(run: &ServerState, loaded: &Loaded, slow_start: u32) {
         if let Some(port) = loaded.port {
             s.port = port;
         }
+        // The port of a server which `SRV` records fill stops being mapped.
+        s.map_ports &= loaded.service_host.is_none();
         s.down_time += loaded.down_time;
     });
     check(&mut run.health.lock(), &loaded.check);
