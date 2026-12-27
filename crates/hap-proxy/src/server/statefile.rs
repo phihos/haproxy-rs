@@ -156,7 +156,8 @@ pub(crate) fn apply(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
                 state.balancer.keep_part(number, Some(first));
             }
             // With no `slowstart` it stays starting until a check says more.
-            if settings.warming.is_some() && slow_start != 0 {
+            // One which was down is left to the first step of its warm-up.
+            if settings.warming.is_some() && slow_start != 0 && !loaded.started_down {
                 super::state::warm(proxy, state, number, b"");
                 let since = run.counters.lock().last_change;
                 run.change(|s| {
