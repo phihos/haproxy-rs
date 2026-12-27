@@ -301,10 +301,11 @@ backend b
 
 # hlua.c: what CertCache.set refuses
 def pem():
-    d = tempfile.mkdtemp(prefix="rules-rt-pem-")
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3000",
-                    "-subj", "/CN=x", "-keyout", d + "/k", "-out", d + "/c"], check=True, stderr=subprocess.DEVNULL)
-    return open(d + "/c").read() + open(d + "/k").read()
+    with tempfile.TemporaryDirectory(prefix="rules-rt-pem-") as d:
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                        "-days", "3000", "-subj", "/CN=x", "-keyout", d + "/k", "-out", d + "/c"],
+                       check=True, stderr=subprocess.DEVNULL)
+        return Path(d + "/c").read_text() + Path(d + "/k").read_text()
 
 
 CASES["lua-certcache-refusals"] = (HEAD.replace("global\n", "global\n    tune.lua.bool-sample-conversion normal\n    lua-load {d}/s.lua\n", 1)
@@ -375,6 +376,16 @@ frontend f
 backend b
     server s a.test:80 resolvers r init-addr none resolve-prefer ipv4
 """, ["sleep:2.5"], {"ns": name_server})
+
+
+# proto_tcp.c and proto_quic.c: a source address which the machine does not have, and a transparent one whose port
+# the frontend holds
+for name, server in (("connect-source-not-local", "127.0.0.1:1 source 192.0.2.1"),
+                     ("connect-tproxy-source-taken", "127.0.0.1:1 source 127.0.0.1 usesrc 127.0.0.1:{p}"),
+                     ("quic-connect-source-not-local", "quic4@127.0.0.1:1 ssl verify none source 192.0.2.1")):
+    CASES[name] = (HEAD.replace("global\n", "global\n    expose-experimental-directives\n", 1) + """listen f
+    bind 127.0.0.1:{p}
+    server s """ + server + "\n", ["GET / HTTP/1.0\r\n\r\n", "sleep:0.3"])
 
 
 def main():

@@ -309,6 +309,18 @@ privileges, a start without `-W`.
 A case with `resetenv` keeps `GCOV_PREFIX` (`resetenv PATH GCOV_PREFIX`): without it the instrumented reference writes
 its counts into its own tree and the case counts as reaching nothing.
 
+`scripts/injected.py <reference> <ours>` has what needs a system call to fail or a process to be gone:
+`strace -f -e inject=CALL:error=E[:when=N]` in front of both (ours need not go through the C library, so `LD_PRELOAD`
+would not do). `timeout -s INT`, not the default signal, or the reference's buffered output is lost with `strace`.
+Messages that need it are often reachable without tracing too, so try these first:
+
+- `ulimit -n 4` as `nobody` with `no strict-limits`: no socket can be made; `/dev/full`: a write fails.
+- Descriptors: take every number below 200 before `exec` (the sockets are then above `maxsock`; leave the `k` lowest
+  free to move the failure to the server's side).
+- A process id of six digits: `unshare -pf` and `echo 200000 > /proc/sys/kernel/ns_last_pid`.
+- A timer: values such as `18014398509481984d` overflow the multiplication of `parse_time_err` and give "underflow".
+- Without `/proc`, or with a `/run/netns` of its own: `unshare -m` and `mount -t tmpfs`.
+
 ## Messages no comparison provokes
 
 For a portion of `port/parity/uncompared-messages.json`: write the cases for all messages of a C file at once, then

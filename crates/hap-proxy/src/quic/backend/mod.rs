@@ -503,7 +503,7 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
         Err(broken) => {
             if let Some(error) = broken.socket {
                 return Err(Refused {
-                    failure: Failure::Refused,
+                    failure: Failure::Unreached,
                     error,
                 });
             }
@@ -576,11 +576,14 @@ pub(crate) async fn shake(
         std::net::IpAddr::V4(ip) => hap_core::addr::Address::V4(ip),
         std::net::IpAddr::V6(ip) => hap_core::addr::Address::V6(ip),
     };
-    let socket =
-        hap_net::connect_datagrams(&address, peer.port(), options).map_err(|why| Broken {
+    let socket = hap_net::connect_datagrams(&address, peer.port(), options).map_err(|why| {
+        // C says why where the connection is begun, whoever begins it.
+        crate::server::connect::report(shared, &shared.proxies[place.backend], why);
+        Broken {
             socket: Some(why.code()),
             ..Broken::default()
-        })?;
+        }
+    })?;
     let global = &shared.global;
     let tune = &global.quic.be;
     let timeouts = &shared.proxies[place.backend].timeouts;
