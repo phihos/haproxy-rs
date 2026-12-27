@@ -276,6 +276,9 @@ where requests a second do not, and with `ir` instructions per request under val
 fraction of a percent under any load. To measure an older commit, `git archive <commit> | tar -x` into a scratch directory
 and build there with a `CARGO_TARGET_DIR` of your own; `touch` every `.rs` file of each tree first, or cargo takes the
 build of the tree before for fresh (the files carry the commit's time).
+Where code stands counts too: cutting one module into several, with no other change, took 6 % off the instructions of
+a request in `target/debug` (rustc splits its codegen units along modules, which changes what is inlined). A few per cent
+after a change of files is not yet the change's doing.
 
 ## The proxy's own HTTP client
 
