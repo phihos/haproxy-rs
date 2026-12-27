@@ -9,6 +9,7 @@ use hap_core::addr::{IpFamily, SocketInfo};
 
 use super::*;
 use crate::cond::{Facts, Switches};
+use crate::diag::ErrorCode;
 use crate::env::Environment;
 use crate::parse::Parser;
 

@@ -751,7 +751,11 @@ pub fn boot(mut setup: Setup, planned: Vec<Planned>) -> Result<Booting, String> 
             _ => false,
         };
         let counters = counters::Counted::default();
-        counters.attach(guid.as_deref().filter(|_| counted).and_then(shm_stats::listener));
+        counters.attach(
+            guid.as_deref()
+                .filter(|_| counted)
+                .and_then(shm_stats::listener),
+        );
         shared.listeners.push(ListenerState {
             guid,
             owner,

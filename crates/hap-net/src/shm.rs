@@ -18,7 +18,10 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, 
 fn page_size() -> usize {
     // SAFETY: sysconf only reads.
     let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    usize::try_from(size).ok().filter(|&n| n > 0).unwrap_or(4096)
+    usize::try_from(size)
+        .ok()
+        .filter(|&n| n > 0)
+        .unwrap_or(4096)
 }
 
 /// Nanoseconds of `CLOCK_MONOTONIC`, which all processes of a boot share
@@ -120,11 +123,10 @@ macro_rules! accessors {
     ($type:ty, $atomic:ty, $load:ident, $store:ident) => {
         /// The value at `at`, 0 where the file has none.
         pub fn $load(&self, at: usize) -> $type {
-            self.pointer(at, size_of::<$type>())
-                .map_or(0, |p| {
-                    // SAFETY: `pointer` has checked bounds and alignment.
-                    unsafe { <$atomic>::from_ptr(p.cast()) }.load(Ordering::SeqCst)
-                })
+            self.pointer(at, size_of::<$type>()).map_or(0, |p| {
+                // SAFETY: `pointer` has checked bounds and alignment.
+                unsafe { <$atomic>::from_ptr(p.cast()) }.load(Ordering::SeqCst)
+            })
         }
 
         /// Writes `value` at `at`; lost where the file has no room.

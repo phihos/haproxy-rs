@@ -390,11 +390,6 @@ impl Parser {
 
         let system = self.system.as_ref();
         let files = &self.global.state_files;
-        if let Some(name) = &files.shm_stats_file
-            && state_load::shm_stats_file(system, name, diag).contains(ErrorCode::FATAL)
-        {
-            return false;
-        }
         state_load::server_state(system, &self.global, &mut self.proxies.list, diag);
         let preload = match &files.stats_file {
             Some(name) => state_load::stats_file(system, name, self.proxies.guids(), diag),

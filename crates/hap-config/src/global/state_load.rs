@@ -1,7 +1,6 @@
 //! The state files, which are read at the end of `-c` too: what is wrong with
 //! them, and for a server state file what it makes of the servers.
 //! C: server_state.c: apply_server_state(), stats-file.c: apply_stats_file(),
-//! shm_stats_file_prepare()
 
 use hap_core::msg;
 use std::collections::{BTreeMap, HashMap};
@@ -15,7 +14,7 @@ use hap_core::text::{invalid_name_char, invalid_prefix_char};
 
 use super::state::Servers;
 use super::{Global, StatsSection, System};
-use crate::diag::{Diagnostics, ErrorCode};
+use crate::diag::Diagnostics;
 use crate::proxy::misc::StateSource;
 use crate::proxy::{Caps, Proxy};
 use crate::text::{cat, os_error};
@@ -582,53 +581,6 @@ fn local_state(
         ]
         .concat();
         diag.warning(message);
-    }
-}
-
-/// `shm_stats_file_prepare()`: whether the file could be opened, and whether
-/// one that is there has our version. It is not created here.
-pub(crate) fn shm_stats_file(
-    system: &dyn System,
-    name: &[u8],
-    diag: &mut Diagnostics,
-) -> ErrorCode {
-    let cannot = |diag: &mut Diagnostics, error: &io::Error| {
-        let text = os_error(error);
-        diag.alert(cat(&[
-            b"config: cannot open shm stats file '",
-            name,
-            b"': ",
-            text.as_bytes(),
-        ]));
-        ErrorCode::ALERT_FATAL
-    };
-    match system.is_dir(path(name)) {
-        Ok(true) => cannot(diag, &io::Error::from_raw_os_error(21)),
-        Ok(false) => {
-            let mut version = [0; 2];
-            let read = system
-                .open(path(name))
-                .and_then(|mut file| file.read_exact(&mut version));
-            // `SHM_STATS_FILE_VER_MAJOR` and `_MINOR`
-            if read.is_ok() && version != [1, 3] {
-                diag.warning(cat(&[
-                    b"config: incompatible map shm stats file version '",
-                    name,
-                    b"'",
-                ]));
-                return ErrorCode::WARN;
-            }
-            ErrorCode::empty()
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            let parent = path(name).parent().filter(|p| !p.as_os_str().is_empty());
-            match parent.map(|parent| system.is_dir(parent)) {
-                Some(Ok(false)) => cannot(diag, &io::Error::from_raw_os_error(20)),
-                Some(Err(error)) => cannot(diag, &error),
-                _ => ErrorCode::empty(),
-            }
-        }
-        Err(error) => cannot(diag, &error),
     }
 }
 

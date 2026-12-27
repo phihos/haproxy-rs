@@ -90,8 +90,6 @@ pub struct Keyword {
     pub discovery: bool,
     /// Needs `expose-experimental-directives`.
     pub experimental: bool,
-    /// Sets something that nothing serves yet (see [`crate::unserved`]).
-    pub unserved: bool,
     pub parse: fn(&mut Context, &Statement) -> KeywordResult,
 }
 
@@ -111,18 +109,7 @@ const fn keyword(
         name,
         discovery: false,
         experimental: false,
-        unserved: false,
         parse,
-    }
-}
-
-const fn unserved(
-    name: &'static str,
-    parse: fn(&mut Context, &Statement) -> KeywordResult,
-) -> Keyword {
-    Keyword {
-        unserved: true,
-        ..keyword(name, parse)
     }
 }
 
@@ -426,7 +413,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("server-state-base", state_files::state_file),
     keyword("server-state-file", state_files::state_file),
     keyword("stats-file", state_files::state_file),
-    unserved("shm-stats-file", state_files::shm_stats_file),
+    keyword("shm-stats-file", state_files::shm_stats_file),
     keyword(
         "shm-stats-file-max-objects",
         state_files::shm_stats_file_max_objects,
@@ -478,9 +465,6 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
             context.global.experimental_used = true;
         }
         let result = (keyword.parse)(context, statement);
-        if keyword.unserved && !matches!(result, Err(KeywordError::Alert(_))) {
-            context.not_served(keyword.name.as_bytes());
-        }
         return match result {
             Ok(()) => ErrorCode::empty(),
             Err(KeywordError::Alert(message)) => {

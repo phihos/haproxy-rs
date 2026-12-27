@@ -16,8 +16,8 @@ use hap_config::diag::Diagnostics;
 use hap_config::global::StateFiles;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Proxies, Proxy};
-use hap_core::slots::Slots;
 use hap_core::freq::{FreqCtr, tick};
+use hap_core::slots::Slots;
 use hap_net::{SharedFile, SharedMap, monotonic_ns};
 use parking_lot::Mutex;
 
@@ -178,7 +178,11 @@ pub fn prepare(
         map.store_u32(GLOBAL_NOW_MS, ms_of(now));
         map.store_u64(GLOBAL_NOW_NS, now);
     } else if (map.load_u8(0), map.load_u8(1)) != VERSION {
-        diag.warning(about("config: incompatible map shm stats file version ", path, ""));
+        diag.warning(about(
+            "config: incompatible map shm stats file version ",
+            path,
+            "",
+        ));
         segment.foreign = true;
     } else {
         segment.offset = map.load_u64(GLOBAL_NOW_NS).wrapping_sub(monotonic);
@@ -191,7 +195,11 @@ pub fn prepare(
         }
         let Some(slot) = segment.take_slot() else {
             let why = ", all slots are occupied\n";
-            diag.warning(about("config: failed to get shm stats file slot for ", path, why));
+            diag.warning(about(
+                "config: failed to get shm stats file slot for ",
+                path,
+                why,
+            ));
             return true;
         };
         segment.slot = slot;
@@ -226,7 +234,10 @@ fn names(proxies: &Proxies) -> HashMap<Vec<u8>, Named> {
         if let Some(guid) = &proxy.guid {
             names.insert(guid.clone(), Named::Proxy);
         }
-        let servers = proxy.servers.iter().filter_map(|s| s.settings.guid.as_ref());
+        let servers = proxy
+            .servers
+            .iter()
+            .filter_map(|s| s.settings.guid.as_ref());
         names.extend(servers.map(|guid| (guid.clone(), Named::Server)));
         let counted = proxy.options.on.contains(Flags::SOCKET_STATS);
         let listeners = listener_guids(proxies, proxy);
@@ -290,7 +301,11 @@ pub fn add_objects(proxies: &Proxies, diag: &mut Diagnostics) -> bool {
 /// has some.
 pub(crate) fn attached(guid: Option<&[u8]>, backend: bool) -> Option<Attached> {
     let segment = SEGMENT.get()?;
-    let objects = segment.objects.lock().get(&(guid?.to_vec(), backend))?.clone();
+    let objects = segment
+        .objects
+        .lock()
+        .get(&(guid?.to_vec(), backend))?
+        .clone();
     Some(Attached {
         segment: segment.clone(),
         objects,
@@ -583,8 +598,8 @@ impl Segment {
                 break;
             }
             let users = self.map.load_u64(base + USERS);
-            let used = (0..SLOT_COUNT)
-                .any(|slot| users & (1 << slot) != 0 && !self.slot_is_free(slot));
+            let used =
+                (0..SLOT_COUNT).any(|slot| users & (1 << slot) != 0 && !self.slot_is_free(slot));
             if !used && self.map.compare_u64(base + USERS, users, 0).is_ok() {
                 self.map.store_u16(base + TGID, 0);
                 if self.map.compare_u64(base + USERS, 0, self.user()).is_ok() {
@@ -826,9 +841,17 @@ impl Shareable for Frontend {
             before
         };
         to.store_fields(&FRONT, self, before);
-        to.count(SESSION_RATE, &self.session_rate.now, &before.session_rate.now);
+        to.count(
+            SESSION_RATE,
+            &self.session_rate.now,
+            &before.session_rate.now,
+        );
         to.count(CONNECTION_RATE, &self.conn_rate.now, &before.conn_rate.now);
-        to.count(REQUEST_RATE, &self.request_rate.now, &before.request_rate.now);
+        to.count(
+            REQUEST_RATE,
+            &self.request_rate.now,
+            &before.request_rate.now,
+        );
         to.segment.publish();
     }
 }
@@ -855,7 +878,11 @@ impl Shareable for Backend {
             before
         };
         to.store_fields(&BACK, self, before);
-        to.count(SESSION_RATE, &self.session_rate.now, &before.session_rate.now);
+        to.count(
+            SESSION_RATE,
+            &self.session_rate.now,
+            &before.session_rate.now,
+        );
         if self.last_session != before.last_session && self.last_session != 0 {
             to.set_time(LAST_SESSION, self.last_session);
         }

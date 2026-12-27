@@ -121,7 +121,7 @@ fn with_values(prefix: &str, names: impl Iterator<Item = (&'static str, isize)>)
 }
 
 fn global() -> Vec<String> {
-    owned(global::keywords().filter(|k| !k.unserved).map(|k| k.name))
+    owned(global::keywords().map(|k| k.name))
 }
 
 /// What may follow `option`, with what can use it (`cfg_opts`, `cfg_opts2`).

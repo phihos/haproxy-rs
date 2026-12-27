@@ -168,10 +168,7 @@ fn crt_list_and_bind_keywords_are_known() {
 fn keywords_left_out_are_noted() {
     let proxy =
         "defaults\n mode http\n timeout client 1s\n timeout server 1s\n timeout connect 1s\n";
-    let line = "shm-stats-file f";
-    let config = format!("global\n expose-experimental-directives\n {line}\n");
-    assert!(!noted(&config).0.is_empty(), "{line}");
-    assert!(!lines("global").iter().any(|l| l == "shm-stats-file"));
+    assert!(lines("global").iter().any(|l| l == "shm-stats-file"));
     let option = |name: &str| format!("{proxy}listen l\n bind :80\n option {name}\n");
     let listed = lines("listen");
     for (table, name) in proxy::options::all_names().enumerate() {
