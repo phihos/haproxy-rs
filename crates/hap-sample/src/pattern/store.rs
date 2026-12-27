@@ -13,19 +13,29 @@ use super::{File, Line, Reader, Text};
 
 pub(super) fn parse_file(content: &[u8], two_columns: bool) -> Vec<Line> {
     let blank = |c: &u8| *c == b' ' || *c == b'\t';
-    let end_of_line = |c: &u8| matches!(c, 0 | b'\r' | b'\n');
-    let mut lines = Vec::new();
-    for (number, line) in content.split_inclusive(|&c| c == b'\n').enumerate() {
+    // All at once: a vector which grows by itself is copied over and over,
+    // and needs the room of both while it is.
+    let mut lines = Vec::with_capacity(memchr::memchr_iter(b'\n', content).count() + 1);
+    let mut rest = content;
+    let mut number = 0;
+    while !rest.is_empty() {
+        let end = memchr::memchr(b'\n', rest).map_or(rest.len(), |at| at + 1);
+        let (line, after) = rest.split_at(end);
+        rest = after;
+        number += 1;
         if line.first() == Some(&b'#') {
             continue;
         }
         let line = &line[line.iter().take_while(|c| blank(c)).count()..];
-        let line = &line[..line.iter().position(end_of_line).unwrap_or(line.len())];
+        // A line ends at the first of these; `\n` is the last byte if any.
+        let stop = memchr::memchr2(0, b'\r', line);
+        let stop = stop.or_else(|| line.strip_suffix(b"\n").map(<[u8]>::len));
+        let line = &line[..stop.unwrap_or(line.len())];
         if line.is_empty() {
             continue;
         }
         let (key, value) = if two_columns {
-            let key_end = line.iter().position(blank).unwrap_or(line.len());
+            let key_end = memchr::memchr2(b' ', b'\t', line).unwrap_or(line.len());
             let value = &line[key_end..];
             let value = &value[value.iter().take_while(|c| blank(c)).count()..];
             let len = value.len() - value.iter().rev().take_while(|c| blank(c)).count();
@@ -36,7 +46,7 @@ pub(super) fn parse_file(content: &[u8], two_columns: bool) -> Vec<Line> {
         lines.push(Line {
             key: Text::from(key),
             value,
-            number: number as u32 + 1,
+            number,
         });
     }
     lines

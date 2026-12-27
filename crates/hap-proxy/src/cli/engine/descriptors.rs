@@ -16,7 +16,7 @@ use hap_config::bind::AccessLevel;
 use hap_config::proxy::Mode;
 use hap_core::addr::Address;
 use hap_core::number::atol;
-use hap_net::{Ends, socket_ends};
+use hap_net::{Ends, open_descriptors, socket_ends};
 
 use crate::Owner;
 use crate::cli::command::{Answer, Args, Client, Dump, Reply, error};
@@ -33,8 +33,10 @@ mod kind {
     pub const ANY: u32 = 0x1f;
 }
 
-/// How many descriptors a part of the dump looks at, at most.
+/// How many numbers a part of the dump looks at, at most.
 const LOOKED_AT: RawFd = 4096;
+/// How many of them the kernel is asked about at once.
+const ASKED: RawFd = 512;
 /// Where `maxsock` is not known.
 const HIGHEST: RawFd = 65536;
 
@@ -323,8 +325,17 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
         let room = out.len() + shared.global.tune.bufsize as usize;
         let stop = end.min(next.saturating_add(LOOKED_AT));
         while next < stop && out.len() < room {
-            line(&shared, known, wanted.mask, next, out);
-            next += 1;
+            let asked = stop.min(next.saturating_add(ASKED));
+            for fd in open_descriptors(next..asked) {
+                line(&shared, known, wanted.mask, fd, out);
+                next = fd + 1;
+                if out.len() >= room {
+                    break;
+                }
+            }
+            if out.len() < room {
+                next = asked;
+            }
         }
         next < end
     })))

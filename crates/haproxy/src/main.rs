@@ -441,6 +441,11 @@ fn finish(
     }
     parser.proxies.diagnose_servers(diag);
     if options.check {
+        // The process ends here: taking a map of a million lines apart takes
+        // as long as a sixth of the whole check.
+        for file in parser.proxies.sample.patterns.files() {
+            std::mem::forget(file.clone());
+        }
         if diag.warned() {
             diag.say("Warnings were found.\n");
         }

@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hap_net::Transport;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until, timeout};
 
@@ -147,9 +147,31 @@ async fn serve(
         let limit = client.timeout;
         match input.parse(&mut buffer) {
             Parsed::Line(line) => {
+                // What C has in its buffer: the answers of a line leave
+                // together, so that a command which ends the process takes
+                // those before it along.
+                let mut pending = Vec::new();
                 for command in line.commands() {
                     let last = command.last;
-                    let mut out = match client.execute(&command) {
+                    let reply = client.execute(&command);
+                    // What waits or writes by itself has them leave first.
+                    let writes = matches!(
+                        reply,
+                        Reply::Follow(_)
+                            | Reply::Wait(_)
+                            | Reply::Http(_)
+                            | Reply::Script(_)
+                            | Reply::Quic(..)
+                            | Reply::Sockets
+                    );
+                    if writes
+                        && flush(&mut writer, &mut pending, client.timeout)
+                            .await
+                            .is_err()
+                    {
+                        break 'connection;
+                    }
+                    let mut out = match reply {
                         Reply::Follow(mut follow) => {
                             let room = client.shared.global.tune.bufsize as usize;
                             // With `-u`, how long a client which has closed
@@ -262,17 +284,32 @@ async fn serve(
                             if !more {
                                 break part;
                             }
-                            if write_all(&mut writer, &part, client.timeout).await.is_err() {
+                            if flush(&mut writer, &mut pending, client.timeout)
+                                .await
+                                .is_err()
+                                || write_all(&mut writer, &part, client.timeout).await.is_err()
+                            {
                                 break 'connection;
                             }
                             yield_now().await;
                         },
                     };
                     if client.quit {
+                        let _ = flush(&mut writer, &mut pending, client.timeout).await;
                         break 'connection;
                     }
                     out.extend(client.prompt(last));
-                    if write_all(&mut writer, &out, client.timeout).await.is_err() {
+                    if pending.is_empty() {
+                        pending = out;
+                    } else {
+                        pending.append(&mut out);
+                    }
+                    // `buffer_almost_full()` of C's.
+                    if (last || pending.len() >= bufsize - bufsize / 4)
+                        && flush(&mut writer, &mut pending, client.timeout)
+                            .await
+                            .is_err()
+                    {
                         break 'connection;
                     }
                     // Others get their turn between commands.
@@ -352,6 +389,19 @@ async fn serve(
         }
     };
     let _ = timeout(Duration::from_millis(100), drain).await;
+}
+
+/// Writes what has gathered and empties it.
+async fn flush<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    pending: &mut Vec<u8>,
+    limit: Option<Duration>,
+) -> std::io::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let out = std::mem::take(pending);
+    write_all(writer, &out, limit).await
 }
 
 /// `_getsocks()`: the sockets a successor can take over. The thread waits for

@@ -191,7 +191,11 @@ impl IndexKind {
         parser: Parser<'_>,
     ) -> Result<Parsed, Vec<u8>> {
         let data = match (self.values, value) {
-            (Some(output), Some(value)) => Some(Value::new(parse_value(value, output)?, value)),
+            // A string is taken as written, without a copy to look at.
+            (Some(output @ (SmpType::Sint | SmpType::Addr)), Some(value)) => {
+                Some(Value::new(parse_value(value, output)?, value))
+            }
+            (Some(_), Some(value)) => Some(Value::Text(value.clone())),
             _ => None,
         };
         let list = |pattern| (Shape::Listed, Some(pattern));

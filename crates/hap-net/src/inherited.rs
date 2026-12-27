@@ -58,6 +58,31 @@ pub struct Ends {
     pub peer: Option<(Address, u16)>,
 }
 
+/// The numbers of `range` which are descriptors of this process, many to one
+/// system call: asking each takes as long as the whole list otherwise. All of
+/// `range` where the kernel does not take that many at once.
+pub fn open_descriptors(range: std::ops::Range<RawFd>) -> Vec<RawFd> {
+    let mut asked: Vec<libc::pollfd> = range
+        .clone()
+        .map(|fd| libc::pollfd {
+            fd,
+            events: 0,
+            revents: 0,
+        })
+        .collect();
+    // SAFETY: the pointer and the length are those of `asked`, which the
+    // kernel only writes `revents` of; a timeout of 0 does not wait.
+    let done = unsafe { libc::poll(asked.as_mut_ptr(), asked.len() as libc::nfds_t, 0) };
+    if done < 0 {
+        return range.collect();
+    }
+    asked
+        .iter()
+        .filter(|p| p.revents & libc::POLLNVAL == 0)
+        .map(|p| p.fd)
+        .collect()
+}
+
 /// The ends of descriptor `fd`, `None` if it is no socket.
 pub fn socket_ends(fd: RawFd) -> Option<Ends> {
     let local = endpoint(&query_name(fd, false).ok()?);
@@ -135,5 +160,21 @@ mod tests {
         assert_eq!(first.as_raw_fd(), fd);
         assert_ne!(second.as_raw_fd(), fd);
         assert!(inherited.claim(1_000_000).is_err());
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    use std::os::fd::AsRawFd;
+
+    use super::open_descriptors;
+
+    #[test]
+    fn the_open_numbers_are_those_of_descriptors() {
+        let file = std::fs::File::open("/dev/null").expect("opens");
+        let fd = file.as_raw_fd();
+        let open = open_descriptors(fd..fd + 1);
+        assert_eq!(open, [fd]);
+        assert!(open_descriptors(1 << 20..(1 << 20) + 5).is_empty());
     }
 }

@@ -31,7 +31,7 @@ pub use connect::{
 };
 pub use debug::{Described, LOADED_OBJECTS, close_in_place, describe, raise};
 pub use environ::ordered_environment;
-pub use inherited::{Ends, InheritedFds, socket_ends, socket_info};
+pub use inherited::{Ends, InheritedFds, open_descriptors, socket_ends, socket_info};
 pub use listen::{
     BindOptions, Endpoint, ErrorFlags, Receiver, Status, Suspended, bind_receiver,
     listener_backlog, not_bound, rebind, unix_name,

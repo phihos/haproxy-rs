@@ -438,3 +438,27 @@ fn a_watcher_hears_what_c_publishes() {
     drop(file.give_up(empty));
     assert_eq!(*told.lock().unwrap(), [ADD, SET, DEL, COMMIT, CLEAR]);
 }
+
+#[test]
+fn lines_of_a_file_end_where_c_ends_them() {
+    let content = b"# c\n a 1 \r\n\n\tb\t2\0x\nc\r 3\n  \nd  e f\t\n#\ng";
+    let read: Vec<_> = super::store::parse_file(content, true)
+        .into_iter()
+        .map(|l| (l.key.to_vec(), l.value.map(|v| v.to_vec()), l.number))
+        .collect();
+    let line = |key: &str, value: &str, number| {
+        (
+            key.as_bytes().to_vec(),
+            Some(value.as_bytes().to_vec()),
+            number,
+        )
+    };
+    let wanted = [
+        line("a", "1", 2),
+        line("b", "2", 4),
+        line("c", "", 5),
+        line("d", "e f", 7),
+        line("g", "", 9),
+    ];
+    assert_eq!(read, wanted);
+}
