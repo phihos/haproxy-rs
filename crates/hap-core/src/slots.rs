@@ -166,9 +166,14 @@ impl<T> Slots<T> {
 
     /// The entries still there, each with its number.
     pub fn live(&self) -> Live<'_, T> {
+        self.live_from(0)
+    }
+
+    /// Those of [`Slots::live`] numbered `from` or higher.
+    pub fn live_from(&self, from: usize) -> Live<'_, T> {
         Live {
             slots: self,
-            front: 0,
+            front: from,
             back: self.len(),
         }
     }
@@ -266,6 +271,12 @@ impl<'a, T> Iterator for Iter<'a, T> {
         }
         self.front += 1;
         self.slots.get(self.front - 1)
+    }
+
+    /// So that `skip` costs the same however much it skips.
+    fn nth(&mut self, n: usize) -> Option<&'a T> {
+        self.front = self.front.saturating_add(n).min(self.back);
+        self.next()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -412,6 +423,10 @@ mod tests {
         assert_eq!(both.next_back(), Some((1999, &1999)));
         assert!(both.map(|(at, _)| at).eq([0, 63, 64, 127, 700]));
         assert!(slots.is_removed(5000) && !slots.is_removed(127));
+        assert!(slots.live_from(64).map(|(at, _)| at).eq([64, 127, 700, 1999]));
+        assert_eq!(slots.live_from(2000).next(), None);
+        assert!(slots.iter().skip(1998).copied().eq([1998, 1999]));
+        assert_eq!(slots.iter().nth(3000), None);
     }
 
     #[test]

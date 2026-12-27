@@ -255,7 +255,8 @@ pub fn totals(proxy: &Proxy, state: &ProxyState) -> Totals {
     let mut active = 0;
     let mut backup = 0;
     let mut first_backup = None;
-    for (server, run) in proxy.servers.iter().zip(&state.servers) {
+    for (number, server) in proxy.servers.live() {
+        let run = &state.servers[number];
         let settings = run.settings();
         if !settings.usable() {
             continue;
@@ -408,8 +409,9 @@ fn end_sessions(
         && !server.backup
         && after.weight != 0
     {
-        for (backup, run) in proxy.servers.iter().zip(&state.servers) {
+        for (number, backup) in proxy.servers.live() {
             if backup.settings.backup {
+                let run = &state.servers[number];
                 run.holders.end_all(b'U');
             }
         }
@@ -460,8 +462,8 @@ fn requeue(
     };
     // No active server is left: the backups must now serve the queue.
     if load.backend_queued() != 0 && state.balancer.active_servers() == 0 {
-        for server in 0..proxy.servers.len() {
-            if proxy.servers[server].settings.backup {
+        for (server, configured) in proxy.servers.live() {
+            if configured.settings.backup {
                 queue::dequeue(state, &mut queues, server);
             }
         }

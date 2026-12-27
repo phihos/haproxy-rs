@@ -1038,12 +1038,17 @@ pub(crate) fn next_line(
                 return Some(listener_line(shared, at, step - 1, now, legends, None));
             }
         } else if step <= listeners + servers {
-            let number = step - 1 - listeners;
+            // On to the next which is there.
+            let next = proxy.servers.live_from(step - 1 - listeners).next();
+            let Some((number, configured)) = next.filter(|&(n, _)| n < servers) else {
+                *cursor = listeners + servers + 1;
+                continue;
+            };
+            *cursor = listeners + number + 2;
             let settings = state.servers[number].settings();
             let hidden = selection.hide_maintenance && settings.maint
                 || selection.hide_down && hidden_down(shared, at, number, &settings);
-            let gone = proxy.servers.is_removed(number);
-            if !gone && picked(proxy.servers[number].id) && !hidden {
+            if picked(configured.id) && !hidden {
                 return Some(server_line(
                     shared,
                     at,
