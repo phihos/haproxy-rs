@@ -168,6 +168,23 @@ pub fn offers_tls13(hello: &[u8]) -> bool {
         .is_some_and(|list| list.chunks_exact(2).any(|v| v == [3, 4]))
 }
 
+/// The groups of which a ClientHello sends a share (`key_share`), in its
+/// order.
+pub fn key_shares(hello: &[u8]) -> Vec<u16> {
+    let mut shares = client_extension(hello, 51)
+        .and_then(|list| vector(list, 2))
+        .unwrap_or_default();
+    let mut groups = Vec::new();
+    while let Some((group, rest)) = shares.split_first_chunk::<2>() {
+        let Some(share) = vector(rest, 2) else {
+            break;
+        };
+        groups.push(u16::from_be_bytes(*group));
+        shares = &rest[2 + share.len()..];
+    }
+    groups
+}
+
 /// What a ClientHello offers to take up a session by: its session id, the
 /// ticket of TLS 1.2 and the identities of TLS 1.3.
 pub fn offered_sessions(hello: &[u8]) -> Vec<&[u8]> {

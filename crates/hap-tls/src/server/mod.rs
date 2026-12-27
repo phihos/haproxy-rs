@@ -809,6 +809,8 @@ struct Asked {
     /// Whether TLS 1.3 is among the versions offered; true when unknown.
     tls13: bool,
     certificate_signatures: Option<Vec<u16>>,
+    /// The groups a key share was sent for.
+    shares: Vec<u16>,
 }
 
 impl Asked {
@@ -821,6 +823,7 @@ impl Asked {
             status: crate::hello::asks_status(&hello),
             tls13: crate::hello::offers_tls13(&hello),
             certificate_signatures: crate::hello::certificate_signatures(&hello),
+            shares: crate::hello::key_shares(&hello),
         })
     }
 }
@@ -1194,7 +1197,7 @@ impl Server {
             }
             provider.cipher_suites = suites;
         }
-        provider.kx_groups = group(context, hello, tls13 || quic);
+        provider.kx_groups = group(context, hello, tls13 || quic, &asked.shares);
         let agreed = match &provider.kx_groups[..] {
             [one] => Some(u16::from(one.name())),
             _ => None,
@@ -1410,17 +1413,22 @@ impl Server {
     }
 }
 
-/// The group to agree on, as OpenSSL takes it: of the first tuple the client
-/// has something of, the server's first or, with `prefer-client-ciphers`, the
-/// client's. Which of them the client has sent a key for rustls does not say,
-/// so the client may be asked for one again. rustls on its own would not keep
-/// the order.
+/// The group to agree on, as OpenSSL takes it (`tls_parse_ctos_key_share()`):
+/// of the first tuple the client has something of, the server's first or, with
+/// `prefer-client-ciphers`, the client's. rustls on its own would not keep the
+/// order, and does not say which `shares` came.
 fn group(
     context: &Context,
     hello: &ClientHello,
     tls13: bool,
+    shares: &[u16],
 ) -> Vec<&'static dyn rustls::crypto::SupportedKxGroup> {
-    let offered = hello.named_groups().unwrap_or_default();
+    let offered: Vec<u16> = hello
+        .named_groups()
+        .unwrap_or_default()
+        .iter()
+        .map(|&g| u16::from(g))
+        .collect();
     // A client of TLS 1.3 offers it with one of its groups; the hybrid and
     // some curves are of one version alone.
     let version = if tls13 {
@@ -1429,19 +1437,33 @@ fn group(
         rustls::ProtocolVersion::TLSv1_2
     };
     let usable = |g: &&'static dyn rustls::crypto::SupportedKxGroup| {
-        offered.contains(&g.name())
-            && (tls13 || u16::from(g.name()) != 0x11ec)
-            && g.usable_for_version(version)
+        let id = u16::from(g.name());
+        offered.contains(&id) && (tls13 || id != 0x11ec) && g.usable_for_version(version)
     };
-    let found = context.groups.iter().find_map(|tuple| {
+    // The first of the line's groups which the client names, or with
+    // `prefer-client-ciphers` the first of the client's which the line has.
+    let among = |groups: &[&'static dyn rustls::crypto::SupportedKxGroup], wanted: &[u16]| {
+        let mut usable = groups.iter().copied().filter(usable);
         if context.prefer_client_ciphers {
-            offered
+            let usable: Vec<_> = usable.collect();
+            wanted
                 .iter()
-                .find_map(|&c| tuple.iter().copied().find(|g| g.name() == c && usable(g)))
+                .find_map(|&w| usable.iter().copied().find(|g| u16::from(g.name()) == w))
         } else {
-            tuple.iter().copied().find(usable)
+            usable.find(|g| wanted.contains(&u16::from(g.name())))
         }
-    });
+    };
+    // TLS 1.3 goes by tuples and takes, within one, a group whose share is
+    // there before one the client would have to be asked for. TLS 1.2 knows
+    // neither.
+    let found = if tls13 {
+        context
+            .groups
+            .iter()
+            .find_map(|tuple| among(tuple, shares).or_else(|| among(tuple, &offered)))
+    } else {
+        among(&context.groups.concat(), &offered)
+    };
     match found {
         Some(group) => vec![group],
         // Nothing in common, which rustls is to say.
