@@ -17,6 +17,10 @@ pub(super) struct TxBuf {
     offset: u64,
     /// The bytes it holds at most.
     pub size: u32,
+    /// Bytes at its start which a head left unused: C writes the type and the
+    /// length of `HEADERS` right before the block, behind room for the longest
+    /// length (`res->head += 4 - frame_length_size`).
+    pub gap: u32,
     /// What is not acknowledged in order: from the later of `offset` and the
     /// acknowledged offset of the stream.
     pub data: VecDeque<u8>,

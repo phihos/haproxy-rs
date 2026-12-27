@@ -241,6 +241,32 @@ fn heads_take_small_buffers_of_the_window() {
 }
 
 #[test]
+fn a_body_is_framed_per_buffer() {
+    let limits = parameters(100_000, 100_000, 4);
+    let small = || Settings {
+        small: 100,
+        ..settings()
+    };
+    let mut client = mux(Side::Client, &limits, &limits, small());
+    let mut server = mux(Side::Server, &limits, &limits, small());
+    let id = client.open(true).expect("a stream");
+    // A head whose length takes two bytes leaves two of its buffer unused.
+    let mut head = vec![1, 0x40, 70];
+    head.extend([7; 70]);
+    assert_eq!(client.write_head(id, &head, false), 73);
+    // What is left of it, less the room for the longest frame header.
+    let taken = client.write_body(id, &[9; 500], true);
+    assert_eq!(taken, 100 - 2 - 73 - 9);
+    let (bytes, _) = fill(&mut client, 1000);
+    for frame in frames(&bytes) {
+        server.receive(&frame).expect("taken");
+    }
+    let (data, _) = server.read(id).expect("data");
+    assert_eq!(data.len(), 73 + 2 + taken);
+    assert_eq!(data[73..75], [0, taken as u8]);
+}
+
+#[test]
 fn what_came_before_a_reset_can_still_be_read() {
     let limits = parameters(100_000, 10_000, 4);
     let mut client = mux(Side::Client, &limits, &limits, settings());

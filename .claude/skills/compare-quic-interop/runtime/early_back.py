@@ -137,6 +137,19 @@ CASES = {
   "restart-post-small": dict(restart=dict(), bodies=(0, 10, 0)),
   "restart-post-noallow": dict(restart=dict(bind=""), bodies=(0, 3000, 0)),
   "restart-big": dict(restart=dict(), bodies=(0, 100000, 0)),
+  # The second request is refused as early data, and larger than a buffer.
+  "hang-post-16k": dict(down="SIGSTOP", bodies=(0, 16000)),
+  "hang-post-big": dict(down="SIGSTOP", bodies=(0, 100000)),
+  "down-post-big": dict(down="SIGKILL", bodies=(0, 20000)),
+  "less-data-16k": dict(restart=dict(glob="  tune.bufsize 4096"), bodies=(0, 16000, 0), copts=dict(retry="all-retryable-errors")),
+  "less-data-20k": dict(restart=dict(glob="  tune.bufsize 4096"), bodies=(0, 20000, 0), copts=dict(retry="0rtt-rejected 425")),
+  "restart-noallow-20k": dict(restart=dict(bind=""), bodies=(0, 20000, 0)),
+  # Answered before the whole body has left: `SD--`.
+  "sizes": dict(bodies=(0, 4000, 8000, 12000, 15000, 20000, 40000)),
+  "restart-noallow-16k": dict(restart=dict(bind=""), bodies=(0, 16000, 0), copts=dict(retry="all-retryable-errors")),
+  "restart-noallow-big": dict(restart=dict(bind=""), bodies=(0, 100000, 0)),
+  "noallow-big": dict(restart=dict(bind=""), bodies=(0, 20000, 20000)),
+  "rules425-big": dict(sopts=dict(rules="  http-request deny status 425 if { ssl_fc_early_rcvd }"), copts=dict(retry="425"), bodies=(0, 20000, 0)),
   # A server which refuses the early data and now allows less.
   "less-data": dict(restart=dict(glob="  tune.bufsize 4096"), bodies=(0, 14000, 0)),
   "less-data-big": dict(restart=dict(glob="  tune.bufsize 4096"), bodies=(0, 100000, 0)),

@@ -59,6 +59,16 @@ async fn wait(notify: &Notify, inactivity: Option<Duration>) -> Result<(), SendE
     }
 }
 
+/// What [`Handle::write`] is given.
+#[derive(Clone, Copy)]
+enum Kind {
+    Raw,
+    /// The `HEADERS` frame of the request.
+    Head,
+    /// Bytes of the body, which the mux frames.
+    Body,
+}
+
 impl Handle {
     pub(super) fn new(server: Rc<Server>, link: Link, thread: ThreadInfo, id: u64) -> Handle {
         Handle {
@@ -111,14 +121,13 @@ impl Handle {
             .map_or((None, None), |l| l.log_addresses)
     }
 
-    /// Gives `data` to the mux, and its end if `fin`, waiting for room. With
-    /// `head` it is the head of the request.
+    /// Gives `data` to the mux, and its end if `fin`, waiting for room.
     async fn write(
         &self,
         data: &[u8],
         fin: bool,
         inactivity: Option<Duration>,
-        head: bool,
+        kind: Kind,
     ) -> Result<(), SendError> {
         let mut at = 0;
         loop {
@@ -131,10 +140,10 @@ impl Handle {
                 };
                 let writable = stream.writable.clone();
                 let mux = conn.quic.streams();
-                let taken = if head && at == 0 {
-                    mux.write_head(self.id, data, fin)
-                } else {
-                    mux.write(self.id, &data[at..], fin)
+                let taken = match kind {
+                    Kind::Head if at == 0 => mux.write_head(self.id, data, fin),
+                    Kind::Body => mux.write_body(self.id, &data[at..], fin),
+                    Kind::Head | Kind::Raw => mux.write(self.id, &data[at..], fin),
                 };
                 at += taken;
                 conn.wake.notify_one();
@@ -196,7 +205,7 @@ impl Handle {
             }
             (frame, ends)
         };
-        self.write(&frame, fin, inactivity, true).await
+        self.write(&frame, fin, inactivity, Kind::Head).await
     }
 
     /// Sends what follows the head.
@@ -226,14 +235,8 @@ impl Handle {
                         break;
                     };
                     let end = ended && message.is_empty();
-                    let mut frame = Vec::new();
-                    if !data.is_empty() {
-                        frame.reserve(data.len() + 16);
-                        h3::data_header(&mut frame, data.len() as u64, false);
-                        frame.extend_from_slice(&data);
-                    }
-                    if !frame.is_empty() || end {
-                        self.write(&frame, end, inactivity, false).await?;
+                    if !data.is_empty() || end {
+                        self.write(&data, end, inactivity, Kind::Body).await?;
                     }
                 }
                 Next::Trailers => {
@@ -246,7 +249,7 @@ impl Handle {
                     };
                     while message.pop_front().is_some() {}
                     let frame = frame.unwrap_or_default();
-                    self.write(&frame, true, inactivity, false).await?;
+                    self.write(&frame, true, inactivity, Kind::Raw).await?;
                 }
                 Next::Other => {
                     message.pop_front();
@@ -255,7 +258,7 @@ impl Handle {
         }
         // The end came with nothing to carry it.
         if ended && !self.end_sent.get() {
-            self.write(&[], true, inactivity, false).await?;
+            self.write(&[], true, inactivity, Kind::Raw).await?;
         }
         Ok(())
     }

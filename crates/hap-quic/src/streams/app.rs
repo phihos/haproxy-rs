@@ -2,6 +2,7 @@
 //! `qcc_send_stream()`, `qcc_reset_stream()`, `qcc_abort_stream_read()`,
 //! `qcs_attach_sc()`, `qcm_strm_detach()`, `qcs_destroy()`).
 
+use crate::varint;
 use super::send::Control;
 use super::{Mux, State};
 use crate::error::ConnectionError;
@@ -59,6 +60,20 @@ pub enum OpenError {
     /// The connection is closing.
     Closing,
 }
+
+/// What `write_as` is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Raw,
+    Head,
+    Body,
+}
+
+/// The types of the HTTP/3 frames which the buffers know of.
+const DATA_FRAME: u8 = 0x00;
+const HEADERS_FRAME: u8 = 0x01;
+/// The room C keeps for the header of a `DATA` frame.
+const DATA_HEADER_ROOM: usize = 1 + 8;
 
 impl Mux {
     pub(super) fn event(&mut self, id: u64, set: impl FnOnce(&mut Pending)) {
@@ -327,17 +342,25 @@ impl Mux {
     /// if `fin`. Returns the bytes taken, of which the first ones may pass the
     /// flow control limits. After a reset all is taken and dropped.
     pub fn write(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
-        self.write_as(id, data, fin, false)
+        self.write_as(id, data, fin, Kind::Raw)
     }
 
     /// [`Self::write`] for the frame which holds the head of a message: a new
     /// buffer for it is a small one if it fits (`h3_resp_headers_send()`), so
     /// that many responses fit the congestion window.
     pub fn write_head(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
-        self.write_as(id, data, fin, true)
+        self.write_as(id, data, fin, Kind::Head)
     }
 
-    fn write_as(&mut self, id: u64, data: &[u8], fin: bool, head: bool) -> usize {
+    /// [`Self::write`] for the body of an HTTP/3 message: each buffer gets
+    /// what fits of it as a `DATA` frame of its own, so `data` is taken without
+    /// frame headers (`h3_resp_data_send()`). Returns the bytes of the body
+    /// taken.
+    pub fn write_body(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
+        self.write_as(id, data, fin, Kind::Body)
+    }
+
+    fn write_as(&mut self, id: u64, data: &[u8], fin: bool, kind: Kind) -> usize {
         if self.error.is_some() {
             return 0;
         }
@@ -352,6 +375,8 @@ impl Mux {
             return data.len();
         }
         let mut taken = 0;
+        // With the frame headers.
+        let mut wire = 0;
         if !data.is_empty() {
             stream.events.waits_to_write = true;
             if stream.room_wait_at.is_some() {
@@ -366,7 +391,7 @@ impl Mux {
             if stream.credit.soft_blocked() || stream.flags.blocked_room {
                 return 0;
             }
-            taken = self.buffer_data(id, data, head);
+            (taken, wire) = self.buffer_data(id, data, kind);
         }
         let fin = fin && taken == data.len();
         let Some(stream) = self.streams.get_mut(&id) else {
@@ -379,22 +404,24 @@ impl Mux {
             stream.flags.fin = true;
         }
         if taken != 0 || fin {
-            stream.credit.soft += taken as u64;
-            self.credit.soft += taken as u64;
+            stream.credit.soft += wire as u64;
+            self.credit.soft += wire as u64;
             self.schedule(id, false);
         }
         taken
     }
 
-    /// Copies what there is room for into send buffers.
-    fn buffer_data(&mut self, id: u64, data: &[u8], head: bool) -> usize {
+    /// Copies what there is room for into send buffers. Returns the bytes
+    /// taken of `data` and those put into the buffers for them.
+    fn buffer_data(&mut self, id: u64, data: &[u8], kind: Kind) -> (usize, usize) {
         let small = self.settings.small;
+        let head = kind == Kind::Head;
         let size = if head && small != 0 && data.len() <= small as usize {
             small
         } else {
             self.settings.bufsize
         };
-        let mut taken = 0;
+        let (mut taken, mut wire) = (0, 0);
         while taken < data.len() {
             let Some(stream) = self.streams.get_mut(&id) else {
                 break;
@@ -413,19 +440,31 @@ impl Mux {
                     self.in_flight += u64::from(size);
                 }
                 // What is waiting in this call comes before.
-                desc.alloc(sent + taken as u64, size);
+                desc.alloc(sent + wire as u64, size);
             }
             // Bytes of this call are not sent, so they keep the buffer.
             let unsent = desc.unsent(sent);
             let Some(buffer) = desc.active_buffer_mut() else {
                 break;
             };
-            let mut room = (buffer.size as usize).saturating_sub(buffer.data.len());
+            let free = (buffer.size as usize).saturating_sub(buffer.data.len());
+            let mut room = free.saturating_sub(buffer.gap as usize);
+            // A frame of the body needs room for the longest header and one
+            // byte; what the gap holds is had by moving the data (C realigns).
+            let least = if kind == Kind::Body {
+                DATA_HEADER_ROOM + 1
+            } else {
+                1
+            };
+            if room < least && buffer.gap != 0 {
+                buffer.gap = 0;
+                room = free;
+            }
             // A head is not split: what is left of this buffer is not used.
             if head && room < data.len() - taken {
                 room = 0;
             }
-            if room == 0 {
+            if room < least {
                 if unsent != 0 {
                     stream.flags.blocked_room = true;
                     break;
@@ -433,11 +472,28 @@ impl Mux {
                 self.release_buffer(id);
                 continue;
             }
-            let take = room.min(data.len() - taken);
+            let fresh = buffer.data.is_empty();
+            let take = if kind == Kind::Body {
+                let take = (room - DATA_HEADER_ROOM).min(data.len() - taken);
+                let mut header = Vec::with_capacity(DATA_HEADER_ROOM);
+                header.push(DATA_FRAME);
+                varint::put(&mut header, take as u64);
+                wire += header.len();
+                buffer.data.extend(header);
+                take
+            } else {
+                room.min(data.len() - taken)
+            };
             buffer.data.extend(&data[taken..taken + take]);
+            // The head of a `HEADERS` frame which opens a buffer.
+            if head && fresh && data.first() == Some(&HEADERS_FRAME) {
+                let length = data.get(1).map_or(1, |b| 1 << (b >> 6));
+                buffer.gap = 4u32.saturating_sub(length);
+            }
             taken += take;
+            wire += take;
         }
-        taken
+        (taken, wire)
     }
 
     /// Gives up sending with RESET_STREAM (`qcc_reset_stream()`).
