@@ -131,12 +131,14 @@ impl CaFile {
                         && e != KeyError::NoPassword
                     {
                         // The reason OpenSSL has no words for.
-                        return Err(match block.name == b"PRIVATE KEY"
-                            && key::unknown_algorithm(&block.data)
-                        {
-                            true => "(null)",
-                            false => "unsupported",
-                        });
+                        return Err(
+                            match block.name == b"PRIVATE KEY"
+                                && key::unknown_algorithm(&block.data)
+                            {
+                                true => "(null)",
+                                false => "unsupported",
+                            },
+                        );
                     }
                 }
                 _ => {}
