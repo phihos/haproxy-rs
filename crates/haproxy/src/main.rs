@@ -24,6 +24,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hap_config::bind::ThreadGroup;
 use hap_config::cond::{self, Facts};
 use hap_config::diag::{Diagnostics, ErrorCode};
 use hap_config::env::Environment;
@@ -394,6 +395,11 @@ fn finish(
         return 1;
     }
     global.thread_groups = threads::groups(&layout);
+    // C's `nbtgroups`, which `thread-group` lines do not raise: what names a
+    // group beyond it is refused, and no listener counts its threads.
+    global
+        .thread_groups
+        .resize_with(threads.groups, || ThreadGroup { base: 0, count: 0 });
     global.no_ipv6_reuseport = !process::ipv6_reuseport();
     let status = parser.check_validity(diag);
     // C makes and takes over the file even for a configuration with errors.

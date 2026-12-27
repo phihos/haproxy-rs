@@ -299,7 +299,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     set(inf::PATTERNS_FREED, Field::u64(GAUGE, freed));
     set(
         inf::NBTGROUPS,
-        Field::u32(CONFIG, shared.thread_groups.into()),
+        Field::u32(CONFIG, shared.global.thread_groups.len().max(1) as u64),
     );
     if let Some(id) = &shared.master_id {
         set(inf::MASTER_ID, Field::str(*b"COS", id.clone()));

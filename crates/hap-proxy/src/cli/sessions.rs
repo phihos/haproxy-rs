@@ -321,7 +321,7 @@ impl<'a> Described<'a> {
     }
 
     /// The task's nice value: what `set-nice` set, else the `nice` of the
-    /// `bind` line, which is -64 for a `stats socket` without one.
+    /// `bind` line, which is always -64 for a `stats socket`.
     fn nice(&self) -> i32 {
         if let Some(nice) = self.entry.kill.nice() {
             return nice;
@@ -332,10 +332,9 @@ impl<'a> Described<'a> {
         let socket = self.shared.listeners.get(self.entry.identity.socket);
         match socket.map(|listener| listener.owner) {
             Some(Owner::Frontend { proxy, bind }) => self.shared.proxies[proxy].binds[bind].nice,
-            Some(Owner::Cli { bind }) => match self.shared.global.stats.sockets[bind].nice {
-                0 => -64,
-                nice => nice,
-            },
+            // C: -64 is set behind the keywords, so a `nice` of the line is
+            // lost.
+            Some(Owner::Cli { .. }) => -64,
             _ => 0,
         }
     }
