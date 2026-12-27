@@ -476,10 +476,13 @@ fn class(lua: &mut Lua) -> Result<TableRef, LuaError> {
         Ok(Action::Return(1))
     })?;
     lua.set_field(class, "__tostring", tostring)?;
+    let collect = lua.create_function(Vec::new(), collect)?;
+    lua.set_field(class, "__gc", collect)?;
     Ok(class)
 }
 
-fn unsub(lua: &mut Lua) -> Outcome {
+/// The subscription of the object in argument 1.
+fn subscription(lua: &mut Lua) -> Result<Arc<Subscription>, LuaError> {
     let object = lua.arg(1);
     let class = class(lua)?;
     if let Value::Table(table) = object
@@ -487,11 +490,21 @@ fn unsub(lua: &mut Lua) -> Outcome {
     {
         let held = lua.raw_get(table, Value::Int(0));
         if let Some(subscription) = lua.userdata::<Arc<Subscription>>(held) {
-            subscription.unsubscribe();
-            return nothing();
+            return Ok(subscription.clone());
         }
     }
     Err(lua.arg_error(1, "(null)"))
+}
+
+fn unsub(lua: &mut Lua) -> Outcome {
+    subscription(lua)?.unsubscribe();
+    nothing()
+}
+
+/// `hlua_event_sub_gc`: the object gives up its reference, and the subscription stays.
+fn collect(lua: &mut Lua) -> Outcome {
+    subscription(lua)?;
+    nothing()
 }
 
 /// `hlua_fcn_new_event_sub`

@@ -127,25 +127,46 @@ fn regex_class(lua: &mut Lua) -> Result<TableRef, LuaError> {
             let function = lua.create_function(Vec::new(), move |lua| regex_run(lua, matches))?;
             lua.set_field(index, name, function)?;
         }
+        let collect = lua.create_function(Vec::new(), regex_free)?;
+        lua.set_field(class, "__gc", collect)?;
         Ok(())
     })
 }
 
-/// `hlua_regex_exec` and `hlua_regex_match`.
-fn regex_run(lua: &mut Lua, matches: bool) -> Outcome {
+/// What stands for a regex which has been freed.
+struct Freed;
+
+/// `hlua_check_regex`: the userdata of the object in argument 1.
+fn regex_held(lua: &mut Lua) -> Result<(TableRef, Value), LuaError> {
     let object = lua.arg(1);
     let class = regex_class(lua)?;
-    let held = match object {
-        Value::Table(table) if lua.metatable(object) == Some(class) => {
-            lua.raw_get(table, Value::Int(0))
+    if let Value::Table(table) = object
+        && lua.metatable(object) == Some(class)
+    {
+        let held = lua.raw_get(table, Value::Int(0));
+        if lua.userdata::<Regex>(held).is_some() || lua.userdata::<Freed>(held).is_some() {
+            return Ok((table, held));
         }
-        _ => Value::Nil,
-    };
-    if lua.userdata::<Regex>(held).is_none() {
-        return Err(lua.arg_error(1, "(null)"));
     }
+    Err(lua.arg_error(1, "(null)"))
+}
+
+/// `hlua_regex_free`
+fn regex_free(lua: &mut Lua) -> Outcome {
+    let (object, _) = regex_held(lua)?;
+    let freed = lua.create_userdata(Freed, 0)?;
+    lua.raw_set(object, Value::Int(0), freed)?;
+    Ok(Action::Return(0))
+}
+
+/// `hlua_regex_exec` and `hlua_regex_match`.
+fn regex_run(lua: &mut Lua, matches: bool) -> Outcome {
+    let (_, held) = regex_held(lua)?;
     let text = lua.check_string(2)?;
     Ok(Action::Host(Box::new(move |lua, host| {
+        if lua.userdata::<Regex>(held).is_none() {
+            return returns(lua, Value::Bool(false));
+        }
         // C copies the text into a buffer, which it has to fit.
         let fits = text.len() < host.bufsize();
         let regex = lua.userdata::<Regex>(held).filter(|_| fits);

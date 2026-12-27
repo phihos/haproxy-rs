@@ -171,6 +171,7 @@ fn class(lua: &mut Lua, data: &Shared) -> Result<TableRef, LuaError> {
         add(lua, data, index, name, method)?;
     }
     add(lua, data, index, "setoption", setoption)?;
+    add(lua, data, class, "__gc", collect)?;
     let tostring = lua.create_function(Vec::new(), |lua| {
         let text = lua.new_string("HAProxy class Socket")?;
         lua.push(text)?;
@@ -633,6 +634,14 @@ fn close(lua: &mut Lua, data: &Shared) -> Outcome {
             handle.close();
         }
     }
+    nothing()
+}
+
+/// `hlua_socket_gc`: closes from any thread.
+fn collect(lua: &mut Lua, _: &Shared) -> Outcome {
+    check_args(lua, 1, "__gc")?;
+    let (socket, _) = check(lua)?;
+    socket.close();
     nothing()
 }
 

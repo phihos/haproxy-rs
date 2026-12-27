@@ -279,6 +279,11 @@ fn make(lua: &mut Lua, data: &Shared, file: Arc<File>, bufsize: usize) -> Outcom
     let class = class(lua, CLASS, |lua, class| {
         set_function(lua, class, "__index", index)?;
         set_function(lua, class, "__newindex", |_| nothing())?;
+        // `hlua_patref_gc`: nothing to see.
+        set_function(lua, class, "__gc", |lua| {
+            object(lua)?;
+            nothing()
+        })?;
         set_function(lua, class, "__pairs", pairs)
     })?;
     let object = lua.create_table(1, 11)?;

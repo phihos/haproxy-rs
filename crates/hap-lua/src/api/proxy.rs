@@ -87,6 +87,19 @@ pub(super) fn set_tostring(lua: &mut Lua, class: TableRef, name: &str) -> Result
     lua.set_field(class, "__tostring", tostring)
 }
 
+/// Gives `class` a `__gc` which only looks at its argument.
+fn collector(
+    lua: &mut Lua,
+    class: TableRef,
+    check: fn(&mut Lua) -> Result<(), LuaError>,
+) -> Result<(), LuaError> {
+    let function = lua.create_function(Vec::new(), move |lua| {
+        check(lua)?;
+        nothing()
+    })?;
+    lua.set_field(class, "__gc", function)
+}
+
 /// A table of the class `class` with `held` at 0.
 pub(super) fn object<T: std::any::Any + Send>(
     lua: &mut Lua,
@@ -467,7 +480,9 @@ fn proxy_index(lua: &mut Lua, data: &Shared) -> Outcome {
 /// `hlua_fcn_new_proxy`
 pub(super) fn new_proxy(lua: &mut Lua, data: &Shared, proxy: usize) -> Result<Value, LuaError> {
     let class = class(lua, "Proxy", |lua, class| {
-        add(lua, data, class, "__index", proxy_index)
+        add(lua, data, class, "__index", proxy_index)?;
+        // `hlua_proxy_gc` drops a reference, which is nothing to see.
+        collector(lua, class, |lua| held::<Proxy>(lua, "Proxy").map(drop))
     })?;
     let object = object(lua, class, Proxy(proxy))?;
     let methods: [(&str, Method); 13] = [
@@ -626,7 +641,8 @@ pub(super) fn new_server(
     server: usize,
 ) -> Result<Value, LuaError> {
     let class = class(lua, "Server", |lua, class| {
-        add(lua, data, class, "__index", server_index)
+        add(lua, data, class, "__index", server_index)?;
+        collector(lua, class, |lua| held::<Server>(lua, "Server").map(drop))
     })?;
     let object = object(lua, class, Server(proxy, server))?;
     let methods: [(&str, Method); 32] = [

@@ -29,6 +29,8 @@ struct Queue {
     /// The items are held by the registry, so that those of a queue which is collected stay (`hlua_queue_gc`
     /// frees its items without releasing their references).
     items: VecDeque<Ref>,
+    /// Those `__gc` has taken away, which `size` goes on counting.
+    taken: usize,
     waiting: Vec<Weak<dyn Signal>>,
 }
 
@@ -45,7 +47,19 @@ fn class(lua: &mut Lua) -> Result<TableRef, LuaError> {
         Ok(Action::Return(1))
     })?;
     lua.set_field(class, "__tostring", tostring)?;
+    let collect = lua.create_function(Vec::new(), collect)?;
+    lua.set_field(class, "__gc", collect)?;
     Ok(class)
+}
+
+/// `hlua_queue_gc`
+fn collect(lua: &mut Lua) -> Outcome {
+    let queue = check(lua)?;
+    if let Some(queue) = lua.userdata_mut::<Queue>(queue) {
+        queue.taken += queue.items.len();
+        queue.items.clear();
+    }
+    Ok(Action::Return(0))
 }
 
 /// `hlua_check_queue`: the userdata of the queue in argument 1.
@@ -70,7 +84,9 @@ fn returns(lua: &mut Lua, value: Value) -> Outcome {
 
 fn size(lua: &mut Lua) -> Outcome {
     let queue = check(lua)?;
-    let size = lua.userdata::<Queue>(queue).map_or(0, |q| q.items.len());
+    let size = lua
+        .userdata::<Queue>(queue)
+        .map_or(0, |q| q.items.len() + q.taken);
     returns(lua, Value::Int(size as i64))
 }
 
