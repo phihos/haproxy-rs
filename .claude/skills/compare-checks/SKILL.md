@@ -36,6 +36,19 @@ the proxy ended it (answer, silence, close, FIN, garbage, failed verification, v
 `inter`, `timeout check`, `connect` and `server`. In C the check's deadline is set at each connect step and never
 renewed by what is read or written.
 
+## `observe` and how server connections end
+
+`scripts/observe_random.py SEED CASES` puts random `observe`/`retries`/`retry-on`/`on-error` settings in front of a
+scripted HTTP/1 or HTTP/2 server whose behaviour the request's path chooses per attempt, and diffs answers, logs, warnings,
+counters and how the proxy ended every server connection. Start with the matrix, which says at once which behaviour is
+wrong: `--each` (one behaviour per case), then `--each 2 all-retryable-errors`, `--each --down` (who is still counted on the
+server when it goes down) and `--each --second` (on a kept connection). `--only N` repeats one case. The reference differs
+from itself in 2 to 4 of 100 random cases; a server which sends and shuts without a pause is a race.
+
+- C resets a server connection unless it has read the server's end, or closes a connection it has no complaint about: one
+  whose response is sent again for its status, and a failed TLS handshake of an HTTP (not `mode tcp`) stream.
+- `traffic-proxy-v2` of `cases_socks.py` sometimes ends `closed` where it ends `reset` alone: the reference's own race.
+
 ## Server state files
 
 `scripts/statefile_fields.py` and `scripts/statefile_reload.py` (absolute paths in `REF` and `OURS`; about a minute each).
