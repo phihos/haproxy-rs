@@ -107,11 +107,24 @@ thread_local! {
     static SOCKETS: RefCell<Sockets> = RefCell::default();
 }
 
-fn udp(slot: &mut Option<UdpSocket>, any: SocketAddr) -> io::Result<&UdpSocket> {
+/// Why a line could not be sent.
+pub(super) enum SendError {
+    /// No socket could be made to send it with.
+    Socket(io::Error),
+    Send(io::Error),
+}
+
+impl From<io::Error> for SendError {
+    fn from(error: io::Error) -> Self {
+        Self::Send(error)
+    }
+}
+
+fn udp(slot: &mut Option<UdpSocket>, any: SocketAddr) -> Result<&UdpSocket, SendError> {
     let socket = match slot.take() {
         Some(socket) => socket,
         None => {
-            let socket = UdpSocket::bind(any)?;
+            let socket = UdpSocket::bind(any).map_err(SendError::Socket)?;
             socket.set_nonblocking(true)?;
             sized(&socket);
             socket
@@ -120,11 +133,11 @@ fn udp(slot: &mut Option<UdpSocket>, any: SocketAddr) -> io::Result<&UdpSocket> 
     Ok(slot.insert(socket))
 }
 
-fn unix(slot: &mut Option<UnixDatagram>) -> io::Result<&UnixDatagram> {
+fn unix(slot: &mut Option<UnixDatagram>) -> Result<&UnixDatagram, SendError> {
     let socket = match slot.take() {
         Some(socket) => socket,
         None => {
-            let socket = UnixDatagram::unbound()?;
+            let socket = UnixDatagram::unbound().map_err(SendError::Socket)?;
             socket.set_nonblocking(true)?;
             sized(&socket);
             socket
@@ -134,26 +147,29 @@ fn unix(slot: &mut Option<UnixDatagram>) -> io::Result<&UnixDatagram> {
 }
 
 /// Sends one line. An error of kind `WouldBlock` is a line that was dropped.
-pub(super) fn send(destination: &Destination, line: &[u8]) -> io::Result<()> {
-    SOCKETS.with_borrow_mut(|sockets| match destination {
-        Destination::Udp(to) if to.is_ipv4() => {
-            let any = (Ipv4Addr::UNSPECIFIED, 0).into();
-            udp(&mut sockets.v4, any)?.send_to(line, to).map(drop)
+pub(super) fn send(destination: &Destination, line: &[u8]) -> Result<(), SendError> {
+    SOCKETS.with_borrow_mut(|sockets| {
+        match destination {
+            Destination::Udp(to) if to.is_ipv4() => {
+                let any = (Ipv4Addr::UNSPECIFIED, 0).into();
+                udp(&mut sockets.v4, any)?.send_to(line, to)?;
+            }
+            Destination::Udp(to) => {
+                let any = (Ipv6Addr::UNSPECIFIED, 0).into();
+                udp(&mut sockets.v6, any)?.send_to(line, to)?;
+            }
+            Destination::Unix(path) => {
+                let path = std::ffi::OsStr::from_bytes(path);
+                unix(&mut sockets.unix)?.send_to(line, path)?;
+            }
+            Destination::Abstract(name) => {
+                let to = UnixAddr::from_abstract_name(name)?;
+                unix(&mut sockets.unix)?.send_to_addr(line, &to)?;
+            }
+            Destination::Fd(fd) => hap_net::write_line(*fd, line)?,
+            // The sinks see to rings, and a backend chooses one of the others.
+            Destination::Ring(_) | Destination::Backend(_) | Destination::None => {}
         }
-        Destination::Udp(to) => {
-            let any = (Ipv6Addr::UNSPECIFIED, 0).into();
-            udp(&mut sockets.v6, any)?.send_to(line, to).map(drop)
-        }
-        Destination::Unix(path) => {
-            let path = std::ffi::OsStr::from_bytes(path);
-            unix(&mut sockets.unix)?.send_to(line, path).map(drop)
-        }
-        Destination::Abstract(name) => {
-            let to = UnixAddr::from_abstract_name(name)?;
-            unix(&mut sockets.unix)?.send_to_addr(line, &to).map(drop)
-        }
-        Destination::Fd(fd) => hap_net::write_line(*fd, line),
-        // The sinks see to rings, and a backend chooses one of the others.
-        Destination::Ring(_) | Destination::Backend(_) | Destination::None => Ok(()),
+        Ok(())
     })
 }

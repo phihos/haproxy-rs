@@ -204,6 +204,15 @@ impl Diagnostics {
         self.print("NOTICE", message.as_ref());
     }
 
+    /// A warning without a line feed of its own, as some of C's are.
+    pub fn warning_unterminated(&mut self, message: impl AsRef<[u8]>) {
+        self.warned = true;
+        self.warnings += 1;
+        self.show_exec_path();
+        self.unterminated = true;
+        self.print("WARNING", message.as_ref());
+    }
+
     /// A notice after which the next output goes on the same line.
     /// An alert which lost its line feed, as one does whose text holds a NUL.
     pub fn alert_unterminated(&mut self, message: impl AsRef<[u8]>) {

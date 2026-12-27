@@ -344,7 +344,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         let soft = OpenFiles.get().map_or(0, |(soft, _)| soft);
         let last = (soft as i32).wrapping_sub(1);
         if let Err(error) = process::preallocate_descriptor(last) {
-            diag.warning(format!(
+            diag.warning_unterminated(format!(
                 "[{program}.main()] Unable to preallocate file descriptor {last} : {}",
                 os_error(&error)
             ));

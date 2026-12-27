@@ -249,6 +249,8 @@ pub(crate) struct Logs {
     /// Lines the system had no room for.
     pub dropped: AtomicU64,
     complained: AtomicBool,
+    /// The same of the socket which could not be made, told apart by C.
+    without_socket: AtomicBool,
 }
 
 fn program_name() -> Vec<u8> {
@@ -323,6 +325,7 @@ impl Logs {
             requests: AtomicU32::new(global.formatted_sets),
             dropped: AtomicU64::new(0),
             complained: AtomicBool::new(false),
+            without_socket: AtomicBool::new(false),
         }
     }
 
@@ -605,12 +608,16 @@ impl Logs {
         }
     }
 
-    fn failed(&self, number: usize, error: &std::io::Error) {
+    fn failed(&self, number: usize, error: &target::SendError) {
+        let (call, said, error) = match error {
+            target::SendError::Socket(error) => ("socket()", &self.without_socket, error),
+            target::SendError::Send(error) => ("sendmsg()/writev()", &self.complained, error),
+        };
         if error.kind() == std::io::ErrorKind::WouldBlock {
             self.dropped.fetch_add(1, Ordering::Relaxed);
-        } else if !self.complained.swap(true, Ordering::Relaxed) {
+        } else if !said.swap(true, Ordering::Relaxed) {
             let message = format!(
-                "sendmsg()/writev() failed in logger #{number}: {} (errno={})",
+                "{call} failed in logger #{number}: {} (errno={})",
                 hap_net::error_text(error),
                 error.raw_os_error().unwrap_or_default()
             );
