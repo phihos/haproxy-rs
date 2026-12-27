@@ -1,0 +1,14 @@
+title = "Messages of the start and of sockets, the last ones"
+status = "ready"
+priority = 11
+depends_on = ["messages-process-rest"]
+touches = ["port/configs/start-*"]
+subsystems = []
+upstream = ["src/haproxy.c", "src/sock.c", "src/sock_unix.c", "src/proto_sockpair.c", "src/tools.c"]
+vtc = []
+details = """
+Neither compared nor explained after messages-process-rest. Reasons go to a file for the coordinator, each with the case that shows the text on the reference.
+_getsocks_send_one `Failed to transfer sockets`; _send_status and main `Failed to write into pipe with parent process`; main `Failed to send READY status`, `Cannot transfer connection fd` (recovery-no-socket of scenarios.py does not show it), the warning after a failed chroot of root, `Some options which require full privileges`; step_init_2 `Fatal errors found`, `Impossible to get back to initial directory`, `Failed to initialize namespace support`; set_verbosity `<debug> mode incompatible`; mworker_reexec `Failed to reexecute`; mworker_cli_master_proxy_new_listener `error encountered while processing` (is there a keyword which fails without a text?).
+sockpair_bind_receiver and sock_unix_bind_receiver `%s [fd %d]`; sock_unix `name too long`, `cannot create receiving socket`, `not enough free sockets`; sock_create_server_socket `not enough free sockets`; copy_libs_to_file `Failed to collect`, `Failed to write`.
+scenarios.py of compare-master-worker differs from itself in port-taken, systemd-notify and max-reloads by the order of lines: sort or settle them.
+"""

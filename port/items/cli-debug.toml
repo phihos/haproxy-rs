@@ -1,8 +1,8 @@
 title = "The debug commands of the CLI, and four keywords without an item"
 status = "ready"
-priority = 11
+priority = 6
 depends_on = ["dump-options", "cli-dumps"]
-touches = ["crates/hap-proxy/src/cli/debug.rs", "crates/hap-config/src/global/mod.rs"]
+touches = ["crates/hap-proxy/src/cli/engine/", "crates/hap-proxy/src/cli/debug.rs", "crates/hap-config/src/global/mod.rs"]
 subsystems = []
 upstream = ["src/debug.c", "src/cfgparse-quic.c: tune.quic.interop", "src/tools.c: dump_libs()"]
 vtc = []

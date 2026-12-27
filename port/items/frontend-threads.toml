@@ -1,0 +1,14 @@
+title = "cpu-map, cpu-policy, numa, ulimits; where round robin starts; QUIC shards"
+status = "ready"
+priority = 9
+depends_on = ["frontend-details"]
+touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/balance/", "crates/haproxy/src/startup.rs"]
+subsystems = []
+upstream = ["src/cpu_topo.c, src/thread.c", "src/lb_fwrr.c, src/lb_map.c", "src/proto_quic.c"]
+vtc = []
+details = """
+cpu-map, cpu-policy, numa settings and ulimits: compare Cpus_allowed_list and limits in /proc/<pid>/task/*/status of both.
+Where round robin starts: in 10 starts the reference took s1 first six times and s2 four times, ours always s1 (name-redispatch of cases_options.py). Find out what decides it in C before changing anything. One queue per backend and server serves all thread groups; C has one per group.
+QUIC: `shards` other than 1 or by-group is refused, and by-group over several thread groups or a default of by-thread makes one listener where C makes several.
+show sess all does not print nice=. disable then enable frontend on an abstract socket with several thread groups prints one ALERT more than C.
+"""
