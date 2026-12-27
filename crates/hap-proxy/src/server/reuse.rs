@@ -62,6 +62,8 @@ async fn own(shared: &Arc<Shared>, private: &mut Private, demand: Demand<'_>) ->
             server.give_to(private);
             server.attach(demand.thread).map(stream)
         }
+        // A session keeps none to an agent.
+        Taken::Offloaded(_) => None,
     }
 }
 
@@ -125,7 +127,7 @@ async fn shared_one(
             let server = match taken {
                 Taken::Live(server) => server,
                 Taken::Multiplexed(parked) => (*parked).resume(shared)?,
-                Taken::Single(..) => return None,
+                Taken::Single(..) | Taken::Offloaded(_) => return None,
             };
             // Where one stream may hold back the others, `safe` keeps it to
             // the session which takes it.

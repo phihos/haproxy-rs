@@ -19,7 +19,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use super::conn::{self, Event, Settings, Timeouts};
 use super::frame::error;
 use crate::runtime::Shared;
-use crate::server::idle::{Key, Lease, Place};
+use crate::server::idle::{self, Key, Lease, Place, Taken, Wanted};
 use crate::server::{self, Failure, millis};
 use crate::session::Session;
 use crate::stream::{Stream, connect_options, queue};
@@ -194,15 +194,12 @@ async fn run(
     if !gone_already && !gone {
         let _ = cancelled.await;
     }
-    // The next exchange of the client's stream is on the backend before this
-    // one has left it, and has its server after: the server's `smax` is 1
-    // where the backend's is 2.
-    stream.release_server();
     yield_now().await;
     if let Some(call) = held.as_mut().filter(|_| given_up) {
         call.abandon();
     }
     drop(held);
+    stream.release_server();
     stream.release_backend();
     stream.count_stream(false);
 }
@@ -368,6 +365,20 @@ async fn connect(
         stream.server_established();
         return Ok((found.attach(messages.to_vec()), true));
     }
+    // Then one which waits on another thread (`conn_backend_get`).
+    let thread = stream.session.thread;
+    let pool = idle::pool(&shared, place);
+    if line.settings.pool_max_conn != 0 && pool.counts().shared() > 0 {
+        let low = line.settings.pool_low_conn;
+        let taken = idle::take(&shared, place, low, &key, Wanted::Any, thread).await;
+        if let Some(Taken::Offloaded(moving)) = taken
+            && let Some(found) = conn::resume(&shared, thread, *moving)
+        {
+            stream.count_connection(true);
+            stream.server_established();
+            return Ok((found.attach(messages.to_vec()), true));
+        }
+    }
     if !state.servers[server].may_connect(line) {
         return Err(Failure::Refused);
     }
@@ -407,7 +418,6 @@ async fn connect(
         idle,
         shut: millis(timeouts.server_fin).or(idle),
     };
-    let thread = stream.session.thread;
     let max_reuse = line.settings.max_reuse;
     let made = conn::open(
         &shared, thread, lease, transport, settings, max_reuse, timeouts,

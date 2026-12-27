@@ -477,6 +477,14 @@ def drawn(seed, count):
             if i:
                 steps.append(("sleep", 0.1))
             steps.append(get(r.choice(["a", "b", "v" * 300, ""]) + str(i), **extra))
+        # Several threads, which take each other's idle connections, and what the server line says of keeping them.
+        if r.random() < 0.3:
+            kw["nbthread"] = 4
+            if r.random() < 0.15:
+                kw["global"] = ["tune.idle-pool.shared off"]
+        if r.random() < 0.15:
+            kw["srv"] = r.choice(["pool-low-conn 3", "pool-max-conn 0", "pool-max-conn 1", "max-reuse 0", "max-reuse 1",
+                                  "pool-purge-delay 0", "pool-purge-delay 100ms", "maxconn 1"])
         case("rnd%03d" % number, steps=steps, **kw)
 
 

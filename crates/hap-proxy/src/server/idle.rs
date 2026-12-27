@@ -21,6 +21,7 @@ use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 
 use crate::server::tls;
+use crate::spop::conn as spop;
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio::task::spawn_local;
@@ -174,12 +175,16 @@ pub(crate) enum Handed {
     Moved(Detached, Lease),
     /// A multiplexed one, with all it knows.
     Multiplexed(Box<Parked>),
+    /// One to an SPOE agent.
+    Offloaded(Box<spop::Moving>),
 }
 
 /// A connection taken off the lists.
 pub enum Taken {
     Single(Transport, Box<Lease>),
     Multiplexed(Box<Parked>),
+    /// One to an SPOE agent, from another thread.
+    Offloaded(Box<spop::Moving>),
     /// One of HTTP/2 which this thread serves already, taken back at once.
     Live(Rc<Server>),
 }
@@ -191,6 +196,11 @@ impl Taken {
             Taken::Single(_, lease) => lease.used = Some(used),
             Taken::Multiplexed(parked) => {
                 if let Some(lease) = parked.lease() {
+                    lease.used = Some(used);
+                }
+            }
+            Taken::Offloaded(moving) => {
+                if let Some(lease) = moving.lease() {
                     lease.used = Some(used);
                 }
             }
@@ -502,6 +512,7 @@ async fn claim(place: Place, entry: Entry, thread: usize) -> Option<Taken> {
         Handed::Here(transport, lease) => (transport, lease),
         Handed::Moved(detached, lease) => (detached.attach().ok()?, lease),
         Handed::Multiplexed(parked) => return Some(Taken::Multiplexed(parked)),
+        Handed::Offloaded(moving) => return Some(Taken::Offloaded(moving)),
     };
     // The server may have closed it before its task has seen that.
     transport

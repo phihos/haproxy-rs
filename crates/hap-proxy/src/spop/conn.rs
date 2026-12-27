@@ -6,13 +6,12 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::poll_fn;
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use hap_net::Transport;
+use hap_net::{Detached, Transport};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::spawn_local;
@@ -20,7 +19,7 @@ use tokio::time::Instant;
 
 use super::frame::{self, error};
 use crate::runtime::{Shared, ThreadInfo};
-use crate::server::idle::{self, Claim, Key, Lease, Place};
+use crate::server::idle::{self, Claim, Handed, Key, Lease, Place};
 
 /// `SPOP_MAX_STREAMS` of a connection whose agent may pipeline.
 const MAX_STREAMS: u32 = 20;
@@ -60,7 +59,7 @@ pub(crate) struct Timeouts {
 }
 
 /// How far the connection has got (`spop_cs`). The order counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Phase {
     /// `AGENT-HELLO` is awaited.
     Hello,
@@ -70,6 +69,7 @@ enum Phase {
     Error,
     /// Our `DISCONNECT` is out.
     Closing,
+    #[default]
     Closed,
 }
 
@@ -86,6 +86,7 @@ struct Slot {
     events: mpsc::UnboundedSender<Event>,
 }
 
+#[derive(Default)]
 struct State {
     phase: Phase,
     /// Why it is in error (`errcode`).
@@ -109,7 +110,8 @@ struct State {
     /// While it waits without streams: its name on the idle list and what
     /// asks for it there.
     parked: Option<(oneshot::Receiver<Claim>, u64)>,
-    lease: Lease,
+    /// `None` once the connection has gone to another thread.
+    lease: Option<Lease>,
     /// When it ends with no stream on it. It is set when the last one leaves
     /// and none is set, and cleared by what is read or written while there
     /// is one: a stream which joins and gets nothing across leaves it armed.
@@ -179,38 +181,83 @@ pub(crate) fn open(
     timeouts: Timeouts,
 ) -> Rc<Conn> {
     let out = frame::hello(settings.max_frame, settings.pipelining, &settings.engine);
+    let state = State {
+        phase: Phase::Hello,
+        code: error::NONE,
+        max_frame: settings.max_frame,
+        limit: if settings.pipelining { MAX_STREAMS } else { 1 },
+        out: VecDeque::from([out]),
+        bufsize: shared.global.tune.bufsize as usize,
+        lease: Some(lease),
+        ..State::default()
+    };
+    spawn(shared, thread, state, max_reuse, timeouts, transport, None)
+}
+
+/// An idle connection on its way to the thread which has claimed it
+/// (`spop_takeover`).
+pub(crate) struct Moving {
+    transport: Detached,
+    /// What of a frame has come.
+    input: Vec<u8>,
+    state: State,
+    max_reuse: i32,
+    timeouts: Timeouts,
+}
+
+impl Moving {
+    pub(crate) fn lease(&mut self) -> Option<&mut Lease> {
+        self.state.lease.as_mut()
+    }
+}
+
+/// Takes up on `thread` a connection which was waiting on another.
+pub(crate) fn resume(shared: &Arc<Shared>, thread: ThreadInfo, moving: Moving) -> Option<Rc<Conn>> {
+    let Moving {
+        transport,
+        input,
+        state,
+        max_reuse,
+        timeouts,
+    } = moving;
+    let transport = transport.attach().ok()?;
+    Some(spawn(
+        shared,
+        thread,
+        state,
+        max_reuse,
+        timeouts,
+        transport,
+        Some(input),
+    ))
+}
+
+/// Lists the connection on `thread` and starts its task, with what has been
+/// read already if it comes from another.
+fn spawn(
+    shared: &Arc<Shared>,
+    thread: ThreadInfo,
+    state: State,
+    max_reuse: i32,
+    timeouts: Timeouts,
+    transport: Transport,
+    input: Option<Vec<u8>>,
+) -> Rc<Conn> {
+    let Some((place, key)) = state.lease.as_ref().map(|l| (l.place, l.key.clone())) else {
+        unreachable!("a connection with no lease is not spawned");
+    };
     let conn = Rc::new(Conn {
         shared: shared.clone(),
         thread,
-        place: lease.place,
-        key: lease.key.clone(),
+        place,
+        key,
         max_reuse,
         timeouts,
-        state: RefCell::new(State {
-            phase: Phase::Hello,
-            code: error::NONE,
-            max_frame: settings.max_frame,
-            limit: if settings.pipelining { MAX_STREAMS } else { 1 },
-            carried: 0,
-            last_id: 0,
-            next_token: 0,
-            slots: Vec::new(),
-            out: VecDeque::from([out]),
-            bufsize: shared.global.tune.bufsize as usize,
-            available: false,
-            parked: None,
-            lease,
-            deadline: None,
-            jammed: false,
-            done: false,
-            left: false,
-        }),
+        state: RefCell::new(state),
         wake: Notify::new(),
     });
-    // The transport cannot go to another thread.
-    conn.state.borrow_mut().lease.bound = true;
     CONNS.with_borrow_mut(|list| list.push(conn.clone()));
-    spawn_local(run(conn.clone(), transport));
+    spawn_local(run(conn.clone(), transport, input.unwrap_or_default()));
     conn
 }
 
@@ -255,7 +302,10 @@ impl Conn {
         let Some((_, id)) = state.parked.take() else {
             return false;
         };
-        let taken = idle::resume(&self.shared, &mut state.lease, id);
+        let taken = state
+            .lease
+            .as_mut()
+            .is_some_and(|lease| idle::resume(&self.shared, lease, id));
         if !taken {
             // It has just been purged.
             state.done = true;
@@ -304,6 +354,8 @@ impl Conn {
             state.slots.retain(|s| s.token != token);
             !state.slots.is_empty()
         };
+        // Whether `max-reuse` lets it carry another stream.
+        let spent = !room && self.room() == 0;
         if room {
             let available = self.room() > 0;
             self.state.borrow_mut().available = available;
@@ -326,8 +378,15 @@ impl Conn {
         if state.phase == Phase::Closed {
             // It stays open for that long, which nothing but the time bounds.
             state.done = state.deadline.is_none();
+        } else if state.phase < Phase::Error && spent {
+            // C: srv_add_to_idle_list() takes none which has no stream left
+            // to give, and spop_detach() releases it at once.
+            state.done = true;
         } else if state.phase < Phase::Error {
-            state.parked = idle::park(&self.shared, self.thread, &mut state.lease);
+            state.parked = state
+                .lease
+                .as_mut()
+                .and_then(|lease| idle::park(&self.shared, self.thread, lease));
             state.done = state.parked.is_none();
         }
         drop(state);
@@ -592,16 +651,15 @@ enum Woken {
     Told,
     Read(std::io::Result<usize>),
     Written(std::io::Result<usize>),
-    Claimed,
+    Claimed(Option<Claim>),
     Expired,
 }
 
-/// Serves the connection to its end.
-async fn run(conn: Rc<Conn>, transport: Transport) {
+/// Serves the connection to its end, or until another thread takes it.
+async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
     let (mut reader, mut writer) = tokio::io::split(transport);
     // A frame and its length fit a buffer.
     let size = conn.state.borrow().max_frame as usize + 4 + frame::HEADER_ROOM;
-    let mut input = Vec::with_capacity(1024);
     let mut scratch = vec![0; size];
     // `timeout server-fin` has been applied.
     let mut shutting = false;
@@ -609,6 +667,8 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
     let mut held = false;
     // What is to be written has had to wait for the socket.
     let mut blocked = false;
+    // The claim of another thread.
+    let mut claimed = None;
     loop {
         let (deadline, done, writing) = {
             let mut state = conn.state.borrow_mut();
@@ -639,13 +699,13 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
                 }
                 None => Poll::Pending,
             }), if writing => Woken::Written(written),
-            () = poll_fn(|context| {
+            claim = poll_fn(|context| {
                 let mut state = conn.state.borrow_mut();
                 match &mut state.parked {
-                    Some((claim, _)) => Pin::new(claim).poll_unpin(context),
+                    Some((claim, _)) => Pin::new(claim).poll(context).map(Result::ok),
                     None => Poll::Pending,
                 }
-            }) => Woken::Claimed,
+            }) => Woken::Claimed(claim),
             () = async {
                 match deadline {
                     Some(at) => tokio::time::sleep_until(at).await,
@@ -717,9 +777,10 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
                 conn.state.borrow_mut().end(true);
                 break;
             }
-            // Purged, or claimed by what cannot have it.
-            Woken::Claimed => {
+            // Claimed, or purged.
+            Woken::Claimed(claim) => {
                 conn.state.borrow_mut().parked = None;
+                claimed = claim;
                 break;
             }
             Woken::Expired => {
@@ -737,6 +798,25 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
         }
     }
     conn.unlist();
+    if let Some(claim) = claimed {
+        let state = std::mem::take(&mut *conn.state.borrow_mut());
+        let moving = Moving {
+            transport: reader.unsplit(writer).detach(),
+            input,
+            state: State {
+                // C: spop_takeover() gives the task no time, which the next
+                // stream to leave arms.
+                deadline: None,
+                done: false,
+                ..state
+            },
+            max_reuse: conn.max_reuse,
+            timeouts: conn.timeouts,
+        };
+        // Nobody waits any more: the connection goes with the reply.
+        let _ = claim.reply.send(Handed::Offloaded(Box::new(moving)));
+        return;
+    }
     let rest: Vec<u8> = conn.state.borrow_mut().out.drain(..).flatten().collect();
     if !rest.is_empty() {
         let _ = tokio::time::timeout(Duration::from_millis(100), writer.write_all(&rest)).await;
@@ -745,15 +825,4 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
     // has to be.
     let mut rest = [0; 1024];
     let _ = tokio::time::timeout(Duration::ZERO, reader.read(&mut rest)).await;
-}
-
-/// Polls a claim without taking it.
-trait PollUnpin {
-    fn poll_unpin(self: Pin<&mut Self>, context: &mut std::task::Context<'_>) -> Poll<()>;
-}
-
-impl PollUnpin for oneshot::Receiver<Claim> {
-    fn poll_unpin(self: Pin<&mut Self>, context: &mut std::task::Context<'_>) -> Poll<()> {
-        self.poll(context).map(drop)
-    }
 }
