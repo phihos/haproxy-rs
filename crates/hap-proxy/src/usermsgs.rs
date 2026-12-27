@@ -56,7 +56,7 @@ pub(crate) fn say_unterminated(label: &str, context: &[u8], message: &[u8], quie
 
 fn put(label: &str, context: &[u8], message: &[u8], end: &[u8], quiet: bool) {
     let cli = MESSAGES.with_borrow_mut(|m| {
-        if SIZE - m.kept.len() >= message.len() + end.len() + 1 {
+        if SIZE - m.kept.len() > message.len() + end.len() {
             m.kept.extend_from_slice(message);
             m.kept.extend_from_slice(end);
         }
