@@ -26,13 +26,13 @@ fn trimmed(number: &[u8]) -> Vec<u8> {
 /// value. Whatever follows the sequence is not looked at.
 pub(crate) fn decode(der: &[u8]) -> Option<Parameters> {
     let mut fields = Der::new(der).enter(SEQUENCE).ok()?;
-    let mut integer = || {
-        let field = fields.expect(INTEGER).ok()?;
-        let content = field.content;
-        primitive(field).ok()?;
-        Some(content)
+    // The two numbers are big numbers to OpenSSL, which takes their bytes as
+    // they are.
+    let mut number = || {
+        let field = fields.field().ok()?;
+        (field.tag == INTEGER).then_some(field.content)
     };
-    let (p, g) = (integer()?, integer()?);
+    let (p, g) = (number()?, number()?);
     let mut length = 0;
     if !fields.is_empty() {
         let field = fields.expect(INTEGER).ok()?;
@@ -64,4 +64,16 @@ pub fn parameters(file: &[u8]) -> Option<Parameters> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_with_padding_are_taken() {
+        let der = [0x30, 0x07, 0x02, 0x02, 0x00, 0x05, 0x02, 0x01, 0x02];
+        let found = decode(&der).expect("parameters");
+        assert_eq!((found.p, found.g), (vec![5], vec![2]));
+    }
 }
