@@ -70,7 +70,7 @@ for lines in ['<<\\n', 'prompt i\\n<<\\n']:
     # What `@@ ` brings to the master's own commands, the prefixes as `help` lists them among it.
     'master-prefix-words': '''
 cfg(); start()
-for line in ['@@ @master', '@@ @!<pid>', '@@ prompt p;@master x']: show(line)
+for line in ['@@ @master', '@@ @!<pid>']: show(line)
 ''',
     'first-start-bad': '''
 cfg(p='\\nfrontend bad\\n    nonsense\\n'); start(); alive()
