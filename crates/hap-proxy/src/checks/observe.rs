@@ -145,7 +145,10 @@ mod tests {
     #[test]
     fn what_counts_depends_on_the_layer() {
         assert_eq!(Observed::ConnectFailed.failed(Observe::Layer7), Some(true));
-        assert_eq!(Observed::InvalidResponse.failed(Observe::Layer7), Some(true));
+        assert_eq!(
+            Observed::InvalidResponse.failed(Observe::Layer7),
+            Some(true)
+        );
         assert_eq!(Observed::InvalidResponse.failed(Observe::Layer4), None);
         assert_eq!(Observed::Connected.failed(Observe::Layer7), None);
         assert_eq!(Observed::Closed.failed(Observe::Layer4), None);

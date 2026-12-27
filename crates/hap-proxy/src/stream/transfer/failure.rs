@@ -68,10 +68,10 @@ pub(super) fn observe_failure(
         ResponseError::Filter(Failed::Error, Stage::Body) => Observed::InvalidResponse,
         _ => return,
     };
-    // A response refused behind its head is one the server failed to give. So is a head refused on a
-    // stream of HTTP/2, which is in error besides.
-    if matches!(error, ResponseError::Invalid | ResponseError::Truncated) && (!waiting || multiplexed)
-    {
+    // A response refused once it is under way is one the server failed to give, which the end of the
+    // stream does not count. A head refused on a stream of HTTP/2 counts that stream's error besides.
+    let uncounted = progress.head_sent.get() || waiting && multiplexed;
+    if matches!(error, ResponseError::Invalid | ResponseError::Truncated) && uncounted {
         stream.both(|c| c.failed_responses += 1);
     }
     stream.observe(observed);

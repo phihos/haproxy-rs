@@ -22,7 +22,6 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::analyse;
-use crate::checks::Observed;
 use super::client::{Client, Request, RequestError, Response};
 use super::debug;
 use super::filtering;
@@ -30,6 +29,7 @@ use super::monitor;
 use super::options;
 use super::transfer::{self, Local};
 use super::{Outcome, Stream};
+use crate::checks::Observed;
 use crate::filters::buffers_requests;
 use crate::filters::{self, analysers as ana};
 use crate::h1::client_violations;
