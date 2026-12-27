@@ -8,8 +8,8 @@ description: Run the reference haproxy and ours as master and worker (-W, -Ws, -
     python3 scripts/scenarios.py <reference dir>/haproxy target/debug/haproxy [NAME...]
     python3 scripts/reload.py <binary> 30      # once per binary, compare
 
-`scenarios.py` runs each scenario in its own directory and diffs the two. The order of master and worker lines
-right after a fork is a race in both; a difference of that kind goes away on a second run.
+`scenarios.py` runs each scenario in its own directory and diffs the two. Master and worker write to
+one output in no fixed order, so runs of messages are compared per writer; a difference of order within one writer is real.
 
 Traps:
 

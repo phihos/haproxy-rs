@@ -239,7 +239,34 @@ def normal(binary, text):
     text = re.sub(r"Former worker \(P\d+\)", "Former worker (Px)", text)
     # Worked out from the descriptors each process holds.
     text = re.sub(r"global.maxconn to \d+", "global.maxconn to N", text)
-    return [line for line in text.splitlines() if not NOISE.search(line)]
+    return by_writer([line for line in text.splitlines() if not NOISE.search(line)])
+
+
+def by_writer(lines):
+    """Master and workers share one output, so each run of messages is told apart by who wrote them: the order of one
+    process is kept, and the deaths of two workers are heard of in either order."""
+    out, run = [], []
+
+    def flush():
+        run.sort(key=lambda m: int(m[1]))
+        block = [m.string for m in run]
+        for i in range(1, len(block)):
+            j = i
+            while j and "Former worker" in block[j] and "Former worker" in block[j - 1] and block[j] < block[j - 1]:
+                block[j], block[j - 1] = block[j - 1], block[j]
+                j -= 1
+        out.extend(block)
+        run.clear()
+
+    for line in lines:
+        message = re.match(r"\[[A-Z]+\] +\(P(\d+)\)", line)
+        if message:
+            run.append(message)
+        else:
+            flush()
+            out.append(line)
+    flush()
+    return out
 
 
 def main():
