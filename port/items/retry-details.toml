@@ -13,4 +13,5 @@ A request with a body and `retry-on` of a status takes in what has arrived of th
 HTTP/3 clients with `retry-on` were not compared. An HTTP/1 client which sends its head and the body right behind it in two writes is retried by one side and not by the other, by chance: find what C goes by.
 Left by balance-details: a slowstart after `set server health up` which leaves `stopping` counts in C (server_recalc_eweight) from the last change of state, ours from now (server/state.rs, came_up); read, not run. queues.py 150 777000, cases 777026 and 777103: %ac and %fc are higher when several queued streams are woken at once.
 Never compared: compare.py and doresolve.py on a quiet machine, `do-resolve` under load, the statistics page for a server in maintenance by resolution. Load and memory with servers which change state under traffic.
+An SRV server with `resolve-opts ignore-weight` which has no address: `show servers state` gives 96 for its flags in C (the changed name is told) and 32 in ours; with a weight C applies them and so does ours. Find what applies them without one (compare.py of compare-resolvers, --seed 70012 --cases 80 --only 32).
 """

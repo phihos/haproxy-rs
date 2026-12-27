@@ -2,7 +2,7 @@ title = "Small differences of streams: what is left"
 status = "ready"
 priority = 9
 depends_on = ["stream-details-rest", "h2-details"]
-touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/h2/"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/"]
 subsystems = []
 vtc = []
 details = """
@@ -22,4 +22,5 @@ Logs and counters:
 11. haterm over HTTP/2, cases_haterm_h2_random SEED=1 case 25 (short content-length, reset on a HEAD): one more hrsp_2xx and one byte less `bin` in ours.
 12. After a failed `switch-mode` to a TCP backend C's `scur` of the backend stays at 1.
 Not run: cpu_calls and the order with -d; `timeout tunnel` with an HTTP/2 server and a slow client; the ring server's connection after `shutdown sessions`; the code of a running check (0 in ours, the last in C); the status of the internal HTTP client for a response cut behind its head; which entry a full table evicts and `srvkey addr` (C differs from itself in 15 of 40: another way to compare is needed).
+FastCGI: a request body goes to the application as records of 16130 and 4886 bytes in C, 15137 and 5879 in ours (random_cases.py of compare-fastcgi, seed 30237000 case 1); belongs to point 7.
 """
