@@ -1,5 +1,6 @@
-//! DSA signatures of certificates, revocation lists and OCSP responses, which
-//! OpenSSL verifies and rustls-graviola has nothing for. Verification only:
+//! DSA signatures of certificates and revocation lists, which OpenSSL verifies
+//! and rustls-graviola has nothing for. Those of OCSP responses are still
+//! refused (`ocsp/verify.rs`). Verification only:
 //! every value is public. Whether the security level lets such a certificate be
 //! is for the chain to say.
 //! C (OpenSSL 3.5): dsa_ossl.c: ossl_dsa_do_verify_int()
