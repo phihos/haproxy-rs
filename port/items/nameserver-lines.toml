@@ -1,0 +1,13 @@
+title = "nameserver lines: the remaining server settings, and how often a failing TLS name server is reconnected to"
+status = "ready"
+priority = 9
+depends_on = ["messages-servers-rest"]
+touches = ["crates/hap-proxy/src/resolvers/"]
+subsystems = []
+upstream = ["src/dns.c: dns_session_create(), dns_connect_server()", "src/resolvers.c"]
+vtc = []
+details = """
+A name server over TLS which closes or sends garbage during the handshake is connected to about a third as often as by C (111 against 370 connections in 15 s); plain TCP agrees. Ours never keeps more than its share of unfinished connections: that stays.
+On a `nameserver tcp@` line `namespace`, `tfo`, `usesrc`, `set-proxy-v2-tlv-fmt` and the proxy-v2-options other than crc32c and ssl are read and change nothing, untested; go through the server keywords once more (compare-resolvers, tlsns.py): each works as in C or refuses the start by name.
+Memory and sessions of TLS name servers over many reconnections: leak.py has no such case.
+"""

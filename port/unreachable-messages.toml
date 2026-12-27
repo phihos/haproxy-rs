@@ -710,3 +710,41 @@
 "src/tools.c: clean_env: *" = "only an environment entry without =, see docs/DEVIATIONS.md"
 "src/tools.c: restore_env: Unsupported env variable format*" = "restore_env() sees only what clean_env() has passed"
 "src/tools.c: restore_env: setenv() fails*" = "launch.py of compare-with-reference, case environ-no-name-master-worker"
+
+# From messages-servers-rest.
+# external checks
+"src/extcheck.c: init_pid_list: Failed to set signal handler for external health checks*" = "signal_register_fct() returns NULL for the fixed SIGCHLD with a handler only when pool_alloc(pool_head_sig_handlers) fails"
+"src/extcheck.c: extchk_setenv: Illegal environment variable index*" = "dead branch: every caller passes an EXTCHK_ constant below EXTCHK_SIZE, or the index of a loop up to it"
+"src/extcheck.c: extchk_setenv: Failed to store the environment variable*" = "snprintf(\"%s=%s\") returns a negative number only for output beyond INT_MAX"
+"src/extcheck.c: extchk_setenv: Environment variable * was truncated*" = "ret > len cannot hold: a variable which is not updatable gets len from the value itself, the updatable ones get name + vmaxlen for values from argv[3] (256 bytes), argv[4] (11 bytes), an unsigned int and \"0\"/\"1\""
+"src/extcheck.c: prepare_external_check: Starting * check: unsupported address family*" = "dead branch: the loop takes only a listener with AF_INET, AF_INET6 or AF_UNIX, and the branches before cover the three"
+"src/extcheck.c: connect_proc_chk: Failed to fork process for external health check*" = "run time: scripts/checks.py of compare-checks, cases_external.py, case cannot-fork: \"Failed to fork process for external health check (likely caused by missing 'insecure-fork-wanted'): Resource temporarily unavailable. Aborting.\""
+"src/extcheck.c: connect_proc_chk: External check: failed to restore initial FD limits*" = "run time: cases_external.py, case limits-not-restored: \"External check: failed to restore initial FD limits (cur=1000 max=4000), using cur=500 max=600\""
+"src/extcheck.c: connect_proc_chk: Failed to exec process for external health check*" = "run time: cases_external.py, case missing: \"Failed to exec process for external health check: No such file or directory. Aborting.\""
+"src/extcheck.c: process_chk_proc: kill *" = "run time: cases_external.py, case ignores-term: \"kill PID\" (the number is the script's way of writing it)"
+
+# server.c
+"src/server.c: srv_dump_kws: *" = "dead code: nothing calls srv_dump_kws()"
+"src/server.c: cli_parse_set_server: failed to disable ssl for server *" = "dead branch: srv_set_ssl(sv, 0) has no `return -1`, its only one is under `if (s->use_ssl)`"
+"src/server.c: cli_parse_set_server: failed to enable ssl for server *" = "srv_set_ssl(sv, 1) fails only when server_parse_exprs() does, which parses again what the start has parsed (sni_expr, and its copy as pool_conn_name) or nothing; an expression with a map converter is left out of the comparison"
+"src/server.c: cli_parse_add_server: MUX protocol is incompatible with * transport used by server." = "dead branch: conn_get_best_mux_entry is given srv_is_quic(srv) and only returns a mux which is framed exactly then"
+"src/server.c: cli_parse_add_server: %s." = "srv_configure_auto_sni() parses the fixed expression req.hdr(host),field(1,:), which only lack of memory refuses"
+"src/server.c: cli_parse_add_server: Cannot attach server : no id left in proxy" = "server_get_next_id() returns 0 only when every id from first_unused_id to 2^32-1 is taken; first_unused_id grows by one per number taken"
+"src/server.c: cli_parse_add_server: Failed to initialize load-balancing data." = "srv_alloc_lb() fails only when lbprm.ops->server_init does, and the only one (chash_server_init) only when calloc() does"
+"src/server.c: cli_parse_add_server: System might be unstable*" = "start_check_task() returns 0 only when task_new fails"
+"src/server.c: srv_apply_track: unable to use %s/%s for tracking as it is a dynamic server." = "run time: scripts/server_messages.py of compare-checks, case track at run time: \"unable to use b/dyn for tracking as it is a dynamic server.\""
+
+# resolvers.c
+"src/resolvers.c: resolvers_finalize_config: resolvers *: can't create socket for nameserver *" = "-c and start: port/configs/servers-resolvers-socket.cfg on a machine without IPv6: \"resolvers 'r': can't create socket for nameserver 'six'.\""
+"src/resolvers.c: resolvers_finalize_config: %s '%s' : unable to set DNS resolution for server*" = "resolv_link_resolution() of an SRV request fails only when resolv_get_requester() or resolv_pick_resolution() do, which return NULL only when an allocation fails"
+"src/resolvers.c: resolvers_finalize_config: %s '%s', unable to set DNS resolution for server*" = "the same for a server: only allocations fail in resolv_link_resolution()"
+"src/resolvers.c: resolv_add_tcp_fallback: * failed to initialize TCP fallback*" = "-c: scripts resolvconf.sh of compare-resolvers, file star: \"parsing [/etc/resolv.conf:1] : failed to initialize TCP fallback for nameserver '*'.\""
+"src/resolvers.c: parse_resolve_conf: *nameserver line is missing address*" = "needs an /etc/resolv.conf of its own: resolvconf.sh of compare-resolvers, file mixed: \"parsing [/etc/resolv.conf:1] : nameserver line is missing address.\""
+"src/resolvers.c: parse_resolve_conf: *conflicts with another nameserver*" = "resolvconf.sh, file mixed: \"generated name for /etc/resolv.conf nameserver '10.0.0.1' conflicts with another nameserver\""
+"src/resolvers.c: parse_resolve_conf: *could not be recognized, nameserver will be excluded*" = "resolvconf.sh, file mixed: \"address 'zz..bad' could not be recognized, nameserver will be excluded.\""
+"src/resolvers.c: cfg_parse_resolvers: parsing ?%s:%d?: %s*" = "the wrapper of what parse_resolve_conf() says: resolvconf.sh, files mixed and star: \"config : parsing [explicit.cfg:6]:\""
+"src/resolvers.c: cfg_post_check_resolvers: unable to prepare SSL*" = "start only, -c does not run it: tlsns.py of compare-resolvers, case ciphers: \"unable to prepare SSL for server 'n' in resolvers section 'r'.\""
+
+# server.c, said at run time by the resolvers
+"src/server.c: server_atomic_sync: %s." = "run time: compare-resolvers, e.g. tlsns.py case none: \"Server b/s administratively READY thanks to valid DNS answer.\""
+"src/server.c: server_set_inetaddr_warn: %s/%s: %s." = "run time: tlsns.py case none: \"b/s: IP changed from '(none)' to '10.1.2.3' by 'r/n'.\""
