@@ -486,7 +486,7 @@ impl Master {
             max_payload: tune.cli_max_payload_size.map_or(128 * 1024, |n| n as usize),
             max_rewrite,
             clients: Arc::new(Semaphore::new(MAX_CLIENTS)),
-            debug: debug::Debug::new(global, &settings.options, &start, listeners.len()),
+            debug: debug::Debug::new(global, settings.options, &start, listeners.len()),
             start,
         };
         process::die_on_broken_pipe(false);
