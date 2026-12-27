@@ -61,7 +61,10 @@ delegations, `xn--` mail constraints and odd list extensions, presents them to b
   `-scrypt`, `-v1 PBE-SHA1-3DES`) and `openssl rsa -traditional -<cipher>` write them.
 - A damaged key answers with one message per structure and kind of key (RSA, EC, Ed25519 inside
   PKCS#8 each differ): craft DER variants of one structure and diff `-c`, do not guess.
-- At runtime (`set ssl cert x.key`) C runs `ssl-passphrase-cmd` again, inside the chroot.
+- At runtime (`set ssl cert x.key`) C runs `ssl-passphrase-cmd` again, inside the chroot: as
+  root the default one hides the command, so nothing but its `external tool error` shows.
+- Killing the `strace` or `setpriv` around haproxy leaves haproxy listening: kill haproxy's pid,
+  and look for your port in the next run's `Address already in use`.
 
 ## OCSP responses
 
