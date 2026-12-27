@@ -333,6 +333,15 @@ fn hand_over(server: &Server, link: &Link, transport: Moving, claim: Claim) {
         .send(Handed::Multiplexed(Box::new(mux::Parked::H2(parked))));
 }
 
+/// Keeps what the system said of the connection (`conn_set_errno`).
+fn note_error(link: &Link, error: &std::io::Error) {
+    if let Some(state) = link.borrow_mut().server.as_mut()
+        && let Some(errno) = error.raw_os_error()
+    {
+        state.failure = Some(hap_net::ErrorCode::from_errno(errno));
+    }
+}
+
 /// HTTP/2 on the connection of a health check. With `lease` it is one of the
 /// server's, which others may use after the check (`check-reuse-pool`);
 /// without one it serves the check alone.
@@ -591,19 +600,20 @@ async fn run(
         let event = tokio::select! {
             biased;
             claimed = claimed(&mut parked) => Event::Claimed(claimed),
-            wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
+            wrote = writer.write(&output[written..]), if writing => {
+                Event::Wrote(wrote.unwrap_or_else(|error| {
+                    note_error(&link, &error);
+                    0
+                }))
+            }
             () = wake.notified() => Event::Woken,
             () = yield_now(), if events.yielded => Event::Woken,
             read = limited.read_buf(&mut demux.buffer), if reading => {
                 if let Err(error) = &read {
                     let mut conn = link.borrow_mut();
                     conn.broken = true;
-                    let errno = error.raw_os_error();
-                    if let Some(state) = conn.server.as_mut()
-                        && let Some(errno) = errno
-                    {
-                        state.failure = Some(hap_net::ErrorCode::from_errno(errno));
-                    }
+                    drop(conn);
+                    note_error(&link, error);
                 }
                 Event::Read(read.unwrap_or(0))
             }

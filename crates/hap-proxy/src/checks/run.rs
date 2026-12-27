@@ -86,6 +86,23 @@ fn code_of(errno: i32) -> &'static str {
     }
 }
 
+/// What a check over HTTP/2 knows of the failure of its connection.
+fn mux_fault(stream: Option<&Handle>) -> Fault {
+    let Some(Handle::H2(stream)) = stream else {
+        return Fault::default();
+    };
+    let Some(code) = stream.connection_error() else {
+        return Fault::default();
+    };
+    let errno = [libc::ECONNRESET, libc::EPIPE, libc::ECONNREFUSED]
+        .into_iter()
+        .find(|&e| hap_net::ErrorCode::from_errno(e) == code);
+    Fault {
+        code: Some(code.text()),
+        errno,
+    }
+}
+
 /// The address of the internet which `address` and `port` name.
 fn inet(address: &Address, port: u16) -> Option<SocketAddr> {
     match address {
@@ -726,7 +743,8 @@ impl<'a, R: Recorder> Run<'a, R> {
         if sent {
             Flow::Next
         } else {
-            self.failed(Fault::default(), false);
+            let fault = mux_fault(stream.as_ref());
+            self.failed(fault, false);
             Flow::Stop
         }
     }
@@ -778,7 +796,8 @@ impl<'a, R: Recorder> Run<'a, R> {
         }
         self.ctx.ended |= stream.complete();
         if (self.ctx.ended || self.invalid) && message.is_empty() && !self.invalid {
-            self.failed(Fault::default(), false);
+            let fault = mux_fault(Some(stream));
+            self.failed(fault, false);
             return Err(Flow::Stop);
         }
         Ok(())
