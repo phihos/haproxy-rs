@@ -86,7 +86,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   A failed TLS handshake of a check names no error number.
 - A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-shards`).
 - JWT private keys are used only on P-256, P-384, P-521, secp256k1, brainpoolP256r1 and brainpoolP384r1: on another curve a `jwt on` certificate or a literal JSON web key refuses the start, and a key from a variable or added over the CLI decrypts nothing. Signatures are checked on every prime curve.
-  Binary curves are not computed with at all: such a certificate or literal name refuses the start, one added over the CLI verifies nothing, and a literal JSON web key on one passes `-c` without its point being checked.
+  Binary curves are not computed with at all: such a certificate or literal name refuses the start, one added over the CLI verifies nothing.
 - RSA keys with a public exponent above 2^33 decrypt no RSA1_5 token, and some inconsistent RSA JSON web keys that OpenSSL fails with still decrypt (limits of the `rsa` crate).
 - `term_events` (`term-events-rest`): connection events of HTTP/2 and QUIC (GOAWAY, protocol errors, timeouts), `x1`, `x2`, `x4`, `h4` and `f9` are not recorded, servers over HTTP/2 or QUIC get no `M1` and `F1`, and a line logged in the middle of a stream has only the events of the sockets. A client which half-closes right behind its request can give other events of the server.
   `bs.debug_str` and `fs.debug_str` print C's layout, with `(nil)` and zeros for the buffers, tasks, subscriptions and flags of its multiplexers.
