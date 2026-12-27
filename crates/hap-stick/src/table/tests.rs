@@ -109,10 +109,12 @@ fn the_oldest_are_trashed_also_with_nopurge() {
     let mut settings = table(3, 0).settings().clone();
     settings.no_purge = true;
     let table = Table::new(settings);
-    drop(table.entry(&key(&table, "a"), 1).expect("room"));
-    let held = table.entry(&key(&table, "b"), 2).expect("room");
+    // In one bucket: one held in another may end a round before it gets there.
+    let names = same_bucket(&table, 2);
+    drop(table.entry(&key(&table, &names[0]), 1).expect("room"));
+    let held = table.entry(&key(&table, &names[1]), 2).expect("room");
     while table.trash_oldest(3) != 0 {}
-    assert_eq!(keys(&table), ["b"]);
+    assert_eq!(keys(&table), [names[1].as_str()]);
     drop(held);
 }
 
