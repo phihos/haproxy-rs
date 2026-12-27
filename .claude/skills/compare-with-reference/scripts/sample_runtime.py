@@ -191,7 +191,8 @@ def one_pass(run, source, seed, count, deadline):
     total = {"cases": [], "reached": [], "differ": [], "crashed": []}
     outputs = []
     for seed_, count_ in ([(seed + i, 1) for i in range(count)] if source.each else [(seed, count)]):
-        limit = min(420, deadline - time.time())
+        # Seven minutes, more where many cases were asked for: 100 of timeline.py take longer.
+        limit = min(max(420, 12 * count_), deadline - time.time())
         if limit < 5:
             return None, "\n".join(outputs + ["no time left"])
         outputs.append(script(source.argv(run, seed_, count_), source.env(run, seed_, count_), run.work, limit))

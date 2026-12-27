@@ -60,6 +60,10 @@ chosen differs, so compare statuses and log fields with sorted lines then.
   in its place (data after a `HEAD` response once END_REQUEST has come), and a byte more when the end comes alone.
 - A STDIN record is what the buffer of the connection still takes, and the channel's buffer is filled up before it is
   sent only if the rest of the body fits.
+- A record is split to what a buffer has left only where all of the data fits there; else another buffer takes it
+  whole. A read is `tune.bufsize` less 56 and what is left in the buffer, so a large body shows full records and no
+  small ones between: small ones in ours mean that a read's rest went on alone. To see it, post bodies of a few sizes
+  and compare the `len=` of the `t=5` records in the application's log.
 
 ## The random cases
 

@@ -21,7 +21,8 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/timeouts.py -v    # wha
 `timeouts.py` runs some 46 peers which send in pieces (heads, chunk sizes, trailers, H2 frames, FastCGI records,
 uploads, tunnels, request heads) at once, in 15 seconds. A timeout in C counts from the last time something complete
 was handed on (`sc_ep_report_read_activity`), not from the last byte read, and a write counts for the reading side too
-unless `option independent-streams`: give a wait a deadline from that time, never a fresh `timeout()` per read.
+unless `option independent-streams`: give a wait a deadline from that time, never a fresh `timeout()` per read. A read which brings only framing (a chunk's size line or
+line end) is no such thing: a future which returns for it starts the caller's time anew.
 
 **Several files or builds:** `scripts/cases.sh OUT_DIR "BUILD..." FILE...` runs all of them at the same time and prints per file and build
 which cases differ. 24 files take 3 minutes instead of 17, with the machine at a load below 2. Give it your build and the one you
@@ -190,6 +191,8 @@ server states. It found that C serves no queue when a server leaves drain or get
   modulo by zero. `interim` servers send and close at once: whether C then sees the close with the interim response
   (`0 SD`, no retry) or after it (retried, else `502 SH`) is chance, about 2 in 3 the former; ours always takes the former
   then. Pause between the two to make both sides do the same.
+- C's "reused" flag stays with a stream: after one attempt on a kept connection every later one counts `reuse`, also
+  one which connects, and a server's close then aborts the client without a status.
 - Counters which are easy to get wrong: a server which closes before its response is whole counts `eresp` twice; a
   layer 7 retry on the same server counts `wretr` twice.
 
