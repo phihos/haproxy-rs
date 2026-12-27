@@ -907,6 +907,26 @@ CASES["engine"] = [
     cli("show fd 99999\n", "op"),
 ]
 
+# The refusals and answers of `debug dev` and `debug counters`; what ends or
+# blocks a process is in debug_deaths.py.
+EXPERT = "expert-mode on;debug dev "
+CASES["debug"] = [cli(EXPERT + rest + "\n") for rest in [
+    "hex", "hex 0", "hex abc", "hex 1", "hex 1 40", "hex 0x10 3", "hex 0x1234 3000", "hex -5 7",
+    "sym", "stream", "stream bogus", "stream wake", "stream txn.f", "task", "task 1x", "task 1",
+    "task -1", "sched", "sched foo", "sched task", "sched tasklet bogus", "sched task count 2",
+    "sched task count=1 inter=zz", "write", "write 200", "write 16384", "write -1", "close",
+    "close -1", "close 100000000", "close 999", "close 0", "tkill 9", "tkill -1", "tkill 0 28",
+    "delay 5", "loop 10 isolated", "hash a b", "warn", "check", "check", "deadlock 0",
+]] + [cli(who + "debug dev " + rest + "\n") for rest in ["hex", "task", "bug", "exit", "fd", "warn"]
+      for who in ("", "operator;", "operator;expert-mode on;")] + [cli(line + "\n") for line in [
+    "debug dev hash foo", "user;debug dev hash foo", "set anon on 5;debug dev hash foo",
+    "user;debug dev write 3", "debug counters", "debug counters cnt", "debug counters zzz",
+    "debug counters reset", "debug counters", "user;debug counters",
+    "operator;debug counters reset", "operator;debug counters on", "user;show libs",
+    "help debug", "expert-mode on;help debug dev", "debug dev nothing",
+    "expert-mode on;debug dev nothing", "show lib",
+]]
+
 CASES["lists"] = [
     cli("show backend;show defaults;show default-server;show default-server be;show default-server x\n"),
 ]

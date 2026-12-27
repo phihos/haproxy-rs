@@ -220,3 +220,14 @@ processes. Run `vtest` by hand on its VTC with `-b 8M`: the answer overflows the
 from every rule set, and diffs status, connection end and counters. It is also the cheapest way to see what a rule
 verdict counts at all. `show stat` of a stream which is still there lacks what is counted at its end, so look at
 `show sess` before reading a counter as wrong.
+
+## debug dev
+
+`scripts/debug_deaths.py <reference haproxy> <ours>` runs each command which ends or blocks the process in a process of
+its own. What to know:
+
+- `ABORT_NOW()` and a fatal `BUG_ON()` end in `SIGILL`, a panic in `SIGABRT`.
+- The watchdog counts the CPU time of the thread: under load warnings are fewer than the wall time says.
+- A process started as root has changed its root directory (`no-auto-chroot` keeps it): nothing in `/proc` or `/dev`
+  can be opened at run time. Test what a command reads with the default, as the reference does.
+- `debug counters all` lists every `BUG_ON` of C; only the sites of the `debug dev` commands exist here.
