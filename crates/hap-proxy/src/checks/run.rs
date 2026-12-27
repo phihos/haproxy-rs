@@ -52,6 +52,12 @@ pub trait Recorder {
     fn record(&mut self, status: Status, description: &[u8], code: i32);
 }
 
+thread_local! {
+    /// A check of the thread has taken a connection of reverse HTTP, after
+    /// which `errno` is no longer what start-up left in it.
+    static REVERSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Where the connection of the check stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -588,6 +594,9 @@ impl<'a, R: Recorder> Run<'a, R> {
                 found
             }
         };
+        if key.address == Address::Rhttp {
+            REVERSED.set(true);
+        }
         (self.ctx.local, self.ctx.peer) = (inet(addresses.0), inet(addresses.1));
         self.secure = tls.is_some();
         self.ctx.server_tls = tls.map(|tls| (*tls).clone());
@@ -876,10 +885,11 @@ impl<'a, R: Recorder> Run<'a, R> {
         // its own such a check fails on the spot.
         if address == Address::Rhttp {
             self.stage = Stage::Up;
-            // C: `errno` is left at this by what ran before.
+            // C: `errno` is left at this by what ran before, until what
+            // carried a connection of the server has set it anew.
             let fault = Fault {
                 code: None,
-                errno: Some(libc::EINVAL),
+                errno: (!REVERSED.get()).then_some(libc::EINVAL),
             };
             self.failed(fault, false);
             return Flow::Stop;
