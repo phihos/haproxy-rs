@@ -51,6 +51,9 @@ look at what it printed when a case is new.
   `inter 5s`, or keep commands away from multiples of `inter`.
 - `lastchg` and `downtime` count whole seconds from different origins; the script hides 0 to 2.
 - A CLI answer at 0.05s may or may not see the first check in progress (`* INI`): delay the server's reply.
+- The time of a check moves by the durations of the ones before it, so "ask between two checks" cannot be a time of the
+  clock: give the case `after` (server, n, delay). Not for layer 4 checks, whose connections the server never accepts.
+- The server's quiet moment (0.05s) plus one pause of 0.05s is 100ms: a `timeout check` of that length is a coin toss.
 
 ## How the reference behaves where guessing goes wrong
 

@@ -38,6 +38,10 @@ Run a differing case again, alone, before looking for a cause. These move from r
 A rate which moves with the machine's load, such as how often `largeframe.vtc` fails, is compared by short runs of both
 in turn, with several at once: two long runs one after the other differ by more than the two proxies do.
 
+In the random cases (`SPOE_RANDOM=seed:n`), C disagrees with itself on a few of 100, mostly by which connection is
+still there; run C twice before reading a difference as ours. A case which ends a stream while the filter waits needs
+`abort` on a step (cases `abort-*`), one which gives up before `HELLO` cases `noready*`.
+
 ## Behaviour of the reference worth knowing
 
 - An exchange is a stream of its own on the SPOP backend: it has its counters, queue, retries and `timeout server`,

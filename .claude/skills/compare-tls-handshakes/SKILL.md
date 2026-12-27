@@ -154,3 +154,10 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
 - `generate-certificates` without `tune.ssl.default-dh-param`: the handshake which makes a certificate fails in the
   reference ("dh key too small"), but not every time, so a comparison needs `default-dh-param 2048` or it chases ghosts.
 - Finished messages (`ssl_fc_unique_id`): `s_client -msg` and `s_server -msg` print them, in both versions.
+
+## Differences of `handshakes.py random` which rustls leaves (see `docs/DEVIATIONS.md`)
+
+About one case in ten: `alert 116` where C has `alert 40` (a client certificate missing before TLS 1.3), and no
+handshake where C picks a CBC or static RSA suite (`-cipher AES128-SHA`, `ECDHE-RSA-AES128-SHA256`, or a client which
+offers nothing else). Sort these out first. What the server says to a first record which is no ClientHello is easiest
+to see with raw bytes from a socket; a `-curves` list without a group of TLS 1.3 makes `s_client` send only an alert.
