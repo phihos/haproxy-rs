@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn a_ticket_after_a_verification_error_is_given_but_not_taken() {
         let tickets = Tickets {
-            keys: Arc::default(),
+            keys: Arc::new(TicketKeys::random().expect("keys")),
             kept: kept(1),
             lifetime: 300,
             allowed: Arc::new(|| false),
