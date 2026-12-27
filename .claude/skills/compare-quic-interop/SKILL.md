@@ -93,8 +93,20 @@ and sends `CONNECTION_CLOSE` only once the stream data is acknowledged.
 To see what the client thinks of a connection, give its `global` a `stats socket` and send it
 `trace qmux sink stderr; trace qmux level developer; trace qmux start now` (`trace quic ...` for the transport).
 
-For speed, build one side with `--release` and count the server's CPU ticks (`/proc/<pid>/stat`) beside the time: a
-response which waits a round trip shows as a p99 of the PTO's order, losses as `RcvbufErrors` in `/proc/net/snmp`.
+## Speed: `runtime/speed.py`
+
+`speed.py listener|server|h1|ret BIN CONNS REQUESTS RATE SIZE` with release builds; `sample.py` is the profiler (there
+is no `perf` here; `perf_event_open` works as root). A response which waits a round trip shows as a p99 of the PTO's
+order, losses as `RcvbufErrors` in `/proc/net/snmp`.
+
+- Alternate the binaries, three runs or more: on a shared machine one binary varies by a third from run to run.
+- A haproxy left over from a killed script keeps its QUIC port and takes its share of the datagrams without a word
+  (`SO_REUSEPORT`): responses of the wrong size, and CPU figures which are too good. `speed.py` refuses a taken port;
+  look for the owner in `/proc/net/udp`.
+- Compare with `h1` and `ret` before you blame QUIC: the stream engine alone costs about twice the reference's CPU.
+- `minflt` in the output: a hundred thousand page faults and more mean that the allocator gives memory back and takes
+  it again with every request, which comes and goes with the layout of the heap. Large futures made it happen.
+- The kernel part is per datagram and much the same for both; `STRACE=1` shows whether we make more calls.
 
 ## QMux (`proto qmux`: the same HTTP/3 over TCP)
 
