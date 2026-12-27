@@ -2474,6 +2474,11 @@ async fn send_request(
                         ..
                     } => {
                         out.clear();
+                        let torn = filtered.is_some_and(|f| f.torn(Direction::Request));
+                        if torn {
+                            // The room holds it: it is empty.
+                            let _ = body.push(crate::filters::torn_trailers());
+                        }
                         let written =
                             writer.write(exchange, body, more, shared.closes(backend), &mut out);
                         if writer.cut || written.is_err() {
@@ -2495,6 +2500,9 @@ async fn send_request(
                         written.map_err(|error| UploadError::Unwritable {
                             short: error == WriteError::Short,
                         })?;
+                        if torn {
+                            return Err(UploadError::Unwritable { short: false });
+                        }
                     }
                     Sink::H2 {
                         stream,
@@ -3370,6 +3378,11 @@ async fn receive_response<'r>(
                     f.moved(Direction::Response) && !f.sent_end(Direction::Response)
                 });
                 let message = filtered.as_mut().unwrap_or(&mut stream.response);
+                let torn = !client.multiplexed()
+                    && data_filters.is_some_and(|f| f.torn(Direction::Response));
+                if torn {
+                    let _ = message.push(crate::filters::torn_trailers());
+                }
                 if data_filters.is_none() || !message.is_empty() || message.eom() {
                     progress.head_sent.set(true);
                     if progress.client_sent.get() {
@@ -3389,6 +3402,9 @@ async fn receive_response<'r>(
                         error => error.into(),
                     })?;
                     progress.client_took.set(Some(Instant::now()));
+                }
+                if torn {
+                    return Err(ResponseError::Unwritable);
                 }
                 if client.complete() {
                     if let Some(filters) = data_filters {

@@ -12,6 +12,9 @@ pub(crate) struct Body {
     trailers: Vec<Block>,
     /// Nothing more comes (`HTX_FL_EOM`).
     pub ended: bool,
+    /// What was passed on stopped within the trailer fields, where C's HTTP/1 multiplexer fails on them:
+    /// it takes all of the section or none (`h1_make_trailers`).
+    pub torn: bool,
 }
 
 fn size(block: &Block) -> usize {
@@ -108,6 +111,8 @@ impl Body {
             return Ok(gone);
         }
         let mut left = upto - gone;
+        let fields = self.trailers.iter().filter(|b| matches!(b, Block::Trailer(_)));
+        self.torn |= left > 0 && left < fields.map(size).sum::<usize>();
         let mut whole = 0;
         for block in &self.trailers {
             let Some(rest) = left.checked_sub(size(block)) else {
@@ -143,6 +148,15 @@ mod tests {
 
     fn sent(out: &Message) -> Vec<Block> {
         out.blocks().cloned().collect()
+    }
+
+    #[test]
+    fn a_prefix_which_ends_within_the_trailer_fields_is_torn() {
+        for (upto, torn) in [(5, false), (6, true), (7, false)] {
+            let mut body = body();
+            assert!(body.forward(upto, &mut Message::new(100)).is_ok());
+            assert_eq!(body.torn, torn, "{upto}");
+        }
     }
 
     #[test]

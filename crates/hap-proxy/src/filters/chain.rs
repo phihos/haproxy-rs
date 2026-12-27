@@ -16,7 +16,7 @@ use std::sync::Arc;
 use hap_config::filters::FilterConfig;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Mode, Proxy};
-use hap_http::message::{Block, Message};
+use hap_http::message::{Block, Field, Message};
 use hap_sample::Direction;
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -47,6 +47,16 @@ pub(crate) fn buffers_requests(proxy: &Proxy) -> bool {
 
 /// The filters of a stream, shared by its two directions.
 pub(crate) type Filters = Rc<Chain>;
+
+/// What an HTTP/1 writer is given behind a torn message ([`Chain::torn`]): C's has written the last chunk
+/// when it fails on the fields.
+pub(crate) fn torn_trailers() -> Block {
+    Block::Trailer(Field {
+        // A name no trailer field can have.
+        name: b":".to_vec(),
+        value: Vec::new(),
+    })
+}
 
 type Slot = Rc<RefCell<Box<dyn Filter>>>;
 
@@ -636,6 +646,11 @@ impl Chain {
     /// filters again.
     pub fn moved(&self, direction: Direction) -> bool {
         self.state.borrow().flows[side(direction)].moved
+    }
+
+    /// Whether what [`Chain::payload`] has passed on cannot be written to an HTTP/1 peer (see [`Body::torn`]).
+    pub fn torn(&self, direction: Direction) -> bool {
+        self.state.borrow().flows[side(direction)].body.torn
     }
 
     /// Whether the end of the message has gone through.

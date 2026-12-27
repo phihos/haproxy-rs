@@ -355,7 +355,9 @@ impl Writer {
                 }
                 Block::Trailer(field) => {
                     self.last_chunk(ex, out)?;
+                    // A pseudo one only opens the section (see `filters::torn_trailers`).
                     if self.chunked()
+                        && !field.name.starts_with(b":")
                         && !self.skips_payload(ex)
                         && !self.drop_trailers
                         && !self.is_server_name(&field.name)
