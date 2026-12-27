@@ -105,6 +105,18 @@ fn nopurge_refuses_new_keys() {
 }
 
 #[test]
+fn the_oldest_are_trashed_also_with_nopurge() {
+    let mut settings = table(3, 0).settings().clone();
+    settings.no_purge = true;
+    let table = Table::new(settings);
+    drop(table.entry(&key(&table, "a"), 1).expect("room"));
+    let held = table.entry(&key(&table, "b"), 2).expect("room");
+    while table.trash_oldest(3) != 0 {}
+    assert_eq!(keys(&table), ["b"]);
+    drop(held);
+}
+
+#[test]
 fn entries_expire_unless_touched_or_held() {
     let table = table(10, 1000);
     let start = u32::MAX - 500;

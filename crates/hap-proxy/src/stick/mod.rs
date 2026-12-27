@@ -25,6 +25,7 @@ pub(crate) use counters::Slots;
 pub(crate) use rules::{Stores, request as request_rules, response as response_rules};
 
 use crate::runtime::counters::Clock;
+use crate::runtime::{Shared, Status};
 
 /// The tick tables and their rates count in (`now_ms`).
 pub(crate) fn now(clock: Clock) -> u32 {
@@ -110,6 +111,53 @@ impl Tables {
                 spawn_local(expire(table.clone(), clock));
             }
         }
+    }
+}
+
+/// Sees to it that a soft stop empties the tables of the proxies it stops.
+pub(crate) fn start_purge(shared: &Arc<Shared>) {
+    for (proxy, table) in shared.tables.by_proxy.iter().enumerate() {
+        if let Some(table) = table {
+            spawn_local(purge(shared.clone(), proxy, table.clone()));
+        }
+    }
+}
+
+/// Once the soft stop has stopped the proxy and no `peers` section holds its
+/// table for the new process, the entries nobody holds are dropped, those
+/// held once they are released, looking every second. Once the table is empty
+/// it is left alone, also if a stream which goes on fills it again, and a
+/// table which is empty at the stop is never looked at.
+/// C: proxy.c: manage_proxy
+async fn purge(shared: Arc<Shared>, proxy: usize, table: Arc<Table>) {
+    let mut changes = shared.state.subscribe();
+    while !shared.stops_proxies() {
+        if changes.changed().await.is_err() {
+            return;
+        }
+    }
+    // `shutdown frontend` has stopped it before, which is not told twice.
+    if shared.states[proxy].status() == Status::Stopped {
+        return;
+    }
+    // The first look comes before the sections learn of the stop.
+    if table.used() != 0 && shared.peers.shares(&table) {
+        sleep(Duration::from_secs(1)).await;
+    }
+    while table.used() != 0 {
+        if !shared.peers.holds(&table) {
+            let mut runs = 0_u32;
+            while table.trash_oldest(now(shared.clock)) != 0 {
+                runs = runs.wrapping_add(1);
+                if runs.is_multiple_of(16) {
+                    yield_now().await;
+                }
+            }
+            if table.used() == 0 {
+                return;
+            }
+        }
+        sleep(Duration::from_secs(1)).await;
     }
 }
 

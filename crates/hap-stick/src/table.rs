@@ -251,7 +251,7 @@ impl Table {
     /// Takes the room of one entry.
     fn reserve(&self, now: u32) -> bool {
         let before = self.used.fetch_add(1, Ordering::Relaxed);
-        if before >= self.settings.size && (self.settings.no_purge || self.evict(now) == 0) {
+        if before >= self.settings.size && (self.settings.no_purge || self.trash_oldest(now) == 0) {
             self.used.fetch_sub(1, Ordering::Relaxed);
             return false;
         }
@@ -337,11 +337,12 @@ impl Table {
         ((u64::from(x) * u64::from(below)) >> 32) as u32
     }
 
-    /// Makes room in a full table (`stktable_trash_oldest`): from a random
-    /// bucket on, the first which has something to drop gives its oldest
-    /// entries that nobody holds, at most two of them, and at most 200 entries
-    /// are looked at. Returns how many it removed.
-    fn evict(&self, now: u32) -> usize {
+    /// Drops some of the oldest entries that nobody holds, also with
+    /// `nopurge` (`stktable_trash_oldest`): from a random bucket on, the first
+    /// which has something to drop gives at most two of them, and at most 200
+    /// entries are looked at. Returns how many it removed, which makes room in
+    /// a full table.
+    pub fn trash_oldest(&self, now: u32) -> usize {
         let per_bucket = AT_ONCE.div_ceil(BUCKETS);
         let mut search = 2 * AT_ONCE;
         let first = self.random(BUCKETS as u32 - 1) as usize;

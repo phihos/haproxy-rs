@@ -259,6 +259,23 @@ pub(crate) struct Peers {
 type Secured = Vec<(Vec<u8>, Arc<Client>, Option<Vec<u8>>)>;
 
 impl Peers {
+    /// Whether a section still needs `table` to teach the process which
+    /// replaces this one (`refcnt`).
+    pub(crate) fn holds(&self, table: &Arc<Table>) -> bool {
+        self.of(table)
+            .any(|section| !section.released.load(Ordering::Acquire))
+    }
+
+    /// Whether any section has `table`.
+    pub(crate) fn shares(&self, table: &Arc<Table>) -> bool {
+        self.of(table).next().is_some()
+    }
+
+    fn of<'a>(&'a self, table: &'a Arc<Table>) -> impl Iterator<Item = &'a Arc<Section>> {
+        let has = |s: &&Arc<Section>| s.tables.iter().any(|t| Arc::ptr_eq(&t.table, table));
+        self.sections.iter().filter(has)
+    }
+
     pub(crate) fn new(
         global: &Global,
         proxies: &Slots<Proxy>,

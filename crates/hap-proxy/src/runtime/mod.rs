@@ -283,6 +283,7 @@ fn run_thread(
         // One thread looks after the tables, which all share.
         if place.index == 0 {
             shared.tables.start_expiry(shared.clock);
+            crate::stick::start_purge(&shared);
             crate::peers::start(&shared);
             crate::ocsp::start(&shared);
             crate::acme::start(&shared);
