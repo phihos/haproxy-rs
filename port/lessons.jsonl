@@ -172,3 +172,4 @@
 {"item": "filters-ends", "refusals": {}, "lesson": "a load of clients and servers which stall or leave, then counting streams at rest, finds what comparing single exchanges does not"}
 {"item": "runtime-message-bytes", "refusals": {"clippy failed": 1}, "lesson": "first ask which names the reference lets hold such bytes at all: most places could only be converted, not seen"}
 {"item": "frontend-threads", "refusals": {}, "lesson": "an observation in an item can be wrong: the round robin which starts anywhere was random balancing, and the real fault was the seed inside a chroot"}
+{"item": "sample-requests-rest", "refusals": {}, "lesson": "after a change of how much is read, test sizes around the full buffer from both sides: a read without room waits for ever"}
