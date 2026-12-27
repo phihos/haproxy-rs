@@ -40,7 +40,7 @@ use crate::quic::backend as quic;
 use crate::runtime::Shared;
 use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::server::handle::Handle;
-use crate::server::idle::{self, Key, Lease, Place, Used, count_use};
+use crate::server::idle::{self, Key, Lease, Place, count_use};
 use crate::server::mux::Server;
 use crate::server::reuse::{self, Demand, Found};
 use crate::server::state::Operational;
@@ -173,8 +173,6 @@ pub struct Run<'a, R: Recorder> {
     pub ctx: CheckContext<'a>,
     recorder: R,
     connection: Option<Transport>,
-    /// The connection among the used ones of the server.
-    used: Option<Used>,
     /// In its place for one which goes among those of the server afterwards
     /// (`check-reuse-pool`).
     lease: Option<Lease>,
@@ -289,7 +287,6 @@ impl<'a, R: Recorder> Run<'a, R> {
             ctx,
             recorder,
             connection: None,
-            used: None,
             lease: None,
             h1_stream: None,
             keeps: false,
@@ -408,7 +405,6 @@ impl<'a, R: Recorder> Run<'a, R> {
     /// Closes the connection as C does: a reset, unless the server has closed
     /// or the step says `linger`.
     fn close(&mut self) {
-        self.used = None;
         self.h1_stream = None;
         if let Some((server, stream)) = self.h2.take() {
             // One of the server's goes on without the stream.
@@ -892,18 +888,18 @@ impl<'a, R: Recorder> Run<'a, R> {
                 .connect_quic(&address, port, &options, client, name)
                 .await;
         }
-        // Every connection of a check counts among those of its server
-        // (`conn_new`), and HTTP/1 has it from the start unless a handshake
-        // has to say what it speaks.
+        // Every connection of a check counts among those of its server when
+        // made (`conn_new`); one which is not to be shared is private at once
+        // and counts no longer (`conn_set_private`). HTTP/1 has its counts
+        // from the start unless a handshake has to say what it speaks.
         let place = Place {
             backend: self.ctx.backend,
             server: self.ctx.server,
         };
-        self.used = None;
         let mut lease = match pool {
             Some(key) => Some(Lease::new(shared, place, key, false)),
             None => {
-                self.used = Some(count_use(shared, place));
+                drop(count_use(shared, place));
                 None
             }
         };
