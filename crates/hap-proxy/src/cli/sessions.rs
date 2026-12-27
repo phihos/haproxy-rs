@@ -20,6 +20,7 @@ use tokio::time::Instant;
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
 use super::proxies::find;
+use crate::Owner;
 use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
 use crate::server::dynamic::find_server;
@@ -274,6 +275,26 @@ impl<'a> Described<'a> {
         listener.map_or(0, |l| l.number)
     }
 
+    /// The task's nice value: what `set-nice` set, else the `nice` of the
+    /// `bind` line, which is -64 for a `stats socket` without one.
+    fn nice(&self) -> i32 {
+        if let Some(nice) = self.entry.kill.nice() {
+            return nice;
+        }
+        if self.of_script() {
+            return 0;
+        }
+        let socket = self.shared.listeners.get(self.entry.identity.socket);
+        match socket.map(|listener| listener.owner) {
+            Some(Owner::Frontend { proxy, bind }) => self.shared.proxies[proxy].binds[bind].nice,
+            Some(Owner::Cli { bind }) => match self.shared.global.stats.sockets[bind].nice {
+                0 => -64,
+                nice => nice,
+            },
+            _ => 0,
+        }
+    }
+
     /// A connection of a script's socket, whose proxy is not one of the configuration's.
     fn of_script(&self) -> bool {
         self.entry.identity.frontend == STREAM_FRONTEND
@@ -476,7 +497,8 @@ impl<'a> Described<'a> {
         let _ = write_to(
             out,
             format_args!(
-                "  task (calls={} exp={} tid={thread}(1/{thread}) age={})\n",
+                "  task (nice={} calls={} exp={} tid={thread}(1/{thread}) age={})\n",
+                self.nice(),
                 self.entry.kill.calls(),
                 match self.connecting_left() {
                     left if left.is_empty() => "<NEVER>".to_owned(),

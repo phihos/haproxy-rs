@@ -358,7 +358,7 @@ pub fn run(
                 | Action::SetTos { .. }
                 | Action::SetLogLevel(_)
                 | Action::DoLog { .. }) => connection_action(action, stream),
-                Action::SetNice(_) => {}
+                Action::SetNice(nice) => stream.set_nice(*nice),
                 Action::SetPriorityClass(value) | Action::SetPriorityOffset(value) => {
                     let class = matches!(rule.action, Action::SetPriorityClass(_));
                     set_priority(stream, class, value, options | opt::FINAL);

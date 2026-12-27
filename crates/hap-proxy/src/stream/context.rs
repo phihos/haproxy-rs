@@ -780,6 +780,10 @@ impl Target for Stream<'_> {
         self.no_l7_retry = true;
     }
 
+    fn set_nice(&mut self, nice: i32) {
+        self.kill.set_nice(nice);
+    }
+
     fn set_mark(&mut self, server: bool, mark: u32) {
         if server {
             self.bc_mark = Some(mark);

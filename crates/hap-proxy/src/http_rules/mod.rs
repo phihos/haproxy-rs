@@ -175,6 +175,9 @@ pub trait Target: LogContext {
     fn set_timeout(&mut self, kind: TimeoutKind, millis: u32);
     /// `disable-l7-retry`
     fn disable_l7_retry(&mut self);
+    /// `set-nice`, which only `show sess` shows: there are no priorities among
+    /// tasks.
+    fn set_nice(&mut self, nice: i32);
     /// `set-fc-mark` and, of the connection to the server, `set-bc-mark`.
     fn set_mark(&mut self, server: bool, mark: u32);
     /// `set-fc-tos` and `set-bc-tos`.
@@ -652,8 +655,7 @@ fn apply<'a>(
         | Action::SetTos { .. }
         | Action::SetLogLevel(_)
         | Action::DoLog { .. } => connection_action(action, target),
-        // There is no priority among tasks.
-        Action::SetNice(_) => {}
+        &Action::SetNice(nice) => target.set_nice(nice),
         Action::WaitForHandshake => {
             let early = as_context(target).tls().and_then(|tls| tls.early.as_ref());
             if early.is_some_and(|early| early.pending()) {

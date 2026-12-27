@@ -16,7 +16,12 @@ pub struct Kill {
     cause: AtomicU8,
     told: Notify,
     calls: AtomicU32,
+    /// What `set-nice` set, plus [`NICE_SET`]; 0 while no rule has.
+    nice: AtomicU32,
 }
+
+/// Above every `set-nice` value, so that a stored one is never 0.
+const NICE_SET: i32 = 1 << 16;
 
 impl Kill {
     /// One more run of the stream's task (`cpu_calls`).
@@ -26,6 +31,19 @@ impl Kill {
 
     pub fn calls(&self) -> u32 {
         self.calls.load(Ordering::Relaxed)
+    }
+
+    pub fn set_nice(&self, nice: i32) {
+        let stored = nice.saturating_add(NICE_SET) as u32;
+        self.nice.store(stored, Ordering::Relaxed);
+    }
+
+    /// The nice value a rule gave the stream.
+    pub fn nice(&self) -> Option<i32> {
+        match self.nice.load(Ordering::Relaxed) {
+            0 => None,
+            stored => Some(stored as i32 - NICE_SET),
+        }
     }
 
     /// Has the stream end with this cause.
