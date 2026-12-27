@@ -15,6 +15,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `mesh.py` | Five nodes of four threads written at once, one killed and started again: what each holds in the end (`--mix CRCRC`, `--no-kill`). |
 | `softstop.py` | What `show table` of a stopping process holds, over random tables, streams and peers sections. |
 | `master.py` | A master-worker reloaded while written; `show peers` and tables of a worker which an open stream keeps. |
+| `lesson.py` | How many of the entries of one burst a lesson asked in its middle holds (one program; run both). |
 | `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load). |
 
 ## What is not a fault
@@ -44,8 +45,10 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
   again after a second, and with only a local peer is released after about 7 s: watch at least that long.
 - A held entry which is the oldest of its bucket ends a round of that emptying, and rounds start in a random bucket:
   what is left next to held entries is random in the reference.
-- A lesson asked for within one burst holds what was learnt in earlier turns (200 messages each). From the third turn
-  on the reference lags 100 entries behind (its update tasklet places 100 a run); ours places all.
+- A lesson asked for within one burst holds what was learnt in earlier turns (200 messages each), and nothing of the turn
+  which asks, however many turns the lesson takes; ours keeps what it has learnt waiting while a lesson is written. With a
+  table which other bursts have filled before, the reference is now and then 100 entries behind (its tasklet places 100 a
+  run), and by where its reads ended: run each size in a fresh process before calling it a fault.
 - TLS to a bind line: after a read which fails the reference closes at once, so data sent afterwards is answered by a
   reset; after a protocol error it waits for the peer to close. To see it, send again after the end has arrived.
 - `Transport::poll_flush` does nothing: a TLS write returns only once it is on the socket.

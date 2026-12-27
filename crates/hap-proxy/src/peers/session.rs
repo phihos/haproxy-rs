@@ -530,8 +530,27 @@ enum Turn {
     Held,
 }
 
+/// How many entries may wait for their place while a lesson is written: a peer
+/// which asks for a new one with every turn would have them wait for ever.
+const MOST_WAITING: usize = 1 << 16;
+
+/// Gives the entries learnt their places among the updates.
+fn place(section: &Section, waiting: &mut Vec<Later>) {
+    if !waiting.is_empty() {
+        for entry in waiting.drain(..) {
+            entry.place();
+        }
+        // Other peers may be taught them.
+        section.wake.notify_one();
+    }
+}
+
 /// Takes the messages received and writes what there is to write. What has been
-/// learnt takes its place among the updates only afterwards.
+/// learnt takes its place among the updates only afterwards, and a lesson which
+/// is written over several turns does not get it: C's task which places the
+/// entries does not run between them unless the lesson has to wait for the
+/// peer.
+/// C: stick_table.c: stktable_add_pend_updates()
 fn turn(
     shared: &Shared,
     section: &Section,
@@ -539,17 +558,20 @@ fn turn(
     id: u64,
     input: &mut Input,
     out: &mut Output,
+    later: &mut Vec<Later>,
 ) -> Turn {
-    let mut later = Vec::new();
-    let outcome = exchange(shared, section, at, id, input, out, &mut later);
-    if !later.is_empty() {
-        for entry in later {
-            entry.place();
-        }
-        // Other peers may be taught them.
-        section.wake.notify_one();
+    let outcome = exchange(shared, section, at, id, input, out, later);
+    let teaching = matches!(outcome, Turn::Wait | Turn::Again)
+        && is_teaching(&section.state.lock().peers[at]);
+    if !teaching || later.len() >= MOST_WAITING {
+        place(section, later);
     }
     outcome
+}
+
+/// A lesson is on its way.
+fn is_teaching(peer: &Peer) -> bool {
+    peer.flags & (flag::TEACH_PROCESS | flag::TEACH_FINISHED) == flag::TEACH_PROCESS
 }
 
 fn exchange(
@@ -683,21 +705,36 @@ async fn messages(
     let mut heard = Instant::now();
     let mut written = Instant::now();
     let mut closed = false;
+    let mut later = Vec::new();
     let ending = loop {
         if out.bytes.is_empty() {
             written = Instant::now();
         }
-        match turn(shared, section, at, id, &mut input, &mut out) {
+        match turn(shared, section, at, id, &mut input, &mut out, &mut later) {
             Turn::End(end) => break end,
             Turn::Again => {
                 yield_now().await;
+                // C's stream fills the buffer up between the turns, so that
+                // each has its full number of messages.
+                if !closed && input.space() > 0 {
+                    match timeout(Duration::ZERO, input.read(&mut reader)).await {
+                        Ok(true) => heard = Instant::now(),
+                        Ok(false) if input.broken => break End::Broken,
+                        Ok(false) => closed = true,
+                        Err(_) => {}
+                    }
+                }
                 if !out.bytes.is_empty() {
                     // as much as goes without waiting
-                    if let Ok(Ok(n @ 1..)) = timeout(Duration::ZERO, writer.write(&out.bytes)).await
-                    {
-                        out.bytes.drain(..n);
-                        written = Instant::now();
-                        let _ = timeout(Duration::ZERO, writer.flush()).await;
+                    match timeout(Duration::ZERO, writer.write(&out.bytes)).await {
+                        Ok(Ok(n @ 1..)) => {
+                            out.bytes.drain(..n);
+                            written = Instant::now();
+                            let _ = timeout(Duration::ZERO, writer.flush()).await;
+                        }
+                        // The peer does not take it.
+                        Err(_) => place(section, &mut later),
+                        Ok(_) => {}
                     }
                     if written.elapsed() < IDLE_TIMEOUT {
                         continue;
@@ -711,6 +748,23 @@ async fn messages(
             // The section's task has yet to take note of the session, also
             // of one which has sent all it will.
             Turn::Wait | Turn::Held => {}
+        }
+        // What is not written at once is waited for.
+        if !later.is_empty() {
+            if out.bytes.is_empty() {
+                place(section, &mut later);
+            } else {
+                match timeout(Duration::ZERO, writer.write(&out.bytes)).await {
+                    Ok(Ok(n @ 1..)) => {
+                        out.bytes.drain(..n);
+                        written = Instant::now();
+                        let _ = timeout(Duration::ZERO, writer.flush()).await;
+                        continue;
+                    }
+                    Err(_) => place(section, &mut later),
+                    Ok(_) => break End::Close,
+                }
+            }
         }
         let space = input.space();
         tokio::select! {
@@ -744,6 +798,7 @@ async fn messages(
             }
         }
     };
+    place(section, &mut later);
     let message = match ending {
         End::Close | End::Expired | End::Broken => None,
         End::Protocol => Some(wire::PROTOCOL_ERROR),
