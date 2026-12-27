@@ -340,16 +340,14 @@ fn jwk(text: &[u8], size: usize) -> Option<Jwk> {
                 number("$.p")?,
                 number("$.q")?,
             ];
-            // These three follow from the others, but must be there.
-            for name in ["$.dp", "$.dq", "$.qi"] {
-                number(name)?;
-            }
+            let [dp, dq, qi] = [number("$.dp")?, number("$.dq")?, number("$.qi")?];
             let numbers = RsaNumbers {
                 n: &n,
                 e: &e,
                 d: &d,
                 p: &p,
                 q: &q,
+                crt: [&dp, &dq, &qi],
             };
             Some(Jwk::Rsa(DecryptKey::from_rsa(&numbers)?))
         }

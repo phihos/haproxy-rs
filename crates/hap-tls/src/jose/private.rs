@@ -7,6 +7,7 @@ use crypto_bigint::{BoxedUint, Integer, Resize};
 use getrandom::SysRng;
 use p256::elliptic_curve::ff::{Field, PrimeField};
 use p256::elliptic_curve::{CurveArithmetic, Scalar};
+use rsa::traits::PrivateKeyParts;
 use rsa::traits::PublicKeyParts;
 use rsa::{Oaep, Pkcs1v15Encrypt};
 use rustls_pki_types::PrivateKeyDer;
@@ -33,6 +34,8 @@ pub struct RsaNumbers<'a> {
     pub d: &'a [u8],
     pub p: &'a [u8],
     pub q: &'a [u8],
+    /// `dp`, `dq` and `qi`, of the Chinese remainder theorem.
+    pub crt: [&'a [u8]; 3],
 }
 
 pub(super) enum Kind {
@@ -91,8 +94,9 @@ fn number(bytes: &[u8]) -> BoxedUint {
     BoxedUint::from_be_slice_vartime(bytes)
 }
 
-/// OpenSSL takes the numbers as they are and works from those which fit each
-/// other: the primes, or the private exponent when those are wrong.
+/// OpenSSL takes the numbers as they are: it computes with the primes and the
+/// three numbers that go with them, and where the result is wrong once more
+/// with the private exponent. So a key works if either of the two fits.
 fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
     let (n, e, d) = (number(numbers.n), number(numbers.e), number(numbers.d));
     let primes = vec![number(numbers.p), number(numbers.q)];
@@ -107,17 +111,44 @@ fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
     {
         return None;
     }
+    // Nor does it get through the theorem with a number too wide for its
+    // place: an exponent longer than the modulus, or, between primes of one
+    // size, a coefficient longer than a prime.
+    let words = |bytes: &[u8]| der::bits(bytes).div_ceil(64);
+    let [dp, dq, qi] = numbers.crt;
+    let balanced = der::bits(numbers.p) == der::bits(numbers.q);
+    if words(dp) > words(numbers.n)
+        || words(dq) > words(numbers.n)
+        || balanced && words(qi) > words(numbers.p)
+    {
+        return None;
+    }
     // OpenSSL has no bound of its own on the public exponent.
     let build = rsa::PrivateKey::from_components_with_large_exponent;
-    let key = build(n.clone(), e.clone(), d.clone(), primes.clone())
-        .ok()
+    // The crate cannot take an exponent of zero.
+    let usable = !bool::from(d.is_zero());
+    let key = usable
+        .then(|| {
+            build(n.clone(), e.clone(), d.clone(), primes.clone())
+                .ok()
+                .or_else(|| build(n.clone(), e.clone(), d, Vec::new()).ok())
+        })
+        .flatten()
         .or_else(|| {
             let [p, q] = <[BoxedUint; 2]>::try_from(primes).ok()?;
-            let key = rsa::PrivateKey::from_p_q(p, q, e.clone()).ok()?;
+            let key = rsa::PrivateKey::from_p_q(p, q, e).ok()?;
             let size = key.as_ref().n().bits_precision();
-            (key.as_ref().n().as_ref() == &n.clone().try_resize(size)?).then_some(key)
-        })
-        .or_else(|| build(n, e, d, Vec::new()).ok());
+            let same = key.as_ref().n().as_ref() == &n.try_resize(size)?;
+            // What the primes give must be what was said.
+            let given = |number: &BoxedUint, said: &[u8]| {
+                der::magnitude(&number.to_be_bytes()) == der::magnitude(said)
+            };
+            (same
+                && given(key.dp()?, dp)
+                && given(key.dq()?, dq)
+                && given(&key.qinv()?.retrieve(), qi))
+            .then_some(key)
+        });
     Some(Kind::Rsa(Box::new(key?)))
 }
 
@@ -132,6 +163,7 @@ fn pkcs1(data: &[u8]) -> Option<Kind> {
         d: next()?,
         p: next()?,
         q: next()?,
+        crt: [next()?, next()?, next()?],
     })
 }
 
@@ -300,6 +332,7 @@ mod tests {
                 d,
                 p,
                 q: &odd,
+                crt: [&odd, &odd, &odd],
             };
             assert!(DecryptKey::from_rsa(&numbers).is_none());
         }
