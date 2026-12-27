@@ -1,5 +1,5 @@
 title = "QUIC: CPU per request, large downloads, heads that need a larger buffer"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["quic-backend"]
 touches = ["crates/hap-quic/src/", "crates/hap-proxy/src/quic/"]
