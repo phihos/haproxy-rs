@@ -101,8 +101,14 @@ trailers, windows), `_stop` (soft stop, idle timers), `_upgrade`, `_streams`, `_
 tunnels), `_services` (Lua services), `_tune`. `TLS=1` runs `h2load.py` over ALPN. What differs for good: how a body is
 cut into DATA frames (`big`, `max-frame`, `large`), which follows the reads from the server. A field sent without Huffman and without the table keeps requests readable in a diff.
 
+Run a random case file against the reference twice before ours: a case which differs between C and C goes by timing and
+the generator is at fault (a write after the end had been seen, a reset at once behind a request, two waits as long as
+each other). Server connections which `unordered` groups differently mean one side reused a connection and the other not.
+
 What the reference does, where guessing goes wrong:
 
+- To an HTTP/1 server, the first piece of a body which had arrived with the head leaves room for the head; to an HTTP/2
+  client, what a read left over and what has arrived since make one DATA frame.
 - Errors found while the preface or the first SETTINGS are awaited send no GOAWAY. A connection error resets the
   streams with code 0 after it; a stream error of HEADERS which opens no stream logs a session line `PR-- <BADREQ>`.
 - The GOAWAY of an idle timeout comes twice, the second after `client-fin` (at once if bytes are unread).

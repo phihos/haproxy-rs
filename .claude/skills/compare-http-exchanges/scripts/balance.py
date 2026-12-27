@@ -498,8 +498,10 @@ def main():
                         at = next((i for i, (a, b) in enumerate(zip(ref, ours)) if a != b), min(len(ref), len(ours)))
                         if mode != "leastconn":
                             steps = cases[n][2]
-                            for step in steps[max(at - 4, 0):at + 1]:
-                                print("    step", step)
+                            # ALL=1: every step up to it, with the reference's answer.
+                            everything = os.environ.get("ALL")
+                            for i in range(0 if everything else max(at - 4, 0), at + 1):
+                                print("    step", steps[i], "->", ref[i] if everything and i < len(ref) else "")
                         print("  first difference at", at)
                         print("  ref ", ref[max(at - 3, 0):at + 3])
                         print("  ours", ours[max(at - 3, 0):at + 3])
