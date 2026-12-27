@@ -151,6 +151,9 @@ pub(crate) struct Conn {
     silent: bool,
     /// A GOAWAY of ours is out.
     shutting: bool,
+    /// It is to be closed by the transport, with no error and nothing of the
+    /// streams said ([`Hangup`]).
+    bare: bool,
     out: Vec<Vec<u8>>,
     pace: Option<Instant>,
     /// The pacer's wait which nothing but time ends.
@@ -487,7 +490,9 @@ pub(crate) struct Made {
 
 /// What a connection's task still has to do for the handshake.
 struct After {
-    tls: Attempt,
+    /// `None` for a connection of a health check, which keeps nothing of the
+    /// handshake.
+    tls: Option<Attempt>,
     /// Its end is still to be told of, with the protocol it is to agree to.
     pending: Option<Vec<u8>>,
     /// The server's parameters are still to be kept.
@@ -501,6 +506,9 @@ impl After {
         if self.pending.is_none() && !self.learning {
             return;
         }
+        let Some(tls) = &mut self.tls else {
+            return;
+        };
         let Some(quic) = conn.quic.quic() else {
             return;
         };
@@ -516,7 +524,7 @@ impl After {
             let agreed = quic.tls().and_then(|t| t.alpn_protocol());
             let other = complete && agreed != Some(protocol.as_slice());
             let completed = quic.tls().filter(|_| complete && !other);
-            self.tls.quic_ended(transcript, completed, quic.tls_error());
+            tls.quic_ended(transcript, completed, quic.tls_error());
             self.learning &= completed.is_some();
             if other {
                 conn.closing.get_or_insert(Code::H3_NO_ERROR);
@@ -524,7 +532,7 @@ impl After {
         }
         if self.learning && complete {
             let protocol = quic.tls().and_then(|t| t.alpn_protocol());
-            self.learning = !self.tls.learnt(protocol, quic.peer_parameters());
+            self.learning = !tls.learnt(protocol, quic.peer_parameters());
         }
     }
 }
@@ -541,19 +549,36 @@ impl Made {
     }
 
     /// Lists the connection with `lease` and starts its task.
-    pub(crate) fn launch(mut self, shared: &Arc<Shared>, lease: Lease) -> Option<Rc<Server>> {
+    pub(crate) fn launch(self, shared: &Arc<Shared>, lease: Lease) -> Option<Rc<Server>> {
+        Some(self.start(shared, lease).0)
+    }
+
+    fn start(mut self, shared: &Arc<Shared>, lease: Lease) -> (Rc<Server>, Link) {
         self.conn.listing.lease = Some(lease);
         let link: Link = Rc::new(RefCell::new(self.conn));
         let server = Server::quic(shared, link.clone());
         spawn_local(run(
             server.clone(),
-            link,
+            link.clone(),
             self.socket,
             self.control,
             self.member,
             self.after,
         ));
-        Some(server)
+        (server, link)
+    }
+}
+
+/// Ends the connection of a health check which is done with it. C shuts such
+/// a connection by the transport: a `CONNECTION_CLOSE` with no error, and no
+/// `GOAWAY`.
+pub(crate) struct Hangup(Link);
+
+impl Hangup {
+    pub(crate) fn hang_up(self) {
+        let mut conn = self.0.borrow_mut();
+        conn.bare = true;
+        conn.wake.notify_one();
     }
 }
 
@@ -588,6 +613,42 @@ impl Shaken {
     /// The address of our end.
     pub(crate) fn local_address(&self) -> Option<SocketAddr> {
         self.socket.local_address().ok()
+    }
+
+    /// Starts HTTP/3 for a health check: the connection, not yet listed, and
+    /// what ends it. `None` if it did not agree on HTTP/3.
+    pub(crate) async fn h3_for_check(
+        mut self,
+        shared: &Arc<Shared>,
+        lease: Lease,
+    ) -> Option<(Rc<Server>, Hangup)> {
+        let quic = self.conn.quic.quic()?;
+        let alpn = quic.tls().and_then(|t| t.alpn_protocol());
+        if alpn != Some(b"h3") {
+            return None;
+        }
+        let peer_uni = quic.peer_parameters().initial_max_streams_uni;
+        let peer = quic.peer_address();
+        let control = start_h3(&mut self.conn, peer_uni)?;
+        self.conn.flush(now(shared));
+        let out = std::mem::take(&mut self.conn.out);
+        if !send(shared, &self.socket, peer, out).await {
+            return None;
+        }
+        let after = After {
+            tls: None,
+            pending: None,
+            learning: false,
+        };
+        let made = Made {
+            conn: self.conn,
+            member: self.member,
+            socket: self.socket,
+            control,
+            after,
+        };
+        let (server, link) = made.start(shared, lease);
+        Some((server, Hangup(link)))
     }
 
     /// Closes the connection, which was made for its handshake only.
@@ -684,7 +745,7 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
         return Err(Failure::Refused.into());
     }
     let after = After {
-        tls: tls.follow(),
+        tls: Some(tls.follow()),
         pending: None,
         learning: true,
     };
@@ -731,7 +792,7 @@ async fn connect_ahead(
     // The first datagram leaves with the task, which by then has what the
     // stream writes.
     let after = After {
-        tls: tls.follow(),
+        tls: Some(tls.follow()),
         pending: Some(protocol),
         learning: true,
     };
@@ -903,6 +964,7 @@ fn new_conn(shared: &Shared, place: Place, wire: Wire<host::Host>) -> Conn {
         closing: None,
         silent: false,
         shutting: false,
+        bare: false,
         out: Vec::new(),
         pace: None,
         held: None,
@@ -1131,7 +1193,11 @@ async fn run(
                 });
             // Without a stream the connection is left once it is of no more
             // use, or wanted no more.
-            if conn.attached == 0 && (conn.listing.closing || expired || !conn.reusable()) {
+            if conn.bare {
+                if let Some(quic) = conn.quic.quic() {
+                    quic.close(ConnectionError::transport(0));
+                }
+            } else if conn.attached == 0 && (conn.listing.closing || expired || !conn.reusable()) {
                 conn.shut_down(control);
                 let streams = conn.quic.streams();
                 if !streams.wants_to_send() && !streams.unacked() || expired {

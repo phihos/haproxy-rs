@@ -205,9 +205,12 @@ pub struct Run<'a, R: Recorder> {
     fresh: bool,
     /// The connection of `h2` speaks FastCGI.
     check_over_fcgi: bool,
-    /// The connection was over QUIC, which carries nothing for a check: it
-    /// is up once its handshake is over.
+    /// The connection was over QUIC and is no HTTP check's: it carries
+    /// nothing, and is up once its handshake is over.
     quic: bool,
+    /// Ends the connection of `h2` if it speaks HTTP/3 and serves the check
+    /// alone.
+    hangup: Option<quic::Hangup>,
     stage: Stage,
     /// The connection is encrypted.
     secure: bool,
@@ -312,6 +315,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             fresh: false,
             check_over_fcgi: false,
             quic: false,
+            hangup: None,
             stage: Stage::Connecting,
             secure: false,
             deadline: Instant::now(),
@@ -424,9 +428,13 @@ impl<'a, R: Recorder> Run<'a, R> {
     fn close(&mut self) {
         self.h1_stream = None;
         if let Some((server, stream)) = self.h2.take() {
+            let hangup = self.hangup.take();
             // One of the server's goes on without the stream.
             if !std::mem::take(&mut self.pooled) {
-                server.abort();
+                match hangup {
+                    Some(hangup) => hangup.hang_up(),
+                    None => server.abort(),
+                }
             } else if let Some(Handle::H2(stream)) = &stream {
                 // C shuts the writing side only, silently, which says nothing
                 // of a stream whose request has gone (`h2_do_shutw`).
@@ -908,7 +916,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         if over_quic {
             return self
-                .connect_quic(&address, port, &options, client, name)
+                .connect_quic(&address, port, &options, client, name, pool)
                 .await;
         }
         // Every connection of a check counts among those of its server when
@@ -1167,8 +1175,9 @@ impl<'a, R: Recorder> Run<'a, R> {
         lease.probe = Some(connection.probe());
     }
 
-    /// The handshake of a `connect` step over QUIC, after which nothing is
-    /// left to say: what HTTP/3 would carry for a check is not there.
+    /// The connection of a `connect` step over QUIC: an HTTP check speaks
+    /// HTTP/3 on it, any other has nothing to say after the handshake. With
+    /// `pool` it is one of the server's.
     async fn connect_quic(
         &mut self,
         address: &Address,
@@ -1176,6 +1185,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         options: &ConnectOptions,
         client: Option<Arc<Client>>,
         name: Option<Vec<u8>>,
+        pool: Option<Key>,
     ) -> Flow {
         let shared = self.shared;
         let (Some(client), Some(peer)) = (client, inet(address, port)) else {
@@ -1241,8 +1251,41 @@ impl<'a, R: Recorder> Run<'a, R> {
             keys: keys.as_deref(),
             keylog: shared.global.ssl.keylog,
         }));
-        shaken.close(shared).await;
-        (self.stage, self.secure, self.quic) = (Stage::Up, true, true);
+        if self.http() {
+            let place = Place {
+                backend: self.ctx.backend,
+                server: self.ctx.server,
+            };
+            let private = pool.is_none();
+            let key = pool.unwrap_or_else(|| Key {
+                address: address.clone(),
+                port,
+                name: None,
+                proxy: Vec::new(),
+                source: None,
+                mark: None,
+                tos: None,
+            });
+            let mut lease = Lease::new(shared, place, key, private);
+            lease.log_addresses = (
+                self.ctx.local.map(hap_sample::logformat::LogAddress::Ip),
+                Some(hap_sample::logformat::LogAddress::Ip(peer)),
+            );
+            lease.tls = self.ctx.server_tls.clone().map(Arc::new);
+            // Its task stays on this thread.
+            lease.bound = true;
+            let Some((server, hangup)) = shaken.h3_for_check(shared, lease).await else {
+                self.failed(Fault::default(), false);
+                return Flow::Stop;
+            };
+            self.h2 = Some((server, None));
+            self.pooled = !private;
+            self.hangup = Some(hangup);
+        } else {
+            shaken.close(shared).await;
+            self.quic = true;
+        }
+        (self.stage, self.secure) = (Stage::Up, true);
         self.ctx.connected = true;
         if let Some(limit) = millis(self.backend().timeouts.check) {
             self.deadline = Instant::now() + limit;
