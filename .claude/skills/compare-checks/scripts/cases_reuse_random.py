@@ -73,8 +73,8 @@ def build(seed):
             server += ' ' + words
     plan = h2_plan(r) if h2 else h1_plan(r)
     conf = 'backend b\n%s  server s {s1} %s\n' % (back, server)
-    case = dict(name='r%d' % seed, config=conf, servers={'s1': plan}, seconds=1.4,
-                cli=[(1.25, 'show stat b 4 -1'), (1.25, 'show servers conn b')], **{'global': '  nbthread 1'})
+    case = dict(name='r%d' % seed, config=conf, servers={'s1': plan}, seconds=1.5,
+                cli=[(1.4, 'show stat b 4 -1'), (1.4, 'show servers conn b')], **{'global': '  nbthread 1\n'})
     if r.random() < 0.5:
         case['config'] = 'frontend f\n  bind {fe}\n  default_backend b\n' + conf
         case['requests'] = [(t, '/%d' % i) for i, t in enumerate(sorted(r.sample([0.1, 0.16, 0.45, 0.52, 0.75, 1.05], r.randint(1, 4))))]

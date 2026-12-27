@@ -188,7 +188,7 @@ def run(case, binary):
             fields['fe'] = '127.0.0.1:%d' % probe.getsockname()[1]
         config = ('global\n  stats socket %s/sock level admin\n%sdefaults\n  mode %s\n'
                   '  timeout connect 1s\n  timeout client 2s\n  timeout server 2s\n%s') % (
-            tmp, case.get('global', ''), case.get('mode', 'http'),
+            tmp, ''.join(l + '\n' for l in case.get('global', '').splitlines()), case.get('mode', 'http'),
             case.get('options', '  option log-health-checks\n'))
         config += case['config'].format(**fields)
         with open(tmp + '/c.cfg', 'w') as f:
@@ -371,7 +371,11 @@ def main():
                     sample['reached'].append(case['name'])
                 if diff:
                     sample['differ'].append(case['name'])
-            print('%s %s' % ('differs' if diff else 'same   ', case['name']), flush=True)
+            # Two equal refusals say nothing about what runs.
+            refused = any('Fatal errors found in configuration' in line for r in results.values() for line in r['log'])
+            if refused:
+                sample.setdefault('refused', []).append(case['name'])
+            print('%s %s' % ('differs' if diff else 'refused' if refused else 'same   ', case['name']), flush=True)
             if diff:
                 failed.append(case['name'])
                 print('\n'.join(diff))
@@ -386,6 +390,8 @@ def main():
                         print('    %s: %d connections %s' % (name, len(s), s[:3]))
                         print('      at', [round(t, 2) for t in r['times'][name]][:12])
     print('%d of %d cases differ' % (len(failed), len(cases)))
+    if sample.get('refused'):
+        print('%d had a configuration which is refused' % len(sample['refused']))
     sample['crashed'] = [name for binary, name in CRASHED if binary == REF]
     print('SAMPLE ' + json.dumps(sample))
     sys.stdout.flush()

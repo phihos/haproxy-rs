@@ -19,10 +19,8 @@ pub struct Request {
     pub head: bool,
     /// `H1S_F_*` of the stream which sends it, for `show errors`.
     pub stream: u32,
-    /// Its `connection` asks for `close`, or it has none of its own, and for
-    /// `keep-alive`.
+    /// The connection is closed after its answer.
     pub close: bool,
-    pub keep_alive: bool,
     /// What it says, for a protocol which writes it otherwise.
     pub parts: Option<Box<Parts>>,
 }
@@ -99,8 +97,45 @@ fn with_authority(uri: &[u8], authority: &[u8]) -> Option<Vec<u8>> {
     Some([&uri[..start], authority, &uri[end..]].concat())
 }
 
+/// The value of a `connection` field without its `close` and `keep-alive`,
+/// and whether it had them. C: `h1_parse_connection_header` with
+/// `H1_MF_CLEAN_CONN_HDR`.
+fn clean_connection(value: &[u8]) -> (Vec<u8>, bool, bool) {
+    let mut kept = Vec::new();
+    let (mut close, mut keep_alive) = (false, false);
+    // Whether what is kept still is the value as far as it has been read.
+    let mut same = true;
+    let mut at = 0;
+    while at < value.len() {
+        if value[at] == b' ' || value[at] == b'\t' {
+            at += 1;
+            continue;
+        }
+        let end = value[at..]
+            .iter()
+            .position(|&c| c == b',')
+            .map_or(value.len(), |n| at + n);
+        let word = value[at..end].trim_ascii_end();
+        let is = |token: &[u8]| word.eq_ignore_ascii_case(token);
+        if is(b"close") || is(b"keep-alive") {
+            close |= is(b"close");
+            keep_alive |= is(b"keep-alive");
+            same = false;
+        } else if same {
+            kept = value[..end].to_vec();
+        } else {
+            if !kept.is_empty() {
+                kept.push(b',');
+            }
+            kept.extend_from_slice(word);
+        }
+        at = end + 1;
+    }
+    (kept, close, keep_alive)
+}
+
 /// The bytes on the wire, header names spelled as `case` says.
-pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
+pub fn write(parts: &Parts, case: Option<&CaseMap>, closing: bool) -> Request {
     let version_11 = is_11(&parts.version);
     let mut uri = parts.uri.clone();
     let mut connection = None;
@@ -116,16 +151,14 @@ pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
                 }
             }
             b"connection" => {
-                let has = |token: &[u8]| {
-                    value
-                        .split(|&c| c == b',')
-                        .any(|t| t.trim_ascii().eq_ignore_ascii_case(token))
-                };
-                if !has(b"upgrade") {
-                    connection = Some((has(b"close"), has(b"keep-alive")));
-                    continue;
+                // What the multiplexer says itself is taken out of the value.
+                let (kept, close, keep_alive) = clean_connection(value);
+                let (was_close, was_keep_alive) = connection.unwrap_or_default();
+                connection = Some((was_close || close, was_keep_alive || keep_alive));
+                if !kept.is_empty() {
+                    serialize::header(&lower, &kept, case, &mut head);
                 }
-                connection = Some((false, false));
+                continue;
             }
             _ => {}
         }
@@ -137,11 +170,13 @@ pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
         add(b"content-length", parts.body.len().to_string().as_bytes());
     }
     // Without a header of the rules the connection is to be closed, which
-    // HTTP/1.0 does unsaid.
+    // HTTP/1.0 does unsaid. With `closing` options it is, unless a header
+    // asks to keep it (C: `h1_process_output_conn_mode`).
     let (close, keep_alive) = connection.unwrap_or((true, false));
+    let close = close || (closing && !keep_alive);
     let head_method = parts.method == b"HEAD";
     let mut stream = flag::EOM_SENT | flag::HAVE_O_CONN | flag::HAVE_CLEN;
-    stream |= if !close && (version_11 || keep_alive) {
+    stream |= if !close {
         flag::WANT_KAL
     } else {
         flag::WANT_CLO
@@ -151,7 +186,7 @@ pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
     }
     if version_11 && close {
         add(b"connection", b"close");
-    } else if !version_11 && keep_alive {
+    } else if !version_11 && !close {
         add(b"connection", b"keep-alive");
     }
     let version: &[u8] = if version_11 { b"HTTP/1.1" } else { b"HTTP/1.0" };
@@ -164,7 +199,6 @@ pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
         head: head_method,
         stream,
         close,
-        keep_alive,
         parts: None,
     }
 }
@@ -173,7 +207,7 @@ impl Parts {
     /// The request as a message, with the header fields HTTP/1 would have.
     /// `None` if it does not fit in `capacity`.
     pub fn message(&self, capacity: usize) -> Option<Message> {
-        let written = write(self, None).bytes;
+        let written = write(self, None, false).bytes;
         let mut uri = self.uri.clone();
         for (name, value) in &self.headers {
             if name.eq_ignore_ascii_case(b"host")
@@ -276,8 +310,18 @@ mod tests {
             headers: headers.iter().map(|&(n, v)| (n.into(), v.into())).collect(),
             body: body.into(),
         };
-        let request = write(&parts, None);
+        let request = write(&parts, None, false);
         String::from_utf8(request.bytes).expect("text")
+    }
+
+    #[test]
+    fn a_connection_field_loses_what_the_mux_says() {
+        let cleaned = |value: &[u8]| clean_connection(value).0;
+        assert_eq!(cleaned(b"foo"), b"foo");
+        assert_eq!(cleaned(b"foo, bar"), b"foo, bar");
+        assert_eq!(cleaned(b"foo, close"), b"foo");
+        assert_eq!(cleaned(b"close, foo,bar"), b"foo,bar");
+        assert_eq!(clean_connection(b"Keep-Alive"), (Vec::new(), false, true));
     }
 
     #[test]

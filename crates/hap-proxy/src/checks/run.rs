@@ -1248,7 +1248,6 @@ impl<'a, R: Recorder> Run<'a, R> {
             head: false,
             stream: 0,
             close: false,
-            keep_alive: false,
             parts: None,
         };
         match send {
@@ -1289,7 +1288,10 @@ impl<'a, R: Recorder> Run<'a, R> {
                     .on
                     .contains(Flags::H1_CASE_ADJUST_BOGUS_SERVER);
                 let case = adjust.then(|| &*self.shared.case_map);
-                let mut request = request::write(&parts, case);
+                // C: h1_set_srv_conn_mode()
+                let mode = self.backend().options.http_mode;
+                let closing = matches!(mode, Some(HttpMode::Close | HttpMode::ServerClose));
+                let mut request = request::write(&parts, case, closing);
                 if request.bytes.len() >= size {
                     let why =
                         format!("tcp-check send : failed to build HTTP request at step {number}");
@@ -1312,10 +1314,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.ctx.received.clear();
         self.reset_response();
         self.asked = request.stream;
-        // C: h1_set_srv_conn_mode()
-        let mode = self.backend().options.http_mode;
-        let closing = matches!(mode, Some(HttpMode::Close | HttpMode::ServerClose));
-        self.keeps = !request.close && (request.keep_alive || !closing);
+        self.keeps = !request.close;
         self.must_read = true;
         if self.http() {
             let method = if request.head {
