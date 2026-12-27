@@ -314,12 +314,47 @@ CASES = {
 }
 
 
+def random_cases(seed, count):
+    """Cases made of random paths, rules and settings; `SEED=1 N=40`."""
+    import random
+    out = {}
+    for n in range(count):
+        r = random.Random('%s-%d' % (seed, n))
+        front = r.choice([''] * 12 + ['    tcp-request session reject', '    quic-initial send-retry', '    quic-initial reject'])
+        lines = ['option httpchk']
+        if r.random() < 0.2:
+            lines.append('http-check disable-on-404')
+        if r.random() < 0.15:
+            lines.append('http-check send-state')
+        for step in range(r.choice([1, 1, 1, 2])):
+            if step or r.random() < 0.15:
+                lines.append('http-check connect default')
+            path = r.choice(['ok', 'ok', 'ok', '503', '404', '201', 'close', 'cut', 'pieces', 'chunk', 'big', 'reject', 'late', 'hang'])
+            method = r.choice(['GET', 'GET', 'HEAD', 'POST', 'OPTIONS'])
+            body = r.choice(['', ' body "%s"' % ('b' * r.choice([1, 100, 3000]))]) if method == 'POST' else ''
+            lines.append('http-check send meth %s uri /%s ver HTTP/1.1 hdr host a%s' % (method, path, body))
+            expect = r.choice(['', 'status 200', 'status 200-399', 'rstatus ^20', 'string hello', 'rstring wor.d',
+                               '! string absent', 'fhdr name x-h value v', 'string NEEDLE', 'status 503'])
+            if expect or step == 0 and len(lines) < 4:
+                lines.append('http-check expect ' + (expect or 'status 200'))
+        server = 'server s {addr} ssl verify none%s check inter %dms fall %d rise %d' % (
+            r.choice([' alpn h3', ' alpn h3', '']), r.choice([400, 600]), r.randrange(1, 3), r.randrange(1, 3))
+        server += r.choice([''] * 4 + [' check-reuse-pool', ' check-alpn h3', ' check-sni a.example'])
+        out['r%s-%d' % (seed, n)] = dict(proxy=lines + [server], front=front, seconds=1.7,
+                                        defaults=r.choice(['    timeout check 1s', '    timeout check 500ms', '']))
+    return out
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('-')]
     verbose = '-v' in sys.argv
     only = sys.argv[sys.argv.index('--only') + 1] if '--only' in sys.argv else None
     if only:
         args = [a for a in args if a != only]
+    if args == ['random']:
+        CASES.clear()
+        CASES.update(random_cases(os.environ.get('SEED', '1'), int(os.environ.get('N', 40))))
+        args = []
     names = [n for n in CASES if not args or args[0] in n]
 
     def one(name):

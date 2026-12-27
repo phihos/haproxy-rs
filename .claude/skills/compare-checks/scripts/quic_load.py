@@ -59,6 +59,7 @@ backend b
     front = subprocess.Popen([REF, '-f', work + '/front.cfg', '-db'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.5)
     proxy = subprocess.Popen([binary, '-f', work + '/p.cfg', '-db'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    socks = lambda pid: sum(os.readlink('/proc/%d/fd/%s' % (pid, f)).startswith('socket') for f in os.listdir('/proc/%d/fd' % pid))
     stop = threading.Event()
     answers = [0, 0]
 
@@ -78,6 +79,8 @@ backend b
         first = status(proxy.pid)
         time.sleep(T - 5)
         last = status(proxy.pid)
+        if os.environ.get('SOCKETS'):
+            print('sockets', socks(proxy.pid), os.popen('cat /proc/net/udp | grep -c :%04X' % quic).read())
         s = socket.socket(socket.AF_UNIX)
         s.connect(work + '/s.sock')
         s.sendall(b'show stat b 4 -1; show info; show servers conn b\n')
@@ -90,7 +93,7 @@ backend b
         rows = [r.split(',') for r in data.decode().splitlines() if r.count(',') > 20]
         names = rows[0]
         rows = [dict(zip(names, r)) for r in rows[1:]]
-        idle = sum(int(l.split()[11]) for l in data.decode().splitlines() if l.startswith('b/s'))
+        idle = sum(int(l.split()[14]) for l in data.decode().splitlines() if l.startswith('b/s'))
         up = sum(r['status'].startswith('UP') for r in rows)
         sess = sum(int(r['ssl_sess'] or 0) for r in rows)
         cpu = sum(map(int, open('/proc/%d/stat' % proxy.pid).read().rsplit(') ', 1)[1].split()[11:13])) / os.sysconf('SC_CLK_TCK')
