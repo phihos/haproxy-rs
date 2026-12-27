@@ -56,15 +56,19 @@ impl Drop for Slot {
     }
 }
 
-/// [`dequeue`] for a stream which has come or gone, which C only does while
-/// the server has fewer connections than it may have (`may_dequeue_tasks`).
+/// [`dequeue`] for a stream which has come or gone, which C only does with a
+/// stream waiting for the server while it has fewer connections than it may
+/// have (`may_dequeue_tasks`). The server may then be found idle.
 fn dequeue_after(state: &ProxyState, queues: &mut Queues, server: usize) {
     let load = state.balancer.load();
-    let connections = &state.servers[server].current;
-    if load.max_conn(server) == 0
-        || u64::from(connections.load(Ordering::Relaxed)) < u64::from(load.dynamic_max(server))
+    let run = &state.servers[server];
+    let waits = load.queued(server) != 0 || load.backend_queued() != 0 && run.settings().usable();
+    if waits
+        && (load.max_conn(server) == 0
+            || u64::from(run.current.load(Ordering::Relaxed)) < u64::from(load.dynamic_max(server)))
     {
         dequeue(state, queues, server);
+        queues.is_idle(load, server);
     }
 }
 
@@ -569,7 +573,15 @@ impl Stream<'_> {
                 .settings
                 .strict_max_conn
         });
-        if !strict {
+        if self.slot.is_none() {
+            // One which was sent to its server without a slot, as those a
+            // queue gives back under `option redispatch`, lets the queue
+            // move all the same (`stream_free`).
+            if let Some(server) = self.server {
+                let state = &self.shared.states[self.backend];
+                dequeue_after(state, &mut state.queues.lock(), server);
+            }
+        } else if !strict {
             self.slot = None;
         }
     }
