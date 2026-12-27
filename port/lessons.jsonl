@@ -179,3 +179,4 @@
 {"item": "overtaken-requests", "refusals": {}, "lesson": "Write the rule derived from C beside the code that applies it (Conn::gone_seen); a matrix of cases shows gaps which random ones hit once in fifty."}
 {"item": "checks-details", "refusals": {}, "lesson": "A list of small differences is worked off faster with random cases first: seven of the points noted earlier did not differ at all."}
 {"item": "peers-rest", "refusals": {"cargo test failed": 1}, "lesson": "A test over random buckets must put its keys into one bucket (same_bucket), or it fails now and then."}
+{"item": "log-with-response", "refusals": {}, "lesson": "A timeout of zero around a read waits for a turn of the runtime: what must happen in one turn uses try_read. A flaky test is judged with the reference beside it, under the same load."}
