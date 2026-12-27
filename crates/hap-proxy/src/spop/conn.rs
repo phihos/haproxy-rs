@@ -139,6 +139,9 @@ thread_local! {
     static CONNS: RefCell<Vec<Rc<Conn>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// How far apart two timers of one time may be seen to fire.
+const SAME_TICK: Duration = Duration::from_millis(20);
+
 /// A stream of a connection, which leaves it when dropped.
 pub(crate) struct Stream {
     conn: Rc<Conn>,
@@ -312,12 +315,14 @@ impl Conn {
         if state.done {
             return;
         }
-        // One whose time has passed while a stream waited for its own end is
-        // armed again; an abandoned one ends first, and the time stands.
+        // A time which passed while there was a stream counts for nothing, and
+        // it is armed again. Where an abandoned stream ends in the same tick as
+        // the time, it ends first and the time stands.
         let now = Instant::now();
+        let grace = if abandoned { SAME_TICK } else { Duration::ZERO };
         state.deadline = state
             .deadline
-            .filter(|at| abandoned || *at > now)
+            .filter(|at| *at + grace > now)
             .or_else(|| self.timeouts.idle.map(|t| now + t));
         if state.phase == Phase::Closed {
             // It stays open for that long, which nothing but the time bounds.
