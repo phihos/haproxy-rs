@@ -1,0 +1,567 @@
+//! Sending the request and its body, and reading it from the client.
+
+use crate::filters::{Filters, Step};
+use crate::h1::WriteError;
+use crate::log;
+use crate::runtime::Shared;
+use crate::server::{self};
+use crate::splicing::{self, Lane, Stuck, Taken};
+use crate::stream::Stream;
+use crate::stream::client::{
+    APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError,
+};
+use crate::stream::upstream::Sink;
+use hap_http::message::Message;
+use hap_net::SpliceHandle;
+use hap_net::Transport;
+use hap_sample::Direction;
+use std::cell::RefCell;
+use std::time::Duration;
+use tokio::io::{AsyncWriteExt, WriteHalf};
+use tokio::task::yield_now;
+use tokio::time::{Instant, sleep_until};
+
+use super::*;
+
+/// Takes what a stream of HTTP/2 has of its request, which the stream has
+/// received although nothing was done with it. Returns the bytes, as logs
+/// count them.
+pub(super) async fn arrived(request: &mut impl Request, shared: &Shared) -> u64 {
+    let mut read = 0;
+    while !request.complete() {
+        let mut sink = Message::new(shared.message_capacity());
+        tokio::select! {
+            biased;
+            received = request.receive(&mut sink, None) => if received.is_err() {
+                break;
+            },
+            () = std::future::ready(()) => break,
+        }
+        read += log::payload(&sink);
+    }
+    read
+}
+
+/// Reads and drops what is left of a request whose stream has ended (the mux's
+/// `H1_CS_DRAINING`), and says whether all of it came.
+pub(in crate::stream) async fn drain_request(
+    request: &mut impl Request,
+    shared: &Shared,
+    timeout: Option<std::time::Duration>,
+) -> bool {
+    while !request.complete() {
+        let mut sink = Message::new(shared.message_capacity());
+        if request.receive(&mut sink, timeout).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Takes into `message` what has arrived of the request's body, without
+/// waiting, leaving `rewrite` bytes of it free. A fault in the body is met
+/// again by whoever waits for the rest.
+pub(super) async fn receive_arrived<C: Client>(
+    client: &mut C,
+    message: &mut Message,
+    rewrite: usize,
+) {
+    let (mut request, _) = client.split();
+    if request.complete() {
+        return;
+    }
+    request.keep_free(rewrite);
+    tokio::select! {
+        biased;
+        _ = request.receive(message, None) => {}
+        () = std::future::ready(()) => {}
+    }
+}
+
+/// Takes in all of the request which has arrived and fits a whole buffer.
+pub(super) async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut Message) {
+    loop {
+        let had = message.used();
+        let (mut request, _) = client.split();
+        let left = request.fill_for_application();
+        // C's buffer is filled up only if what is left of the body, or of
+        // the chunk, goes into it.
+        let room = message.capacity().saturating_sub(had + APPLICATION_KEEPS);
+        if left > room as u64 {
+            return;
+        }
+        drop(request);
+        receive_arrived(client, message, APPLICATION_KEEPS).await;
+        if message.used() == had {
+            return;
+        }
+    }
+}
+
+/// Whether the client is by now seen to have closed, without waiting for it. A
+/// connection whose stream ended only once that was known keeps nothing, whatever
+/// came behind the request (`h1s_must_shut_conn`, `H1C_F_EOS`).
+pub(in crate::stream) async fn client_has_left(client: &mut impl Client) -> bool {
+    let (mut request, _) = client.split();
+    tokio::select! {
+        biased;
+        () = request.gone(None) => true,
+        () = std::future::ready(()) => false,
+    }
+}
+
+/// Forwards the request, then watches the client until the response is over.
+pub(super) async fn send_request(
+    (shared, backend, filters, stream): (
+        &Shared,
+        usize,
+        &Option<Filters>,
+        &RefCell<&mut Stream<'_>>,
+    ),
+    client: &mut impl Request,
+    mut server: Sink<'_>,
+    progress: &Progress,
+    client_timeout: Option<Duration>,
+) -> Result<(), UploadError> {
+    let mut server_reads = true;
+    let mut first_chunk = progress.body_follows_head;
+    if matches!(&server, Sink::H2 { stream, .. } if matches!(**stream, server::handle::Handle::Fcgi(_)))
+    {
+        let _ = client.fill_for_application();
+    }
+    match &mut server {
+        Sink::H1 {
+            server,
+            head,
+            writer,
+            ..
+        } => {
+            forward_to(server, head, progress, &mut server_reads).await?;
+            progress.server_failed.set(!server_reads);
+            progress.request_sent.set(writer.is_done());
+            *head = Vec::new();
+        }
+        Sink::H2 {
+            stream,
+            first,
+            name,
+            max_headers,
+            drop_trailers,
+        } => {
+            let name = name.as_ref().map(|(n, v)| (&n[..], &v[..]));
+            let mut result = stream
+                .send_head(first, name, *max_headers, progress.server_timeout.get())
+                .await;
+            if result.is_ok() {
+                result = stream
+                    .send_body(
+                        first,
+                        *drop_trailers,
+                        *max_headers,
+                        progress.server_timeout.get(),
+                    )
+                    .await;
+            }
+            server_reads = written(result)?;
+            progress.server_wrote();
+            if let server::handle::Handle::Fcgi(request) = &**stream {
+                match request.refusal() {
+                    Some(crate::fcgi::Refusal::NotWhole) => return Err(UploadError::NotWhole),
+                    Some(crate::fcgi::Refusal::Params) => {
+                        return Err(UploadError::Unwritable { short: false });
+                    }
+                    Some(crate::fcgi::Refusal::Gone) | None => {}
+                }
+            }
+        }
+    }
+    let mut message = Message::new(shared.message_capacity());
+    let mut out = Vec::new();
+    let filtered = filters
+        .as_ref()
+        .filter(|f| f.filters_data(Direction::Request));
+    // As much as a buffer takes may be held back by the filters.
+    let limit = shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity());
+    // What the filters held back before the server was connected goes first.
+    let mut due =
+        filtered.is_some_and(|f| !f.take_looked_again() && !f.sent_end(Direction::Request));
+    let tune = &shared.global.tune;
+    let (size, filled) = (
+        tune.bufsize as usize,
+        shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity()),
+    );
+    let mut lane = {
+        let stream = stream.borrow();
+        let proxies = (
+            &shared.proxies[stream.session.frontend],
+            &shared.proxies[backend],
+        );
+        Lane::new(
+            shared
+                .splicing
+                .when(proxies.0, proxies.1, Direction::Request, true),
+        )
+    };
+    loop {
+        if std::mem::take(&mut due) {
+            let more = match filtered {
+                Some(_) => 0,
+                None => client.announced(),
+            };
+            loop {
+                let mut given = match filtered {
+                    Some(filters) => {
+                        let mut taken = std::mem::replace(&mut message, Message::new(0));
+                        let given = if filters.scripted() {
+                            let mut stream = stream.borrow_mut();
+                            let stream: &mut Stream<'_> = &mut stream;
+                            filters.payload(Direction::Request, &mut taken, Some(stream), false)
+                        } else {
+                            filters.payload(Direction::Request, &mut taken, None, false)
+                        };
+                        message = Message::new(shared.message_capacity());
+                        let given = given.map_err(UploadError::Filter)?;
+                        given.map(|given| filters.pace(Direction::Request, given))
+                    }
+                    None => None,
+                };
+                // What has gone out makes room: the filters are asked again.
+                let again = filtered.is_some_and(|f| {
+                    f.moved(Direction::Request) && !f.sent_end(Direction::Request)
+                });
+                let body = given.as_mut().unwrap_or(&mut message);
+                // Whether these bytes came after the response was through. What
+                // came with the head goes out with it in the reference.
+                let through = !std::mem::take(&mut first_chunk) && progress.response_done.get();
+                match &mut server {
+                    Sink::H1 {
+                        server,
+                        writer,
+                        exchange,
+                        ..
+                    } => {
+                        out.clear();
+                        let torn = filtered.is_some_and(|f| f.torn(Direction::Request));
+                        if torn {
+                            // The room holds it: it is empty.
+                            let _ = body.push(crate::filters::torn_trailers());
+                        }
+                        let written =
+                            writer.write(exchange, body, more, shared.closes(backend), &mut out);
+                        if writer.cut || written.is_err() {
+                            progress.request_cut.set(true);
+                        }
+                        // What could be written before a fault still goes out.
+                        forward_to(server, &out, progress, &mut server_reads).await?;
+                        if !server_reads && !progress.response_done.get() {
+                            progress.server_failed.set(true);
+                        }
+                        // With the response through, nothing else would end the stream.
+                        if !server_reads && through {
+                            progress.request_sent.set(writer.is_done());
+                            return Err(UploadError::ServerGone);
+                        }
+                        if writer.is_done() {
+                            progress.request_sent.set(true);
+                        }
+                        written.map_err(|error| UploadError::Unwritable {
+                            short: error == WriteError::Short,
+                        })?;
+                        if torn {
+                            return Err(UploadError::Unwritable { short: false });
+                        }
+                    }
+                    Sink::H2 {
+                        stream,
+                        max_headers,
+                        drop_trailers,
+                        ..
+                    } => {
+                        if server_reads {
+                            let some = !body.is_empty() || body.eom();
+                            let result = stream
+                                .send_body(
+                                    body,
+                                    *drop_trailers,
+                                    *max_headers,
+                                    progress.server_timeout.get(),
+                                )
+                                .await;
+                            server_reads = written(result)?;
+                            if some {
+                                progress.server_wrote();
+                            }
+                        }
+                        // What the server will not take is read all the same.
+                        while body.pop_front().is_some() {}
+                    }
+                }
+                if !again {
+                    break;
+                }
+                yield_now().await;
+            }
+        }
+        let complete = client.complete();
+        if complete && filtered.is_none_or(|f| f.sent_end(Direction::Request)) {
+            break;
+        }
+        let held = log::payload(&message);
+        let wake = filtered.and_then(|f| f.wake(Direction::Request));
+        let reads = !complete && filtered.is_none_or(|f| f.held(Direction::Request) + 32 < limit);
+        let turn = async {
+            match wake {
+                Some(at) => sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        if complete && !progress.request_held.replace(true) {
+            progress.changed.notify_one();
+        }
+        // Where the body passes to an HTTP/1 server with nothing to look at it.
+        let spliced = match &server {
+            Sink::H1 {
+                writer,
+                exchange,
+                splice,
+                ..
+            } if reads && filtered.is_none() && server_reads && lane.wants() => splice
+                .zip(writer.body_room(exchange))
+                .zip(client.splice_from())
+                .map(|((to, room), (from, left))| (to, from, left.min(room))),
+            _ => None,
+        };
+        if let Some(filters) = filtered {
+            client.filtered(filters.held(Direction::Request));
+        }
+        let received = if let Some((to, from, count)) = spliced {
+            let taken = take_request(shared, &from, count, client_timeout, progress).await;
+            match taken {
+                Ok(Taken::Data(pipe)) => {
+                    let n = pipe.len();
+                    client.pass_body(n as u64);
+                    let Sink::H1 { writer, .. } = &mut server else {
+                        unreachable!("only an HTTP/1 server is spliced to");
+                    };
+                    writer.pass_body(n as u64);
+                    progress.received.set(progress.received.get() + n as u64);
+                    lane.streamer.received(n, size, filled);
+                    let through = progress.response_done.get();
+                    let at = stream.borrow().session.frontend;
+                    shared.states[at].front.lock().spliced[0] += n as u64;
+                    shared.states[at].h1_front.received(n as u64);
+                    give_server(shared, backend, pipe, to, progress, &mut server_reads).await?;
+                    if !server_reads && !progress.response_done.get() {
+                        progress.server_failed.set(true);
+                    }
+                    if let Sink::H1 { writer, .. } = &server
+                        && writer.is_done()
+                    {
+                        progress.request_sent.set(true);
+                    }
+                    if !server_reads && through {
+                        return Err(UploadError::ServerGone);
+                    }
+                    continue;
+                }
+                // Reading tells what has become of the client.
+                Ok(Taken::NoPipe | Taken::Unsupported | Taken::Closed) => {
+                    lane.give_up();
+                    continue;
+                }
+                Ok(Taken::Failed(_)) => Err(RequestError::Reset),
+                Err(error) => Err(error),
+            }
+        } else if reads {
+            tokio::select! {
+                biased;
+                received = receive(client, &mut message, client_timeout, progress) => received,
+                () = turn => Ok(()),
+            }
+        } else {
+            // Only the filter's own time is left to wait for. Where `timeout server` does not end the stream,
+            // or no longer can, the client's leaving does.
+            // The response will not wake this side any more.
+            let ends_alone = progress.response_done.get() || progress.response_stuck.get();
+            // With the response through or stuck nothing else ends the stream, and the filters may have left
+            // no room to read the client's end into.
+            let left = async {
+                match ends_alone {
+                    true => client.gone_unread().await,
+                    false => client.gone(None).await,
+                }
+            };
+            tokio::select! {
+                biased;
+                () = turn => Ok(()),
+                // The response can be through meanwhile, or stuck.
+                () = progress.answered.notified(), if !ends_alone => Ok(()),
+                () = left, if ends_alone || progress.server_timeout.get().is_none() => {
+                    Err(RequestError::Closed)
+                }
+            }
+        };
+        progress.client_hardening.set(Some(client.hardening()));
+        received?;
+        let got = log::payload(&message).saturating_sub(held);
+        progress.received.set(progress.received.get() + got);
+        lane.streamer.received(client.take_read(), size, filled);
+        due = true;
+    }
+    if let Some(filters) = filtered {
+        loop {
+            let step = {
+                let mut stream = stream.borrow_mut();
+                let stream: &mut Stream<'_> = &mut stream;
+                filters.http_end(Direction::Request, stream)
+            };
+            match step.map_err(UploadError::Filter)? {
+                Step::Done => break,
+                Step::Wait => {
+                    let wake = filters.wake(Direction::Request);
+                    tokio::select! {
+                        () = async {
+                            match wake {
+                                Some(at) => sleep_until(at).await,
+                                None => std::future::pending().await,
+                            }
+                        } => {}
+                        () = client.gone(None) => return Err(RequestError::Closed.into()),
+                    }
+                }
+            }
+        }
+    }
+    progress.request_done.set(true);
+    progress.changed.notify_one();
+    if progress.response_done.get() {
+        return Ok(());
+    }
+    // abortonclose, which HTTP has unless told otherwise
+    client.gone(Some(&progress.client_sent)).await;
+    Err(RequestError::Closed.into())
+}
+
+pub(super) fn max_rewrite(shared: &Shared) -> usize {
+    shared.global.tune.max_rewrite.max(0) as usize
+}
+
+/// Whether a stream of HTTP/2 takes more after what `result` says.
+pub(super) fn written(result: Result<(), SendError>) -> Result<bool, UploadError> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(SendError::TimedOut) => Err(UploadError::ServerStalled),
+        // The response side learns what has happened; a request which HTTP/2
+        // cannot carry is a stream which failed.
+        Err(SendError::Gone | SendError::Unwritable | SendError::Short) => Ok(false),
+    }
+}
+
+/// Writes to the server within `timeout server`. One that stops reading may
+/// still answer, so after an error nothing more is written.
+async fn forward_to(
+    server: &mut WriteHalf<Transport>,
+    mut data: &[u8],
+    progress: &Progress,
+    reads: &mut bool,
+) -> Result<(), UploadError> {
+    // When the server last took something.
+    let mut since = Instant::now();
+    while *reads && !data.is_empty() {
+        let limit = progress.server_timeout.get();
+        let expired = async {
+            match limit {
+                Some(limit) => sleep_until(since + limit).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            written = server.write(data) => match written {
+                Ok(0) | Err(_) => *reads = false,
+                Ok(written) => {
+                    data = &data[written..];
+                    since = Instant::now();
+                    progress.server_wrote();
+                }
+            },
+            () = expired => return Err(UploadError::ServerStalled),
+            () = progress.server_timeout_changed.notified() => {}
+        }
+    }
+    Ok(())
+}
+
+/// [`Request::receive`] with `timeout client`, which what the client takes of
+/// the response renews too.
+async fn receive(
+    client: &mut impl Request,
+    message: &mut Message,
+    limit: Option<Duration>,
+    progress: &Progress,
+) -> Result<(), RequestError> {
+    let Some(limit) = limit else {
+        return client.receive(message, None).await;
+    };
+    let mut since = Instant::now();
+    let received = client.receive(message, None);
+    tokio::pin!(received);
+    loop {
+        tokio::select! {
+            result = &mut received => return result,
+            () = sleep_until(since + limit) => match progress.client_took.get() {
+                Some(took) if took > since => since = took,
+                _ => return Err(RequestError::TimedOut),
+            },
+        }
+    }
+}
+
+/// [`receive`] of a part of the body which goes into a pipe.
+async fn take_request(
+    shared: &Shared,
+    from: &SpliceHandle,
+    count: u64,
+    limit: Option<Duration>,
+    progress: &Progress,
+) -> Result<Taken, RequestError> {
+    let Some(limit) = limit else {
+        return Ok(shared.splicing.take(from, count).await);
+    };
+    let mut since = Instant::now();
+    let taken = shared.splicing.take(from, count);
+    tokio::pin!(taken);
+    loop {
+        tokio::select! {
+            taken = &mut taken => return Ok(taken),
+            () = sleep_until(since + limit) => match progress.client_took.get() {
+                Some(took) if took > since => since = took,
+                _ => return Err(RequestError::TimedOut),
+            },
+        }
+    }
+}
+
+/// [`forward_to`] of what is in a pipe.
+async fn give_server(
+    shared: &Shared,
+    backend: usize,
+    pipe: hap_net::Pipe,
+    server: &SpliceHandle,
+    progress: &Progress,
+    reads: &mut bool,
+) -> Result<(), UploadError> {
+    let sent = |n| {
+        progress.server_wrote();
+        shared.states[backend].back.lock().spliced[1] += n as u64;
+        shared.states[backend].h1_back.sent(n as u64);
+    };
+    match splicing::give(pipe, server, || progress.server_timeout.get(), sent).await {
+        Ok(()) => Ok(()),
+        Err(Stuck::TimedOut) => Err(UploadError::ServerStalled),
+        Err(Stuck::Failed) => {
+            *reads = false;
+            Ok(())
+        }
+    }
+}
