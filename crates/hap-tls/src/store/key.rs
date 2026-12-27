@@ -42,6 +42,10 @@ pub enum KeyError {
     RsaKey,
     /// A PKCS#8 key whose Edwards curve half cannot be read.
     EdKey,
+    /// An encrypted key whose outer structure never ends.
+    MissingEoc,
+    /// An encrypted key whose outer structure has more in it.
+    LengthMismatch,
 }
 
 impl KeyError {
@@ -61,6 +65,10 @@ impl KeyError {
             Self::UnknownGroup => "error:08000081:elliptic curve routines::unknown group",
             Self::RsaKey => "error:03000091:digital envelope routines::private key decode error",
             Self::EdKey => "error:08000066:elliptic curve routines::invalid encoding",
+            Self::MissingEoc => "error:06800089:asn1 encoding routines::missing eoc",
+            Self::LengthMismatch => {
+                "error:06800094:asn1 encoding routines::sequence length mismatch"
+            }
         }
     }
 }
@@ -285,6 +293,13 @@ fn key_of(
             .map(Some)
             .map_err(Failure::from_parse);
     };
+    // The decoders take an encrypted key under the name of a plain one too.
+    if format == Format::Pkcs8 && decrypt::encrypted_info(&block.data).is_ok() {
+        let plain = decrypt::pkcs8(&block.data, phrases, |p| parse(p, Format::Pkcs8).is_ok())?;
+        return parse(&plain, Format::Pkcs8)
+            .map(Some)
+            .map_err(Failure::from_parse);
+    }
     parse(&block.data, format)
         .map(Some)
         .map_err(Failure::from_parse)
@@ -313,7 +328,12 @@ impl Failure {
 impl From<decrypt::Error> for Failure {
     fn from(e: decrypt::Error) -> Self {
         match e {
-            decrypt::Error::Encoding => Self::Skip(KeyError::Malformed),
+            decrypt::Error::Encoding(e) => Self::Skip(match e {
+                DerError::FieldMissing => KeyError::MissingField,
+                DerError::MissingEoc => KeyError::MissingEoc,
+                DerError::LengthMismatch => KeyError::LengthMismatch,
+                _ => KeyError::Malformed,
+            }),
             decrypt::Error::Key(e) => Self::Final(e),
         }
     }

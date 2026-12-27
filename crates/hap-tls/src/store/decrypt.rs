@@ -88,8 +88,8 @@ pub(super) fn traditional(
 }
 
 pub(super) enum Error {
-    /// Not an `EncryptedPrivateKeyInfo`.
-    Encoding,
+    /// Not an `EncryptedPrivateKeyInfo`, and why.
+    Encoding(DerError),
     Key(KeyError),
 }
 
@@ -402,20 +402,33 @@ fn scheme<'a>(identifier: &'a [u8]) -> Option<Scheme<'a>> {
 }
 
 /// Decrypts an `EncryptedPrivateKeyInfo`.
+/// The scheme and the data of an `EncryptedPrivateKeyInfo`. The outer length
+/// may be indefinite, and nothing says what may follow the structure.
+pub(super) fn encrypted_info(data: &[u8]) -> Result<(&[u8], &[u8]), DerError> {
+    let (content, indefinite) = der::outer(data)?;
+    let mut info = Der::new(content);
+    der::more(&info, indefinite)?;
+    algorithm_identifier(&mut info.clone())?;
+    let identifier = info.expect(der::SEQUENCE)?.whole;
+    der::more(&info, indefinite)?;
+    let encrypted = info.expect(der::OCTET_STRING)?.content;
+    if indefinite {
+        der::more(&info, indefinite)?;
+        if info.any()?.whole != [0, 0] {
+            return Err(DerError::MissingEoc);
+        }
+    } else {
+        info.end()?;
+    }
+    Ok((identifier, encrypted))
+}
+
 pub(super) fn pkcs8(
     data: &[u8],
     phrases: &mut dyn PassPhrases,
     good: impl Fn(&[u8]) -> bool,
 ) -> Result<Vec<u8>, Error> {
-    let parts = || {
-        let mut info = Der::new(data).enter(der::SEQUENCE)?;
-        algorithm_identifier(&mut info.clone())?;
-        let identifier = info.expect(der::SEQUENCE)?.whole;
-        let encrypted = info.expect(der::OCTET_STRING)?.content;
-        info.end()?;
-        Ok::<_, DerError>((identifier, encrypted))
-    };
-    let (identifier, encrypted) = parts().map_err(|_| Error::Encoding)?;
+    let (identifier, encrypted) = encrypted_info(data).map_err(Error::Encoding)?;
     // A scheme that is not known is a key that no pass phrase opens.
     let scheme = scheme(identifier);
     let mut failure = KeyError::NoPassword;
