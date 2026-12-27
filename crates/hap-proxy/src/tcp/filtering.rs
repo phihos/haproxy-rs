@@ -244,6 +244,18 @@ impl Wakes {
     }
 }
 
+/// What the filters still held of `side` once they are no longer asked goes on as it is, and so does its
+/// end; where the other connection takes nothing, it is dropped. Without this nothing would ever move it, and
+/// no timer is left for the stream. C: process_stream takes the payload analysers off after an error or a
+/// timeout, and the channel forwards by itself.
+fn abandon(stream: &mut Stream<'_>, side: Side) {
+    if let Some(pipe) = &mut stream.pipe {
+        let held = pipe.received(side).len();
+        pipe.forward(side, held);
+        pipe.hold_end(side, false);
+    }
+}
+
 /// From there to the end of the stream. The request goes first, as in C.
 pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
     let directions = [Direction::Request, Direction::Response];
@@ -262,9 +274,14 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
             let Some(pipe) = &stream.pipe else {
                 return;
             };
-            // After an error or a timeout nothing but the ends is left.
-            if over[at] || (pipe.closed(Side::Client) && pipe.cause().is_some()) {
+            if over[at] {
                 wakes.once[at] = false;
+                continue;
+            }
+            // After an error or a timeout nothing but the ends is left.
+            if pipe.closed(Side::Client) && pipe.cause().is_some() {
+                wakes.once[at] = false;
+                abandon(stream, side);
                 continue;
             }
             let due = chain.wake(direction).is_some_and(|at| at <= Instant::now());
