@@ -158,3 +158,4 @@
 {"item": "sample-fastcgi-filters", "refusals": {}, "lesson": "the generator's own races were half of the noise: run C against itself first and correct the script before the proxy"}
 {"item": "sample-http2-others", "refusals": {}, "lesson": "a limit computed from sizes needs its zero case: ask what happens when nothing fits, a stream may wait for ever"}
 {"item": "lua-services", "refusals": {}, "lesson": "trace what the reference's applet holds at each call instead of adding conditions until the cases agree"}
+{"item": "certificates-rest", "refusals": {"formatting differs": 1}, "lesson": "sort fuzz differences by severity and cause, then rerun only the seeds which differed"}

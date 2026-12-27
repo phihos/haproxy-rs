@@ -1,5 +1,5 @@
 title = "Rest of the certificate messages, and damaged PEM files"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["messages-certificates"]
 touches = ["crates/hap-tls/src/store/", "crates/hap-tls/src/x509/", "crates/hap-proxy/src/cli/ssl/"]
