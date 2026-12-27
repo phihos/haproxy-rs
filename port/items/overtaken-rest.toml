@@ -1,0 +1,16 @@
+title = "Clients which leave behind a large body, over HTTP/1 and HTTP/2"
+status = "ready"
+priority = 11
+depends_on = ["overtaken-requests"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/h1/front.rs", "crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/stream/phases.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2s_propagate_term_flags(), h2_rcv_buf()", "src/mux_h1.c: h1_recv()", "src/backend.c: back_handle_st_con()"]
+vtc = []
+details = """
+Left by overtaken-requests, whose derivation from C stands at `Conn::gone_seen` in h2/conn.rs. Cases: cases_h2_overtaken.py (78 of 760 differ, C from itself 9) and overtaken_h1.py (about 68 of 336) of compare-http-exchanges.
+HTTP/2, bodies of 16 kB and more: a close or reset in the same write is mostly logged `-1 CR` or `400 CR` by ours, which connects nothing, where C sends the body (`400 CH`) or waits for the connect (`503 sC`). An error of the connection or a reset during `http-request pause`: ours `-1 CR`, C `400 CR` (the abort in stream/phases.rs does not ask `overtaken()`).
+Smaller: hole.0.-.shut.same (ours `CC`, C `CR`); dead.20000 and 40000 with a reset or close in the same write; cases_h2_random.py seed 33310000 r072, where C opens a connection to the server and sends nothing, ours opens none.
+HTTP/1, a client which leaves during the connect: with more body than a buffer takes C does not see the close behind it and forwards after a pause, or meets `timeout connect` (`503 sC`); ours logs `CR` or `CC`. On resets with large bodies ours sends all of the body, C one buffer.
+The cases_h2b*.py files print no summary with h2frames.py: find how they are run, or drop them.
+Proof: both case files, two unused seeds of cases_h2_random.py, uploads.py of compare-filters, load.py at rest.
+"""
