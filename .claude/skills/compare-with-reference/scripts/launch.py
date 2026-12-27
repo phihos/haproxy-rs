@@ -108,6 +108,9 @@ STARTS = [
     ("no-dev-null-daemon", "@PROXY@", ["-D"], NO_NULL),
     ("no-dev-null-master-worker", "@PROXY@", ["-W", "-db"], NO_NULL),
     ("no-dev-null-quiet", "@PROXY@", ["-q", "-db"], NO_NULL),
+    # A line with a namespace and no `/proc` to find one's own in.
+    ("no-proc-for-namespaces", "@PROXY@ bind 127.0.0.1:18937 namespace x\n", ["-db"], ["unshare", "-m", "sh", "-c",
+     'mount -t tmpfs none /run && mkdir /run/netns && : > /run/netns/x && mount -t tmpfs none /proc; exec "$0" "$@"']),
     # An address the machine does not have: an error worth another try, which a master reports too.
     ("master-cli-address-not-local", "@PROXY@", ["-W", "-db", "-S", "192.0.2.1:18999"], []),
     # What `-S` says of its own words.
@@ -157,6 +160,7 @@ LINES = [
     ("condition-unbalanced", ["-cc", "streq(a,b"], False),
     ("memory-debugging-unknown", ["-dMfail=x"], True),
     ("library-list-without-name", ["-dA"], True),
+    ("library-list-cannot-be-written", ["-dA/dev/full"], True),
     ("trace-help", ["-dthelp"], True),
     ("trace-unknown-source", ["-dtzz"], True),
     ("trace-unknown-level", ["-dt", "h1:zz"], True),
