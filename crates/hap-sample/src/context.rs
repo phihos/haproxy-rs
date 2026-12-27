@@ -102,6 +102,11 @@ pub trait Context {
         None
     }
 
+    /// The response's once its head is gone (`txn->rsp.vsn`).
+    fn response_version(&self) -> Option<&[u8]> {
+        None
+    }
+
     /// The version `capture.req.ver` gives (`txn->req.vsn`): a stream has one
     /// once it has looked at the request.
     fn captured_version(&self) -> Option<&[u8]> {

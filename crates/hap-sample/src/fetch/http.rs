@@ -230,7 +230,9 @@ fn response_version(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool 
         Some(line) => version(smp, line.flags, &line.version),
         None => {
             let _ = message(smp, ctx, S);
-            false
+            // C: smp_fetch_stver: `msg->vsn` stays, so a log line has it.
+            let kept = ctx.response_version().map(<[u8]>::to_vec);
+            kept.is_some_and(|text| version(smp, LineFlags::default(), &text))
         }
     }
 }

@@ -276,6 +276,10 @@ impl hap_sample::Context for Stream<'_> {
         self.client_version.as_deref()
     }
 
+    fn response_version(&self) -> Option<&[u8]> {
+        self.response_version.as_ref().map(<[u8; 8]>::as_slice)
+    }
+
     fn captured_version(&self) -> Option<&[u8]> {
         self.client_version
             .as_deref()

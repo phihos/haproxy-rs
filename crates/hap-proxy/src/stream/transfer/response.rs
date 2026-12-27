@@ -505,6 +505,7 @@ pub(super) async fn receive_response<'r>(
                 stream.session.prefer_last.set(true);
             }
             stream.record.server_status = Some(status);
+            stream.note_response_version();
             stream.publish(None);
             debug::response(stream);
             stream.cache.response_status(status);

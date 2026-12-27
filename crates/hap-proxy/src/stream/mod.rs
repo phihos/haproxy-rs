@@ -199,6 +199,9 @@ pub struct Stream<'a> {
     client_is_11: bool,
     /// The version it spoke, for `req.ver` after that.
     client_version: Option<Vec<u8>>,
+    /// The response's, for `res.ver` once it has been sent: the server's, or
+    /// the request's for an answer of the proxy's own.
+    pub(crate) response_version: Option<[u8; 8]>,
     /// The request has been looked at, by `http_wait_for_request` or by a
     /// fetch before it (`smp_prefetch_htx`).
     analysed: std::cell::Cell<bool>,
@@ -365,6 +368,7 @@ impl<'a> Stream<'a> {
             assigned: false,
             client_is_11,
             client_version,
+            response_version: None,
             analysed: Default::default(),
             no_status: false,
             abandoned: [false; 2],
@@ -402,6 +406,14 @@ impl<'a> Stream<'a> {
             listing: None,
             forced: None,
         }
+    }
+
+    /// Keeps the version of the response head at hand.
+    fn note_response_version(&mut self) {
+        let line = self.response.status_line();
+        self.response_version = line
+            .filter(|line| !line.flags.has(LineFlags::NOT_HTTP))
+            .and_then(|line| line.version.as_slice().try_into().ok());
     }
 
     /// The request of this multiplexed stream is one which cannot be.

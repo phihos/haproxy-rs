@@ -812,8 +812,8 @@ impl Stream<'_> {
             return;
         }
         match cause {
-            // No analyser of HTTP runs while the connection is being made.
-            b'C' | b'c' if state == b'C' && self.pipe.is_none() => {}
+            // No analyser runs while the connection is being made.
+            b'C' | b'c' if state == b'C' => {}
             b'C' | b'c' if started => {
                 self.both(|c| c.client_aborts += 1);
             }

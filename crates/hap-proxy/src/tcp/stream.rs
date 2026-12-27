@@ -469,6 +469,58 @@ async fn client_gone(pipe: Option<&mut Pipe>) {
     }
 }
 
+/// What a connection which is being made still hears of the client.
+struct Watch {
+    /// Its socket is still read: only until something of it arrives, unless
+    /// the content rules had waited for it.
+    on: bool,
+    held: usize,
+    /// Its close had ended the wait of the content rules: that is no news any
+    /// more.
+    shut: bool,
+}
+
+impl Watch {
+    fn new(stream: &mut Stream<'_>) -> Watch {
+        let waited = stream.rules_waited;
+        let (held, ended) = pipe(stream).map_or((0, false), |p| {
+            (p.received(Side::Client).len(), p.ended(Side::Client))
+        });
+        Watch {
+            on: waited || held == 0,
+            held,
+            shut: waited && ended,
+        }
+    }
+
+    /// Whether the client has given up: with nothing of it here its close
+    /// does that, otherwise only a failure which is still heard of.
+    fn gave_up(&mut self, client: &Pipe) -> bool {
+        let data = client.received(Side::Client).len();
+        if data > self.held {
+            (self.held, self.on) = (data, false);
+        }
+        if data == 0 {
+            (client.ended(Side::Client) && !self.shut) || client.closed(Side::Client)
+        } else {
+            self.on && client.closed(Side::Client)
+        }
+    }
+
+    /// Completes once the client has given up.
+    async fn gone(mut self, pipe: Option<&mut Pipe>) {
+        let Some(client) = pipe else {
+            return;
+        };
+        while !self.gave_up(client) {
+            if !self.on && !client.received(Side::Client).is_empty() {
+                return std::future::pending().await;
+            }
+            client.step(None).await;
+        }
+    }
+}
+
 /// A server for the stream, waited for in a queue if need be, while the client
 /// is watched.
 async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
@@ -510,6 +562,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
     let backend = &shared.proxies[stream.backend];
     let state = &shared.states[stream.backend];
     stream.record.queue = stream.elapsed();
+    let mut watch = Watch::new(stream);
     let (mut transport, lease, with_tls) = loop {
         let line = &backend.servers[server];
         let Some(header) = header::build(line, stream) else {
@@ -580,14 +633,14 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                 return Next::End;
             };
             loop {
-                // A client which failed is noticed at any time.
-                if client.closed(Side::Client) {
+                if watch.gave_up(client) {
                     break Err(server::Failure::Aborted);
                 }
+                let heard = watch.on || client.received(Side::Client).is_empty();
                 tokio::select! {
                     biased;
                     opened = &mut open => break opened,
-                    _ = client.step(None) => {}
+                    _ = client.step(None), if heard => {}
                 }
             }
         };
@@ -627,7 +680,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                     let delay = delay.unwrap_or_default();
                     // Told once the client will send nothing and there is
                     // nothing to send: then no attempt is repeated.
-                    let gone = client_gone(pipe(stream));
+                    let gone = Watch { ..watch }.gone(pipe(stream));
                     let abandoned = tokio::select! {
                         biased;
                         () = sleep(delay) => false,
@@ -651,6 +704,10 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             server::Failure::Timeout => (b's', b'C'),
             server::Failure::Refused | server::Failure::Unreached | server::Failure::WrongName => {
                 (b'S', b'C')
+            }
+            // A failed connection ends the stream as in its data phase.
+            server::Failure::Aborted if pipe(stream).is_some_and(|p| p.closed(Side::Client)) => {
+                (b'C', b'D')
             }
             server::Failure::Aborted => (b'C', b'C'),
             server::Failure::Internal => (b'I', b'C'),

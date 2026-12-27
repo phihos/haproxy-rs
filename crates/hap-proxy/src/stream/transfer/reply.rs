@@ -8,6 +8,7 @@ use crate::stream::phases;
 use crate::stream::{Outcome, Stream};
 use hap_config::proxy::http_rules::Reply;
 use hap_http::message::{Block, Message};
+use hap_sample::Context;
 use hap_stick::Event;
 
 use super::request::arrived;
@@ -50,6 +51,10 @@ fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message
     // C: `http_forward_proxy_resp()`; no server has given a status.
     stream.record.server_status.get_or_insert(0);
     let mut rules = true;
+    // C: `http_forward_proxy_resp()` answers in the request's version.
+    stream.response_version = stream
+        .request_version()
+        .and_then(|version| version.try_into().ok());
     loop {
         stream.status = status;
         stream.response = message?;
