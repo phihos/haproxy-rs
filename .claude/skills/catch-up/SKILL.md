@@ -41,6 +41,8 @@ is matched, see [version-lines.md](version-lines.md). Versions that upstream doe
    at most five items in all, counting those that wait for a review or a rebase (four CPU cores). Prompt:
    `Implement port/items/<id>.toml`, plus what the item file cannot know, such as a finding from an item merged since. Start the
    next when one is merged, not when one is handed in: finished work comes first.
+   Never let an implementer rebase onto a branch which is being merged: `port merge` finds its worktree by the commit, and removed
+   the running one instead. Start it from `main` and have it rebase once the merge is through.
 4. **Review** every finished item as in [review.md](review.md). Send findings back with SendMessage so the implementer
    keeps its context; repeat until they are resolved. There is no limit on rounds, but if the third brings the same
    problem, the item is wrong: split it or do its groundwork first.
