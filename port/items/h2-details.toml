@@ -19,4 +19,5 @@ Scripts are in .claude/skills/compare-http-exchanges/scripts, run by h2frames.py
 - Memory when answers pile up behind a closed window: 120 MB against 83 MB with 40 connections of 100 streams.
 - `retry-on 500` with HTTP/2 clients retries half as often as C (wretr 4 against 8 for a GET and a POST with retries 2); HTTP/1.1 is right. This one second.
 Cases of compare-http-exchanges which late-data-details saw differ on main too and did not look into: big, big-wu, max-frame, ext-connect, stats, upload-*, bs-fields, send-proxy, ws-*, h2-client-*, overlap-*. Run each against the reference itself first; what is left after that is a finding. A client that never stops sending empty DATA frames on an answered stream: C got through three times as many as ours (debug build): measure with a release build.
+- From haterm-rest: a client which half-closes behind an empty DATA frame without END_STREAM, its request unfinished: C sends a head of 400, then RST(0), ours RST(REFUSED_STREAM) (`PUT /?F=1&k=1000&G=1&G=0` to `mode haterm`).
 """

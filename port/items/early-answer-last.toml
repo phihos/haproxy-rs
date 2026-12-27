@@ -13,4 +13,5 @@ Client timeout in the queue or during connect for HTTP/2 and HTTP/3, and for the
 A random timeline for HTTP/2 clients.
 Differ on main: `large`, `large-window-closed`, `unread-body` of cases_h2_services.py, `ext-connect`, `stats` of cases_h2_rules.py, the `large` and `res-gz` cases of cases_waitbody.py (15), `name-retry` of cases_options.py. The statistics page is one byte shorter in ours now and then.
 Of two queued stalled heads C counted req_tot 2, ours 1: seen once, not reproduced.
+From haterm-rest: HTTP/1, closing with the body of a pipelined request unread: C resets the connection, ours mostly delivers everything and then ends (h1/front.rs; `mode http` too).
 """

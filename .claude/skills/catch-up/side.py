@@ -24,8 +24,19 @@ turns = threading.Lock()
 def fixed(command):
     if re.search(r"\bBASE=", command):
         return False
-    scripts = [Path(w) for w in command.split() if w.endswith((".py", ".sh"))]
-    return any(s.is_file() and FIXED.search(s.read_text(errors="replace")) for s in scripts)
+    # The scripts, and the modules beside them which they import.
+    left = [Path(w) for w in command.split() if w.endswith((".py", ".sh"))]
+    seen = set()
+    while left:
+        script = left.pop()
+        if script in seen or not script.is_file():
+            continue
+        seen.add(script)
+        text = script.read_text(errors="replace")
+        if FIXED.search(text):
+            return True
+        left += [script.with_name(f"{name}.py") for name in re.findall(r"^\s*(?:import|from) (\w+)", text, re.M)]
+    return False
 
 
 def run(label, command, out, limit):
