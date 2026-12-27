@@ -1331,6 +1331,11 @@ async fn run(
     forget(&server, &link);
 }
 
+/// The request streams among `ids`, the client's two-way ones, without `own`.
+fn other_requests<'a>(ids: impl Iterator<Item = &'a u64>, own: u64) -> usize {
+    ids.filter(|&&id| id & 3 == 0 && id != own).count()
+}
+
 /// What the fetches ask of a connection to a server and of its stream `id`.
 pub(crate) fn facts(link: &Link, id: u64) -> Option<MuxFacts> {
     let conn = link.try_borrow().ok()?;
@@ -1338,7 +1343,10 @@ pub(crate) fn facts(link: &Link, id: u64) -> Option<MuxFacts> {
         http: Some(conn.quic.http_major()),
         id: i64::try_from(id).unwrap_or(i64::MAX),
         abort: conn.streams.get(&id).and_then(|s| s.abort),
-        streams: u32::try_from(conn.streams.len()).unwrap_or(u32::MAX),
+        // Request streams alone, not the server's own one-way ones
+        // (`nb_hreq`). The one asked about is among them until the proxy's
+        // stream has ended, the log included.
+        streams: u32::try_from(1 + other_requests(conn.streams.keys(), id)).unwrap_or(u32::MAX),
         // None over QUIC, but QMux lets the server open some.
         limit: u32::try_from(conn.quic.streams_ref().bidi_window()).unwrap_or(u32::MAX),
     })
@@ -1356,4 +1364,14 @@ pub(crate) fn info(link: &Link, what: ConnInfo) -> Option<Option<i64>> {
 /// The socket of a connection over TCP.
 pub(crate) fn probe(link: &Link) -> Option<hap_net::Probe> {
     link.try_borrow().ok()?.probe.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_server_s_streams_are_no_requests() {
+        // Its own request, another one, and the server's control stream.
+        assert_eq!(super::other_requests([0, 4, 3, 7].iter(), 0), 1);
+        assert_eq!(super::other_requests([3].iter(), 0), 0);
+    }
 }
