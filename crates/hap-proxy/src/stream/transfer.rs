@@ -479,6 +479,9 @@ async fn obtain_server<C: Client>(
     if why == Refusal::Idle {
         return Err(abandon(stream, client).await);
     }
+    if why == Refusal::Gone && client.split().0.overtaken() {
+        stream.status = 400;
+    }
     count_arrived(stream, client).await;
     Err(if why == Refusal::Gone {
         Outcome::Close
@@ -1216,6 +1219,13 @@ async fn connect_failed<C: Client>(
     stream.end(termination);
     count_arrived(stream, client).await;
     Connected::Ended(if failure == server::Failure::Aborted {
+        Outcome::Close
+    } else if failure == server::Failure::Timeout && !stream.first {
+        // A request which may be sent again is not answered for a server
+        // which was too slow to reach (`TX_NOT_FIRST`), and to C that is
+        // every stream of HTTP/2.
+        stream.status = 503;
+        client.split().1.failed();
         Outcome::Close
     } else {
         answer(stream, client, Local::Error(503)).await
@@ -2323,6 +2333,8 @@ async fn request_failed<C: Client>(
         (true, true) => b'L',
     };
     let (cause, status) = match error {
+        // What was left of it is not looked at, and no status is noted.
+        RequestError::Closed | RequestError::Reset if client.split().0.overtaken() => (b'C', 0),
         RequestError::Closed | RequestError::Reset => (b'C', 400),
         // C answers an upload that stalls as it does one that is cut off.
         RequestError::TimedOut => (b'c', 400),

@@ -809,11 +809,13 @@ impl Demux {
         let room = parsing.capacity.saturating_sub(parsing.max_rewrite);
         if exists
             && !back
-            && conn.streams.get(&sid).is_some_and(|s| {
-                s.state < State::Error && s.rx.length != 0 && (!s.settled || s.rx.length > room)
-            })
+            && let Some(s) = conn.streams.get_mut(&sid)
         {
-            return Step::Wait;
+            s.unparsed =
+                s.state < State::Error && s.rx.length != 0 && (!s.settled || s.rx.length > room);
+            if s.unparsed {
+                return Step::Wait;
+            }
         }
         let fragments = match self.header_block(conn, at, current) {
             Ok(HeaderBlock::Complete { fragments }) => fragments,
@@ -989,6 +991,8 @@ impl Demux {
             rx: Received::default(),
             started: false,
             settled: false,
+            unparsed: false,
+            overtaken: false,
             gone: false,
             malformed,
             unheard: false,

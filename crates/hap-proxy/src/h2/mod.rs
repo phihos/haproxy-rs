@@ -351,7 +351,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 let mut conn = link.borrow_mut();
                 let conn = &mut *conn;
                 conn.discard_output();
-                if !aborted && (closed || conn.phase == Phase::Failed || conn.goaway_failed) {
+                // A close is noted once the demultiplexer is through with
+                // what came before it (`H2_CF_END_REACHED`).
+                let through = closed && !conn.streams.values().any(|s| s.unparsed);
+                if !aborted && (through || conn.phase == Phase::Failed || conn.goaway_failed) {
                     aborted = true;
                     conn.abort_streams(conn.phase == Phase::Failed);
                 }
@@ -397,7 +400,12 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 () = wake.notified() => Event::Woken,
                 // Frames are left over: the rest of the thread gets a turn first.
                 () = yield_now(), if events.yielded => Event::Woken,
-                read = limited.read_buf(&mut demux.buffer), if reading => Event::Read(read.unwrap_or(0)),
+                read = limited.read_buf(&mut demux.buffer), if reading => {
+                    if read.is_err() {
+                        link.borrow_mut().broken = true;
+                    }
+                    Event::Read(read.unwrap_or(0))
+                }
                 changed = state.changed(), if watching => Event::Stopping(changed.is_ok()),
                 () = async {
                     match deadline {

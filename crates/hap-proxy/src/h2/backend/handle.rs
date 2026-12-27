@@ -701,6 +701,8 @@ impl H2s {
             rx: Received::default(),
             started: true,
             settled: false,
+            unparsed: false,
+            overtaken: false,
             gone: false,
             malformed: false,
             unheard: false,

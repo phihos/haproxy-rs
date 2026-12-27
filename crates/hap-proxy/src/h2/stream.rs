@@ -43,6 +43,8 @@ pub struct H2Client {
     length: Option<u64>,
     received: u64,
     early: Early,
+    /// What the request's buffer takes of a body beside the head.
+    room: usize,
     hardening: (Hardening, Hardening),
     response: Sent,
     /// A rule rejected the request: the connection goes with the stream.
@@ -120,6 +122,7 @@ impl H2Client {
             length,
             received: 0,
             early: Early::No,
+            room: usize::MAX,
             hardening: head.hardening,
             response: Sent::default(),
             kill: false,
@@ -141,6 +144,7 @@ impl Client for H2Client {
             length: self.length,
             received: &mut self.received,
             early: &mut self.early,
+            room: self.room,
             hardening: self.hardening,
         };
         let response = H2Response {
@@ -205,6 +209,7 @@ pub struct H2Request<'a> {
     length: Option<u64>,
     received: &'a mut u64,
     early: &'a mut Early,
+    room: usize,
     /// Room which data leaves free in a message.
     reserve: usize,
     hardening: (Hardening, Hardening),
@@ -240,10 +245,15 @@ impl H2Request<'_> {
         if stream.malformed {
             return Taken::Failed(RequestError::Invalid(400));
         }
-        // Either side has reset it: nothing of it ends in good order.
-        if stream.flags.reset_received || stream.flags.reset_sent || stream.state == State::Error {
+        // Either side has reset it: what had arrived is still given out,
+        // unless there was more of it than the stream could take.
+        let reset =
+            stream.flags.reset_received || stream.flags.reset_sent || stream.state == State::Error;
+        let ended = stream.flags.end_received && !*self.complete;
+        if reset && (stream.rx.data.is_empty() && !ended && !stream.unparsed || stream.overtaken) {
             return Taken::Failed(RequestError::Reset);
         }
+        stream.overtaken = reset && stream.rx.length > self.room;
         let mut moved = 0;
         let limit = self.early.room(message);
         while let Some(chunk) = stream.rx.data.front_mut() {
@@ -269,7 +279,17 @@ impl H2Request<'_> {
             conn.wake.notify_one();
         }
         let rest = !stream.rx.data.is_empty();
-        if !rest && stream.flags.end_received && !*self.complete && !*self.tunnel {
+        // The trailers wait in the buffer for the data to be taken.
+        if !rest && stream.unparsed && !stream.settled {
+            stream.settled = true;
+            conn.wake.notify_one();
+        }
+        if !rest
+            && !stream.unparsed
+            && stream.flags.end_received
+            && !*self.complete
+            && !*self.tunnel
+        {
             if let Some(mut trailers) = stream.rx.trailers.take() {
                 while let Some(block) = trailers.pop_front() {
                     // They were read into a message as large.
@@ -284,7 +304,7 @@ impl H2Request<'_> {
         }
         if moved != 0 || rest {
             Taken::Something
-        } else if stream.gone || *self.tunnel && stream.flags.end_received {
+        } else if stream.gone && !stream.unparsed || *self.tunnel && stream.flags.end_received {
             Taken::Failed(RequestError::Closed)
         } else {
             Taken::Nothing(stream.readable.clone())
@@ -335,7 +355,7 @@ impl Request for H2Request<'_> {
             let (notify, settled) = {
                 let conn = self.link.borrow();
                 match conn.streams.get(&self.sid) {
-                    Some(stream) if !stream.gone => {
+                    Some(stream) if !conn.gone_seen(stream, self.room) => {
                         if let Some(sent) = sent {
                             sent.set(!stream.rx.data.is_empty());
                         }
@@ -355,6 +375,13 @@ impl Request for H2Request<'_> {
             }
             self.settle();
         }
+    }
+
+    fn overtaken(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.sid)
+            .is_some_and(|s| s.overtaken || s.gone && s.rx.length > self.room)
     }
 
     fn early(&self) -> usize {
@@ -753,18 +780,20 @@ pub async fn serve(
     mut session: Session,
     sending: Sending,
 ) {
+    let room = shared
+        .message_capacity()
+        .saturating_sub(shared.global.tune.max_rewrite.max(0) as usize + head.message.used());
     let (gone, malformed) = {
         let mut conn = link.borrow_mut();
-        let (gone, malformed) = conn
-            .streams
-            .get_mut(&head.sid)
-            .map_or((true, false), |stream| {
-                stream.started = true;
-                (stream.gone, stream.malformed)
-            });
-        (gone, malformed)
+        if let Some(stream) = conn.streams.get_mut(&head.sid) {
+            stream.started = true;
+        }
+        conn.streams.get(&head.sid).map_or((true, false), |stream| {
+            (conn.gone_seen(stream, room), stream.malformed)
+        })
     };
     let mut client = H2Client::new(link.clone(), &head, sending);
+    client.room = room;
     let sid = head.sid;
     let mut head = head;
     // What has arrived of a request given up is part of it, as it is of C's
@@ -772,11 +801,12 @@ pub async fn serve(
     if gone && !malformed {
         let mut conn = link.borrow_mut();
         if let Some(stream) = conn.streams.get_mut(&sid) {
+            let mut left_over = false;
             while let Some(chunk) = stream.rx.data.pop_front() {
-                head.message.push_data(&chunk, false);
+                left_over |= head.message.push_data(&chunk, false) != chunk.len();
             }
             // A body cut short never ends the message.
-            let short = stream.flags.content_length && stream.body_len != 0;
+            let short = left_over || stream.flags.content_length && stream.body_len != 0;
             if stream.flags.end_received && !short {
                 head.message.set_eom();
             }

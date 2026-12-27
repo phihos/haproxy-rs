@@ -81,6 +81,12 @@ pub trait Request {
     /// `sent` is set once there is something of it.
     async fn gone(&mut self, sent: Option<&Cell<bool>>);
 
+    /// Whether the client has given up with more of its body queued than the
+    /// stream could take, which to C leaves the request unfinished.
+    fn overtaken(&self) -> bool {
+        false
+    }
+
     /// Like [`Request::gone`], for a request which will never be read further: over HTTP/1 the client's
     /// leaving is seen although what it sent before is still unread.
     async fn gone_unread(&mut self) {

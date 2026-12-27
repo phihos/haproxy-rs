@@ -234,6 +234,12 @@ pub struct H2s {
     /// waiting for something: what it has not taken of it is as good as taken (see the demultiplexer's
     /// trailers).
     pub settled: bool,
+    /// The demultiplexer has left its trailers in the buffer until the stream
+    /// has taken the data.
+    pub unparsed: bool,
+    /// The client has reset it with more queued than the stream could take:
+    /// no more than one buffer of that goes on.
+    pub overtaken: bool,
     /// The client can no longer be heard from: it reset the stream, the
     /// connection failed or closed.
     pub gone: bool,
@@ -270,6 +276,8 @@ pub struct Conn {
     /// A write has failed (`H2_CF_ERR_PENDING`): nothing more is written, and
     /// the streams go on until what has arrived is read to its end.
     pub err_pending: bool,
+    /// A read has failed: the connection was reset (`H2_CF_ERROR`).
+    pub broken: bool,
     /// Of a GOAWAY sent or received.
     pub last_sid: Option<u32>,
     /// The highest stream id seen.
@@ -358,6 +366,7 @@ impl Conn {
             phase: Phase::Preface,
             error: ErrorCode::NoError,
             goaway_sent: false,
+            broken: false,
             goaway_failed: false,
             err_pending: false,
             last_sid: None,
@@ -753,6 +762,36 @@ impl Conn {
                 break;
             }
         }
+    }
+
+    /// Whether the application's stream can see yet that the client has given
+    /// `stream` up. It takes `room` bytes of a body before a server is
+    /// connected.
+    ///
+    /// C: the demultiplexer takes in all that one read brought before the
+    /// stream runs, and an error of one stream (`RST_STREAM`, a frame it
+    /// refuses) or the client's close is only `SE_FL_ERR_PENDING`, or not yet
+    /// noted at all, until `h2_rcv_buf()` has emptied the stream's buffers
+    /// (`h2s_propagate_term_flags`). Nothing looks at `ERR_PENDING` before the
+    /// response is waited for. So:
+    ///
+    /// - all of the body fits the request's buffer: the stream takes it when
+    ///   it next runs and sees the error. One which came before that run
+    ///   keeps it from connecting (`CR`); one which came later stops the
+    ///   connect (`CC`), unless the server has taken the connection meanwhile,
+    ///   which then gets the request.
+    /// - more is queued than that: the stream connects and sends what it has,
+    ///   and only then fails (`-1 CH`), or, where the client only closed, goes
+    ///   on to send all of it.
+    /// - trailers: the demultiplexer waits at them until the data has been
+    ///   taken, so nothing behind them is read before the stream has run.
+    /// - an error of the connection (`GOAWAY` from us) or a reset of it
+    ///   promotes `ERR_PENDING` at once (`h2s_wake_one_stream`).
+    ///
+    /// A `GOAWAY` of the client is no error of its streams.
+    pub fn gone_seen(&self, stream: &H2s, room: usize) -> bool {
+        let failed = self.phase >= Phase::Failed || self.goaway_failed || self.broken;
+        stream.gone && (failed || !stream.unparsed && stream.rx.length <= room)
     }
 
     /// The client cannot be heard from any more; `failed` when the
