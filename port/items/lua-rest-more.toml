@@ -1,12 +1,14 @@
 title = "Lua: sockets, ends of transactions and what was never compared"
 status = "ready"
-priority = 12
+priority = 7
 depends_on = ["lua-init"]
-touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/src/api/", "crates/hap-sample/src/fetch/stream.rs", "crates/hap-proxy/src/tcp/service.rs", "crates/hap-proxy/src/stream/transfer/"]
+touches = ["crates/hap-lua/src/heap.rs", "crates/hap-lua/src/vm/", "crates/hap-lua/src/stdlib/string/", "crates/hap-proxy/src/lua/", "crates/hap-lua/src/api/", "crates/hap-sample/src/fetch/stream.rs", "crates/hap-proxy/src/tcp/service.rs", "crates/hap-proxy/src/stream/transfer/"]
 subsystems = []
 upstream = ["src/hlua.c", "src/hlua_fcn.c", "src/sample.c: sample_conv_concat()"]
 vtc = []
 details = """
+1. First, as it slows every gate down: joining strings takes ours 1.04 s for C's 0.13 s (10,000 times `r = r .. "\\r\\n" .. i .. d:sub(1, i % 27)`, 190 kB at the end; `-c` of reg-tests/compression/lua_validation.lua 1.2 s for 0.15 s), and `string.rep("ab", 47500)` seven times as long as in C. `Heap::intern()` (crates/hap-lua/src/heap.rs) hashes every string whole and twice with SipHash; lstring.c hashes only what is not longer than 40 bytes and compares the long ones. Do it without a hash which a client who chooses the text can make collide, keep equality, table keys and the memory limit as they are, and measure strings of 10, 40, 1000 and 95,000 bytes before and after against C.
+2. The rest:
 What lua-init, which did most of this, has left. How to probe is in the skill compare-with-liblua.
 Seen to differ: `new` of a filter of `lua-load` cannot use the commands of a Server (`Server:set_drain is not served yet`); `core.get_info` in register_init gives Tasks 0 for C's 22; `term_events` of a TCP CLI connection which the client has half closed is `{,,,,,-,-}` for C's `{f2,m2,,s2,,-,-}`; `show sess` gives the socket of a script `0h` for C's `1h` in the flags of its server side.
 `act.ABORT` when the server has closed already: C sends nothing, ours forwards or waits. `act.DONE` and a server which closes right after a whole response: C ends the client's connection after its timeout or serves the next request, ours stays (compare C with itself first). tcp_service_end.py `line big`: %U is 32768 in C, 49152 in ours, from how tcp/service.rs reads ahead.

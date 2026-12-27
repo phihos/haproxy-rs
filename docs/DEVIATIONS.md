@@ -76,7 +76,8 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).
 - TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, one session per server is shared by
   all threads. `npn` and `pha` refuse the start.
-- TLS samples (`tls-details`): `ssl_fc_unique_id`, `ssl_fc_session_key`, `ssl_bc_unique_id` and `ssl_bc_session_key` refuse the start; both can be had from the handshake and the key log with some work.
+- TLS samples: `ssl_fc_session_key` and `ssl_bc_session_key` refuse the start where the lines they can be asked about allow TLS 1.3, as rustls does not give the master secret of its sessions out; `ssl_fc_unique_id` and `ssl_bc_unique_id` do over QUIC. An X448 key share is neither offered nor taken: no released crate has it.
+- TLS to clients: rustls sends EncryptedExtensions and Finished in one record, OpenSSL in two, so a client cut off during the handshake can see one record fewer.
 - Samples of connections to servers (`tls-details`): `ssl_bc_session_id` is a random value in TLS 1.3, also when the server sends no ticket; a server which gives up a TLS 1.3 handshake half way leaves no `ssl_s_*`; `bc_err` does not
   tell of errors while data is written, nor, in `mode tcp`, of any after the connection was made.
 - Statistics page (`samples-connection`): the process part always says `bit rate = 0.000 kbps`, `Running tasks: 0/0` and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;

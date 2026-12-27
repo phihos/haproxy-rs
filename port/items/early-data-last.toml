@@ -1,0 +1,21 @@
+title = "Early data to and from QUIC, the last points"
+status = "ready"
+priority = 9
+depends_on = ["early-data-rest"]
+touches = ["crates/hap-quic/src/", "crates/hap-proxy/src/quic/", "crates/hap-proxy/src/server/idle.rs"]
+subsystems = []
+upstream = ["src/quic_tx.c", "src/mux_quic.c", "src/http_ana.c"]
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Skill compare-quic-interop (early_back.py, early.py, early_ends.py, reorder.py). early_back.py with 30 cases differed from C in 16, 10, 15, 13 and 12 cases for seeds 1, 77, 4242, 9001, 5150: name the kinds which remain and take the most frequent first; count C against itself as well.
+1. After early_ends.py our connecting proxy keeps 23 descriptors when idle, also 65 s later and whether the load ran 15 or 60 s, against a server of C; against ours, and C against C, it goes back to 10. Find what the connections wait for and end them when C does.
+2. Order of what is sent when the handshake ends: C sends the frames of the connection first (quic_tx.c:596-601, qc_send_mux()). Ours sends the response before HANDSHAKE_DONE, NEW_TOKEN and the ticket, whose packet is then sent again and never acknowledged by a client of C, which keeps the connection: `early.py fast150` has %ac/%fc 2/2 in ours on the 4th and 5th request, 1/1 in C.
+3. A request larger than a buffer is not repeated for `retry-on 0rtt-rejected` in C (http_ana.c 1095-1110 and 1336-1366 clear TX_L7_RETRY): with bodies from 16000 C gives 504 or 502, ours 425.
+4. `SD--` for the POSTs whose response comes before the whole body is sent: C logs it for most sizes from 8000, ours takes the whole body into the mux first.
+5. A thread which claims a connection still being made with early data makes its own in ours (claim() in server/idle.rs).
+6. Private connections are released when their session ends, busy ones too; `Owned::drop` in server/idle.rs only forgets those.
+7. With several threads the client of C fills the window with early data before it reads the answer and then cannot send its Finished (504). It hangs on the pacer's credit from the thread's loop time (quic_pacing_reload, avg_loop_us; ours passes 0). Only if it can be repeated reliably with C.
+8. Large POSTs with datagrams in another order (reorder.py) sometimes end in 502 with C's client where ours answers 200; C differs from itself in a third of the cases.
+9. `http-reuse always` under load with bodies of 20000: 66 empty answers in C, 30 to 60 times 502 in ours.
+Also unit tests for given_up(), aborts_request() and the close during the handshake.
+"""
