@@ -77,6 +77,9 @@ pub struct Loaded {
     /// The name of a server which `SRV` records fill, which it keeps until a
     /// record with that target and its port takes it, or for too long.
     pub service_host: Option<Vec<u8>>,
+    /// Its line says it is starting while it was down, by the configuration
+    /// or by the server it tracks.
+    pub started_down: bool,
 }
 
 /// Whether `name` can be written as DNS labels (`resolv_str_to_dn_label`).
@@ -490,6 +493,8 @@ impl Servers {
                 self.set(at, Op::Stopped, Cause::StateFile, diag);
             }
             1 => {
+                let node = self.node(at);
+                node.loaded.started_down = node.loaded.operational == Op::Stopped;
                 if rise == 1 {
                     self.node(at).loaded.check.health = rise + fall - 1;
                     self.set(at, Op::Running, Cause::None, diag);
@@ -799,6 +804,7 @@ impl Node {
                 renamed: false,
                 use_ssl: None,
                 service_host: None,
+                started_down: false,
             },
             touched: false,
             next: operational,

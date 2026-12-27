@@ -134,7 +134,6 @@ pub(crate) fn apply(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
             // maintenance after the file has been applied.
             let was = loaded.operational;
             let slow_start = configured.settings.slow_start;
-            let started_down = run.settings().operational == Operational::Stopped;
             server(run, loaded, slow_start);
             if configured.unresolved {
                 hold_unresolved(run, was != loaded::Operational::Stopped);
@@ -148,7 +147,8 @@ pub(crate) fn apply(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
             // One which was down when the file starts it gets the first step
             // of a slowstart, with or without the keyword, and keeps it until
             // something computes its weight anew.
-            if started_down && settings.warming.is_some() && state.balancer.warms_in_parts() {
+            if loaded.started_down && settings.warming.is_some() && state.balancer.warms_in_parts()
+            {
                 let first = u32::from(settings.weight);
                 if weight.is_some() {
                     state.balancer.update_part(number, first);
