@@ -2,7 +2,7 @@
 """Damaged PEM as payloads of `set ssl cert`, `ca-file` and `crl-file`, each
 committed, through both binaries until the time is up.
 
-    python3 -B ssl_fuzz.py <reference dir> <our haproxy> [seed [seconds]]
+    python3 -B ssl_fuzz.py <reference dir> <our haproxy> [seed [seconds [limit]]]
 
 The damage is that of compare-certificates/scripts/fuzz_pem.py."""
 
@@ -28,6 +28,8 @@ exec(compile(tree, str(source), "exec"), damage)
 reference, ours = sys.argv[1] + "/haproxy", os.path.abspath(sys.argv[2])
 seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 seconds = int(sys.argv[4]) if len(sys.argv) > 4 else 60
+# How many differences end the run.
+limit = int(sys.argv[5]) if len(sys.argv) > 5 else 8
 content = files()
 damage["SEEDS"] = [content[n].encode() for n in ("a.pem", "d.pem", "b.pem", "root.crt", "empty.crl", "c.key")]
 
@@ -51,7 +53,7 @@ r = random.Random(seed)
 end = time.time() + seconds
 cases = differ = 0
 try:
-    while time.time() < end and differ < 8:
+    while time.time() < end and differ < limit:
         cases += 1
         kind, name, suffix = r.choice(TARGETS)
         body = damage["mutate"](r.choice(damage["SEEDS"]), r)

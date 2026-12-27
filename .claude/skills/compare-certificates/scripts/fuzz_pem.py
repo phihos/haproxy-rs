@@ -3,7 +3,7 @@
 fuzz_pem.py REPO REFERENCE START COUNT [--as POSITION] [--work DIR] [--keep N] [--only N,N]
 
 Without --as each case is a server's `crt` or `ca-file`. POSITION is one of server, server-ca, bind, bind-ca, crl,
-sign (`ca-sign-file`), dh (`ssl-dh-param-file`) and crt-dh (DH parameters inside a `crt`). Differences are sorted into
+sign (`ca-sign-file`), dh (`ssl-dh-param-file`), crt-dh (DH parameters inside a `crt`) and key (the `.key` file beside a certificate). Differences are sorted into
 those where only one binary takes the file, another exit status, and other text. The files of differing cases stay in
 DIR (default /tmp/fuzz-pem), one directory per case."""
 import argparse, random, re, shutil, subprocess, sys
@@ -15,7 +15,7 @@ p.add_argument('repo', type=Path)
 p.add_argument('reference', type=Path)
 p.add_argument('start', type=int)
 p.add_argument('count', type=int)
-p.add_argument('--as', dest='position', choices=['server', 'server-ca', 'bind', 'bind-ca', 'crl', 'sign', 'dh', 'crt-dh'])
+p.add_argument('--as', dest='position', choices=['server', 'server-ca', 'bind', 'bind-ca', 'crl', 'sign', 'dh', 'crt-dh', 'key'])
 p.add_argument('--work', type=Path, default=Path('/tmp/fuzz-pem'))
 p.add_argument('--keep', type=int)
 p.add_argument('--only', help='case numbers, comma separated, in place of the range')
@@ -53,6 +53,8 @@ LnePKBihkchvtfRVmpUbhmtKtIYxlVL81Sri2wIdAKDxsZwofd7p2gvvykii8iNb
 vm+4R16ZkrjbcIE=
 -----END DH PARAMETERS-----
 """
+KEYED = [('leaf.crt', 'leaf.key'), ('rsa.crt', 'rsa.key'), ('rsa.crt', 'rsa.traditional.key'),
+         ('rsa.crt', 'rsa.encrypted.key'), ('ed.crt', 'ed.key'), ('p384.crt', 'p384.key')]
 DH_SEEDS = [DH2048, DH1024, read('leaf.crt', 'leaf.key') + DH2048, DH1024 + read('rsa.crt', 'rsa.key'), DH2048 + DH1024]
 
 POSITIONS = {
@@ -64,6 +66,7 @@ POSITIONS = {
     'sign': 'bind :1 ssl crt good.pem ca-sign-file f.pem generate-certificates',
     'dh': 'bind :1 ssl crt good.pem',
     'crt-dh': 'bind :1 ssl crt f.pem',
+    'key': 'bind :1 ssl crt f.pem',
 }
 ISSUERS = {'bind-ca': [read('ca.crt'), read('ca.crt', 'crl.pem'), read('leaf.crt', 'ca.crt')],
            'crl': [read('crl.pem'), read('ca.crt', 'crl.pem')],
@@ -122,7 +125,13 @@ def case(n):
     directory.mkdir(parents=True, exist_ok=True)
     position = args.position
     content = mutate(r.choice(ISSUERS.get(position, SEEDS)), r)
-    (directory / 'f.pem').write_bytes(content)
+    if position == 'key':
+        # The certificate in the file of the line, the damaged one beside it.
+        cert, key = r.choice(KEYED)
+        (directory / 'f.pem').write_bytes(read(cert))
+        (directory / 'f.pem.key').write_bytes(mutate(read(*r.choice([(key,), (cert, key)])), r))
+    else:
+        (directory / 'f.pem').write_bytes(content)
     if position is None:
         position = r.choice(['server', 'server-ca'])
     line = POSITIONS[position]
@@ -133,6 +142,8 @@ def case(n):
         if name in line:
             (directory / name).write_bytes(read(*files))
     section = 'frontend f\n default_backend b\n %s\nbackend b\n' % line if line.startswith('bind') else 'backend b\n %s\n' % line
+    if position == 'key':
+        head = 'global\n ssl-passphrase-cmd %s\n' % (work / 'phrase.sh')
     (directory / 't.cfg').write_text(head + 'defaults\n mode http\n timeout connect 1s\n timeout client 1s\n'
                                      ' timeout server 1s\n' + section)
     theirs, ours = run(reference / 'haproxy', directory), run(binary, directory)
@@ -153,6 +164,8 @@ def difference(theirs, ours):
 
 
 work.mkdir(parents=True, exist_ok=True)
+(work / 'phrase.sh').write_text('#!/bin/sh\nprintf secret\n')
+(work / 'phrase.sh').chmod(0o755)
 binary = work / 'haproxy-ours'
 shutil.copy(repo / 'target/debug/haproxy', binary)
 subprocess.run(['strip', binary], check=False)

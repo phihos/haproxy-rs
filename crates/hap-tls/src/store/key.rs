@@ -11,7 +11,7 @@ use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, Pr
 use super::decrypt;
 use crate::pem::{Block, PemError, Reader, cipher_info};
 use crate::x509::der::{self, Der, DerError, context};
-use crate::x509::{Algorithm, Curve, PublicKey, rsa_public};
+use crate::x509::{Algorithm, Curve, PublicKey, algorithm_identifier, rsa_public};
 
 /// Why a file gave no key; [`KeyError::openssl`] is what C prints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +34,8 @@ pub enum KeyError {
     NotProcType,
     /// An elliptic curve key whose public point is not on the curve.
     Point,
+    /// A PKCS#8 key on a curve nothing is known of.
+    UnknownGroup,
 }
 
 impl KeyError {
@@ -49,6 +51,7 @@ impl KeyError {
             Self::Decode => "error:11800065:PKCS12 routines::decode error",
             Self::NotProcType => "error:0480006B:PEM routines::not proc type",
             Self::Point => "error:0800008E:elliptic curve routines::decode error",
+            Self::UnknownGroup => "error:08000081:elliptic curve routines::unknown group",
         }
     }
 }
@@ -268,7 +271,7 @@ impl Failure {
         Self::Skip(match e {
             DerError::FieldMissing => KeyError::MissingField,
             DerError::Point => KeyError::Point,
-            DerError::Group => KeyError::Unsupported,
+            DerError::Group => KeyError::UnknownGroup,
             _ => KeyError::Malformed,
         })
     }
@@ -333,12 +336,36 @@ fn der_value(tag: u8, values: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+/// The curve `ECPKPARAMETERS` name: an object identifier, or a group written
+/// out. A NULL, anything else and nothing at all are no group.
 fn curve_of(parameters: Option<der::Value>) -> Result<Curve, DerError> {
-    if Curve::known(parameters) {
-        Ok(Curve::from_parameters(parameters))
-    } else {
-        Err(DerError::Group)
+    let value = parameters.ok_or(DerError::Point)?;
+    der::any_type(value)?;
+    match value.tag {
+        der::OID if Curve::known(parameters) => Ok(Curve::from_parameters(parameters)),
+        der::OID => Err(DerError::Group),
+        der::SEQUENCE if written_out(value.content).is_ok() => Ok(Curve::Other),
+        _ => Err(DerError::Point),
     }
+}
+
+/// `ECPARAMETERS`: version, field, curve, base point, order and cofactor.
+fn written_out(content: &[u8]) -> Result<(), DerError> {
+    let mut fields = Der::new(content);
+    integer(&mut fields)?;
+    let mut field = fields.enter(der::SEQUENCE)?;
+    field.expect(der::OID)?;
+    field.any()?;
+    field.end()?;
+    let mut curve = fields.enter(der::SEQUENCE)?;
+    curve.expect(der::OCTET_STRING)?;
+    curve.expect(der::OCTET_STRING)?;
+    curve.optional(der::BIT_STRING)?;
+    curve.end()?;
+    fields.expect(der::OCTET_STRING)?;
+    integer(&mut fields)?;
+    fields.optional(der::INTEGER)?;
+    fields.end()
 }
 
 /// Whether a PKCS#8 key says it is of an algorithm nothing is known of.
@@ -351,6 +378,14 @@ pub(super) fn unknown_algorithm(data: &[u8]) -> bool {
     matches!(algorithm(), Some((Algorithm::Unknown, _)))
 }
 
+/// The `[0]` of an `ECPrivateKey`.
+fn explicit_curve(content: &[u8]) -> Result<Curve, DerError> {
+    let mut inner = der::explicit(content)?;
+    let parameters = inner.any()?;
+    inner.end_explicit()?;
+    curve_of(Some(parameters))
+}
+
 /// `ECPrivateKey`: the scalar, the curve and the public point.
 type Sec1<'a> = (&'a [u8], Option<Curve>, Option<&'a [u8]>);
 
@@ -359,7 +394,8 @@ fn sec1(content: &[u8]) -> Result<Sec1<'_>, DerError> {
     integer(&mut fields)?;
     let scalar = fields.expect(der::OCTET_STRING)?.content;
     let curve = match fields.optional(context(0))? {
-        Some(v) => Some(curve_of(Some(der::explicit(v.content)?.any()?))?),
+        // In a SEC1 key every fault of the curve is the same one.
+        Some(v) => Some(explicit_curve(v.content).map_err(|_| DerError::Point)?),
         None => None,
     };
     let point = match fields.last(context(1))? {
@@ -521,9 +557,13 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
             (Algorithm::Rsa, bits, Some(public))
         }
         Format::Sec1 => {
-            let (scalar, curve, public) = sec1(data)?;
+            // Whatever is wrong with the curve, OpenSSL says the same.
+            let (scalar, curve, public) = sec1(data).map_err(|e| match e {
+                DerError::Point => DerError::WrongTag,
+                other => other,
+            })?;
             // OpenSSL needs the curve.
-            let curve = curve.ok_or(DerError::FieldMissing)?;
+            let curve = curve.ok_or(DerError::WrongTag)?;
             if public.is_some_and(|p| !on_curve(curve, p)) {
                 return Err(DerError::Point);
             }
@@ -545,6 +585,7 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
         Format::Pkcs8 => {
             let mut fields = sequence(data)?;
             let version = integer(&mut fields)?;
+            algorithm_identifier(&mut fields.clone())?;
             let (algorithm, parameters) = Algorithm::parse(fields.enter(der::SEQUENCE)?)?;
             if matches!(algorithm, Algorithm::Ec(_)) {
                 curve_of(parameters)?;

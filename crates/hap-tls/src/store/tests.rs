@@ -815,3 +815,58 @@ fn ciphers_that_dek_info_names() {
     );
     assert_eq!(said("des-ede3-ecb,00"), Err("unexpected dek iv"));
 }
+
+/// The parameters of an elliptic curve key which OpenSSL has no curve for.
+#[test]
+fn a_curve_that_is_none() {
+    use key::KeyError;
+    let value = |tag: u8, content: &[u8]| [&[tag, content.len() as u8], content].concat();
+    let version = value(0x02, &[1]);
+    let scalar = value(0x04, &[1; 32]);
+    let p256 = value(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]);
+    let read = |parameters: &[u8], pkcs8: bool| {
+        let (name, der) = if pkcs8 {
+            let inner = value(0x30, &[&version[..], &scalar].concat());
+            let oid = value(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]);
+            let algorithm = value(0x30, &[&oid[..], parameters].concat());
+            let zero = value(0x02, &[0]);
+            let fields = [zero, algorithm, value(0x04, &inner)].concat();
+            (&b"PRIVATE KEY"[..], value(0x30, &fields))
+        } else {
+            let curve = if parameters.is_empty() {
+                Vec::new()
+            } else {
+                value(0xa0, parameters)
+            };
+            let fields = [&version[..], &scalar, &curve].concat();
+            (&b"EC PRIVATE KEY"[..], value(0x30, &fields))
+        };
+        key::read(&pem(name, &der), &mut NoPhrases(&mut Vec::new())).map(|_| ())
+    };
+    let (null, sequence) = (value(0x05, &[]), value(0x30, &[]));
+    let unknown = value(0x06, &[0x2a, 0x03]);
+    let constructed = [&[0x22][..], &p256[1..]].concat();
+    for (parameters, sec1, pkcs8) in [
+        (&p256, None, None),
+        (&null, Some(KeyError::Malformed), Some(KeyError::Point)),
+        (&sequence, Some(KeyError::Malformed), Some(KeyError::Point)),
+        (
+            &Vec::new(),
+            Some(KeyError::Malformed),
+            Some(KeyError::Point),
+        ),
+        (
+            &unknown,
+            Some(KeyError::Malformed),
+            Some(KeyError::UnknownGroup),
+        ),
+        (
+            &constructed,
+            Some(KeyError::Malformed),
+            Some(KeyError::Malformed),
+        ),
+    ] {
+        assert_eq!(read(parameters, false).err(), sec1, "{parameters:?}");
+        assert_eq!(read(parameters, true).err(), pkcs8, "{parameters:?}");
+    }
+}
