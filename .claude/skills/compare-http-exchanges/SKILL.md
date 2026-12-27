@@ -139,6 +139,16 @@ What the reference does, where guessing goes wrong:
 - Trailers are decoded only once the stream has taken the data before them.
 - Empty CONTINUATION frames are joined away and cost nothing; a block which fills the buffer is INTERNAL_ERROR.
 
+## Where the difference is only when something happens
+
+- C's demultiplexer does nothing without a byte of input, its mux sends before it sets its timer (a GOAWAY which the
+  socket takes leaves the old deadline), and an applet sees a client's half-close as an error only where it reads
+  after it. Two frames that ours sends and C sends once, or later, are of this kind: pair a case with sleeps between
+  every piece and print each received byte with its time, against both.
+- `silent-drop` as root puts the socket in repair mode, where every write fails: nothing shows on the wire, so look at
+  `strace -f -e trace=setsockopt,sendmsg,close` of the reference and `CurrConns`. `rst-ttl 7` shows on loopback what
+  happens to the connection afterwards. Under `strace`, `kill` ends strace and leaves haproxy: end it by its own name.
+
 ## `mode haterm`
 
 `haterm_random.py SEED N` (HTTP/1), `SEED=1 N=300 JOBS=8 h2frames.py cases_haterm_h2_random.py` and

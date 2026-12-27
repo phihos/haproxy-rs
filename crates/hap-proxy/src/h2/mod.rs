@@ -24,7 +24,7 @@ use hap_net::Transport;
 use hap_stick::Event as Counted;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::Owner;
 use crate::log;
