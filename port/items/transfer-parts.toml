@@ -1,5 +1,5 @@
 title = "transfer.rs in parts, so that items on streams can go on side by side"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["log-with-response"]
 touches = ["crates/hap-proxy/src/stream/"]
