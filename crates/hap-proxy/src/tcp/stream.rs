@@ -528,7 +528,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         let taken = source.and_then(|s| s.0);
         let options = connect_options(stream, server, taken, data, !header.is_empty());
         let settings = state.servers[server].settings();
-        stream.count_connection(false);
+        let before = stream.count_connection(false);
         let destination = stream.client.destination;
         // A connection of a TCP stream is never taken again, but it counts
         // among the server's.
@@ -603,6 +603,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             lease.late = connection.late.clone();
         }
         if let Some(error) = opening.unmade {
+            stream.count_unbegun(before, server::Failure::of_unbegun(error));
             server::connect::report(shared, backend, error);
         }
         let failure = match opened {
@@ -651,6 +652,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                 (b'S', b'C')
             }
             server::Failure::Aborted => (b'C', b'C'),
+            server::Failure::Internal => (b'I', b'C'),
         };
         end(stream, cause, phase);
         return Next::End;

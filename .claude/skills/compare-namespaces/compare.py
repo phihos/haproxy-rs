@@ -403,6 +403,40 @@ def not_a_namespace(b):
 
 
 @case
+def internal(b):
+    """A socket which cannot be made for an internal reason ends the stream."""
+    open("/run/netns/file", "a").close()
+    out = []
+    fmt = '    log-format "%f %b/%s %ST %ts %B %Th/%Ti/%TR/%Tw/%Tc %si:%sp %ac/%fc/%bc/%sc/%rc %sq/%bq"\n'
+    bad = "server s 127.0.0.1:9000 namespace file"
+    for body in (
+        bad,
+        bad + "\n    retries 3\n    option redispatch",
+        "option redispatch\n    balance source\n    server a 127.0.0.1:9000 namespace file\n    server b 127.0.0.1:9000",
+        "server s 127.0.0.1:9000 namespace file proto h2",
+        "server s 127.0.0.1:9000 namespace file maxconn 1",
+        "server s 127.0.0.1:9000 namespace file\n    errorfile 500 TMP/e500",
+        "server s 127.0.0.1:9000 namespace file send-proxy check inter 10s",
+    ):
+        with open(f"{TMP}/e500", "w") as f:
+            f.write("HTTP/1.1 500 Mine\r\ncontent-length: 4\r\nconnection: close\r\n\r\nmine")
+        cfg = "frontend f\n    bind 127.0.0.1:8000\n" + fmt + "    default_backend x\nbackend x\n    " + body + "\n"
+        def act(_):
+            got = [lab.ask(None, 8000) for _ in range(3)]
+            rows = [l.split(",") for l in cli("show stat").splitlines() if "," in l]
+            head = rows[0]
+            keep = ("scur", "smax", "stot", "econ", "eresp", "wretr", "wredis", "ereq", "lbtot", "hrsp_5xx", "rate_max", "req_tot", "eint", "connect", "reuse", "lastsess")
+            for row in rows[1:]:
+                stat = dict(zip(head, row))
+                got.append(row[1] + " " + " ".join(f"{k}={stat.get(k)}" for k in keep))
+            return got
+        out += run(b, cfg, act, glob="    nbthread 1")
+    listen = "listen l\n    mode tcp\n    bind 127.0.0.1:8000\n    retries 3\n" + fmt + "    server s 127.0.0.1:9000 namespace file\n"
+    out += run(b, listen, reach(((None, 8000), (None, 8000))), glob="    nbthread 1")
+    return out
+
+
+@case
 def missing(b):
     out = []
     for cfg in ("frontend f\n    bind 127.0.0.1:8000 namespace zz\n",

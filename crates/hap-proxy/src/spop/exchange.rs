@@ -373,7 +373,7 @@ async fn connect(
     let lease = Lease::new(&shared, place, key, false);
     let taken = source.and_then(|s| s.0);
     let options = connect_options(stream, server, taken, true, !proxy.is_empty());
-    stream.count_connection(false);
+    let before = stream.count_connection(false);
     let mut opening = server::Opening::new(tls);
     let limit = stream.timeouts.connect();
     let opened = server::open(
@@ -387,6 +387,7 @@ async fn connect(
     )
     .await;
     if let Some(error) = opening.unmade {
+        stream.count_unbegun(before, Failure::of_unbegun(error));
         server::connect::report(&shared, backend, error);
     }
     let mut transport = opened?;

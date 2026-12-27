@@ -29,7 +29,9 @@ use std::time::Duration;
 use hap_config::proxy::server::Websocket;
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_core::addr::Address;
-use hap_net::{ConnectError, ConnectOptions, Connecting, ErrorCode, Transport, connect};
+use hap_net::{
+    ConnectError, ConnectOptions, Connecting, ErrorCode, StreamError, Transport, connect,
+};
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
 use tokio::time::timeout;
@@ -48,11 +50,25 @@ pub enum Failure {
     /// `SC` as a refusal, and the next attempt is made at once
     /// (`SF_ERR_SRVCL` from `connect_server`, without `SC_FL_ERROR`).
     Unreached,
+    /// No socket can be had for a reason of the proxy's own, such as a file
+    /// of `namespace` which is none (`SF_ERR_INTERNAL`): `500 IC`, and no
+    /// other attempt is made.
+    Internal,
     /// The client gave up while another attempt was waited for.
     Aborted,
     /// The server's certificate is not for the name that was sent: `SC` as a
     /// refusal, and no other attempt is made (`CO_ER_SSL_MISMATCH_SNI`).
     WrongName,
+}
+
+impl Failure {
+    /// What becomes of an attempt which could not be begun.
+    pub(crate) fn of_unbegun(error: ConnectError) -> Failure {
+        match error.stream_error() {
+            StreamError::Internal => Failure::Internal,
+            _ => Failure::Unreached,
+        }
+    }
 }
 
 /// What is known of the connection to a server a stream has
@@ -378,7 +394,7 @@ pub async fn open(
             }
             Err(error) => {
                 opening.unmade = Some(error);
-                Err(Failure::Unreached)
+                Err(Failure::of_unbegun(error))
             }
         }
     };

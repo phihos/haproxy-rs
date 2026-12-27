@@ -338,6 +338,12 @@ impl Stream<'_> {
     }
 
     pub(crate) fn connect_failed(&mut self, failure: Failure) -> Retry {
+        // `connect_server` gives an internal error up at once, and nothing is
+        // observed of the server. An earlier failure stays the stream's.
+        if failure == Failure::Internal {
+            self.count_internal_failure();
+            return Retry::GiveUp(*self.record.failure.get_or_insert(failure));
+        }
         self.observe(Observed::ConnectFailed);
         self.count_disconnection();
         let first = *self.record.failure.get_or_insert(failure);

@@ -19,6 +19,7 @@ use super::registry::{Doing, Identity, Listing, ServerSide};
 use crate::http_rules::{Phase, Verdict};
 use crate::persistence::ClientCookie;
 use crate::runtime::counters::{self, epoch_seconds};
+use crate::server::Failure;
 use crate::tcp::pipe::Side;
 
 /// How often C looks at a running stream for its counters.
@@ -41,6 +42,15 @@ pub(crate) fn class(status: u16) -> usize {
         n @ 1..=5 => usize::from(n),
         _ => 0,
     }
+}
+
+/// What the server's counters said of its sessions before one was counted.
+#[derive(Clone, Copy)]
+pub(crate) struct ServerSessions {
+    sessions: u64,
+    max: u64,
+    rate: counters::Rate,
+    last: u64,
 }
 
 impl Stream<'_> {
@@ -355,7 +365,7 @@ impl Stream<'_> {
     }
 
     /// A connection to the server is about to be used (`connect_server`).
-    pub(crate) fn count_connection(&mut self, reused: bool) {
+    pub(crate) fn count_connection(&mut self, reused: bool) -> Option<ServerSessions> {
         // C's flag stays with the stream: every later attempt of one which has
         // had a kept connection counts as reusing.
         let reused = reused || self.record.reused;
@@ -367,19 +377,53 @@ impl Stream<'_> {
                 c.connects += 1;
             }
         });
-        let Some(server) = self.server else {
-            return;
-        };
+        let server = self.server?;
         let now = self.shared.clock.now();
         let run = &self.shared.states[self.backend].servers[server];
         let current = run.current.fetch_add(1, Ordering::Relaxed) + 1;
         self.connected = true;
+        let mut before = None;
         self.server_counters(|counters| {
+            before = Some(ServerSessions {
+                sessions: counters.sessions,
+                max: counters.max_sessions,
+                rate: counters.session_rate,
+                last: counters.last_session,
+            });
             counters.max_sessions = counters.max_sessions.max(current.into());
             counters.sessions += 1;
             counters.session_rate.count(now);
             counters.last_session = epoch_seconds();
         });
+        before
+    }
+
+    /// The connection [`Stream::count_connection`] told of could not even be
+    /// begun: C has not counted it among the server's yet (`connect_server`),
+    /// and counts the session alone if that was for an internal reason.
+    pub(crate) fn count_unbegun(&mut self, before: Option<ServerSessions>, failure: Failure) {
+        let Some(before) = before else {
+            return;
+        };
+        self.server_counters(|counters| {
+            counters.max_sessions = before.max;
+            if failure == Failure::Internal {
+                return;
+            }
+            // Nothing is taken back once others have been counted.
+            if counters.sessions == before.sessions + 1 {
+                counters.sessions = before.sessions;
+                counters.session_rate = before.rate;
+                counters.last_session = before.last;
+            }
+        });
+    }
+
+    /// A connection has failed for an internal reason (`connect_server`).
+    pub(crate) fn count_internal_failure(&mut self) {
+        self.count_disconnection();
+        self.both(|c| c.failed_connections += 1);
+        self.slot = None;
     }
 
     /// `usesrc` finds no address in the request: `connect_server` fails for
@@ -613,7 +657,8 @@ impl Stream<'_> {
             b'S' | b's' | b'P' if state == b'H' && self.status >= 500 && !self.response_refused => {
                 self.both(|c| c.failed_responses += 1);
             }
-            b'I' => {
+            // Only analysers count it, none of which runs on a connect.
+            b'I' if state != b'C' => {
                 self.front(|c| c.internal_errors += 1);
             }
             _ => {}

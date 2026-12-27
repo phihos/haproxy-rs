@@ -441,7 +441,7 @@ pub(crate) struct Broken {
     /// The server's host answered that nothing listens there.
     pub unreachable: bool,
     /// The socket could not be connected.
-    pub socket: Option<hap_net::ErrorCode>,
+    pub socket: Option<hap_net::ConnectError>,
 }
 
 /// A connection whose handshake is over, and nothing above it yet.
@@ -501,10 +501,10 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
     let shaken = match shake(dial, |version, params| tls.quic(version, params)).await {
         Ok(shaken) => shaken,
         Err(broken) => {
-            if let Some(error) = broken.socket {
+            if let Some(why) = broken.socket {
                 return Err(Refused {
-                    failure: Failure::Unreached,
-                    error,
+                    failure: Failure::of_unbegun(why),
+                    error: why.code(),
                 });
             }
             let failure = tls
@@ -580,7 +580,7 @@ pub(crate) async fn shake(
         // C says why where the connection is begun, whoever begins it.
         crate::server::connect::report(shared, &shared.proxies[place.backend], why);
         Broken {
-            socket: Some(why.code()),
+            socket: Some(why),
             ..Broken::default()
         }
     })?;

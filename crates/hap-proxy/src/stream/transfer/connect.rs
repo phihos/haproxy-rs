@@ -342,14 +342,22 @@ pub(super) async fn connected<C: Client>(
         // Without TLS C has no connect stage for it: the request is taken at
         // once, and what becomes of the connection is learnt as of the
         // response.
-        stream.count_connection(false);
+        let before = stream.count_connection(false);
         let connecting = hap_net::connect(&lease.key.address, lease.key.port, &options);
         let connecting = match connecting {
             Ok(connecting) => connecting,
             Err(error) => {
+                let (lease_address, lease_port) = (lease.key.address.clone(), lease.key.port);
                 drop(lease);
                 server::connect::report(&shared, backend, error);
-                return connect_failed(stream, client, server::Failure::Unreached).await;
+                let failure = server::Failure::of_unbegun(error);
+                stream.count_unbegun(before, failure);
+                stream.record.server_address = Some(match lease_address {
+                    Address::V4(ip) => LogAddress::Ip((ip, lease_port).into()),
+                    Address::V6(ip) => LogAddress::Ip((ip, lease_port).into()),
+                    _ => LogAddress::Unix,
+                });
+                return connect_failed(stream, client, failure).await;
             }
         };
         let server_address = match lease.key.address {
@@ -411,7 +419,7 @@ pub(super) async fn connected<C: Client>(
     } else {
         single = Some(lease);
     }
-    stream.count_connection(false);
+    let before = stream.count_connection(false);
     let began = tokio::time::Instant::now();
     // A client's time which has run out before the server is connected
     // (`set-timeout client` with what becomes no time at all): the connection
@@ -472,11 +480,13 @@ pub(super) async fn connected<C: Client>(
         }
         Err(failure) => {
             if let Some(error) = opening.unmade {
+                stream.count_unbegun(before, failure);
                 server::connect::report(&shared, backend, error);
             }
             // C installs HTTP/1 on a connection before it is made, unless a
             // handshake has to say what it speaks.
-            if speaks_h1 && !matches!(failure, server::Failure::Unreached) {
+            let unbegun = [server::Failure::Unreached, server::Failure::Internal];
+            if speaks_h1 && !unbegun.contains(&failure) {
                 let counted = &shared.states[stream.backend].h1_back;
                 drop(H1Connection::new(counted));
                 drop(H1Stream::new(counted));
@@ -602,11 +612,14 @@ pub(super) async fn connect_failed<C: Client>(
         server::Failure::Refused | server::Failure::Unreached | server::Failure::WrongName => b"SC",
         server::Failure::Aborted if connect => b"CD",
         server::Failure::Aborted => b"CC",
+        server::Failure::Internal => b"IC",
     };
     stream.end(termination);
     count_arrived(stream, client).await;
     Connected::Ended(if failure == server::Failure::Aborted {
         Outcome::Close
+    } else if failure == server::Failure::Internal {
+        answer(stream, client, Local::Error(500)).await
     } else if failure == server::Failure::Timeout && !stream.first {
         // A request which may be sent again is not answered for a server
         // which was too slow to reach (`TX_NOT_FIRST`), and to C that is

@@ -78,7 +78,7 @@ pub(super) async fn connected_over_quic<C: Client>(
         _ => None,
     };
     stream.record.server_address = Some(server_address.map_or(LogAddress::Unix, LogAddress::Ip));
-    stream.count_connection(false);
+    let before = stream.count_connection(false);
     let expired = stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
     let limit = stream.timeouts.connect();
     // `set server ... ssl off`, and no address of the internet.
@@ -131,6 +131,11 @@ pub(super) async fn connected_over_quic<C: Client>(
                 error: Some(refused.error),
                 late: None,
             });
+            // Of QUIC only the socket can fail to be begun.
+            let unbegun = [server::Failure::Unreached, server::Failure::Internal];
+            if unbegun.contains(&refused.failure) {
+                stream.count_unbegun(before, refused.failure);
+            }
             return connect_failed(stream, client, refused.failure).await;
         }
     };
