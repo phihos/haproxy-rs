@@ -432,6 +432,21 @@ mod tests {
     }
 
     #[test]
+    fn names_of_scripts_keep_their_bytes() {
+        let mut keywords = Keywords::default();
+        for name in [&b"\xe9"[..], b"\xea", b"\xe9"] {
+            keywords.add_lua_fetch(name);
+            keywords.add_lua_conv(name);
+        }
+        assert_eq!(keywords.fetches().len(), 2);
+        assert_eq!(keywords.converters().len(), 2);
+        let fetch = keywords.find_fetch(b"lua.\xea").expect("registered");
+        assert_eq!(fetch.raw, b"lua.\xea");
+        assert!(keywords.find_conv(b"lua.\xe9").is_some());
+        assert!(keywords.find_fetch(b"lua.\xeb").is_none());
+    }
+
+    #[test]
     fn values_of_scripts() {
         let spec = find_conv(b"ipmask").expect("ipmask").args;
         let fault = |given: &[Arg]| match convert(spec, given) {

@@ -506,6 +506,14 @@ mod tests {
     }
 
     #[test]
+    fn a_word_of_any_bytes_is_said_as_it_came() {
+        let words = vec![b"\xe9\x01".to_vec()];
+        let listed = TABLE.iter().map(|c| (c.words, c.usage));
+        let said = usage(listed, &words);
+        assert!(said.starts_with(b"Unknown command: '\xe9\x01', but maybe"));
+    }
+
+    #[test]
     fn a_word_close_to_another_is_suggested() {
         let out = text(&["show", "stats"]);
         assert!(

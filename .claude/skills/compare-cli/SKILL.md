@@ -18,6 +18,14 @@ and prints what each command gets (`{dir}` is a scratch copy of the config's dir
 Use it to learn what C does before writing code. Build from inside the worktree: `cargo --manifest-path` from
 elsewhere takes the default toolchain, not the project's, and builds everything again.
 
+## Bytes in names and arguments
+
+`scripts/bytes_random.py <reference haproxy> target/debug/haproxy <seed> 1000` for whatever puts a name or an argument into a
+message. Which names can hold such bytes: C refuses them in the names of proxies, servers, peers, resolvers, rings and ACLs,
+so only cache names, `bind .. name`, FQDNs, file paths, Lua names, header values and command arguments reach a message with
+them. Show them with `od -c`; a terminal prints U+FFFD for both sides. A Lua fetch registered by `lua-load` is in no
+`txn.f`, and configuration cannot name one which is not of identifier characters.
+
 ## Counters after traffic
 
 `scripts/counters.py <reference haproxy> target/debug/haproxy [kind...] [-a]` runs one sort of traffic (HTTP/1,
