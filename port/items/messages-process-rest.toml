@@ -1,5 +1,5 @@
 title = "Messages no comparison provokes, second portion: of the start, the master, sockets, logs, the CLI and Lua"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["messages-process"]
 touches = ["port/configs/start-*"]
