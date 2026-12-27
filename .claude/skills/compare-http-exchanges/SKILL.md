@@ -146,7 +146,7 @@ What the reference does, where guessing goes wrong:
   after it. Two frames that ours sends and C sends once, or later, are of this kind: pair a case with sleeps between
   every piece and print each received byte with its time, against both.
 - `silent-drop` as root puts the socket in repair mode, where every write fails: nothing shows on the wire, so look at
-  `strace -f -e trace=setsockopt,sendmsg,close` of the reference and `CurrConns`. `rst-ttl 7` shows on loopback what
+  `strace -f -e trace=setsockopt,sendmsg,close` of the reference. `rst-ttl 7` shows on loopback what
   happens to the connection afterwards. Under `strace`, `kill` ends strace and leaves haproxy: end it by its own name.
 
 ## `mode haterm`
