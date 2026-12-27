@@ -174,3 +174,4 @@
 {"item": "frontend-threads", "refusals": {}, "lesson": "an observation in an item can be wrong: the round robin which starts anywhere was random balancing, and the real fault was the seed inside a chroot"}
 {"item": "sample-requests-rest", "refusals": {}, "lesson": "after a change of how much is read, test sizes around the full buffer from both sides: a read without room waits for ever"}
 {"item": "nameserver-lines", "refusals": {"clippy failed": 1}, "lesson": "A server line outside a proxy needs a list of the fetches which have an answer there; compare its keywords by the bytes and system calls of the connection, several at once."}
+{"item": "traces", "refusals": {"clippy failed": 1}, "lesson": "Machinery first with one source written, all others refused by name: the split of a large item by what a user can already rely on."}

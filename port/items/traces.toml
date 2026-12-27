@@ -1,5 +1,5 @@
 title = "Traces: the section, -dt, the CLI commands, sinks, levels and one source"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["log-runtime", "h2-frontend"]
 touches = ["crates/hap-proxy/src/trace/"]
