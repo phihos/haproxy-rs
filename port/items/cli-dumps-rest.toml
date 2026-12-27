@@ -18,4 +18,5 @@ The help shown for a command that is not complete: after `set acl virt@ins /a b`
 Large maps take twice C's CPU to read: 1M lines of a `str` map at the start 1.07 s against 0.5 s, 100k lines added by payload 0.15 s against 0.08 s. Look at parse_file (byte by byte, two allocations a line) and profile the CLI path.
 `add backend` from a `defaults` section with a statistics page is still refused as "not served yet" (since cli-servers): start it. With a `trace` filter there C prints the per-thread "filter initialized" lines after the notice of the new backend, ours before.
 From cli-debug: when a command ends the process, ours has already sent the answers of the earlier commands of the same line, C sends nothing (cli_compare/debug_deaths.py): see whether answers of one line can go out together.
+Found by runtime-message-bytes: after `set server <b>/<s> fqdn`, `show servers state` in ours has admin flag 0x40 at once, in C later (only `next_admin` is set); `disable frontend #x` and `set maxconn frontend #x` look the frontend up by its id in C, and what is no number after the `#` reads as 0, where ours says "No such frontend."
 """
