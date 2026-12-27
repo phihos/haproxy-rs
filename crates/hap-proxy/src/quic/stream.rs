@@ -534,13 +534,7 @@ pub(super) async fn serve(
     Box::pin(run(link, head, shared, session, sending)).await;
 }
 
-async fn run(
-    link: Link,
-    head: Head,
-    shared: Arc<Shared>,
-    mut session: Session,
-    sending: Sending,
-) {
+async fn run(link: Link, head: Head, shared: Arc<Shared>, mut session: Session, sending: Sending) {
     let Head {
         id,
         message,
