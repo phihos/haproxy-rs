@@ -561,7 +561,7 @@ first bytes of the connections `dev` makes. Every line is to equal CC's.
 
 ## Socket options and listeners of a `bind` line
 
-`scripts/sockopts.py <haproxy> <cfg>` shows what the listening and accepted sockets really have (`cc`, `tcp-ss`, ...).
+`scripts/bind_sockets.py <haproxy> <cfg>` shows what the listening and accepted sockets really have (`cc`, `tcp-ss`, ...).
 `shards` and thread groups show as the number of sockets per port in `/proc/net/tcp` (state `0A`), as one line each in
 `show stat` of a frontend with `option socket-stats` (their `sid`), and listener GUIDs only in `dump stats-file`.
 Which threads serve a `bind` line: `http-request return ... hdr t %[thread]` and many connections.
