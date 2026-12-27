@@ -13,8 +13,8 @@ use hap_config::diag::Diagnostics;
 use hap_config::env::Environment;
 use hap_config::filters::FilterConfig;
 use hap_config::global::Global;
-use hap_config::proxy::options::Flags;
 use hap_config::proxy::Proxies;
+use hap_config::proxy::options::Flags;
 use hap_config::sections::cache::CacheSection;
 use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
@@ -251,8 +251,11 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         options.switches.disabled.contains(&switch)
             || global.no_effect.disabled_pollers.contains(&switch)
     };
-    let Some(poller) = poller(off, global.no_effect.fd_tables_per_thread_group, limits.maxsock)
-    else {
+    let Some(poller) = poller(
+        off,
+        global.no_effect.fd_tables_per_thread_group,
+        limits.maxsock,
+    ) else {
         // Only epoll may have tables of its own per thread group.
         if global.no_effect.fd_tables_per_thread_group && off("EPOLL") {
             for (switch, name) in [("POLL", "poll"), ("SELECT", "select")] {
