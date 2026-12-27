@@ -11,4 +11,5 @@ The sources h2, fcgi and spop.
 How: follow `trace/session.rs`: ask `shared.logs.trace.on(SOURCE)` first, then `trace::write()` with a `Place` and a `Context`. Add each source to `Traces::WRITTEN` and to WRITTEN of compare-logs' traces.py. `TRACE_ENTER`/`TRACE_LEAVE` without arguments get an empty context, which matters for `lock`.
 Users can rely on the front of a line, the texts of the levels error, user, proto and state, and the status lines of the verbosities clean and simple: those must be the same lines in the same order. Function names and line numbers of the developer level are constants: copy them where ours has the same step. Pointers cannot match.
 A source which is off costs one load, no more: measure instructions per request before and after.
+Also in these files, from the runtime sample: compare-fastcgi's random_cases.py seed 93268000 case 13: C cuts a body of 16000 bytes into records of 15980 and 20, ours sends one of 16000 (C fills what the buffer holds behind the parameters). Repeats each time.
 """

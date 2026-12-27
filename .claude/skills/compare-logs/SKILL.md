@@ -11,6 +11,7 @@ python3 -B .claude/skills/compare-logs/scripts/log_forward.py $R target/debug/ha
 python3 -B .claude/skills/compare-logs/scripts/ring_load.py $R target/debug/haproxy          # writers against slow readers
 python3 -B .claude/skills/compare-logs/scripts/log_backend.py $R target/debug/haproxy 1 60  # server per message, state changes
 python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/haproxy 1 60  # profiles, log-steps, do-log
+python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py  # HTTP fetches in the format at the step accept
 ```
 
 ## What the reference does, and how to see it
