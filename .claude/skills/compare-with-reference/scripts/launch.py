@@ -50,6 +50,9 @@ STARTS = [
     ("uid-as-nobody", "global\n uid 1\n@PROXY@", ["-db"], NOBODY),
     ("chroot-as-nobody", "global\n chroot /tmp\n@PROXY@", ["-db"], NOBODY),
     ("chroot-auto-as-nobody", "global\n chroot auto\n@PROXY@", ["-db"], NOBODY),
+    # A directory which may be looked at and not listed.
+    ("crt-directory-closed", "@PROXY@ bind 127.0.0.1:18935 ssl crt @DIR@/roots/closed\n", ["-c"], NOBODY),
+    ("issuers-chain-path-closed", "global\n issuers-chain-path @DIR@/roots/closed\n@PROXY@", ["-c"], NOBODY),
     ("no-listener", "global\n maxconn 10\n", ["-db"], []),
     ("runtime-nice-as-nobody", "global\n tune.renice.runtime -5\n@PROXY@", ["-db"], NOBODY),
     ("transparent-source-and-uid", "global\n uid 65534\n@PROXY@ source 0.0.0.0 usesrc clientip\n", ["-db"], NOBODY),
@@ -128,6 +131,7 @@ def starts(binaries, top):
         (top / name).chmod(mode)
     (top / "nobodys/taken").mkdir()
     (top / "roots/file").write_text("")
+    (top / "roots/closed").mkdir(0o700)
     for name, config, args, wrapper in STARTS:
         # A port of its own: another program may hold the one of the cases above, which only check.
         with socket.socket() as probe:
