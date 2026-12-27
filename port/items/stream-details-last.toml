@@ -1,0 +1,25 @@
+title = "Small differences of streams: what is left"
+status = "ready"
+priority = 9
+depends_on = ["stream-details-rest", "h2-details"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/h2/"]
+subsystems = []
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Skills compare-http-exchanges (cases_timeline_*.py, timeouts.py, full_buffer.py), term-events, compare-logs. Every point was run and is repeatable unless it says otherwise.
+What a client or server sees:
+1. A head and a trailer or chunk extension line of 16328 bytes or more in one write of the server: C 502 PH, ours 200 and then PD (20 of 152 in full_buffer.py).
+2. `101` with a pipelined request, the server's data and FIN with the head: C ends with SD at once, ours with cD after `timeout client`.
+3. A rule changes the status of a real `101` to a 2xx or 1xx: C logs CD, counts the bytes of the tunnel and cli_abrt, ours `----`. A 200 made a `101` with `filter trace quiet`: C sends the head and ends, ours sends nothing.
+4. `option independent-streams`, a chunked upload which goes on after the response began (timeouts.py `random 34918000 120`, r046): sD at 2.0 s in C, 2.8 s in ours.
+5. With `-dF` or `tune.disable-fast-forward` C does not deliver the end of a long HTTP/1 response which ends with the connection (1.6 to 15 KB, every run). Find what decides how much (unread data at the FIN, which buffer) and copy it.
+6. CONNECT over HTTP/2: with data and trailers C logs CD, ours CH; with trailers only C forwards and logs `400 CD`, ours `-1 CR <NOSRV>`; with data and END_STREAM ours sends GOAWAY and closes, C does not within 2 s.
+7. DATA frames are cut elsewhere, and `%B` with a closed window is 76536 in C and 81632 in ours: C's muxes forward into each other's buffers and take what the window allows, ours reads ahead. Beside it: memory of answers behind a closed window (see slow-reader-memory).
+8. A client which sends bytes after an interim response: C ended at 1.5 s, ours at 3.5 s; seen once.
+Logs and counters:
+9. A TCP client which resets while its stream waits in the queue (`timeout queue`, nothing sent): C logs CD, ours CQ.
+10. `shutdown sessions` on TCP: extra m2, M2, s2 in term_events. random_h2_ends 7741 e7741-3, unless h2-details has done it.
+11. haterm over HTTP/2, cases_haterm_h2_random SEED=1 case 25 (short content-length, reset on a HEAD): one more hrsp_2xx and one byte less `bin` in ours.
+12. After a failed `switch-mode` to a TCP backend C's `scur` of the backend stays at 1.
+Not run: cpu_calls and the order with -d; `timeout tunnel` with an HTTP/2 server and a slow client; the ring server's connection after `shutdown sessions`; the code of a running check (0 in ours, the last in C); the status of the internal HTTP client for a response cut behind its head; which entry a full table evicts and `srvkey addr` (C differs from itself in 15 of 40: another way to compare is needed).
+"""
