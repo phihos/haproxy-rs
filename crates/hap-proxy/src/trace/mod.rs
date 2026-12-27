@@ -165,7 +165,7 @@ impl Tracer {
             settings.locked = object;
         }
         let passed =
-            (report & place.events != 0 && place.level <= settings.level).then(|| Passed {
+            (report & place.events != 0 && place.level <= settings.level).then_some(Passed {
                 sink: settings.sink,
                 verbosity: settings.verbosity,
             });
