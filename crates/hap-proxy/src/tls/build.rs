@@ -199,6 +199,10 @@ fn line(
         let Some(data) = &instance.entry.certificate else {
             return Err("a certificate which could not be loaded".to_string());
         };
+        // C sends them on a line which is not QUIC's.
+        if data.sctl.is_some() && !bind.quic_transport {
+            return Err("signed certificate timestamps ('.sctl'), which rustls cannot send".into());
+        }
         let versions = bind.tls_versions(*entry);
         instances.push(InstanceSpec {
             data,
