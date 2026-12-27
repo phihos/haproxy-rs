@@ -97,6 +97,12 @@ STARTS = [
     ("no-dev-null-quiet", "@PROXY@", ["-q", "-db"], NO_NULL),
     # An address the machine does not have: an error worth another try, which a master reports too.
     ("master-cli-address-not-local", "@PROXY@", ["-W", "-db", "-S", "192.0.2.1:18999"], []),
+    # What `-S` says of its own words.
+    ("master-cli-unknown-keyword", "@PROXY@", ["-W", "-db", "-S", "127.0.0.1:18999,frob"], []),
+    ("master-cli-keyword-suggested", "@PROXY@", ["-W", "-db", "-S", "127.0.0.1:18999,by-thread"], []),
+    ("master-cli-value-missing", "@PROXY@", ["-W", "-db", "-S", "127.0.0.1:18999,level"], []),
+    ("master-cli-address-bad", "@PROXY@", ["-W", "-db", "-S", "127.0.0.1:x"], []),
+    ("master-cli-no-directory", "@PROXY@", ["-W", "-db", "-S", "unix@@DIR@/no/socket"], []),
     ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
 ]
 
@@ -166,7 +172,7 @@ def starts(binaries, top):
             output = output.replace(str(binary).encode(), b"HAPROXY")
             if name.startswith("master-cli-"):
                 # What the worker still says when its master has gone is a race.
-                output = b"\n".join(l for l in output.split(b"\n") if b"master-socket" in l or b"Some protocols" in l)
+                output = b"\n".join(l for l in output.split(b"\n") if l.startswith(b"[ALERT]") and len(l) > 30 and b"Cannot transfer" not in l)
             seen.append((status, re.sub(rb"\(\d+\)|(?<=Process )\d+", b"(PID)", output)))
         yield name, seen
     subprocess.run(["chattr", "-a", top / "append"], check=True)
