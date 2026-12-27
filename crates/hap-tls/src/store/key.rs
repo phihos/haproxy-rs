@@ -198,12 +198,8 @@ pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey,
 /// The key of the first block that is called one, `pem_read_bio_key_legacy()`.
 fn named_key(content: &[u8], phrases: &mut dyn PassPhrases) -> Option<PrivateKey> {
     let mut reader = Reader::new(content);
-    while !reader.at_end() {
-        let block = match reader.next_block() {
-            Ok(block) => block,
-            Err(PemError::NoStartLine) => break,
-            Err(_) => continue,
-        };
+    // This one stops at the first block that cannot be read.
+    while let Ok(block) = reader.next_block() {
         if block.name.ends_with(b"PRIVATE KEY") {
             cipher_info(&block.header).ok()?;
             let header = !block.header.is_empty();
@@ -302,6 +298,8 @@ fn rsa(content: &[u8]) -> Result<(u32, Vec<u8>), DerError> {
     for _ in 0..7 {
         integer(&mut fields)?;
     }
+    fields.optional(der::SEQUENCE)?;
+    fields.end()?;
     // The public key is the SEQUENCE of the second and third INTEGER.
     let mut fields = sequence(content)?;
     integer(&mut fields)?;
@@ -513,16 +511,24 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
             integer(&mut fields)?;
             let y = fields.expect(der::INTEGER)?.whole;
             integer(&mut fields)?;
+            fields.end()?;
             (Algorithm::Dsa, bits, Some(y.to_vec()))
         }
         Format::Pkcs8 => {
             let mut fields = sequence(data)?;
-            integer(&mut fields)?;
+            let version = integer(&mut fields)?;
             let (algorithm, parameters) = Algorithm::parse(fields.enter(der::SEQUENCE)?)?;
             if matches!(algorithm, Algorithm::Ec(_)) {
                 curve_of(parameters)?;
             }
             let inner = fields.expect(der::OCTET_STRING)?.content;
+            // The attributes, and in the second version the public key.
+            fields.optional(context(0))?;
+            let public = fields.last(0x81)?;
+            fields.end()?;
+            if !(matches!(version, [0] | [1])) || version == [0] && public.is_some() {
+                return Err(DerError::WrongTag);
+            }
             match algorithm {
                 Algorithm::Rsa | Algorithm::RsaPss => {
                     let (bits, public) = rsa(inner)?;
