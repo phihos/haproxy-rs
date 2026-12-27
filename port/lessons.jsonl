@@ -167,3 +167,4 @@
 {"item": "sample-unexamined", "refusals": {"formatting differs": 1}, "lesson": "an item of three areas ends with one: give each area of the runtime sample its own item"}
 {"item": "messages-servers-rest", "refusals": {}, "lesson": "check that the script of an external check really ran: with an empty PATH both sides agreed on nothing"}
 {"item": "quic-speed", "refusals": {"formatting differs": 1}, "lesson": "growth over a few rounds is no leak yet: wait until closing connections are gone and compare the plateau with the reference"}
+{"item": "servers-reclaim", "refusals": {"formatting differs": 1}, "lesson": "where something is dropped early, ask what its absence means to each reader: no TLS client meant plain text"}

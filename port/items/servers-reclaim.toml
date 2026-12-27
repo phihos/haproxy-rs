@@ -1,5 +1,5 @@
 title = "Walks pass removed servers and backends, and their TLS clients and checks end"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["cli-servers"]
 touches = ["crates/hap-core/src/slots.rs", "crates/hap-proxy/src/server/dynamic.rs"]
