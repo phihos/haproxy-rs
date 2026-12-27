@@ -1,0 +1,15 @@
+title = "Streams with Lua filters: idle once their ends are reached, and the last differing cases"
+status = "ready"
+priority = 6
+depends_on = ["sample-filters"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/tcp/filtering.rs", "crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/stream/filtering.rs"]
+subsystems = []
+upstream = ["src/filters.c: flt_analyze_http_payload(), flt_end_analyze()", "src/stream.c: process_stream()", "src/mux_h1.c: h1_make_trailers()"]
+vtc = []
+details = """
+First a load test of ours which is lacking: each filter of compare-filters (bodies.lua, both directions), bodies of 0, 2000, 40000 and 200000 bytes, HTTP/1, HTTP/2 and mode tcp, 4 threads, 100 clients which end in every way (complete, abort, half-close, stall, never read), servers too, timeouts of 1 s. Once the clients are gone and the timeouts have passed the process uses no CPU, holds no stream (`show sess`) and its memory stays level over three rounds. Find what does not come to rest and correct it: a stream which waits is woken by an event or a time, never by itself.
+Then what sample-filters left; the figure is random_filters.py, 100 cases of an unused seed: 4 of 100 differ with seed 71900.
+615243 case 29 (`limit 7 both`, chunked request with a trailer field): the reference answers 200, ours 500 `IH` since the emulation of a trailer passed in part (Body::torn): ours comes to the partial trailer in a write where C does not.
+6100 cases 37, 76, 86: C makes more `forward=0` calls for the response. 88100 case 94: chunk framing of a request which a 500 cuts off. 51737 cases 54, 80, 87, 93, 98 and 424242 cases 28, 40, 62: not sorted.
+FastCGI STDIN record boundaries and HEAD with `remove`: not looked at. `msg:may_recv()` after response headers with a full buffer: false in C, true here. HTTP/2 and HTTP/3 requests: held bytes are not taken off the room of a read.
+"""
