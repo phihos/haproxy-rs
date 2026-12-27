@@ -314,6 +314,8 @@ pub struct Mux {
     purge: Queue,
     /// Streams forgotten so far.
     freed: u64,
+    /// How much of the connection's credit [`Mux::take_sent`] has told of.
+    told: u64,
     events: Queue,
     /// MAX_DATA, MAX_STREAM_DATA and MAX_STREAMS frames to send, by number.
     control: VecDeque<(u64, send::Control)>,
@@ -374,6 +376,7 @@ impl Mux {
             room_waiters: Queue::default(),
             purge: Queue::default(),
             freed: 0,
+            told: 0,
             events: Queue::default(),
             control: VecDeque::new(),
             control_count: 0,

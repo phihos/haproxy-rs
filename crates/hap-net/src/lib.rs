@@ -36,7 +36,7 @@ pub use listen::{
     BindOptions, Endpoint, ErrorFlags, Receiver, Status, Suspended, bind_receiver,
     listener_backlog, not_bound, rebind, unix_name,
 };
-pub use meter::{Meter, total_sent};
+pub use meter::{Meter, count_sent, sent_rate, total_sent};
 pub use netscaler::{CipHeader, parse_netscaler_cip, recv_netscaler_cip};
 pub use options::{Probe, SocketOptions, TcpInfo, is_local};
 pub use proxy::{ProxyError, ProxyHeader, Tlv, parse_proxy, recv_proxy, tlv};

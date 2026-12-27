@@ -241,6 +241,14 @@ impl Mux {
         }
     }
 
+    /// The bytes of streams which have left for the first time since this was
+    /// last asked: what C counts as sent (`qcm_ctrl_send()`).
+    pub fn take_sent(&mut self) -> u64 {
+        let more = self.credit.real - self.told;
+        self.told = self.credit.real;
+        more
+    }
+
     /// How many streams have been forgotten. When it grows, the application
     /// drops what it keeps for those which [`Self::has`] no more.
     pub fn freed(&self) -> u64 {

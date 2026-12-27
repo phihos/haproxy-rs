@@ -160,6 +160,7 @@ pub(super) fn transmit<H: hap_quic::connection::Host>(
             }
         }
         out.extend(datagrams);
+        hap_net::count_sent(quic.streams().take_sent() as usize);
         // What left may have ended streams, which the peer is then allowed
         // more of (`qcc_io_cb()`: send, then purge).
         let mux = quic.streams();

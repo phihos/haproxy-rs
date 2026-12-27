@@ -215,12 +215,20 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
     );
     put!(out, text);
     // The bytes of each thread and tasks are not counted.
+    // As the Ethernet frames of the largest segments carry them.
+    let bits = hap_net::sent_rate() * 8 * 1538 / 1448;
+    let (scale, unit) = match bits {
+        1_000_000_000.. => (1e9, 'G'),
+        1_000_000.. => (1e6, 'M'),
+        _ => (1e3, 'k'),
+    };
     let used = shared.splicing.pipes.used();
     let made = used + shared.splicing.pipes.free();
     let text = format!(
         "current conns = {connections}; current pipes = {used}/{made}; conn rate = {}/sec; \
-         bit rate = 0.000 kbps<br>\nRunning tasks: 0/0 (0 niced); idle = 100 %<br>\n",
+         bit rate = {:.3} {unit}bps<br>\nRunning tasks: 0/0 (0 niced); idle = 100 %<br>\n",
         totals.conn_rate.now.read(shared.clock.now()),
+        bits as f64 / scale,
     );
     put!(out, text, LEGEND);
 

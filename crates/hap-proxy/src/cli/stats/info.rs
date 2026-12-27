@@ -255,7 +255,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     );
     let spliced = shared.splicing.total_bytes();
     set(inf::TOTAL_SPLICED_BYTES_OUT, Field::u64(GAUGE, spliced));
-    set(inf::BYTES_OUT_RATE, Field::u64(RATE, 0));
+    set(inf::BYTES_OUT_RATE, Field::u64(RATE, hap_net::sent_rate()));
     set(
         inf::DEBUG_COMMANDS_ISSUED,
         Field::u32(GAUGE, load(&shared.debug_commands)),

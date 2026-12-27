@@ -232,6 +232,7 @@ pub(super) fn fill(mux: &mut Mux, out: &mut Vec<u8>, frame: &mut Vec<u8>, bufsiz
             mux.acked(record);
         }
     }
+    hap_net::count_sent(mux.take_sent() as usize);
     out.len() != start
 }
 
