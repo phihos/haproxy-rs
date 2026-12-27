@@ -212,6 +212,14 @@ picks one of three queues by chance.
 - Instructions instead of seconds: `valgrind --tool=lackey --basic-counts=yes`, ended with SIGINT, prints
   `guest instrs`; run once with few and once with many commands and take the difference. callgrind and cachegrind
   write nothing here, as haproxy lowers the descriptor limit below their output file.
+- Where the time goes, with no perf here: a release build with `CARGO_PROFILE_RELEASE_DEBUG=1
+  CARGO_PROFILE_RELEASE_STRIP=none` (13 minutes on a shared machine: start it first), then one gdb attached to the
+  loaded process with `handle SIGINT stop print nopass` and a hundred times `-ex continue -ex 'thread apply all
+  bt 45'`, while the driver sends it SIGINT every 0.1 s. Count the frames of the stacks; samples lean towards the
+  ends of system calls. `strace -f -c` of both, stopped by a signal to haproxy and not to strace, shows first
+  whether the calls differ at all.
+- Started as root haproxy chroots into an empty directory: what a file of the system is read for late (time zones)
+  is not found, though the same run as another user finds it.
 
 ## Compression and other filters that change bytes
 
