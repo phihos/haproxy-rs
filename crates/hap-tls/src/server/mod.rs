@@ -18,7 +18,7 @@ mod select;
 mod tests;
 pub(crate) mod verify;
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustls::crypto::CryptoProvider;
@@ -46,6 +46,9 @@ pub use keys::Keys;
 pub use resume::{ContextId, Sessions, TicketKeys};
 pub use select::Kind;
 pub use verify::{Found, Outcome, Verification};
+
+/// What `tune.ssl.cachesize` is when it is not set.
+const EARLY_SESSIONS: usize = 20000;
 
 /// The suites of OpenSSL without `ciphersuites`.
 const DEFAULT_SUITES: &[u8] =
@@ -324,6 +327,9 @@ pub struct Server {
     early_data: Option<u32>,
     generator: Option<Generator>,
     sessions: Arc<Sessions>,
+    /// Where those of early data are with `tune.ssl.cachesize 0`: OpenSSL
+    /// takes it with tickets, rustls only with a session which is kept.
+    early_sessions: OnceLock<Arc<Sessions>>,
     ticket_keys: Arc<TicketKeys>,
 }
 
@@ -986,6 +992,7 @@ impl Server {
             early_data: spec.early_data,
             generator: spec.generator,
             sessions: spec.sessions,
+            early_sessions: OnceLock::new(),
             ticket_keys: spec.ticket_keys,
         })
     }
@@ -1377,16 +1384,23 @@ impl Server {
         // data only with sessions which it keeps in the cache.
         let early = self
             .early_data
-            .filter(|_| speaks_tls13(context) && self.sessions.size() > 0)
+            .filter(|_| speaks_tls13(context))
             .zip(received.and_then(crate::hello::client_hello))
             .filter(|(_, hello)| crate::hello::offers_tls13(hello));
         if let Some((most, _)) = &early {
             // QUIC has its own limit: the flow control of the streams.
             config.max_early_data_size = if quic { u32::MAX } else { *most };
         }
-        let last = (quic && !context.tickets).then(|| resume::Last::new(self.sessions.clone()));
+        let sessions = if early.is_some() && self.sessions.size() == 0 {
+            let lifetime = self.sessions.lifetime();
+            let made = || Arc::new(Sessions::new(EARLY_SESSIONS, lifetime));
+            self.early_sessions.get_or_init(made).clone()
+        } else {
+            self.sessions.clone()
+        };
+        let last = (quic && !context.tickets).then(|| resume::Last::new(sessions.clone()));
         config.session_storage = Arc::new(resume::View {
-            sessions: self.sessions.clone(),
+            sessions: sessions.clone(),
             kept: kept.clone(),
             allowed: allowed.clone(),
             early_age: early
@@ -1415,7 +1429,7 @@ impl Server {
             };
             // One of another context is passed over before that shows.
             let known = crate::hello::offered_sessions(&hello).into_iter().any(|o| {
-                let cached = self.sessions.get(o).and_then(|s| kept.open(&s));
+                let cached = sessions.get(o).and_then(|s| kept.open(&s));
                 cached.is_some() || tickets.decrypt(o).is_some()
             });
             if known {
