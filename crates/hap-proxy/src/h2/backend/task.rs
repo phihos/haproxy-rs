@@ -13,10 +13,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
+use super::super::ReadTurn;
 use super::super::conn::{Config, Conn, ErrorCode, Link, Phase};
 use super::super::demux::{Demux, Events, Parsing};
 use super::super::ping::{Expiry, Ping};
 use super::State;
+use crate::h1::back_of_queue;
 use crate::runtime::counters::h2;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
@@ -479,6 +481,8 @@ pub(super) fn flush_counts(shared: &Shared, link: &Link) {
 enum Event {
     Read(usize),
     Wrote(usize),
+    /// The other tasks of the thread had their turn since the last read.
+    Turn,
     Woken,
     Claimed(Option<Claim>),
     TimedOut,
@@ -514,6 +518,7 @@ async fn run(
     // (`idle-ping`), and whether something happened that sets this anew.
     let mut ping_at: Option<Instant> = None;
     let mut active = true;
+    let mut reads = ReadTurn::default();
     loop {
         let mut events = Events::default();
         let (mut parked, closed) = {
@@ -523,6 +528,7 @@ async fn run(
             conn.discard_output();
             let running = conn.phase < Phase::Error;
             demux.run(conn, &parsing, closed, &mut events);
+            reads.looked_at(demux.in_progress());
             if closed && running && !demux.held_up {
                 conn.note_end(demux.in_progress());
             }
@@ -589,7 +595,10 @@ async fn run(
         } else {
             stalled = None;
         }
-        let reading = !closed && demux.buffer.len() < limit && link.borrow().phase < Phase::Error;
+        let reading = !closed
+            && !reads.spent
+            && demux.buffer.len() < limit
+            && link.borrow().phase < Phase::Error;
         demux
             .buffer
             .reserve(limit.saturating_sub(demux.buffer.len()));
@@ -607,7 +616,8 @@ async fn run(
                 }))
             }
             () = wake.notified() => Event::Woken,
-            () = yield_now(), if events.yielded => Event::Woken,
+            () = yield_now(), if events.yielded && !reads.spent => Event::Woken,
+            () = back_of_queue(), if reads.spent => Event::Turn,
             read = limited.read_buf(&mut demux.buffer), if reading => {
                 if let Err(error) = &read {
                     let mut conn = link.borrow_mut();
@@ -656,7 +666,11 @@ async fn run(
                 server.unlist();
                 forget(&server, &link, &mut parked);
             }
-            Event::Read(_) => active = true,
+            Event::Read(_) => {
+                active = true;
+                reads.fresh = true;
+            }
+            Event::Turn => reads = ReadTurn::default(),
             Event::Woken => {}
             Event::Wrote(0) => {
                 // Reading goes on to the end or an error of the socket: what

@@ -1,7 +1,7 @@
 """How long newcomers wait on a thread which has work: a new HTTP/1 and HTTP/2 connection, a new TLS one, a command on
 the stats socket and a health check, while other clients keep the proxy at work.
 
-    busyload.py BINARY ORIGIN [--kind h2,h1,pipe,down,up,tls] [--conns 20] [--batch 10] [--threads 1] [--seconds 10]
+    busyload.py BINARY ORIGIN [--kind h2,h1,pipe,down,up,tcp,tls] [--conns 20] [--batch 10] [--threads 1] [--seconds 10]
 
 ORIGIN is a haproxy (the reference) which serves as the server of the transfers (`mode haterm`). One proxy per kind, so
 kinds do not disturb each other. Prints median and longest waiting time in ms per newcomer, the processor time of the
@@ -60,8 +60,11 @@ def busy(kind, port, conns, batch, stop, done):
                 if ev & select.EPOLLIN:
                     data = c['s'].recv(262144)
                     if not data: ep.unregister(fd); continue
-                    got += len(data)
-                    if kind in ('h1', 'pipe'):
+                    if kind not in ('h1', 'pipe'):
+                        got += len(data)
+                    else:
+                        # Answers instead of bytes.
+                        got += data.count(b'HTTP/1.1 200')
                         c['owed'] -= data.count(b'HTTP/1.1 200')
                         if c['owed'] <= 0 and not len(c['out']): ep.modify(fd, select.EPOLLIN | select.EPOLLOUT)
                 if ev & select.EPOLLOUT:
@@ -73,7 +76,7 @@ def busy(kind, port, conns, batch, stop, done):
                             if c['owed'] > 0: ep.modify(fd, select.EPOLLIN); continue
                             n = batch if kind == 'pipe' else 1
                             c['out'] = memoryview(get * n); c['owed'] = n
-                        elif kind == 'down':
+                        elif kind in ('down', 'tcp'):
                             if c['owed']: ep.modify(fd, select.EPOLLIN); continue
                             c['owed'] = 1
                             c['out'] = memoryview(b'GET /?s=%d HTTP/1.1\r\nHost: a\r\n\r\n' % (1 << 40))
@@ -107,13 +110,31 @@ def checks(listener, times):
         times.append((t, (time.time() - t) * 1000))
         s.close()
 
+def answered(s, h2):
+    """Reads until the answer begins: over HTTP/2 its HEADERS, not the SETTINGS which come at once."""
+    data = b''
+    while True:
+        more = s.recv(65536)
+        if not more:
+            raise OSError('closed')
+        data += more
+        if not h2:
+            return
+        while len(data) >= 9:
+            end = 9 + int.from_bytes(data[:3], 'big')
+            if data[3] == 1:
+                return
+            if len(data) < end:
+                break
+            data = data[end:]
+
 def waited(address, send, ctx=None):
     t = time.time()
     try:
         s = socket.socket(socket.AF_UNIX) if isinstance(address, str) else socket.socket()
         s.settimeout(20); s.connect(address)
         if ctx: s = ctx.wrap_socket(s)
-        s.sendall(send); s.recv(9)
+        s.sendall(send); answered(s, send.startswith(PREFACE))
         s.close()
     except (TimeoutError, OSError):
         return 20000.0
@@ -130,7 +151,7 @@ def pem(directory):
     return directory + '/pem'
 
 def run(a, kind, origin_port, crt, directory):
-    ports = [port_of() for _ in range(3)]
+    ports = [port_of() for _ in range(4)]
     listener = socket.socket(); listener.bind(('127.0.0.1', 0)); listener.listen(128)
     stats = directory + '/sock'
     config = f'''global
@@ -152,6 +173,10 @@ frontend tls
   http-request return status 200
 backend origin
   server o 127.0.0.1:{origin_port}
+listen t
+  mode tcp
+  bind 127.0.0.1:{ports[3]}
+  server o 127.0.0.1:{origin_port}
 backend checked
   option httpchk
   server c 127.0.0.1:{listener.getsockname()[1]} check inter 200
@@ -166,7 +191,7 @@ backend checked
         listening(ports[2], proxy)
         time.sleep(.3)
         stop = multiprocessing.Value('b', 0, lock=False); done = multiprocessing.Value('q', 0)
-        port = ports[1] if kind == 'h2' else ports[2] if kind == 'tls' else ports[0]
+        port = ports[1] if kind == 'h2' else ports[2] if kind == 'tls' else ports[3] if kind == 'tcp' else ports[0]
         if kind != 'idle' and a.conns:
             n = min(2, a.conns)
             workers = [multiprocessing.Process(target=busy, args=(kind, port, a.conns // n, a.batch, stop, done),
@@ -195,7 +220,9 @@ backend checked
         for name, r in results.items():
             r.sort()
             line += f' | {name} {r[len(r) // 2]:.0f}/{r[-1]:.0f} n={len(r)}' if r else f' | {name} none'
-        if kind in ('down', 'up'):
+        if kind in ('h1', 'pipe'):
+            line += f' | {rate:.0f} requests/s'
+        elif kind in ('down', 'up', 'tcp', 'h2'):
             line += f' | {rate / 1e6:.0f} MB/s'
         elif kind == 'tls':
             line += f' | {rate:.0f} handshakes/s'
@@ -209,7 +236,7 @@ backend checked
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('binary'); p.add_argument('origin')
-    p.add_argument('--kind', default='idle,h2,h1,pipe,down,up,tls')
+    p.add_argument('--kind', default='idle,h2,h1,pipe,down,up,tcp,tls')
     p.add_argument('--conns', type=int, default=20)
     p.add_argument('--batch', type=int, default=10, help='requests per write of an HTTP/2 or pipelining client')
     p.add_argument('--threads', type=int, default=1)

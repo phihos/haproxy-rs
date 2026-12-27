@@ -99,6 +99,23 @@ the table and the log. A keyword which `-c` takes is not one which acts: a thres
 and `term_events` too, add them to the log format and ask `show stat`; the reference itself varies the order of log lines
 of two connections now and then, so run a lone difference again.
 
+## Waiting times under load
+
+```sh
+S=.claude/skills/compare-http-exchanges/scripts
+.claude/skills/catch-up/quiet.sh python3 -B $S/busyload.py BINARY REF/haproxy [--kind h1,down] [--conns 20]
+```
+
+`busyload.py` keeps a proxy at work with one kind of client at a time and measures how long new connections (HTTP/1,
+HTTP/2, TLS), a CLI command and a health check wait for their answer, with the work done beside it. Run builds in turns
+under `quiet.sh`, the reference among them: on a loaded machine the figures move by a factor of ten. Its clients use
+processor time too, so read the proxy's `cpu` column: well below 100 % says that the clients or the machine were the
+limit. An HTTP/2 newcomer must wait for the HEADERS of its answer; the SETTINGS come at once and tell nothing.
+Where the time of a thread goes: time each poll in `watchdog::Moving` behind an environment variable (a throwaway
+patch) and sum it by the type of the task. A task which reads until there is nothing left shows as few long polls.
+A change which makes tasks give up their turn costs throughput: measure MB/s with one connection and with many, and
+remember that a read behind `biased; .. ready(())` must not wait for a turn (`Reader::fill_now`).
+
 ## HTTP/2 from clients
 
 ```sh

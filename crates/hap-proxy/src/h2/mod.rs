@@ -322,12 +322,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     let mut pinged = false;
     // `silent-drop` has put the socket in repair mode.
     let mut repaired = false;
-    // C: `h2_io_cb` reads once per wakeup, and again while that ends within a
-    // frame (`h2_process`, `extra_reads`). What has arrived since waits until
-    // the other tasks had their turn and the sockets were looked at.
-    let mut read_this_turn = false;
-    let mut extra_reads = EXTRA_READS;
-    let mut just_read = false;
+    let mut reads = ReadTurn::default();
     let turned = !mute
         && loop {
             let mut events = Events::default();
@@ -339,13 +334,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 }
                 let running = conn.phase < Phase::Error;
                 demux.run(conn, &parsing, closed, &mut events);
-                if std::mem::take(&mut just_read) {
-                    if demux.in_progress() && extra_reads > 0 {
-                        extra_reads -= 1;
-                    } else {
-                        read_this_turn = true;
-                    }
-                }
+                reads.looked_at(demux.in_progress());
                 // What the end of the input was to the multiplexer, ahead of
                 // any GOAWAY of ours.
                 events.term = conn.term;
@@ -476,7 +465,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
             }
             flush_counts(&shared, session.frontend, &link);
             let reading = !closed
-                && !read_this_turn
+                && !reads.spent
                 && demux.buffer.len() < limit
                 && link.borrow().phase < Phase::Error;
             let writing = written < output.len();
@@ -491,8 +480,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
                 () = wake.notified() => Event::Woken,
                 // Frames are left over: the rest of the thread gets a turn first.
-                () = yield_now(), if events.yielded && !read_this_turn => Event::Woken,
-                () = back_of_queue(), if read_this_turn => Event::Turn,
+                () = yield_now(), if events.yielded && !reads.spent => Event::Woken,
+                () = back_of_queue(), if reads.spent => Event::Turn,
                 read = limited.read_buf(&mut demux.buffer), if reading => {
                     if read.is_err() {
                         link.borrow_mut().broken = true;
@@ -518,12 +507,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 }
                 Event::Read(_) => {
                     looks = true;
-                    just_read = true;
+                    reads.fresh = true;
                 }
-                Event::Turn => {
-                    read_this_turn = false;
-                    extra_reads = EXTRA_READS;
-                }
+                Event::Turn => reads = ReadTurn::default(),
                 Event::Woken => {}
                 // The channel goes with the process.
                 Event::Stopping(open) => {
@@ -638,8 +624,41 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     }
 }
 
-/// The reads beyond the first one of a turn.
-const EXTRA_READS: u32 = 12;
+/// The reads of one turn of a connection's task. C's `h2_io_cb` reads once per
+/// wakeup, and again while that ends within a frame (`h2_process`,
+/// `extra_reads`): what has arrived since waits until the others had their turn.
+struct ReadTurn {
+    /// A read has not been looked at yet.
+    fresh: bool,
+    /// Nothing more is read before the others had their turn.
+    spent: bool,
+    /// The reads which may still follow one that ends within a frame.
+    extra: u32,
+}
+
+impl Default for ReadTurn {
+    fn default() -> ReadTurn {
+        ReadTurn {
+            fresh: false,
+            spent: false,
+            extra: 12,
+        }
+    }
+}
+
+impl ReadTurn {
+    /// The demultiplexer has been over what there is, and is `within` a frame
+    /// or not.
+    fn looked_at(&mut self, within: bool) {
+        if std::mem::take(&mut self.fresh) {
+            if within && self.extra > 0 {
+                self.extra -= 1;
+            } else {
+                self.spent = true;
+            }
+        }
+    }
+}
 
 /// `idle-ping` of the `bind` line the session came in by.
 fn bind_ping(shared: &Shared, session: &Session) -> Ping {

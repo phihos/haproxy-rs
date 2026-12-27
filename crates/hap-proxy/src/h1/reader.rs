@@ -19,6 +19,19 @@ const SMALL_REST: usize = 128;
 /// fills a message, and leaves nothing behind for one of its own.
 const READ_OVERHEAD: usize = BUFFER_HEADER + 16;
 
+/// How many buffers a connection reads before the others get their turn.
+const TURN_READS: usize = 4;
+
+fn turn_reads() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("HAPTURN")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(TURN_READS)
+    })
+}
+
 /// Why nothing more came.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadError {
@@ -37,9 +50,9 @@ pub struct Reader<R> {
     most: usize,
     /// Bytes taken from the front since the buffer was last empty.
     taken: usize,
-    /// The last read took about all there was room for, so more is likely
-    /// there: the next one waits for its turn.
-    busy: bool,
+    /// What the reads have brought since the others last had a turn or there
+    /// was not about a full read to be had.
+    held: usize,
     /// The error of the system which a read ended with.
     errno: Option<i32>,
     /// A read has found that the peer sends nothing more.
@@ -58,7 +71,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             capacity,
             most: capacity,
             taken: 0,
-            busy: false,
+            held: 0,
             errno: None,
             ended: false,
             glitched: Glitched::Tolerated,
@@ -122,10 +135,22 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// Reads once into the free room of the buffer and returns how much came.
     /// Cancelling it loses nothing.
     ///
-    /// C reads once for each wakeup of a connection (`h1_io_cb`). After a read
-    /// which filled most of its room, the other tasks of the thread get their
-    /// turn and the sockets are looked at before the next one.
+    /// C reads once for each wakeup of a connection (`h1_io_cb`). Here, after
+    /// [`TURN_READS`] buffers' worth of reads which filled most of their room,
+    /// the other tasks of the thread get their turn before the next one.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {
+        // Asked once: where another event cancels the wait, the task goes on
+        // with that one, and a second wait could be cancelled for ever.
+        if self.held >= self.capacity.saturating_mul(turn_reads()) {
+            self.held = 0;
+            back_of_queue().await;
+        }
+        self.fill_now().await
+    }
+
+    /// [`Reader::fill`] for who only takes what is there, without waiting: no
+    /// turn of others comes first.
+    pub async fn fill_now(&mut self) -> Result<usize, ReadError> {
         if self.glitched == Glitched::Fails {
             return Err(ReadError::Failed);
         }
@@ -138,10 +163,6 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             // The parser refuses a full buffer it cannot use; wait for ever
             // rather than spin.
             std::future::pending::<()>().await;
-        }
-        if self.busy {
-            back_of_queue().await;
-            self.busy = false;
         }
         let rest = self.buffer.len();
         self.buffer.reserve(room.min(self.capacity));
@@ -157,7 +178,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                     self.taken = 0;
                 }
                 self.heard = Instant::now();
-                self.busy = n > room / 2;
+                self.held = if n > room / 2 { self.held + n } else { 0 };
                 Ok(n)
             }
             Err(error) => {
@@ -220,4 +241,43 @@ pub async fn write_all<W: AsyncWrite + Unpin>(
         data = &data[written..];
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use super::*;
+
+    #[test]
+    fn a_long_run_of_full_reads_gives_up_the_turn() {
+        let data = vec![b'a'; 100_000];
+        let mut reader = Reader::new(data.as_slice(), 1000);
+        let mut context = Context::from_waker(Waker::noop());
+        let mut reads = 0;
+        loop {
+            reader.consume(reader.buffer.len());
+            match pin!(reader.fill()).poll(&mut context) {
+                Poll::Ready(read) => assert!(read.is_ok()),
+                Poll::Pending => break,
+            }
+            reads += 1;
+            assert!(reads < 100, "never let go");
+        }
+        assert!(reads >= TURN_READS);
+        // Given up once: the wait which was cancelled is not asked for again.
+        assert!(pin!(reader.fill()).poll(&mut context).is_ready());
+    }
+
+    #[test]
+    fn taking_what_is_there_does_not_wait() {
+        let data = vec![b'a'; 100_000];
+        let mut reader = Reader::new(data.as_slice(), 1000);
+        let mut context = Context::from_waker(Waker::noop());
+        for _ in 0..20 {
+            reader.consume(reader.buffer.len());
+            assert!(pin!(reader.fill_now()).poll(&mut context).is_ready());
+        }
+    }
 }

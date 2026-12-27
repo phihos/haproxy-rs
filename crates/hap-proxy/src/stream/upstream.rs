@@ -202,7 +202,7 @@ impl Source<'_> {
         reader.read_at_most(room - rest);
         let read = tokio::select! {
             biased;
-            read = reader.fill() => read,
+            read = reader.fill_now() => read,
             () = std::future::ready(()) => return true,
         };
         read.is_ok()

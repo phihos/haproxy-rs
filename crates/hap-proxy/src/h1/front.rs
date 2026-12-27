@@ -163,7 +163,7 @@ impl Front {
         loop {
             let read = tokio::select! {
                 biased;
-                read = self.reader.fill() => read,
+                read = self.reader.fill_now() => read,
                 () = std::future::ready(()) => return None,
             };
             match read {
@@ -267,7 +267,7 @@ impl Client for Front {
         // Without waiting for it.
         tokio::select! {
             biased;
-            _ = self.reader.fill() => {}
+            _ = self.reader.fill_now() => {}
             () = std::future::ready(()) => {}
         }
         if !self.reader.buffer.is_empty() {
@@ -383,7 +383,7 @@ impl Request for H1Request<'_> {
         {
             tokio::select! {
                 biased;
-                read = self.reader.fill() => match read {
+                read = self.reader.fill_now() => match read {
                     Ok(n) => self.read = self.read.max(n),
                     Err(ReadError::Failed) => return Err(RequestError::Reset),
                     Err(ReadError::Closed | ReadError::TimedOut) => {}
