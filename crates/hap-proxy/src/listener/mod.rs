@@ -84,7 +84,10 @@ impl Counts {
             // limit of the CLI's frontend.
             Owner::Forward { section, .. } => {
                 let section = &shared.logs.forward_sections[section];
-                let frontend = Count::take(&section.connections, section.proxy.max_conn)?;
+                let frontend = Count::take(
+                    &section.connections,
+                    section.max_conn.load(Ordering::Relaxed),
+                )?;
                 let limit = shared.max_connections.load(Ordering::Relaxed);
                 (frontend, Some(Count::take(&shared.connections, limit)?))
             }

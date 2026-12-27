@@ -224,11 +224,17 @@ pub(crate) fn suspend_listener(shared: &Shared, at: usize) -> bool {
     true
 }
 
-/// `shutdown frontend` of `GLOBAL`: every socket of the command line but the
-/// master's goes, and nothing is said.
-pub(crate) fn stop_cli(shared: &Shared) {
-    shared.cli_stopped.store(true, Ordering::Release);
-    for at in listeners_of(shared, Member::Cli) {
+/// `shutdown frontend` of a frontend which is no proxy of the list, `GLOBAL`
+/// or a `log-forward` section: every socket of it goes, but the master's.
+pub(crate) fn stop_member(shared: &Shared, member: Member) {
+    match member {
+        Member::Cli => shared.cli_stopped.store(true, Ordering::Release),
+        Member::Forward(at) => shared.logs.forward_sections[at]
+            .stopped
+            .store(true, Ordering::Release),
+        Member::Proxy(_) | Member::Peers(_) => return,
+    }
+    for at in listeners_of(shared, member) {
         if !is_unstoppable(shared, at) {
             suspend_socket(shared, at);
             shared.listeners[at]
@@ -238,22 +244,41 @@ pub(crate) fn stop_cli(shared: &Shared) {
         }
     }
     wake(shared);
+    // C says it of a section as of any proxy with a listener, not of `GLOBAL`.
+    if let Member::Forward(at) = member
+        && listeners_of(shared, member).next().is_some()
+    {
+        let section = &shared.logs.forward_sections[at];
+        let message = [
+            &b"Proxy "[..],
+            name(shared, member),
+            format!(
+                " stopped (cumulated conns: FE: {}, BE: 0).",
+                section.accepted.load(Ordering::Relaxed)
+            )
+            .as_bytes(),
+        ]
+        .concat();
+        // Not to its `log` lines, which are for what it forwards.
+        tell(shared, "WARNING", &message);
+        shared.warnings.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
-/// `disable frontend` of `GLOBAL`. False if a socket would not stop.
-pub(crate) fn suspend_cli(shared: &Shared) -> bool {
+/// `disable frontend` of such a one. False if a socket would not stop.
+pub(crate) fn suspend_member(shared: &Shared, member: Member) -> bool {
     let mut all = true;
-    for at in listeners_of(shared, Member::Cli) {
+    for at in listeners_of(shared, member) {
         all &= suspend_listener(shared, at);
     }
     wake(shared);
     all
 }
 
-/// `enable frontend` of `GLOBAL`. False if a socket could not be resumed.
-pub(crate) fn resume_cli(shared: &Shared) -> bool {
+/// `enable frontend` of such a one. False if a socket could not be resumed.
+pub(crate) fn resume_member(shared: &Shared, member: Member) -> bool {
     let mut all = true;
-    for at in listeners_of(shared, Member::Cli) {
+    for at in listeners_of(shared, member) {
         all &= resume_listener(shared, at);
     }
     wake(shared);

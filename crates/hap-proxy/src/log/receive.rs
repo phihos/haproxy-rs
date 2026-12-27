@@ -37,6 +37,10 @@ pub(crate) struct Section {
     pub accepted: AtomicU64,
     /// Every listener of it is paused.
     pub paused: AtomicBool,
+    /// `shutdown frontend` has stopped it.
+    pub stopped: AtomicBool,
+    /// `maxconn`, which `set maxconn frontend` changes.
+    pub max_conn: AtomicU32,
 }
 
 impl Section {
@@ -48,6 +52,8 @@ impl Section {
     pub(super) fn new(section: LogForward, targets: impl Fn(&[Logger]) -> Vec<Target>) -> Section {
         Section {
             targets: targets(&section.proxy.logging.loggers),
+            max_conn: AtomicU32::new(section.proxy.max_conn),
+            stopped: AtomicBool::new(false),
             proxy: section.proxy,
             host: section.host,
             connections: Arc::default(),

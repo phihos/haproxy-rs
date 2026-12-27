@@ -10,6 +10,7 @@ use hap_core::number::atol;
 
 use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
 use crate::log;
+use crate::runtime::control::Member;
 use crate::runtime::{NO_CONNECTION, Shared, Status, control};
 
 pub(super) const COMMANDS: &[Command] = &[
@@ -144,6 +145,8 @@ fn kind(proxy: &Proxy) -> &'static str {
 enum Frontend {
     Cli,
     Proxy(usize),
+    /// A `log-forward` section.
+    Forward(usize),
 }
 
 /// `cli_find_frontend`. `GLOBAL` has no name here, but the number 0, which is
@@ -158,10 +161,40 @@ fn frontend(client: &Client, name: &[u8]) -> Result<Frontend, Reply> {
     {
         return Ok(Frontend::Cli);
     }
-    let found = find(&client.shared, name, Caps::FE);
-    found
-        .map(Frontend::Proxy)
+    if let Some(at) = find(&client.shared, name, Caps::FE) {
+        return Ok(Frontend::Proxy(at));
+    }
+    // A `log-forward` section is a frontend too, by name and by number.
+    let number = name.strip_prefix(b"#").map(atoi);
+    let sections = &client.shared.logs.forward_sections;
+    sections
+        .iter()
+        .position(|section| match number {
+            Some(number) => i64::from(section.proxy.uuid) == i64::from(number),
+            None => section.proxy.name == name,
+        })
+        .map(Frontend::Forward)
         .ok_or_else(|| error("No such frontend.\n"))
+}
+
+/// What `disable`, `enable` and `shutdown` ask of a frontend which is no proxy
+/// of the list: its sockets and whether it is stopped or paused.
+fn member(shared: &Shared, found: Frontend) -> (Member, bool, bool) {
+    match found {
+        Frontend::Forward(at) => {
+            let section = &shared.logs.forward_sections[at];
+            (
+                Member::Forward(at),
+                section.stopped.load(Ordering::Acquire),
+                section.paused.load(Ordering::Acquire),
+            )
+        }
+        _ => (
+            Member::Cli,
+            shared.cli_stopped.load(Ordering::Acquire),
+            shared.cli_paused.load(Ordering::Acquire),
+        ),
+    }
 }
 
 const DISABLE_STOPPED: &str = "Frontend was previously shut down, cannot disable.\n";
@@ -196,14 +229,14 @@ fn disable(client: &mut Client, args: &Args<'_>) -> Answer {
     let shared = &client.shared;
     let at = match found {
         Frontend::Proxy(at) => at,
-        Frontend::Cli if shared.cli_stopped.load(Ordering::Acquire) => {
-            return Ok(notice(DISABLE_STOPPED));
+        other => {
+            return match member(shared, other) {
+                (_, true, _) => Ok(notice(DISABLE_STOPPED)),
+                (_, _, true) => Ok(notice("All sockets are already disabled.\n")),
+                (member, ..) if control::suspend_member(shared, member) => Ok(Reply::Silent),
+                _ => Err(error(DISABLE_FAILED)),
+            };
         }
-        Frontend::Cli if shared.cli_paused.load(Ordering::Acquire) => {
-            return Ok(notice("All sockets are already disabled.\n"));
-        }
-        Frontend::Cli if control::suspend_cli(shared) => return Ok(Reply::Silent),
-        Frontend::Cli => return Err(error(DISABLE_FAILED)),
     };
     if stopped(shared, at) {
         return Ok(notice(DISABLE_STOPPED));
@@ -239,14 +272,14 @@ fn enable(client: &mut Client, args: &Args<'_>) -> Answer {
     let shared = &client.shared;
     let at = match found {
         Frontend::Proxy(at) => at,
-        Frontend::Cli if shared.cli_stopped.load(Ordering::Acquire) => {
-            return Err(error(ENABLE_STOPPED));
+        other => {
+            return match member(shared, other) {
+                (_, true, _) => Err(error(ENABLE_STOPPED)),
+                (_, _, false) => Ok(notice("All sockets are already enabled.\n")),
+                (member, ..) if control::resume_member(shared, member) => Ok(Reply::Silent),
+                _ => Err(error(ENABLE_FAILED)),
+            };
         }
-        Frontend::Cli if !shared.cli_paused.load(Ordering::Acquire) => {
-            return Ok(notice("All sockets are already enabled.\n"));
-        }
-        Frontend::Cli if control::resume_cli(shared) => return Ok(Reply::Silent),
-        Frontend::Cli => return Err(error(ENABLE_FAILED)),
     };
     if stopped(shared, at) {
         return Err(error(ENABLE_STOPPED));
@@ -312,14 +345,14 @@ fn shutdown(client: &mut Client, args: &Args<'_>) -> Answer {
     let shared = &client.shared;
     let gone = match found {
         Frontend::Proxy(at) => stopped(shared, at),
-        Frontend::Cli => shared.cli_stopped.load(Ordering::Acquire),
+        other => member(shared, other).1,
     };
     if gone {
         return Ok(notice("Frontend was already shut down.\n"));
     }
     match found {
         Frontend::Proxy(at) => stop(shared, at),
-        Frontend::Cli => control::stop_cli(shared),
+        other => control::stop_member(shared, member(shared, other).0),
     }
     Ok(Reply::Silent)
 }
@@ -368,6 +401,7 @@ fn set_maxconn_frontend(client: &mut Client, args: &Args<'_>) -> Answer {
     let limit = match found {
         Frontend::Proxy(at) => &client.shared.states[at].max_conn,
         Frontend::Cli => &client.shared.cli_max_conn,
+        Frontend::Forward(at) => &client.shared.logs.forward_sections[at].max_conn,
     };
     limit.store(value, Ordering::Relaxed);
     control::wake(&client.shared);
