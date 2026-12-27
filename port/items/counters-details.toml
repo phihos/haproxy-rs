@@ -1,5 +1,5 @@
 title = "HTTP/1 byte counters as C counts them, BytesOutRate, and the rest of the counters"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["cli-counters", "term-events"]
 touches = ["crates/hap-proxy/src/stream/transfer/request.rs", "crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/stream/transfer/connect.rs", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/stream/count.rs", "crates/hap-proxy/src/runtime/counters.rs", "crates/hap-proxy/src/cli/stats/", "crates/hap-net/src/meter.rs"]
