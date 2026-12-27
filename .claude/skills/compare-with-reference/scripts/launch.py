@@ -103,6 +103,10 @@ STARTS = [
     ("master-cli-value-missing", "@PROXY@", ["-W", "-db", "-S", "127.0.0.1:18999,level"], []),
     ("master-cli-address-bad", "@PROXY@", ["-W", "-db", "-S", "127.0.0.1:x"], []),
     ("master-cli-no-directory", "@PROXY@", ["-W", "-db", "-S", "unix@@DIR@/no/socket"], []),
+    ("chroot-missing", "global\n chroot /nonexistent\n@PROXY@", ["-db"], []),
+    ("drop-groups-refused", "global\n gid 1\n@PROXY@", ["-db"], ["setpriv", "--reuid=65534", "--regid=65534", "--groups=1,2"]),
+    # The first step of keeping capabilities over `setuid()` is refused.
+    ("keep-capabilities-locked", "global\n uid 65534\n gid 65534\n setcap cap_net_raw\n@PROXY@", ["-db"], ["setpriv", "--securebits=+keep_caps_locked"]),
     ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
 ]
 
