@@ -138,6 +138,10 @@ impl Applet for Buffers<'_> {
         self.io.input_full()
     }
 
+    fn consuming(&mut self, on: bool) {
+        self.io.declined = !on;
+    }
+
     fn write(&mut self, data: &[u8]) -> usize {
         self.io.write(data)
     }

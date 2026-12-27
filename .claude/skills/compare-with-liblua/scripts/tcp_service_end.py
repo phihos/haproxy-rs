@@ -4,7 +4,8 @@
     tcp_service_end.py <reference haproxy> <ours>
 
 The reference gives the same lines on an idle machine (give it twice to see; under load, which side of the first
-call data falls on moves). Left differing: `%U` of `line big`, whose response does not fit in one buffer.
+call data falls on moves). `%U` of `line big` shows that a service which has read
+what it asked for and is blocked on its output takes no more in.
 NAMES="now late" runs some of the services only.
 
 What C does (`task_process_applet`): what the client has sent by the service's last run is consumed; if that run

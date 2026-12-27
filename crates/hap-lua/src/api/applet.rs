@@ -22,6 +22,9 @@ pub trait Applet {
     fn input_ended(&self) -> bool;
     /// No more is taken in until some is taken out.
     fn input_full(&self) -> bool;
+    /// Whether more of the input is to be taken in (`applet_will_consume`, `applet_wont_consume`): a read of a
+    /// TCP service says so as it starts, and the opposite once it has its result.
+    fn consuming(&mut self, _on: bool) {}
     /// Takes as much of `data` as there is room for.
     fn write(&mut self, data: &[u8]) -> usize;
     /// Starts the response of an HTTP service; false if its head is too big.
@@ -265,6 +268,7 @@ fn http_receive(lua: &mut Lua, data: &Shared) -> Outcome {
 
 fn tcp_getline_step(data: Shared) -> Outcome {
     on_applet(move |lua, applet| {
+        applet.consuming(true);
         let input = applet.input();
         let count = match line_of(input) {
             Some(count) => Some(count),
@@ -274,6 +278,7 @@ fn tcp_getline_step(data: Shared) -> Outcome {
         if let Some(count) = count {
             let mut buffer = Vec::new();
             take(applet, count, &mut buffer);
+            applet.consuming(false);
             return give(lua, &buffer);
         }
         let again = data.clone();
@@ -295,13 +300,16 @@ fn tcp_read(
     mut buffer: Vec<u8>,
 ) -> Outcome {
     on_applet(move |lua, applet| {
+        applet.consuming(true);
         let expired = deadline.is_some_and(|at| at <= Instant::now());
         let available = applet.input().len();
         if available == 0 {
             if applet.input_ended() {
+                applet.consuming(false);
                 return give(lua, &buffer);
             }
             if expired {
+                applet.consuming(false);
                 lua.push(Value::Nil)?;
                 return Ok(Action::Return(1));
             }
@@ -313,6 +321,7 @@ fn tcp_read(
             }
             let over = applet.input().is_empty() && applet.input_ended();
             if expired || over || wanted == Some(0) {
+                applet.consuming(false);
                 return give(lua, &buffer);
             }
         }

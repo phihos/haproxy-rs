@@ -68,6 +68,10 @@ pub(crate) struct Io {
     taken: usize,
     /// No more input will come.
     pub input_ended: bool,
+    /// The service has what it read and asks for no more yet (`applet_wont_consume`).
+    pub declined: bool,
+    /// Not all that was written since the stream last cleared this found room.
+    pub held_up: bool,
     /// What may be held of the input.
     pub limit: usize,
     /// The response of an HTTP service.
@@ -88,6 +92,8 @@ impl Io {
             input: Vec::new(),
             taken: 0,
             input_ended: false,
+            declined: false,
+            held_up: false,
             limit,
             response: Message::new(capacity),
             reserve: capacity.saturating_sub(limit),
@@ -107,6 +113,12 @@ impl Io {
             self.input.clear();
             self.taken = 0;
         }
+    }
+
+    /// Whether what the client sends stays with the stream: the service has read what it asked for and cannot
+    /// say all it has to say.
+    pub fn leaves_input(&self) -> bool {
+        self.declined && self.held_up
     }
 
     pub fn input_full(&self) -> bool {
@@ -133,6 +145,7 @@ impl Io {
             return self.response.push_data(&data[..count], false);
         }
         let count = data.len().min(self.room);
+        self.held_up |= count < data.len();
         self.output.extend_from_slice(&data[..count]);
         self.room -= count;
         count

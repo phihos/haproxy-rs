@@ -10,13 +10,13 @@ use crate::log;
 use crate::service::{Io, Service, Step};
 use crate::stream::Stream;
 
-/// Moves what the client has sent to the service, as far as it holds it.
+/// Moves what the client has sent to the service, as far as it holds it, unless it is held up and asks for none.
 fn receive(pipe: &mut Pipe, io: &mut Io) {
     let received = pipe.received(Side::Client);
     let count = received
         .len()
         .min(io.limit.saturating_sub(io.input().len()));
-    if count != 0 {
+    if count != 0 && !io.leaves_input() {
         io.receive(&received[..count]);
         pipe.consume(count);
     }
@@ -73,6 +73,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
         receive(pipe, &mut io);
         io.room =
             bufsize.saturating_sub(pipe.output(Side::Server) + pipe.received(Side::Server).len());
+        io.held_up = false;
         let step = service.run(&mut io, stream);
         let Some(pipe) = &mut stream.pipe else {
             return;
@@ -110,6 +111,14 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
                 pipe.step(Some(Instant::now())).await;
             }
             // Progress of either direction is what it may wait for.
+            // A read which has just started again is given what the stream holds by now.
+            Step::Wait(_)
+                if !io.leaves_input()
+                    && !io.input_full()
+                    && !pipe.received(Side::Client).is_empty() =>
+            {
+                yield_now().await;
+            }
             Step::Wait(until) => {
                 let signal = stream.lua_signal.clone();
                 let Some(pipe) = &mut stream.pipe else {
