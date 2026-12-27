@@ -1,5 +1,5 @@
 title = "mode haterm: the dummy HTTP server of C in a frontend"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["runtime-http1"]
 touches = ["crates/hap-proxy/src/haterm/", "crates/hap-config/src/proxy/settings.rs"]
