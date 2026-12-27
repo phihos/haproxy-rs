@@ -415,6 +415,14 @@ port/configs/maps-converter-errors.cfg
 port/configs/master-cli-without-master.cfg
 port/configs/master-worker-arguments.cfg
 port/configs/master-worker-daemon-systemd.cfg
+port/configs/messages-cond-depth.cfg
+port/configs/messages-lua-cli-twice.cfg
+port/configs/messages-peers-names.cfg
+port/configs/messages-pool-overflow.cfg
+port/configs/messages-quic-initial-acl.cfg
+port/configs/messages-thread-set.cfg
+port/configs/messages-timers.cfg
+port/configs/messages-traces.cfg
 port/configs/missing-lf.cfg
 port/configs/namespace-name-too-long.cfg
 port/configs/no-prefix.cfg
@@ -700,6 +708,7 @@ port/configs/tcp-rules-upgrade.cfg
 port/configs/tcp-rules-warnings.cfg
 port/configs/time-units-followed.cfg
 port/configs/too-many-words.cfg
+port/configs/trace-dt-verbosity.cfg
 port/configs/tune-h2-errors.cfg
 port/configs/tune-lua-errors.cfg
 port/configs/tune-mux-accepted.cfg

@@ -1,7 +1,5 @@
 [
  "CLI keywords: show quic [WORKER]",
- "CLI keywords: show trace [WORKER]",
- "CLI keywords: trace [WORKER]",
  "configuration keywords: bind <addr> ssl ktls +1",
  "configuration keywords: bind <addr> ssl npn +1",
  "configuration keywords: ktls +1",
