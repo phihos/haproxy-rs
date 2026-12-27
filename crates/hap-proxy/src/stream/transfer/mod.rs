@@ -4,6 +4,7 @@
 //! http_{request,response}_forward_body, http_return_srv_error
 
 mod connect;
+mod connect_mux;
 mod failure;
 mod forward;
 mod reply;
@@ -27,7 +28,11 @@ use response::receive_response;
 use request::{arrived, max_rewrite, receive_all_arrived, receive_arrived, send_request};
 pub(super) use request::{client_has_left, drain_request};
 
-use connect::{Connected, Upstream, connected, describe, obtain_server, preferred_server};
+use connect::{
+    Connected, Upstream, connect_failed, connected, describe, forwards_early, is_websocket,
+    obtain_server, preferred_server,
+};
+use connect_mux::{connected_over_qmux, connected_over_quic, list, opened_stream};
 
 use crate::cli::errors as show_errors;
 use crate::h1::Glitched;
