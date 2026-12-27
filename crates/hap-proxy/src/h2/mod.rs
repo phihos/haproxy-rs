@@ -88,6 +88,12 @@ struct Timers {
     request: Option<Duration>,
     keep_alive: Option<Duration>,
     deadline: Option<Instant>,
+    /// The deadline as it was last set with nothing left to write. C sends
+    /// before it looks at its timer, so output which goes out at once leaves
+    /// that one in place.
+    settled: Option<Instant>,
+    /// Some output could not be written at once.
+    blocked: bool,
     /// By when a soft stop wants idle connections gone (`close-spread-time`).
     spread_end: Option<Instant>,
     /// The frontend is stopped.
@@ -110,8 +116,13 @@ impl Timers {
             // Not reset if it is running already: C looks once the GOAWAY is
             // out, and more of the client's frames renew nothing.
             let fin = after(self.fin);
+            let running = if self.blocked {
+                self.deadline
+            } else {
+                self.settled
+            };
             fin.into_iter()
-                .chain(self.deadline)
+                .chain(running)
                 .min()
                 .or(after(self.client))
         } else {
@@ -139,6 +150,10 @@ impl Timers {
             } else if self.deadline.is_none_or(|d| d >= end) {
                 self.deadline = Some(now + within(end - now));
             }
+        }
+        if conn.pending() == 0 {
+            self.settled = self.deadline;
+            self.blocked = false;
         }
     }
 
@@ -238,6 +253,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
         request: millis(timeouts.http_request),
         keep_alive: millis(timeouts.http_keep_alive),
         deadline: None,
+        settled: None,
+        blocked: false,
         spread_end: None,
         stopped: false,
     };
@@ -444,6 +461,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     }
                 } => Event::TimedOut,
             };
+            if writing && !matches!(event, Event::Wrote(n) if written + n == output.len()) {
+                timers.blocked = true;
+            }
             match event {
                 Event::Read(0) => {
                     closed = true;
