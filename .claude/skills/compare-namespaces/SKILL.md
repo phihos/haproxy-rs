@@ -31,3 +31,7 @@ description: Run the reference haproxy and ours with `namespace` bind and server
 backends, SPOE and FastCGI, told apart by the address the server sees. In an own network namespace `usesrc` needs nothing
 set up (`IP_TRANSPARENT` takes any address of `lo`), and `TCP_MD5SIG` (option 14) on the listener makes it take only
 those who sign.
+
+`leak.py <haproxy> [seconds]` runs connections between namespaces to every kind of end and prints descriptors and VmRSS;
+run it for both side by side. The two `setns()` of a connection cost about 1 us together (measured alone): too little
+to show in the CPU time per connection of a shared machine.
