@@ -232,6 +232,9 @@ pub struct Connection<S: Streams, H: Host> {
     early_params: Option<TransportParameters>,
     /// The client's first datagram had a token which holds.
     token_validated: bool,
+    /// The application has not accepted the connection, and no 0-RTT packet
+    /// is opened yet ([`Connection::hold_early`]).
+    early_held: bool,
     spaces: [PnSpace<S::Record>; 3],
     recovery: Recovery<space::Carried<S::Record>>,
     /// The payload of a datagram.
@@ -469,6 +472,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             early: None,
             early_params: None,
             token_validated: false,
+            early_held: false,
             spaces: Default::default(),
             recovery,
             mtu,
@@ -528,6 +532,18 @@ impl<S: Streams, H: Host> Connection<S, H> {
             && self.early.is_some()
             && self.token_validated
             && self.state < State::Complete
+    }
+
+    /// 0-RTT packets wait until [`Self::release_early`]: a server opens none
+    /// before it has accepted the connection (`qc_wait_for_conn()`).
+    pub fn hold_early(&mut self) {
+        self.early_held = true;
+    }
+
+    /// The connection is accepted. What waited is opened with the next packet
+    /// or timer, not at once: nothing wakes C's connection for it.
+    pub fn release_early(&mut self) {
+        self.early_held = false;
     }
 
     pub fn phase(&self) -> Phase {
@@ -633,6 +649,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
 
     /// Runs what is due (`qc_process_timer()`, `qc_idle_timer_task()`).
     pub fn on_timeout(&mut self, now: recovery::Time) {
+        // Every run of the connection opens what it can.
+        if self.phase == Phase::Open && !self.early_held && !self.pending.is_empty() {
+            self.after_packets(now);
+        }
         if self.phase == Phase::Open
             && self
                 .recovery

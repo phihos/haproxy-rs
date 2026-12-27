@@ -330,6 +330,7 @@ fn connection(new: &New) -> Connection<Mux, Host> {
         peer: new.peer,
     };
     let mut quic = Connection::accept(&config, &local, accept, host, streams, now(shared));
+    quic.hold_early();
     if new.initial.refuse {
         quic.close(ConnectionError::transport(CONNECTION_REFUSED));
     }
@@ -564,6 +565,9 @@ struct Turn {
     datagrams: Vec<Vec<u8>>,
     /// Requests to spawn, each with its session.
     requests: Vec<(Head, Session)>,
+    /// The handshake of a connection served with early data is complete:
+    /// its requests are to be told once these have begun.
+    completed: Option<Arc<EarlyData>>,
     /// When to wake up without anything happening.
     deadline: Option<Instant>,
 }
@@ -602,9 +606,7 @@ impl Task {
                     }
                     self.complete = true;
                     self.handshake.leave();
-                    if let Some(early) = &self.early {
-                        early.finish();
-                    }
+                    turn.completed = self.early.clone();
                     if conn.app.is_none() {
                         self.unaccepted.enter();
                     }
@@ -872,6 +874,9 @@ impl Task {
                 self.slot = Some(admitted);
                 self.active = Instant::now();
                 conn.app = Some(*app);
+                if let Wire::Quic(quic) = &mut conn.quic {
+                    quic.release_early();
+                }
             }
             Taken::Refused => {
                 self.unaccepted.leave();
@@ -1030,6 +1035,11 @@ pub(super) async fn run(
                 session,
                 task.sending,
             )));
+        }
+        // `qcc_wait_for_hs()` runs after the streams of the same datagrams,
+        // which see the handshake still going on (`ssl_fc_has_early`).
+        if let Some(early) = turn.completed {
+            spawn_local(async move { early.finish() });
         }
         let Some((peer, _)) = task.transport() else {
             break;

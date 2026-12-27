@@ -145,6 +145,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             // the handshake.
             PacketType::ZeroRtt => {
                 self.early.is_some()
+                    && !self.early_held
                     && (self.state >= State::Complete || self.amplification.validated)
             }
             // A server takes no 1-RTT packet before the handshake is
@@ -167,7 +168,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
 
     /// What the frames of packets make possible: TLS runs, and packets which
     /// waited for its keys are opened.
-    fn after_packets(&mut self, now: Time) {
+    pub(super) fn after_packets(&mut self, now: Time) {
         loop {
             self.pump_tls_at(now);
             if self.immediate_close {

@@ -103,6 +103,7 @@ def run(name, sopts={}, copts={}, restart=None, bodies=(0, 0, 0), between=0.3, r
         print("  ", l)
 CASES = {
   "plain": {},
+  "fast150": dict(bodies=(0, 0, 0, 0, 0), between=0.15),
   "post": dict(bodies=(0, 10, 3000)),
   "big": dict(bodies=(0, 100000, 100000)),
   "noallow": dict(sopts=dict(bind="")),
