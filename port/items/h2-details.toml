@@ -1,7 +1,7 @@
 title = "HTTP/2 to clients: the differences left"
 status = "ready"
-priority = 8
-depends_on = ["h2-frontend"]
+priority = 11
+depends_on = ["h2-frontend", "h2-servers"]
 touches = ["crates/hap-proxy/src/h2/"]
 subsystems = []
 upstream = ["src/mux_h2.c", "src/mux_h1.c: close-spread-time"]
@@ -18,20 +18,5 @@ Scripts are in .claude/skills/compare-http-exchanges/scripts, run by h2frames.py
 - CPU of a refused stream with logging was 1.7 to 2.2 times C's: h2flood.py <binary> empty-headers over-limit reset-after. Measure again on an idle machine.
 - Memory when answers pile up behind a closed window: 120 MB against 83 MB with 40 connections of 100 streams.
 - `retry-on 500` with HTTP/2 clients retries half as often as C (wretr 4 against 8 for a GET and a POST with retries 2); HTTP/1.1 is right. This one second.
-From h2-backend, differences: a finished response while the client stalls its upload logs cL-- in C and ---- here (with HTTP/1 servers too); one RST_STREAM CANCEL more when the client of a private connection leaves; a session with two private connections sometimes picks the other;
-`proto h2 ssl` without ALPN waits for TCP and TLS (not compared). Not served: bc_* and bs.* of an HTTP/2 server connection, idle-ping, check-reuse-pool.
-Not tested: server maintenance, `shutdown sessions` and soft stop with HTTP/2 server streams, pool-low-conn and tune.pool-*-fd-ratio, tune.h2.be rxbuf, initial-window-size, glitches-threshold and max-frames-at-once against the reference, PROXY v2 TLVs, unix and sockpair
-servers, tunnels and WebSockets under load, filters, compression and Lua before an HTTP/2 server. CPU per request over HTTP/2 to the server is 1.55 to 1.7 times C's in a debug build: measure with a release build and look at a profile.
-Trailers behind data not taken yet are accepted at once here, C lets them wait for the buffer (bounded, one block per stream). A certificate commit with a live HTTP/2 connection to a server was not tried.
-An interim response of an HTTP/2 server which is refused, followed by a final head with END_STREAM: C sends nothing and waits on, ours answers 502 PH at once: copy C (rule 1), its wait is bounded by `timeout server`.
-From h2-server-close-wait: where a server never answers the SYN, 1 to 3 connections stay in SYN_SENT after `timeout connect` and the end of every stream (a load of 6,500 client connections with aborts, threads 4); C left none in the same load. Find what ends such a connection in C once no stream waits for it.
-A stream killed while it waits for a connection claimed from another thread drops it, by reading, without lowering the backend's count of open HTTP/2 connections. A waiting QUIC connection claimed by another thread is closed, not moved: compare with C.
-Not tried there: unix and sockpair servers, several thread groups. The suites of h2backend.py (h2b, h2b_more, h2b_reuse, h2b_checks) show differences which change from run to run: find out which are real.
-From decompression: a response rule's `set-timeout server` does not reach a write to an HTTP/2 server which waits already; the next writes have it. Not compared: decompression with HTTP/2 servers and over HTTP/3. The sizes of chunks of a decompressed body differ from C's by some tens of bytes.
 Cases of compare-http-exchanges which late-data-details saw differ on main too and did not look into: big, big-wu, max-frame, ext-connect, stats, upload-*, bs-fields, send-proxy, ws-*, h2-client-*, overlap-*. Run each against the reference itself first; what is left after that is a finding. A client that never stops sending empty DATA frames on an answered stream: C got through three times as many as ours (debug build): measure with a release build.
-bc_glitches: C counts 2 for a response with an invalid header name, ours 1.
-From observe-layer7, `proto h2` servers (`observe_random.py --proto h2`, seed 31337 cases 48, 59, 72, 103, 123): ours sends `RST_STREAM 8` for streams where C sends none, or leaves a connection open which C resets; after a `deny` of a response the logged bytes differ by 2; a 103 followed at once by RST_STREAM: C logs `0 SD--` and sends no more, ours sometimes 502, 504 or a new attempt; `traffic-h2-denied` of cases_socks.py: the backend task must tell the stream its connection's error code (C `0 41 SOCKS4 Proxy deny the request`).
-From h2-peer-ends (`random_h2_ends.py`, seeds 911 and 5151; fixed cases of cases_idle_ping.py), broken responses of servers: HEADERS with END_STREAM and a content-length above 0: C forwards the 200 and aborts, ours says 502 only after `timeout server`: do this first. `:status xx` followed by DATA and trailers in one read: C `S7S1s1,E9E1` and bc_glitches 3, ours `S7S5s1,E9E5E9E1` and 1; alone, bc_glitches and eresp 2 against 1. `content-length: 9` followed by 2 bytes and trailers: C SD--, 52 bytes and srv_abrt, ours PD--, 49 and none.
-h2_headers_rcvd (with trailers) and h2_settings_rcvd (partial SETTINGS) count once per pass of the demultiplexer in C. A request and a fatal frame in one packet (reqthenbig, reqthenpad) and a POST cut by timeout or close (partpost): places of term_events. Server case empty-end: bytes_out 35 and 34.
-Not tried: TLS with ALPN on both sides, input split at every byte, checks over HTTP/2 with idle-ping, takeover by another thread while a ping is out.
 """
