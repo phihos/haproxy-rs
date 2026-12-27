@@ -591,3 +591,8 @@
 "src/acme_resolvers.c: acme_rslv_start: couldn't find the*" = "compare-acme: run.py case no-default-resolvers"
 "src/acme_resolvers.c: acme_rslv_start: hostname*too long*" = "compare-acme: run.py case name-too-long"
 "src/acme_resolvers.c: acme_rslv_start: couldn't convert hostname*" = "compare-acme: run.py case name-bad-label"
+"src/ssl_ckch.c: ckch_store_update_init: Can't commit the certificate!*currently locked!*" = "a command during a long commit, which no -c run has: ssl_refusals.py of compare-cli"
+"src/ssl_ckch.c: ckch_store_load_payload: Can't update the certificate!*currently locked!*" = "as above"
+"src/ssl_ckch.c: ckch_store_create: Can't create a certificate!*currently locked!*" = "as above"
+"src/ssl_ocsp.c: cli_parse_update_ocsp_response: *Can't update the certificate!*currently locked!*" = "as above"
+"src/ssl_crtlist.c: crtlist_load_cert_dir: *unable to scan directory*" = "scandir() fails only for a user without rights: launch.py of compare-with-reference, case crt-directory-closed"
