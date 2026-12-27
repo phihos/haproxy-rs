@@ -1,5 +1,5 @@
 title = "idle-ping of HTTP/2, on bind and server lines"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["silent-settings"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-config/src/proxy/server/options.rs", "crates/hap-config/src/bind/"]
