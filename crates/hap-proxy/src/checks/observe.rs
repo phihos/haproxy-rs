@@ -20,6 +20,8 @@ pub enum Observed {
     /// A response whose status says the server failed.
     ErrorStatus,
     InvalidHeaders,
+    /// A response which is found wrong behind its head, or by a response rule.
+    InvalidResponse,
     ReadTimeout,
     Closed,
 }
@@ -51,6 +53,7 @@ impl Observed {
             O::Response => "Correct http response",
             O::ErrorStatus => "Wrong http response",
             O::InvalidHeaders => "Invalid http response (headers)",
+            O::InvalidResponse => "Invalid http response",
             O::ReadTimeout => "Read timeout (http)",
             // An HTTP/1 server which closes before its response is an error
             // of the connection for the multiplexer of C, never a mere close
@@ -142,6 +145,8 @@ mod tests {
     #[test]
     fn what_counts_depends_on_the_layer() {
         assert_eq!(Observed::ConnectFailed.failed(Observe::Layer7), Some(true));
+        assert_eq!(Observed::InvalidResponse.failed(Observe::Layer7), Some(true));
+        assert_eq!(Observed::InvalidResponse.failed(Observe::Layer4), None);
         assert_eq!(Observed::Connected.failed(Observe::Layer7), None);
         assert_eq!(Observed::Closed.failed(Observe::Layer4), None);
         assert_eq!(Observed::of_status(501), Observed::Response);

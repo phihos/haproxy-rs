@@ -22,6 +22,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::analyse;
+use crate::checks::Observed;
 use super::client::{Client, Request, RequestError, Response};
 use super::debug;
 use super::filtering;
@@ -1169,6 +1170,10 @@ pub(super) fn response_rules<'r>(
                     _ => None,
                 };
                 stream.count_verdict(&verdict, Phase::Response);
+                // `HTTP_RULE_RES_BADREQ`
+                if matches!(verdict, Verdict::Invalid) {
+                    stream.observe(Observed::InvalidResponse);
+                }
                 if let Some(mut end) = intercept(verdict, Phase::Response) {
                     if let (Some(status), Intercept::Error(said, _)) = (status, &mut end) {
                         *said = status;

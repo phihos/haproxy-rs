@@ -127,6 +127,8 @@ struct Progress {
     server_failed: Cell<bool>,
     /// The final response head is going, or has gone, to the client.
     head_sent: Cell<bool>,
+    /// The final response head has been accepted: what fails now no longer fails the wait for it.
+    head_taken: Cell<bool>,
     /// The request as sent to the server asks for an upgrade.
     upgrade_asked: bool,
     /// The client is multiplexed: what arrived with its request head is not yet

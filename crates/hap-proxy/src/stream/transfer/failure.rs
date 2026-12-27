@@ -50,6 +50,33 @@ pub(super) fn retried_status(on: RetryOn, status: u16) -> bool {
     on.contains(flag)
 }
 
+/// Tells `observe` of an attempt which has failed, whether or not the request is sent again
+/// (`http_wait_for_response`, and `return_bad_res` of the analyser which forwards the body).
+pub(super) fn observe_failure(
+    stream: &mut Stream<'_>,
+    error: &ResponseError<'_>,
+    progress: &Progress,
+    multiplexed: bool,
+) {
+    let waiting = !progress.head_taken.get();
+    let observed = match error {
+        // A kept connection which the server has closed says nothing of it.
+        ResponseError::ServerClosed if waiting && !stream.record.reused => Observed::Closed,
+        ResponseError::ServerTimeout if waiting => Observed::ReadTimeout,
+        ResponseError::Invalid | ResponseError::Truncated if waiting => Observed::InvalidHeaders,
+        ResponseError::Invalid | ResponseError::Truncated => Observed::InvalidResponse,
+        ResponseError::Filter(Failed::Error, Stage::Body) => Observed::InvalidResponse,
+        _ => return,
+    };
+    // A response refused behind its head is one the server failed to give. So is a head refused on a
+    // stream of HTTP/2, which is in error besides.
+    if matches!(error, ResponseError::Invalid | ResponseError::Truncated) && (!waiting || multiplexed)
+    {
+        stream.both(|c| c.failed_responses += 1);
+    }
+    stream.observe(observed);
+}
+
 /// Whether the server has refused the early data the request went as.
 pub(super) fn early_refused(stream: &Stream<'_>) -> bool {
     stream
@@ -112,16 +139,6 @@ pub(super) async fn response_failed<C: Client>(
             return phases::answer(stream, client, intercept).await;
         }
     };
-    if !started {
-        match error {
-            ResponseError::ServerClosed => stream.observe(Observed::Closed),
-            ResponseError::ServerTimeout => stream.observe(Observed::ReadTimeout),
-            ResponseError::Invalid | ResponseError::Truncated => {
-                stream.observe(Observed::InvalidHeaders);
-            }
-            _ => {}
-        }
-    }
     // The server's doing, before the head or inside the response
     // (`stream_inc_http_fail_ctr`).
     if matches!(cause, b'S' | b's' | b'P') && !early {
@@ -248,7 +265,8 @@ pub(super) fn sent_again(
     progress: &Progress,
     attempts_left: bool,
 ) -> bool {
-    !progress.head_sent.get()
+    // Only the wait for the response sends a request again.
+    !progress.head_taken.get()
         && !(matches!(error, ResponseError::ServerClosed) && progress.closed_with_interim.get())
         && attempts_left
         && progress.retry_on.is_some_and(|on| match error {

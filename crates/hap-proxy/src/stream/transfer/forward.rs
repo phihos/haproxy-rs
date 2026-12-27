@@ -21,7 +21,9 @@ use tokio::time::Instant;
 
 use super::connect::Upstream;
 use super::drive::both_directions;
-use super::failure::{early_refused, end_of_upload, request_stopped, response_failed, sent_again};
+use super::failure::{
+    early_refused, end_of_upload, observe_failure, request_stopped, response_failed, sent_again,
+};
 use super::replay::{Replay, Written, outgoing_request, write_head};
 use super::reply::{Local, answer};
 use super::request::{client_has_left, send_request};
@@ -305,6 +307,10 @@ pub(super) async fn forward<C: Client>(
         Some(Err(ResponseError::ServerClosed | ResponseError::Truncated))
     ) {
         stream.both(|c| c.failed_responses += 1);
+    }
+    if let Some(Err(error)) = &response_result {
+        let multiplexed = matches!(server, Server::H2(_));
+        observe_failure(stream, error, &progress, multiplexed);
     }
     if let Some(Err(error)) = &response_result
         && sent_again(stream, error, &progress, attempts_left)

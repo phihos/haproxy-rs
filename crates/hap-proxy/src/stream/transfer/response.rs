@@ -411,11 +411,14 @@ pub(super) async fn receive_response<'r>(
             };
             let (status, flags) = (line.status, line.flags);
             stream.until_close = !flags.has(LineFlags::XFER_LEN);
+            // `observe` sees every status, before anything is made of it.
+            stream.observe(Observed::of_status(status));
             // Statuses below 200 need HTTP/1.1 on both sides.
             if status < 200
                 && !(flags.has(LineFlags::VER_11) && client.takes_interim())
                 && !interim_accepted(backend, shared)
             {
+                stream.count_answer(status);
                 return Err(ResponseError::Invalid);
             }
             if status < 200 && (status == 100 || status >= 102) {
@@ -430,7 +433,6 @@ pub(super) async fn receive_response<'r>(
                         break;
                     }
                 }
-                stream.observe(Observed::of_status(status));
                 stream.count_answer(status);
                 // One which came with a status to send the request again
                 // for goes with that response.
@@ -462,6 +464,7 @@ pub(super) async fn receive_response<'r>(
                 continue;
             }
             if status == 101 && !(progress.upgrade_asked && flags.has(LineFlags::CONN_UPG)) {
+                stream.count_answer(status);
                 return Err(ResponseError::Invalid);
             }
             // An HTTP/1 server may switch only once it has the whole request:
@@ -480,7 +483,7 @@ pub(super) async fn receive_response<'r>(
                 return Err(ResponseError::Status);
             }
             head_done = true;
-            stream.observe(Observed::of_status(status));
+            progress.head_taken.set(true);
             stream.status = status;
             if ties_connection(status, &stream.response) {
                 stream.server_private = true;
@@ -1018,6 +1021,8 @@ pub(super) async fn receive_response<'r>(
                 }
                 None => return Err(ResponseError::ServerTimeout),
             },
+            // A rule which waits for the body goes on with what there is.
+            Some(Err(ReadError::Failed)) if head_done && rules.waiting.is_some() => closed = true,
             Some(Err(ReadError::Failed)) => return Err(ResponseError::ServerClosed),
             Some(Err(ReadError::Closed)) => {
                 if !head_done {
