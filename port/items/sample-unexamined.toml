@@ -8,7 +8,7 @@ upstream = ["src/mux_h2.c", "src/stream.c", "src/mux_spop.c"]
 vtc = []
 details = """
 Not started in sample-checks-tls: HTTP/2 requests which a reset of the client overtakes; retries seed 23010; timeline.py case 6; roundrobin order; timeouts r013; http3 case 14; log_backend.py; log_profile.py; queues.py seed 23500000 case 23500013; random_cases.py (FastCGI) seed 23500000 case 4. One look each, sort by cause, correct generators that go by timing first.
-SPOE: noready-kept-44 (C sends DISCONNECT on the connection that never got ready, ours does not); client-reset differs now and then in connect and reuse counts. The condition for keeping a retried exchange was found by cases, not in the mux: read mux_spop.c. No load or memory run for the changed SPOE paths yet.
+SPOE: noready-kept-44 (C sends DISCONNECT on the connection that never got ready, ours does not); client-reset differs now and then in connect and reuse counts. The condition for keeping a retried exchange was found by cases, not in the mux: read mux_spop.c. Start with these three, which differ every time and also differed before: rnd046 of SPOE_RANDOM=443000:80 (after an exchange that timed out, C takes the answers to the next two on the kept connection, ours times out on each), back-filter, threads.
 TLS: the frontend `lists` says `no shared signature algorithms` where C says `no suitable signature algorithm` (seed 771100, r085).
 Goal: 97 of 100 in http1-exchange, retries, timeouts, queues, logs, http3 with a seed not used while fixing.
 """
