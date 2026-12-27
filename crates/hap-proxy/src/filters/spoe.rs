@@ -260,7 +260,6 @@ impl SpoeContext {
     /// The variable and the state which an error leaves
     /// (`spoe_handle_processing_error`).
     fn fail(&mut self, direction: Direction, target: &mut dyn Target) {
-        self.agent.errors.fetch_add(1, Ordering::Relaxed);
         let agent = self.agent.clone();
         let agent = &agent.config.agent;
         if let Some(name) = &agent.var_on_error {
@@ -305,6 +304,8 @@ impl SpoeContext {
         }
         self.stop();
         if self.status != 0 {
+            // An interrupted one is not counted here (`spoe_process_event`).
+            self.agent.errors.fetch_add(1, Ordering::Relaxed);
             self.fail(direction, target);
         }
     }
@@ -566,7 +567,8 @@ impl Drop for SpoeContext {
     /// `spoe_destroy_context`: a stream which ends counts an error for every
     /// filter which has not stopped before.
     fn drop(&mut self) {
-        if !matches!(self.state, State::Over) {
+        // One which was interrupted is counted here alone.
+        if !matches!(self.state, State::Over) || self.aborted {
             self.agent.errors.fetch_add(1, Ordering::Relaxed);
             if matches!(self.state, State::Waiting(_)) {
                 self.agent.processed.fetch_add(1, Ordering::Relaxed);
