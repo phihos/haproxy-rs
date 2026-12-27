@@ -94,6 +94,11 @@ def case(number):
     found = {'name': 'r%03d-%s' % (number, protocol), 'mode': mode, 'servers': {'s1': plan},
              'config': 'backend b\n%s\n  server s {s1} %s\n' % ('\n'.join(lines), server),
              'after': ('s1', pick(3, 4), 0.15), 'cli': [(0, 'show stat b 4 -1'), (0, 'show servers state b')]}
+    if protocol == 'l4':
+        # Reset before the handshake is over, which the server never accepts, and over at once: by the clock.
+        del found['after']
+        found['seconds'] = 1.57
+        found['cli'] = [(1.5, 'show stat b 4 -1'), (1.52, 'show servers state b')]
     return found
 
 
