@@ -229,6 +229,7 @@ impl Client for Front {
             parser: &mut self.parser,
             limit: self.limit,
             held: None,
+            empties: false,
             ignore_close: self.ignore_close,
             tunnel_attempt: self.exchange.asks_tunnel(),
             refused_body: &mut self.refused_body,
@@ -322,6 +323,8 @@ pub struct H1Request<'a> {
     limit: usize,
     /// What filters hold back of the request, if its body is filtered.
     held: Option<usize>,
+    /// Nothing is read behind what is left of a read.
+    empties: bool,
     ignore_close: bool,
     /// The request asks for a tunnel, so that what follows it belongs there.
     tunnel_attempt: bool,
@@ -370,9 +373,11 @@ impl Request for H1Request<'_> {
         inactivity: Option<Duration>,
     ) -> Result<(), RequestError> {
         // C reads while its buffer has room, so what is left of one read and
-        // what has come since go into one message.
+        // what has come since go into one message; not while it fast-forwards
+        // (`H1C_F_WANT_FASTFWD`).
         // The end of the client's side is left for the next read.
         if (self.held.is_some() || self.parser.body_left().is_some())
+            && !self.empties
             && !self.parser.is_done()
             && !self.reader.buffer.is_empty()
         {
@@ -563,6 +568,10 @@ impl Request for H1Request<'_> {
         let left = self.parser.body_left()?;
         let from = self.splice.filter(|_| self.reader.buffer.is_empty())?;
         Some((from.clone(), left))
+    }
+
+    fn empties(&mut self, on: bool) {
+        self.empties = on && self.splice.is_some();
     }
 
     fn pass_body(&mut self, n: u64) {

@@ -337,11 +337,15 @@ pub(super) async fn send_request(
                 splice,
                 ..
             } if reads && filtered.is_none() && server_reads && lane.wants() => splice
+                .inspect(|_| client.empties(true))
                 .zip(writer.body_room(exchange))
                 .zip(client.splice_from())
                 .map(|((to, room), (from, left))| (to, from, left.min(room))),
             _ => None,
         };
+        if spliced.is_none() && !lane.wants() {
+            client.empties(false);
+        }
         if let Some(filters) = filtered {
             client.filtered(filters.held(Direction::Request));
         }

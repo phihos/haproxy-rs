@@ -141,6 +141,10 @@ pub trait Request {
         None
     }
 
+    /// The body is to go past this reader once what it holds is out, so that
+    /// nothing more is read behind that.
+    fn empties(&mut self, _on: bool) {}
+
     /// That many have been.
     fn pass_body(&mut self, _n: u64) {}
 
