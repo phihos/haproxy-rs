@@ -88,7 +88,7 @@ def free_port():
 
 def abort(writer):
     sock = writer.get_extra_info("socket")
-    if sock is not None:
+    if sock is not None and sock.fileno() >= 0:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
     writer.transport.abort()
 
@@ -333,10 +333,11 @@ async def client(ports, opts, seen):
     except Exception:
         pass
     seen[protocol] = seen.get(protocol, 0) + 1
-    if end == "abort":
-        abort(writer)
-    else:
+    if end != "abort":
         writer.close()
+        await asyncio.sleep(0.3)
+    # A close waits for what is still to be written, which the proxy may never read: gone is gone.
+    abort(writer)
 
 
 def cpu(pid):

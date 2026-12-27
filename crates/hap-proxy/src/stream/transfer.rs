@@ -153,6 +153,8 @@ struct Progress {
     /// The request is all here and its filters hold some of it, during which the server's time runs.
     request_held: Cell<bool>,
     response_done: Cell<bool>,
+    /// Told when that has become true.
+    answered: Notify,
     /// Writing to an HTTP/1 server has failed, before its response was through.
     server_failed: Cell<bool>,
     /// The final response head is going, or has gone, to the client.
@@ -1701,6 +1703,7 @@ async fn forward<C: Client>(
         let response_result = counting(response_result, contstats, running).await;
         if matches!(response_result, Some(Ok(()))) {
             progress.response_done.set(true);
+            progress.answered.notify_one();
             if !progress.request_done.get() && request_result.is_none() {
                 answered_early = true;
                 request_result = Some(if progress.server_failed.get() {
@@ -2618,12 +2621,20 @@ async fn send_request(
             }
         } else {
             // Only the filter's own time is left to wait for. Where `timeout server` does not end the stream,
-            // the client's leaving does.
+            // or no longer can, the client's leaving does.
             tokio::select! {
                 biased;
                 () = turn => Ok(()),
-                () = client.gone(None), if progress.server_timeout.get().is_none() => {
+                // The response can be through meanwhile.
+                () = progress.answered.notified(), if !progress.response_done.get() => Ok(()),
+                () = client.gone(None), if progress.server_timeout.get().is_none()
+                    || progress.response_done.get() => {
                     Err(RequestError::Closed)
+                }
+                // With the response through, the filters full and no time of theirs, nothing can move the
+                // request again, and the client's leaving is not seen with unread bytes in front of it.
+                () = quiet(client_timeout), if progress.response_done.get() && wake.is_none() => {
+                    Err(RequestError::TimedOut)
                 }
             }
         };
@@ -2712,6 +2723,14 @@ fn written(result: Result<(), SendError>) -> Result<bool, UploadError> {
         // The response side learns what has happened; a request which HTTP/2
         // cannot carry is a stream which failed.
         Err(SendError::Gone | SendError::Unwritable | SendError::Short) => Ok(false),
+    }
+}
+
+/// Ends after `limit`, never without one.
+async fn quiet(limit: Option<Duration>) {
+    match limit {
+        Some(limit) => sleep_until(Instant::now() + limit).await,
+        None => std::future::pending().await,
     }
 }
 

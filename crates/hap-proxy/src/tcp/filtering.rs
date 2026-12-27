@@ -256,6 +256,16 @@ fn abandon(stream: &mut Stream<'_>, side: Side) {
     }
 }
 
+/// Whether nothing of the two connections can change while filters still hold some of what came.
+fn stuck(pipe: &Pipe) -> bool {
+    let sides = [Side::Client, Side::Server];
+    sides.iter().any(|&side| !pipe.received(side).is_empty())
+        && sides.iter().all(|&side| {
+            pipe.output(side) == 0
+                && (pipe.ended(side) || pipe.received(side).len() >= pipe.limit(side))
+        })
+}
+
 /// From there to the end of the stream. The request goes first, as in C.
 pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
     let directions = [Direction::Request, Direction::Response];
@@ -310,6 +320,19 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
             .into_iter()
             .filter_map(|direction| chain.wake(direction))
             .min();
+        // Neither side is read any more, having ended or filled its buffer, nothing is on its way out and no
+        // filter has a time of its own: no event is left which would have the filters asked again.
+        if !again
+            && wake.is_none()
+            && over != [true; 2]
+            && stream.pipe.as_ref().is_some_and(|pipe| stuck(pipe))
+        {
+            for side in [Side::Client, Side::Server] {
+                abandon(stream, side);
+            }
+            over = [true; 2];
+            continue;
+        }
         let counted_by = stream.count_piped();
         let Some(pipe) = &mut stream.pipe else {
             return;
