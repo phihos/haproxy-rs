@@ -113,6 +113,9 @@ pub struct ServerState {
     /// `use_ssl`: 1 with TLS, 0 or -1 without, which
     /// `set server ... ssl` changes.
     use_ssl: AtomicI8,
+    /// What `show servers state` says, where a server state file has asked
+    /// for another number than the one TLS goes by.
+    told_ssl: AtomicI8,
     /// `SRV_F_TO_PURGE`: to be removed once nothing uses it.
     pub to_purge: AtomicBool,
     /// `SRV_F_DYNAMIC`: added at run time.
@@ -173,6 +176,7 @@ impl ServerState {
             current: AtomicU32::new(0),
             source_ports: super::connect::port_range(&server.settings),
             use_ssl: AtomicI8::new(server.settings.ssl.enabled),
+            told_ssl: AtomicI8::new(server.settings.ssl.enabled),
             to_purge: AtomicBool::new(false),
             dynamic: AtomicBool::new(false),
             revision: AtomicU32::new(0),
@@ -211,9 +215,22 @@ impl ServerState {
         self.use_ssl.load(Ordering::Relaxed)
     }
 
+    /// `use_ssl` as `show servers state` prints it.
+    pub fn told_ssl(&self) -> i8 {
+        self.told_ssl.load(Ordering::Relaxed)
+    }
+
+    /// `srv_set_ssl` with the number of a server state file: every one but 0
+    /// switches TLS on.
+    pub fn load_use_ssl(&self, value: i8) {
+        self.set_use_ssl(value != 0);
+        self.told_ssl.store(value, Ordering::Relaxed);
+    }
+
     /// `srv_set_ssl`
     pub fn set_use_ssl(&self, on: bool) {
         self.use_ssl.store(i8::from(on), Ordering::Relaxed);
+        self.told_ssl.store(i8::from(on), Ordering::Relaxed);
         // `srv_cleanup_connections`
         self.idle.clear();
     }

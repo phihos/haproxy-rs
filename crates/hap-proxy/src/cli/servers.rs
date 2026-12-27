@@ -315,7 +315,7 @@ fn state_lines(shared: &Shared, at: usize, key: u32, out: &mut Vec<u8>) {
                 .map_or_else(|| b"-".to_vec(), |name| hash_word(key, name, "", "")),
             settings.port,
             service.unwrap_or(&b"-"[..]),
-            run.use_ssl(),
+            run.told_ssl(),
             check.port,
             dumped(configured),
             dumped(

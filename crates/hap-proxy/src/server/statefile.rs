@@ -91,7 +91,7 @@ fn server(run: &ServerState, loaded: &Loaded, slow_start: u32) {
         agent.address = loaded.agent.address;
     }
     if let Some(use_ssl) = loaded.use_ssl {
-        run.set_use_ssl(use_ssl != 0);
+        run.load_use_ssl(use_ssl);
     }
     let mut counters = run.counters.lock();
     counters.down_transitions += loaded.down_transitions;
