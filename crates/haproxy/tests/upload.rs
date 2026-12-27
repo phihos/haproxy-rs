@@ -1,5 +1,6 @@
 //! A request body which comes in one go and is larger than what is read with the
 //! head reaches the server whole, whatever filters the proxy has.
+#![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
