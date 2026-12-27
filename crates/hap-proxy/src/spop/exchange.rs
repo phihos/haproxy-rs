@@ -344,13 +344,15 @@ async fn connect(
     // engine's id as `pool-conn-name`, whatever it says.
     let name = Some(settings.engine.clone());
     let (destination, port) = server::destination(&address, None);
-    let source = server::connect::taken_over_from(stream, server).map_err(|_| Failure::Refused)?;
+    // The stream to an agent has no client, and no request.
+    let taken = server::connect::clientless_taken(Some(backend), &line.settings)
+        .map_err(|_| Failure::Internal)?;
     let key = Key {
         address: destination,
         port,
         name,
         proxy: proxy.clone(),
-        source: source.and_then(|s| s.0),
+        source: taken,
         mark: None,
         tos: None,
     };
@@ -371,7 +373,6 @@ async fn connect(
         return Err(Failure::Refused);
     }
     let lease = Lease::new(&shared, place, key, false);
-    let taken = source.and_then(|s| s.0);
     let options = connect_options(stream, server, taken, true, !proxy.is_empty());
     let before = stream.count_connection(false);
     let mut opening = server::Opening::new(tls);

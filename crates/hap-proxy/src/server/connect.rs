@@ -158,20 +158,27 @@ pub fn bind_of(
     })
 }
 
+/// What `usesrc` takes over where no client or request is behind a
+/// connection: an address it names, and nothing else (`alloc_bind_address`).
+pub(crate) fn clientless_taken(
+    backend: Option<&Proxy>,
+    settings: &ServerSettings,
+) -> Result<Option<SocketAddr>, NoAddress> {
+    match source(backend, settings).and_then(|s| s.usesrc) {
+        None => Ok(None),
+        Some(UseSource::Address(address)) => Ok(inet(address)),
+        Some(_) => Err(NoAddress),
+    }
+}
+
 /// The `source` of the connections which no client is behind, those of peers,
-/// rings and log backends: an address which `usesrc` names is taken over, and
-/// for what it would take from a client or a request there is none, so that
-/// such a connection is never made (`alloc_bind_address`).
+/// rings and log backends, of which one with a [`NoAddress`] is never made.
 pub(crate) fn clientless_source(
     backend: Option<&Proxy>,
     settings: &ServerSettings,
     ports: Option<&Arc<PortRange>>,
 ) -> Result<Option<SourceBind>, NoAddress> {
-    let taken = match source(backend, settings).and_then(|s| s.usesrc) {
-        None => None,
-        Some(UseSource::Address(address)) => inet(address),
-        Some(_) => return Err(NoAddress),
-    };
+    let taken = clientless_taken(backend, settings)?;
     Ok(bind_of(backend, settings, ports, taken))
 }
 

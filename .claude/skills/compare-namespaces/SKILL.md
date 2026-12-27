@@ -23,3 +23,11 @@ description: Run the reference haproxy and ours with `namespace` bind and server
   failure's own `send_log()` was the first line the logger wrote to a `stdout`/`stderr` which is no terminal (its `isatty()`
   leaves `ENOTTY`). Without a logger, on a terminal, or once a line has gone out, it says `Invalid argument`. `show stat`
   and later runs agree.
+
+# Source addresses and keys of connections
+
+`timeout 500 python3 -B .claude/skills/compare-namespaces/source.py <reference>/haproxy target/debug/haproxy [case...]`
+(as root, about 100 s): `source`, `usesrc`, `tcp-md5sig` and `tfo` for streams, checks, agents, peers, rings, log
+backends, SPOE and FastCGI, told apart by the address the server sees. In an own network namespace `usesrc` needs nothing
+set up (`IP_TRANSPARENT` takes any address of `lo`), and `TCP_MD5SIG` (option 14) on the listener makes it take only
+those who sign.
