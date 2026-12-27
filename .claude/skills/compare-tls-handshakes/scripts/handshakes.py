@@ -5,6 +5,7 @@ and prints where what the client sees or what gets logged differs.
     handshakes.py [name-part ...]   only the cases whose name has one of the parts
     handshakes.py -v ...            print every case with what both showed
     handshakes.py random SEED COUNT COUNT handshakes drawn from frontends, client settings and certificates
+Clients which offer only suites docs/DEVIATIONS.md excludes are left out and counted.
 """
 import json, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
@@ -119,7 +120,7 @@ def drawn(seed, count):
             args.append(version)
         for option, values in [
                 ("-curves", ["P-256", "P-384:P-256", "X25519", "P-521", "X448:P-256", "brainpoolP256r1"]),
-                ("-sigalgs", ["rsa_pss_rsae_sha256", "rsa_pss_rsae_sha512", "ecdsa_secp256r1_sha256",
+                ("-sigalgs", ["RSA+SHA224", "ECDSA+SHA224:ECDSA+SHA1", "rsa_pss_rsae_sha256", "rsa_pss_rsae_sha512", "ecdsa_secp256r1_sha256",
                               "ecdsa_secp384r1_sha384:ed25519", "rsa_pkcs1_sha256", "RSA+SHA384:ECDSA+SHA256"]),
                 ("-cipher", ["ECDHE-RSA-AES128-GCM-SHA256", "ECDHE-ECDSA-AES256-GCM-SHA384",
                              "ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES256-GCM-SHA384", "AES128-SHA",
@@ -140,6 +141,19 @@ def drawn(seed, count):
             args.append("RESUME")
         c.append(("r%03d-%s" % (n, front), front, " ".join(args), True))
     return c
+
+
+def excluded(front, words):
+    """Whether the client offers nothing but suites which docs/DEVIATIONS.md excludes: static RSA, CBC, NULL,
+    PSK and SRP. Only a client held to TLS 1.2 does, by itself or by the frontend. No frontend here has DH
+    parameters, so a DHE suite does not count."""
+    if "-cipher" not in words or not ("-tls1_2" in words or front == "v12") or "-tls1_3" in words:
+        return False
+    asked = words[words.index("-cipher") + 1]
+    listed = subprocess.run(["openssl", "ciphers", "-s", "-tls1_2", asked], capture_output=True, text=True).stdout
+    names = [n for n in listed.strip().split(":") if n and not n.startswith("TLS_")]
+    served = lambda n: n.startswith("ECDHE-") and ("GCM" in n or "CHACHA20" in n or "CCM" in n)
+    return bool(names) and not any(map(served, names))
 
 
 def free_ports(count):
@@ -233,7 +247,10 @@ def client(port, args, send, directory):
                     out.append(line)
         # The response may follow other output on its line.
         status = re.search(r"HTTP/1\.1 \d+", text)
-        return out + ([status.group(0)] if status else [])
+        # Without a group or a signature for its versions the client sends an
+        # alert in place of its hello.
+        alone = ["no hello"] if "has read 0 bytes" in text else []
+        return out + ([status.group(0)] if status else []) + alone
 
     if not resume:
         return run([])
@@ -243,7 +260,7 @@ def client(port, args, send, directory):
     other = resume.partition(":")[2] or None
     first = run(["-sess_out", session])
     second = run(["-sess_in", session], other) if os.path.exists(session) else ["no session"]
-    pick = lambda lines: [l for l in lines if l.startswith(("New", "Reused", "HTTP", "alert"))]
+    pick = lambda lines: [l for l in lines if l.startswith(("New", "Reused", "HTTP", "alert", "no hello"))]
     return pick(first) + ["--"] + pick(second)
 
 
@@ -256,19 +273,28 @@ def main():
     os.mkdir(pki)
     subprocess.run(["sh", os.path.join(HERE, "pki.sh"), pki], check=True)
     proxies = [Proxy(REF, directory, pki, "reference"), Proxy(OURS, directory, pki, "ours")]
-    different = total = 0
+    different = total = left_out = 0
     random_cases = wanted[:1] == ["random"]
     sample = {"cases": [], "reached": [], "differ": [], "crashed": []}
     try:
         for name, front, options, send in drawn(int(wanted[1]), int(wanted[2])) if random_cases else cases():
             if wanted and not random_cases and not any(w in name for w in wanted):
                 continue
+            if excluded(front, options.split()):
+                left_out += 1
+                continue
             total += 1
             options = options.replace("{d}", pki)
             results = []
             for proxy in proxies:
                 seen = client(proxy.ports[front], options, send, directory)
-                results.append((seen, proxy.logged()))
+                log = proxy.logged()
+                if "no hello" in seen:
+                    # Whether the reference reads the alert or the close first
+                    # varies from run to run.
+                    log = [re.sub(r"(SSL handshake failure \(error:0A0000F4:.*|Connection closed during SSL handshake)$",
+                                  "alert or close", line) for line in log]
+                results.append((seen, log))
             sample["cases"].append(name)
             # The point: the reference finished a handshake or refused it with an alert.
             if any(line.startswith(("New,", "Reused,", "alert", "HTTP")) for line in results[0][0]):
@@ -291,7 +317,7 @@ def main():
         for proxy in proxies:
             proxy.process.kill()
         shutil.rmtree(directory, ignore_errors=True)
-    print("%d of %d cases differ" % (different, total))
+    print("%d of %d cases differ; %d left out, which offer only suites that are not served" % (different, total, left_out))
     if random_cases:
         print("SAMPLE " + json.dumps(sample))
     return 1 if different else 0
