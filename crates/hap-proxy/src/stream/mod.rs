@@ -612,12 +612,18 @@ impl<'a> Stream<'a> {
                 // With the response through, the rest of the request is the
                 // connection's to read, which then serves on.
                 use crate::stream::client::Response as _;
-                let left = {
+                let (through, left) = {
                     let (request, response) = client.split();
-                    response.complete() && !response.is_tunnel() && !request.complete()
+                    let through = response.complete() && !response.is_tunnel();
+                    (through, through && !request.complete())
                 };
+                // A transaction a script has left goes on to the connection's next one, as if
+                // it had ended by itself.
+                let script = self.left_by_script || self.abandoned[1];
                 if left && client.drains() && client.keeps_alive() {
                     self.unread = true;
+                    Outcome::KeepAlive
+                } else if through && !left && script && client.keeps_alive() {
                     Outcome::KeepAlive
                 } else {
                     Outcome::Close
