@@ -423,7 +423,12 @@ fn a_frame_begun_before_its_stream_went_waits_for_bytes() {
     assert!(conn.out.is_empty());
     feed(&mut conn, &mut demux, &data[9..]);
     let sent = frames(&conn.out);
-    assert_eq!(sent.iter().filter(|f| f.0 == frame_type::RST_STREAM).count(), 1);
+    assert_eq!(
+        sent.iter()
+            .filter(|f| f.0 == frame_type::RST_STREAM)
+            .count(),
+        1
+    );
 }
 
 #[test]

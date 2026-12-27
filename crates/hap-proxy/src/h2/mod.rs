@@ -121,10 +121,7 @@ impl Timers {
             } else {
                 self.settled
             };
-            fin.into_iter()
-                .chain(running)
-                .min()
-                .or(after(self.client))
+            fin.into_iter().chain(running).min().or(after(self.client))
         } else {
             let idle = if untouched {
                 None
