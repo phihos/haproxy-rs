@@ -346,7 +346,10 @@ pub fn run(
                     scope,
                     map,
                     value_type,
-                } => variables_from_map(*scope, map, *value_type, stream),
+                } => {
+                    let shared = stream.shared.clone();
+                    variables_from_map(*scope, map, *value_type, &shared, stream);
+                }
                 Action::UnsetVar(var) => stream.with_vars(&mut |scopes, limits| {
                     scopes.unset(var, limits);
                 }),

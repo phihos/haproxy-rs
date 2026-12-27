@@ -206,6 +206,19 @@ for action in ('fail-check', 'sudden-death', 'mark-down', 'fastinter'):
         by_path, seconds=1.5, requests=[(0.2, '/500'), (0.25, '/404'), (0.3, '/500'),
                                         (0.35, '/503'), (0.9, '/500'), (0.95, '/500')],
         cli=[(0.39, STAT), (0.41, 'show stat b 4 -1'), (1.4, STAT)])
+# `set-vars-from-map` in a ruleset, for two scopes and types.
+import os, tempfile
+MAP = os.path.join(tempfile.mkdtemp(), 'vars.map')
+with open(MAP, 'w') as _map:
+    _map.write('alpha one\nbeta 2\ngamma true\n')
+for scope, kind in (('check', 'str'), ('check', 'int'), ('sess', 'bool')):
+    case('vars-from-map-%s-%s' % (scope, kind),
+         'backend b\n  option tcp-check\n  tcp-check set-vars-from-map(%s,%s,%s)\n'
+         '  tcp-check send-lf "a=%%[var(%s.alpha)];b=%%[var(%s.beta)];g=%%[var(%s.gamma)]\\n"\n'
+         '  server s {{s1}} check inter 300ms\n'.replace('{{', '{').replace('}}', '}')
+         % (scope, MAP, kind, scope, scope, scope),
+         [('recv', 5), ('sleep', 0.05), ('hang',)], seconds=0.8)
+
 # What an HTTP/1 server does wrong with a request, as `observe` names it (health
 # stays up, so that no line counts the sessions of the server).
 for name, plan in (('close', [('close',)]), ('reset', [('reset',)]),

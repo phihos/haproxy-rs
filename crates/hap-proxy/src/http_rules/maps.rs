@@ -10,7 +10,8 @@ use hap_sample::logformat::LogFormat;
 use hap_sample::pattern::{Listing, Parser};
 use hap_sample::vars::{Scope, VarDesc, check_name};
 
-use super::{Target, as_context, as_log};
+use super::{Target, as_log};
+use crate::runtime::Shared;
 
 /// Changes the patterns of `file`, if anything has loaded it.
 pub(super) fn update(
@@ -59,8 +60,13 @@ pub(super) fn update(
 /// `set-vars-from-map`: one variable of `scope` for each entry of `file`
 /// whose key can name one, as far as `tune.vars.from-map.max`
 /// (`action_set_vars_from_map`).
-pub(crate) fn variables(scope: Scope, file: &[u8], kind: MapValueType, target: &mut dyn Target) {
-    let shared = target.shared().clone();
+pub(crate) fn variables(
+    scope: Scope,
+    file: &[u8],
+    kind: MapValueType,
+    shared: &Shared,
+    context: &mut dyn hap_sample::Context,
+) {
     let Some(file) = shared.pattern_file(file) else {
         return;
     };
@@ -81,7 +87,7 @@ pub(crate) fn variables(scope: Scope, file: &[u8], kind: MapValueType, target: &
         }
         true
     });
-    as_context(target).with_vars(&mut |scopes, limits| {
+    context.with_vars(&mut |scopes, limits| {
         for (var, data) in &values {
             scopes.set(var, Some(data), 0, limits);
         }

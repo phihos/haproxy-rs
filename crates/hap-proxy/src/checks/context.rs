@@ -18,6 +18,7 @@ use hap_sample::{ProxyValue, Sample, ServerValue, opt};
 use hap_tls::connection::ConnectionData;
 
 use crate::balance::info::{self, Asking};
+use crate::http_rules::variables_from_map;
 use crate::log;
 use crate::runtime::Shared;
 
@@ -109,7 +110,7 @@ impl<'a> CheckContext<'a> {
         done
     }
 
-    /// Runs a `set-var`, `set-var-fmt` or `unset-var` step.
+    /// Runs a `set-var`, `set-var-fmt`, `unset-var` or `set-vars-from-map` step.
     pub fn run_variable(&mut self, step: &Step) {
         let Action::Variable(rule) = &step.action else {
             return;
@@ -137,7 +138,15 @@ impl<'a> CheckContext<'a> {
             Rule::UnsetVar(var) => self.with_vars(&mut |scopes, limits| {
                 scopes.unset(var, limits);
             }),
-            // Refused at the start.
+            Rule::SetVarsFromMap {
+                scope,
+                map,
+                value_type,
+            } => {
+                let shared = self.shared.clone();
+                variables_from_map(*scope, map, *value_type, &shared, self);
+            }
+            // The configuration gives check rules no other action.
             _ => {}
         }
     }

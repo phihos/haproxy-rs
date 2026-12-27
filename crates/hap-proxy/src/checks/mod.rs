@@ -23,7 +23,6 @@ use hap_core::slots::Slots;
 use std::sync::Arc;
 
 use hap_config::proxy::checks::{Action, CheckTarget, Protocol};
-use hap_config::proxy::http_rules::Action as Rule;
 use hap_config::proxy::server::Mux;
 use hap_config::proxy::{Balance, Proxy, Server};
 
@@ -79,8 +78,6 @@ pub fn refusal_of(proxy: &Proxy, server: &Server) -> Result<(), String> {
     for step in &rules.steps {
         why = why.or(match &step.action {
             Action::Connect(connect) => other(connect.mux),
-            Action::Variable(rule) => (!matches!(**rule, Rule::SetVar { .. } | Rule::UnsetVar(_)))
-                .then(|| "'set-var-from-map' in check rules".to_string()),
             _ => None,
         });
     }

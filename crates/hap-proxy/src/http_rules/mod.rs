@@ -639,7 +639,10 @@ fn apply<'a>(
             scope,
             map,
             value_type,
-        } => maps::variables(*scope, map, *value_type, target),
+        } => {
+            let shared = target.shared().clone();
+            maps::variables(*scope, map, *value_type, &shared, as_context(target));
+        }
         Action::UnsetVar(var) => as_context(target).with_vars(&mut |scopes, limits| {
             scopes.unset(var, limits);
         }),
