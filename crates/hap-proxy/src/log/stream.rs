@@ -514,6 +514,7 @@ pub(crate) fn connection_error(code: ErrorCode) -> ConnectionError {
 }
 
 /// [`session_error`] of a connection with the error `code`.
+#[allow(clippy::too_many_arguments)]
 fn failed_session(
     shared: &Shared,
     session: &mut Session,
