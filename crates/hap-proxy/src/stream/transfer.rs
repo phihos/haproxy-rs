@@ -2564,7 +2564,9 @@ async fn send_request(
                 .map(|((to, room), (from, left))| (to, from, left.min(room))),
             _ => None,
         };
-        client.hold(filtered.map_or(0, |f| f.held(Direction::Request)));
+        if let Some(filters) = filtered {
+            client.filtered(filters.held(Direction::Request));
+        }
         let received = if let Some((to, from, count)) = spliced {
             let taken = take_request(shared, &from, count, client_timeout, progress).await;
             match taken {

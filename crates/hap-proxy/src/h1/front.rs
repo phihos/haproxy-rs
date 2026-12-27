@@ -228,7 +228,7 @@ impl Client for Front {
             reader: &mut self.reader,
             parser: &mut self.parser,
             limit: self.limit,
-            held: 0,
+            held: None,
             ignore_close: self.ignore_close,
             tunnel_attempt: self.exchange.asks_tunnel(),
             refused_body: &mut self.refused_body,
@@ -311,8 +311,8 @@ pub struct H1Request<'a> {
     reader: &'a mut Reader<ReadHalf<Transport>>,
     parser: &'a mut Parser,
     limit: usize,
-    /// What filters hold back of the request.
-    held: usize,
+    /// What filters hold back of the request, if its body is filtered.
+    held: Option<usize>,
     ignore_close: bool,
     /// The request asks for a tunnel, so that what follows it belongs there.
     tunnel_attempt: bool,
@@ -351,8 +351,8 @@ impl Request for H1Request<'_> {
         self.parser.body_left().unwrap_or_else(|| self.announced())
     }
 
-    fn hold(&mut self, bytes: usize) {
-        self.held = bytes;
+    fn filtered(&mut self, held: usize) {
+        self.held = Some(held);
     }
 
     async fn receive(
@@ -360,6 +360,18 @@ impl Request for H1Request<'_> {
         message: &mut Message,
         inactivity: Option<Duration>,
     ) -> Result<(), RequestError> {
+        // The end of the client's side is left for the next read.
+        if self.held.is_some() && !self.parser.is_done() && !self.reader.buffer.is_empty() {
+            tokio::select! {
+                biased;
+                read = self.reader.fill() => match read {
+                    Ok(n) => self.read = self.read.max(n),
+                    Err(ReadError::Failed) => return Err(RequestError::Reset),
+                    Err(ReadError::Closed | ReadError::TimedOut) => {}
+                },
+                () = std::future::ready(()) => {}
+            }
+        }
         loop {
             if !self.reader.buffer.is_empty() {
                 let parsed = self
@@ -368,7 +380,7 @@ impl Request for H1Request<'_> {
                     .parse(
                         &mut self.reader.buffer,
                         message,
-                        (self.limit + message.grown()).saturating_sub(message.used() + self.held),
+                        (self.limit + message.grown()).saturating_sub(message.used() + self.held.unwrap_or(0)),
                     )
                     .map_err(|error| {
                         // A body which is read again is refused again, and is
