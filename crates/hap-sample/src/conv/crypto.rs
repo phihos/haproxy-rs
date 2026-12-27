@@ -10,7 +10,7 @@ use crate::sample::{Data, Sample, SmpType as T, flag};
 use crate::vars;
 use hap_core::base64;
 use hap_core::msg;
-use hap_tls::jose::EcCurve;
+use hap_tls::jose::{EcCurve, on_binary_curve};
 use hap_tls::x509;
 
 use super::c_str;
@@ -196,13 +196,21 @@ fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
                     }
                     key.is_some()
                 }
-                // The key of a binary curve cannot be tried here.
-                Some(name) if BINARY_CURVES.split(' ').any(|c| c.as_bytes() == name) => {
-                    env.unanswered
-                        .push("jwt_decrypt_jwk with this elliptic curve");
-                    true
+                // Nothing decrypts with the key of a binary curve here, but
+                // its point is checked as C has OpenSSL do it.
+                Some(name) => {
+                    let coordinate = |at: &str| field(at).and_then(|v| base64::decode_url(&v).ok());
+                    let found = match (coordinate("$.x"), coordinate("$.y")) {
+                        (Some(x), Some(y)) => on_binary_curve(name, &x, &y) == Some(true),
+                        _ => false,
+                    };
+                    if found {
+                        env.unanswered
+                            .push("jwt_decrypt_jwk with this elliptic curve");
+                    }
+                    found
                 }
-                _ => false,
+                None => false,
             };
             (!(fields && built)).then_some("Failed to parse EC JWK")
         }
@@ -210,12 +218,6 @@ fn check_jwk(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {
     };
     problem.map_or(Ok(()), |p| Err(p.to_string().into()))
 }
-
-/// The binary curves `curves2nid()` and OpenSSL both know by name.
-const BINARY_CURVES: &str = "\
-    sect163k1 K-163 sect163r1 sect163r2 B-163 sect193r1 sect193r2 sect233k1 K-233 \
-    sect233r1 B-233 sect239k1 sect283k1 K-283 sect283r1 B-283 sect409k1 K-409 \
-    sect409r1 B-409 sect571k1 K-571 sect571r1 B-571";
 
 /// The integer form of a claim is asked with `int`.
 fn check_jwt_query(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {

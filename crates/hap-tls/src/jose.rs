@@ -3,12 +3,14 @@
 //! name of a certificate.
 //! C: jwt.c: the certificate tree, and the EVP calls of jwt.c and jwe.c
 
+mod binary;
 mod curve;
 mod private;
 mod sign;
 mod tree;
 mod verify;
 
+pub use binary::on_binary_curve;
 pub use curve::Named;
 pub use private::{DecryptKey, RsaNumbers, RsaPadding};
 pub use sign::{SigningKey, certificate_request, hmac};
