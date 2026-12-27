@@ -41,6 +41,13 @@ fn raise(fds: &mut dyn Descriptors, soft: u64, hard: u64) -> io::Result<(u64, u6
     Ok(old)
 }
 
+/// [`raise`] as a reload does it: `Err` has the limits which stay in effect.
+pub fn restore(fds: &mut dyn Descriptors, soft: u64, hard: u64) -> Result<(), (u64, u64)> {
+    raise(fds, soft, hard)
+        .map(drop)
+        .map_err(|_| fds.get().unwrap_or((soft, hard)))
+}
+
 /// What the proxies with a splicing option may hold in pipes
 /// (`compute_ideal_maxpipes()`).
 #[derive(Debug, Clone, Copy, Default)]

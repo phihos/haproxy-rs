@@ -93,6 +93,8 @@ pub struct Start {
     /// Executed by a master which reloads (`HAPROXY_MWORKER_REEXEC`).
     pub reexec: bool,
     procs: Vec<Proc>,
+    /// The descriptor limits the program started with.
+    boot_limits: (u64, u64),
     /// The socket pair ends which the previous program has listed. C counts
     /// each into `maxsock`, which its new worker inherits.
     listed_fds: usize,
@@ -134,6 +136,7 @@ impl Start {
             arguments: procs::lasting_arguments(&arguments),
             initial_env: env.clone(),
             reexec,
+            boot_limits: process::descriptor_limits_at_boot(),
             procs,
         })
     }
@@ -679,6 +682,16 @@ impl Master {
         blocked.remove(Signal::SIGINT);
         let _ = pthread_sigmask(SigmaskHow::SIG_SETMASK, Some(&blocked), None);
         let _ = io::stdout().flush();
+        // The next program is to start from the limits this one started with.
+        let (soft, hard) = self.start.boot_limits;
+        if let Err((current_soft, current_hard)) =
+            crate::limits::restore(&mut process::OpenFiles, soft, hard)
+        {
+            self.warning(format!(
+                "Failed to restore initial FD limits (cur={} max={}), using cur={} max={}",
+                soft as u32, hard as u32, current_soft as u32, current_hard as u32,
+            ));
+        }
         if let Some(program) = argv.first() {
             let Err(error) = execvpe(program, &argv, &env);
             let error = hap_config::text::os_error(&error.into());

@@ -268,6 +268,31 @@ def signalled(binaries, top):
     return ("state-dump-and-resume-refused", seen)
 
 
+def lowered_limit(binaries, top):
+    """A master whose hard descriptor limit has been lowered from outside cannot restore it for its successor."""
+    os.chmod(top, 0o755)
+    config = os.path.join(top, "lowered.cfg")
+    with open(config, "w") as out:
+        out.write(f"global\n maxconn 100\ndefaults\n mode http\nfrontend f\n bind 127.0.0.1:{free_port()}\n")
+    said = []
+    for binary in binaries:
+        master = subprocess.Popen([*NOBODY, binary, "-W", "-db", "-f", config], stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, start_new_session=True)
+        time.sleep(1)
+        subprocess.run([*NOBODY, "prlimit", "--pid", str(master.pid), "--nofile=300:300"], timeout=10)
+        master.send_signal(signal.SIGUSR2)
+        time.sleep(1.2)
+        master.send_signal(signal.SIGTERM)
+        try:
+            output = master.communicate(timeout=5)[0]
+        except subprocess.TimeoutExpired:
+            os.killpg(master.pid, signal.SIGKILL)
+            output = master.communicate()[0]
+        lines = [line for line in output.split(b"\n") if b"FD limits" in line]
+        said.append((master.returncode, re.sub(rb"\(\d+\)", b"(PID)", b"\n".join(lines))))
+    return "master-descriptor-limit-lowered", said
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -386,7 +411,7 @@ def main():
             status, output = launch([*wrapper, str(binary), *words], top, None)
             seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
         differ += report(name, seen)
-        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), dangling_entry(binaries, top), reload_with_environment(binaries, top), signalled(binaries, top), *command_lines(binaries, top)]:
+        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), dangling_entry(binaries, top), reload_with_environment(binaries, top), signalled(binaries, top), lowered_limit(binaries, top), *command_lines(binaries, top)]:
             differ += report(name, seen)
     finally:
         shutil.rmtree(top, ignore_errors=True)
