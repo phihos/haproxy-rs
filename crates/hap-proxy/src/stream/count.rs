@@ -406,12 +406,12 @@ impl Stream<'_> {
             return;
         };
         self.server_counters(|counters| {
-            counters.max_sessions = before.max;
-            if failure == Failure::Internal {
+            // Nothing is taken back once others have been counted.
+            if counters.sessions != before.sessions + 1 {
                 return;
             }
-            // Nothing is taken back once others have been counted.
-            if counters.sessions == before.sessions + 1 {
+            counters.max_sessions = before.max;
+            if failure != Failure::Internal {
                 counters.sessions = before.sessions;
                 counters.session_rate = before.rate;
                 counters.last_session = before.last;
