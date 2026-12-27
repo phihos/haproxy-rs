@@ -83,6 +83,8 @@ pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
     run.health.lock().enabled = false;
     run.agent.lock().enabled = false;
     run.mark_dynamic();
+    let guid = server.settings.guid.as_deref();
+    run.counters.attach(crate::shm_stats::attached(guid, true));
     // `srv_id_reuse_cnt`: odd since a removal. The caller's lock serialises.
     let mut removals = shared.server_removals.load(Ordering::Relaxed);
     removals += removals & 1;
@@ -225,6 +227,8 @@ pub fn remove(shared: &Shared, (backend, at): (usize, usize)) {
         let proxy = &shared.proxies[backend];
         runtime.forget_server(&proxy.name, &proxy.servers[at].name);
     }
+    let guid = &shared.proxies[backend].servers[at].settings.guid;
+    crate::shm_stats::forget(guid.as_deref());
     shared.proxies[backend].servers.remove(at);
     shared.states[backend].servers.remove(at);
     // After the server is marked: a check which finds its client gone sees that.

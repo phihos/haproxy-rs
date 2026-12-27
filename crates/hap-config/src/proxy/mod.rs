@@ -779,6 +779,12 @@ impl Proxies {
         found.map(|d| d.proxy.as_ref())
     }
 
+    /// Whether `guid` is that of a listener.
+    pub fn names_listener(&self, guid: &[u8]) -> bool {
+        let taken = self.guids.iter().find(|(g, _)| g == guid);
+        taken.is_some_and(|(_, owner)| owner.starts_with(b"listener "))
+    }
+
     /// The `guid`s taken and by what.
     pub(crate) fn guids(&self) -> &[(Vec<u8>, Vec<u8>)] {
         &self.guids

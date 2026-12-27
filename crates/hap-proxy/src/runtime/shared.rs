@@ -63,8 +63,8 @@ pub struct ProxyState {
     pub streams: AtomicU64,
     /// Streams assigned to it now (`beconn`).
     pub current: Arc<AtomicU32>,
-    pub front: Mutex<counters::Frontend>,
-    pub back: Mutex<counters::Backend>,
+    pub front: counters::Counted<counters::Frontend>,
+    pub back: counters::Counted<counters::Backend>,
     /// Of its HTTP/1 connections with clients and with servers.
     pub h1_front: Arc<counters::H1>,
     pub h1_back: Arc<counters::H1>,
@@ -115,10 +115,10 @@ impl ProxyState {
             accepted: AtomicU64::new(0),
             streams: AtomicU64::new(0),
             current,
-            front: Mutex::default(),
+            front: counters::Counted::default(),
             h1_front: Arc::default(),
             h1_back: Arc::default(),
-            back: Mutex::new(counters::Backend {
+            back: counters::Counted::new(counters::Backend {
                 last_change: counters::epoch_seconds(),
                 ..counters::Backend::default()
             }),
@@ -166,7 +166,7 @@ pub struct ListenerState {
     /// Another descriptor of the socket, to stop it with; gone once the
     /// frontend is.
     pub socket: Mutex<Option<Receiver>>,
-    pub counters: Mutex<counters::Frontend>,
+    pub counters: counters::Counted<counters::Frontend>,
     /// Connections it has now.
     pub connections: Arc<AtomicU32>,
     pub max_connections: u32,

@@ -357,10 +357,17 @@ fn clear_counters(client: &mut Client, args: &Args<'_>) -> Answer {
     if args.get(2) == b"server" {
         client.require(AccessLevel::Admin)?;
         let at = target(client, args.get(3))?;
-        client.shared.states[at.proxy].servers[at.server]
-            .counters
-            .lock()
-            .reset();
+        let counters = &client.shared.states[at.proxy].servers[at.server].counters;
+        if args.get(4) != b"force" && counters.is_shared() {
+            return Err(Reply::Message(
+                Severity::Err,
+                b"Server counters are stored in a shared-memory stats file; clearing them \
+                  breaks monotonicity for monitoring tools and affects all attached \
+                  processes. Append 'force' to clear anyway.\n"
+                    .to_vec(),
+            ));
+        }
+        counters.lock().reset();
         return Ok(Reply::Message(
             Severity::Notice,
             b"Server counters cleared.\n".to_vec(),

@@ -169,6 +169,16 @@ fn add_server(client: &mut Client, args: &Args<'_>) -> Answer {
         messages.say("ALERT", why.as_bytes());
         return Err(drop_server(runtime, error(usermsgs::take())));
     }
+    // C: srv_postinit().
+    if let Err(why) = crate::shm_stats::added(server.settings.guid.as_deref(), true) {
+        let backend = String::from_utf8_lossy(&proxy.name);
+        let name = String::from_utf8_lossy(&server.name);
+        let why = format!(
+            "memory error while setting up shared counters for {backend}/{name} server : {why}"
+        );
+        messages.say("ALERT", why.as_bytes());
+        return Err(drop_server(runtime, error(usermsgs::take())));
+    }
     let tls = &shared.tls.certificates;
     tls.state().add_server(&shared.global, at, number, &server);
     let tracked = server.tracked;

@@ -14,6 +14,7 @@ mod netscaler;
 mod options;
 mod proxy;
 mod proxy_build;
+mod shm;
 mod sockaddr;
 mod sockpair;
 mod splice;
@@ -42,6 +43,7 @@ pub use options::{Probe, SocketOptions, TcpInfo, is_local};
 pub use proxy::{ProxyError, ProxyHeader, Tlv, parse_proxy, recv_proxy, tlv};
 pub use proxy_build::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2};
 pub use sockaddr::{Peer, to_sockaddr};
+pub use shm::{SharedFile, SharedMap, monotonic_ns};
 pub use sockpair::{recv_fd, send_fd};
 pub use splice::{Filled, Pipe, Pipes, SpliceHandle};
 pub use sys::{

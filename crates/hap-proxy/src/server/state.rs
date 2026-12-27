@@ -103,7 +103,7 @@ pub fn warming_weight(weight: u16, warming: Warming, from_down: bool) -> Option<
 
 pub struct ServerState {
     settings: Mutex<Settings>,
-    pub counters: Mutex<counters::Backend>,
+    pub counters: counters::Counted<counters::Backend>,
     /// Streams connecting or connected (`cur_sess`).
     pub current: AtomicU32,
     /// The connections that wait for another request.
@@ -166,7 +166,7 @@ impl ServerState {
                 generation: 0,
                 down_time: 0,
             }),
-            counters: Mutex::new(counters::Backend {
+            counters: counters::Counted::new(counters::Backend {
                 last_change: epoch_seconds(),
                 ..counters::Backend::default()
             }),

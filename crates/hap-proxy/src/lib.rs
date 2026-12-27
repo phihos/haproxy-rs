@@ -63,6 +63,7 @@ mod rhttp;
 pub use rhttp::target as rhttp_target;
 mod ring;
 mod runtime;
+pub use runtime::shm_stats;
 mod server;
 mod service;
 mod services;
@@ -91,6 +92,7 @@ use hap_config::bind::ThreadGroup;
 use hap_config::diag::StartupLog;
 use hap_config::env::Environment;
 use hap_config::global::Global;
+use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Proxy, Target};
 use hap_config::sections::cache::CacheSection;
 use hap_config::sections::http_errors::HttpErrors;
@@ -120,7 +122,7 @@ pub use runtime::ThreadInfo;
 pub use stream::context::utc;
 
 use listener::Socket;
-use runtime::counters::Clock;
+use runtime::counters::{self, Clock};
 use runtime::{ListenerState, ProxyState, Shared, State, Totals};
 use server::idle::Place;
 
@@ -346,6 +348,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .iter()
         .map(|proxy| ProxyState::new(proxy, groups))
         .collect();
+    shm_stats::attach(&proxies, &states);
     set_full_conn(&proxies, &mut states, setup.max_conn);
     server::statefile::apply(&proxies, &mut states);
     checks::prepare(&proxies, &mut states);
@@ -740,13 +743,22 @@ pub fn boot(mut setup: Setup, planned: Vec<Planned>) -> Result<Booting, String> 
         };
         let guid = guid_of(&shared, owner, &mut of_line);
         members.push(member);
+        let counted = match owner {
+            Owner::Frontend { proxy, .. } => {
+                let options = &shared.proxies[proxy].options;
+                options.on.contains(Flags::SOCKET_STATS)
+            }
+            _ => false,
+        };
+        let counters = counters::Counted::default();
+        counters.attach(guid.as_deref().filter(|_| counted).and_then(shm_stats::listener));
         shared.listeners.push(ListenerState {
             guid,
             owner,
             endpoint,
             number,
             socket: Mutex::new(None),
-            counters: Mutex::default(),
+            counters,
             connections: Arc::new(AtomicU32::new(0)),
             max_connections: limit,
             suspended: AtomicBool::new(false),
@@ -966,6 +978,7 @@ impl Booting {
         };
         on_threads_started();
         runtime::supervise(&shared, running, &signals);
+        shm_stats::release();
         filters::trace::deinitialized(shared.proxies.live().map(|(_, p)| p));
         0
     }

@@ -396,7 +396,16 @@ fn finish(
     global.thread_groups = threads::groups(&layout);
     global.no_ipv6_reuseport = !process::ipv6_reuseport();
     let status = parser.check_validity(diag);
-    if status.contains(ErrorCode::FATAL) {
+    // C makes and takes over the file even for a configuration with errors.
+    let files = &parser.global.state_files;
+    let groups = parser.global.thread_groups.len();
+    let shared = hap_proxy::shm_stats::prepare(files, groups, &parser.proxies, diag);
+    if status.contains(ErrorCode::FATAL) || !shared {
+        return 1;
+    }
+    // The first of the post-checks.
+    if !hap_proxy::shm_stats::add_objects(&parser.proxies, diag) {
+        diag.alert("Fatal errors found in configuration.");
         return 1;
     }
     // `netns_init()`: also `-c` needs the namespaces.
@@ -457,12 +466,14 @@ fn finish(
                 diag.say("Configuration file is valid\n");
             }
             hap_proxy::filters_checked(&parser.proxies.list);
+            hap_proxy::shm_stats::release();
             return 0;
         }
         diag.say("Configuration file has no error but will not start (no listener) => exit(2).\n");
         return 2;
     }
     if options.dump_config.is_some() {
+        hap_proxy::shm_stats::release();
         return 0;
     }
     let unwritten = parser.sections.traces.unwritten_by_command();

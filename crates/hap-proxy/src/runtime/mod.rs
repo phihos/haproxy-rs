@@ -8,6 +8,7 @@
 pub mod control;
 pub mod counters;
 mod shared;
+pub mod shm_stats;
 mod signals;
 
 use std::cell::Cell;
@@ -69,6 +70,23 @@ thread_local! {
     static HARD_STOP: (Rc<Cell<bool>>, Rc<Notify>) = Default::default();
     static SEED: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
     static CURRENT: Cell<ThreadInfo> = const { Cell::new(ThreadInfo { index: 0, group: 0 }) };
+}
+
+/// Keeps the process's slot of `shm-stats-file` until it is told to stop,
+/// which C does already during `grace`.
+async fn shm_heartbeat(shared: Arc<Shared>) {
+    while !shared.stopping() {
+        match shm_stats::heartbeat() {
+            Some(true) => tokio::time::sleep(Duration::from_secs(1)).await,
+            Some(false) => {
+                let text = b"shm_stats_file: heartbeat for the current process slot already \
+                             expired, it is not safe to use it anymore\n";
+                crate::usermsgs::say("WARNING", b"", text, shared.quiet);
+                return;
+            }
+            None => return,
+        }
+    }
 }
 
 /// Where the calling thread is, for what has no connection to ask.
@@ -322,6 +340,7 @@ fn run_thread(
             // And for what is added and removed at run time.
             spawn_local(crate::server::dynamic::purge_task(shared.clone()));
             spawn_local(crate::checks::added(shared.clone(), place));
+            spawn_local(shm_heartbeat(shared.clone()));
         }
         if shared.global.no_effect.busy_polling {
             spawn_local(busy_poll(shared.clone(), place.index));

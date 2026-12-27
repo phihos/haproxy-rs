@@ -2,9 +2,14 @@
 //! averages, and the counters of frontends, listeners, backends and servers.
 //! C: freq_ctr.c, counters.c, counters-t.h
 
-use std::sync::Arc;
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use parking_lot::{Mutex, MutexGuard};
+
+use super::shm_stats::Attached;
 
 /// `TIME_STATS_SAMPLES`
 pub const TIME_SAMPLES: u64 = 512;
@@ -28,6 +33,11 @@ pub struct FreqCounter {
     /// What a `stats-file` has put beside `previous`, which is shown and
     /// limits nothing: C limits by a counter of its own.
     loaded: u32,
+    /// Events ever counted, for what `shm-stats-file` has yet to be told.
+    events: u64,
+    /// The rate the shared file gives, which is shown instead: the processes
+    /// attached to it count there, and each limits by its own.
+    shown: Option<u32>,
 }
 
 impl FreqCounter {
@@ -61,7 +71,23 @@ impl FreqCounter {
             self.loaded = 0;
         }
         self.current += n;
+        self.events = self.events.wrapping_add(n);
         self.current
+    }
+
+    /// What a shared counter has to be told of the changes since `before`:
+    /// a preloaded rate, or how many events.
+    pub(crate) fn news(&self, before: &FreqCounter) -> (Option<u32>, u64) {
+        if self.loaded != before.loaded && self.loaded != 0 {
+            (Some(self.loaded), 0)
+        } else {
+            (None, self.events.wrapping_sub(before.events))
+        }
+    }
+
+    /// Shows `rate` from now on, until the next call.
+    pub(crate) fn show(&mut self, rate: u32) {
+        self.shown = Some(rate);
     }
 
     /// The events of the last second, in thousandths (`freq_ctr_total`).
@@ -83,7 +109,10 @@ impl FreqCounter {
     }
 
     pub fn read(&self, now: u64) -> u64 {
-        self.total(now, true) / Self::PERIOD
+        match self.shown {
+            Some(rate) => u64::from(rate),
+            None => self.total(now, true) / Self::PERIOD,
+        }
     }
 
     /// How many more events `limit` per second allows now
@@ -260,6 +289,9 @@ pub struct Frontend {
     /// those for which there was none.
     pub ssl_ocsp_staple: u64,
     pub ssl_failed_ocsp_staple: u64,
+    /// `clear counters all` has zeroed these since they were locked, which
+    /// zeroes what `shm-stats-file` holds for every process.
+    pub(crate) cleared: bool,
 }
 
 impl Frontend {
@@ -287,6 +319,7 @@ impl Frontend {
         let limited = self.limited;
         *self = Frontend {
             limited,
+            cleared: true,
             ..Frontend::default()
         };
     }
@@ -481,6 +514,8 @@ pub struct Backend {
     /// (`hanafail`).
     pub failed_checks: u64,
     pub failed_hana: u64,
+    /// As [`Frontend`]'s.
+    pub(crate) cleared: bool,
 }
 
 impl Backend {
@@ -502,7 +537,91 @@ impl Backend {
     }
 
     pub fn reset(&mut self) {
-        *self = Backend::default();
+        *self = Backend {
+            cleared: true,
+            ..Backend::default()
+        };
+    }
+}
+
+/// Counters which `shm-stats-file` can hold.
+pub(crate) trait Shareable: Copy {
+    /// Takes what all processes have counted.
+    fn load(&mut self, from: &Attached);
+    /// Tells the file what has changed since `before`, which `load` left.
+    fn store(&self, before: &Self, to: &Attached);
+}
+
+/// The counters of one frontend, listener, backend or server behind their
+/// lock. Those with a `guid` may live in a `shm-stats-file` besides: locking
+/// then brings what the file holds, and unlocking adds what has changed.
+#[derive(Debug, Default)]
+pub struct Counted<T> {
+    local: Mutex<T>,
+    shared: OnceLock<Box<Attached>>,
+}
+
+impl<T> Counted<T> {
+    pub fn new(counters: T) -> Counted<T> {
+        Counted {
+            local: Mutex::new(counters),
+            shared: OnceLock::new(),
+        }
+    }
+
+    /// Before anything counts.
+    pub(crate) fn attach(&self, objects: Option<Attached>) {
+        if let Some(objects) = objects {
+            let _ = self.shared.set(Box::new(objects));
+        }
+    }
+
+    /// Whether the counters are in the shared file (not
+    /// `COUNTERS_SHARED_F_LOCAL`).
+    pub(crate) fn is_shared(&self) -> bool {
+        self.shared.get().is_some()
+    }
+}
+
+#[allow(private_bounds)]
+impl<T: Shareable> Counted<T> {
+    pub fn lock(&self) -> Guard<'_, T> {
+        let mut local = self.local.lock();
+        let shared = self.shared.get().map(|to| {
+            local.load(to);
+            (&**to, Box::new(*local))
+        });
+        Guard { local, shared }
+    }
+}
+
+/// [`Counted`], locked.
+#[derive(Debug)]
+pub struct Guard<'a, T: Shareable> {
+    local: MutexGuard<'a, T>,
+    shared: Option<(&'a Attached, Box<T>)>,
+}
+
+impl<T: Shareable> Deref for Guard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.local
+    }
+}
+
+impl<T: Shareable> DerefMut for Guard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.local
+    }
+}
+
+impl<T: Shareable> Drop for Guard<'_, T> {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some((to, before)) = &self.shared {
+            self.local.store(before, to);
+        }
     }
 }
 
