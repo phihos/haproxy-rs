@@ -22,7 +22,7 @@ use hap_core::msg;
 use hap_core::slots::Slots;
 use std::sync::Arc;
 
-use hap_config::proxy::checks::{Action, CheckTarget, Protocol};
+use hap_config::proxy::checks::{Action, CheckTarget, Protocol, over_quic};
 use hap_config::proxy::server::Mux;
 use hap_config::proxy::{Balance, Proxy, Server};
 
@@ -53,6 +53,24 @@ pub fn refusal(proxies: &[Proxy]) -> Result<(), String> {
 
 /// The same for one server.
 pub fn refusal_of(proxy: &Proxy, server: &Server) -> Result<(), String> {
+    let refuse = |what: &str, why: &str| {
+        Err(format!(
+            "Proxy '{}': cannot serve {what} server '{}' at [{}:{}]: {why}.",
+            String::from_utf8_lossy(&proxy.name),
+            String::from_utf8_lossy(&server.name),
+            String::from_utf8_lossy(&server.file),
+            server.line
+        ))
+    };
+    // Nothing sends QUIC through a SOCKS4 proxy, and what names one is not
+    // left out without a word.
+    let checked_over_quic = server
+        .check
+        .as_ref()
+        .is_some_and(|c| c.via_socks4 && over_quic(server));
+    if server.settings.socks4_proxy().is_some() && (server.settings.quic || checked_over_quic) {
+        return refuse("QUIC", "'socks4'");
+    }
     let Some(check) = &server.check else {
         return Ok(());
     };
@@ -79,13 +97,7 @@ pub fn refusal_of(proxy: &Proxy, server: &Server) -> Result<(), String> {
         });
     }
     if let Some(why) = why {
-        return Err(format!(
-            "Proxy '{}': cannot serve the check of server '{}' at [{}:{}]: {why}.",
-            String::from_utf8_lossy(&proxy.name),
-            String::from_utf8_lossy(&server.name),
-            String::from_utf8_lossy(&server.file),
-            server.line
-        ));
+        return refuse("the check of", &why);
     }
     Ok(())
 }

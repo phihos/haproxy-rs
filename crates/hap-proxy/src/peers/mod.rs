@@ -473,6 +473,8 @@ impl Section {
                     no_address = source.is_err();
                     ConnectOptions {
                         source: source.ok().flatten(),
+                        // A peer is reached as a server is (`connect_server`).
+                        socks4: s.settings.socks4_proxy(),
                         ..connect::options(global, None, None, &s.address, &s.settings, ports)
                     }
                 });

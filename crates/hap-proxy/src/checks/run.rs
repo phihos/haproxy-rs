@@ -842,7 +842,12 @@ impl<'a, R: Recorder> Run<'a, R> {
         // its own such a check fails on the spot.
         if address == Address::Rhttp {
             self.stage = Stage::Up;
-            self.failed(Fault::default(), false);
+            // C: `errno` is left at this by what ran before.
+            let fault = Fault {
+                code: None,
+                errno: Some(libc::EINVAL),
+            };
+            self.failed(fault, false);
             return Flow::Stop;
         }
 
