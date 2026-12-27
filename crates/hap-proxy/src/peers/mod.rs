@@ -14,7 +14,7 @@ mod show;
 mod sync;
 mod teach;
 mod turn;
-mod wire;
+pub(crate) mod wire;
 
 use hap_net::ConnectOptions;
 
@@ -42,6 +42,7 @@ pub(crate) use sync::{hold, start, unlisten};
 use crate::runtime::Shared;
 use crate::server::tls::Clients;
 use crate::stick::Tables;
+use crate::trace::peers::{Of, event};
 use dict::Dictionary;
 
 /// `peers->flags`
@@ -70,7 +71,7 @@ pub(super) mod resync {
 }
 
 /// `peer->flags`
-pub(super) mod flag {
+pub(crate) mod flag {
     pub const TEACH_PROCESS: u32 = 0x1;
     pub const TEACH_FINISHED: u32 = 0x2;
     pub const LOCAL_TEACH_COMPLETE: u32 = 0x4;
@@ -86,7 +87,7 @@ pub(super) mod flag {
 
 /// `enum peer_app_state`
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AppState {
+pub(crate) enum AppState {
     #[default]
     Stopped,
     Starting,
@@ -96,7 +97,7 @@ pub(super) enum AppState {
 
 /// `enum peer_learn_state`
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum LearnState {
+pub(crate) enum LearnState {
     #[default]
     NotAssigned,
     Assigned,
@@ -133,7 +134,7 @@ pub(super) struct PeerConfig {
 
 /// What one peer knows of one table (`struct shared_table`).
 #[derive(Debug, Clone)]
-pub(super) struct TableState {
+pub(crate) struct TableState {
     /// Which of the section's tables.
     pub at: usize,
     pub local_id: i32,
@@ -167,7 +168,7 @@ pub(super) struct SessionRef {
 }
 
 /// What changes of a peer (`struct peer`).
-pub(super) struct Peer {
+pub(crate) struct Peer {
     pub app_state: AppState,
     pub learn_state: LearnState,
     pub flags: u32,
@@ -540,7 +541,7 @@ impl Section {
     }
 
     /// The session of the peer at `at` is over (`__peer_session_deinit`).
-    pub(super) fn deinit(&self, peer: &mut Peer) {
+    pub(super) fn deinit(&self, shared: &Shared, at: usize, peer: &mut Peer, flags: u32) {
         let Some(session) = peer.session.take() else {
             return;
         };
@@ -565,15 +566,26 @@ impl Section {
         peer.flags &= !(flag::TEACH | flag::ALIVE);
         peer.flags |= flag::WAIT_SYNC_ACK;
         peer.app_state = AppState::Stopping;
+        Of::peer(shared, self, at, peer, flags).state(
+            event::END,
+            "src/peers.c:1168",
+            "peer session stopping",
+        );
         self.wake.notify_one();
     }
 
     /// Ends the session of a peer from outside
     /// (`peer_session_forceshutdown`).
-    pub(super) fn shut_down(&self, peer: &mut Peer) {
+    pub(super) fn shut_down(&self, shared: &Shared, at: usize, peer: &mut Peer, flags: u32) {
         if let Some(session) = &peer.session {
             session.notify.notify_one();
-            self.deinit(peer);
+            let of = Of::peer(shared, self, at, peer, flags);
+            of.state(
+                event::SHUT | event::END,
+                "src/peers.c:3516",
+                "peer session shutdown",
+            );
+            self.deinit(shared, at, peer, flags);
         }
     }
 }

@@ -10,6 +10,7 @@ use super::teach::{Output, Stop, Teaching};
 use super::wire::{self, Framed};
 use super::{LearnState, Peer, Section, flag, learn};
 use crate::runtime::Shared;
+use crate::trace::peers::{Of, St, event};
 
 /// What one turn over the session has come to.
 pub(super) enum Turn {
@@ -87,20 +88,56 @@ fn exchange(
     if let Some(session) = &mut peer.session {
         session.turns = session.turns.wrapping_add(1);
     }
+    let waiting = |peer: &Peer| {
+        Of::peer(shared, section, at, peer, flags).state(
+            event::IO,
+            "src/peers.c:3358",
+            "peer is waiting for sync task",
+        );
+    };
     if peer.flags & flag::WAIT_SYNC_ACK != 0 {
         return Turn::Held;
     }
     if peer.learn_state == LearnState::Assigned && config.local {
         peer.learn_state = LearnState::Processing;
+        Of::peer(shared, section, at, peer, flags).state(
+            event::IO,
+            "src/peers.c:3379",
+            "peer starts to learn",
+        );
     }
     let mut taken = 0;
     let mut used = 0;
     let mut outcome = Turn::Wait;
+    let events = event::IO | event::RX;
     while taken < section.max_updates {
+        let of = Of::peer(shared, section, at, peer, flags);
+        of.devel(events, "peer_recv_msg", "src/peers.c:2607", "entering");
         match wire::next_message(&input.buffer[used..], input.room) {
-            Framed::Partial => break,
-            Framed::BadLength => return Turn::End(End::Protocol),
-            Framed::TooLong => return Turn::End(End::TooLong),
+            Framed::Partial => {
+                of.devel(events, "peer_recv_msg", "src/peers.c:2671", "leaving");
+                break;
+            }
+            Framed::BadLength => {
+                of.proto(
+                    events | event::PROTO_ERR,
+                    "src/peers.c:2639",
+                    "malformed message: bad message length encoding",
+                );
+                return Turn::End(End::Protocol);
+            }
+            Framed::TooLong => {
+                let mut of = of;
+                if let Some(applet) = &mut of.applet {
+                    applet.state = St::ErrSize;
+                }
+                of.proto(
+                    events | event::PROTO_ERR,
+                    "src/peers.c:2650",
+                    "malformed message: too large length encoding",
+                );
+                return Turn::End(End::TooLong);
+            }
             Framed::Message {
                 class,
                 kind,
@@ -110,35 +147,156 @@ fn exchange(
                 let body = &input.buffer[used + body.0..used + body.1];
                 used += total;
                 taken += 1;
+                of.devel(events, "peer_recv_msg", "src/peers.c:2671", "leaving");
+                of.devel(
+                    events,
+                    "peer_treat_awaited_msg",
+                    "src/peers.c:2684",
+                    "entering",
+                );
+                let control = events | event::CTRL;
+                let said = |peer: &Peer, events, at_line, message| {
+                    Of::peer(shared, section, at, peer, flags).proto(events, at_line, message);
+                };
+                let done = |peer: &Peer, events, at_line, message| {
+                    Of::peer(shared, section, at, peer, flags).state(events, at_line, message);
+                };
+                let resync = event::RESYNC | event::CTRL;
                 match class {
                     wire::CONTROL => match kind {
-                        wire::RESYNC_REQUEST => learn::resync_requested(peer),
+                        wire::RESYNC_REQUEST => {
+                            said(
+                                peer,
+                                control,
+                                "src/peers.c:2690",
+                                "Resync request message received",
+                            );
+                            learn::resync_requested(peer);
+                            done(
+                                peer,
+                                resync,
+                                "src/peers.c:2702",
+                                "peer elected to teach lesson to remote peer",
+                            );
+                        }
                         wire::RESYNC_FINISHED | wire::RESYNC_PARTIAL => {
-                            if learn::lesson_over(peer, kind == wire::RESYNC_PARTIAL) {
+                            let partial = kind == wire::RESYNC_PARTIAL;
+                            let (said_at, heard, done_at, over) = if partial {
+                                (
+                                    "src/peers.c:2715",
+                                    "Partial resync finished message received",
+                                    "src/peers.c:2720",
+                                    "partial resync finished",
+                                )
+                            } else {
+                                (
+                                    "src/peers.c:2705",
+                                    "Full resync finished message received",
+                                    "src/peers.c:2710",
+                                    "Full resync finished",
+                                )
+                            };
+                            said(peer, control, said_at, heard);
+                            if learn::lesson_over(peer, partial) {
                                 section.wake.notify_one();
+                                done(peer, resync, done_at, over);
                             }
                         }
                         wire::RESYNC_CONFIRM => {
+                            said(
+                                peer,
+                                control,
+                                "src/peers.c:2727",
+                                "Resync confirm message received",
+                            );
                             if shared.stopping() {
                                 peer.flags |= flag::LOCAL_TEACH_COMPLETE;
+                                done(
+                                    peer,
+                                    resync,
+                                    "src/peers.c:2733",
+                                    "process stopping, stop any resync",
+                                );
                                 return Turn::End(End::Close);
                             }
                             learn::lesson_confirmed(peer);
+                            done(peer, resync, "src/peers.c:2743", "Stop teaching");
                         }
                         wire::HEARTBEAT => {
+                            said(
+                                peer,
+                                control,
+                                "src/peers.c:2746",
+                                "Heartbeat message received",
+                            );
                             peer.reconnect = tick::add(now, 5000);
                             peer.rx_heartbeats += 1;
                         }
                         _ => {}
                     },
                     wire::STICKTABLE => {
-                        if learn::table_message(section, peer, kind, body, now, later).is_err() {
-                            return Turn::End(End::Protocol);
+                        let received = match kind {
+                            wire::DEFINE => Some((
+                                control,
+                                "src/peers.c:2753",
+                                "Table definition message received",
+                            )),
+                            wire::SWITCH => {
+                                Some((control, "src/peers.c:2758", "Table switch message received"))
+                            }
+                            wire::UPDATE
+                            | wire::INC_UPDATE
+                            | wire::UPDATE_TIMED
+                            | wire::INC_UPDATE_TIMED => Some((
+                                events | event::UPDATE,
+                                "src/peers.c:2768",
+                                "Update message received",
+                            )),
+                            wire::ACK => Some((
+                                events | event::ACK,
+                                "src/peers.c:2777",
+                                "Ack message received",
+                            )),
+                            _ => None,
+                        };
+                        if let Some((events, at_line, message)) = received {
+                            said(peer, events, at_line, message);
+                        }
+                        let outcome = learn::table_message(section, peer, kind, body, now, later);
+                        let table = peer.remote_table.map(|t| &peer.tables[t]);
+                        let of = Of::peer(shared, section, at, peer, flags);
+                        let of = table.map_or(of, |t| of.of_table(t));
+                        match outcome {
+                            Ok(Some((at_line, message))) => {
+                                of.proto(events | ignored(kind), at_line, message);
+                            }
+                            Ok(None) => {}
+                            Err(learn::Malformed((at_line, message))) => {
+                                of.error(events | event::PROTO_ERR, at_line, message);
+                                return Turn::End(End::Protocol);
+                            }
                         }
                     }
-                    wire::RESERVED => return Turn::End(End::Protocol),
+                    wire::RESERVED => {
+                        let mut of = Of::peer(shared, section, at, peer, flags);
+                        if let Some(applet) = &mut of.applet {
+                            applet.state = St::ErrProto;
+                        }
+                        of.proto(
+                            events | event::PROTO_ERR,
+                            "src/peers.c:2784",
+                            "malformed message: reserved",
+                        );
+                        return Turn::End(End::Protocol);
+                    }
                     _ => {}
                 }
+                Of::peer(shared, section, at, peer, flags).devel(
+                    events,
+                    "peer_treat_awaited_msg",
+                    "src/peers.c:2788",
+                    "leaving",
+                );
                 peer.flags |= flag::ALIVE;
                 if peer.flags & flag::WAIT_SYNC_ACK != 0 {
                     break;
@@ -154,6 +312,7 @@ fn exchange(
         outcome = Turn::Again;
     }
     if peer.flags & flag::WAIT_SYNC_ACK != 0 {
+        waiting(peer);
         return outcome;
     }
     if peer.flags & flag::HEARTBEAT != 0 {
@@ -163,10 +322,19 @@ fn exchange(
         {
             return outcome;
         }
+        let of = Of::peer(shared, section, at, peer, flags);
+        of.proto(
+            event::IO | event::TX | event::CTRL,
+            "src/peers.c:1548",
+            "send heartbeat message",
+        );
         peer.flags &= !flag::HEARTBEAT;
         peer.tx_heartbeats += 1;
     }
     let mut teaching = Teaching {
+        shared,
+        at,
+        flags,
         section,
         config,
         peer,
@@ -177,5 +345,13 @@ fn exchange(
         Ok(()) | Err(Stop::Full) => outcome,
         Err(Stop::Turn) => Turn::Again,
         Err(Stop::TooLong) => Turn::End(End::Close),
+    }
+}
+
+/// The event of a line which says why a message is passed over.
+fn ignored(kind: u8) -> u64 {
+    match kind {
+        wire::DEFINE => event::DEF,
+        _ => event::UPDATE,
     }
 }

@@ -10,6 +10,8 @@ use hap_stick::{DataType, EntryRef, KeyType, Kind};
 use super::dict::ENTRIES;
 use super::wire;
 use super::{LearnState, Peer, PeerConfig, Section, SharedTable, flag, resync};
+use crate::runtime::Shared;
+use crate::trace::peers::{Of, event};
 
 /// `SHTABLE_F_TEACH_STAGE*`
 const STAGE1: u32 = 1;
@@ -253,6 +255,10 @@ fn lookup(
 
 /// What writing for one peer goes through.
 pub(super) struct Teaching<'a> {
+    pub shared: &'a Shared,
+    /// Which peer it is, and `peers->flags`: for the traces.
+    pub at: usize,
+    pub flags: u32,
     pub section: &'a Section,
     pub config: &'a PeerConfig,
     pub peer: &'a mut Peer,
@@ -261,14 +267,49 @@ pub(super) struct Teaching<'a> {
 }
 
 impl Teaching<'_> {
+    /// The lines about the peer, of the table at `table` of it.
+    fn of(&self, table: Option<usize>) -> Of<'_> {
+        let of = Of::peer(self.shared, self.section, self.at, self.peer, self.flags);
+        match table {
+            Some(table) => of.of_table(&self.peer.tables[table]),
+            None => of,
+        }
+    }
+
+    /// Writes a message of which `line` speaks at the level `proto`.
+    fn send(
+        &mut self,
+        message: &[u8],
+        table: Option<usize>,
+        (events, at, said): (u64, &'static str, &'static str),
+    ) -> Result<(), Stop> {
+        let of = self.of(table);
+        let tx = event::IO | event::TX;
+        of.proto(tx | events, at, said);
+        of.devel(tx, "peer_send_msg", "src/peers.c:1323", "entering");
+        of.devel(tx, "peer_send_msg", "src/peers.c:1341", "leaving");
+        self.out.put(message)
+    }
+
     /// Sends the updates of the table at `at` of the peer
     /// (`peer_send_teachmsgs`).
     fn lesson(&mut self, lesson: Lesson, at: usize) -> Result<(), Stop> {
         let table = self.peer.tables[at].at;
         let shared = &self.section.tables[table];
+        self.of(Some(at)).devel(
+            event::IO,
+            "peer_send_teachmsgs",
+            "src/peers.c:1703",
+            "entering",
+        );
         if self.peer.last_local_table != Some(at) {
             let message = definition(shared, self.peer.tables[at].local_id);
-            self.out.put(&message)?;
+            let what = (
+                event::SWITCH,
+                "src/peers.c:1405",
+                "send table switch message",
+            );
+            self.send(&message, Some(at), what)?;
             self.peer.last_local_table = Some(at);
         }
         let timed = lesson != Lesson::Changes && self.peer.flags & flag::DOWNGRADE == 0;
@@ -278,6 +319,12 @@ impl Teaching<'_> {
         loop {
             let found = lookup(lesson, shared, &mut self.peer.tables[at]);
             let Some((number, entry)) = found else {
+                self.of(Some(at)).devel(
+                    event::IO,
+                    "peer_send_teachmsgs",
+                    "src/peers.c:1794",
+                    "leaving",
+                );
                 return Ok(());
             };
             if self.config.shard != 0 && self.shard(shared, &entry) != self.config.shard {
@@ -294,7 +341,8 @@ impl Teaching<'_> {
             };
             let last_pushed = self.peer.tables[at].last_pushed;
             let (message, told) = update.message(self.peer, last_pushed);
-            if let Err(stop) = self.out.put(&message) {
+            let what = (event::UPDATE, "src/peers.c:1448", "send update message");
+            if let Err(stop) = self.send(&message, Some(at), what) {
                 // The peer would never learn the value.
                 if let Some(number) = told {
                     self.peer.dictionary.untold(number);
@@ -318,11 +366,31 @@ impl Teaching<'_> {
     /// Writes what there is to write (`peer_send_msgs`). `peers` is the flags
     /// of the section.
     pub(super) fn messages(&mut self, peers: u32, old_processes: usize) -> Result<(), Stop> {
+        let events = event::IO;
+        self.of(None)
+            .devel(events, "peer_send_msgs", "src/peers.c:2822", "entering");
+        let written = self.write_all(peers, old_processes);
+        self.of(None)
+            .devel(events, "peer_send_msgs", "src/peers.c:2954", "leaving");
+        written
+    }
+
+    fn write_all(&mut self, peers: u32, old_processes: usize) -> Result<(), Stop> {
         // Only a remote peer is asked here.
         if self.peer.learn_state == LearnState::Assigned {
-            self.out
-                .put(&wire::control(wire::CONTROL, wire::RESYNC_REQUEST))?;
+            let what = (
+                event::CTRL,
+                "src/peers.c:1491",
+                "send resync request message",
+            );
+            let message = wire::control(wire::CONTROL, wire::RESYNC_REQUEST);
+            self.send(&message, None, what)?;
             self.peer.learn_state = LearnState::Processing;
+            self.of(None).state(
+                event::IO | event::RESYNC,
+                "src/peers.c:2831",
+                "Start processing resync",
+            );
         }
         let tables = self.peer.tables.len();
         if tables != 0 {
@@ -337,7 +405,8 @@ impl Teaching<'_> {
                     let mut body = Vec::new();
                     encode_varint(&mut body, i64::from(state.remote_id) as u64);
                     body.extend_from_slice(&state.last_get.to_be_bytes());
-                    self.out.put(&wire::frame(wire::ACK, &body))?;
+                    let what = (event::ACK, "src/peers.c:1422", "send ack message");
+                    self.send(&wire::frame(wire::ACK, &body), Some(at), what)?;
                     self.peer.tables[at].last_acked = self.peer.tables[at].last_get;
                 }
                 if self.peer.flags & flag::TEACH_PROCESS == 0 {
@@ -349,15 +418,28 @@ impl Teaching<'_> {
                     let must_send = self.peer.learn_state == LearnState::NotAssigned
                         && (old_processes == 0 || peers & resync::STATE == resync::FINISHED)
                         && state.last_pushed != local;
+                    if must_send {
+                        self.of(Some(at)).proto(
+                            event::IO,
+                            "src/peers.c:1813",
+                            "send teach process messages",
+                        );
+                    }
                     if must_send && let Err(stop) = self.lesson(Lesson::Changes, at) {
                         self.peer.stop_local_table = self.peer.last_local_table;
                         return Err(stop);
                     }
                 } else if self.peer.flags & flag::TEACH_FINISHED == 0 {
                     for (lesson, done) in [(Lesson::Stage1, STAGE1), (Lesson::Stage2, STAGE2)] {
-                        if self.peer.tables[at].flags & done == 0
-                            && let Err(stop) = self.lesson(lesson, at)
-                        {
+                        let due = self.peer.tables[at].flags & done == 0;
+                        if due {
+                            let (at_line, message) = match done {
+                                STAGE1 => ("src/peers.c:1830", "send teach stage1 messages"),
+                                _ => ("src/peers.c:1847", "send teach stage2 messages"),
+                            };
+                            self.of(Some(at)).proto(event::IO, at_line, message);
+                        }
+                        if due && let Err(stop) = self.lesson(lesson, at) {
                             self.peer.stop_local_table = self.peer.last_local_table;
                             return Err(stop);
                         }
@@ -382,12 +464,33 @@ impl Teaching<'_> {
             } else {
                 wire::RESYNC_PARTIAL
             };
-            self.out.put(&wire::control(wire::CONTROL, kind))?;
+            // One line for both.
+            let what = (
+                event::CTRL,
+                "src/peers.c:1530",
+                "send full resync finish message",
+            );
+            self.send(&wire::control(wire::CONTROL, kind), None, what)?;
             self.peer.flags |= flag::TEACH_FINISHED;
+            self.of(None).state(
+                event::IO | event::RESYNC,
+                "src/peers.c:2940",
+                "full/partial resync finished",
+            );
         }
         while self.peer.confirm != 0 {
-            self.out
-                .put(&wire::control(wire::CONTROL, wire::RESYNC_CONFIRM))?;
+            let what = (
+                event::CTRL,
+                "src/peers.c:1509",
+                "send resync confirm message",
+            );
+            let message = wire::control(wire::CONTROL, wire::RESYNC_CONFIRM);
+            self.send(&message, None, what)?;
+            self.of(None).state(
+                event::IO | event::RESYNC,
+                "src/peers.c:2948",
+                "Confirm resync is finished",
+            );
             self.peer.confirm -= 1;
         }
         Ok(())

@@ -23,6 +23,7 @@ use super::{AppState, Peer, Section, SessionRef, flag};
 use crate::log::receive::Stream;
 use crate::runtime::Shared;
 use crate::server;
+use crate::trace::peers::{Applet, Of, St, event};
 
 /// The timeouts C gives its frontend of peers.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -177,13 +178,16 @@ async fn close(transport: &mut Transport) {
 /// is and the minor version it speaks, or the status it is refused with.
 async fn hello(
     section: &Section,
+    of: Of<'_>,
     transport: &mut Transport,
     input: &mut Input,
 ) -> Result<Result<(usize, u32), i32>, bool> {
+    of.state(event::IO, "src/peers.c:3164", "get version line");
     let line = input.line(transport).await?;
     let Some(text) = line.strip_prefix(b"HAProxyS ") else {
         return Ok(Err(wire::BAD_PROTOCOL));
     };
+    of.data(event::IO, "src/peers.c:2990", "version line received");
     let minor = match version(text) {
         Some((major, minor))
             if u64::from(major) == wire::MAJOR && u64::from(minor) <= wire::MINOR =>
@@ -192,20 +196,35 @@ async fn hello(
         }
         _ => return Ok(Err(wire::BAD_VERSION)),
     };
+    of.state(event::IO, "src/peers.c:3180", "get host line");
     if input.line(transport).await? != section.local_name {
         return Ok(Err(wire::BAD_HOST));
     }
+    of.data(event::IO, "src/peers.c:3018", "host line received");
+    of.state(event::IO, "src/peers.c:3192", "get peer line");
     let line = input.line(transport).await?;
     let Some(space) = line.iter().position(|&c| c == b' ') else {
         return Ok(Err(wire::BAD_PROTOCOL));
     };
     let name = &line[..space];
-    Ok(section
-        .peers
-        .iter()
-        .position(|p| p.name == name)
-        .map(|at| (at, minor))
-        .ok_or(wire::BAD_PEER))
+    let Some(at) = section.peers.iter().position(|p| p.name == name) else {
+        return Ok(Err(wire::BAD_PEER));
+    };
+    {
+        let state = section.state.lock();
+        let found = Of::peer(of.shared, section, at, &state.peers[at], state.flags);
+        let asking = of.applet.map(|a| Applet {
+            state: St::GetPeer,
+            st1: minor,
+            ..a
+        });
+        Of {
+            applet: asking,
+            ..found
+        }
+        .data(event::IO, "src/peers.c:3067", "peer line received");
+    }
+    Ok(Ok((at, minor)))
 }
 
 /// Serves a connection which a peer has made.
@@ -217,12 +236,21 @@ pub(crate) async fn accepted(
 ) {
     let _stream = Stream::new(&shared);
     let mut input = Input::new(shared.global.tune.bufsize as usize);
-    let found = match hello(&section, &mut transport, &mut input).await {
+    let id = section.next_id();
+    let new = Of::connection(&shared, &section, Applet::new(id, true, St::GetVersion));
+    let found = match hello(&section, new, &mut transport, &mut input).await {
         Ok(found) => found,
         // A timeout ends the stream at once, and so does a failed read.
         Err(true) => return,
         Err(false) if input.broken => return,
         Err(false) => {
+            let gone = new.on(id, true, St::End);
+            gone.error(
+                event::IO | event::RX_ERR,
+                "src/peers.c:1295",
+                "failed to receive data (channel closed or full)",
+            );
+            terminated(gone);
             close(&mut transport).await;
             return;
         }
@@ -230,13 +258,24 @@ pub(crate) async fn accepted(
     let (at, minor) = match found {
         Ok(found) => found,
         Err(status) => {
+            let of = new.on(id, true, St::Exit);
+            of.state(
+                event::IO | event::ERR,
+                "src/peers.c:3432",
+                "send status error message",
+            );
+            of.proto(
+                event::IO | event::TX | event::PROTO_ERR,
+                "src/peers.c:1388",
+                "send status error message",
+            );
+            terminated(new.on(id, true, St::End));
             say(&mut transport, &status_line(status)).await;
             close(&mut transport).await;
             return;
         }
     };
     let notify = Arc::new(Notify::new());
-    let id = section.next_id();
     let shown = |address: std::io::Result<hap_net::Peer>| {
         address
             .ok()
@@ -247,14 +286,55 @@ pub(crate) async fn accepted(
     let taken = {
         let now = crate::stick::now(shared.clock);
         let mut state = section.state.lock();
+        let flags = state.flags;
         let peer = &mut state.peers[at];
+        // What the handshake says is kept by the applet until it is over.
+        let mut asking = Applet::new(id, true, St::GetPeer);
+        asking.st1 = minor;
         if peer.session.is_some() && section.peers[at].local {
+            Of::peer(&shared, &section, at, peer, flags)
+                .with(asking)
+                .state(
+                    event::IO | event::END,
+                    "src/peers.c:3206",
+                    "local connection, retry",
+                );
+            let exit = Applet {
+                state: St::Exit,
+                st1: wire::TRY_AGAIN as u32,
+                ..asking
+            };
+            Of::peer(&shared, &section, at, peer, flags)
+                .with(exit)
+                .state(
+                    event::IO | event::ERR,
+                    "src/peers.c:3432",
+                    "send status error message",
+                );
+            let gone = Applet {
+                state: St::End,
+                ..exit
+            };
+            Of::peer(&shared, &section, at, peer, flags)
+                .with(gone)
+                .state(
+                    event::IO | event::END,
+                    "src/peers.c:3464",
+                    "Terminate peer session",
+                );
             false
         } else {
             if peer.session.is_some() {
+                Of::peer(&shared, &section, at, peer, flags)
+                    .with(asking)
+                    .state(
+                        event::IO | event::END,
+                        "src/peers.c:3210",
+                        "release old session",
+                    );
                 // The other end would do the same at once, and so on.
                 peer.reconnect = tick::add(now, 50 + super::sync::random() % 2000);
-                section.shut_down(peer);
+                section.shut_down(&shared, at, peer, flags);
                 peer.heartbeat = 0;
                 peer.collisions += 1;
             }
@@ -286,20 +366,39 @@ pub(crate) async fn accepted(
         close(&mut transport).await;
         return;
     }
-    if !say(&mut transport, &status_line(wire::SUCCESS)).await {
-        end(&section, at, id);
-        return;
-    }
+    // C is connected as soon as the status is in its buffer: the section's
+    // task sees nothing between the two.
+    let sending = Applet::new(id, true, St::SendSuccess);
     {
         let now = crate::stick::now(shared.clock);
         let mut state = section.state.lock();
+        let flags = state.flags;
         let peer = &mut state.peers[at];
         if !is_current(peer, id) {
             return;
         }
+        let of = Of::peer(&shared, &section, at, peer, flags).with(sending);
+        of.state(event::IO, "src/peers.c:3250", "send success");
+        of.proto(
+            event::IO | event::TX | event::SUCCESS,
+            "src/peers.c:1371",
+            "send status success message",
+        );
+        sent(of);
         peer.status = wire::SUCCESS;
         peer.last_handshake = now;
-        connected(&section, at, peer, now);
+        connected(&shared, &section, at, peer, flags, sending, now);
+        let of = Of::peer(&shared, &section, at, peer, flags);
+        of.state(
+            event::IO,
+            "src/peers.c:3267",
+            "connected, now wait for messages",
+        );
+        waits(of);
+    }
+    if !say(&mut transport, &status_line(wire::SUCCESS)).await {
+        end(&shared, &section, at, id, true, Left::Silent);
+        return;
     }
     messages(&shared, &section, at, id, &notify, transport, input).await;
 }
@@ -316,10 +415,42 @@ pub(super) async fn outgoing(
     let _stream = Stream::new(&shared);
     shared.totals.lock().connections += 1;
     let current = || is_current(&section.state.lock().peers[at], id);
+    // C writes its hello into the buffer of a stream which has yet to
+    // connect: a connect which fails leaves this status, one worth retrying.
+    {
+        let mut state = section.state.lock();
+        let flags = state.flags;
+        let peer = &mut state.peers[at];
+        let of = Of::peer(&shared, &section, at, peer, flags).on(id, false, St::Connect);
+        of.devel(
+            event::NEW,
+            "peer_session_init",
+            "src/peers.c:1178",
+            "entering",
+        );
+        of.devel(
+            event::NEW,
+            "peer_session_init",
+            "src/peers.c:1200",
+            "leaving",
+        );
+        of.state(event::IO, "src/peers.c:3282", "send hello message");
+        of.proto(
+            event::IO | event::TX | event::HELLO,
+            "src/peers.c:1358",
+            "send hello message",
+        );
+        sent(of);
+        if peer.status == wire::CONNECTING {
+            peer.status = wire::CONNECTED;
+        }
+        let of = Of::peer(&shared, &section, at, peer, flags).on(id, false, St::GetStatus);
+        of.state(event::IO, "src/peers.c:3306", "get status");
+    }
     // One which is replaced meanwhile still connects and says hello: C has
     // written it into the buffer of the stream, which outlives its applet.
     let Some(mut transport) = open(&shared, &section, at, id).await else {
-        end(&section, at, id);
+        end(&shared, &section, at, id, false, Left::Silent);
         return;
     };
     transport.set_linger_risk(false);
@@ -328,10 +459,17 @@ pub(super) async fn outgoing(
     let greeted = tokio::select! {
         biased;
         greeted = greet(&shared, &section, at, id, &mut transport, &mut input) => greeted,
-        () = gone(&notify, &current) => return,
+        () = gone(&notify, &current) => {
+            end(&shared, &section, at, id, false, Left::Terminated);
+            return;
+        }
     };
     if !greeted {
-        end(&section, at, id);
+        let left = match input.broken {
+            true => Left::Silent,
+            false => Left::Terminated,
+        };
+        end(&shared, &section, at, id, false, left);
         return;
     }
     messages(&shared, &section, at, id, &notify, transport, input).await;
@@ -448,13 +586,30 @@ async fn greet(
             session.stream_state = "EST";
         }
     }
+    let asking = Applet::new(id, false, St::GetStatus);
+    let waiting = |state: &super::State| {
+        let of = Of::peer(shared, section, at, &state.peers[at], state.flags).with(asking);
+        of.state(event::IO, "src/peers.c:3306", "get status");
+    };
+    waiting(&section.state.lock());
     let Ok(line) = input.line(transport).await else {
+        if !input.broken {
+            let state = section.state.lock();
+            let of = Of::peer(shared, section, at, &state.peers[at], state.flags).with(asking);
+            of.error(
+                event::IO | event::RX_ERR,
+                "src/peers.c:1295",
+                "failed to receive data (channel closed or full)",
+            );
+        }
         return false;
     };
     // `atoi()`
     let status = strtol(&line, 10).0 as i32;
     let now = crate::stick::now(shared.clock);
     let mut state = section.state.lock();
+    waiting(&state);
+    let flags = state.flags;
     let peer = &mut state.peers[at];
     if !is_current(peer, id) {
         return false;
@@ -468,7 +623,14 @@ async fn greet(
         }
         return false;
     }
-    connected(section, at, peer, now);
+    connected(shared, section, at, peer, flags, asking, now);
+    let of = Of::peer(shared, section, at, peer, flags);
+    of.state(
+        event::IO,
+        "src/peers.c:3335",
+        "connected, now wait for messages",
+    );
+    waits(of);
     true
 }
 
@@ -476,17 +638,95 @@ pub(super) fn is_current(peer: &Peer, id: u64) -> bool {
     peer.session.as_ref().is_some_and(|s| s.id == id)
 }
 
+/// Nothing is read before the section's task has seen to the peer.
+fn waits(of: Of<'_>) {
+    of.state(
+        event::IO,
+        "src/peers.c:3358",
+        "peer is waiting for sync task",
+    );
+}
+
+/// The message is written into the applet's buffer (`peer_send_msg()`).
+fn sent(of: Of<'_>) {
+    let events = event::IO | event::TX;
+    of.devel(events, "peer_send_msg", "src/peers.c:1323", "entering");
+    of.devel(events, "peer_send_msg", "src/peers.c:1341", "leaving");
+}
+
+fn terminated(of: Of<'_>) {
+    of.state(
+        event::IO | event::END,
+        "src/peers.c:3464",
+        "Terminate peer session",
+    );
+}
+
+/// What the applet sees of the end of its connection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Left {
+    /// The peer has closed: what was to come has not.
+    Closed,
+    /// It is the applet which ends the session.
+    Terminated,
+    /// A reset or a timeout: its stream is gone before it has run.
+    Silent,
+}
+
 /// Ends the session `id`, unless it has been.
-fn end(section: &Section, at: usize, id: u64) {
+fn end(shared: &Shared, section: &Section, at: usize, id: u64, accepted: bool, left: Left) {
     let mut state = section.state.lock();
+    let flags = state.flags;
     let peer = &mut state.peers[at];
-    if is_current(peer, id) {
-        section.deinit(peer);
+    let current = is_current(peer, id);
+    // A reset or a timeout leaves the applet where it was.
+    let ran_on = match () {
+        _ if left != Left::Silent => St::End,
+        _ if peer.session.as_ref().is_some_and(|s| s.connected) => St::WaitMsg,
+        _ => St::GetStatus,
+    };
+    let mut applet = Applet::new(id, accepted, ran_on);
+    if left == Left::Closed && current {
+        Of::peer(shared, section, at, peer, flags)
+            .with(applet)
+            .error(
+                event::IO | event::RX_ERR,
+                "src/peers.c:2667",
+                "error or message truncated",
+            );
     }
+    if left != Left::Silent {
+        terminated(Of::peer(shared, section, at, peer, flags).with(applet));
+    }
+    if current {
+        section.deinit(shared, at, peer, flags);
+    }
+    // `APPCTX_FL_SHUTDOWN`
+    applet.fl = 0x20;
+    Of::peer(shared, section, at, peer, flags)
+        .with(applet)
+        .state(event::END, "src/peers.c:1238", "peer session released");
 }
 
 /// The handshake is over (`init_connected_peer`).
-fn connected(section: &Section, at: usize, peer: &mut Peer, now: u32) {
+fn connected(
+    shared: &Shared,
+    section: &Section,
+    at: usize,
+    peer: &mut Peer,
+    flags: u32,
+    applet: Applet,
+    now: u32,
+) {
+    let events = event::IO | event::NEW;
+    Of::peer(shared, section, at, peer, flags)
+        .with(applet)
+        .devel(
+            events,
+            "init_connected_peer",
+            "src/peers.c:3080",
+            "entering",
+        );
     let Some(session) = &mut peer.session else {
         return;
     };
@@ -513,9 +753,52 @@ fn connected(section: &Section, at: usize, peer: &mut Peer, now: u32) {
     // A process which connects to the one replacing it teaches it.
     if section.peers[at].local && !accepted {
         peer.flags |= flag::TEACH_PROCESS;
+        Of::peer(shared, section, at, peer, flags)
+            .with(applet)
+            .state(
+                event::NEW | event::RESYNC,
+                "src/peers.c:3118",
+                "peer elected to teach lesson to local peer",
+            );
     }
     peer.flags |= flag::WAIT_SYNC_ACK;
     peer.app_state = AppState::Starting;
+    Of::peer(shared, section, at, peer, flags)
+        .with(applet)
+        .state(event::NEW, "src/peers.c:3124", "peer session starting");
+    Of::peer(shared, section, at, peer, flags)
+        .with(applet)
+        .devel(events, "init_connected_peer", "src/peers.c:3125", "leaving");
+}
+
+/// The lines of an error message which ends the session.
+fn refused(shared: &Shared, section: &Section, at: usize, peer: &Peer, flags: u32, ending: &End) {
+    let (state, state_at, proto_at, message) = match ending {
+        End::Protocol => (
+            St::ErrProto,
+            "src/peers.c:3453",
+            "src/peers.c:1598",
+            ("send proto error message", "send protocol error message"),
+        ),
+        End::TooLong => (
+            St::ErrSize,
+            "src/peers.c:3441",
+            "src/peers.c:1581",
+            ("send error size message", "send error size limit message"),
+        ),
+        _ => return,
+    };
+    let mut of = Of::peer(shared, section, at, peer, flags);
+    if let Some(applet) = &mut of.applet {
+        applet.state = state;
+    }
+    of.state(event::IO | event::ERR, state_at, message.0);
+    of.proto(
+        event::IO | event::TX | event::PROTO_ERR,
+        proto_at,
+        message.1,
+    );
+    sent(of);
 }
 
 /// Speaks the protocol until the session is over.
@@ -537,6 +820,10 @@ async fn messages(
     let mut written = Instant::now();
     let mut closed = false;
     let mut later = Vec::new();
+    let accepted = section.state.lock().peers[at]
+        .session
+        .as_ref()
+        .is_some_and(|s| s.id == id && s.accepted);
     let ending = loop {
         if out.bytes.is_empty() {
             written = Instant::now();
@@ -636,16 +923,24 @@ async fn messages(
         End::Protocol => Some(wire::PROTOCOL_ERROR),
         End::TooLong => Some(wire::SIZE_LIMIT),
     };
+    let left = match ending {
+        End::Close if closed => Left::Closed,
+        End::Close | End::Protocol | End::TooLong => Left::Terminated,
+        End::Expired | End::Broken => Left::Silent,
+    };
     {
         let mut state = section.state.lock();
+        let flags = state.flags;
         let peer = &mut state.peers[at];
-        if is_current(peer, id) {
+        let current = is_current(peer, id);
+        if current {
             if matches!(ending, End::Protocol) {
                 peer.protocol_errors += 1;
             }
-            section.deinit(peer);
+            refused(shared, section, at, peer, flags, &ending);
         }
     }
+    end(shared, section, at, id, accepted, left);
     // While something does not go out, the write timeout of the stream runs
     // on, whatever else ends the session.
     let limit = if out.bytes.is_empty() {

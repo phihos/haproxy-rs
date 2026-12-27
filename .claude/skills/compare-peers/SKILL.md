@@ -7,6 +7,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 
 | Script | What it compares |
 | --- | --- |
+| `traces.py` | `trace peers` of one traced instance, the script its peer: `<ref> <ours> <lo> <hi>` or `show <seed>`. Ours writes `peer session stopping` earlier after an error of ours (C waits for the peer's close), and the lines of the session it makes itself come at other places. |
 | `peers.py` | Random `set table`/`clear table` on two instances, a recording proxy between them: tables and the decoded streams, per pairing CC, CR, RC, RR (`--bytes`). |
 | `features.py` | Teaching a newcomer, shards, recv-only, write-to, the dictionary of server keys, `show peers dict`, and many changes while they are sent (`busy`). |
 | `reload.py` | A process replaced with `-sf`/`-st` teaches its successor; `--remote` with a peer besides. |

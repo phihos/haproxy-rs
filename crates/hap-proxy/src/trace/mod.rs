@@ -6,6 +6,7 @@
 //! line asks that first and builds the [`Context`] and the text only then.
 
 pub(crate) mod check;
+pub(crate) mod peers;
 pub(crate) mod session;
 
 use std::io::Write as _;
@@ -29,6 +30,7 @@ pub(crate) mod level {
 
 /// The number of each source among [`Traces::sources`].
 pub(crate) mod source {
+    pub const PEERS: usize = 10;
     pub const CHECK: usize = 11;
     pub const SESSION: usize = 15;
 }
@@ -322,7 +324,11 @@ mod tests {
 
     #[test]
     fn the_sources_are_where_they_say() {
-        for (at, name) in [(source::CHECK, "check"), (source::SESSION, "session")] {
+        for (at, name) in [
+            (source::PEERS, "peers"),
+            (source::CHECK, "check"),
+            (source::SESSION, "session"),
+        ] {
             assert_eq!(Traces::sources()[at].name, name);
         }
         assert!(Traces::sources().len() <= 32);

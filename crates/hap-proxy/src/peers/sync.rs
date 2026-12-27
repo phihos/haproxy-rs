@@ -20,6 +20,7 @@ use super::wire;
 use super::{AppState, LearnState, Peer, Section, SessionRef, State, flag, resync};
 use crate::Owner;
 use crate::runtime::Shared;
+use crate::trace::peers::{Of, St, event};
 
 /// `PEER_RESYNC_TIMEOUT`, `PEER_RECONNECT_TIMEOUT` and
 /// `PEER_LOCAL_RECONNECT_TIMEOUT`
@@ -66,7 +67,7 @@ fn wake(peer: &Peer) {
 }
 
 /// `sync_peer_learn_state()`
-fn learnt(section: &Section, state: &mut State, at: usize, now: u32) {
+fn learnt(shared: &Shared, section: &Section, state: &mut State, at: usize, now: u32) {
     if state.peers[at].learn_state != LearnState::Finished {
         return;
     }
@@ -79,6 +80,11 @@ fn learnt(section: &Section, state: &mut State, at: usize, now: u32) {
             resync::REMOTE_PARTIAL
         };
         state.resync_timeout = tick::add(now, RESYNC);
+        Of::peer(shared, section, at, &state.peers[at], state.flags).state(
+            event::RESYNC,
+            "src/peers.c:3607",
+            "learning finished, peer session partially resync",
+        );
     } else {
         let mut all = true;
         if config.shard != 0 {
@@ -99,6 +105,11 @@ fn learnt(section: &Section, state: &mut State, at: usize, now: u32) {
             }
             if !all {
                 state.resync_timeout = tick::add(now, RESYNC);
+                Of::peer(shared, section, at, &state.peers[at], state.flags).state(
+                    event::RESYNC,
+                    "src/peers.c:3641",
+                    "Resync in progress, some shard not resync yet",
+                );
             }
         }
         if all {
@@ -108,6 +119,11 @@ fn learnt(section: &Section, state: &mut State, at: usize, now: u32) {
             } else {
                 resync::REMOTE_DONE
             };
+            Of::peer(shared, section, at, &state.peers[at], state.flags).state(
+                event::RESYNC,
+                "src/peers.c:3648",
+                "learning finished, peer session fully resync",
+            );
         }
     }
     let peer = &mut state.peers[at];
@@ -118,7 +134,7 @@ fn learnt(section: &Section, state: &mut State, at: usize, now: u32) {
 }
 
 /// `sync_peer_app_state()`
-fn follow(section: &Section, state: &mut State, at: usize, now: u32) {
+fn follow(shared: &Shared, section: &Section, state: &mut State, at: usize, now: u32) {
     let local = section.peers[at].local;
     let State {
         flags,
@@ -131,6 +147,11 @@ fn follow(section: &Section, state: &mut State, at: usize, now: u32) {
         AppState::Stopping => {
             stop_learning(flags, resync_timeout, peer, local, now);
             peer.app_state = AppState::Stopped;
+            Of::peer(shared, section, at, peer, *flags).state(
+                event::END,
+                "src/peers.c:3667",
+                "peer session now stopped",
+            );
         }
         AppState::Starting => {
             stop_learning(flags, resync_timeout, peer, local, now);
@@ -141,13 +162,28 @@ fn follow(section: &Section, state: &mut State, at: usize, now: u32) {
                 if *flags & resync::STATE == resync::FROM_LOCAL && free {
                     peer.learn_state = LearnState::Assigned;
                     *flags |= resync::ASSIGNED | resync::LOCAL_ASSIGNED;
+                    Of::peer(shared, section, at, peer, *flags).state(
+                        event::RESYNC | event::WAKE,
+                        "src/peers.c:3683",
+                        "peer session assigned for a local resync",
+                    );
                 }
             // or a remote one is there to ask.
             } else if !local && *flags & resync::STATE == resync::FROM_REMOTE && free {
                 peer.learn_state = LearnState::Assigned;
                 *flags |= resync::ASSIGNED | resync::REMOTE_ASSIGNED;
+                Of::peer(shared, section, at, peer, *flags).state(
+                    event::RESYNC | event::WAKE,
+                    "src/peers.c:3698",
+                    "peer session assigned for a remote resync",
+                );
             }
             peer.app_state = AppState::Running;
+            Of::peer(shared, section, at, peer, *flags).state(
+                event::NEW | event::WAKE,
+                "src/peers.c:3702",
+                "peer session running",
+            );
             wake(peer);
         }
         AppState::Stopped | AppState::Running => {}
@@ -155,9 +191,9 @@ fn follow(section: &Section, state: &mut State, at: usize, now: u32) {
 }
 
 /// Both of the above, and lets a session which waits for it go on.
-fn acknowledge(section: &Section, state: &mut State, at: usize, now: u32) {
-    learnt(section, state, at, now);
-    follow(section, state, at, now);
+fn acknowledge(shared: &Shared, section: &Section, state: &mut State, at: usize, now: u32) {
+    learnt(shared, section, state, at, now);
+    follow(shared, section, state, at, now);
     let peer = &mut state.peers[at];
     if peer.flags & flag::WAIT_SYNC_ACK != 0 {
         peer.flags &= !flag::WAIT_SYNC_ACK;
@@ -173,14 +209,26 @@ struct Connect {
 }
 
 /// `peer_session_create()`
-fn create(section: &Section, peer: &mut Peer, at: usize, stopping: bool, now: u32) -> Connect {
+fn create(
+    shared: &Shared,
+    section: &Section,
+    peer: &mut Peer,
+    at: usize,
+    flags: u32,
+    now: u32,
+) -> Connect {
+    let stopping = shared.stopping();
+    Of::peer(shared, section, at, peer, flags).devel(
+        event::NEW,
+        "peer_session_create",
+        "src/peers.c:3546",
+        "entering",
+    );
     peer.new_connections += 1;
     let wait = if stopping { LOCAL_RECONNECT } else { RECONNECT };
     peer.reconnect = tick::add(now, wait);
     peer.heartbeat = 0;
-    // C writes its hello into the buffer of a stream which has yet to
-    // connect: a connect which fails leaves this status, one worth retrying.
-    peer.status = wire::CONNECTED;
+    peer.status = wire::CONNECTING;
     peer.last_handshake = now;
     let (id, notify) = (section.next_id(), Arc::new(Notify::new()));
     peer.session = Some(SessionRef {
@@ -195,6 +243,13 @@ fn create(section: &Section, peer: &mut Peer, at: usize, stopping: bool, now: u3
     });
     section.counts.active.fetch_add(1, Ordering::Relaxed);
     section.counts.outgoing.fetch_add(1, Ordering::Relaxed);
+    let of = Of::peer(shared, section, at, peer, flags).on(id, false, St::Connect);
+    of.devel(
+        event::NEW,
+        "peer_session_create",
+        "src/peers.c:3569",
+        "leaving",
+    );
     Connect { at, id, notify }
 }
 
@@ -226,7 +281,7 @@ fn running(
         state.resync_timeout = tick::add(now, RESYNC);
     }
     for at in 0..section.peers.len() {
-        acknowledge(section, state, at, now);
+        acknowledge(shared, section, state, at, now);
         if section.peers[at].local {
             continue;
         }
@@ -238,7 +293,7 @@ fn running(
                 wire::CONNECTING | wire::SUCCESS | wire::CONNECTED
             );
             if peer.status == 0 || (broke && tick::is_expired(peer.reconnect, now)) {
-                connects.push(create(section, peer, at, shared.stopping(), now));
+                connects.push(create(shared, section, peer, at, flags, now));
             } else if !tick::is_expired(peer.reconnect, now) {
                 next = first(next, peer.reconnect);
             }
@@ -251,6 +306,12 @@ fn running(
                 state.flags |= resync::ASSIGNED | resync::REMOTE_ASSIGNED;
                 wake(peer);
             } else if behind(section, peer) {
+                Of::peer(shared, section, at, peer, flags).devel(
+                    event::SHUT,
+                    "__process_running_peer_sync",
+                    "src/peers.c:3819",
+                    "wakeup peer session to send update",
+                );
                 // What is sent says as much as a heartbeat would.
                 peer.flags &= !flag::HEARTBEAT;
                 peer.heartbeat = tick::add(now, HEARTBEAT);
@@ -263,13 +324,23 @@ fn running(
                 if tick::is_expired(peer.reconnect, now) {
                     if peer.flags & flag::ALIVE != 0 {
                         peer.flags &= !flag::ALIVE;
+                        Of::peer(shared, section, at, peer, flags).state(
+                            event::SHUT,
+                            "src/peers.c:3835",
+                            "unresponsive peer session detected",
+                        );
                         peer.reconnect = tick::add(now, RECONNECT);
                     } else {
                         // Not a word for a whole period.
                         peer.reconnect = tick::add(now, 50 + random() % 2000);
                         peer.heartbeat = 0;
-                        section.shut_down(peer);
-                        follow(section, state, at, now);
+                        Of::peer(shared, section, at, peer, flags).state(
+                            event::SHUT,
+                            "src/peers.c:3841",
+                            "dead peer session, force shutdown",
+                        );
+                        section.shut_down(shared, at, peer, flags);
+                        follow(shared, section, state, at, now);
                         state.peers[at].no_heartbeats += 1;
                     }
                 } else if tick::is_expired(peer.heartbeat, now) {
@@ -308,14 +379,14 @@ fn stopping(
     // C is told of the stop only once `grace` is over.
     let signal = shared.stops_proxies() && !std::mem::replace(seen, true);
     for at in 0..section.peers.len() {
-        acknowledge(section, state, at, now);
+        acknowledge(shared, section, state, at, now);
         if signal {
             let peer = &mut state.peers[at];
             // The other end would do the same at once, and so on.
             peer.reconnect = tick::add(now, 50 + random() % 2000);
             if peer.session.is_some() {
-                section.shut_down(peer);
-                follow(section, state, at, now);
+                section.shut_down(shared, at, peer, state.flags);
+                follow(shared, section, state, at, now);
             }
         }
     }
@@ -348,7 +419,14 @@ fn stopping(
             if !tick::is_expired(peer.reconnect, now) {
                 next = first(next, peer.reconnect);
             } else if holds() {
-                connects.push(create(section, peer, section.local, true, now));
+                connects.push(create(
+                    shared,
+                    section,
+                    peer,
+                    section.local,
+                    state.flags,
+                    now,
+                ));
             }
         } else {
             // The new process cannot be taught: stop without it.
