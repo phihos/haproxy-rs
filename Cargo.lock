@@ -25,26 +25,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "aes-gcm"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f"
-dependencies = [
- "aead",
- "aes",
- "cipher",
- "ctr",
- "ctutils",
- "ghash",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "aria"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9bec52899928da457033f0a6ea707bd11a16f5642ef91ddfcd809cd30f824536"
+dependencies = [
+ "cipher",
 ]
 
 [[package]]
@@ -148,6 +143,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "camellia"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3ed33f9863ee76491bbe0d7e16a225c694d8525287e320dc7fbe71ee212254c"
+dependencies = [
+ "cipher",
+]
+
+[[package]]
 name = "cbc"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -176,6 +180,24 @@ dependencies = [
  "cipher",
  "ctr",
  "ctutils",
+]
+
+[[package]]
+name = "cfb-mode"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac64b0984be8510caae81455ea2c8c23e5af6be61c36129df62f3380d5d64e1f"
+dependencies = [
+ "cipher",
+]
+
+[[package]]
+name = "cfb8"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f2b823af3723db9d6326eed3102949445a3323378bab7d6ecb9107ff3cb9a08"
+dependencies = [
+ "cipher",
 ]
 
 [[package]]
@@ -211,6 +233,7 @@ dependencies = [
  "block-buffer",
  "crypto-common",
  "inout",
+ "zeroize",
 ]
 
 [[package]]
@@ -600,12 +623,18 @@ name = "hap-tls"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "aria",
+ "block-buffer",
  "bp256",
  "bp384",
+ "camellia",
  "cbc",
  "ccm",
+ "cfb-mode",
+ "cfb8",
  "chacha20",
  "crypto-bigint",
+ "ctr",
  "des",
  "ecdsa",
  "getrandom 0.4.4",
@@ -614,16 +643,21 @@ dependencies = [
  "hmac",
  "k256",
  "md-5",
+ "ofb",
  "p256",
  "p384",
  "p521",
- "pkcs5",
+ "pbkdf2",
  "rsa",
  "rustls",
  "rustls-graviola",
  "rustls-pki-types",
+ "scrypt",
  "sha1",
  "sha2",
+ "sha3",
+ "sm3",
+ "sm4",
  "thiserror",
  "xxhash-rust",
  "zeroize",
@@ -792,6 +826,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ofb"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f9e502b30c14fb1fecc196f9543975522c4380e4b0e8dcf4bf42e1d76375173"
+dependencies = [
+ "cipher",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -893,24 +936,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6250dd7321adbe93d12b750aee0ced159fd13e77f625edcdf1cb6f83cd99f650"
 dependencies = [
  "der",
- "spki",
-]
-
-[[package]]
-name = "pkcs5"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63d440a804ec8d6fafbb6b84471e013286658d373248927692ab3366686220ca"
-dependencies = [
- "aes",
- "aes-gcm",
- "cbc",
- "der",
- "des",
- "pbkdf2",
- "scrypt",
- "sha1",
- "sha2",
  "spki",
 ]
 
@@ -1274,6 +1299,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da6a89ba31723d185fd7413b98c576a575f356d9b84729d8ecb6ead60000a5b6"
 dependencies = [
  "digest",
+]
+
+[[package]]
+name = "sm4"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff2d621883cdeeaee6759d39f4bc8cd314b29db72b6ac3d6714b31422512ee11"
+dependencies = [
+ "cipher",
 ]
 
 [[package]]

@@ -10,9 +10,9 @@ workspace = true
 [dependencies]
 aes = { version = "0.9", features = ["zeroize"] }
 ccm = "0.6.1"
-cbc = { version = "0.2", features = ["alloc"] }
+cbc = { version = "0.2", features = ["alloc", "block-padding", "zeroize"] }
 crypto-bigint = { version = "0.7.12", default-features = false, features = ["alloc"] }
-des = "0.9"
+des = { version = "0.9", features = ["zeroize"] }
 graviola = "0.4"
 hap-core = { path = "../hap-core" }
 md-5 = "0.11"
@@ -21,7 +21,6 @@ p384 = { version = "0.14", features = ["ecdsa", "ecdh"] }
 bp256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "sha256"] }
 bp384 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "sha384"] }
 ecdsa = { version = "0.17", default-features = false, features = ["algorithm"] }
-pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "3des", "des-insecure", "sha1-insecure"] }
 rustls-pki-types = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 rustls-graviola = "0.4"
@@ -37,3 +36,16 @@ getrandom = { version = "0.4", features = ["sys_rng"] }
 rsa = { version = "0.10", features = ["pkcs1v15", "getrandom", "hazmat"] }
 p521 = { version = "0.14", features = ["ecdsa", "ecdh"] }
 k256 = { version = "0.14", features = ["ecdsa", "ecdh"] }
+aria = { version = "0.2", default-features = false, features = ["zeroize"] }
+camellia = { version = "0.2", default-features = false, features = ["zeroize"] }
+sm4 = { version = "0.6", default-features = false, features = ["zeroize"] }
+cfb-mode = { version = "0.9", default-features = false, features = ["zeroize"] }
+cfb8 = { version = "0.9", default-features = false, features = ["zeroize"] }
+ofb = { version = "0.7", default-features = false, features = ["zeroize"] }
+ctr = { version = "0.10", default-features = false, features = ["zeroize"] }
+sm3 = { version = "0.5", default-features = false }
+sha3 = { version = "0.12", default-features = false }
+pbkdf2 = { version = "0.13", default-features = false }
+scrypt = { version = "0.12", default-features = false }
+# The bound of the stream modes over any block cipher.
+block-buffer = "0.12"

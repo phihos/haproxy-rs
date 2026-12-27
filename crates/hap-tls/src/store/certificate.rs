@@ -307,8 +307,13 @@ impl Store {
         content: &[u8],
         reports: &mut Vec<Report>,
     ) -> (Result<PrivateKey, KeyError>, bool) {
+        let mut once = Vec::new();
         let mut phrases = Phrases {
-            cache: &mut self.phrases,
+            cache: if self.forgetful {
+                &mut once
+            } else {
+                &mut self.phrases
+            },
             env,
             command: self.options.passphrase_command.as_deref(),
             path,

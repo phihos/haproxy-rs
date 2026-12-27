@@ -111,7 +111,12 @@ pub(super) fn set(client: &mut Client, args: &Args<'_>) -> Answer {
         .load_payload(&Files, &path, kind, payload, &mut parts, &mut reports);
     for report in reports {
         let text = report.message.strip_suffix(b"\n");
-        commit::warn(&client.shared, text.unwrap_or(&report.message));
+        let text = text.unwrap_or(&report.message);
+        if report.alert {
+            crate::usermsgs::say("ALERT", b"", text, false);
+        } else {
+            commit::warn(&client.shared, text);
+        }
     }
     if let Err(mut why) = loaded {
         why.extend_from_slice(b"Can't load the payload\n");

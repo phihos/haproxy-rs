@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -120,7 +121,8 @@ pub(crate) struct Server {
 
 #[derive(Default)]
 pub(crate) struct State {
-    /// For what a payload needs: the pass phrases and `issuers-chain-path`.
+    /// For what a payload needs: the pass phrase command and
+    /// `issuers-chain-path`.
     pub store: Store,
     /// `ssl-load-extra-del-ext`
     pub noext: bool,
@@ -288,7 +290,11 @@ impl State {
     fn new(global: &Global, proxies: &[Proxy]) -> State {
         let loaded = &global.tls;
         let mut state = State {
-            store: loaded.store.clone(),
+            store: {
+                let mut store = loaded.store.clone();
+                store.forget_pass_phrases();
+                store
+            },
             noext: loaded.store.options.extra_files_noext,
             ..State::default()
         };
@@ -391,7 +397,7 @@ impl State {
 }
 
 /// What the store needs of the system while the process runs: the files of
-/// `@system-ca`, and no pass phrase command.
+/// `@system-ca`, and the pass phrase command.
 pub(crate) struct Files;
 
 fn path(name: &[u8]) -> &Path {
@@ -417,14 +423,39 @@ impl Environment for Files {
         error.to_string()
     }
 
-    fn passphrase(&self, _: &[Vec<u8>], _: &[u8]) -> (u8, Vec<u8>) {
-        (1, Vec::new())
+    /// The command is waited for on this thread, as in C. Its root is that of
+    /// the process, so it is not found in the directory `chroot` leaves.
+    fn passphrase(&self, command: &[Vec<u8>], key_path: &[u8]) -> (u8, Vec<u8>) {
+        run_passphrase(command, key_path).unwrap_or((1, Vec::new()))
     }
 
     fn system_ca_dir(&self) -> Vec<u8> {
         std::env::var_os("SSL_CERT_DIR")
             .map_or_else(|| b"/usr/lib/ssl/certs".to_vec(), OsStringExt::into_vec)
     }
+}
+
+/// As much of the output as C has room for (`PEM_BUFSIZE`).
+const PHRASE_SIZE: u64 = 1024;
+
+fn run_passphrase(command: &[Vec<u8>], key_path: &[u8]) -> io::Result<(u8, Vec<u8>)> {
+    let word = |w: &[u8]| std::ffi::OsString::from_vec(w.to_vec());
+    let Some((program, args)) = command.split_first() else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let mut child = Command::new(word(program))
+        .arg(word(key_path))
+        .args(args.iter().map(|a| word(a)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut phrase = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        out.take(PHRASE_SIZE).read_to_end(&mut phrase)?;
+    }
+    // One whose status cannot be had counts as having done well, as in C.
+    let status = child.wait().map_or(0, |s| s.code().unwrap_or(0));
+    Ok((u8::try_from(status).unwrap_or(0), phrase))
 }
 
 /// The state with the lock of C: whoever changes or lists it holds it, and

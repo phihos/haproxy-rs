@@ -7,6 +7,7 @@
 
 mod cafile;
 mod certificate;
+mod cipher;
 mod crtlist;
 mod decrypt;
 pub(crate) mod generate;
@@ -138,6 +139,8 @@ pub struct Store {
     temporary: Option<(x509::Certificate, key::PrivateKey)>,
     /// The outputs of the pass phrase command, tried on further keys.
     phrases: Vec<Vec<u8>>,
+    /// Set once the start is over: no pass phrase is kept from then on.
+    forgetful: bool,
     /// The OCSP responses, of which the process has one table.
     pub ocsp: crate::ocsp::Table,
     /// The `acme` sections that lines loading a certificate named, with the
@@ -167,6 +170,13 @@ fn text(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 impl Store {
+    /// Drops the pass phrases of the start, as C does once it has checked the
+    /// configuration. A key loaded later asks the command and nothing else.
+    pub fn forget_pass_phrases(&mut self) {
+        self.phrases.clear();
+        self.forgetful = true;
+    }
+
     /// How the certificate kept under `path` was described.
     pub fn described(&self, path: &[u8]) -> Option<&CertificateOptions> {
         self.stored.get(path)

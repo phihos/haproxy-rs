@@ -1,69 +1,22 @@
 //! The two ways a PEM key is encrypted: an RFC 1421 header over the old
 //! formats, and `ENCRYPTED PRIVATE KEY` (PKCS#8).
-//! C (OpenSSL): pem_lib.c: PEM_get_EVP_CIPHER_INFO(), PEM_do_header()
+//! C (OpenSSL): pem_lib.c: PEM_get_EVP_CIPHER_INFO(), PEM_do_header();
+//! p5_crpt2.c, p5_scrypt.c, p12_crpt.c
 
-use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
+use md5::digest::common::BlockSizeUser;
 use md5::{Digest, Md5};
-use pkcs5::EncryptionScheme;
+use sha1::Sha1;
+use zeroize::Zeroizing;
 
+use super::cipher::{Cipher, Mode};
 use super::key::{KeyError, PassPhrases};
 use crate::pem::cipher_info;
 use crate::x509::algorithm_identifier;
-use crate::x509::der::{self, Der};
-
-/// The ciphers of `DEK-Info` that are understood. OpenSSL knows more.
-#[derive(Clone, Copy)]
-enum Cipher {
-    Aes128,
-    Aes192,
-    Aes256,
-    DesEde3,
-}
-
-impl Cipher {
-    fn named(name: &[u8]) -> Option<Self> {
-        let name = name.to_ascii_uppercase();
-        Some(match name.as_slice() {
-            b"AES-128-CBC" | b"AES128" => Self::Aes128,
-            b"AES-192-CBC" | b"AES192" => Self::Aes192,
-            b"AES-256-CBC" | b"AES256" => Self::Aes256,
-            b"DES-EDE3-CBC" | b"DES3" => Self::DesEde3,
-            _ => return None,
-        })
-    }
-
-    fn key_and_iv(self) -> (usize, usize) {
-        match self {
-            Self::Aes128 => (16, 16),
-            Self::Aes192 => (24, 16),
-            Self::Aes256 => (32, 16),
-            Self::DesEde3 => (24, 8),
-        }
-    }
-
-    fn decrypt(self, key: &[u8], iv: &[u8], data: &[u8]) -> Option<Vec<u8>> {
-        fn run<C: BlockModeDecrypt + KeyIvInit>(
-            key: &[u8],
-            iv: &[u8],
-            data: &[u8],
-        ) -> Option<Vec<u8>> {
-            C::new_from_slices(key, iv)
-                .ok()?
-                .decrypt_padded_vec::<Pkcs7>(data)
-                .ok()
-        }
-        match self {
-            Self::Aes128 => run::<cbc::Decryptor<aes::Aes128>>(key, iv, data),
-            Self::Aes192 => run::<cbc::Decryptor<aes::Aes192>>(key, iv, data),
-            Self::Aes256 => run::<cbc::Decryptor<aes::Aes256>>(key, iv, data),
-            Self::DesEde3 => run::<cbc::Decryptor<des::TdesEde3>>(key, iv, data),
-        }
-    }
-}
+use crate::x509::der::{self, Der, DerError};
 
 /// `EVP_BytesToKey()` with MD5 and one round.
-fn derive(phrase: &[u8], salt: &[u8], length: usize) -> Vec<u8> {
-    let mut key: Vec<u8> = Vec::with_capacity(length + 16);
+fn derive(phrase: &[u8], salt: &[u8], length: usize) -> Zeroizing<Vec<u8>> {
+    let mut key = Zeroizing::new(Vec::with_capacity(length + 16));
     let mut last: Vec<u8> = Vec::new();
     while key.len() < length {
         let mut hash = Md5::new();
@@ -89,14 +42,19 @@ pub(super) fn traditional(
     };
     // A cipher of OpenSSL that there is no code for opens nothing.
     let cipher = Cipher::named(name);
+    // The salt is the start of the IV, of which there may be none.
+    let mut salt = [0; 8];
+    for (to, from) in salt.iter_mut().zip(&iv) {
+        *to = *from;
+    }
     let mut failure = KeyError::NoPassword;
     for attempt in 0.. {
         let Some(phrase) = phrases.next(attempt) else {
             break;
         };
         let plain = cipher.and_then(|c| {
-            let key = derive(&phrase, iv.get(..8)?, c.key_and_iv().0);
-            c.decrypt(&key, &iv, data)
+            let key = derive(&phrase, &salt, c.key_len());
+            c.decrypt(&key, Some(&iv), data)
         });
         match plain {
             Some(plain) if good(&plain) => return Ok(plain),
@@ -112,7 +70,315 @@ pub(super) enum Error {
     Key(KeyError),
 }
 
-/// Decrypts an `EncryptedPrivateKeyInfo`. Of the schemes, PBES2 is understood.
+const PBES2: &str = "1.2.840.113549.1.5.13";
+const PBKDF2: &str = "1.2.840.113549.1.5.12";
+const SCRYPT: &str = "1.3.6.1.4.1.11591.4.11";
+/// Of PKCS#12 the two with triple DES; the RC2 and RC4 ones are legacy.
+const PKCS12_3DES: &str = "1.2.840.113549.1.12.1.3";
+const PKCS12_2DES: &str = "1.2.840.113549.1.12.1.4";
+
+/// The hash of an HMAC, by the identifiers of the PRFs.
+#[derive(Clone, Copy)]
+enum Prf {
+    Md5,
+    Sha1,
+    Sha224,
+    Sha256,
+    Sha384,
+    Sha512,
+    Sha512_224,
+    Sha512_256,
+    Sha3_224,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+    Sm3,
+}
+
+impl Prf {
+    fn of(oid: &str) -> Option<Self> {
+        Some(match oid {
+            "1.2.840.113549.2.6" | "1.3.6.1.5.5.8.1.1" => Self::Md5,
+            "1.2.840.113549.2.7" | "1.3.6.1.5.5.8.1.2" => Self::Sha1,
+            "1.2.840.113549.2.8" => Self::Sha224,
+            "1.2.840.113549.2.9" => Self::Sha256,
+            "1.2.840.113549.2.10" => Self::Sha384,
+            "1.2.840.113549.2.11" => Self::Sha512,
+            "1.2.840.113549.2.12" => Self::Sha512_224,
+            "1.2.840.113549.2.13" => Self::Sha512_256,
+            "2.16.840.1.101.3.4.2.13" => Self::Sha3_224,
+            "2.16.840.1.101.3.4.2.14" => Self::Sha3_256,
+            "2.16.840.1.101.3.4.2.15" => Self::Sha3_384,
+            "2.16.840.1.101.3.4.2.16" => Self::Sha3_512,
+            "1.2.156.10197.1.401.3.1" => Self::Sm3,
+            _ => return None,
+        })
+    }
+
+    fn pbkdf2(self, phrase: &[u8], salt: &[u8], rounds: u32, out: &mut [u8]) {
+        use pbkdf2::pbkdf2_hmac as run;
+        match self {
+            Self::Md5 => run::<Md5>(phrase, salt, rounds, out),
+            Self::Sha1 => run::<Sha1>(phrase, salt, rounds, out),
+            Self::Sha224 => run::<sha2::Sha224>(phrase, salt, rounds, out),
+            Self::Sha256 => run::<sha2::Sha256>(phrase, salt, rounds, out),
+            Self::Sha384 => run::<sha2::Sha384>(phrase, salt, rounds, out),
+            Self::Sha512 => run::<sha2::Sha512>(phrase, salt, rounds, out),
+            Self::Sha512_224 => run::<sha2::Sha512_224>(phrase, salt, rounds, out),
+            Self::Sha512_256 => run::<sha2::Sha512_256>(phrase, salt, rounds, out),
+            Self::Sha3_224 => simple::<sha3::Sha3_224>(phrase, salt, rounds, out),
+            Self::Sha3_256 => simple::<sha3::Sha3_256>(phrase, salt, rounds, out),
+            Self::Sha3_384 => simple::<sha3::Sha3_384>(phrase, salt, rounds, out),
+            Self::Sha3_512 => simple::<sha3::Sha3_512>(phrase, salt, rounds, out),
+            Self::Sm3 => run::<sm3::Sm3>(phrase, salt, rounds, out),
+        }
+    }
+}
+
+/// PBKDF2 with a hash that has no HMAC of its own making.
+fn simple<D>(phrase: &[u8], salt: &[u8], rounds: u32, out: &mut [u8])
+where
+    D: Digest + BlockSizeUser + Clone,
+{
+    // HMAC takes a key of any length.
+    let _ = pbkdf2::pbkdf2::<hmac::SimpleHmac<D>>(phrase, salt, rounds, out);
+}
+
+/// How the key of the cipher comes from the pass phrase.
+enum Kdf<'a> {
+    Pbkdf2 {
+        prf: Prf,
+        salt: &'a [u8],
+        rounds: u32,
+    },
+    Scrypt {
+        salt: &'a [u8],
+        params: scrypt::Params,
+    },
+    Pkcs12 {
+        salt: &'a [u8],
+        rounds: u32,
+    },
+}
+
+struct Scheme<'a> {
+    kdf: Kdf<'a>,
+    cipher: Cipher,
+    /// PKCS#12 derives it too.
+    iv: Option<&'a [u8]>,
+}
+
+impl Scheme<'_> {
+    fn decrypt(&self, phrase: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+        let mut key = Zeroizing::new(vec![0; self.cipher.key_len()]);
+        match &self.kdf {
+            Kdf::Pbkdf2 { prf, salt, rounds } => prf.pbkdf2(phrase, salt, *rounds, &mut key),
+            Kdf::Scrypt { salt, params } => scrypt::scrypt(phrase, salt, params, &mut key).ok()?,
+            Kdf::Pkcs12 { salt, rounds } => {
+                let phrase = bmp(phrase)?;
+                pkcs12(&phrase, salt, 1, *rounds, &mut key);
+                let mut iv = [0; 8];
+                pkcs12(&phrase, salt, 2, *rounds, &mut iv);
+                return self.cipher.decrypt(&key, Some(&iv), data);
+            }
+        }
+        self.cipher.decrypt(&key, self.iv, data)
+    }
+}
+
+/// `OPENSSL_utf82uni()`: UTF-16 with a NUL at the end; what is not UTF-8 is
+/// taken byte by byte.
+fn bmp(phrase: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(2 * phrase.len() + 2));
+    match std::str::from_utf8(phrase) {
+        Ok(text) => out.extend(text.encode_utf16().flat_map(u16::to_be_bytes)),
+        Err(_) => out.extend(phrase.iter().flat_map(|&b| [0, b])),
+    }
+    out.extend_from_slice(&[0, 0]);
+    Some(out)
+}
+
+/// The key derivation of RFC 7292, appendix B, with SHA-1.
+fn pkcs12(phrase: &[u8], salt: &[u8], purpose: u8, rounds: u32, out: &mut [u8]) {
+    const BLOCK: usize = 64;
+    // Salt and pass phrase, each repeated to a whole number of blocks.
+    let repeated = |from: &[u8]| {
+        let length = BLOCK * from.len().div_ceil(BLOCK);
+        from.iter()
+            .copied()
+            .cycle()
+            .take(length)
+            .collect::<Vec<_>>()
+    };
+    let mut input = Zeroizing::new(repeated(salt));
+    input.extend_from_slice(&Zeroizing::new(repeated(phrase)));
+    for chunk in out.chunks_mut(20) {
+        let mut hash = Sha1::new();
+        hash.update([purpose; BLOCK]);
+        hash.update(&input);
+        let mut digest = hash.finalize();
+        for _ in 1..rounds {
+            digest = Sha1::digest(digest);
+        }
+        chunk.copy_from_slice(&digest[..chunk.len()]);
+        // Each block of the input takes the digest, repeated, and one.
+        let addend: Vec<u8> = digest.iter().copied().cycle().take(BLOCK).collect();
+        for block in input.chunks_mut(BLOCK) {
+            let mut carry = 1;
+            for (to, add) in block.iter_mut().zip(&addend).rev() {
+                carry += u16::from(*to) + u16::from(*add);
+                *to = carry as u8;
+                carry >>= 8;
+            }
+        }
+    }
+}
+
+/// The content of an INTEGER as `ASN1_INTEGER_get_uint64()` takes it.
+fn unsigned(content: &[u8]) -> Option<u64> {
+    if content.first().is_none_or(|&b| b >= 0x80) {
+        return None;
+    }
+    let content = der::magnitude(content);
+    (content.len() <= 8).then(|| content.iter().fold(0, |all, &b| all << 8 | u64::from(b)))
+}
+
+/// An iteration count: `ASN1_INTEGER_get()` cut to an `int`, which has to be
+/// positive.
+fn rounds(content: &[u8]) -> Option<u32> {
+    let negative = content.first().is_some_and(|&b| b >= 0x80);
+    let fill: u8 = if negative { 0xff } else { 0 };
+    let mut wide = [fill; 8];
+    let start = 8usize.checked_sub(content.len())?;
+    wide[start..].copy_from_slice(content);
+    let value = i64::from_be_bytes(wide) as i32;
+    u32::try_from(value).ok().filter(|&v| v > 0)
+}
+
+/// `scrypt` within the 32 MiB OpenSSL gives it.
+fn scrypt_params(n: u64, r: u64, p: u64) -> Option<scrypt::Params> {
+    if r == 0 || p == 0 || n < 2 || !n.is_power_of_two() || p > ((1 << 30) - 1) / r {
+        return None;
+    }
+    if r <= 3 && n >= 1 << (16 * r) {
+        return None;
+    }
+    let blocks = 128u64.checked_mul(p.checked_mul(r)?)?;
+    let table = (32 * 4u64).checked_mul(r)?.checked_mul(n.checked_add(2)?)?;
+    if blocks > i32::MAX as u64 || blocks.checked_add(table)? > 32 << 20 {
+        return None;
+    }
+    let (r, p) = (u32::try_from(r).ok()?, u32::try_from(p).ok()?);
+    scrypt::Params::new(n.trailing_zeros() as u8, r, p).ok()
+}
+
+/// The value of a whole SEQUENCE.
+fn fields(value: &[u8]) -> Result<Der<'_>, DerError> {
+    Der::new(value).enter(der::SEQUENCE)
+}
+
+/// An `AlgorithmIdentifier`: the identifier and the parameters, if any.
+fn algorithm<'a>(from: &mut Der<'a>) -> Result<(String, Option<der::Value<'a>>), DerError> {
+    let mut inner = from.enter(der::SEQUENCE)?;
+    let oid = der::oid_text(inner.expect(der::OID)?.content);
+    let parameters = if inner.is_empty() {
+        None
+    } else {
+        Some(inner.field()?)
+    };
+    inner.end()?;
+    Ok((oid, parameters))
+}
+
+/// `PBKDF2PARAM` for a cipher with keys of `length` bytes.
+fn pbkdf2_params(value: &[u8], length: usize) -> Option<Kdf<'_>> {
+    let mut fields = fields(value).ok()?;
+    let salt = fields.any().ok()?;
+    let rounds = rounds(fields.expect(der::INTEGER).ok()?.content)?;
+    if let Some(given) = fields.optional(der::INTEGER).ok()?
+        && unsigned(given.content) != Some(length as u64)
+    {
+        return None;
+    }
+    let prf = if fields.is_empty() {
+        Prf::Sha1
+    } else {
+        Prf::of(&algorithm(&mut fields).ok()?.0)?
+    };
+    fields.end().ok()?;
+    (salt.whole.first() == Some(&der::OCTET_STRING)).then_some(Kdf::Pbkdf2 {
+        prf,
+        salt: salt.content,
+        rounds,
+    })
+}
+
+/// `SCRYPT_PARAMS`.
+fn scrypt_kdf(value: &[u8], length: usize) -> Option<Kdf<'_>> {
+    let mut fields = fields(value).ok()?;
+    let salt = fields.expect(der::OCTET_STRING).ok()?.content;
+    let mut number = || fields.expect(der::INTEGER).ok().map(|v| v.content);
+    let (n, r, p) = (number()?, number()?, number()?);
+    if let Some(given) = fields.optional(der::INTEGER).ok()?
+        && unsigned(given.content) != Some(length as u64)
+    {
+        return None;
+    }
+    fields.end().ok()?;
+    let params = scrypt_params(unsigned(n)?, unsigned(r)?, unsigned(p)?)?;
+    Some(Kdf::Scrypt { salt, params })
+}
+
+/// What an `AlgorithmIdentifier` asks for; `None` for what OpenSSL fails at
+/// before a pass phrase matters.
+fn scheme<'a>(identifier: &'a [u8]) -> Option<Scheme<'a>> {
+    let (oid, parameters) = algorithm(&mut Der::new(identifier)).ok()?;
+    let parameters = parameters?.whole;
+    if oid == PKCS12_3DES || oid == PKCS12_2DES {
+        let mut fields = fields(parameters).ok()?;
+        let salt = fields.expect(der::OCTET_STRING).ok()?.content;
+        let rounds = match fields.optional(der::INTEGER).ok()? {
+            Some(count) => rounds(count.content)?,
+            None => 1,
+        };
+        fields.end().ok()?;
+        let keys = if oid == PKCS12_2DES { 2 } else { 3 };
+        return Some(Scheme {
+            kdf: Kdf::Pkcs12 { salt, rounds },
+            cipher: Cipher::triple_des(keys),
+            iv: None,
+        });
+    }
+    if oid != PBES2 {
+        return None;
+    }
+    let mut both = fields(parameters).ok()?;
+    let (kdf, kdf_parameters) = algorithm(&mut both).ok()?;
+    let (encryption, encryption_parameters) = algorithm(&mut both).ok()?;
+    both.end().ok()?;
+    let cipher = Cipher::named(encryption.as_bytes())?;
+    let iv = match encryption_parameters {
+        _ if cipher.mode == Mode::Wrap => None,
+        // Of no bytes for a mode without IV, or not there at all.
+        None if cipher.iv_len() == 0 => None,
+        Some(v) if v.whole.first() == Some(&der::OCTET_STRING) => {
+            if v.content.len() != cipher.iv_len() {
+                return None;
+            }
+            Some(v.content)
+        }
+        _ => return None,
+    };
+    let kdf_parameters = kdf_parameters?.whole;
+    let kdf = match kdf.as_str() {
+        PBKDF2 => pbkdf2_params(kdf_parameters, cipher.key_len())?,
+        SCRYPT => scrypt_kdf(kdf_parameters, cipher.key_len())?,
+        _ => return None,
+    };
+    Some(Scheme { kdf, cipher, iv })
+}
+
+/// Decrypts an `EncryptedPrivateKeyInfo`.
 pub(super) fn pkcs8(
     data: &[u8],
     phrases: &mut dyn PassPhrases,
@@ -121,25 +387,78 @@ pub(super) fn pkcs8(
     let parts = || {
         let mut info = Der::new(data).enter(der::SEQUENCE)?;
         algorithm_identifier(&mut info.clone())?;
-        let scheme = info.expect(der::SEQUENCE)?.whole;
+        let identifier = info.expect(der::SEQUENCE)?.whole;
         let encrypted = info.expect(der::OCTET_STRING)?.content;
         info.end()?;
-        Ok::<_, der::DerError>((scheme, encrypted))
+        Ok::<_, DerError>((identifier, encrypted))
     };
-    let (scheme, encrypted) = parts().map_err(|_| Error::Encoding)?;
+    let (identifier, encrypted) = parts().map_err(|_| Error::Encoding)?;
     // A scheme that is not known is a key that no pass phrase opens.
-    let scheme = EncryptionScheme::try_from(scheme).ok();
+    let scheme = scheme(identifier);
     let mut failure = KeyError::NoPassword;
     for attempt in 0.. {
         let Some(phrase) = phrases.next(attempt) else {
             break;
         };
-        match scheme.as_ref().map(|s| s.decrypt(&phrase, encrypted)) {
-            Some(Ok(plain)) if good(&plain) => {
-                return Ok(plain);
-            }
-            _ => failure = KeyError::Cipher,
+        match scheme.as_ref().and_then(|s| s.decrypt(&phrase, encrypted)) {
+            Some(plain) if good(&plain) => return Ok(plain),
+            Some(_) => failure = KeyError::Decode,
+            None => failure = KeyError::Cipher,
         }
     }
     Err(Error::Key(failure))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::key::{self, PassPhrases};
+    use crate::pem::Reader;
+
+    struct Secret(&'static str);
+
+    impl PassPhrases for Secret {
+        fn next(&mut self, attempt: usize) -> Option<Vec<u8>> {
+            (attempt == 0).then(|| self.0.into())
+        }
+    }
+
+    /// The blocks of a file, each as a PEM of its own.
+    fn blocks(file: &[u8]) -> Vec<Vec<u8>> {
+        let mut reader = Reader::new(file);
+        let mut out = Vec::new();
+        while let Ok(block) = reader.next_block() {
+            let header = if block.header.is_empty() {
+                Vec::new()
+            } else {
+                [&block.header[..], b"\n"].concat()
+            };
+            let body = crate::store::pem(&block.name, &block.data);
+            let split = body.iter().position(|&b| b == b'\n').map_or(0, |i| i + 1);
+            out.push([&body[..split], &header, &body[split..]].concat());
+        }
+        out
+    }
+
+    /// `testdata/ciphers.pem` has one key, encrypted by `openssl` in every
+    /// way there is code for, and at the end in clear.
+    #[test]
+    fn every_cipher_and_derivation_opens_the_key() {
+        for file in [
+            &include_bytes!("testdata/ciphers.pem")[..],
+            include_bytes!("testdata/wrapped.pem"),
+        ] {
+            let blocks = blocks(file);
+            let (plain, locked) = blocks.split_last().expect("blocks");
+            let plain = key::read(plain, &mut Secret("")).expect("the key").pem();
+            assert!(!locked.is_empty());
+            for (number, block) in locked.iter().enumerate() {
+                // One of them is under a pass phrase which is not ASCII.
+                let text = String::from_utf8_lossy(block);
+                let read = key::read(block, &mut Secret("secret"))
+                    .or_else(|_| key::read(block, &mut Secret("s\u{e9}cret")));
+                assert_eq!(read.map(|k| k.pem()), Ok(plain.clone()), "{number}: {text}");
+                assert!(key::read(block, &mut Secret("other")).is_err());
+            }
+        }
+    }
 }
