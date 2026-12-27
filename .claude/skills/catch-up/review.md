@@ -42,6 +42,9 @@ At every new wait for a peer ask which time limit C has there, and try it with o
 
 Reasons for `port/unreachable-messages.toml` come in a file with the report; you add them. Run the named cases on the reference and search its output for each text (two of 134 were not there: drop those). List with fnmatch what each pattern takes in, try to provoke the ones called dead branches, and run every script a reason names: a pattern for 13 messages had 4 that nothing compared.
 
+"Connects to nothing when it cannot be made", "refuses" and other words of a comment about trust are followed through the caller: a TLS name server without its client was reached in plain text, two calls later.
+Memory which grows over a few rounds is let run until it is level or clearly is not, on both, with the closing connections counted: twice it was level at C's height.
+
 Every comparison of yours prints how many cases got to the point in question (accepted configurations, logins that succeed, cache hits, filters called, states seen).
 Count per kind (each algorithm, method, keyword), not in all: one kind that is off by default never succeeded and hid behind the sum.
 "0 differences" among cases which a rule, a typing error or an early refusal answered says nothing; it happened in six reviews.

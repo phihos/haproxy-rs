@@ -26,7 +26,7 @@ left (TLS, then QUIC), at least two on what the proxy does, at most two on confi
 
 - Keep the critical path short: what others wait for goes first and is handed in as soon as it is sound, the rest becomes an item. An
   item of a late phase only fills a slot that nothing on the way to the next phase can use.
-- One coherent piece, roughly 500-3000 lines of Rust. Split anything larger.
+- One coherent piece, roughly 500-3000 lines of Rust. Split anything larger, and anything with several areas each of which needs its own reading of C: only the first gets done.
 - `touches` of items meant to run in parallel must not overlap.
 - `subsystems` counts towards the goal once the item is done, so list a subsystem only on the item that finishes it, after
   checking its `observable_surface` in `subsystems.json`.
