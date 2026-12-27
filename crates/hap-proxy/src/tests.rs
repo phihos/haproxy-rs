@@ -389,6 +389,7 @@ fn requests_are_forwarded_and_connections_kept() {
         String::from_utf8_lossy(&request),
         "POST / HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
     );
+    drop(client);
     drop(proxy);
 }
 
@@ -463,6 +464,8 @@ fn rules_that_wait_and_answer() {
     let request = seen.recv_timeout(Duration::from_secs(5)).expect("request");
     let request = String::from_utf8_lossy(&request);
     assert!(request.contains("x-len: 4\r\n"), "{request}");
+    // A soft stop leaves a connection which becomes idle after it began.
+    drop(client);
     drop(proxy);
 }
 
@@ -498,6 +501,7 @@ fn errors_and_timeouts() {
         status(fe, "G(T / HTTP/1.1\r\n\r\n"),
         "HTTP/1.1 400 Bad request"
     );
+    drop(client);
     drop(proxy);
 }
 
@@ -560,6 +564,7 @@ fn one_at_a_time(global_limit: u32, frontend: &str) {
     let mut third = connect(two);
     assert!(exchange(&mut third, GET, "\r\n\r\n").starts_with("HTTP/1.1 200"));
     assert_eq!(proxy.shared.connections.load(Ordering::Relaxed), 1);
+    drop(third);
     drop(proxy);
 }
 
