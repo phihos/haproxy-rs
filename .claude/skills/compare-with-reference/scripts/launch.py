@@ -116,7 +116,7 @@ STARTS = [
     ("master-process-list-damaged", "@PROXY@", ["-W", "-db"], ["env", "HAPROXY_MWORKER_REEXEC=1", "HAPROXY_PROCESSES=garbage|x=1"]),
     ("inherited-wrong-type", "global\n expose-experimental-directives\ndefaults\n mode http\nfrontend f\n bind fd@0\n", ["-c"], ["python3", "-c", "import os,socket,sys; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); os.dup2(s.fileno(), 0); os.execv(sys.argv[1], sys.argv[1:])"]),
     ("old-socket-without-path", "@PROXY@", ["-x"], []),
-    ("condition-unhandled-error", "@PROXY@", ["-cc", "${"], []),
+    ("condition-unhandled-error", "@PROXY@", ["-cc", '"$"'], []),
     # The value has a quote of its own, so that what the expansion leaves behind still closes.
     ("condition-line-too-long", "@PROXY@", ["-cc", '"${X}""${Y[*]}" ('], ["env", "-i", "X=\"'a  ,\"\\\\\\,", "Y=a b c"]),
     ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
