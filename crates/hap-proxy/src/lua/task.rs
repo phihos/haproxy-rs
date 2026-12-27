@@ -51,6 +51,10 @@ impl Host for TaskHost<'_> {
         host::warning(message);
     }
 
+    fn process_alert(&mut self, message: &[u8]) {
+        host::alert(message);
+    }
+
     fn alert(&mut self, message: &[u8]) {
         send_error(self.shared, None, &[message]);
     }

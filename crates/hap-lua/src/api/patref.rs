@@ -68,10 +68,17 @@ fn set_prepared(lua: &mut Lua, held: Value, prepared: Option<u32>) {
 
 /// `hlua_error`: `nil` and the message, cut to its buffer.
 fn failed(lua: &mut Lua, message: &[u8]) -> Outcome {
+    let truncated = message.len() > 255;
     let message = &message[..message.len().min(255)];
     let message = lua.new_string(message)?;
     lua.push(Value::Nil)?;
     lua.push(message)?;
+    if truncated {
+        return Ok(Action::Host(Box::new(|_, host| {
+            host.process_alert(b"hlua_error(): Error message was truncated.");
+            Ok(Action::Return(2))
+        })));
+    }
     Ok(Action::Return(2))
 }
 

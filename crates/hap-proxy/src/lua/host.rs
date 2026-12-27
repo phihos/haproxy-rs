@@ -110,6 +110,11 @@ pub(super) fn data(value: Scalar) -> Option<Data> {
     }
 }
 
+/// `ha_alert()`
+pub(super) fn alert(message: &[u8]) {
+    crate::usermsgs::say("ALERT", b"", message, false);
+}
+
 /// `ha_warning()`
 pub(super) fn warning(message: &[u8]) {
     crate::usermsgs::say("WARNING", b"", message, false);
@@ -143,6 +148,10 @@ impl Host for StreamHost<'_> {
 
     fn warning(&mut self, message: &[u8]) {
         warning(message);
+    }
+
+    fn process_alert(&mut self, message: &[u8]) {
+        alert(message);
     }
 
     fn spawn(&mut self, task: Coroutine) {

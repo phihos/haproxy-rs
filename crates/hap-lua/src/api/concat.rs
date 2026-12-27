@@ -39,7 +39,7 @@ fn buffer(lua: &mut Lua) -> Result<Value, LuaError> {
     if let Value::Table(table) = object
         && lua.metatable(object) == Some(class)
     {
-        let buffer = lua.raw_get(table, Value::Int(0));
+        let buffer = lua.raw_get(table, Value::Int(1));
         if lua.userdata::<Vec<u8>>(buffer).is_some() {
             return Ok(buffer);
         }
@@ -69,9 +69,12 @@ fn dump(lua: &mut Lua) -> Outcome {
 
 pub(super) fn new(lua: &mut Lua, _: &Shared) -> Outcome {
     let class = class(lua)?;
-    let object = lua.create_table(1, 0)?;
+    let object = lua.create_table(2, 0)?;
+    // C's object has its sizes in the first userdata and the text in a second.
+    let header = lua.create_userdata((), 0)?;
+    lua.raw_set(object, Value::Int(0), header)?;
     let buffer = lua.create_userdata(Vec::<u8>::new(), 0)?;
-    lua.raw_set(object, Value::Int(0), buffer)?;
+    lua.raw_set(object, Value::Int(1), buffer)?;
     lua.set_metatable(Value::Table(object), Some(class));
     lua.push(Value::Table(object))?;
     Ok(Action::Return(1))

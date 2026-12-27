@@ -25,6 +25,10 @@ struct StartHost<'a> {
 }
 
 impl Host for StartHost<'_> {
+    fn process_alert(&mut self, message: &[u8]) {
+        super::host::alert(message);
+    }
+
     fn log(&mut self, _of_stream: bool, level: u8, message: &[u8]) {
         if self.early {
             say_line(self.shared, None, level, message);

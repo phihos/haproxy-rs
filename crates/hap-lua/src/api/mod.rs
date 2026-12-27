@@ -329,6 +329,8 @@ pub trait Host {
     fn alert(&mut self, message: &[u8]) {
         self.warning(message);
     }
+    /// An alert of the process (`ha_alert`), which no logger gets.
+    fn process_alert(&mut self, _message: &[u8]) {}
     /// Seconds since the epoch and microseconds.
     fn now(&mut self) -> (i64, u32);
     fn proc_var(&mut self, _name: &[u8]) -> Option<Scalar> {
