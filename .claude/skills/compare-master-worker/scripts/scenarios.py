@@ -29,7 +29,7 @@ cfg(); show('reload'); show('show proc')
 cfg(); start()
 blocker=socket.socket(); blocker.bind(('127.0.0.1',18442)); blocker.listen()
 cfg(p='\\nfrontend two\\n    bind 127.0.0.1:18442\\n'); show('reload'); alive(); show('show proc')
-os.kill(p.pid,signal.SIGUSR2); time.sleep(2); show('show proc')
+os.kill(p.pid,signal.SIGUSR2); time.sleep(3.5); show('show proc')
 ''',
     'worker-killed': '''
 cfg(); start(); w=workers()[0]; os.kill(w,signal.SIGKILL); time.sleep(0.7); alive()
