@@ -275,7 +275,7 @@ def lowered_limit(binaries, top):
     with open(config, "w") as out:
         out.write(f"global\n maxconn 100\ndefaults\n mode http\nfrontend f\n bind 127.0.0.1:{free_port()}\n")
     said = []
-    for binary in binaries:
+    for binary in binaries.values():
         master = subprocess.Popen([*NOBODY, binary, "-W", "-db", "-f", config], stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, start_new_session=True)
         time.sleep(1)
