@@ -13,7 +13,7 @@ use std::time::Duration;
 use hap_config::proxy::checks::{
     self, Action, Connect, Protocol, Ruleset, Send, ServerCheck, Step,
 };
-use hap_config::proxy::options::Flags;
+use hap_config::proxy::options::{Flags, HttpMode};
 use hap_config::proxy::server::ProxyProtocol;
 use hap_core::addr::Address;
 use hap_http::h1::Parser;
@@ -38,10 +38,11 @@ use crate::h1::response_options;
 use crate::h2::backend::{self, Taken};
 use crate::quic::backend as quic;
 use crate::runtime::Shared;
-use crate::runtime::counters::H1Connection;
+use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::server::handle::Handle;
-use crate::server::idle::{Place, Used, count_use};
+use crate::server::idle::{self, Key, Lease, Place, Used, count_use};
 use crate::server::mux::Server;
+use crate::server::reuse::{self, Demand, Found};
 use crate::server::state::Operational;
 use crate::server::{destination, millis, tls};
 
@@ -91,6 +92,14 @@ fn inet(address: &Address, port: u16) -> Option<SocketAddr> {
         Address::V4(ip) => Some(SocketAddr::new((*ip).into(), port)),
         Address::V6(ip) => Some(SocketAddr::new((*ip).into(), port)),
         _ => None,
+    }
+}
+
+/// Whether it names a host of its own.
+fn usable(address: &Address) -> bool {
+    match address {
+        Address::Unresolved(_) => false,
+        _ => address.ip().is_none_or(|ip| !ip.is_unspecified()),
     }
 }
 
@@ -166,8 +175,19 @@ pub struct Run<'a, R: Recorder> {
     connection: Option<Transport>,
     /// The connection among the used ones of the server.
     used: Option<Used>,
+    /// In its place for one which goes among those of the server afterwards
+    /// (`check-reuse-pool`).
+    lease: Option<Lease>,
+    /// The request of an HTTP/1 connection which others may have carried.
+    h1_stream: Option<H1Stream>,
+    /// The request sent on it would leave it open.
+    keeps: bool,
     /// In its place for a check over HTTP/2, and the stream of the request.
     h2: Option<(Rc<Server>, Option<Handle>)>,
+    /// The connection of `h2` is one of the server's, and its stream has not
+    /// been used yet.
+    pooled: bool,
+    fresh: bool,
     /// The connection of `h2` speaks FastCGI.
     check_over_fcgi: bool,
     /// The connection was over QUIC, which carries nothing for a check: it
@@ -270,7 +290,12 @@ impl<'a, R: Recorder> Run<'a, R> {
             recorder,
             connection: None,
             used: None,
+            lease: None,
+            h1_stream: None,
+            keeps: false,
             h2: None,
+            pooled: false,
+            fresh: false,
             check_over_fcgi: false,
             quic: false,
             stage: Stage::Connecting,
@@ -384,9 +409,19 @@ impl<'a, R: Recorder> Run<'a, R> {
     /// or the step says `linger`.
     fn close(&mut self) {
         self.used = None;
+        self.h1_stream = None;
         if let Some((server, stream)) = self.h2.take() {
-            server.abort();
+            // One of the server's goes on without the stream.
+            if !std::mem::take(&mut self.pooled) {
+                server.abort();
+            }
             drop(stream);
+        }
+        if let Some(lease) = self.lease.take()
+            && self.reusable()
+            && let Some(connection) = self.connection.take()
+        {
+            idle::keep(self.shared, self.ctx.thread, connection, lease);
         }
         let full = self.ctx.received.len() >= self.ctx.bufsize();
         if let Some(mut connection) = self.connection.take()
@@ -402,6 +437,141 @@ impl<'a, R: Recorder> Run<'a, R> {
                 }
             }
         }
+    }
+
+    /// Whether the HTTP/1 connection of the check may serve another request
+    /// once the check has its answer (`h1s_must_shut_conn`, `h1_detach`).
+    fn reusable(&self) -> bool {
+        use hap_http::h1::MsgFlags;
+        let answered = self.parser.as_ref().is_some_and(|parser| {
+            let flags = parser.flags().0;
+            parser.is_done()
+                && !parser.interim_close()
+                && flags & MsgFlags::XFER_LEN != 0
+                && flags & MsgFlags::CONN_CLO == 0
+                && flags & (MsgFlags::VER_11 | MsgFlags::CONN_KAL) != 0
+        });
+        let switched = self.ctx.response.as_ref().and_then(Message::status_line);
+        self.keeps
+            && answered
+            && switched.is_none_or(|line| line.status != 101)
+            && self.unparsed.is_empty()
+            && !self.ctx.ended
+            && !self.invalid
+            && !self.shared.closes(self.ctx.backend)
+    }
+
+    /// Whether a `connect` step may take one of the server's connections and
+    /// leaves the one it makes to others (`check_reuse` of
+    /// `tcpcheck_eval_connect`, `tcpcheck_use_nondefault_connect`).
+    fn shares(&self, connect: &Connect) -> bool {
+        let server = &self.backend().servers[self.ctx.server];
+        let check = &server.settings.check;
+        let run = &self.shared.states[self.ctx.backend].servers[self.ctx.server];
+        let settings = run.settings();
+        let given = |a: Option<&hap_core::addr::ParsedAddr>| {
+            a.is_some_and(|a| usable(&a.address) || matches!(a.address, Address::Unix(_)))
+        };
+        let other_mux = self.check.mux.map(|m| m.name);
+        let other_mux = other_mux.is_some_and(|m| server.settings.mux.is_none_or(|s| s.name != m));
+        // A transparent server has none of its own.
+        let transparent =
+            server.map_ports || !usable(&settings.address) && settings.address != Address::Rhttp;
+        self.agent.is_none()
+            && self.http()
+            && self.check.reuse_pool
+            && !transparent
+            && !other_mux
+            && connect.mux.is_none()
+            && !given(self.check.address.as_ref())
+            && !given(connect.address.as_ref())
+            && run.health.lock().port == 0
+            && connect.port == 0
+            && connect.port_expr.is_none()
+            && check.use_ssl == 0
+            && self.check.alpn.is_none()
+            && connect.alpn.is_none()
+            && !self.check.send_proxy
+            && !self.check.via_socks4
+            && !(connect.send_proxy || connect.tls || connect.linger || connect.via_socks4)
+    }
+
+    /// What names the connections a `connect` step would take.
+    fn pool_key(&mut self, connect: &Connect) -> Key {
+        let run = &self.shared.states[self.ctx.backend].servers[self.ctx.server];
+        let (address, port) = destination(&run.settings(), None);
+        let tls = connect.tls || (connect.default || connect.implicit) && self.check.tls;
+        let name = match &self.check.pool_conn_name {
+            Some(name) => Some(name.clone()),
+            None if tls => self.server_name(connect),
+            None => None,
+        };
+        Key {
+            address,
+            port,
+            name: name.filter(|name| !name.is_empty()),
+            proxy: Vec::new(),
+            source: None,
+            mark: None,
+            tos: None,
+        }
+    }
+
+    /// Takes one of the server's connections for the step, if `http-reuse`
+    /// lets a first request have one.
+    async fn reuse(&mut self, key: &Key) -> Option<Flow> {
+        let shared = self.shared;
+        let place = Place {
+            backend: self.ctx.backend,
+            server: self.ctx.server,
+        };
+        let demand = Demand {
+            place,
+            key,
+            thread: self.ctx.thread,
+            first: true,
+        };
+        let inet = |address: Option<hap_sample::logformat::LogAddress>| match address {
+            Some(hap_sample::logformat::LogAddress::Ip(at)) => Some(at),
+            _ => None,
+        };
+        let (addresses, tls) = match reuse::for_check(shared, demand).await? {
+            Found::Single(transport, lease) => {
+                let found = (lease.log_addresses, lease.tls.clone());
+                let h1_back = &shared.states[self.ctx.backend].h1_back;
+                self.h1_stream = Some(H1Stream::new(h1_back));
+                self.connection = Some(transport);
+                self.lease = Some(*lease);
+                found
+            }
+            Found::Stream(handle) => {
+                let server = handle.server().clone();
+                let found = (handle.log_addresses(), handle.tls());
+                // Another may still be making the connection.
+                let ready = timeout_at(self.deadline, server.established()).await;
+                self.check_over_fcgi = matches!(*handle, Handle::Fcgi(_));
+                self.h2 = Some((server, Some(*handle)));
+                (self.pooled, self.fresh) = (true, true);
+                match ready {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.failed(Fault::default(), false);
+                        return Some(Flow::Stop);
+                    }
+                    Err(_) => return Some(self.expired()),
+                }
+                found
+            }
+        };
+        (self.ctx.local, self.ctx.peer) = (inet(addresses.0), inet(addresses.1));
+        self.secure = tls.is_some();
+        self.ctx.server_tls = tls.map(|tls| (*tls).clone());
+        self.stage = Stage::Up;
+        self.ctx.connected = true;
+        if let Some(limit) = millis(self.backend().timeouts.check) {
+            self.deadline = Instant::now() + limit;
+        }
+        Some(Flow::Next)
     }
 
     /// The server's port for a `connect` step.
@@ -514,8 +684,11 @@ impl<'a, R: Recorder> Run<'a, R> {
         let Some((server, stream)) = &mut self.h2 else {
             return Flow::Stop;
         };
-        // The stream before has had its answer.
-        *stream = None;
+        // The stream before has had its answer. One which a connection taken
+        // from the server came with is still to be used.
+        if !std::mem::take(&mut self.fresh) {
+            *stream = None;
+        }
         let thread = self.ctx.thread;
         let capacity = self.shared.message_capacity();
         let fcgi = self.check_over_fcgi;
@@ -524,9 +697,11 @@ impl<'a, R: Recorder> Run<'a, R> {
         } else {
             parts.message(capacity)
         };
-        let sent = match (server.attach(thread), &mut message) {
+        if stream.is_none() {
+            *stream = server.attach(thread);
+        }
+        let sent = match (stream.as_ref(), &mut message) {
             (Some(handle), Some(message)) => {
-                let handle = stream.insert(handle);
                 if let Handle::Fcgi(request) = &*handle {
                     // There is no client: the parameters tell of the
                     // connection to the server.
@@ -613,6 +788,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         // Between two connections of an HTTP check the first is closed in
         // good order.
         if self.http()
+            && !(self.lease.is_some() && self.reusable())
             && let Some(connection) = &mut self.connection
         {
             connection.set_linger_risk(false);
@@ -637,10 +813,6 @@ impl<'a, R: Recorder> Run<'a, R> {
             Some(_) => run.agent.lock().inter,
             None => run.health.lock().inter,
         };
-        let usable = |a: &Address| match a {
-            Address::Unresolved(_) => false,
-            _ => a.ip().is_none_or(|ip| !ip.is_unspecified()),
-        };
         let configured = match &self.agent {
             Some(to) => to.address.as_ref(),
             None => server.settings.check.address.as_ref().map(|a| &a.address),
@@ -651,14 +823,6 @@ impl<'a, R: Recorder> Run<'a, R> {
             .find(|a| usable(a))
             .map_or_else(|| destination(&settings, None).0, Address::clone);
         let port = self.port(connect, settings.port);
-        // Nothing connects to a server of reverse HTTP: without an address of
-        // its own such a check fails on the spot.
-        if address == Address::Rhttp {
-            self.stage = Stage::Up;
-            self.failed(Fault::default(), false);
-            return Flow::Stop;
-        }
-
         // `timeout connect` bounds this only when `timeout check` is there for
         // the rest.
         let mut limit = Duration::from_millis(inter.into());
@@ -667,6 +831,20 @@ impl<'a, R: Recorder> Run<'a, R> {
             limit = limit.min(connect_limit);
         }
         self.deadline = Instant::now() + limit;
+
+        let pool = self.shares(connect).then(|| self.pool_key(connect));
+        if let Some(key) = &pool
+            && let Some(flow) = self.reuse(key).await
+        {
+            return flow;
+        }
+        // Nothing connects to a server of reverse HTTP: without an address of
+        // its own such a check fails on the spot.
+        if address == Address::Rhttp {
+            self.stage = Stage::Up;
+            self.failed(Fault::default(), false);
+            return Flow::Stop;
+        }
 
         let tls = connect.tls || connect.default && self.check.tls;
         let client = tls::check_alpn(server, connect).and_then(|alpn| {
@@ -717,7 +895,13 @@ impl<'a, R: Recorder> Run<'a, R> {
             server: self.ctx.server,
         };
         self.used = None;
-        self.used = Some(count_use(shared, place));
+        let mut lease = match pool {
+            Some(key) => Some(Lease::new(shared, place, key, false)),
+            None => {
+                self.used = Some(count_use(shared, place));
+                None
+            }
+        };
         let offered = tls && tls::check_alpn(server, connect).is_some_and(|a| !a.is_empty());
         let default = connect.default || connect.implicit;
         let named = if offered {
@@ -728,7 +912,10 @@ impl<'a, R: Recorder> Run<'a, R> {
         let h1_back = &shared.states[self.ctx.backend].h1_back;
         let http = self.http();
         let meter = (http && !offered && named.is_none_or(|m| m.name == "h1"))
-            .then(|| H1Connection::with_stream(h1_back));
+            .then(|| match lease {
+                Some(_) => H1Connection::new(h1_back),
+                None => H1Connection::with_stream(h1_back),
+            });
         let connecting = match hap_net::connect(&address, port, &options) {
             Ok(connecting) => connecting,
             Err(error) => {
@@ -905,26 +1092,52 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.check_over_fcgi = fcgi;
         if fcgi && self.http() {
             // A backend without an application cannot have the multiplexer.
-            let Some(server) = crate::fcgi::start_check(shared, connection, place) else {
+            self.describe(&mut lease, &mut connection);
+            self.pooled = lease.is_some();
+            let Some(server) = crate::fcgi::start_check(shared, connection, place, lease) else {
                 self.record(Status::SocketError, b"");
                 return Flow::Stop;
             };
             self.h2 = Some((server, None));
         } else if h2 && self.http() {
-            self.h2 = Some((backend::start_check(shared, connection, place), None));
+            self.describe(&mut lease, &mut connection);
+            self.pooled = lease.is_some();
+            let server = backend::start_check(shared, connection, place, lease);
+            self.h2 = Some((server, None));
         } else {
+            self.describe(&mut lease, &mut connection);
             if http {
-                let meter = meter.or_else(|| offered.then(|| H1Connection::with_stream(h1_back)));
+                let meter = meter.or_else(|| {
+                    offered.then(|| match lease {
+                        Some(_) => H1Connection::new(h1_back),
+                        None => H1Connection::with_stream(h1_back),
+                    })
+                });
                 if let Some(meter) = meter {
                     connection.set_meter(Some(meter));
                 }
             }
+            self.h1_stream = lease.as_ref().map(|_| H1Stream::new(h1_back));
+            self.lease = lease;
             self.connection = Some(connection);
         }
         if let Some(limit) = millis(proxy.timeouts.check) {
             self.deadline = Instant::now() + limit;
         }
         Flow::Next
+    }
+
+    /// Writes into the lease of a connection just made what the next to use it
+    /// is told of it.
+    fn describe(&self, lease: &mut Option<Lease>, connection: &mut Transport) {
+        use hap_sample::logformat::LogAddress;
+        let Some(lease) = lease else {
+            return;
+        };
+        let ip = |at: Option<SocketAddr>| at.map(LogAddress::Ip);
+        lease.log_addresses = (ip(self.ctx.local), ip(self.ctx.peer));
+        lease.tls = self.ctx.server_tls.clone().map(Arc::new);
+        lease.probe = Some(connection.probe());
     }
 
     /// The handshake of a `connect` step over QUIC, after which nothing is
@@ -1026,6 +1239,8 @@ impl<'a, R: Recorder> Run<'a, R> {
             bytes,
             head: false,
             stream: 0,
+            close: false,
+            keep_alive: false,
             parts: None,
         };
         match send {
@@ -1089,6 +1304,10 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.ctx.received.clear();
         self.reset_response();
         self.asked = request.stream;
+        // C: h1_set_srv_conn_mode()
+        let mode = self.backend().options.http_mode;
+        let closing = matches!(mode, Some(HttpMode::Close | HttpMode::ServerClose));
+        self.keeps = !request.close && (request.keep_alive || !closing);
         self.must_read = true;
         if self.http() {
             let method = if request.head {

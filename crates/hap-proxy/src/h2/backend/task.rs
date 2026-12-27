@@ -333,11 +333,23 @@ fn hand_over(server: &Server, link: &Link, transport: Moving, claim: Claim) {
         .send(Handed::Multiplexed(Box::new(mux::Parked::H2(parked))));
 }
 
-/// HTTP/2 on the connection of a health check.
-pub fn start_check(shared: &Arc<Shared>, transport: Transport, place: Place) -> Rc<Server> {
+/// HTTP/2 on the connection of a health check. With `lease` it is one of the
+/// server's, which others may use after the check (`check-reuse-pool`);
+/// without one it serves the check alone.
+pub fn start_check(
+    shared: &Arc<Shared>,
+    transport: Transport,
+    place: Place,
+    lease: Option<Lease>,
+) -> Rc<Server> {
     let config = Config::backend(shared);
     let mut conn = Conn::new(config);
-    conn.server = Some(Box::new(State::new(&config, -1, place, None)));
+    let max_reuse = lease.as_ref().map_or(-1, |_| {
+        shared.proxies[place.backend].servers[place.server]
+            .settings
+            .max_reuse
+    });
+    conn.server = Some(Box::new(State::new(&config, max_reuse, place, lease)));
     greet(&mut conn);
     spawn(shared, transport, conn, Demux::new(Vec::new()), Vec::new())
 }

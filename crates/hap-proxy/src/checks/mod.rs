@@ -69,9 +69,6 @@ pub fn refusal_of(proxy: &Proxy, server: &Server) -> Result<(), String> {
         .map(|m| format!("checks over '{}'", m.name))
     };
     let mut why = other(check.mux);
-    if check.reuse_pool && rules.protocol == Protocol::Http {
-        why = why.or(Some("'check-reuse-pool'".to_string()));
-    }
     if rules.protocol == Protocol::Agent {
         why = why.or(Some("an agent check as health check".to_string()));
     }

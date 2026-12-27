@@ -19,6 +19,10 @@ pub struct Request {
     pub head: bool,
     /// `H1S_F_*` of the stream which sends it, for `show errors`.
     pub stream: u32,
+    /// Its `connection` asks for `close`, or it has none of its own, and for
+    /// `keep-alive`.
+    pub close: bool,
+    pub keep_alive: bool,
     /// What it says, for a protocol which writes it otherwise.
     pub parts: Option<Box<Parts>>,
 }
@@ -159,6 +163,8 @@ pub fn write(parts: &Parts, case: Option<&CaseMap>) -> Request {
         bytes,
         head: head_method,
         stream,
+        close,
+        keep_alive,
         parts: None,
     }
 }

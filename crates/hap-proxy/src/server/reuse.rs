@@ -40,7 +40,7 @@ pub async fn acquire(
 ) -> Option<Found> {
     let found = match own(shared, private, demand).await {
         Some(found) => Some(found),
-        None => shared_one(shared, private, demand).await,
+        None => shared_one(shared, Some(private), demand).await,
     };
     idle::relieve(shared, demand.place, demand.thread);
     found
@@ -71,9 +71,19 @@ fn stream(handle: Handle) -> Found {
     Found::Stream(Box::new(handle))
 }
 
+/// What a health check takes, which is what the first request of a session
+/// without a connection of its own would. The connection becomes nobody's and
+/// is put on no list while the check has it (`tcpcheck_eval_connect`, which
+/// calls `be_reuse_connection` alone).
+pub async fn for_check(shared: &Arc<Shared>, demand: Demand<'_>) -> Option<Found> {
+    shared_one(shared, None, demand).await
+}
+
+/// A shared connection; `private` is the session's which asks, if it keeps and
+/// lists what it takes.
 async fn shared_one(
     shared: &Arc<Shared>,
-    private: &mut Private,
+    private: Option<&mut Private>,
     demand: Demand<'_>,
 ) -> Option<Found> {
     let Demand {
@@ -131,10 +141,10 @@ async fn shared_one(
             };
             // Where one stream may hold back the others, `safe` keeps it to
             // the session which takes it.
-            if reuse == Reuse::Safe {
-                server.give_to(private);
-            } else {
-                server.make_available();
+            match private {
+                Some(private) if reuse == Reuse::Safe => server.give_to(private),
+                Some(_) => server.make_available(),
+                None => {}
             }
             server.attach(thread).map(stream)
         }

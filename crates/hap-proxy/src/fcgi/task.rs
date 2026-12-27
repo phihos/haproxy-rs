@@ -108,8 +108,18 @@ impl Drop for Pending {
 }
 
 /// The connection of a health check.
-pub fn start_check(shared: &Arc<Shared>, transport: Transport, place: Place) -> Option<Rc<Server>> {
-    let conn = connection(shared, place, None, -1)?;
+pub fn start_check(
+    shared: &Arc<Shared>,
+    transport: Transport,
+    place: Place,
+    lease: Option<Lease>,
+) -> Option<Rc<Server>> {
+    let max_reuse = lease.as_ref().map_or(-1, |_| {
+        shared.proxies[place.backend].servers[place.server]
+            .settings
+            .max_reuse
+    });
+    let conn = connection(shared, place, lease, max_reuse)?;
     Some(spawn(shared, transport, conn, Vec::new(), Vec::new()))
 }
 
