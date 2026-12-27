@@ -168,6 +168,8 @@ struct Progress {
     script_waits: Cell<bool>,
     /// Why the client's side ended while a function waited: `C` or `c`.
     client_left: Cell<Option<u8>>,
+    /// The end of the client's side does not end the exchange any more.
+    client_unheard: Cell<bool>,
     /// A filter waits with the whole head of the response here: it goes on without what it waits for when the
     /// client leaves, and the response's status is the server's.
     filter_holds_head: Cell<bool>,

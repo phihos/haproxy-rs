@@ -279,7 +279,13 @@ pub(super) async fn forward<C: Client>(
             .server_status
             .is_some_and(|status| (200..300).contains(&status));
 
-    if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() {
+    // Nor is there one behind a `101` which a rule made up, and a connection
+    // which has had a made-up `1xx` alone carries no other request.
+    let made_up = stream.status < 200
+        && stream.status != 0
+        && stream.record.server_status != Some(101)
+        && sent_method != Method::Connect;
+    if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() && !made_up {
         let end = match server {
             Server::H1 {
                 reader,
@@ -405,7 +411,7 @@ pub(super) async fn forward<C: Client>(
                         && parser.flags().has(MsgFlags::XFER_LEN);
                 server.close(reset).await;
             }
-            if client_closed || client_broken && !client.split().1.multiplexed() {
+            if made_up || client_closed || client_broken && !client.split().1.multiplexed() {
                 Outcome::Close
             } else {
                 // What the server will not take, or the client is late with,

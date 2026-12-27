@@ -55,6 +55,13 @@ fn finished_message(stream: &mut Stream<'_>, local: Local<'_>) -> Option<Message
         stream.response = message?;
         // Nothing is not a response: no rules see an empty error file.
         if !rules || stream.response.status_line().is_none() || phases::after_response(stream) {
+            // `set-status` of those rules is the transaction's from now on.
+            // C: http_res_set_status
+            if let Some(line) = stream.response.status_line()
+                && line.status != status
+            {
+                stream.status = line.status;
+            }
             let empty = Message::new(stream.shared.message_capacity());
             return Some(std::mem::replace(&mut stream.response, empty));
         }

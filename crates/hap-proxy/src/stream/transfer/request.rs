@@ -437,6 +437,17 @@ pub(super) async fn send_request(
     }
     // abortonclose, which HTTP has unless told otherwise
     client.gone(Some(&progress.client_sent)).await;
+    if progress.client_unheard.get() {
+        // The server is told all the same, unless the client had sent more
+        // which keeps its end from being read, and the response goes on until
+        // it ends or `timeout server` does.
+        if !progress.client_sent.get()
+            && let Sink::H1 { server, .. } = &mut server
+        {
+            let _ = server.shutdown().await;
+        }
+        std::future::pending::<()>().await;
+    }
     Err(RequestError::Closed.into())
 }
 

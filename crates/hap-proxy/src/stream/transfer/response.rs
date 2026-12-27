@@ -163,6 +163,49 @@ fn errors_of_response(
     }
 }
 
+/// What becomes of the bytes which follow the head of a response a rule has
+/// given a `1xx` status, where the server's close ends its body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Behind {
+    /// After a `101` they pass as they come, past the writer (C: the
+    /// multiplexers forward them from socket to socket).
+    Passed,
+    /// C's `h1_snd_buf` refuses them, and the client's side fails.
+    Refused,
+}
+
+/// The head alone out of `message`, which keeps what came behind it.
+fn take_head(message: &mut Message) -> Message {
+    let mut head = Message::new(message.capacity());
+    while let Some(block) = message.pop_front() {
+        let end = block == Block::EndOfHeaders;
+        // What has fitted before fits again.
+        let _ = head.push(block);
+        if end {
+            break;
+        }
+    }
+    head
+}
+
+/// The data of `message` as bytes of a tunnel, which the writer copies.
+fn as_tunnel(message: &mut Message) {
+    let mut raw = Message::new(message.capacity().saturating_mul(2));
+    let ended = message.eom();
+    while let Some(block) = message.pop_front() {
+        let block = match block {
+            Block::Data(data) => Block::Tunnel(data),
+            block => block,
+        };
+        // Twice the room takes all of it.
+        let _ = raw.push(block);
+    }
+    if ended {
+        raw.set_eom();
+    }
+    *message = raw;
+}
+
 // Every wait is `parked!`, which drops the borrow of the stream the request's side takes meanwhile.
 #[allow(clippy::await_holding_refcell_ref)]
 pub(super) async fn receive_response<'r>(
@@ -200,6 +243,8 @@ pub(super) async fn receive_response<'r>(
     let mut head_done = false;
     let mut counted = false;
     let mut rules = ResponseRules::default();
+    let mut behind = None;
+    let mut passed_on = false;
     // Whether what a waiting function waits for has happened, and whether it was the server's time running
     // out.
     let mut woken = false;
@@ -571,9 +616,34 @@ pub(super) async fn receive_response<'r>(
                     stream.status = line.status;
                 }
                 log::response_read(stream);
-                // A rule has made an ordinary response one which switches
-                // protocols: C closes the client's side without a word.
-                if stream.status == 101 && stream.record.server_status != Some(101) {
+                // A rule has made an ordinary response a `1xx`. One which
+                // switches protocols and says where it ends closes the
+                // client's side without a word.
+                if stream.status < 200
+                    && stream.record.server_status != Some(101)
+                    && !client.multiplexed()
+                {
+                    if !stream.until_close {
+                        if stream.status == 101 {
+                            return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
+                        }
+                    } else if stream.status == 101
+                        && shared.global.tune.fast_forward
+                        && shared.global.tune.zero_copy_forwarding
+                        && filters
+                            .as_ref()
+                            .is_none_or(|f| !f.filters_data(Direction::Response))
+                    {
+                        behind = Some(Behind::Passed);
+                        // In its tunnel mode the end of the client's side
+                        // does not end C's stream.
+                        progress.client_unheard.set(true);
+                    } else {
+                        behind = Some(Behind::Refused);
+                        progress.client_unheard.set(stream.status == 101);
+                        lane.give_up();
+                    }
+                } else if stream.status == 101 && stream.record.server_status != Some(101) {
                     return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
                 }
             }
@@ -659,6 +729,36 @@ pub(super) async fn receive_response<'r>(
                     let multiplexed = client.multiplexed();
                     let done = source.is_done();
                     let mut message = std::mem::replace(message, Message::new(0));
+                    if behind.is_some() && message.status_line().is_some() {
+                        let mut head = take_head(&mut message);
+                        let sent = parked!(client.send(&mut head, 0, client_timeout).await);
+                        sent.map_err(|_| ResponseError::ClientGone)?;
+                        // What came with the head is refused either way.
+                        if !message.is_empty() {
+                            return Err(ResponseError::ClientGone);
+                        }
+                    } else if let Some(behind) = behind
+                        && !message.is_empty()
+                    {
+                        // So is, in C, mostly what comes first together with
+                        // the server's close: one more look at the server
+                        // tells whether that is there.
+                        let passed_before = std::mem::replace(&mut passed_on, true);
+                        if !passed_before
+                            && behind == Behind::Passed
+                            && !closed
+                            && source.buffered() == 0
+                        {
+                            parked!(yield_now().await);
+                            let read =
+                                parked!(source.fill_before(None, Some(Instant::now())).await);
+                            closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
+                        }
+                        if behind == Behind::Refused || closed && !passed_before {
+                            return Err(ResponseError::ClientGone);
+                        }
+                        as_tunnel(&mut message);
+                    }
                     let sent = parked!(client.send(&mut message, more, client_timeout).await);
                     if filtered.is_none() {
                         stream.response = message;
@@ -673,7 +773,9 @@ pub(super) async fn receive_response<'r>(
                 if torn {
                     return Err(ResponseError::Unwritable);
                 }
-                if client.complete() {
+                // Behind a made-up `1xx` only the server's close ends the
+                // response.
+                if behind.map_or_else(|| client.complete(), |_| source.is_done()) {
                     if let Some(filters) = data_filters {
                         let step = filters.http_end(Direction::Response, stream);
                         match step.map_err(|failed| ResponseError::Filter(failed, Stage::Body))? {
