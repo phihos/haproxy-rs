@@ -51,6 +51,9 @@ pub struct Settings {
     pub resolve_maint: bool,
     /// Its name is not the configured one (`FQDN_CHANGED`).
     pub renamed: bool,
+    /// `renamed` as `show servers state` tells it: from the next change of
+    /// the server's state on (`cur_admin`, which `srv_update_status` copies).
+    pub renamed_told: bool,
     /// What the tracked server passes on (`IMAINT`, `IDRAIN`).
     pub inherited_maint: bool,
     pub inherited_drain: bool,
@@ -147,6 +150,7 @@ impl ServerState {
                 maint: disabled || unresolved,
                 resolve_maint: unresolved,
                 renamed: false,
+                renamed_told: false,
                 drain: false,
                 forced_maint: disabled,
                 forced_drain: false,
@@ -223,7 +227,11 @@ impl ServerState {
     pub fn change(&self, change: impl FnOnce(&mut Settings)) {
         let mut settings = self.settings.lock();
         let generation = settings.generation;
+        let state = settings.state();
         change(&mut settings);
+        if settings.state() != state {
+            settings.renamed_told = settings.renamed;
+        }
         let moved = settings.generation != generation;
         drop(settings);
         // Connections to where it was are of no use.
@@ -234,6 +242,20 @@ impl ServerState {
 }
 
 impl Settings {
+    /// What a change of makes C apply the flags of the server.
+    fn state(&self) -> ([bool; 7], Operational) {
+        let flags = [
+            self.maint,
+            self.drain,
+            self.forced_maint,
+            self.forced_drain,
+            self.resolve_maint,
+            self.inherited_maint,
+            self.inherited_drain,
+        ];
+        (flags, self.operational)
+    }
+
     /// Whether load balancing may choose it (`srv_willbe_usable`).
     pub fn usable(&self) -> bool {
         self.weight != 0 && !self.maint && !self.drain && self.operational == Operational::Running

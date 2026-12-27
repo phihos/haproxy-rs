@@ -245,7 +245,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             (settings.forced_drain, 0x08),
             (settings.inherited_drain, 0x10),
             (settings.resolve_maint, 0x20),
-            (settings.renamed, 0x40),
+            (settings.renamed_told, 0x40),
         ]
         .into_iter()
         .filter(|&(set, _)| set)
