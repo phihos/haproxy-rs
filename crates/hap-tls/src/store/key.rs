@@ -4,6 +4,7 @@
 //! No key material goes into a message, an error or `Debug` output.
 //! C (OpenSSL): pem_pkey.c: pem_read_bio_key()
 
+use std::borrow::Cow;
 use std::fmt;
 
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer};
@@ -44,6 +45,8 @@ pub enum KeyError {
     EdKey,
     /// An encrypted key whose outer structure never ends.
     MissingEoc,
+    Version,
+    UnknownAlgorithm,
     /// An encrypted key whose outer structure has more in it.
     LengthMismatch,
 }
@@ -59,6 +62,9 @@ impl KeyError {
                 | Self::EdKey
                 | Self::Point
                 | Self::UnknownGroup
+                | Self::MissingEoc
+                | Self::Version
+                | Self::UnknownAlgorithm
         )
     }
 
@@ -79,6 +85,10 @@ impl KeyError {
             Self::RsaKey => "error:03000091:digital envelope routines::private key decode error",
             Self::EdKey => "error:08000066:elliptic curve routines::invalid encoding",
             Self::MissingEoc => "error:06800089:asn1 encoding routines::missing eoc",
+            Self::Version => "error:06800064:asn1 encoding routines::aux error",
+            Self::UnknownAlgorithm => {
+                "error:03000076:digital envelope routines::unsupported private key algorithm"
+            }
             Self::LengthMismatch => {
                 "error:06800094:asn1 encoding routines::sequence length mismatch"
             }
@@ -337,6 +347,9 @@ fn decrypted(plain: &[u8]) -> Result<(), KeyError> {
         DerError::EdKey => KeyError::EdKey,
         DerError::Point => KeyError::Point,
         DerError::Group => KeyError::UnknownGroup,
+        DerError::MissingEoc => KeyError::MissingEoc,
+        DerError::Version => KeyError::Version,
+        DerError::UnknownAlgorithm => KeyError::UnknownAlgorithm,
         _ => KeyError::Decode,
     })
 }
@@ -356,6 +369,9 @@ impl Failure {
             DerError::Group => KeyError::UnknownGroup,
             DerError::RsaKey => KeyError::RsaKey,
             DerError::EdKey => KeyError::EdKey,
+            DerError::MissingEoc => KeyError::MissingEoc,
+            DerError::Version => KeyError::Version,
+            DerError::UnknownAlgorithm => KeyError::UnknownAlgorithm,
             _ => KeyError::Malformed,
         })
     }
@@ -650,7 +666,33 @@ fn edwards(inner: &[u8], length: usize) -> Result<&[u8], DerError> {
         .ok_or(DerError::EdKey)
 }
 
+/// A key may be written as a SEQUENCE of indefinite length, which is given
+/// its length here. One that holds numbers and runs out before its end marker
+/// is complained of for that before any field it misses.
+fn definite(data: &[u8]) -> Result<Cow<'_, [u8]>, DerError> {
+    let [0x30, 0x80, content @ ..] = data else {
+        return Ok(Cow::Borrowed(data));
+    };
+    let mut rest = Der::new(content);
+    let mut read = 0;
+    while !rest.is_empty() {
+        match rest.any() {
+            Ok(value) if value.whole == [0, 0] => {
+                let inside = content.get(..read).unwrap_or_default();
+                return Ok(Cow::Owned(der_value(0x30, &[inside])));
+            }
+            Ok(value) => read += value.whole.len(),
+            Err(_) => return Ok(Cow::Borrowed(data)),
+        }
+    }
+    if content.first().is_some_and(|&tag| tag != der::INTEGER) {
+        return Ok(Cow::Borrowed(data));
+    }
+    Err(DerError::MissingEoc)
+}
+
 fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
+    let data = &*definite(data)?;
     let (algorithm, bits, public) = match format {
         Format::Pkcs1 => {
             let (bits, public) = rsa(data)?;
@@ -696,7 +738,7 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
             let public = fields.last(0x81)?;
             fields.end()?;
             if !(matches!(version, [0] | [1])) || version == [0] && public.is_some() {
-                return Err(DerError::WrongTag);
+                return Err(DerError::Version);
             }
             match algorithm {
                 Algorithm::Rsa | Algorithm::RsaPss => {
@@ -723,7 +765,7 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
                 }
                 // DSA's public half would take arithmetic on big numbers.
                 Algorithm::Dsa | Algorithm::Other => (algorithm, 0, None),
-                Algorithm::Unknown => return Err(DerError::WrongTag),
+                Algorithm::Unknown => return Err(DerError::UnknownAlgorithm),
             }
         }
     };

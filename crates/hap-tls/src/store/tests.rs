@@ -893,3 +893,32 @@ fn a_broken_key_inside_pkcs8() {
         assert_eq!(read.map(|_| ()).err(), Some(said));
     }
 }
+
+#[test]
+fn what_the_outside_of_a_key_is_complained_of() {
+    use key::KeyError;
+    for (name, der, said) in [
+        // A version there is none of, and an algorithm nobody knows.
+        (
+            &b"PRIVATE KEY"[..],
+            &[0x30, 10, 2, 1, 2, 0x30, 3, 6, 1, 1, 4, 0][..],
+            KeyError::Version,
+        ),
+        (
+            b"PRIVATE KEY",
+            &[0x30, 10, 2, 1, 0, 0x30, 3, 6, 1, 1, 4, 0],
+            KeyError::UnknownAlgorithm,
+        ),
+        // No end marker, and one that closes nothing.
+        (b"RSA PRIVATE KEY", &[0x30, 0x80], KeyError::MissingEoc),
+        (
+            b"EC PRIVATE KEY",
+            &[0x30, 0x80, 2, 1, 0],
+            KeyError::MissingEoc,
+        ),
+        (b"PRIVATE KEY", &[0x30, 0x80, 0, 0], KeyError::MissingField),
+    ] {
+        let read = key::read(&pem(name, der), &mut NoPhrases(&mut Vec::new()));
+        assert_eq!(read.map(|_| ()).err(), Some(said));
+    }
+}

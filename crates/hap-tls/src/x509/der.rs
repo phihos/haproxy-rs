@@ -32,6 +32,10 @@ pub enum DerError {
     ShortString,
     BitsLeft,
     ExplicitLength,
+    /// A `PrivateKeyInfo` of a version there is none of.
+    Version,
+    /// A key of an algorithm OpenSSL does not know.
+    UnknownAlgorithm,
     /// A public key that is not a point of its curve.
     Point,
     /// What a PKCS#8 key wraps is no RSA key.
@@ -52,6 +56,8 @@ impl DerError {
             Self::HeaderTooLong => "header too long",
             Self::TooLong => "too long",
             Self::WrongTag => "wrong tag",
+            Self::Version => "aux error",
+            Self::UnknownAlgorithm => "unsupported private key algorithm",
             Self::MissingEoc => "missing eoc",
             Self::OtherType => "mstring wrong tag",
             Self::NotUniversal => "mstring not universal",

@@ -405,6 +405,9 @@ fn scheme<'a>(identifier: &'a [u8]) -> Option<Scheme<'a>> {
 /// The scheme and the data of an `EncryptedPrivateKeyInfo`. The outer length
 /// may be indefinite, and nothing says what may follow the structure.
 pub(super) fn encrypted_info(data: &[u8]) -> Result<(&[u8], &[u8]), DerError> {
+    if data.first() != Some(&der::SEQUENCE) {
+        return Err(DerError::WrongTag);
+    }
     let (content, indefinite) = der::outer(data)?;
     let mut info = Der::new(content);
     der::more(&info, indefinite)?;
