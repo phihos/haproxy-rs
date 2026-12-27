@@ -105,8 +105,7 @@ the fixed cases and `SEED=n` random ones, `early_cmp.py` compares. The default Q
 a server which answers with a HelloRetryRequest gets no early data at all.
 
 `runtime/early_back.py` turns it round: the reference serves, the binary under test sends early data
-(`SEED=n` for random cases). With `nbthread` above 1 the reference itself may answer a request with
-504, so run a case which differs against the reference alone before reading it as ours. To see the
+(`SEED=n` for random cases). With `nbthread` above 1 compare the reference with itself first. To see the
 frames of 0-RTT packets, print `payload.bytes` in `hap-quic`'s `connection/tx.rs` for a moment:
 the packets on the wire are protected. `runtime/quic_resume.py` tells which connections a bind line
 resumes.
