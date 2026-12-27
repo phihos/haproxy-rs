@@ -253,9 +253,31 @@ pub struct Queues {
     backend: Queue,
     servers: Vec<Queue>,
     next: u64,
+    /// A server which had nothing to do when last looked at and the backend
+    /// neither (`ready_srv`). A stream for which no server is chosen takes it,
+    /// whether or not it may be given streams.
+    ready: Option<usize>,
 }
 
 impl Queues {
+    /// The server has come back and neither it nor the backend has a stream
+    /// (the end of `process_srv_queue`).
+    pub fn is_idle(&mut self, load: &Load, server: usize) {
+        if load.served(server) == 0 && load.total_served() == 0 {
+            self.ready.get_or_insert(server);
+        }
+    }
+
+    /// The server which said so, forgotten from here on, if it is still idle.
+    pub fn take_ready(&mut self, load: &Load) -> Option<usize> {
+        self.ready.take().filter(|&server| load.served(server) == 0)
+    }
+
+    /// The server is not running any more.
+    pub fn not_ready(&mut self, server: usize) {
+        self.ready.take_if(|ready| *ready == server);
+    }
+
     /// The queue of a server added at run time.
     pub fn add_server(&mut self) {
         self.servers.push(Queue::default());
@@ -266,6 +288,7 @@ impl Queues {
             backend: Queue::default(),
             servers: (0..servers).map(|_| Queue::default()).collect(),
             next: 0,
+            ready: None,
         }
     }
 

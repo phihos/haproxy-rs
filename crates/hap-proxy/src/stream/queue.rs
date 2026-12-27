@@ -441,8 +441,14 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     let priority = stream.record.priority;
     let now = shared.clock.now() as i64;
     let Some(server) = chosen else {
-        if balancer.usable() == 0 {
+        if balancer.weightless() {
             return Assign::Refused(Refusal::NoServer);
+        }
+        if let Some(server) = queues.take_ready(load) {
+            stream.server = Some(server);
+            balancer.take(server);
+            stream.slot = Some(Slot::new(&shared, backend, server, &stream.kill));
+            return Assign::Ready(server);
         }
         let (key, granted) = queues.join(load, None, priority, now, stream.persist.force);
         let waiting = ticket(None, key, granted);

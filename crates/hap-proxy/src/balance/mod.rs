@@ -914,6 +914,12 @@ impl Balancer {
         }
     }
 
+    /// Whether the weights of the servers in use add up to nothing
+    /// (`!tot_weight`), which under `sticky` they also may with one in use.
+    pub fn weightless(&self) -> bool {
+        self.members.read().weight == 0
+    }
+
     /// Under `sticky`, whose sums are its own, what the backend counts.
     pub fn sticky_totals(&self) -> Option<StickyTotals> {
         matches!(self.algorithm, Algorithm::Sticky).then(|| {

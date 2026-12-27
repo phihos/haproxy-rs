@@ -344,3 +344,15 @@ fn a_server_marked_down_ends_the_streams_which_hold_it() {
     assert_eq!(status(later), "200");
     setup.end();
 }
+
+#[test]
+fn a_drained_backup_which_left_maintenance_takes_those_without_a_server() {
+    let setup = Setup::new("balance sticky\n    default-server backup", 1);
+    command(&setup.socket, "disable server l/s\n");
+    command(&setup.socket, "set server l/s state drain\n");
+    let client = setup.send(1);
+    assert_eq!(setup.server.next(), 1);
+    setup.server.answer();
+    assert_eq!(status(client), "200");
+    setup.end();
+}

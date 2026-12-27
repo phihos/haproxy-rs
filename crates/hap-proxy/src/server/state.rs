@@ -434,6 +434,11 @@ fn requeue(
         || !before.drain && after.drain && !after.maint;
     let load = state.balancer.load();
     let mut queues = state.queues.lock();
+    // One whose slowstart runs is not `SRV_ST_RUNNING`.
+    let running = !down(after) && after.warming.is_none();
+    if !running {
+        queues.not_ready(at);
+    }
     // Under the lock, so that a stream which ends gives its slot to none of
     // those which are about to be moved.
     let ended = end_sessions(proxy, state, at, before, after);
@@ -443,7 +448,13 @@ fn requeue(
         if ended { 0 } else { requeued }
     } else if !after.maint && before.operational != after.operational {
         // Neither leaving drain nor a new weight serves the queue at once.
-        queue::dequeue(state, &mut queues, at)
+        let requeued = queue::dequeue(state, &mut queues, at);
+        // Only here does C look at a queue without knowing that one waits:
+        // a server which comes back says that it is idle.
+        if running {
+            queues.is_idle(load, at);
+        }
+        requeued
     } else {
         0
     };
