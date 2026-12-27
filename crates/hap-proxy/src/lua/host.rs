@@ -499,23 +499,16 @@ impl Txn for StreamHost<'_> {
                 if flags.has(LineFlags::CHNK) {
                     return true;
                 }
-                // C's mux does not keep a connection whose request had no body to announce.
-                let added = if !response && flags.has(LineFlags::BODYLESS) {
-                    message.add_header(b"connection", b"close", true)
-                } else {
-                    Ok(())
-                };
-                if added.is_err()
-                    || message
-                        .add_header(b"transfer-encoding", b"chunked", true)
-                        .is_err()
+                if message
+                    .add_header(b"transfer-encoding", b"chunked", true)
+                    .is_err()
                 {
                     return false;
                 }
                 remove_headers(message, NameMatch::Exact(b"content-length"));
                 message.change_line_flags(
                     framing | LineFlags::XFER_ENC | LineFlags::CHNK,
-                    LineFlags::CLEN | LineFlags::BODYLESS,
+                    LineFlags::CLEN,
                 );
             }
             Some(length) => {
@@ -527,7 +520,9 @@ impl Txn for StreamHost<'_> {
                 {
                     return false;
                 }
-                let mut clear = LineFlags::BODYLESS;
+                // `BODYLESS` stays: a request without a body which is now said to be chunked has both
+                // framings for C's mux, which closes the connection to the server after it.
+                let mut clear = 0;
                 if flags.has(LineFlags::CHNK) {
                     remove_headers(message, NameMatch::Exact(b"transfer-encoding"));
                     clear |= LineFlags::XFER_ENC | LineFlags::CHNK;
