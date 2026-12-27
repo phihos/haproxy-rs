@@ -49,6 +49,19 @@ pub enum KeyError {
 }
 
 impl KeyError {
+    /// Whether it is about bytes that are no key, not about opening them.
+    fn of_the_structure(self) -> bool {
+        matches!(
+            self,
+            Self::Malformed
+                | Self::MissingField
+                | Self::RsaKey
+                | Self::EdKey
+                | Self::Point
+                | Self::UnknownGroup
+        )
+    }
+
     /// `ERR_error_string()`.
     pub fn openssl(self) -> &'static str {
         match self {
@@ -199,11 +212,17 @@ fn header_error(why: &str) -> KeyError {
 pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey, KeyError> {
     let mut reader = Reader::new(content);
     let mut failure = KeyError::Unsupported;
+    // A block that could not be read is the first thing OpenSSL heard of, and
+    // what keys after it are complained of goes unsaid.
+    let mut damaged = false;
     while !reader.at_end() {
         let block = match reader.next_block() {
             Ok(block) => block,
             Err(PemError::NoStartLine) => break,
-            Err(_) => continue,
+            Err(_) => {
+                damaged = true;
+                continue;
+            }
         };
         // The decoders look at a header of this length only, of any block, and
         // one they cannot make sense of ends them.
@@ -219,11 +238,15 @@ pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey,
         match key_of(block, header, phrases) {
             Ok(Some(key)) => return Ok(key),
             Ok(None) => {}
+            // Of what a block was decrypted to as well.
+            Err(Failure::Final(e)) if damaged && e.of_the_structure() => {
+                return Err(KeyError::Unsupported);
+            }
             Err(Failure::Final(e)) => return Err(e),
             Err(Failure::Skip(e)) => {
                 // OpenSSL tries the first key block once more on its own,
                 // and reports what that says.
-                if failure == KeyError::Unsupported {
+                if failure == KeyError::Unsupported && !damaged {
                     failure = e;
                 }
             }
@@ -288,14 +311,14 @@ fn key_of(
         return parse(&data, format).map(Some).map_err(Failure::from_parse);
     }
     let Some(format) = format else {
-        let plain = decrypt::pkcs8(&block.data, phrases, |p| parse(p, Format::Pkcs8).is_ok())?;
+        let plain = decrypt::pkcs8(&block.data, phrases, decrypted)?;
         return parse(&plain, Format::Pkcs8)
             .map(Some)
             .map_err(Failure::from_parse);
     };
     // The decoders take an encrypted key under the name of a plain one too.
     if format == Format::Pkcs8 && decrypt::encrypted_info(&block.data).is_ok() {
-        let plain = decrypt::pkcs8(&block.data, phrases, |p| parse(p, Format::Pkcs8).is_ok())?;
+        let plain = decrypt::pkcs8(&block.data, phrases, decrypted)?;
         return parse(&plain, Format::Pkcs8)
             .map(Some)
             .map_err(Failure::from_parse);
@@ -303,6 +326,19 @@ fn key_of(
     parse(&block.data, format)
         .map(Some)
         .map_err(Failure::from_parse)
+}
+
+/// Whether what an `EncryptedPrivateKeyInfo` held is a key. What is wrong
+/// with the key inside a `PrivateKeyInfo` is said; of anything else only that
+/// it does not decode.
+fn decrypted(plain: &[u8]) -> Result<(), KeyError> {
+    parse(plain, Format::Pkcs8).map(drop).map_err(|e| match e {
+        DerError::RsaKey => KeyError::RsaKey,
+        DerError::EdKey => KeyError::EdKey,
+        DerError::Point => KeyError::Point,
+        DerError::Group => KeyError::UnknownGroup,
+        _ => KeyError::Decode,
+    })
 }
 
 impl Failure {

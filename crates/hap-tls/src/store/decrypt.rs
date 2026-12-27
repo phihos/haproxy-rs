@@ -426,7 +426,7 @@ pub(super) fn encrypted_info(data: &[u8]) -> Result<(&[u8], &[u8]), DerError> {
 pub(super) fn pkcs8(
     data: &[u8],
     phrases: &mut dyn PassPhrases,
-    good: impl Fn(&[u8]) -> bool,
+    good: impl Fn(&[u8]) -> Result<(), KeyError>,
 ) -> Result<Vec<u8>, Error> {
     let (identifier, encrypted) = encrypted_info(data).map_err(Error::Encoding)?;
     // A scheme that is not known is a key that no pass phrase opens.
@@ -437,8 +437,10 @@ pub(super) fn pkcs8(
             break;
         };
         match scheme.as_ref().and_then(|s| s.decrypt(&phrase, encrypted)) {
-            Some(plain) if good(&plain) => return Ok(plain),
-            Some(_) => failure = KeyError::Decode,
+            Some(plain) => match good(&plain) {
+                Ok(()) => return Ok(plain),
+                Err(why) => failure = why,
+            },
             None => failure = KeyError::Cipher,
         }
     }
