@@ -394,11 +394,16 @@ pub async fn open(
         () = abort => {}
     }
     // C learns of the client's leaving and of what became of the connection in
-    // the same turn, where the connection goes first.
+    // the same turn. One which was made has had the request written by then
+    // and stays; for one which failed the client's leaving counts
+    // (`back_handle_st_con`).
     tokio::task::yield_now().await;
     tokio::select! {
         biased;
-        opened = limited => opened,
+        opened = limited => opened.map_err(|why| match why {
+            Failure::Refused => Failure::Aborted,
+            why => why,
+        }),
         () = std::future::ready(()) => Err(Failure::Aborted),
     }
 }
