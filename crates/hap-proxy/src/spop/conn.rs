@@ -156,7 +156,6 @@ impl Stream {
         self.abandoned = true;
     }
 
-
     pub(crate) async fn event(&mut self) -> Event {
         self.events.recv().await.unwrap_or(Event::Eos)
     }
