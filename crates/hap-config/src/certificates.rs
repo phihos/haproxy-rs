@@ -32,6 +32,14 @@ pub struct Certificates {
     pub(crate) env: Environment,
 }
 
+impl Certificates {
+    /// What a command started for them inherits: in C `setenv` and its kind
+    /// change the environment of the process itself.
+    pub fn command_variables(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        self.env.entries()
+    }
+}
+
 /// A `crt-list` or a certificate directory.
 #[derive(Clone, Debug)]
 pub struct CrtList {

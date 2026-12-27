@@ -130,6 +130,7 @@ pub(crate) struct State {
     pub ca_files: BTreeMap<Vec<u8>, CaEntry>,
     pub lists: BTreeMap<Vec<u8>, CrtList>,
     pub binds: Vec<Bind>,
+    pub files: Arc<Files>,
     pub servers: Vec<Server>,
     /// The transactions, one of each kind at a time.
     pub certificate_change: Option<(Vec<u8>, Parts)>,
@@ -296,6 +297,12 @@ impl State {
                 store
             },
             noext: loaded.store.options.extra_files_noext,
+            files: Arc::new(Files {
+                variables: loaded
+                    .command_variables()
+                    .map(|(n, v)| (n.to_vec(), v.to_vec()))
+                    .collect(),
+            }),
             ..State::default()
         };
         for (name, data, described) in loaded.store.certificates() {
@@ -384,7 +391,7 @@ impl State {
         let cli = !global.stats.sockets.is_empty();
         if cli
             && !state.ca_files.contains_key(&b"@system-ca"[..])
-            && let Some(file) = system_ca_file(&Files)
+            && let Some(file) = system_ca_file(&*state.files)
         {
             let entry = CaEntry {
                 kind: CaKind::Certificates,
@@ -398,7 +405,11 @@ impl State {
 
 /// What the store needs of the system while the process runs: the files of
 /// `@system-ca`, and the pass phrase command.
-pub(crate) struct Files;
+#[derive(Default)]
+pub(crate) struct Files {
+    /// The environment of the configuration, for the pass phrase command.
+    variables: Vec<(Vec<u8>, Vec<u8>)>,
+}
 
 fn path(name: &[u8]) -> &Path {
     Path::new(std::ffi::OsStr::from_bytes(name))
@@ -426,7 +437,7 @@ impl Environment for Files {
     /// The command is waited for on this thread, as in C. Its root is that of
     /// the process, so it is not found in the directory `chroot` leaves.
     fn passphrase(&self, command: &[Vec<u8>], key_path: &[u8]) -> (u8, Vec<u8>) {
-        run_passphrase(command, key_path).unwrap_or((1, Vec::new()))
+        run_passphrase(command, key_path, &self.variables).unwrap_or((1, Vec::new()))
     }
 
     fn system_ca_dir(&self) -> Vec<u8> {
@@ -438,7 +449,11 @@ impl Environment for Files {
 /// As much of the output as C has room for (`PEM_BUFSIZE`).
 const PHRASE_SIZE: u64 = 1024;
 
-fn run_passphrase(command: &[Vec<u8>], key_path: &[u8]) -> io::Result<(u8, Vec<u8>)> {
+fn run_passphrase(
+    command: &[Vec<u8>],
+    key_path: &[u8],
+    variables: &[(Vec<u8>, Vec<u8>)],
+) -> io::Result<(u8, Vec<u8>)> {
     let word = |w: &[u8]| std::ffi::OsString::from_vec(w.to_vec());
     let Some((program, args)) = command.split_first() else {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -446,6 +461,8 @@ fn run_passphrase(command: &[Vec<u8>], key_path: &[u8]) -> io::Result<(u8, Vec<u
     let mut child = Command::new(word(program))
         .arg(word(key_path))
         .args(args.iter().map(|a| word(a)))
+        .env_clear()
+        .envs(variables.iter().map(|(n, v)| (word(n), word(v))))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;

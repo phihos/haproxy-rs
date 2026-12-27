@@ -9,7 +9,7 @@ use hap_tls::store::{Parts, PayloadKind, Report, Stored, pem};
 
 use super::commit::{self, What};
 use super::show;
-use super::state::{Certificate, Files, Lock, State};
+use super::state::{Certificate, Lock, State};
 use super::{file, level_or_memory, lock, notice, refused};
 use crate::cli::command::{Answer, Args, Client, Dump, Reply};
 use crate::runtime::Shared;
@@ -106,9 +106,10 @@ pub(super) fn set(client: &mut Client, args: &Args<'_>) -> Answer {
             .unwrap_or_default(),
     };
     let mut reports: Vec<Report> = Vec::new();
+    let files = state.files.clone();
     let loaded = state
         .store
-        .load_payload(&Files, &path, kind, payload, &mut parts, &mut reports);
+        .load_payload(&*files, &path, kind, payload, &mut parts, &mut reports);
     for report in reports {
         let text = report.message.strip_suffix(b"\n");
         let text = text.unwrap_or(&report.message);
@@ -434,9 +435,10 @@ pub(crate) fn set_from_script(
             // C would read through a null pointer for what is no string.
             let loaded = match value {
                 Some(value) => {
+                    let files = state.files.clone();
                     state
                         .store
-                        .load_payload(&Files, path, kind, value, &mut parts, &mut reports)
+                        .load_payload(&*files, path, kind, value, &mut parts, &mut reports)
                 }
                 None => Err(Vec::new()),
             };

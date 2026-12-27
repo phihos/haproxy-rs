@@ -8,7 +8,7 @@ use hap_tls::x509::Certificate as X509;
 use parking_lot::MutexGuard;
 
 use super::commit::{self, What};
-use super::state::{Files, Lock, State};
+use super::state::{Lock, State};
 use crate::runtime::Shared;
 
 /// The lock on the certificates, to look at those of `acme`.
@@ -79,8 +79,9 @@ pub(crate) fn install(
     {
         // Without the lock C loads all the same, and finds that out next.
         let mut state = shared.tls.certificates.state();
+        let files = state.files.clone();
         state.store.load_payload(
-            &Files,
+            &*files,
             name,
             PayloadKind::Pem,
             pem,
