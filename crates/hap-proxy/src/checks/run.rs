@@ -120,8 +120,16 @@ fn strerror(errno: i32) -> String {
 impl Fault {
     fn of(error: &io::Error) -> Fault {
         let errno = error.raw_os_error();
+        // An error of TLS behind the handshake, such as the server's alert
+        // (`CO_ER_SSL_FATAL`).
+        let tls = error
+            .get_ref()
+            .is_some_and(|inner| inner.is::<rustls::Error>());
         Fault {
-            code: errno.map(code_of),
+            code: match errno {
+                Some(errno) => Some(code_of(errno)),
+                None => tls.then_some("SSL fatal error"),
+            },
             errno,
         }
     }

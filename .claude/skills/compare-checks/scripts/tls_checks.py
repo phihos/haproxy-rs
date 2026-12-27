@@ -15,7 +15,7 @@ OK = b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
 
 class Server:
     """`act` of each connection: answer, hang (no TLS at all), stall (TLS, then
-    silence), close, reset, garbage, fin (close after the hello)."""
+    silence), close, reset, garbage, alert, fin (shut after the hello)."""
 
     def __init__(self, act, context):
         self.act, self.context = act, context
@@ -53,12 +53,15 @@ class Server:
         try:
             if self.act == 'hang':
                 entry['end'] = self.raw_end(conn)
-            elif self.act in ('close', 'reset', 'fin', 'garbage'):
+            elif self.act in ('close', 'reset', 'fin', 'garbage', 'alert'):
                 if self.act != 'close':
                     conn.recv(65536)
                 if self.act == 'reset':
                     conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
                     entry['end'] = 'we reset'
+                elif self.act == 'alert':
+                    conn.sendall(bytes([0x15, 3, 3, 0, 2, 2, 40]))
+                    entry['end'] = self.raw_end(conn)
                 elif self.act == 'garbage':
                     conn.sendall(b'HTTP/1.1 200 OK\r\n\r\n')
                     entry['end'] = self.raw_end(conn)
@@ -92,6 +95,11 @@ def certificate(directory):
 def run(case, binary, directory):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(directory + '/cert.pem', directory + '/key.pem')
+    if case.get('client_auth'):
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(directory + '/cert.pem')
+    if case.get('tls13'):
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
     if case.get('tls12'):
         context.maximum_version = ssl.TLSVersion.TLSv1_2
     server = Server(case.get('act', 'answer'), context)
@@ -131,7 +139,7 @@ for version in ('tls13', 'tls12'):
     CASES['resume-ssl-' + version] = dict(server='ssl verify none', tls12=version == 'tls12')
     CASES['resume-no-tickets-' + version] = dict(server=CHECK + ' no-tls-tickets',
                                                   tls12=version == 'tls12')
-for act in ('hang', 'close', 'reset', 'fin', 'garbage', 'stall'):
+for act in ('hang', 'close', 'reset', 'fin', 'garbage', 'alert', 'stall'):
     for mode in ('http', 'tcp'):
         CASES['%s-%s' % (act, mode)] = dict(server=CHECK, act=act, mode=mode,
                                             defaults='  timeout check 200ms\n')
@@ -140,6 +148,11 @@ CASES['verify-host'] = dict(server='check-ssl verify required ca-file {dir}/cert
 CASES['verify-good'] = dict(server='check-ssl verify required ca-file {dir}/cert.pem '
                                    'verifyhost server.example')
 CASES['versions'] = dict(server=CHECK + ' force-tlsv13', tls12=True)
+CASES['no-common-suite'] = dict(server=CHECK + ' ciphers ECDHE-ECDSA-AES128-GCM-SHA256 force-tlsv12')
+CASES['no-common-version'] = dict(server=CHECK + ' force-tlsv12', tls13=True)
+CASES['client-certificate-wanted'] = dict(server=CHECK, client_auth=True)
+CASES['no-bytes-after'] = dict(server=CHECK, act='stall', defaults='  timeout check 200ms\n',
+                               tls12=True)
 CASES['alpn'] = dict(server=CHECK + ' check-alpn h2')
 
 
