@@ -239,6 +239,7 @@ defaults
     log = open(work + '/proxy.log', errors='replace').read() + ''.join(
         l + '\n' for l in err.splitlines() if 'ALERT' in l or 'panic' in l)
     shutil.rmtree(work)
+    answers = [re.sub(r' \d{4,5} - ', ' PORT - ', a) for a in answers]
     log = re.sub(r'duration: \d+ms', 'duration: Xms', log)
     log = [re.sub(r'\(\d+\)', '', l) for l in log.splitlines()
            if 'NOTICE' not in l and 'root user' not in l and not l.startswith('[WARNING]')]
