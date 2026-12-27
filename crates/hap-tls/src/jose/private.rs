@@ -3,6 +3,7 @@
 //! Nothing here says why an operation failed.
 //! C: jwe.c: do_decrypt_cek_rsa(), derive_ecdh_secret()
 
+use crypto_bigint::ConcatenatingMul;
 use crypto_bigint::{BoxedUint, Integer, NonZero, Resize};
 use getrandom::SysRng;
 use p256::elliptic_curve::ff::{Field, PrimeField};
@@ -94,6 +95,45 @@ fn number(bytes: &[u8]) -> BoxedUint {
     BoxedUint::from_be_slice_vartime(bytes)
 }
 
+/// Whether `p` is a large multiple of what `n` over `q` is, and the numbers of
+/// the theorem are those of that factor. OpenSSL's result is then right modulo
+/// `n` but not below it, which its own check does not see and writing it down
+/// does: such a key decrypts nothing. (With a small multiple it depends on
+/// what is decrypted.)
+fn unreduced(n: &BoxedUint, e: &BoxedUint, p: &BoxedUint, q: &BoxedUint, crt: &[&[u8]; 3]) -> bool {
+    let width = n.bits_precision();
+    let wide = |x: &BoxedUint| x.try_resize(width);
+    let numbers = || {
+        let [dp, dq, qi] = crt.map(|bytes| wide(&number(bytes)));
+        Some((wide(p)?, wide(q)?, dp?, dq?, qi?))
+    };
+    let Some((p, q, dp, dq, qi)) = numbers() else {
+        return false;
+    };
+    let one = BoxedUint::one_with_precision(width);
+    let by = |x: &BoxedUint| NonZero::new(x.clone()).into_option();
+    let Some(q_nonzero) = by(&q) else {
+        return false;
+    };
+    let (real, left) = n.div_rem(&q_nonzero);
+    let fits = || {
+        let real_nonzero = by(&real)?;
+        // `e * d` is one modulo a prime less one.
+        let inverse = |d: &BoxedUint, prime: &BoxedUint| {
+            let less = by(&prime.wrapping_sub(&one))?;
+            Some(e.concatenating_mul(d).rem(&less) == one)
+        };
+        Some(
+            bool::from(p.rem(&real_nonzero).is_zero())
+                && p.bit_width() > real.bit_width() + 64
+                && qi.concatenating_mul(&q).rem(&real_nonzero) == one
+                && inverse(&dp, &real)?
+                && inverse(&dq, &q)?,
+        )
+    };
+    bool::from(left.is_zero()) && real != one && q != one && fits().unwrap_or(false)
+}
+
 /// OpenSSL takes the numbers as they are: it computes with the primes and the
 /// three numbers that go with them, and where the result is wrong once more
 /// with the private exponent. So a key works if either of the two fits.
@@ -123,6 +163,9 @@ fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
     {
         return None;
     }
+    if unreduced(&n, &e, &primes[0], &primes[1], &numbers.crt) {
+        return None;
+    }
     // OpenSSL has no bound of its own on the public exponent.
     let build = rsa::PrivateKey::from_components_with_large_exponent;
     // The crate cannot take an exponent of zero.
@@ -136,7 +179,8 @@ fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
         .flatten()
         .or_else(|| {
             let [p, q] = <[BoxedUint; 2]>::try_from(primes).ok()?;
-            let key = rsa::PrivateKey::from_p_q(p, q, e).ok()?;
+            let d_said = number(numbers.d);
+            let key = rsa::PrivateKey::from_p_q(p, q, e.clone()).ok()?;
             let size = key.as_ref().n().bits_precision();
             let same = key.as_ref().n().as_ref() == &n.try_resize(size)?;
             // What was said must do what the primes give: an exponent counts
@@ -152,11 +196,18 @@ fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
             let given = |number: &BoxedUint, said: &[u8]| {
                 der::magnitude(&number.to_be_bytes()) == der::magnitude(said)
             };
-            (same
-                && reduced(dp, first.as_ref())? == *key.dp()?
+            // An exponent above the modulus, which the crate does not take,
+            // still says what the one of these primes does.
+            let inverts = |prime: &BoxedUint| {
+                let one = BoxedUint::one_with_precision(prime.bits_precision());
+                let less = NonZero::new(prime.wrapping_sub(&one)).into_option()?;
+                Some(e.concatenating_mul(&d_said).rem(&less) == one)
+            };
+            let theorem = reduced(dp, first.as_ref())? == *key.dp()?
                 && reduced(dq, second.as_ref())? == *key.dq()?
-                && given(&key.qinv()?.retrieve(), qi))
-            .then_some(key)
+                && given(&key.qinv()?.retrieve(), qi);
+            (same && (theorem || inverts(first.as_ref())? && inverts(second.as_ref())?))
+                .then_some(key)
         });
     Some(Kind::Rsa(Box::new(key?)))
 }
