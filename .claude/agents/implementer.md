@@ -71,8 +71,8 @@ only the CPU it may burn there is not.
   the item's VTCs, and everything that passed before. Logs: `target/vtc-logs/`. The same gates run by themselves when you hand in, and refuse with the
   reasons. So while you work run only what your change concerns (its crate's tests, its strictness groups, its VTCs); then commit and hand in, without a full check of the
   same commit first. If you do need a full one, run it as `.claude/skills/catch-up/quiet.sh python3 .claude/skills/catch-up/scripts/port.py check <id>`.
-- `main` moves about every half hour. Right before you hand in: `git rebase main`, keep the behaviour of both sides, run `cargo check --all-targets`, `cargo fmt` (a second; five of eight
-  refused hand-ins had only that), commit, and hand in. Tests and clippy are run by the gates at that moment: doing them right before costs three to six minutes and has not once found what the gates would not have said.
+- `main` moves about every half hour. Right before you hand in: `git rebase main`, keep the behaviour of both sides, run `cargo clippy --workspace --all-targets -- -D warnings`
+  (it says all `cargo check` says, takes as long, and the gate then has it done; it was the reason of the last four refusals), `cargo fmt`, commit, and hand in. The tests are run by the gates at that moment: do not run them all right before.
 - Every run of the reference in a script has a limit (`timeout 10`): some inputs never return. Temporary files go into a directory of your own, named after the item:
   the scratchpad is shared by all, and so is the disk: a debug binary is 100 MB and more, so a script copies it once, stripped, not per case, and clears up behind itself. One script took 9 GB in ten minutes.
 - Commit each sound step, at least twice an hour, so that nothing is lost and the state can be seen. Commit on your branch, with the trailer line `Item: <id>`. No AI model name anywhere in the message, so no `Co-Authored-By`

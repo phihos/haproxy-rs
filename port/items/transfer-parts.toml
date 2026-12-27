@@ -1,0 +1,13 @@
+title = "transfer.rs in parts, so that items on streams can go on side by side"
+status = "ready"
+priority = 5
+depends_on = ["log-with-response"]
+touches = ["crates/hap-proxy/src/stream/"]
+subsystems = []
+upstream = []
+vtc = []
+details = """
+crates/hap-proxy/src/stream/transfer.rs has 3,759 lines and nearly every open item about streams changes it, so they wait for each other. Cut it along what it does, by moving code only: getting and making the server connection (obtain_server to connect_failed), sending the request and its body (send_request, take_request, written), receiving the response (receive, receive_response, errors_of_response), what a failure becomes (response_failed, request_failed, filter_failed, refuse), and `forward`, which has 700 lines: take out of it what has a name of its own. No behaviour changes and no new abstraction.
+Then say in the report, for each of status-101, counters-details, term-events-rest, stream-details-rest, retry-details, observe-layer7, stream-cpu, filters-last, early-answer-last, overtaken-rest and connect-rest, which files it needs, so that `touches` can name files.
+Proof: the instructions per request (reqcost.py ... ir) do not rise by more than 1 %, one unused seed of the running proxy's sample differs in the same cases as before, all gates. An hour at most.
+"""
