@@ -38,6 +38,31 @@ not the outermost one, which `x509/der.rs` does not read.
 To see which of these applies, link a harness which prints, for each PEM block, the error queue after `d2i_X509` and
 `d2i_AutoPrivateKey`, then what the file-wide readers say.
 
+`--as key` damages the `.key` file beside a good certificate.
+
+## Client chains, mail constraints, revocation lists
+
+`scripts/chains.py <reference dir> <ours> <seed> <cases>` makes chains with random RFC 3779
+delegations, `xn--` mail constraints and odd list extensions, presents them to both and diffs
+`ssl_c_verify` and what a failed handshake logs.
+
+- C's `crt-ignore-err`/`ca-ignore-err` work only for codes whose number modulo 64 is below 32,
+  `all` included: a handshake which should pass and does not is that, not the check.
+- To see which error C's verify callback got and what it returned: `gdb` is here and the
+  reference has symbols (`break ssl_sock_bind_verifycbk`, then `finish`).
+- `openssl s_server -Verify 5` accepts every error, so it tells OpenSSL's verification from
+  haproxy's decision.
+
+## Encrypted and broken private keys
+
+- The reference's OpenSSL has the default provider only: DES, RC2, RC4, Blowfish, CAST, SEED and
+  PBES1 open in neither. Do not look for code for them.
+- `openssl list -cipher-algorithms`, `openssl pkcs8 -topk8 -v2 <cipher> -v2prf <digest>` (or
+  `-scrypt`, `-v1 PBE-SHA1-3DES`) and `openssl rsa -traditional -<cipher>` write them.
+- A damaged key answers with one message per structure and kind of key (RSA, EC, Ed25519 inside
+  PKCS#8 each differ): craft DER variants of one structure and diff `-c`, do not guess.
+- At runtime (`set ssl cert x.key`) C runs `ssl-passphrase-cmd` again, inside the chroot.
+
 ## OCSP responses
 
 ```sh
