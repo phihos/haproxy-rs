@@ -663,6 +663,9 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
         return connect_failed(stream, client, server::Failure::Refused).await;
     }
     let mut tls = server::tls::attempt(&shared, stream, server, &proxy_header);
+    if tls.is_none() && server::tls::lacking(&shared, (stream.backend, server)) {
+        return connect_failed(stream, client, server::Failure::Refused).await;
+    }
     // What the server of a TLS line agreed to for connections like this one,
     // if the request is to go before the handshake.
     let agreed = (!backend.servers[server].settings.quic)

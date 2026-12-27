@@ -152,6 +152,9 @@ pub(super) async fn dial(
     });
     let at = (place.backend, place.server);
     let tls = crate::server::tls::attempt_alone(shared, at, sni.as_deref(), &header);
+    if tls.is_none() && crate::server::tls::lacking(shared, at) {
+        return Err(Failed::Connection);
+    }
     let made = timeout_at(deadline, connecting.ready()).await;
     if !matches!(made, Ok(Ok(()))) {
         return Err(Failed::Connection);

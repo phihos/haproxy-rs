@@ -545,7 +545,16 @@ pub(crate) fn allow_early(
     protocol
 }
 
-/// The same for a connection no stream asks for, with TLS as configured and
+/// Whether `at` is to be reached with TLS and what for is gone, the server
+/// having been removed after it was chosen ([`Clients::remove`]). It must not
+/// be connected to then: [`attempt`] gives nothing, as for a line without TLS.
+pub(crate) fn lacking(shared: &Shared, at: (usize, usize)) -> bool {
+    shared.states[at.0].servers[at.1].use_ssl() == 1
+        && shared.proxies[at.0].servers.is_removed(at.1)
+        && shared.tls.servers.of_traffic(at.0, at.1).is_none()
+}
+
+/// [`attempt`] for a connection no stream asks for, with TLS as configured and
 /// `name` for the server's.
 pub fn attempt_alone(
     shared: &Arc<Shared>,

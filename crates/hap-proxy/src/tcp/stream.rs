@@ -550,6 +550,8 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         let private = true;
         let allowed = state.servers[server].may_connect(line);
         let mut tls = server::tls::attempt(shared, stream, server, &key.proxy);
+        let allowed =
+            allowed && (tls.is_some() || !server::tls::lacking(shared, (stream.backend, server)));
         // Early data is what of the request is there to be written.
         let written = pipe(stream).is_some_and(|client| {
             !client.received(Side::Client).is_empty() || client.output(Side::Client) > 0

@@ -367,6 +367,9 @@ async fn connect(
         return Err(Failure::Refused);
     }
     let tls = server::tls::attempt(&shared, stream, server, &proxy);
+    if tls.is_none() && server::tls::lacking(&shared, (stream.backend, server)) {
+        return Err(Failure::Refused);
+    }
     let lease = Lease::new(&shared, place, key, false);
     let taken = source.and_then(|s| s.0);
     let options = connect_options(stream, server, taken, true, !proxy.is_empty());
