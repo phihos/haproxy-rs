@@ -271,16 +271,6 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         diag,
     );
 
-    // `netns_init()`: before the sockets are bound and before the chroot.
-    if let Err(name) = hap_net::netns::open(&netns) {
-        diag.alert(match name {
-            None => b"Failed to open the default namespace.".to_vec(),
-            Some(name) => [b"Cannot open namespace '", &name[..], b"'."].concat(),
-        });
-        diag.alert("Failed to initialize namespace support.");
-        return 1;
-    }
-
     // `get_listeners_fd()`: the sockets of the old process, asked for on its
     // command line.
     let mut old_sockets = OldSockets::default();

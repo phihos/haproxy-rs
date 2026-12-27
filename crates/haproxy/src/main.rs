@@ -396,6 +396,15 @@ fn finish(
     if status.contains(ErrorCode::FATAL) {
         return 1;
     }
+    // `netns_init()`: also `-c` needs the namespaces.
+    if let Err(name) = hap_net::netns::open(&parser.sections.namespaces.entries) {
+        diag.alert(match name {
+            None => b"Failed to open the default namespace.".to_vec(),
+            Some(name) => [b"Cannot open namespace '", &name[..], b"'."].concat(),
+        });
+        diag.alert("Failed to initialize namespace support.");
+        return 1;
+    }
     threads.check_binding(&layout, diag);
     if !parser.check_state_files(diag) {
         return 1;

@@ -55,6 +55,9 @@ def python(code):
 CROWDED = "for _ in range(200): os.set_inheritable(os.open('/dev/null', 0), True)"
 # A listening socket somebody else made, above `maxsock` too.
 HIGH = "s = socket.socket(socket.AF_UNIX); s.bind('@DIR@/high.' + str(os.getpid())); s.listen(); os.dup2(s.fileno(), 300)"
+CONNECTED = "a, b = socket.socketpair(); os.dup2(a.fileno(), 0); os.set_inheritable(b.fileno(), True)"
+# Nothing under `/tmp` can be made, in a mount namespace of its own.
+READ_ONLY_TMP = ["unshare", "-m", "sh", "-c", 'mount --bind /tmp /tmp && mount -o remount,ro,bind /tmp && exec "$0" "$@"']
 # A process id of six digits, in a namespace of its own: `<path>.<pid>.tmp` does not fit a path of 97 bytes then.
 LONG_PID = ["unshare", "-pf", "sh", "-c", 'echo 200000 > /proc/sys/kernel/ns_last_pid; "$0" "$@"; exit $?']
 
@@ -123,7 +126,9 @@ STARTS = [
     ("drop-groups-refused", "global\n gid 1\n@PROXY@", ["-db"], ["setpriv", "--reuid=65534", "--regid=65534", "--groups=1,2"]),
     # The first step of keeping capabilities over `setuid()` is refused.
     ("keep-capabilities-locked", "global\n uid 65534\n gid 65534\n setcap cap_net_raw\n@PROXY@", ["-db"], ["setpriv", "--securebits=+keep_caps_locked"]),
-    ("chroot-auto-read-only-tmp", "global\n chroot auto\n@PROXY@", ["-db"], ["unshare", "-m", "sh", "-c", 'mount --bind /tmp /tmp && mount -o remount,ro,bind /tmp && exec "$0" "$@"']),
+    ("chroot-auto-read-only-tmp", "global\n chroot auto\n@PROXY@", ["-db"], READ_ONLY_TMP),
+    # Without the line, root is moved into an empty directory all the same, and told when that cannot be done.
+    ("chroot-unasked-read-only-tmp", "@PROXY@", ["-db"], READ_ONLY_TMP),
     # `ulimit -u` is bash's; root is not held to it.
     ("fork-refused-daemon", "@PROXY@", ["-D"], [*NOBODY, "bash", "-c", 'ulimit -u 0; exec "$0" "$@"']),
     ("fork-refused-master-worker", "@PROXY@", ["-W", "-db"], [*NOBODY, "bash", "-c", 'ulimit -u 0; exec "$0" "$@"']),
@@ -135,7 +140,8 @@ STARTS = [
     ("condition-unhandled-error", "@PROXY@", ["-cc", '"$"'], []),
     # The value has a quote of its own, so that what the expansion leaves behind still closes.
     ("condition-line-too-long", "@PROXY@", ["-cc", '"${X}""${Y[*]}" ('], ["env", "-i", "X=\"'a  ,\"\\\\\\,", "Y=a b c"]),
-    ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
+    # Standard input is one end of a connected pair, on which `listen()` fails.
+    ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], python(CONNECTED)),
     # This machine has no IPv6 sockets, so `socket()` fails.
     ("ipv6-not-there", "@PROXY@ bind [::1]:18981\n", ["-db"], []),
     ("descriptors-above-maxsock", "global\n maxconn 5\n@PROXY@", ["-db"], python(CROWDED)),
@@ -161,6 +167,8 @@ LINES = [
     ("memory-debugging-unknown", ["-dMfail=x"], True),
     ("library-list-without-name", ["-dA"], True),
     ("library-list-cannot-be-written", ["-dA/dev/full"], True),
+    # `-q` hides what `-d` says of it: only that there was a warning is told.
+    ("debug-and-quiet-without-daemon", ["-d", "-q"], True),
     ("trace-help", ["-dthelp"], True),
     ("trace-unknown-source", ["-dtzz"], True),
     ("trace-unknown-level", ["-dt", "h1:zz"], True),
@@ -407,6 +415,9 @@ def report(name, seen):
     if not same:
         print("--- reference", seen[0][1].decode(errors="replace")[-600:], sep="\n")
         print("--- ours", seen[1][1].decode(errors="replace")[-600:], sep="\n")
+    elif os.environ.get("VERBOSE"):
+        # What the reference says, for whoever checks what a case reaches.
+        print(seen[0][1].decode(errors="replace"))
     return not same
 
 
