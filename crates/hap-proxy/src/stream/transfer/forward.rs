@@ -340,10 +340,14 @@ pub(super) async fn forward<C: Client>(
             if let Server::H2(handle) = &server
                 && let crate::server::handle::Handle::H2(handle) = &**handle
             {
-                if matches!(error, ResponseError::Status) {
-                    handle.leave_unshut();
-                } else {
-                    handle.shut_before_leaving();
+                // A status shuts nothing. A failure of the connection or of
+                // the stream has shut it while the proxy's stream lived on,
+                // so that is said even if the connection goes; after a
+                // timeout the connection may go first.
+                match error {
+                    ResponseError::Status => handle.leave_unshut(),
+                    ResponseError::ServerTimeout => {}
+                    _ => handle.shut_before_leaving(),
                 }
             }
             server.close(reset).await;

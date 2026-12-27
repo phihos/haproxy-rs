@@ -705,10 +705,17 @@ impl Drop for Handle {
         {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
-            // Nothing is said on a connection which ends with this stream.
-            let leaving = conn.attached == 1 && conn.done_for();
             let closed = conn.server.as_ref().is_none_or(|s| s.closed);
             let broken = closed || conn.goaway_failed || conn.err_pending;
+            // Nothing is said on a shared connection which ends with this
+            // stream: nobody takes it, so what is queued goes with it. A
+            // private one is kept by its session until that is written.
+            let private = conn
+                .server
+                .as_ref()
+                .and_then(|s| s.lease.as_ref())
+                .is_some_and(|l| l.private);
+            let leaving = !private && conn.attached == 1 && conn.done_for();
             let usable = (!leaving || self.heard.get()) && !broken && conn.phase < Phase::Error;
             if let Some(stream) = conn.streams.get(&sid) {
                 self.abort.set(stream.abort.map(u64::from));
