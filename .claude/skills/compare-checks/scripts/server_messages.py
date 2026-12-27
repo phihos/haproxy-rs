@@ -143,3 +143,22 @@ compare("cli", config, ["add server " + a for a in added] + ["set server b/a " +
         + [f"{verb} server {name}" for name in ("b/c", "k/k") for verb in ("disable", "enable")]
         + [f"set server b/c state {s}" for s in ("drain", "maint", "drain", "ready", "maint", "ready")]
         + ["enable server b/124", "enable server b/125", "show servers state", "show stat"])
+
+# A server added at run time which tracks: its own kind, one of the file, one without a check.
+track = BASE + """backend b
+\tserver c 127.0.0.1:1 check inter 1h
+\tserver d 127.0.0.1:1
+backend o
+\toption httpchk
+\thttp-check disable-on-404
+\tserver e 127.0.0.1:1 check inter 1h
+"""
+compare("track at run time", track, ["add server b/dyn 127.0.0.1:1 check", "add server b/t1 127.0.0.1:1 track b/dyn",
+        "add server b/t2 127.0.0.1:1 track dyn", "add server o/x 127.0.0.1:1 track b/dyn",
+        "add server b/t3 127.0.0.1:1 track b/c", "add server b/t4 127.0.0.1:1 track b/t3",
+        "add server b/t5 127.0.0.1:1 track b/d", "add server b/t6 127.0.0.1:1 track o/e",
+        "add server b/t7 127.0.0.1:1 track b/t7", "add server b/t8 127.0.0.1:1 track /",
+        "add server b/t9 127.0.0.1:1 track z/c", "add server b/u 127.0.0.1:1 track dyn check",
+        "enable server b/t3", "disable server b/c", "del server b/t3", "del server b/t4",
+        "add server b/dyn2 127.0.0.1:1", "add server b/t10 127.0.0.1:1 track b/dyn2",
+        "show servers state", "show stat"])
