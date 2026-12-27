@@ -13,6 +13,7 @@ use std::sync::{Arc, Weak};
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::{Caps, Mode};
 use hap_core::addr::Address;
+use hap_core::anon::hash_word;
 use hap_core::number::strtol;
 use hap_core::time::{human_time, log_date_millis};
 use hap_core::units::{TimeUnit, parse_time};
@@ -77,6 +78,8 @@ struct Request {
     min_age: u64,
     uri: bool,
     suspicious: bool,
+    /// `set anon`
+    anon_key: u32,
     filter: Option<Filter>,
 }
 
@@ -193,7 +196,8 @@ impl Request {
 fn show(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Operator)?;
     let shared = client.shared.clone();
-    let request = parse(&shared, args)?;
+    let mut request = parse(&shared, args)?;
+    request.anon_key = client.anon_key;
     let mut listed = shared
         .streams
         .snapshot(client.stream.as_deref())
@@ -226,7 +230,7 @@ fn dump(shared: &Shared, request: &Request, listed: &Weak<Entry>, out: &mut Vec<
     if !request.wants(&entry, &doing) {
         return false;
     }
-    let described = Described::new(shared, &entry, &doing, request.uri);
+    let described = Described::new(shared, &entry, &doing, request);
     match request.which {
         Which::Lines => described.line(out),
         Which::All | Which::One(_) => described.full(out),
@@ -240,16 +244,23 @@ struct Described<'a> {
     entry: &'a Arc<Entry>,
     doing: &'a Doing,
     uri: bool,
+    anon_key: u32,
 }
 
 impl<'a> Described<'a> {
-    fn new(shared: &'a Shared, entry: &'a Arc<Entry>, doing: &'a Doing, uri: bool) -> Self {
+    fn new(shared: &'a Shared, entry: &'a Arc<Entry>, doing: &'a Doing, request: &Request) -> Self {
         Described {
             shared,
             entry,
             doing,
-            uri,
+            uri: request.uri,
+            anon_key: request.anon_key,
         }
+    }
+
+    /// Appends a name or an address as `set anon` shows it.
+    fn hidden(&self, out: &mut Vec<u8>, text: &[u8]) {
+        out.extend(hash_word(self.anon_key, text, "", ""));
     }
 
     fn proto(&self) -> &'static str {
@@ -261,12 +272,46 @@ impl<'a> Described<'a> {
     fn address(&self, address: Option<SocketAddr>) -> Option<String> {
         let listener = self.listener();
         match address {
-            Some(address) => Some(format!("{}:{}", address.ip(), address.port())),
+            Some(address) => {
+                let ip = address.ip().to_string();
+                let ip = hash_word(self.anon_key, ip.as_bytes(), "", "");
+                Some(format!(
+                    "{}:{}",
+                    String::from_utf8_lossy(&ip),
+                    address.port()
+                ))
+            }
             None => self
                 .proto()
                 .ends_with("stream")
                 .then(|| format!("unix:{listener}")),
         }
+    }
+
+    /// What `name` on the `bind` line calls it.
+    fn listener_name(&self) -> Option<&'a [u8]> {
+        let listener = self.shared.listeners.get(self.entry.identity.socket)?;
+        let name = match listener.owner {
+            Owner::Frontend { proxy, bind } => &self.shared.proxies[proxy].binds[bind].name,
+            Owner::Cli { bind } => &self.shared.global.stats.sockets[bind].name,
+            _ => return None,
+        };
+        name.as_deref()
+    }
+
+    /// ` addr=` of one end of a connection to a server.
+    fn end(&self, out: &mut Vec<u8>, at: Option<&(Address, u16)>) {
+        let (ip, port) = match at {
+            Some((Address::V4(ip), port)) => (ip.to_string(), port),
+            Some((Address::V6(ip), port)) => (ip.to_string(), port),
+            Some((Address::Unix(_) | Address::Abns(_) | Address::Abnsz(_), _)) => {
+                return out.extend_from_slice(b" addr=unix");
+            }
+            _ => return,
+        };
+        out.extend_from_slice(b" addr=");
+        self.hidden(out, ip.as_bytes());
+        let _ = write_to(out, format_args!(":{port}"));
     }
 
     /// The number of the listener, 0 for none.
@@ -359,12 +404,17 @@ impl<'a> Described<'a> {
         );
         if let Some(source) = self.address(identity.source) {
             let _ = write_to(out, format_args!(" src={source} fe="));
-            out.extend_from_slice(self.frontend());
+            self.hidden(out, self.frontend());
             out.extend_from_slice(b" be=");
-            let backend = self.backend().map(|at| &self.shared.proxies[at].name[..]);
-            out.extend_from_slice(backend.unwrap_or(b"<NONE>"));
+            match self.backend() {
+                Some(at) => self.hidden(out, &self.shared.proxies[at].name),
+                None => out.extend_from_slice(b"<NONE>"),
+            }
             out.extend_from_slice(b" srv=");
-            out.extend_from_slice(self.server().map_or(b"<none>", |(name, _)| name));
+            match self.server() {
+                Some((name, _)) => self.hidden(out, name),
+                None => out.extend_from_slice(b"<none>"),
+            }
         }
         let epoch = match self.entry.epoch() {
             0 => "0".to_owned(),
@@ -398,7 +448,7 @@ impl<'a> Described<'a> {
     fn quoted_uri(&self, out: &mut Vec<u8>) {
         if let Some(uri) = &self.doing.uri {
             out.extend_from_slice(b" uri=\"");
-            out.extend_from_slice(uri);
+            self.hidden(out, uri);
             out.push(b'"');
         }
     }
@@ -452,7 +502,7 @@ impl<'a> Described<'a> {
                 }
             ),
         );
-        out.extend_from_slice(self.frontend());
+        self.hidden(out, self.frontend());
         let listener = self.listener();
         let (uuid, mode) = match identity.cli {
             true => (0, Mode::Tcp),
@@ -464,11 +514,10 @@ impl<'a> Described<'a> {
         };
         let _ = write_to(
             out,
-            format_args!(
-                " (id={uuid} mode={}), listener=? (id={listener})",
-                word(mode)
-            ),
+            format_args!(" (id={uuid} mode={}), listener=", word(mode)),
         );
+        out.extend_from_slice(self.listener_name().unwrap_or(b"?"));
+        let _ = write_to(out, format_args!(" (id={listener})"));
         if let Some(destination) = self.address(identity.destination) {
             let _ = write_to(out, format_args!(" addr={destination}"));
         }
@@ -476,18 +525,26 @@ impl<'a> Described<'a> {
             Some(at) => {
                 let backend = &self.shared.proxies[at];
                 out.extend_from_slice(b"\n  backend=");
-                out.extend_from_slice(&backend.name);
-                let _ = write_to(
-                    out,
-                    format_args!(
-                        " (id={} mode={})\n  server=",
-                        backend.uuid,
-                        word(backend.mode)
-                    ),
-                );
-                let (name, id) = self.server().unwrap_or((b"<none>", 0));
-                out.extend_from_slice(name);
-                let _ = write_to(out, format_args!(" (id={id})\n"));
+                self.hidden(out, &backend.name);
+                let mode = word(backend.mode);
+                let _ = write_to(out, format_args!(" (id={} mode={mode})", backend.uuid));
+                // The two ends of the connection to the server.
+                let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
+                self.end(out, ends.as_ref().map(|ends| &ends.local));
+                out.extend_from_slice(b"\n  server=");
+                let id = match self.server() {
+                    Some((name, id)) => {
+                        self.hidden(out, name);
+                        id
+                    }
+                    None => {
+                        out.extend_from_slice(b"<none>");
+                        0
+                    }
+                };
+                let _ = write_to(out, format_args!(" (id={id})"));
+                self.end(out, ends.as_ref().and_then(|ends| ends.peer.as_ref()));
+                out.push(b'\n');
             }
             None if self.of_script() => self.script_ends(out),
             None => out
@@ -508,7 +565,14 @@ impl<'a> Described<'a> {
             ),
         );
         if self.doing.http {
+            // The methods are numbered as in `enum http_meth_t`.
+            const CONNECT: u8 = 7;
             let (request, response, status) = match self.doing.status {
+                Some(status)
+                    if status == 101 || (self.doing.method == CONNECT && status / 100 == 2) =>
+                {
+                    ("MSG_TUNNEL", "MSG_TUNNEL", i32::from(status))
+                }
                 Some(status) => ("MSG_DONE", "MSG_DATA", i32::from(status)),
                 None => ("MSG_DONE", "MSG_RPBEFORE", -1),
             };

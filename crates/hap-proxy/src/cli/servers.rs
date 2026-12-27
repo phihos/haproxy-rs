@@ -2,6 +2,7 @@
 //! and `set maxconn server`.
 //! C: server.c
 
+use hap_core::anon::{hash_numeric_address, hash_word};
 use hap_core::msg;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::Arc;
@@ -223,7 +224,7 @@ fn dumped(address: Option<&Address>) -> String {
 }
 
 /// The lines of `show servers state` for the servers of one backend.
-fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
+fn state_lines(shared: &Shared, at: usize, key: u32, out: &mut Vec<u8>) {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     for (number, server) in proxy.servers.live() {
@@ -291,10 +292,10 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
         let line = msg!(
             "{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
             proxy.uuid,
-            proxy.name,
+            hash_word(key, &proxy.name, "", ""),
             server.id,
-            server.name,
-            dumped(Some(&settings.address)),
+            hash_word(key, &server.name, "", ""),
+            hash_numeric_address(key, dumped(Some(&settings.address)).as_bytes()),
             operational,
             admin,
             settings.weight,
@@ -307,7 +308,9 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
             agent_state,
             u8::from(proxy.forced_uuid),
             u8::from(server.forced_id),
-            hostname.as_deref().unwrap_or(b"-"),
+            hostname
+                .as_deref()
+                .map_or_else(|| b"-".to_vec(), |name| hash_word(key, name, "", "")),
             settings.port,
             service.unwrap_or(&b"-"[..]),
             run.use_ssl(),
@@ -329,7 +332,7 @@ fn state_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
 }
 
 /// The lines of `show servers conn` for the servers of one backend.
-fn conn_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
+fn conn_lines(shared: &Shared, at: usize, key: u32, out: &mut Vec<u8>) {
     let proxy = &shared.proxies[at];
     let state = &shared.states[at];
     for (number, server) in proxy.servers.live() {
@@ -338,11 +341,11 @@ fn conn_lines(shared: &Shared, at: usize, out: &mut Vec<u8>) {
         let counts = run.idle.counts();
         let line = msg!(
             "{}/{} {}/{} {} {} - {} {} {} {} {} {} {} {} {} {}",
-            proxy.name,
-            server.name,
+            hash_word(key, &proxy.name, "", ""),
+            hash_word(key, &server.name, "", ""),
             proxy.uuid,
             server.id,
-            dumped(Some(&settings.address)),
+            hash_numeric_address(key, dumped(Some(&settings.address)).as_bytes()),
             settings.port,
             server.settings.pool_purge_delay,
             state.balancer.load().served(number),
@@ -385,7 +388,7 @@ fn show_servers(
     client: &Client,
     args: &Args<'_>,
     mut out: Vec<u8>,
-    lines: fn(&Shared, usize, &mut Vec<u8>),
+    lines: fn(&Shared, usize, u32, &mut Vec<u8>),
 ) -> Answer {
     let shared = &client.shared;
     let name = args.get(3);
@@ -396,7 +399,7 @@ fn show_servers(
     };
     for (at, proxy) in shared.proxies.live() {
         if proxy.caps.contains(Caps::BE) && only.is_none_or(|only| only == at) {
-            lines(shared, at, &mut out);
+            lines(shared, at, client.anon_key, &mut out);
         }
     }
     Ok(Reply::Output(out))

@@ -3,7 +3,9 @@
 
 use std::net::IpAddr;
 
-use crate::addr::{AddrEnv, AddrOpts, AddrRequest, Address, parse_address, parse_ip};
+use crate::addr::{
+    AddrEnv, AddrOpts, AddrRequest, Address, IpFamily, SocketInfo, parse_address, parse_ip,
+};
 use crate::hash::xxh32;
 use crate::ip::format_ip;
 
@@ -18,6 +20,25 @@ pub fn hash_word(key: u32, text: &[u8], prefix: &str, suffix: &str) -> Vec<u8> {
     // C writes into 20 bytes.
     out.truncate(19);
     out
+}
+
+/// [`hash_address`] of an address written as numbers, which asks nothing.
+pub fn hash_numeric_address(key: u32, text: &[u8]) -> Vec<u8> {
+    struct Nothing;
+    impl AddrEnv for Nothing {
+        fn var(&self, _: &[u8]) -> Option<Vec<u8>> {
+            None
+        }
+
+        fn resolve(&self, _: &[u8], _: Option<IpFamily>) -> Option<IpAddr> {
+            None
+        }
+
+        fn socket(&self, _: i32) -> Result<SocketInfo, String> {
+            Err(String::new())
+        }
+    }
+    hash_address(key, text, false, &Nothing)
 }
 
 /// `hash_ipanon()`: hides an address, keeping the port and what is evidently
@@ -88,7 +109,6 @@ pub fn hash_address(key: u32, text: &[u8], has_port: bool, env: &dyn AddrEnv) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::addr::{IpFamily, SocketInfo};
 
     struct Env;
 
