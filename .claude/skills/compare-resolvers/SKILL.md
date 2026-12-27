@@ -17,6 +17,10 @@ python3 -B $S/doresolve.py $REF target/debug/haproxy
 python3 -B $S/leak.py timeout target/debug/haproxy 15                        # then on $REF
 python3 -B $S/templates.py srv target/debug/haproxy 1
 python3 -B $S/tlsns.py $REF target/debug/haproxy               # `nameserver ... ssl`, send-proxy, source
+python3 -B $S/nsline.py $REF target/debug/haproxy              # every server keyword of a `tcp@` line
+python3 -B $S/nsline.py $REF target/debug/haproxy --random 100 --seed 4  # several keywords at once
+python3 -B $S/reconnect.py $REF $REF target/debug/haproxy      # how often a failing name server is tried
+NS=4 python3 -B $S/leak.py tlsstall target/debug/haproxy 60    # also tlsok tlsclose tlsjunk tlslate tlsslow
 ```
 
 `dns.py` is the name server (UDP and TCP on one port): `answer(query, tcp, times)`
@@ -72,3 +76,14 @@ internal HTTP client proxy while it cannot be made, so its complaints repeat.
   prepares these contexts after the checks (`cfg_post_check_resolvers`).
 - `parse-resolv-conf` messages: `unshare -m sh -c 'mount --bind FILE
   /etc/resolv.conf; haproxy -c -f CFG'` gives each side a file of its own.
+- A `nameserver tcp@` line is a `server` line of an anonymous proxy of the
+  section. A TLV of `send-proxy-v2` (`set-proxy-v2-tlv-fmt(0xe1) %[...]`) shows
+  what a fetch or alias gives there, which `nsline.py --add` prints. Ours takes
+  only the fetches listed in `sections/resolvers.rs`.
+- C puts queries on a session only once the handshake is done, so a failing
+  handshake keeps them and the session connects again every second, while a
+  failing plain session has sent them and goes. A refused connect shows as two
+  `connect()` calls per attempt in C.
+- What a connection is made with which no packet shows (`cc`, `tcp-ut`,
+  `tcp-md5sig`, `namespace`, the delayed ACK) is compared with
+  `strace -f -e trace=socket,setsockopt,bind,connect,setns`.
