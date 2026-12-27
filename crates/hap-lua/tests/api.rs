@@ -417,3 +417,18 @@ fn a_function_asking_to_yield_soon_preempts_where_its_caller_can() {
     assert_eq!(lua.resume(thread, &[]), Resume::Preempted);
     assert_eq!(lua.resume(thread, &[]), Resume::Done(vec![Value::Int(2)]));
 }
+
+#[test]
+fn an_error_which_leaves_a_call_closes_what_it_has_open() {
+    let mut lua = Lua::new();
+    let failed = run(
+        &mut lua,
+        "closed = {} \
+         local a <close> = setmetatable({}, {__close = function(_, e) closed[#closed + 1] = e end}) \
+         local b <close> = setmetatable({}, {__close = function() error('in close', 0) end}) \
+         error('out', 0)",
+    );
+    assert_eq!(failed, Err("in close".to_string()));
+    let seen = run(&mut lua, "return closed[1]").unwrap();
+    assert_eq!(text(&lua, seen[0]), "in close");
+}

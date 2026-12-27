@@ -732,12 +732,37 @@ impl Lua {
         while outcome == Resume::Preempted {
             outcome = self.run_thread(thread, &[], host);
         }
+        // As `lua_pcall`, and unlike `lua_resume`, an error closes what the call still has open.
+        if let Resume::Error(e) = outcome {
+            outcome = Resume::Error(self.close_failed(thread, e, host));
+        }
         self.release(anchor);
         match outcome {
             Resume::Done(values) | Resume::Yielded(values) => Ok(values),
             Resume::Error(e) => Err(e),
             Resume::Preempted => Ok(Vec::new()),
         }
+    }
+
+    /// Calls the `__close` methods of a thread which `error` has ended, and returns the error left.
+    fn close_failed(
+        &mut self,
+        thread: ThreadRef,
+        error: LuaError,
+        host: &mut dyn Host,
+    ) -> LuaError {
+        let open = self
+            .heap
+            .threads
+            .get(thread.index())
+            .is_some_and(|t| !t.to_close.is_empty());
+        if !open {
+            return error;
+        }
+        let left = self
+            .create_function(Vec::new(), close_thread)
+            .and_then(|close| self.call_hosted(close, &[Value::Thread(thread)], host));
+        left.err().unwrap_or(error)
     }
 
     /// Runs the pending finalizers of all objects, as closing a state does.
@@ -761,4 +786,21 @@ impl Lua {
     pub(crate) fn function(&self, f: FuncRef) -> Option<&Function> {
         self.heap.functions.get(f.index())
     }
+}
+
+/// Closes the thread given as argument, and raises what is left of its error.
+fn close_thread(lua: &mut Lua) -> Result<Action, LuaError> {
+    let Value::Thread(thread) = lua.arg(1) else {
+        return Ok(Action::Return(0));
+    };
+    Ok(Action::Close {
+        thread,
+        then: Box::new(|lua, status| match status {
+            CallStatus::Error(kind) => Err(LuaError {
+                value: lua.arg(lua.top()),
+                kind,
+            }),
+            _ => Ok(Action::Return(0)),
+        }),
+    })
 }
