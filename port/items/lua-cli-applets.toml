@@ -1,0 +1,18 @@
+title = "Lua: register_cli applets, setters at load, socket retries, and what was never compared"
+status = "ready"
+priority = 9
+depends_on = ["lua-services"]
+touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/src/", "crates/hap-proxy/src/cli/engine/"]
+subsystems = []
+upstream = ["src/hlua.c", "src/hlua_fcn.c", "src/applet.c", "src/vars.c"]
+vtc = []
+details = """
+register_cli: applet.f, sf, c and sc, set_var, get_var and unset_var raise "used outside of its stream"; in C they work on the CLI's stream. The `hlua_error() ... truncated` alert, the extra userdata of core.concat, __gc entries.
+While a script loads: set_weight is refused; C answers with a message for bad values and for any weight but 0 and the initial one (for those the reference ends by a signal: leave refused). set_maxconn answers nil or a message. stop stops the proxy and prints `Proxy fe stopped (...)`.
+Sockets: the pause between two connect attempts, 70 sockets at maxconn 20; show sess says CON where C says TAR; not among the holders of show fd.
+Order on standard error: what a filter's parse function says comes before the output of register_init in C.
+`var(x),concat(zz)` on a value which fills the buffer: nothing in C, ours truncates. A CLI connection whose client does not close stays in C until its timeout (softstop.py).
+After act.DONE in http-response: with a body not complete then and a server which closes, C ends after `timeout client`; with a close-delimited body ours logs PH, C --. After `shutdown session` C's client sees the end about 3 s later. tcp_service_end.py `line big`: %U is 32768 in C, 49152 in ours.
+Never compared: TLS of a Lua socket to IPv6 or byte by byte; SERVER_INETADDR from resolvers; events of ACL references; the new verdicts with a filter; examples/lua/acme-gandi-livedns.
+CPU: registered fetches cost 2.3 to 2.5 times C's; get_stats was not measured.
+"""
