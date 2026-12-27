@@ -130,7 +130,27 @@ impl Lua {
         let outcome = self.run(step, host);
         self.switch_to(home);
         self.root = home;
+        if thread != self.main && home == self.main {
+            self.collect_between_runs(&outcome);
+        }
         outcome
+    }
+
+    /// What the host's calls have allocated is collected here too: a function which only hands out
+    /// what it is given runs no instruction which allocates.
+    fn collect_between_runs(&mut self, outcome: &Resume) {
+        if self.heap.total <= self.heap.threshold || self.gc_stopped || self.in_finalizer() {
+            return;
+        }
+        let kept = self.pinned.len();
+        match outcome {
+            Resume::Done(values) | Resume::Yielded(values) => self.pinned.extend_from_slice(values),
+            Resume::Error(error) => self.pinned.push(error.value),
+            Resume::Preempted => {}
+        }
+        self.collect_garbage();
+        self.finalize_host_objects();
+        self.pinned.truncate(kept);
     }
 
     /// How many frames of the running thread count towards the C stack.

@@ -432,3 +432,26 @@ fn an_error_which_leaves_a_call_closes_what_it_has_open() {
     let seen = run(&mut lua, "return closed[1]").unwrap();
     assert_eq!(text(&lua, seen[0]), "in close");
 }
+
+#[test]
+fn a_function_which_allocates_nothing_leaves_no_growing_heap() {
+    let mut lua = Lua::new();
+    let function = lua.load(b"local object = ... return 1", b"=host").unwrap();
+    lua.create_ref(function).unwrap();
+    for _ in 0..10_000 {
+        // What a host makes for a call, as the `txn` object of a fetch.
+        let thread = lua.create_thread(function).unwrap();
+        let anchor = lua.create_ref(Value::Thread(thread)).unwrap();
+        let object = lua.create_table(64, 0).unwrap();
+        assert!(matches!(
+            lua.resume(thread, &[Value::Table(object)]),
+            Resume::Done(_)
+        ));
+        lua.release(anchor);
+    }
+    let used = run(&mut lua, "return collectgarbage('count')").unwrap();
+    assert!(
+        matches!(used[0], Value::Float(kib) if kib < 2048.0),
+        "{used:?}"
+    );
+}
