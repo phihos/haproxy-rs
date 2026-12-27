@@ -330,3 +330,25 @@ fn a_head_after_a_refused_one_goes_unheard() {
         assert_eq!(conn.streams[&1].unheard, unheard);
     }
 }
+
+#[test]
+fn what_the_endpoint_of_a_stream_is_told() {
+    let ends = |conn: &Conn, sid: u32| {
+        let mut text = String::new();
+        conn.streams[&sid].seen.events.write_to(&mut text);
+        text
+    };
+    let (mut conn, mut demux) = connection(-1);
+    request(&mut conn, 1);
+    request(&mut conn, 3);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    let response = head(1, flag::END_HEADERS, &[(":status", "200")]);
+    feed(&mut conn, &mut demux, &response);
+    let reset = frame(frame_type::RST_STREAM, 0, 1, &8u32.to_be_bytes());
+    feed(&mut conn, &mut demux, &reset);
+    assert_eq!(ends(&conn, 1), "E8E5");
+    let flags = flag::END_HEADERS | flag::END_STREAM;
+    let whole = head(3, flags, &[(":status", "200")]);
+    feed(&mut conn, &mut demux, &whole);
+    assert_eq!(ends(&conn, 3), "E2");
+}

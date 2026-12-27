@@ -12,7 +12,7 @@ use hap_http::header_list::{Checks, trailers_to_message};
 use hap_http::message::Message;
 
 use super::backend::receive;
-use super::conn::{Conn, ErrorCode, Flags, H2s, Lookup, Phase, Received, State, Turn};
+use super::conn::{Conn, ErrorCode, Flags, H2s, Lookup, OTHER_ERR, Phase, Received, State, Turn};
 use crate::runtime::Shared;
 use crate::runtime::counters::h2;
 use crate::server::idle::Place;
@@ -688,6 +688,9 @@ impl Demux {
             None => Some(ErrorCode::StreamClosed),
         };
         if let Some(code) = failure {
+            if code == ErrorCode::ProtocolError {
+                conn.count(h2::STREAM_ERRORS);
+            }
             // The connection's window has taken it all the same.
             conn.unacked = conn.unacked.saturating_add(current.left as u32);
             stream_error(conn, sid, code);
@@ -721,6 +724,10 @@ impl Demux {
             }
             if short {
                 conn.glitch(1);
+                conn.count(h2::STREAM_ERRORS);
+                if let Some(stream) = conn.streams.get_mut(&sid) {
+                    stream.seen.cut = true;
+                }
                 stream_error(conn, sid, ErrorCode::ProtocolError);
                 return self.reset_stream(conn, at, current, ErrorCode::ProtocolError);
             }
@@ -797,6 +804,9 @@ impl Demux {
                 .is_some_and(|s| s.state < State::Error && !s.rx.heads.is_empty())
         {
             self.held_up = true;
+            if let Some(stream) = conn.streams.get_mut(&sid) {
+                stream.seen.held = true;
+            }
             return Step::Wait;
         }
         conn.count(h2::HEADERS_RECEIVED);
@@ -1027,6 +1037,7 @@ impl Demux {
             gone: false,
             malformed,
             unheard: false,
+            seen: Default::default(),
             upgrade: Vec::new(),
             readable: Default::default(),
             writable: Default::default(),
@@ -1144,6 +1155,16 @@ pub fn reset(conn: &mut Conn, sid: u32, ft: u8, code: ErrorCode) -> ErrorCode {
     if let Some(stream) = conn.streams.get_mut(&sid) {
         stream.flags.reset_sent = true;
         stream.gone = true;
+        let said = match code {
+            ErrorCode::RefusedStream => None,
+            ErrorCode::Cancel => Some(event::CANCELLED),
+            ErrorCode::StreamClosed | ErrorCode::ProtocolError => Some(event::PROTO_ERR),
+            ErrorCode::InternalError => Some(event::INTERNAL_ERR),
+            _ => Some(OTHER_ERR),
+        };
+        if let Some(event) = said {
+            stream.seen.note(event);
+        }
         conn.close(sid);
     }
     code
@@ -1174,6 +1195,7 @@ fn window_update(
         };
         if let Some(code) = error {
             conn.glitch(1);
+            conn.count(h2::STREAM_ERRORS);
             stream_error(conn, sid, code);
             return Some(Ok(code));
         }
@@ -1209,6 +1231,7 @@ fn reset_received(conn: &mut Conn, sid: u32, code: u32) -> bool {
     stream.abort.get_or_insert(code);
     stream.flags.reset_received = true;
     stream.gone = true;
+    stream.seen.note(event::RESET_RECEIVED);
     let started = stream.started;
     conn.close(sid);
     // A request cancelled before it was looked at is what floods do.

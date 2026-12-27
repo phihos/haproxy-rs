@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hap_core::term_events::event;
 use hap_http::h2::PREFACE;
 use hap_net::{Connecting, Detached, DetachedConnecting, Transport};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -244,6 +245,11 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, set
         {
             let mut conn = link.borrow_mut();
             conn.phase = Phase::Failed;
+            // One which was given up has no error to tell of.
+            if conn.attached != 0 {
+                conn.note(event::SND_ERR);
+                conn.note(event::TRUNCATED_RCV_ERR);
+            }
             conn.counts[h2::OPEN_CONNECTIONS] -= 1;
             if let Some(state) = conn.server.as_mut() {
                 state.closed = true;
@@ -489,7 +495,11 @@ async fn run(
             let conn = &mut *conn;
             let closed = conn.server.as_ref().is_none_or(|s| s.closed);
             conn.discard_output();
+            let running = conn.phase < Phase::Error;
             demux.run(conn, &parsing, closed, &mut events);
+            if closed && running && !demux.held_up {
+                conn.note_end(demux.in_progress());
+            }
             if conn.phase == Phase::Error {
                 conn.goaway();
                 conn.phase = Phase::Failed;
@@ -567,7 +577,12 @@ async fn run(
             wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
             () = wake.notified() => Event::Woken,
             () = yield_now(), if events.yielded => Event::Woken,
-            read = limited.read_buf(&mut demux.buffer), if reading => Event::Read(read.unwrap_or(0)),
+            read = limited.read_buf(&mut demux.buffer), if reading => {
+                if read.is_err() {
+                    link.borrow_mut().broken = true;
+                }
+                Event::Read(read.unwrap_or(0))
+            }
             () = async {
                 match deadline {
                     Some(at) => sleep_until(at).await,

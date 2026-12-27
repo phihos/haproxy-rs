@@ -35,7 +35,7 @@ use crate::session::{ClientMux, MuxFacts, Session};
 use crate::watchdog::watched;
 
 use conn::ErrorCode;
-pub(crate) use conn::{Config, Conn, Link, Phase, Turn};
+pub(crate) use conn::{Config, Conn, Link, Phase, Seen, Turn};
 pub(crate) use demux::{Demux, Events, Parsing};
 pub(crate) use ping::{Expiry, Ping};
 use stream::Sending;

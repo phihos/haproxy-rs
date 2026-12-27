@@ -249,6 +249,8 @@ pub struct H2s {
     /// The refusal of its response was never passed on to the stream of the
     /// proxy, which goes on waiting (see `Conn::untold`).
     pub unheard: bool,
+    /// Of a stream to a server.
+    pub seen: Seen,
     /// What an extended CONNECT to a server asked to speak.
     pub upgrade: Vec<u8>,
     /// Wakes what waits for the peer's data.
@@ -264,6 +266,25 @@ pub enum Lookup {
     /// A stream which is not there any more.
     Gone,
     Live,
+}
+
+/// What the endpoint of a stream to a server has been told (`se_report_term_evt`
+/// from `mux_h2.c`), for `term_events` once the stream is over.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Seen {
+    pub events: TermLog,
+    /// The response ended after its head had been taken.
+    pub late: bool,
+    /// Its end waited behind the head, so it arrived with it.
+    pub held: bool,
+    /// The server ended a response which was short of its length.
+    pub cut: bool,
+}
+
+impl Seen {
+    pub fn note(&mut self, event: u8) {
+        self.events.report(Place::Endpoint, true, event);
+    }
 }
 
 /// Events of the multiplexer which streams and endpoints do not have
@@ -615,6 +636,14 @@ impl Conn {
         };
         if stream.state != State::Closed {
             stream.state = State::Closed;
+            // `h2s_propagate_term_flags` of a stream which is closed.
+            if self.config.back {
+                if stream.flags.end_received || stream.seen.cut {
+                    stream.seen.note(event::SHUTR);
+                } else if stream.flags.reset_received || stream.flags.reset_sent {
+                    stream.seen.note(event::TRUNCATED_SHUTR);
+                }
+            }
             self.open = self.open.saturating_sub(1);
             self.counts[h2::OPEN_STREAMS] -= 1;
             stream.readable.notify_one();
@@ -660,6 +689,8 @@ impl Conn {
             return;
         };
         stream.flags.end_received = true;
+        let taken = stream.flags.headers_received && stream.rx.heads.is_empty();
+        stream.seen.late = taken && !stream.seen.held;
         stream.readable.notify_one();
         let open = stream.state == State::Open;
         if open {
@@ -837,6 +868,20 @@ impl Conn {
             };
             stream.gone = true;
             if self.config.back {
+                // The server's end, or a connection never made, is told to
+                // each stream which is still there.
+                let server = self.server.as_ref();
+                let unconnected = server.is_some_and(|s| s.unconnected);
+                if unconnected || server.is_some_and(|s| s.closed) {
+                    let broken = unconnected || self.broken;
+                    let ended = stream.flags.end_received;
+                    stream.seen.note(match (broken, ended) {
+                        (true, true) => event::RCV_ERR,
+                        (true, false) => event::TRUNCATED_RCV_ERR,
+                        (false, true) => event::SHUTR,
+                        (false, false) => event::TRUNCATED_SHUTR,
+                    });
+                }
                 // What a server has not ended is cut off.
                 if !stream.flags.end_received && stream.state < State::Error {
                     stream.state = State::Error;

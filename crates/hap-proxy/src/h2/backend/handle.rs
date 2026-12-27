@@ -19,7 +19,9 @@ use hap_tls::connection::ConnectionData;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
-use super::super::conn::{ErrorCode, Flags, H2s, Link, Phase, Received, State as StreamState};
+use super::super::conn::{
+    ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,
+};
 use super::super::stream::{send_data, turn};
 use super::task;
 use crate::runtime::ThreadInfo;
@@ -45,6 +47,8 @@ pub struct Handle {
     sid: Rc<Cell<u32>>,
     /// The code of the server's RST_STREAM, kept when the stream goes.
     abort: Rc<Cell<Option<u64>>>,
+    /// What the endpoint was told, likewise.
+    seen: Rc<Cell<Seen>>,
     /// Told when it has, or will not.
     sent: Notify,
     /// The request cannot go out any more.
@@ -143,6 +147,7 @@ impl Handle {
             thread,
             sid: Rc::default(),
             abort: Rc::default(),
+            seen: Rc::default(),
             sent: Notify::new(),
             refused: Cell::new(false),
         }
@@ -153,7 +158,12 @@ impl Handle {
     }
 
     pub(crate) fn mux(&self) -> ServerMux {
-        ServerMux::H2(self.link.clone(), self.sid.clone(), self.abort.clone())
+        ServerMux::H2(
+            self.link.clone(),
+            self.sid.clone(),
+            self.abort.clone(),
+            self.seen.clone(),
+        )
     }
 
     pub(crate) fn probe(&self) -> Option<hap_net::Probe> {
@@ -628,6 +638,7 @@ impl Drop for Handle {
             let usable = !leaving && !broken && conn.phase < Phase::Error;
             if let Some(stream) = conn.streams.get(&sid) {
                 self.abort.set(stream.abort.map(u64::from));
+                self.seen.set(stream.seen);
                 let flags = stream.flags;
                 if usable && stream.state != StreamState::Closed && !flags.reset_sent {
                     // Without more to come the request ends cleanly.
@@ -706,11 +717,39 @@ impl H2s {
             gone: false,
             malformed: false,
             unheard: false,
+            seen: Default::default(),
             upgrade: Vec::new(),
             readable: Default::default(),
             writable: Default::default(),
         }
     }
+}
+
+/// What `term_events` is to say of a stream to a server: of its endpoint,
+/// whether its response came in two goes, and whether the connection was
+/// refused or cut by us.
+pub(crate) struct ServerStream {
+    pub seen: Seen,
+    /// Never made (`CO_FL_ERROR` before the connection was there).
+    pub unconnected: bool,
+    /// The server's end of the connection has been read.
+    pub closed: bool,
+    /// The connection failed by an error of our own.
+    pub failed: bool,
+}
+
+pub(crate) fn server_stream(link: &Link, sid: u32, left: &Cell<Seen>) -> Option<ServerStream> {
+    let conn = link.try_borrow().ok()?;
+    let server = conn.server.as_ref()?;
+    Some(ServerStream {
+        seen: conn
+            .streams
+            .get(&sid)
+            .map_or_else(|| left.get(), |s| s.seen),
+        unconnected: server.unconnected,
+        closed: server.closed,
+        failed: conn.phase >= Phase::Error,
+    })
 }
 
 /// To ask the system about the connection, once there is one.

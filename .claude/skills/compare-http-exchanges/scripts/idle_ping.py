@@ -19,9 +19,12 @@ helpers. A case:
   script   of the client: (time, what) with what bytes, "SHUT", "RESET",
            "CLOSE", "USR1" (soft stop), ("cli", command)
   clients  side back: (time, path) requests of HTTP/1 clients, each on a
-           connection of its own
+           connection of its own; bytes in place of the path are sent as they are
   hold     side back: how long the server takes to answer a request
   extra    side back: (time, bytes) the server sends on its first connection
+  reply    side back: function of the stream id giving (delay, bytes or "SHUT",
+           "RESET", "CLOSE") in place of the answer to a request
+  keep_te  side back or rhttp: compare `term_events` of the log lines too
   until    seconds after which the case ends (default 4)
 Times differ by less than TOL (0.2 s) to count as equal.
 """
@@ -97,6 +100,20 @@ class Peer:
         timer.daemon = True
         timer.start()
 
+    def act(self, what):
+        try:
+            if what == "RESET":
+                self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                self.sock.close()
+            elif what == "SHUT":
+                self.sock.shutdown(socket.SHUT_WR)
+            elif what == "CLOSE":
+                self.sock.close()
+            else:
+                self.send(what)
+        except OSError:
+            pass
+
     def run(self):
         buf = b""
         preface = self.server
@@ -148,6 +165,11 @@ class Peer:
                 self.send(ping(b"ZZZZZZZZ", True))
             elif isinstance(answer, float):
                 self.later(answer, ping(payload, True))
+        elif ft == HEADERS and self.server and "reply" in self.case:
+            for delay, what in self.case["reply"](sid):
+                timer = threading.Timer(delay, self.act, (what,))
+                timer.daemon = True
+                timer.start()
         elif ft == HEADERS and (self.server or self.case.get("side") == "gw"):
             body = frame(HEADERS, EH, sid, field(":status", "200")) + frame(DATA, ES, sid, b"ok")
             self.later(self.case.get("hold", 0), body)
@@ -283,7 +305,8 @@ def run(binary, case):
             # noted for HTTP/2 to a server differ with or without the setting.
             # The server's ACK of our SETTINGS may pass the request.
             events = [e for e in events if " WU " not in e[1] and " SETTINGS 1 " not in e[1]]
-            logs = [re.sub(r" te=\{[^}]*\}", "", l) for l in logs]
+            if not case.get("keep_te"):
+                logs = [re.sub(r" te=\{[^}]*\}", "", l) for l in logs]
         return events + ["log " + l for l in logs] + stats
 
 
@@ -368,7 +391,10 @@ def back(case, line, fe, listener, cli_sock, proxy):
         try:
             sock = socket.create_connection(("127.0.0.1", fe))
             sock.settimeout(10)
-            sock.sendall(("GET %s HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n" % path).encode())
+            if isinstance(path, bytes):
+                sock.sendall(path)
+            else:
+                sock.sendall(("GET %s HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n" % path).encode())
             got = b""
             while True:
                 part = sock.recv(4096)

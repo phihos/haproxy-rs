@@ -4,6 +4,7 @@
 //! (`.claude/skills/term-events`).
 
 use crate::h1::Glitched;
+use crate::h2::backend::ServerStream;
 use hap_core::term_events::{Place, TermLog, event};
 
 use super::Stream;
@@ -43,6 +44,46 @@ struct Outline {
     server_first: bool,
 }
 
+/// What the stream is told by a connection to an HTTP/2 server which other
+/// streams share, in place of what its socket says.
+fn shared_server(
+    ends: &mut Ends,
+    server: &ServerStream,
+    request_complete: bool,
+    failed_elsewhere: bool,
+) {
+    ends.server_endpoint = server.seen.events;
+    let cut = server
+        .seen
+        .events
+        .has_of(true, &[event::TRUNCATED_SHUTR, event::TRUNCATED_RCV_ERR]);
+    let complete = server
+        .seen
+        .events
+        .has_of(true, &[event::SHUTR, event::RCV_ERR]);
+    if cut {
+        ends.stream
+            .report(Place::Stream, true, event::TRUNCATED_SHUTR);
+    } else if complete {
+        ends.stream.report(Place::Stream, true, event::SHUTR);
+    } else if failed_elsewhere {
+        ends.stream
+            .report(Place::Stream, true, event::TRUNCATED_RCV_ERR);
+    }
+    // The server's side is shut apart from its end being seen: while the
+    // request has not ended, or with a response which came in two goes.
+    let apart = if cut {
+        !request_complete && !server.unconnected
+    } else if complete {
+        server.seen.late || !request_complete
+    } else {
+        failed_elsewhere
+    };
+    if apart {
+        ends.stream.report(Place::Stream, true, event::SHUTW);
+    }
+}
+
 /// Fills in what the end of the stream means for each place.
 pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: bool) {
     let multiplexed = stream.pipe.is_none() && !matches!(stream.session.mux, ClientMux::H1(_));
@@ -77,6 +118,13 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
 
     let mut ends = stream.ends;
     ends.refused = unreached;
+    // Before anything else: what its own connection tells the stream.
+    let h2 = match server.map(|c| &c.mux) {
+        Some(ServerMux::H2(link, sid, _, left)) if connected && !outline.tcp => {
+            crate::h2::backend::server_stream(link, sid.get(), left)
+        }
+        _ => None,
+    };
     let [cause, state] = outline.termination;
     let eos = client_socket.has(event::SHUTR);
     let reset = client_socket.has(event::RCV_ERR);
@@ -183,7 +231,11 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         }
         // What the server did.
         let server_cut_it = cause == b'S' || (cause == b'P' && !outline.response_rule);
-        if failed {
+        if let Some(h2) = &h2 {
+            let broken = h2.failed && !h2.closed && !h2.unconnected && cause == b'S';
+            shared_server(&mut ends, h2, outline.request_complete, broken);
+            ends.refused = h2.unconnected && h2.failed;
+        } else if failed {
             let seen = if answered {
                 event::RCV_ERR
             } else {
@@ -214,7 +266,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         }
         // A response which the parser refused.
         if cause == b'P' && state != b'R' && connected && !outline.response_rule {
-            if !(server_eos || server_reset) {
+            if h2.is_none() && !(server_eos || server_reset) {
                 ends.stream.report(Place::Stream, true, event::SHUTR);
                 ends.server_endpoint
                     .report(Place::Endpoint, true, event::PROTO_ERR);
@@ -227,8 +279,9 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             &[event::SHUTR, event::RCV_ERR, event::TRUNCATED_SHUTR],
         );
         let shut_server = |ends: &mut Ends| {
-            // Not for the receive error of the mux's own.
-            if !server_seen || failed {
+            // Not for the receive error of the mux's own. While the request
+            // has not ended, the server's end is not the end of its side.
+            if !server_seen || failed || h2.is_none() && !outline.request_complete {
                 ends.stream.report(Place::Stream, true, event::SHUTW);
             }
         };
@@ -244,6 +297,17 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         if connected {
             ends.server_endpoint
                 .report(Place::Endpoint, true, event::SHUTW);
+        }
+        // A connection whose end has been read tells its stream once more.
+        if let Some(h2) = &h2
+            && h2.closed
+            && !h2.unconnected
+        {
+            for seen in [event::TRUNCATED_SHUTR, event::TRUNCATED_RCV_ERR] {
+                if h2.seen.events.has_of(true, &[seen]) {
+                    ends.server_endpoint.report(Place::Endpoint, true, seen);
+                }
+            }
         }
         if killed {
             ends.server_mux.report(Place::Mux, true, event::SHUTW);
