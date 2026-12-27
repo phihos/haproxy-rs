@@ -827,20 +827,6 @@ pub async fn serve(
             }
         }
     }
-    // C's stream takes what fits the request's buffer when it first runs, and
-    // the demultiplexer, woken by that, goes on once the stream waits for
-    // something: its trailers come in then.
-    {
-        let mut conn = link.borrow_mut();
-        let conn = &mut *conn;
-        if let Some(stream) = conn.streams.get_mut(&sid)
-            && stream.unparsed
-            && stream.rx.length <= room
-        {
-            stream.settled = true;
-            conn.wake.notify_one();
-        }
-    }
     let waits = link
         .borrow()
         .streams
