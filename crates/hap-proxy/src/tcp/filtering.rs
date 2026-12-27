@@ -327,6 +327,12 @@ mod tests {
         wakes.once[0] = true;
         assert!(wakes.take(0, quiet));
         assert!(!wakes.take(0, quiet));
-        assert!(wakes.take(0, Seen { written: 2, ..quiet }));
+        assert!(wakes.take(
+            0,
+            Seen {
+                written: 2,
+                ..quiet
+            }
+        ));
     }
 }

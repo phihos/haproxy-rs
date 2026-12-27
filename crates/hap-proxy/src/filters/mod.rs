@@ -11,8 +11,8 @@ mod chain;
 mod compression;
 mod decompression;
 pub(crate) mod load;
-mod sends;
 pub(crate) mod lua;
+mod sends;
 pub(crate) mod spoe;
 pub(crate) mod trace;
 
@@ -27,8 +27,8 @@ use tokio::time::Instant;
 
 use crate::http_rules::Target;
 use body::Body;
-pub(crate) use chain::{buffers_requests, torn_trailers};
 pub(crate) use chain::{Filters, Which, attach, attach_backend};
+pub(crate) use chain::{buffers_requests, torn_trailers};
 pub(crate) use compression::Rates;
 
 /// Resolves when what a filter of the stream waits for has come, and never for

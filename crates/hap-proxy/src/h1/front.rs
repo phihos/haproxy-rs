@@ -380,7 +380,8 @@ impl Request for H1Request<'_> {
                     .parse(
                         &mut self.reader.buffer,
                         message,
-                        (self.limit + message.grown()).saturating_sub(message.used() + self.held.unwrap_or(0)),
+                        (self.limit + message.grown())
+                            .saturating_sub(message.used() + self.held.unwrap_or(0)),
                     )
                     .map_err(|error| {
                         // A body which is read again is refused again, and is

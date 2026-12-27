@@ -79,7 +79,10 @@ mod tests {
             out.push(sent(&now));
         }
         let data = |d: &[u8]| vec![Block::Data(d.to_vec())];
-        assert_eq!(out, [data(b"a"), data(b"b"), vec![], data(b"cd"), data(b"e")]);
+        assert_eq!(
+            out,
+            [data(b"a"), data(b"b"), vec![], data(b"cd"), data(b"e")]
+        );
         // Nothing to move ends the wake, and the count with it.
         assert!(!sends.pace(Message::new(100), false).1);
         assert_eq!(sends.count, 0);

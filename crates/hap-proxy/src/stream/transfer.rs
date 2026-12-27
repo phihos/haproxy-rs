@@ -2418,7 +2418,8 @@ async fn send_request(
     // As much as a buffer takes may be held back by the filters.
     let limit = shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity());
     // What the filters held back before the server was connected goes first.
-    let mut due = filtered.is_some_and(|f| !f.take_looked_again() && !f.sent_end(Direction::Request));
+    let mut due =
+        filtered.is_some_and(|f| !f.take_looked_again() && !f.sent_end(Direction::Request));
     let tune = &shared.global.tune;
     let (size, filled) = (
         tune.bufsize as usize,

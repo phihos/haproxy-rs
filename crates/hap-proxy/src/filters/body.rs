@@ -111,7 +111,10 @@ impl Body {
             return Ok(gone);
         }
         let mut left = upto - gone;
-        let fields = self.trailers.iter().filter(|b| matches!(b, Block::Trailer(_)));
+        let fields = self
+            .trailers
+            .iter()
+            .filter(|b| matches!(b, Block::Trailer(_)));
         self.torn |= left > 0 && left < fields.map(size).sum::<usize>();
         let mut whole = 0;
         for block in &self.trailers {
