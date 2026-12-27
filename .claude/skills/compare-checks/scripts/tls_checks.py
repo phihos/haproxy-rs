@@ -151,6 +151,7 @@ CASES['versions'] = dict(server=CHECK + ' force-tlsv13', tls12=True)
 CASES['no-common-suite'] = dict(server=CHECK + ' ciphers ECDHE-ECDSA-AES128-GCM-SHA256 force-tlsv12')
 CASES['no-common-version'] = dict(server=CHECK + ' force-tlsv12', tls13=True)
 CASES['client-certificate-wanted'] = dict(server=CHECK, client_auth=True)
+CASES['client-certificate-wanted-12'] = dict(server=CHECK, client_auth=True, tls12=True)
 CASES['no-bytes-after'] = dict(server=CHECK, act='stall', defaults='  timeout check 200ms\n',
                                tls12=True)
 CASES['alpn'] = dict(server=CHECK + ' check-alpn h2')
