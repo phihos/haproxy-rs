@@ -175,3 +175,4 @@
 {"item": "sample-requests-rest", "refusals": {}, "lesson": "after a change of how much is read, test sizes around the full buffer from both sides: a read without room waits for ever"}
 {"item": "nameserver-lines", "refusals": {"clippy failed": 1}, "lesson": "A server line outside a proxy needs a list of the fetches which have an answer there; compare its keywords by the bytes and system calls of the connection, several at once."}
 {"item": "traces", "refusals": {"clippy failed": 1}, "lesson": "Machinery first with one source written, all others refused by name: the split of a large item by what a user can already rely on."}
+{"item": "messages-process-last", "refusals": {"clippy failed": 1}, "lesson": "Check each reason against the reference alone (ours = /bin/true, VERBOSE=1): four of 108 named a case which did not show the message."}
