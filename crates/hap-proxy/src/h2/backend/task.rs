@@ -666,9 +666,9 @@ async fn run(
                 server.unlist();
                 forget(&server, &link, &mut parked);
             }
-            Event::Read(_) => {
+            Event::Read(n) => {
                 active = true;
-                reads.fresh = true;
+                reads.read(n, link.borrow().config.bufsize);
             }
             Event::Turn => reads = ReadTurn::default(),
             Event::Woken => {}

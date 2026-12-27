@@ -505,9 +505,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     let mut conn = link.borrow_mut();
                     conn.goaway_failed |= conn.err_pending;
                 }
-                Event::Read(_) => {
+                Event::Read(n) => {
                     looks = true;
-                    reads.fresh = true;
+                    reads.read(n, config.bufsize);
                 }
                 Event::Turn => reads = ReadTurn::default(),
                 Event::Woken => {}
@@ -627,7 +627,11 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
 /// The reads of one turn of a connection's task. C's `h2_io_cb` reads once per
 /// wakeup, and again while that ends within a frame (`h2_process`,
 /// `extra_reads`): what has arrived since waits until the others had their turn.
+/// Here a read is what fills a buffer: less than that leaves nothing to read, but
+/// for the end of the input, which C is told of along with the last bytes.
 struct ReadTurn {
+    /// What has been read since the others last had a turn.
+    held: usize,
     /// A read has not been looked at yet.
     fresh: bool,
     /// Nothing more is read before the others had their turn.
@@ -639,6 +643,7 @@ struct ReadTurn {
 impl Default for ReadTurn {
     fn default() -> ReadTurn {
         ReadTurn {
+            held: 0,
             fresh: false,
             spent: false,
             extra: 12,
@@ -647,6 +652,12 @@ impl Default for ReadTurn {
 }
 
 impl ReadTurn {
+    /// `n` bytes have been read, of buffers of `size`.
+    fn read(&mut self, n: usize, size: usize) {
+        self.held += n;
+        self.fresh = self.held >= size;
+    }
+
     /// The demultiplexer has been over what there is, and is `within` a frame
     /// or not.
     fn looked_at(&mut self, within: bool) {
