@@ -5,6 +5,7 @@
 
 mod connect;
 mod connect_mux;
+mod drive;
 mod failure;
 mod forward;
 mod replay;

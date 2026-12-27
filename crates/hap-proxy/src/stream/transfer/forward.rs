@@ -6,7 +6,6 @@ use crate::filters::{Facts, Failed};
 use crate::h1::Glitched;
 use crate::h1::{Exchange, response_options, server_modes, write_all};
 use crate::stream::client::{Client, Request, RequestError, Response};
-use crate::stream::count::counting;
 use crate::stream::phases::Intercept;
 use crate::stream::upstream::{Sink, Source};
 use crate::stream::{Outcome, Stream, options, tunnel};
@@ -21,6 +20,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
 
 use super::connect::Upstream;
+use super::drive::both_directions;
 use super::failure::{
     early_refused, request_failed, request_filter_failed, response_failed, retries,
 };
@@ -189,9 +189,7 @@ pub(super) async fn forward<C: Client>(
         progress: &progress,
     };
     let cell = &uploaded.stream;
-    // The response was through before the request.
-    let mut answered_early = false;
-    let (request_result, response_result) = {
+    let (request_result, response_result, answered_early) = {
         let facts = Facts {
             method,
             request_11,
@@ -253,69 +251,14 @@ pub(super) async fn forward<C: Client>(
             (&progress, facts),
         );
         tokio::pin!(request, response);
-        let mut request_result = None;
-        let running = || {
-            // Held only while something is done to the stream.
-            let mut stream = cell.try_borrow_mut().ok()?;
-            let events = u8::from(progress.head_sent.get())
-                | u8::from(progress.request_done.get()) << 1
-                | u8::from(progress.client_left.get().is_some()) << 2;
-            let (due, next) = stream.woken(events, false);
-            if due {
-                stream.count_running(progress.received.get(), 0);
-            }
-            Some(next)
-        };
-        let response_result = async {
-            loop {
-                tokio::select! {
-                    biased;
-                    result = &mut response => break Some(result),
-                    result = &mut request, if request_result.is_none() => {
-                        let cause = match result {
-                            Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
-                            Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
-                            _ => None,
-                        };
-                        // A filter of the response which waits gives up and notes it (`SPOE_CTX_ERR_INTERRUPT`).
-                        if matches!(cause, Some(b'C'))
-                            && let Ok(mut stream) = cell.try_borrow_mut()
-                            && let Some(filters) = stream.filters.clone()
-                        {
-                            filters.interrupt(&mut **stream);
-                        }
-                        if let Some(cause) = cause
-                            && (progress.script_waits.get()
-                                || cause == b'C' && progress.filter_holds_head.get())
-                        {
-                            progress.client_left.set(Some(cause));
-                            progress.changed.notify_one();
-                            request_result = Some(result);
-                            continue;
-                        }
-                        let failed = result.is_err();
-                        request_result = Some(result);
-                        if failed {
-                            break None;
-                        }
-                    }
-                }
-            }
-        };
-        let response_result = counting(response_result, contstats, running).await;
-        if matches!(response_result, Some(Ok(()))) {
-            progress.response_done.set(true);
-            progress.answered.notify_one();
-            if !progress.request_done.get() && request_result.is_none() {
-                answered_early = true;
-                request_result = Some(if progress.server_failed.get() {
-                    Err(UploadError::ServerGone)
-                } else {
-                    counting(request, contstats, running).await
-                });
-            }
-        }
-        (request_result, response_result)
+        both_directions(
+            cell,
+            &progress,
+            contstats,
+            request.as_mut(),
+            response.as_mut(),
+        )
+        .await
     };
     drop(uploaded);
     if let Server::H1 { reader, .. } = &server {

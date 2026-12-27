@@ -40,8 +40,6 @@ pub(super) async fn outgoing_request<C: Client>(
     for_application: bool,
     replay: &mut Option<Replay>,
 ) -> (Message, u64) {
-    // What a layer 7 retry may need again, and the request as it is to go
-    // out.
     if let Some(replay) = replay {
         return (replay.sent.clone(), 0);
     }

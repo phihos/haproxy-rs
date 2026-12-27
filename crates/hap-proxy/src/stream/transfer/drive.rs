@@ -1,0 +1,88 @@
+//! Both directions of one exchange at once, until the response is over.
+
+use super::{Progress, ResponseError, UploadError};
+use crate::stream::Stream;
+use crate::stream::client::RequestError;
+use crate::stream::count::counting;
+use std::cell::RefCell;
+use std::pin::Pin;
+
+/// Runs the sending of the request and the receiving of the response. Returns
+/// what each has come to, the request's if it has, and whether the response was
+/// through before the request.
+pub(super) async fn both_directions<'r>(
+    cell: &RefCell<&mut Stream<'_>>,
+    progress: &Progress,
+    contstats: bool,
+    mut request: Pin<&mut impl Future<Output = Result<(), UploadError>>>,
+    mut response: Pin<&mut impl Future<Output = Result<(), ResponseError<'r>>>>,
+) -> (
+    Option<Result<(), UploadError>>,
+    Option<Result<(), ResponseError<'r>>>,
+    bool,
+) {
+    let mut answered_early = false;
+    let mut request_result = None;
+    let running = || {
+        // Held only while something is done to the stream.
+        let mut stream = cell.try_borrow_mut().ok()?;
+        let events = u8::from(progress.head_sent.get())
+            | u8::from(progress.request_done.get()) << 1
+            | u8::from(progress.client_left.get().is_some()) << 2;
+        let (due, next) = stream.woken(events, false);
+        if due {
+            stream.count_running(progress.received.get(), 0);
+        }
+        Some(next)
+    };
+    let response_result = async {
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut response => break Some(result),
+                result = &mut request, if request_result.is_none() => {
+                    let cause = match result {
+                        Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
+                        Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
+                        _ => None,
+                    };
+                    // A filter of the response which waits gives up and notes it (`SPOE_CTX_ERR_INTERRUPT`).
+                    if matches!(cause, Some(b'C'))
+                        && let Ok(mut stream) = cell.try_borrow_mut()
+                        && let Some(filters) = stream.filters.clone()
+                    {
+                        filters.interrupt(&mut **stream);
+                    }
+                    if let Some(cause) = cause
+                        && (progress.script_waits.get()
+                            || cause == b'C' && progress.filter_holds_head.get())
+                    {
+                        progress.client_left.set(Some(cause));
+                        progress.changed.notify_one();
+                        request_result = Some(result);
+                        continue;
+                    }
+                    let failed = result.is_err();
+                    request_result = Some(result);
+                    if failed {
+                        break None;
+                    }
+                }
+            }
+        }
+    };
+    let response_result = counting(response_result, contstats, running).await;
+    if matches!(response_result, Some(Ok(()))) {
+        progress.response_done.set(true);
+        progress.answered.notify_one();
+        if !progress.request_done.get() && request_result.is_none() {
+            answered_early = true;
+            request_result = Some(if progress.server_failed.get() {
+                Err(UploadError::ServerGone)
+            } else {
+                counting(request, contstats, running).await
+            });
+        }
+    }
+    (request_result, response_result, answered_early)
+}
