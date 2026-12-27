@@ -14,7 +14,7 @@ use super::{
     acme, backends, cache, debug, dynamic, engine, errors,
     events::{self, Follow},
     filters, general, hardening, httpclient, patterns, peers, persistence, proxies, resolvers,
-    servers, sessions, ssl, stats, tables, vars, wait,
+    servers, sessions, ssl, stats, tables, trace, vars, wait,
 };
 use crate::runtime::Shared;
 use crate::stream::registry::Entry;
@@ -154,6 +154,7 @@ pub(super) const TABLES: &[&[Command]] = &[
     peers::COMMANDS,
     resolvers::COMMANDS,
     events::COMMANDS,
+    trace::COMMANDS,
     ssl::COMMANDS,
     wait::COMMANDS,
     vars::COMMANDS,

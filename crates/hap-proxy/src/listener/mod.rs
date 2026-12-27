@@ -28,6 +28,7 @@ use crate::runtime::hard_stopped;
 use crate::runtime::{Shared, Status, ThreadInfo};
 use crate::session::{self, ClientMux, Session};
 use crate::stream::options;
+use crate::trace::session as trace;
 use crate::{Owner, cli};
 
 use self::spread::{Balance, Handed};
@@ -597,6 +598,19 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
     let Ok(mut transport) = connection.attach() else {
         return;
     };
+    // C's session is told from others by its address, which the next one
+    // tends to get once it is free; here by the descriptor.
+    let traced = trace::Traced {
+        session: transport.as_raw_fd() as usize + 1,
+        frontend: match socket.owner {
+            Owner::Frontend { proxy, .. } => proxy + 1,
+            Owner::Cli { .. } => usize::MAX,
+            Owner::Forward { section, .. } => usize::MAX - 1 - section,
+            Owner::Peers { section, .. } => usize::MAX / 2 - section,
+        },
+        listener: socket.at + 1,
+    };
+    trace::opened(&shared, || traced);
     match socket.owner {
         Owner::Forward { section, bind } => {
             transport.apply_client_options(&ClientOptions {
@@ -609,6 +623,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             spawn_local(async move {
                 crate::log::receive::connection(shared.clone(), section, bind, transport, source)
                     .await;
+                trace::closed(&shared, || traced);
                 drop(slot);
             });
         }
@@ -621,6 +636,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             });
             spawn_local(async move {
                 crate::peers::serve(shared, section, bind, transport).await;
+                trace::closed(&slot.shared, || traced);
                 drop(slot);
             });
         }
@@ -632,6 +648,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                     () = cli::run(shared, bind, socket.at, peer.inet(), transport) => {}
                     () = hard_stopped() => {}
                 }
+                trace::closed(&slot.shared, || traced);
                 drop(slot);
             });
         }
@@ -691,6 +708,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 if first.is_pending() {
                     run.await;
                 }
+                trace::closed(&slot.shared, || traced);
                 drop(slot);
             });
         }

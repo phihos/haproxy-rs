@@ -71,6 +71,7 @@ mod tcp;
 #[cfg(test)]
 mod tests;
 pub mod tls;
+mod trace;
 mod usermsgs;
 
 use hap_core::netns::Netns;
@@ -246,6 +247,8 @@ pub struct Setup {
 /// proxies.
 #[derive(Debug, Default)]
 pub struct LogSections {
+    /// The `traces` sections and `-dt`.
+    pub traces: hap_config::sections::traces::Traces,
     /// All sinks in the order they were named.
     pub sinks: hap_config::sections::ring::Sinks,
     pub rings: Vec<hap_config::sections::ring::Ring>,

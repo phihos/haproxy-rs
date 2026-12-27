@@ -310,19 +310,7 @@ fn trace_statements() {
     let mine = traces.settings[0].sink.expect("a sink");
     let sink = &parser.proxies.sample.sinks.list()[mine];
     assert_eq!(sink.description, b"parsing [t.cfg:2] : traces");
-    let [setting] = parser.unserved.settings() else {
-        panic!("one setting");
-    };
-    assert_eq!(
-        (setting.keyword.as_slice(), setting.line),
-        (&b"trace"[..], 5)
-    );
-    assert!(
-        accepted("traces\n trace h1 start now\n trace 0\n")
-            .unserved
-            .settings()
-            .is_empty()
-    );
+    assert!(parser.unserved.settings().is_empty());
     says(
         "traces",
         &[

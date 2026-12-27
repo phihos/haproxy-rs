@@ -16,7 +16,7 @@ mod startup;
 mod threads;
 mod topology;
 
-use hap_config::sections::traces;
+use hap_config::sections::traces::{CommandError, Traces};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, stderr, stdout};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -263,7 +263,7 @@ fn start(
     }
     // Only of a configuration read without a fault, and by the worker of a
     // master.
-    if let Some(code) = check_traces(&options.traces, diag) {
+    if let Some(code) = start_traces(&options.traces, &mut parser.sections.traces, diag) {
         return code;
     }
     diag.prefix = None;
@@ -280,15 +280,15 @@ fn start(
 
 /// `trace_parse_cmds()`: the `-dt` arguments are read after the configuration,
 /// and the first which is not taken ends the process with the returned status.
-fn check_traces(specs: &[Vec<u8>], diag: &mut Diagnostics) -> Option<u8> {
+fn start_traces(specs: &[Vec<u8>], traces: &mut Traces, diag: &mut Diagnostics) -> Option<u8> {
     for spec in specs {
-        match traces::check_command(spec) {
+        match traces.command(spec) {
             Ok(()) => {}
-            Err(traces::CommandError::Help(text)) => {
+            Err(CommandError::Help(text)) => {
                 diag.print_out(format!("{text}\n"));
                 return Some(0);
             }
-            Err(traces::CommandError::Unknown(why)) => {
+            Err(CommandError::Unknown(why)) => {
                 diag.alert([&b"-dt: "[..], &why, b"."].concat());
                 return Some(1);
             }
@@ -447,11 +447,6 @@ fn finish(
     if options.dump_config.is_some() {
         return 0;
     }
-    // Nothing writes traces yet.
-    if !options.traces.is_empty() {
-        diag.alert("-dt is not implemented yet");
-        return 1;
-    }
     if !parser.post_check(diag) {
         return 1;
     }
@@ -476,6 +471,7 @@ fn finish(
         caches: std::mem::take(&mut parser.sections.caches.list),
         fcgi_apps: std::mem::take(&mut parser.sections.fcgi_apps),
         acme: std::mem::take(&mut parser.sections.acme.list),
+        traces: std::mem::take(&mut parser.sections.traces),
         rings: std::mem::take(&mut parser.sections.rings.list),
         forwards: std::mem::take(&mut parser.sections.log_forwards.list),
         log_profiles: std::mem::take(&mut parser.sections.log_profiles.list),

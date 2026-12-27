@@ -304,7 +304,6 @@ impl Parser {
             self.global.hardening_trusted,
             self.global.hardening_untrusted,
         ) = self.sections.hardening.presets();
-        self.sections.traces.report_unserved(&mut self.unserved);
         // C: a pre-check, which every configuration goes through.
         let gai = self.global.getaddrinfo;
         self.sections

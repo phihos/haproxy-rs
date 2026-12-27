@@ -229,6 +229,8 @@ pub(crate) struct Logs {
     host: Option<Vec<u8>>,
     /// The event sinks `debug` writes to and `show events` reads.
     pub sinks: Sinks,
+    /// The traces, which write to those.
+    pub trace: crate::trace::Tracer,
     /// The servers of the rings.
     pub forwarders: Vec<forward::Forwarder>,
     /// The `log-forward` sections.
@@ -314,6 +316,7 @@ impl Logs {
             rules: RwLock::default(),
             shared: OnceLock::new(),
             sinks,
+            trace: crate::trace::Tracer::new(std::mem::take(&mut sections.traces)),
             size: longest,
             tag: global.log_tag.clone().unwrap_or_else(program_name),
             host: global.log_send_hostname.clone(),

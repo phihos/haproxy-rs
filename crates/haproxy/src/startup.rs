@@ -56,6 +56,8 @@ pub struct Start<'a> {
     pub fcgi_apps: hap_config::sections::fcgi_app::FcgiApps,
     /// The `acme` sections.
     pub acme: Vec<hap_config::sections::acme::AcmeSection>,
+    /// The `traces` sections and `-dt`.
+    pub traces: hap_config::sections::traces::Traces,
     /// The `ring` sections.
     pub rings: Vec<hap_config::sections::ring::Ring>,
     pub forwards: Vec<hap_config::sections::log_forward::LogForward>,
@@ -89,6 +91,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let booting = std::time::Instant::now();
     let mut post_mortem = postmortem::Boot::take();
     let Start {
+        traces,
         invoked,
         program,
         options,
@@ -505,6 +508,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     hap_sample::pattern::number_files(&patterns);
     let default_filters = proxies.default_filters();
     let log_sections = hap_proxy::LogSections {
+        traces,
         sinks: std::mem::take(&mut proxies.sample.sinks),
         rings,
         forwards,

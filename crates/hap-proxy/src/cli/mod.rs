@@ -32,6 +32,7 @@ pub(crate) use servers::weight;
 pub(crate) mod ssl;
 pub(crate) mod stats;
 pub(crate) mod tables;
+mod trace;
 mod vars;
 mod wait;
 

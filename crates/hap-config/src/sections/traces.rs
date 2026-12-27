@@ -1,6 +1,7 @@
-//! `traces` sections. The statements are checked and remembered; no traces
-//! are produced yet, so a source that would be started is not served.
-//! C: trace.c: cfg_parse_traces(), _trace_parse_statement()
+//! The trace sources, what `trace` statements make of them and the argument of
+//! `-dt`. The sections `traces` and the command line interface share this; the
+//! runtime writes the traces.
+//! C: trace.c: cfg_parse_traces(), _trace_parse_statement(), trace_parse_cmd()
 
 use hap_core::msg;
 mod sources;
@@ -11,7 +12,6 @@ use super::too_many_args;
 use crate::diag::ErrorCode;
 use crate::parse::{Context, Section, Statement};
 use crate::sections::ring::Sinks;
-use crate::unserved::Unserved;
 
 pub const SECTION: Section = Section {
     name: "traces",
@@ -83,6 +83,9 @@ pub struct Source {
     pub events: &'static [(&'static str, &'static str)],
 }
 
+/// The number of the sink `stderr` among the built-in ones.
+const STDERR: usize = 1;
+
 const LEVELS: [(&str, &str); 6] = [
     ("error", "report errors"),
     ("user", "also information useful to the end user"),
@@ -126,8 +129,8 @@ pub struct Settings {
     pub follow: Option<usize>,
     /// The events of [`Events`], one bit per event.
     pub events: [u64; 4],
-    /// The line that started it.
-    started: Option<(Vec<u8>, u32)>,
+    /// What the source is locked on now (`lockon_ptr`), 0 for nothing.
+    pub locked: usize,
 }
 
 impl Default for Settings {
@@ -140,13 +143,13 @@ impl Default for Settings {
             lock: None,
             follow: None,
             events: [u64::MAX, 0, 0, 0],
-            started: None,
+            locked: 0,
         }
     }
 }
 
-/// The trace settings of a configuration.
-#[derive(Debug)]
+/// The trace settings of a configuration, and of the running process.
+#[derive(Debug, Clone)]
 pub struct Traces {
     /// In the order of [`Traces::sources`].
     pub settings: Vec<Settings>,
@@ -164,10 +167,45 @@ impl Default for Traces {
 }
 
 /// What a statement says, if anything.
-enum Said {
+#[derive(Debug, PartialEq, Eq)]
+pub enum Said {
     Notice(Vec<u8>),
     Warning(Vec<u8>),
     Error(Vec<u8>),
+}
+
+/// The sinks as `sink` sees them: those of a configuration which is being
+/// read, or those of the running process.
+pub trait SinkNames {
+    /// The sink `name`, or what to say if there is none.
+    fn choose(&mut self, name: &[u8]) -> Result<usize, Vec<u8>>;
+    /// The names and descriptions, in the order of their numbers.
+    fn listed(&self) -> Vec<(&[u8], &[u8])>;
+    /// What follows the list.
+    fn remark(&self) -> &'static str {
+        ""
+    }
+}
+
+/// While the configuration is read, a sink may be named before it is defined.
+struct Declaring<'a> {
+    sinks: &'a mut Sinks,
+    place: (&'a [u8], u32),
+}
+
+impl SinkNames for Declaring<'_> {
+    fn choose(&mut self, name: &[u8]) -> Result<usize, Vec<u8>> {
+        Ok(self.sinks.find_or_declare(name, b"traces", self.place))
+    }
+
+    fn listed(&self) -> Vec<(&[u8], &[u8])> {
+        let list = self.sinks.list().iter();
+        list.map(|s| (&s.name[..], &s.description[..])).collect()
+    }
+
+    fn remark(&self) -> &'static str {
+        "(forward-declared sinks are not displayed here!)\n"
+    }
 }
 
 fn warning(text: Vec<u8>) -> Option<Said> {
@@ -193,14 +231,9 @@ impl Traces {
         sources::SOURCES
     }
 
-    pub(crate) fn report_unserved(&self, unserved: &mut Unserved) {
-        for settings in &self.settings {
-            if let Some((file, line)) = &settings.started
-                && settings.run != Run::Stopped
-            {
-                unserved.add(b"trace", file, *line);
-            }
-        }
+    /// The position of the source `name` or whose alias it is.
+    pub fn find(name: &[u8]) -> Option<usize> {
+        find_source(name)
     }
 
     /// Lists the sources with their states.
@@ -217,14 +250,14 @@ impl Traces {
         }
     }
 
-    /// One `trace` statement; `args` are the words from `trace` on.
-    fn statement(
+    /// One `trace` statement; `arg` gives the words from `trace` on, empty
+    /// past the last.
+    pub fn statement<'a>(
         &mut self,
-        args: &Statement,
-        place: (&[u8], u32),
-        sinks: &mut Sinks,
+        arg: impl Fn(usize) -> &'a [u8],
+        sinks: &mut dyn SinkNames,
     ) -> Option<Said> {
-        let name = args.arg(1);
+        let name = arg(1);
         if name.is_empty() {
             let mut out =
                 "Supported trace sources and states (.=stopped, w=waiting, R=running) :\n\
@@ -248,7 +281,7 @@ impl Traces {
                 None => return error(&[b"No such trace source '", name, b"'"]),
             },
         };
-        if args.arg(2).is_empty() {
+        if arg(2).is_empty() {
             return warning(
                 b"Supported commands:\n\
                  \x20 event     : list/enable/disable source-specific event reporting\n\
@@ -264,22 +297,22 @@ impl Traces {
             );
         }
         for at in (2..).step_by(2) {
-            let command = args.arg(at);
+            let command = arg(at);
             if command.is_empty() {
                 break;
             }
-            let value = args.arg(at + 1);
+            let value = arg(at + 1);
             let said = match command {
                 b"follow" => self.follow(source, value),
-                b"sink" => self.sink(source, value, place, sinks),
+                b"sink" => self.sink(source, value, sinks),
                 b"level" => self.level(source, value),
                 _ => match source {
                     None => error(&[b"'", command, b"' not applicable to meta-source 'all'"]),
                     Some(source) => match command {
-                        b"event" => self.events(source, Events::Report, value, place),
-                        b"pause" => self.events(source, Events::Pause, value, place),
-                        b"start" => self.events(source, Events::Start, value, place),
-                        b"stop" => self.events(source, Events::Stop, value, place),
+                        b"event" => self.events(source, Events::Report, value),
+                        b"pause" => self.events(source, Events::Pause, value),
+                        b"start" => self.events(source, Events::Start, value),
+                        b"stop" => self.events(source, Events::Stop, value),
                         b"lock" => self.lock(source, value),
                         b"verbosity" => self.verbosity(source, value),
                         _ => error(&[b"Unknown trace keyword '", command, b"'"]),
@@ -330,13 +363,7 @@ impl Traces {
         None
     }
 
-    fn events(
-        &mut self,
-        source: usize,
-        kind: Events,
-        value: &[u8],
-        place: (&[u8], u32),
-    ) -> Option<Said> {
+    fn events(&mut self, source: usize, kind: Events, value: &[u8]) -> Option<Said> {
         let described = &sources::SOURCES[source];
         let prefix = value.iter().take_while(|c| b"!-+".contains(c)).count();
         // The last prefix decides.
@@ -368,11 +395,13 @@ impl Traces {
             }
             return warning(out);
         }
-        // Waiting and running sources remember the line that woke them up.
         let was_stopped = settings.run == Run::Stopped;
         match name {
             b"now" if kind != Events::Report => {
                 settings.events[index] = 0;
+                if kind != Events::Start {
+                    settings.locked = 0;
+                }
                 settings.run = match kind {
                     Events::Pause => Run::Waiting,
                     Events::Start => Run::Running,
@@ -404,9 +433,6 @@ impl Traces {
                 }
             }
         }
-        if was_stopped && settings.run != Run::Stopped {
-            settings.started = Some((place.0.to_vec(), place.1));
-        }
         None
     }
 
@@ -414,16 +440,14 @@ impl Traces {
         &mut self,
         source: Option<usize>,
         value: &[u8],
-        place: (&[u8], u32),
-        sinks: &mut Sinks,
+        sinks: &mut dyn SinkNames,
     ) -> Option<Said> {
         let current = source.and_then(|s| self.settings[s].sink);
         if value.is_empty() {
             let name = source.map_or("all", |s| sources::SOURCES[s].name);
             let mut out = msg!("Supported sinks for source {} (*=current):\n", name);
             out.extend(msg!("  {} none       : no sink\n", mark(current.is_none())));
-            for (at, sink) in sinks.list().iter().enumerate() {
-                let (name, desc) = (&sink.name[..], &sink.description[..]);
+            for (at, (name, desc)) in sinks.listed().into_iter().enumerate() {
                 out.extend(msg!("  {} ", mark(current == Some(at))));
                 out.extend_from_slice(name);
                 out.resize(out.len() + 10usize.saturating_sub(name.len()), b' ');
@@ -431,13 +455,16 @@ impl Traces {
                 out.extend_from_slice(desc);
                 out.push(b'\n');
             }
-            out.extend_from_slice(b"(forward-declared sinks are not displayed here!)\n");
+            out.extend_from_slice(sinks.remark().as_bytes());
             return Some(Said::Warning(out));
         }
         let sink = if value == b"none" {
             None
         } else {
-            Some(sinks.find_or_declare(value, b"traces", place))
+            match sinks.choose(value) {
+                Ok(sink) => Some(sink),
+                Err(why) => return Some(Said::Error(why)),
+            }
         };
         match source {
             Some(source) => self.settings[source].sink = sink,
@@ -528,6 +555,7 @@ impl Traces {
             return error(&[b"Unsupported lock-on criterion '", value, b"'"]);
         };
         settings.lock = (word != "nothing").then_some(word);
+        settings.locked = 0;
         None
     }
 
@@ -598,66 +626,98 @@ const COMMAND_HELP: &str = concat!(
     "-dt quic::clean,qmux::minimal\n    activate both QUIC transport and MUX traces on error level with their custom verbosity\n",
 );
 
-/// Whether `-dt <spec>` is taken: a list of `source:level:verbosity`, where
-/// each part may be empty. C: trace.c: trace_parse_cmd()
-pub fn check_command(spec: &[u8]) -> Result<(), CommandError> {
-    if spec == b"help" {
-        return Err(CommandError::Help(COMMAND_HELP));
-    }
-    let unknown = |parts: &[&[u8]]| Err(CommandError::Unknown(parts.concat()));
-    for entry in spec.split(|&c| c == b',').filter(|e| !e.is_empty()) {
-        let mut fields = entry.splitn(3, |&c| c == b':');
-        let name = fields.next().unwrap_or_default();
-        let source = match name {
-            b"" | b"all" => None,
-            _ => match find_source(name) {
-                Some(source) => Some(&sources::SOURCES[source]),
-                None => return unknown(&[b"unknown trace source '", name, b"'"]),
-            },
-        };
-        let level = fields.next().unwrap_or_default();
-        if !level.is_empty() && !LEVELS.iter().any(|(name, _)| name.as_bytes() == level) {
-            return unknown(&[
-                b"no such trace level '",
-                level,
-                b"', available levels are 'error', 'user', 'proto', 'state', 'data', and \
-                  'developer'",
-            ]);
+impl Traces {
+    /// Takes `-dt <spec>`: a list of `source:level:verbosity`, where each part
+    /// may be empty. What it starts writes to `stderr`. C: trace_parse_cmd()
+    pub fn command(&mut self, spec: &[u8]) -> Result<(), CommandError> {
+        if spec == b"help" {
+            return Err(CommandError::Help(COMMAND_HELP));
         }
-        let Some(verbosity) = fields.next().filter(|v| !v.is_empty()) else {
-            continue;
-        };
-        if verbosity.contains(&b':') {
-            return unknown(&[b"too many colon separators in trace definition"]);
+        if spec.is_empty() {
+            self.activate(None, 0, 1);
+            return Ok(());
         }
-        if verbosity == b"quiet" {
-            continue;
-        }
-        let Some(source) = source else {
-            return unknown(&[b"trace source must be specified for verbosity other than 'quiet'"]);
-        };
-        let names = source.verbosities;
-        let found = match names.is_empty() {
-            true => verbosity == b"default",
-            false => names.iter().any(|(n, _)| n.as_bytes() == verbosity),
-        };
-        if !found {
-            let mut list = String::new();
-            for (at, (known, _)) in names.iter().enumerate() {
-                let and = if at + 1 == names.len() { "and " } else { "" };
-                list.push_str(&format!(", {and}'{known}'"));
+        let unknown = |parts: &[&[u8]]| Err(CommandError::Unknown(parts.concat()));
+        for entry in spec.split(|&c| c == b',').filter(|e| !e.is_empty()) {
+            let mut fields = entry.splitn(3, |&c| c == b':');
+            let name = fields.next().unwrap_or_default();
+            let source = match name {
+                b"" | b"all" => None,
+                _ => match find_source(name) {
+                    Some(source) => Some(source),
+                    None => return unknown(&[b"unknown trace source '", name, b"'"]),
+                },
+            };
+            let level = fields.next().unwrap_or_default();
+            let level = match LEVELS.iter().position(|(n, _)| n.as_bytes() == level) {
+                Some(level) => level,
+                None if level.is_empty() => 0,
+                None => {
+                    return unknown(&[
+                        b"no such trace level '",
+                        level,
+                        b"', available levels are 'error', 'user', 'proto', 'state', 'data', and \
+                          'developer'",
+                    ]);
+                }
+            };
+            let Some(verbosity) = fields.next().filter(|v| !v.is_empty()) else {
+                self.activate(source, level, 1);
+                continue;
+            };
+            if verbosity.contains(&b':') {
+                return unknown(&[b"too many colon separators in trace definition"]);
             }
-            return unknown(&[
-                b"no such trace verbosity '",
-                verbosity,
-                b"' for source '",
-                name,
-                b"', available verbosities for this source are: 'quiet'",
-                list.as_bytes(),
-            ]);
+            if verbosity == b"quiet" {
+                self.activate(source, level, 0);
+                continue;
+            }
+            let Some(at) = source else {
+                return unknown(&[
+                    b"trace source must be specified for verbosity other than 'quiet'",
+                ]);
+            };
+            let names = sources::SOURCES[at].verbosities;
+            let found = match names.is_empty() {
+                true => (verbosity == b"default").then_some(1),
+                false => names
+                    .iter()
+                    .position(|(n, _)| n.as_bytes() == verbosity)
+                    .map(|found| found + 1),
+            };
+            let Some(found) = found else {
+                let mut list = String::new();
+                for (at, (known, _)) in names.iter().enumerate() {
+                    let and = if at + 1 == names.len() { "and " } else { "" };
+                    list.push_str(&format!(", {and}'{known}'"));
+                }
+                return unknown(&[
+                    b"no such trace verbosity '",
+                    verbosity,
+                    b"' for source '",
+                    name,
+                    b"', available verbosities for this source are: 'quiet'",
+                    list.as_bytes(),
+                ]);
+            };
+            self.activate(source, level, found);
+        }
+        Ok(())
+    }
+
+    /// Sets up one source, or all, as `-dt` does: events and `follow` stay.
+    fn activate(&mut self, source: Option<usize>, level: usize, verbosity: usize) {
+        for (at, settings) in self.settings.iter_mut().enumerate() {
+            if source.is_none_or(|source| source == at) {
+                settings.run = Run::Running;
+                settings.level = level;
+                settings.verbosity = verbosity;
+                settings.sink = Some(STDERR);
+                settings.lock = None;
+                settings.locked = 0;
+            }
         }
     }
-    Ok(())
 }
 
 fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
@@ -670,7 +730,9 @@ fn parse(context: &mut Context, statement: &Statement) -> ErrorCode {
     }
     let place = (context.file, context.line);
     let sinks = &mut context.proxies.sample.sinks;
-    match context.sections.traces.statement(statement, place, sinks) {
+    let mut sinks = Declaring { sinks, place };
+    let words = |at| statement.arg(at);
+    match context.sections.traces.statement(words, &mut sinks) {
         None => {}
         // Notices and warnings do not count as warnings of the section.
         Some(Said::Notice(text)) => {
@@ -712,7 +774,7 @@ mod tests {
     use super::*;
 
     fn said(spec: &str) -> String {
-        match check_command(spec.as_bytes()) {
+        match Traces::default().command(spec.as_bytes()) {
             Ok(()) => String::new(),
             Err(CommandError::Unknown(text)) => String::from_utf8_lossy(&text).into_owned(),
             Err(CommandError::Help(_)) => "help".into(),
@@ -743,5 +805,21 @@ mod tests {
             "too many colon separators in trace definition"
         );
         assert!(said("h1:user:zz").ends_with(", 'advanced', and 'complete'"));
+    }
+
+    #[test]
+    fn command_line_starts_sources() {
+        let mut traces = Traces::default();
+        traces.command(b"h1:data:clean,session").expect("taken");
+        let of = |name: &[u8]| &traces.settings[Traces::find(name).expect("source")];
+        let h1 = of(b"h1");
+        assert_eq!((h1.run, h1.level, h1.verbosity), (Run::Running, 4, 1));
+        assert_eq!(h1.sink, Some(1));
+        assert_eq!(of(b"session").level, 0);
+        assert_eq!(of(b"h2").run, Run::Stopped);
+        traces.command(b",").expect("taken");
+        assert_eq!(traces.settings[0].run, Run::Stopped);
+        traces.command(b"").expect("taken");
+        assert_eq!(traces.settings[0].run, Run::Running);
     }
 }
