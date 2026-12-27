@@ -36,6 +36,16 @@ the proxy ended it (answer, silence, close, FIN, garbage, failed verification, v
 `inter`, `timeout check`, `connect` and `server`. In C the check's deadline is set at each connect step and never
 renewed by what is read or written.
 
+## `check-reuse-pool`, `show activity` and checks by thread
+
+- `scripts/cases_reuse_random.py` (`SEED=1 N=80`) puts random reuse settings in front of HTTP/1 and HTTP/2 servers, with
+  traffic over the same pool. Which thread keeps an idle connection is chance in both, so cases which ask
+  `show servers conn` set `nbthread 1` (the default here is 4).
+- The `check_started`, `check_running` and `check_active` rows of `show activity` show which checks hold a turn under
+  `tune.max-checks-per-thread`. Where a check runs is chance in C: compare totals and rates, over several runs.
+- A QUIC server's HTTP check sends its request in C; a test server refuses one without a `host` header, which reads as
+  "Socket error". Give `http-check send hdr host a` before concluding anything from a check over QUIC.
+
 ## `observe` and how server connections end
 
 `scripts/observe_random.py SEED CASES` puts random `observe`/`retries`/`retry-on`/`on-error` settings in front of a
