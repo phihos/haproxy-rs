@@ -55,10 +55,13 @@ use crate::server::tls::Attempt;
 
 pub(crate) type Link = Rc<RefCell<Conn>>;
 
+/// A token, and the revision of the server which gave it.
+type Token = (u32, Vec<u8>);
+
 thread_local! {
     /// The token each server has given for the next connection to it
     /// (`srv->per_thr[].quic_retry_token`): one for a server.
-    static TOKENS: RefCell<HashMap<(usize, usize), (u32, Vec<u8>)>> = RefCell::default();
+    static TOKENS: RefCell<HashMap<(usize, usize), Token>> = RefCell::default();
 }
 
 /// Tells the server of `place` from one which was deleted from the same slot.

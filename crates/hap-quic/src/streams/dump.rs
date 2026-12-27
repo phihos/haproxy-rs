@@ -98,7 +98,7 @@ impl Mux {
             flags,
             state: stream.state,
             attached: stream.attached,
-            received: (!uni || !local).then(|| Received {
+            received: (!uni || !local).then_some(Received {
                 buffers: Buffers {
                     count: stream.buffers.len(),
                     most: stream.buffers_most,
@@ -106,7 +106,7 @@ impl Mux {
                 },
                 offset: stream.offset,
             }),
-            sent: (!uni || local).then(|| Sent {
+            sent: (!uni || local).then_some(Sent {
                 buffers: self.sent_buffers(id),
                 real: stream.credit.real,
                 soft: stream.credit.soft,
