@@ -244,3 +244,16 @@ its own. What to know:
 - A process started as root has changed its root directory (`no-auto-chroot` keeps it): nothing in `/proc` or `/dev`
   can be opened at run time. Test what a command reads with the default, as the reference does.
 - `debug counters all` lists every `BUG_ON` of C; only the sites of the `debug dev` commands exist here.
+
+## The watchdog
+
+To block a thread on purpose (`crates/hap-proxy/src/watchdog`):
+
+- `echo "expert-mode on; debug dev loop 3000" | socat -t 8 - <socket>`: without `-t` socat leaves after half a second
+  and the script kills the process before its end. `loop N warn` only warns, `delay N` sleeps and is not warned of.
+- From Lua use a sample fetch, which cannot yield: an action, service or task yields every `tune.lua.forced-yield`
+  instructions and is never warned of. `tune.lua.burst-timeout 0` lets a fetch run to the panic (the default ends it
+  at one second). `os.clock()` is the time of the whole process, so use `nbthread 1` when its length matters.
+- A task longer than `warn-blocked-traffic-after` but under twice that is warned of only if it spans two ticks, so
+  compare how many of many requests are, not whether one is.
+- `grep -a`: the reference's dump holds bytes which are no text.
