@@ -226,10 +226,12 @@ impl hap_sample::Context for Stream<'_> {
 
     fn connection_error(&self) -> Option<ConnectionError> {
         // A handshake which early data had overtaken may fail under a stream.
-        // While it goes on there is no error to tell (`CO_FL_WAIT_XPRT`).
+        // While it goes on over TCP there is no error to tell
+        // (`CO_FL_WAIT_XPRT`, which a QUIC connection does not have).
+        let quic = matches!(self.session.mux, crate::session::ClientMux::Quic(..));
         let code = match self.session.early.as_deref() {
             Some(early) if early.has_failed() => ErrorCode::SslHandshake,
-            Some(early) if !early.is_complete() => return None,
+            Some(early) if !early.is_complete() && !quic => return None,
             _ => ErrorCode::None,
         };
         Some(crate::log::connection_error(code))
