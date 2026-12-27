@@ -13,4 +13,7 @@ Left by frontend-threads.
 3. `nice 0` on a `stats socket` line shows -64 in `show sess all`, 0 in C.
 4. On a machine with several nodes C's master binds itself to the usable processors; ours does not (made-up trees only so far).
 From connect-rest: around the idle timeout C kept the sockets of QUIC connections to servers slightly longer in one run; not looked at. IPv6 `source` and `usesrc` towards QUIC servers have no unit test (this machine has no IPv6).
+Left by quic-observe. `alpn hq-interop` without h3 to servers refuses the start. `show quic`: `txb=` and `tx=[..]` count one buffer fewer, sockfull, sendtoerr, sendtounknerr and migrdone are never counted (columns of `show stat` too), `pacing int_sent` is 0, of the `qcc` flags only the backend's is set, the preferred address was not compared.
+quic_transp_err_* counts once a connection, C once a frame; parse drops are added when the connection goes, C adds them at once. %t and %tr of a `quic-initial` do-log: C `00/Jan/1900`, ours `01/Jan/1970`. %U of a denied POST of 200 kB: about 12086 in C, 15600 in ours.
+Not checked: `CH--` of a client silent before its request, SETTINGS before CONNECTION_CLOSE with a glitches-threshold of 1, SD-- against ---- with tune.quic.fe.stream.max-total, whether H3_REQUEST_REJECTED is tried again, over QMux `show sess`, a server which aborts in the middle and invalid header names (SH or PH), leak.py for each way of ending with `show quic` running.
 """

@@ -1,0 +1,14 @@
+title = "Traces of check, applet, peers, ssl and acme, and the sessions still missing"
+status = "ready"
+priority = 13
+depends_on = ["traces"]
+touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/acme/", "crates/hap-proxy/src/tls/"]
+subsystems = []
+upstream = ["src/check.c (143 calls), src/applet.c (56), src/peers.c (167), src/ssl_sock.c (120), src/acme.c (19), src/session.c"]
+vtc = []
+details = """
+The sources check, applet, peers, ssl (rustls hides many steps: those we can see) and acme; source session for the sessions of QUIC, checks, internal applets, `set var` of the CLI and reverse HTTP. `haterm` never writes in C.
+How: follow `trace/session.rs`: ask `shared.logs.trace.on(SOURCE)` first, then `trace::write()` with a `Place` and a `Context`. Add each source to `Traces::WRITTEN` and to WRITTEN of compare-logs' traces.py. `TRACE_ENTER`/`TRACE_LEAVE` without arguments get an empty context, which matters for `lock`.
+Users can rely on the front of a line, the texts of the levels error, user, proto and state, and the status lines of the verbosities clean and simple: those must be the same lines in the same order. Function names and line numbers of the developer level are constants: copy them where ours has the same step. Pointers cannot match.
+A source which is off costs one load, no more: measure instructions per request before and after.
+"""

@@ -1,5 +1,6 @@
 title = "Traces: what the sources write"
-status = "ready"
+status = "superseded"
+note = "trace-h1 trace-h2 trace-services trace-quic"
 priority = 13
 depends_on = ["traces"]
 touches = ["crates/hap-proxy/src/trace/"]

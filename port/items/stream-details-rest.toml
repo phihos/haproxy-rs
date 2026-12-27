@@ -58,4 +58,5 @@ From the running proxy's sample: compare-logs log_profile.py seed 45291201, repe
 Left by status-101. A real `101` upgrade whose status a rule changes: C logs `CD` (`sD` while idle), counts the bytes of the tunnel and keeps the HTTP/1 client connection, ours ends `----`. Statuses 1xx set by a rule, HTTP/1 client: behind a `101` ended by close, C counts the bytes
 of a pipelined request as uploaded (65 against 38); with `Connection: upgrade` and a pipelined request C logs nothing within 2.5 s, ours `CD`; with `tune.disable-fast-forward`, data and FIN together: C `----`, ours `CD`; with `filter trace quiet` and a close: C `101 CD`, ours sends the head and logs nothing.
 A client which has half-closed and a server which answers `100 Continue` at once: ours forwarded it in 2 of 10 runs, C in none of 10. Not tried there: input split at every byte, `maxconn` used up, HTTP/3 clients which close half or stall.
+From quic-observe: `res.ver` at log time is `-` in ours for every protocol, 1.1 (or 3.0) in C: keep the response's version as `client_version` is kept. An interim response to an HTTP/1.0 request over hq-interop: C 502 PH--, ours passes the final one.
 """
