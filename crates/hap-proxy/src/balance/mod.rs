@@ -106,6 +106,8 @@ struct Member {
     /// The effective weight it last had (`cur_eweight`), which `sticky` has
     /// apart from the configured one.
     current: u32,
+    /// It left in its slowstart, so it still shows that part.
+    kept: bool,
 }
 
 #[derive(Debug)]
@@ -333,6 +335,7 @@ impl Balancer {
                 id: server.id,
                 before: if weight != 0 { *class } else { 0 },
                 current: if sticky { 1 } else { weight },
+                kept: false,
             });
             *class = class.wrapping_add(weight);
         }
@@ -421,6 +424,7 @@ impl Balancer {
             id: server.id,
             before: 0,
             current: u32::from(matches!(self.algorithm, Algorithm::Sticky)),
+            kept: false,
         });
         match &mut members.lookup {
             Lookup::Ring(ring) => {
@@ -477,6 +481,7 @@ impl Balancer {
         let member = &mut members.all[server];
         if usable {
             member.current = new;
+            member.kept = false;
         }
         let (old, backup, id) = (member.weight, member.backup, member.id);
         if old == new {
@@ -900,11 +905,39 @@ impl Balancer {
         if let Some(part) = self.warming_part(server) {
             return part.div_ceil(SCALE) as u16;
         }
+        {
+            let members = self.members.read();
+            let member = &members.all[server];
+            if member.kept {
+                return (member.current * self.divisor).div_ceil(self.scale) as u16;
+            }
+        }
         match self.algorithm {
             // All servers start with 1 under `sticky`.
             Algorithm::Sticky => self.members.read().all[server].current as u16,
             _ => weight,
         }
+    }
+
+    /// The server is, or stays, out of use while in its slowstart. C keeps
+    /// the part of that moment (`cur_eweight`): the one it had, or `starts`
+    /// where it starts to warm while out of use.
+    pub fn keep_part(&self, server: usize, starts: Option<u32>) {
+        if !self.warms_in_parts() {
+            return;
+        }
+        let warming = self.load.is_warming(server);
+        if !warming && starts.is_none() {
+            return;
+        }
+        let mut members = self.members.write();
+        let member = &mut members.all[server];
+        if let (false, Some(part)) = (warming, starts) {
+            member.current = part
+                .saturating_mul(self.scale)
+                .div_ceil(SCALE * self.divisor);
+        }
+        member.kept = true;
     }
 
     /// The effective weight of a server in its slowstart, in sixteenths
@@ -917,6 +950,7 @@ impl Balancer {
     /// A command has given `server` this weight, which it has from now on even
     /// while it may not be chosen.
     pub fn reweighed(&self, server: usize, weight: u16) {
+        self.members.write().all[server].kept = false;
         if matches!(self.algorithm, Algorithm::Sticky) {
             let mut members = self.members.write();
             members.all[server].current = weight.into();

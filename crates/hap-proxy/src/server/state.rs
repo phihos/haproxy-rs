@@ -304,6 +304,10 @@ pub fn totals(proxy: &Proxy, state: &ProxyState) -> Totals {
         None => backup,
     };
     totals.user_weight = totals.weight;
+    // A server in its slowstart counts with the part it has so far.
+    if state.balancer.warms_in_parts() {
+        totals.weight = u64::try_from(state.balancer.total_weight()).unwrap_or(0);
+    }
     // All servers count with weight 1 there until their state is set.
     if let Some(sticky) = state.balancer.sticky_totals() {
         (totals.active, totals.backup) = (sticky.active, sticky.backups);
@@ -656,7 +660,9 @@ pub fn apply(
         &after,
         before.operational == Operational::Stopped,
     );
-    if let Change::Weight(weight) = change {
+    // One which warms has the part `reweigh` computed.
+    if after.warming.is_some() && state.balancer.warms_in_parts() {
+    } else if let Change::Weight(weight) = change {
         state.balancer.reweighed(at, weight);
     } else if before.maint && !after.maint
         || before.drain && !after.drain && !after.maint
@@ -905,6 +911,10 @@ pub fn apply(
 /// Gives the balancer the weight the server now has.
 fn reweigh(state: &ProxyState, at: usize, settings: &Settings, from_down: bool) {
     if !settings.usable() {
+        let starts = settings
+            .warming
+            .and_then(|warming| warming_weight(settings.weight, warming, from_down));
+        state.balancer.keep_part(at, starts);
         state.balancer.update(at, None);
         state.balancer.load().set_warming(at, None);
         return;
