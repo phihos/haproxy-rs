@@ -640,6 +640,18 @@ openings with faults (frontend). A case's `reply` gives the server's frames with
 into one write (whether headers and data arrive in one read shows in the events), and do not
 let `until` fall where two timeouts add up.
 
+Recipes for one server behaviour (a case file of your own, `side="back"`):
+
+- `CLOSE` sends no FIN while the peer's own thread still reads that socket: use `SHUT` for a server which closes.
+- `SHOW=1` prints the reference alone, whatever `OURS` says.
+- A second request on a reused connection needs two clients, one after the other, and a `reply` which answers stream 1
+  well; its `srv_abrt`, `eresp` and `req_tot` differ long before anything else does.
+- `CurrConns` and `scur` alone differing is chance: `SAME=1` shows it too.
+- Whether a `RST_STREAM` reaches the server depends on whether the connection outlives the stream: run a case with
+  `http-reuse always` and `never`, with and without `retry-on`, for a status, a failure and a timeout.
+- Frames written together, a moment apart and 100 ms apart are three different cases: C parses what one read brought
+  before the stream looks, and `%B`, the order of `term_events` and whether a retry is made follow from it.
+
 ## `mode haterm` (no server: the frontend answers)
 
 - `scripts/haterm_random.py SEED CASES` runs random URIs, versions and bodies against one reference and one of ours;
