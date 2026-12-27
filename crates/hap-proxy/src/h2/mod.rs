@@ -266,6 +266,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
         ping.interval.is_some() && client.is_none() && output.is_empty() && demux.buffer.is_empty();
     // Unsent data is not waited for with more.
     let _ = transport.more_flag();
+    let mut made = made;
+    made.haterm = frontend.haterm;
     let link: Link = Rc::new(RefCell::new(made));
     // `session_add_glitch_ctr`: what has been counted of them.
     let mut glitches_counted = 0;

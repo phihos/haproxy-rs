@@ -244,6 +244,8 @@ pub struct H2s {
     /// The client can no longer be heard from: it reset the stream, the
     /// connection failed or closed.
     pub gone: bool,
+    /// A DATA frame of it has been taken, an empty one too.
+    pub data_framed: bool,
     /// Its trailers could not be taken: the message is a bad one.
     pub malformed: bool,
     /// The refusal of its response was never passed on to the stream of the
@@ -375,6 +377,8 @@ pub struct Conn {
     pub idle_start: Instant,
     /// `silent-drop`, with the TTL.
     pub silent_drop: Option<u8>,
+    /// The frontend is in `mode haterm`.
+    pub haterm: bool,
     /// Wakes the task of the connection.
     pub wake: Arc<Notify>,
     /// A stream has seen the end of its life.
@@ -446,6 +450,7 @@ impl Conn {
             decoder: Decoder::new(config.table_size as usize),
             idle_start: Instant::now(),
             silent_drop: None,
+            haterm: false,
             wake: Arc::new(Notify::new()),
             closed_streams: false,
             stream_output: false,

@@ -56,3 +56,11 @@ CASES += [
     case("small-window", settings((4, 3)) + get("/?s=8"), ("wait", 0.3), wu(1, 100)),
     case("half-close", get("/?s=3&t=500"), 0.1, "SHUT", ("wait", 1.0)),
 ]
+
+# A client which half-closes with its request unfinished: C answers 400 where a
+# DATA frame had come, an empty one too, and resets the stream where none had.
+UNFINISHED = headers(1, method="PUT", path="/?F=1&k=1000&G=1&G=0", es=False)
+for name, steps in (("half-close-empty", [UNFINISHED, 0.2, data(1, b""), 0.2]),
+                    ("half-close-data", [UNFINISHED, 0.2, data(1, b"ab")]),
+                    ("half-close-headers", [UNFINISHED, 0.2])):
+    CASES.append(case(name, ("wait", 0.15), settings(ack=True), *steps, "SHUT", ("wait", 0.5)))

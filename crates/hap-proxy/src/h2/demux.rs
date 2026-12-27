@@ -718,6 +718,7 @@ impl Demux {
         conn.received_data(current.left as u32);
         let data = self.buffer[*at..*at + length].to_vec();
         if let Some(stream) = conn.streams.get_mut(&sid) {
+            stream.data_framed = true;
             stream.body_len = stream.body_len.saturating_sub(length as u64);
             if length != 0 {
                 stream.rx.length += length;
@@ -1070,6 +1071,7 @@ impl Demux {
             gone: false,
             malformed,
             unheard: false,
+            data_framed: false,
             behind: false,
             asked: false,
             seen: Default::default(),
