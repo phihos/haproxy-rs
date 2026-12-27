@@ -123,3 +123,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Watchdog (`blocked-traffic`): `warn-blocked-traffic-after` is checked only; ours never warns of a task which blocks a thread and never ends a process for it.
 - `mode haterm` (`haterm-mode`): refused as an unknown mode, with `-c` too.
 - `tune.fd.tables per-thread-group` is accepted, but one table of descriptors is kept (`config-rest`).
+- Peers (`peers-last`): a lesson asked for in the middle of a burst of more than 400 messages can hold more of the entries of that burst than C's, which places what it learns 100 at a time.

@@ -1,0 +1,16 @@
+title = "Peers: lessons in the middle of a burst, and what was not measured"
+status = "ready"
+priority = 11
+depends_on = ["peers-rest"]
+touches = ["crates/hap-proxy/src/peers/", "crates/hap-stick/src/"]
+subsystems = []
+upstream = ["src/stick_table.c: stktable_add_pend_updates()", "src/peers.c: peer_io_handler(), peer_send_teachmsgs()", "src/proxy.c: manage_proxy(), stop_proxy()"]
+vtc = []
+details = """
+Left by peers-rest; tools in compare-peers.
+A resync request behind more than 400 messages of one burst: C's update tasklet places 100 entries per run, so the lesson holds fewer of the burst's (300 of 500, 500 to 1300 of 1500); ours places all at once (398, 777 to 1500). Copy the queue of what waits to be placed.
+hostile.py --tls --split, seed 991: 17 of 150 cases differ in how messages before the close are grouped, C from itself 4. Show whether that follows from reading TLS records one at a time.
+Learning 100,000 entries takes ours 1.5 s now and then: find what waits.
+`shutdown frontend` during `grace`: C still empties that table at the end, ours does not.
+Never measured: memory with many tables and peers over hours of load, a load test, `@!<pid> show table` through a master during a soft stop.
+"""
