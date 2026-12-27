@@ -1,5 +1,5 @@
 title = "The watchdog and the warning about blocked traffic"
-status = "ready"
+status = "active"
 priority = 12
 depends_on = ["process-modes"]
 touches = ["crates/hap-proxy/src/watchdog/"]
