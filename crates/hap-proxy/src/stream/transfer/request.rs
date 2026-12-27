@@ -494,11 +494,7 @@ pub(super) fn max_rewrite(shared: &Shared) -> usize {
 
 /// A QUIC server which has answered and wants no more of the request has
 /// ended it, not only stopped reading.
-pub(super) fn given_up(
-    aborts: bool,
-    reads: bool,
-    progress: &Progress,
-) -> Result<(), UploadError> {
+pub(super) fn given_up(aborts: bool, reads: bool, progress: &Progress) -> Result<(), UploadError> {
     if reads || !aborts {
         return Ok(());
     }

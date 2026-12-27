@@ -2,10 +2,10 @@
 //! `qcc_send_stream()`, `qcc_reset_stream()`, `qcc_abort_stream_read()`,
 //! `qcs_attach_sc()`, `qcm_strm_detach()`, `qcs_destroy()`).
 
-use crate::varint;
 use super::send::Control;
 use super::{Mux, State};
 use crate::error::ConnectionError;
+use crate::varint;
 
 /// What happened to a stream, for [`Mux::poll_event`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
