@@ -1,5 +1,5 @@
 title = "HTTP/2 requests which an error or a reset of the client overtakes, and two SPOE cases"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["sample-unexamined", "filters-ends"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer.rs", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/stream/client.rs", "crates/hap-proxy/src/spop/"]
