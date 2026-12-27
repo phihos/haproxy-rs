@@ -368,6 +368,13 @@ impl Parser {
                 self.unserved.add(keyword.as_bytes(), &file, line);
             }
         }
+        // What `mode haterm` answers is only verified over HTTP/1 and 2.
+        for proxy in self.proxies.list.iter().filter(|p| p.haterm) {
+            for bind in proxy.binds.iter().filter(|b| b.quic_transport) {
+                self.unserved
+                    .add(b"mode haterm over QUIC", &bind.file, bind.line);
+            }
+        }
         // Some expressions are only compiled by the checks.
         let expressions = std::mem::take(&mut self.proxies.sample.unserved);
         self.unserved.append(expressions);

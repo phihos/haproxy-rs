@@ -91,9 +91,6 @@ pub(super) fn mode(line: &mut Line) -> Outcome {
     let haterm = value == b"haterm";
     line.proxy.mode = mode;
     line.proxy.haterm = haterm;
-    if haterm {
-        line.context.not_served(b"mode haterm");
-    }
     line.proxy.explicit_mode |= line.proxy.caps.contains(Caps::DEF);
     Ok(())
 }

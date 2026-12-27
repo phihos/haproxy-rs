@@ -596,3 +596,11 @@ connections take from `tune.streams-elasticity`.
 - A peer must not acknowledge SETTINGS it was not sent; `bind rhttp@` needs `expose-experimental-directives`.
 
 After any change of how much is read or when a buffer counts as full, `scripts/full_buffer.py <ours>`: heads, targets, trailers and chunk lines around 16 kB from both sides. A read with no room waits for ever unless the parser refuses at the same size.
+
+## `mode haterm` (no server: the frontend answers)
+
+- `scripts/haterm_random.py SEED CASES` runs random URIs, versions and bodies against one reference and one of ours;
+  `BOTH=ref` first. What differs between two runs of the reference: the pauses of `?p=`, how two responses share a
+  `recv`, and whether a half-close is seen while `?t=` waits (repeat such a case before believing it).
+- `scripts/h2frames.py scripts/cases_haterm_h2.py` for HTTP/2; the times are masked there. DATA frame boundaries of
+  large bodies differ and are not a finding.

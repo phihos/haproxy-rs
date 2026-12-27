@@ -179,7 +179,12 @@ def show(ft, flags, sid, payload):
     name = NAMES[ft] if ft < len(NAMES) else "type%d" % ft
     text = "%s sid=%d flags=%#x len=%d" % (name, sid, flags, len(payload))
     if ft == HEADERS or ft == CONT:
-        text += " " + decode(payload)
+        # The times `mode haterm` reports.
+        fields = decode(payload)
+        plain = re.sub(r"time=\d+ us \(\d+ real\)|x-req=time=\d+ us", "time", fields)
+        if plain != fields:
+            text = re.sub(r" len=\d+", "", text)
+        text += " " + plain
     elif ft == DATA:
         text += " " + (repr(payload) if len(payload) <= 60 else "%r.. sum=%d" % (payload[:20], sum(payload)))
     elif ft == SETTINGS:

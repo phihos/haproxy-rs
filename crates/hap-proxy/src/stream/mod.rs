@@ -297,6 +297,13 @@ impl<'a> Stream<'a> {
     ) -> Stream<'a> {
         let capacity = shared.message_capacity();
         let backend = session.frontend;
+        // What haterm serves is no stream to C, and takes no number.
+        let unused = AtomicU32::new(0);
+        let numbers = if shared.proxies[backend].haterm {
+            &unused
+        } else {
+            numbers
+        };
         let mut record = Record::new(session, numbers);
         record.bytes_in = log::payload(&request);
         let client_is_11 = request
@@ -397,6 +404,16 @@ impl<'a> Stream<'a> {
     /// The request of this multiplexed stream is one which cannot be.
     pub(crate) fn refuse_head(&mut self) {
         self.bad_head = true;
+    }
+
+    /// Whether [`Stream::abandoned_by_client`] was called.
+    pub(crate) fn has_been_abandoned(&self) -> bool {
+        self.client_left
+    }
+
+    /// Whether [`Stream::refuse_head`] was called.
+    pub(crate) fn is_bad_head(&self) -> bool {
+        self.bad_head
     }
 
     /// The client gave up before its request was looked at, with all of it
@@ -555,6 +572,10 @@ impl<'a> Stream<'a> {
 
     /// Runs the stream to its end.
     pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
+        // A `mode haterm` frontend answers by itself: no analyser, no log.
+        if self.shared.proxies[self.session.frontend].haterm {
+            return crate::haterm::serve(self, client).await;
+        }
         // An upgraded stream has been counted and announced already.
         if !self.upgraded {
             self.count_stream(true);

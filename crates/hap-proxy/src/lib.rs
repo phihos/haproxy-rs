@@ -43,6 +43,7 @@ mod fcgi;
 mod filters;
 mod h1;
 mod h2;
+mod haterm;
 mod http_rules;
 mod httpclient;
 mod listener;

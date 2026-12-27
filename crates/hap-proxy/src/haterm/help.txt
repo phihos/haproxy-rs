@@ -1,0 +1,72 @@
+.
+All integer argument values are in the form [digits]*[kmgr] (r=random(0..1)).
+The following arguments are supported to override the default objects :
+ - /? or /?h         show this help.
+ - /?s=<size>        return <size> bytes.
+                     E.g. /?s=20k
+ - /?r=<retcode>     present <retcode> as the HTTP return code.
+                     E.g. /?r=404
+ - /?Q=<code>:<weight>[:<code>:<weight>...]
+                     present one of the <code> return codes, chosen
+                     following the weights, instead of r.
+                     E.g. /?Q=200:95:503:5
+ - /?c=<cache>       set the return as not cacheable if <1.
+                     E.g. /?c=0
+ - /?A=<req-after>   drain the request body after sending the response.
+                     E.g. /?A=1
+ - /?C=<close>       force the response to use close if >0.
+                     E.g. /?C=1
+ - /?K=<keep-alive>  force the response to use keep-alive if >0.
+                     E.g. /?K=1
+ - /?Y=<permille>    force the close for this share in 1/1000 of the
+                     responses (HTTP/1 only).
+                     E.g. /?Y=50 for 5% of the responses
+ - /?a=<bytes>       abort the response after <bytes> bytes of payload
+                     (close, RST_STREAM or RESET_STREAM).
+                     E.g. /?s=1m&a=100k
+ - /?F=<permille>    only abort this share in 1/1000 of the responses
+                     (0 disables).
+                     E.g. /?s=1m&a=100k&F=10 for 1% of the responses
+ - /?G=<enable>      abort the whole connection instead of the response
+                     if >0 (GOAWAY for HTTP/2, CONNECTION_CLOSE for
+                     HTTP/3).
+ - /?t=<time>        wait <time> milliseconds before responding.
+                     E.g. /?t=500
+ - /?T=<time>        wait <time> milliseconds for the share set by X.
+ - /?X=<permille>    share in 1/1000 of the requests waiting T instead of t.
+                     E.g. /?t=5&T=500&X=10 for 1% of the requests at 500 ms
+ - /?d=<form>        spread the response wait as a mean: 0 fixed,
+                     1 exponential, 2 lognormal. The wait results
+                     from t, T, W or l.
+                     E.g. /?t=100&d=1
+ - /?W=<ms>:<weight>[:<ms>:<weight>...]
+                     wait one of the <ms> times, chosen following the
+                     weights, instead of t.
+                     E.g. /?W=1:90:50:9:500:1
+ - /?l=<us>          wait <us> microseconds more for each other request
+                     in progress, all threads together.
+                     E.g. /?t=5&l=200
+ - /?k=<enable>      Enable transfer encoding chunked with only one chunk if >0 (disable fast-forward and splicing).
+ - /?p=<size>        Make pieces no larger than this if >0, with a pause of
+                     0 to 15 ms between them (disable fast-forward and
+                     splicing).
+                     E.g. /?s=64k&p=1k
+ - /?P=<time>        pause <time> milliseconds after responding (delays
+                     the close and the next request of the connection).
+                     E.g. /?P=100
+ - /?b=<bodylen>     <0: send content-length; 0: don't; >0: send this value.
+                     E.g. /?b=0   /?b=100k
+ - /?S=<enable>      Disable use of splice() to send data if <1.
+ - /?R=<enable>      Enable sending random data if >0.
+ - /?e=<enable>      Send an ETag header if >0, made of a hash of the URI
+                     seeded with <enable>.
+ - /?v=<verbose>     Send the X-req and X-rsp headers if >0 (default).
+ - /?B=<maxbody>     Respond once <maxbody> bytes of the request body were
+                     received, the rest is drained after the response.
+                     E.g. /?B=10000
+
+Note that those arguments may be cumulated on one line separated by a set of
+delimiters among [&?,;/] :
+ -  GET /?s=20k&c=1&t=700&K=30r HTTP/1.0
+ -  GET /?r=500?s=0?c=0?t=1000 HTTP/1.0
+
