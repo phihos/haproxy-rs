@@ -5,6 +5,7 @@ use crate::cli::errors as show_errors;
 use crate::filters::Facts;
 use crate::h1::Glitched;
 use crate::h1::{Exchange, response_options, server_modes, write_all};
+use crate::server::handle::Handle;
 use crate::stream::client::{Client, Request, RequestError, Response};
 use crate::stream::phases::Intercept;
 use crate::stream::upstream::{Sink, Source};
@@ -315,7 +316,9 @@ pub(super) async fn forward<C: Client>(
         stream.both(|c| c.failed_responses += 1);
     }
     if let Some(Err(error)) = &response_result {
-        let multiplexed = matches!(server, Server::H2(_));
+        // Not FastCGI's, whose mux counts no error of its own.
+        let multiplexed =
+            matches!(&server, Server::H2(handle) if !matches!(**handle, Handle::Fcgi(_)));
         observe_failure(stream, error, &progress, multiplexed);
     }
     if let Some(Err(error)) = &response_result
