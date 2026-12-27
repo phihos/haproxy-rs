@@ -1049,25 +1049,23 @@ async fn finish(
             }
             return Ok(());
         }
-        if let Some(fixed_protocol) = early
+        let read = if let Some(fixed_protocol) = early
             && !tls.early.is_empty()
             && (fixed_protocol || tls.conn.alpn_protocol().is_some())
         {
-            tls.pending = Some(Box::default());
-            return Ok(());
-        }
-        let mut guard = io.readable().await.map_err(io_error)?;
-        let conn = &mut tls.conn;
-        let received = &mut transcript.received;
-        let read = guard.try_io(|io| {
-            conn.read_tls(&mut Recorded {
-                wire: Wire {
-                    socket: io.get_ref(),
-                    more: false,
-                },
-                into: Some(received),
-            })
-        });
+            // What has arrived already is read first: early data above the
+            // limit, or an end behind it, leaves nothing to hand over.
+            match read_handshake(&mut tls.conn, io.get_ref(), transcript) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    tls.pending = Some(Box::default());
+                    return Ok(());
+                }
+                read => Ok(read),
+            }
+        } else {
+            let mut guard = io.readable().await.map_err(io_error)?;
+            guard.try_io(|io| read_handshake(&mut tls.conn, io.get_ref(), transcript))
+        };
         match read {
             Ok(Ok(0)) => return Err(HandshakeError::Closed { hello: true }),
             Ok(Ok(_)) => {
@@ -1086,6 +1084,21 @@ async fn finish(
             Err(_would_block) => {}
         }
     }
+}
+
+/// One read of a handshake, which `transcript` keeps.
+fn read_handshake(
+    conn: &mut Connection,
+    socket: &Socket,
+    transcript: &mut Transcript,
+) -> io::Result<usize> {
+    conn.read_tls(&mut Recorded {
+        wire: Wire {
+            socket,
+            more: false,
+        },
+        into: Some(&mut transcript.received),
+    })
 }
 
 impl Tls {

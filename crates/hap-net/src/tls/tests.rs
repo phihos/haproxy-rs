@@ -1,6 +1,7 @@
 //! A transport against a rustls client over a socket pair.
 
 use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::thread;
@@ -166,6 +167,8 @@ fn a_refused_hello_and_garbage_fail_the_handshake() {
 fn resumed_with_early_data(
     early: &'static [u8],
     fixed_protocol: bool,
+    // The handshake waits for the client to have left, and fails.
+    gone: Option<std::sync::mpsc::Receiver<()>>,
     after: impl FnOnce(&mut rustls::Stream<ClientConnection, UnixStream>) + Send + 'static,
     serve: impl AsyncFnOnce(Transport),
 ) {
@@ -212,12 +215,15 @@ fn resumed_with_early_data(
             let mut stream = rustls::Stream::new(&mut connection, &mut theirs);
             after(&mut stream);
         });
-        transport
+        let accepted = transport
             .accept_tls(&mut Default::default(), fixed_protocol, |_, _| {
+                if let Some(gone) = &gone {
+                    gone.recv().expect("gone");
+                }
                 Ok(config.clone())
             })
-            .await
-            .expect("handshake");
+            .await;
+        assert_eq!(accepted.is_ok(), gone.is_none());
         serve(transport).await;
         second.join().expect("client");
     });
@@ -229,6 +235,7 @@ fn early_data_is_handed_over_and_nothing_is_sent_before_the_handshake_ends() {
     resumed_with_early_data(
         b"hello",
         true,
+        None,
         move |stream| {
             // The flight is only finished once the server has read.
             gate.recv().expect("go");
@@ -256,6 +263,7 @@ fn without_a_protocol_the_handshake_ends_before_early_data_is_handed_over() {
     resumed_with_early_data(
         b"hello",
         false,
+        None,
         |stream| {
             let mut got = [0; 1];
             stream.read_exact(&mut got).expect("read");
@@ -276,6 +284,7 @@ fn a_client_which_leaves_after_its_early_data_fails_the_handshake() {
     resumed_with_early_data(
         b"hello",
         true,
+        None,
         // It takes the server's flight and leaves without answering it.
         |stream| {
             let mut flight = [0; 4096];
@@ -286,6 +295,21 @@ fn a_client_which_leaves_after_its_early_data_fails_the_handshake() {
             transport.read_exact(&mut got).await.expect("read");
             transport.write_all(b"answer").await.expect_err("write");
         },
+    );
+}
+
+#[test]
+fn an_end_which_arrived_with_the_early_data_leaves_nothing_to_hand_over() {
+    let (left, gone) = std::sync::mpsc::channel();
+    resumed_with_early_data(
+        b"hello",
+        true,
+        Some(gone),
+        move |stream| {
+            stream.sock.shutdown(Shutdown::Write).expect("shutdown");
+            left.send(()).expect("left");
+        },
+        async |_| {},
     );
 }
 
