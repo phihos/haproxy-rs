@@ -483,6 +483,20 @@ impl Threads {
 
 /// What `-dc` prints in the master, which has one thread.
 pub fn master_dump(config: &CpuConfig) -> String {
+    let (topology, threads) = master_threads(config);
+    let mut text = topology.dump();
+    text.push_str(&threads.dump_bindings(&[(0, 0)]));
+    text.push('\n');
+    text
+}
+
+/// What ends `show dev` in the master.
+pub fn master_summary(config: &CpuConfig) -> String {
+    let (topology, threads) = master_threads(config);
+    topology.summary(&threads, &[(0, 0)])
+}
+
+fn master_threads(config: &CpuConfig) -> (Topology, Threads) {
     let bound = process::affinity();
     let cpus = process::configured_cpus();
     let topology = Topology::detect(Path::new(topology::SYSFS), cpus, &bound, config);
@@ -497,10 +511,7 @@ pub fn master_dump(config: &CpuConfig) -> String {
         assignments: Assignments::default(),
         per_group: PER_GROUP,
     };
-    let mut text = topology.dump();
-    text.push_str(&threads.dump_bindings(&[(0, 0)]));
-    text.push('\n');
-    text
+    (topology, threads)
 }
 
 /// `print_cpu_set()`: `0-3,5`.

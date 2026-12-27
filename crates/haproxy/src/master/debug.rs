@@ -14,7 +14,7 @@ use hap_proxy::debug_mode;
 
 use super::{Master, Start};
 use crate::cli::Options;
-use crate::process;
+use crate::{postmortem, process, threads};
 
 /// `MASTER_MAXCONN`
 const MAX_CONN: i64 = 100;
@@ -70,7 +70,12 @@ impl Master {
                 Box::new(process::Host),
                 Default::default(),
             );
+            let mut developer = postmortem::Boot::take().report();
+            developer
+                .tail
+                .extend_from_slice(threads::master_summary(&global.cpu).as_bytes());
             debug_mode::State::new(debug_mode::Master {
+                developer,
                 runtime,
                 env: self.env.clone(),
                 hostname: process::host_name(),

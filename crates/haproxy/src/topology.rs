@@ -4,6 +4,7 @@
 //! C: `cpu_detect_usable()`, `cpu_detect_topology()`, `cpu_fixup_topology()`,
 //! `cpu_compose_clusters()`, `cpu_policy_performance()`.
 
+use crate::threads::Threads;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -218,6 +219,20 @@ fn sort_with(cpus: &mut [Cpu], compare: fn(&Cpu, &Cpu) -> Ordering) {
 }
 
 impl Topology {
+    /// The clusters, as `cpu_topo_dump_summary()` lists them.
+    fn dump_clusters(&self) -> String {
+        let mut text = String::from("CPU clusters:\n");
+        let clusters = self.clusters.iter().enumerate();
+        for (index, cluster) in clusters.filter(|c| c.1.cpus != 0) {
+            let _ = writeln!(
+                text,
+                "  {index:3}  cpus={:3} cores={:3} capa={}",
+                cluster.cpus, cluster.cores, cluster.capa
+            );
+        }
+        text
+    }
+
     /// What `-dc` prints about the processors and their clusters (`cpu_topo_debug`,
     /// `cpu_topo_dump_summary`).
     pub fn dump(&self) -> String {
@@ -244,16 +259,14 @@ impl Topology {
             }
             text.push('\n');
         }
-        text.push_str("CPU clusters:\n");
-        let clusters = self.clusters.iter().enumerate();
-        for (index, cluster) in clusters.filter(|c| c.1.cpus != 0) {
-            let _ = writeln!(
-                text,
-                "  {index:3}  cpus={:3} cores={:3} capa={}",
-                cluster.cpus, cluster.cores, cluster.capa
-            );
-        }
+        text.push_str(&self.dump_clusters());
         text
+    }
+
+    /// `cpu_topo_dump_summary()`: what ends `show dev`, and `-dc` after its
+    /// list of processors.
+    pub fn summary(&self, threads: &Threads, layout: &[(usize, usize)]) -> String {
+        self.dump_clusters() + &threads.dump_bindings(layout)
     }
 
     /// Reads `sys` for `configured` processors of which the process may run

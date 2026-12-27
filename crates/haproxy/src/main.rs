@@ -417,6 +417,7 @@ fn finish(
         // Every `peers` section kept has the listener of its local peer.
         || !parser.sections.peers.list.is_empty();
     let cpus: Vec<_> = layout.iter().map(|&at| threads.cpus(at).cloned()).collect();
+    let cpu_summary = topology.summary(&threads, &layout);
     let global = &parser.global;
 
     if diag.warned() && diag.zero_warning {
@@ -500,6 +501,7 @@ fn finish(
         lua: parser.lua.take(),
         layout,
         cpus,
+        cpu_summary,
         readiness,
         worker,
     };

@@ -81,6 +81,8 @@ pub struct Start<'a> {
     pub layout: Vec<(usize, usize)>,
     /// The processors each thread is to run on, if any.
     pub cpus: Vec<Option<BTreeSet<u16>>>,
+    /// The clusters and thread bindings which end `show dev`.
+    pub cpu_summary: String,
     /// In daemon mode.
     pub readiness: Option<Readiness>,
     /// In the worker of master-worker mode.
@@ -118,6 +120,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         lua,
         layout,
         cpus,
+        cpu_summary,
         readiness,
         mut worker,
     } = start;
@@ -626,7 +629,8 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         boot_ms: booting.elapsed().as_millis() as u64,
         ..info
     };
-    let developer = post_mortem.report();
+    let mut developer = post_mortem.report();
+    developer.tail.extend_from_slice(cpu_summary.as_bytes());
     let patterns = proxies.sample.patterns.files().to_vec();
     hap_sample::pattern::number_files(&patterns);
     let runtime = hap_config::dynamic::Runtime::new(

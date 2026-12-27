@@ -14,7 +14,7 @@ use super::command::{self, Client, Reply};
 use super::input::Command;
 use super::{httpclient, message, wait};
 use crate::runtime::Shared;
-use crate::{ChildSetup, ProcessInfo, Setup, ThreadInfo};
+use crate::{ChildSetup, Developer, ProcessInfo, Setup, ThreadInfo};
 
 /// What the master knows of itself.
 pub struct Master {
@@ -29,6 +29,7 @@ pub struct Master {
     pub child_setup: ChildSetup,
     pub seed: u64,
     pub quiet: bool,
+    pub developer: Developer,
     /// What `add server` and `set var` read with.
     pub runtime: hap_config::dynamic::Runtime,
 }
@@ -45,7 +46,7 @@ impl State {
         let mut setup = Setup {
             netns: Vec::new(),
             process: master.process,
-            developer: Default::default(),
+            developer: master.developer,
             tls: Default::default(),
             global: global.clone(),
             proxies: Vec::new(),
