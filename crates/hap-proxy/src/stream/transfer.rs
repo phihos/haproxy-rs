@@ -2533,7 +2533,7 @@ async fn send_request(
         }
         let held = log::payload(&message);
         let wake = filtered.and_then(|f| f.wake(Direction::Request));
-        let reads = !complete && filtered.is_none_or(|f| f.held(Direction::Request) < limit);
+        let reads = !complete && filtered.is_none_or(|f| f.held(Direction::Request) + 32 < limit);
         let turn = async {
             match wake {
                 Some(at) => sleep_until(at).await,
@@ -2556,6 +2556,7 @@ async fn send_request(
                 .map(|((to, room), (from, left))| (to, from, left.min(room))),
             _ => None,
         };
+        client.hold(filtered.map_or(0, |f| f.held(Direction::Request)));
         let received = if let Some((to, from, count)) = spliced {
             let taken = take_request(shared, &from, count, client_timeout, progress).await;
             match taken {

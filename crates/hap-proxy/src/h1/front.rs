@@ -228,6 +228,7 @@ impl Client for Front {
             reader: &mut self.reader,
             parser: &mut self.parser,
             limit: self.limit,
+            held: 0,
             ignore_close: self.ignore_close,
             tunnel_attempt: self.exchange.asks_tunnel(),
             refused_body: &mut self.refused_body,
@@ -310,6 +311,8 @@ pub struct H1Request<'a> {
     reader: &'a mut Reader<ReadHalf<Transport>>,
     parser: &'a mut Parser,
     limit: usize,
+    /// What filters hold back of the request.
+    held: usize,
     ignore_close: bool,
     /// The request asks for a tunnel, so that what follows it belongs there.
     tunnel_attempt: bool,
@@ -348,6 +351,10 @@ impl Request for H1Request<'_> {
         self.parser.body_left().unwrap_or_else(|| self.announced())
     }
 
+    fn hold(&mut self, bytes: usize) {
+        self.held = bytes;
+    }
+
     async fn receive(
         &mut self,
         message: &mut Message,
@@ -361,7 +368,7 @@ impl Request for H1Request<'_> {
                     .parse(
                         &mut self.reader.buffer,
                         message,
-                        (self.limit + message.grown()).saturating_sub(message.used()),
+                        (self.limit + message.grown()).saturating_sub(message.used() + self.held),
                     )
                     .map_err(|error| {
                         // A body which is read again is refused again, and is

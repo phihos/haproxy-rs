@@ -55,6 +55,10 @@ pub trait Request {
     /// may need (`tune.maxrewrite`). HTTP/1 always does.
     fn keep_free(&mut self, _bytes: usize) {}
 
+    /// The stream's filters hold `bytes` of the request back, which take up the buffer C has for it:
+    /// [`Request::receive`] gives that much less. Only HTTP/1 does.
+    fn hold(&mut self, _bytes: usize) {}
+
     /// Has [`Request::receive`] take what a FastCGI application is sent: all
     /// that the buffer of C holds of a body, and as much in one read.
     ///
