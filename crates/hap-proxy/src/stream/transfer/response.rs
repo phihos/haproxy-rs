@@ -499,6 +499,7 @@ pub(super) async fn receive_response<'r>(
             }
             head_done = true;
             progress.head_taken.set(true);
+            progress.response_whole.set(source.is_done());
             stream.status = status;
             if ties_connection(status, &stream.response) {
                 stream.server_private = true;

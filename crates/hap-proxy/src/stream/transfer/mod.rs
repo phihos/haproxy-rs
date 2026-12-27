@@ -119,6 +119,10 @@ struct Progress {
     /// The request is all here and its filters hold some of it, during which the server's time runs.
     request_held: Cell<bool>,
     response_done: Cell<bool>,
+    /// The end of the response had come when its head was taken. Where it
+    /// comes later, C has shut the connection before it asks for a reset
+    /// (`http_end_response` ahead of `http_end_request`).
+    response_whole: Cell<bool>,
     /// The response's filters are full and have no time of their own: only the client can end it.
     response_stuck: Cell<bool>,
     /// Told when either of these has become true.

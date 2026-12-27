@@ -451,6 +451,7 @@ pub(super) async fn forward<C: Client>(
                     || backend.options.on.contains(Flags::NOLINGER)
                     || !broken
                         && progress.request_done.get()
+                        && progress.response_whole.get()
                         && parser.flags().has(MsgFlags::XFER_LEN);
                 server.close(reset).await;
             }
