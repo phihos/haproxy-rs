@@ -938,9 +938,7 @@ async fn serve(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Option<
 /// (`MX_FL_NO_UPG`), and the stream ends without a word to the client.
 fn refuse_upgrade(stream: &mut Stream<'_>, for_backend: bool) {
     if for_backend {
-        // C: `stream_set_backend`, `sw_failed`: the backend has counted the
-        // stream, and is not told when it ends.
-        stream.assign_backend();
+        stream.assign_backend_for_good();
         stream.status = 500;
         stream.end(b"RR");
     } else {

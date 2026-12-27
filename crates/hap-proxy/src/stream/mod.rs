@@ -520,6 +520,13 @@ impl<'a> Stream<'a> {
         self.publish(None);
     }
 
+    /// A backend which counts the stream and then cannot take it is never told when it ends
+    /// (`stream_set_backend`, `sw_failed`: no `SF_BE_ASSIGNED`).
+    pub(crate) fn assign_backend_for_good(&mut self) {
+        self.assign_backend();
+        self.assigned = false;
+    }
+
     /// The stream is over for the backend which counted it.
     pub(crate) fn release_backend(&mut self) {
         if std::mem::take(&mut self.assigned) {

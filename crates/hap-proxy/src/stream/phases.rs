@@ -175,6 +175,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
     if backend.mode != Mode::Http {
         // C: `sw_failed`: the status is only for the log.
         stream.status = 500;
+        stream.assign_backend_for_good();
         return answer(stream, client, Intercept::Abort(*b"IR")).await;
     }
     stream.assign_backend();
