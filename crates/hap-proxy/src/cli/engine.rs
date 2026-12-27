@@ -17,6 +17,7 @@ use super::command::{Answer, Args, Client, Command, Reply, error};
 
 mod descriptors;
 pub(crate) mod dev;
+use crate::checks::load::{self, Load};
 use crate::runtime::{Shared, current_thread};
 
 pub(super) const COMMANDS: &[Command] = &[
@@ -177,6 +178,11 @@ fn show_activity(client: &mut Client, args: &Args<'_>) -> Answer {
         shared.activity.iter().map(read).collect::<Vec<u32>>()
     };
     let nothing = vec![0; shared.activity.len()];
+    let checks = |value: fn(&Load) -> &AtomicU32| {
+        (0..shared.activity.len())
+            .map(|index| value(load::of(shared, index)).load(Ordering::Relaxed))
+            .collect::<Vec<u32>>()
+    };
     let busy: Vec<u32> = shared
         .idle
         .iter()
@@ -219,6 +225,10 @@ fn show_activity(client: &mut Client, args: &Args<'_>) -> Answer {
             "accepted:" => of(|a| &a.accepted),
             "accq_pushed:" => of(|a| &a.pushed),
             "avg_cpu_pct:" => busy.clone(),
+            "check_adopted:" => checks(|c| &c.adopted),
+            "check_started:" => checks(|c| &c.started),
+            "check_active:" => checks(|c| &c.active),
+            "check_running:" => checks(|c| &c.running),
             _ => nothing.clone(),
         };
         let average = name.starts_with("avg_");

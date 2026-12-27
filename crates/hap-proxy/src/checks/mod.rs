@@ -11,6 +11,7 @@ mod context;
 mod custom;
 mod expect;
 mod external;
+pub mod load;
 pub mod health;
 mod observe;
 mod request;

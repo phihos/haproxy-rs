@@ -13,12 +13,13 @@ use hap_config::proxy::checks::CheckTarget;
 use hap_config::proxy::options::Flags;
 use tokio::sync::Semaphore;
 use tokio::task::spawn_local;
+use std::sync::atomic::Ordering::Relaxed;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::context::CheckContext;
 use super::run::{Recorder, Run};
 use super::status::{Outcome, Status, append_info};
-use super::{Kind, agent, external, pass_on};
+use super::{Kind, agent, external, load, pass_on};
 use crate::log;
 use crate::runtime::{Shared, ThreadInfo, random};
 use crate::server::state::{self, Change, Operational};
@@ -307,6 +308,8 @@ async fn task(
     thread: ThreadInfo,
     first: Instant,
     running: Option<Rc<Semaphore>>,
+    // Whether another thread has handed the check over to run now.
+    mut adopted: bool,
 ) {
     let health = shared.states[server.0].servers[server.1].check(kind);
     let mut due = first;
@@ -338,16 +341,35 @@ async fn task(
             }
             continue;
         }
-        {
-            // `tune.max-checks-per-thread`
-            let _turn = match &running {
-                Some(running) => {
-                    health.lock().fast = false;
-                    running.acquire().await.ok()
-                }
-                None => None,
-            };
+        // The health check of `option external-check` is not counted.
+        if runs_command(&shared, server, kind) {
             check_once(&shared, server, kind, thread).await;
+        } else {
+            let here = load::of(&shared, thread.index);
+            if !std::mem::take(&mut adopted) {
+                // C looks for a thread with less to do before the first.
+                if let Some(running) = &running
+                    && load::hand_over(&shared, thread, running, (server, kind))
+                {
+                    return;
+                }
+                here.active.fetch_add(1, Relaxed);
+            }
+            {
+                // `tune.max-checks-per-thread`
+                let _turn = match &running {
+                    Some(running) => {
+                        health.lock().fast = false;
+                        running.acquire().await.ok()
+                    }
+                    None => None,
+                };
+                here.started.fetch_add(1, Relaxed);
+                here.running.fetch_add(1, Relaxed);
+                check_once(&shared, server, kind, thread).await;
+                here.running.fetch_sub(1, Relaxed);
+            }
+            here.active.fetch_sub(1, Relaxed);
         }
         let interval = interval(&shared, server, kind);
         let percent = shared.global.spread_checks;
@@ -371,6 +393,19 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
             }
         }
     }
+    let running = running(shared);
+    // Checks which another thread hands to this one.
+    if let Some(mut handed) = load::handed(shared, thread) {
+        let shared = shared.clone();
+        let running = running.clone();
+        spawn_local(async move {
+            while let Some((server, kind)) = handed.recv().await {
+                let now = Instant::now();
+                let limit = running.clone();
+                spawn_local(task(shared.clone(), server, kind, thread, now, limit, true));
+            }
+        });
+    }
     let mut servers = Vec::new();
     for (at, proxy) in shared.proxies.iter().enumerate() {
         if proxy.disabled {
@@ -393,7 +428,6 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
         .filter(|&i| i >= 1000)
         .min()
         .unwrap_or(0);
-    let running = running(shared);
     let now = Instant::now();
     let threads = u64::from(shared.threads.max(1));
     for (position, &(server, kind)) in servers.iter().enumerate() {
@@ -410,10 +444,8 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
             wait = wait.min(most);
         }
         let first = now + Duration::from_millis(wait * position / count.max(1));
-        let limit = running
-            .clone()
-            .filter(|_| !runs_command(shared, server, kind));
-        let task = task(shared.clone(), server, kind, thread, first, limit);
+        let limit = running.clone();
+        let task = task(shared.clone(), server, kind, thread, first, limit, false);
         spawn_local(task);
     }
 }
@@ -463,8 +495,16 @@ pub async fn added(shared: Arc<Shared>, thread: ThreadInfo) {
             for (_, kind) in kinds.into_iter().filter(|&(has, _)| has) {
                 let wait = Duration::from_millis(interval(&shared, server, kind).into());
                 let first = Instant::now() + wait;
-                let limit = running(&shared).filter(|_| !runs_command(&shared, server, kind));
-                spawn_local(task(shared.clone(), server, kind, thread, first, limit));
+                let limit = running(&shared);
+                spawn_local(task(
+                    shared.clone(),
+                    server,
+                    kind,
+                    thread,
+                    first,
+                    limit,
+                    false,
+                ));
             }
         }
     }
