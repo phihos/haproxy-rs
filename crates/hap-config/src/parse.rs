@@ -354,7 +354,16 @@ impl Parser {
             if !self.unserved.settings().iter().any(named)
                 && !self.proxies.sample.unserved.settings().iter().any(named)
             {
-                self.unserved.add(&what, b"configuration", 0);
+                // The line of the first `bind` which has the certificate.
+                let proxies = self.proxies.list.iter();
+                let bind = proxies.flat_map(|p| &p.binds).find(|bind| {
+                    let entries = bind.tls.instances.iter();
+                    entries.map(|i| &i.entry.path).any(|path| path == name)
+                });
+                match bind {
+                    Some(bind) => self.unserved.add(&what, &bind.file, bind.line),
+                    None => self.unserved.add(&what, b"configuration", 0),
+                }
             }
         }
         // ACLs and maps have compiled their patterns by now.
