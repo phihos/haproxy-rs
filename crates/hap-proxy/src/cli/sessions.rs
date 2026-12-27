@@ -605,7 +605,8 @@ fn word(mode: Mode) -> &'static str {
     match mode {
         Mode::Tcp => "tcp",
         Mode::Http => "http",
-        _ => "?",
+        Mode::Log | Mode::Spop => mode.name(),
+        Mode::Peers => "?",
     }
 }
 

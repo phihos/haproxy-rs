@@ -55,6 +55,9 @@ struct Listener {
     shares: Option<usize>,
     /// Its address has a listener before this one.
     further: bool,
+    /// C makes this many more listeners of a datagram or `rhttp@` address,
+    /// for its shards and thread groups. Here one socket serves them.
+    clones: usize,
     /// What `bind rhttp@` finds of its server.
     reverse: Option<Status>,
     /// Its proxy has been stopped, so it is never bound.
@@ -123,7 +126,7 @@ pub fn further(
     peers: &[PeersSection],
 ) -> usize {
     let all = listeners(global, proxies, forwards, peers, 0);
-    all.iter().filter(|l| l.further).count()
+    all.iter().map(|l| usize::from(l.further) + l.clones).sum()
 }
 
 /// The sockets of one `bind` line.
@@ -171,8 +174,12 @@ fn add(
                 let made = line_listeners(line, protocol, global);
                 members = made.into_iter().map(Some).collect();
             }
+            let mut clones = 0;
             if members.is_empty() {
                 members.push(None);
+                clones = line_listeners(line, protocol, global)
+                    .len()
+                    .saturating_sub(1);
             }
             // Where the listener which binds each shard will be.
             let start = all.len();
@@ -204,6 +211,7 @@ fn add(
                         member,
                         shares,
                         further: at > 0,
+                        clones,
                         reverse: None,
                         stopped: false,
                     }),

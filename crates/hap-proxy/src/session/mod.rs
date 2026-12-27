@@ -607,6 +607,11 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         .is_some_and(|c| c.alpn_protocol() == Some(b"h2"));
     count(&shared, &session);
     session.counters.count(Event::Session, shared.clock);
+    // There is no mux of the client's side for `mode spop`: the connection is
+    // closed once it is counted.
+    if shared.proxies[session.frontend].mode == Mode::Spop {
+        return;
+    }
     if let Some(opened) = opened {
         // Only a connection of HTTP/2 can be turned around.
         if session.attach.is_none() {
@@ -618,7 +623,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     let mut upgrade = None;
     // The mux of a connection which was switched to HTTP.
     let mut switched = None;
-    if shared.proxies[session.frontend].mode == Mode::Tcp {
+    // A frontend of `mode log` with a `bind` line passes bytes on as one of
+    // `mode tcp` does.
+    if matches!(shared.proxies[session.frontend].mode, Mode::Tcp | Mode::Log) {
         let line = &shared.proxies[session.frontend].binds[bind];
         let fixed = line.mux.is_some_and(|m| m.name == "none");
         let next =

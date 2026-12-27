@@ -199,7 +199,7 @@ fn frontend(shared: &Shared, at: usize) -> (&[u8], bool, bool) {
         Owner::Frontend { proxy, bind } => {
             let proxy = &shared.proxies[proxy];
             let tls = proxy.binds[bind].tls.enabled;
-            (&proxy.name, proxy.mode == Mode::Tcp, tls)
+            (&proxy.name, proxy.mode != Mode::Http, tls)
         }
         Owner::Cli { .. } => (b"GLOBAL", true, false),
         Owner::Forward { section, bind } => {
@@ -293,7 +293,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             out.push(b'/');
             out.extend_from_slice(&server.name);
             let tls = server.settings.ssl.enabled == 1;
-            transport(out, proxy.mode == Mode::Tcp, tls);
+            transport(out, proxy.mode != Mode::Http, tls);
         }
     }
     out.push(b'\n');

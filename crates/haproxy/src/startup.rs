@@ -14,7 +14,7 @@ use hap_config::env::Environment;
 use hap_config::filters::FilterConfig;
 use hap_config::global::Global;
 use hap_config::proxy::options::Flags;
-use hap_config::proxy::{Mode, Proxies};
+use hap_config::proxy::Proxies;
 use hap_config::sections::cache::CacheSection;
 use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
@@ -127,7 +127,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let threads = layout.len();
     let main = |text: &str| [&b"["[..], invoked, b".main()] ", text.as_bytes()].concat();
     // Before anything outside this process is touched.
-    if unserved.refuse(diag) || refuse_modes(&proxies, diag) {
+    if unserved.refuse(diag) {
         return 1;
     }
 
@@ -742,19 +742,4 @@ fn ticket_files(proxies: &Proxies) -> BTreeMap<Vec<u8>, Vec<u8>> {
             Some((path.clone(), content))
         })
         .collect()
-}
-
-/// Frontends in a mode nothing serves yet. True if there is one.
-fn refuse_modes(proxies: &Proxies, diag: &mut Diagnostics) -> bool {
-    let mut refused = Unserved::default();
-    for proxy in &proxies.list {
-        if !proxy.disabled
-            && !matches!(proxy.mode, Mode::Tcp | Mode::Http)
-            && proxy.binds.iter().any(|b| !b.listen.is_empty())
-        {
-            let mode = format!("mode {}", proxy.mode.name());
-            refused.add(mode.as_bytes(), &proxy.file, proxy.line);
-        }
-    }
-    refused.refuse(diag)
 }
