@@ -1,5 +1,5 @@
 title = "Frontends: keywords -dK lacks, bind options that refuse, shards, thread placement"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["h1-connections", "process-signals", "listener-spread"]
 touches = ["crates/hap-proxy/src/listener/", "crates/haproxy/src/listeners.rs", "crates/hap-config/src/registry.rs"]
