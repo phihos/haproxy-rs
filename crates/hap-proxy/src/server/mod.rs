@@ -198,6 +198,8 @@ pub struct Opening {
     /// The stream is HTTP's, whose connection is closed for writing before it
     /// is given up.
     pub http: bool,
+    /// Nothing of the client's waits which would hide that it has left.
+    pub leaving_seen: bool,
     /// Whether there is a connection at all.
     made: bool,
     error: Option<ErrorCode>,
@@ -210,6 +212,7 @@ impl Opening {
         Opening {
             tls,
             http: false,
+            leaving_seen: false,
             made: false,
             error: None,
             unmade: None,
@@ -388,10 +391,21 @@ pub async fn open(
         }
     };
     let mut limited = std::pin::pin!(limited);
+    let mut abort = std::pin::pin!(abort);
+    let leaving_seen = opening.leaving_seen;
     tokio::select! {
         biased;
-        opened = &mut limited => return opened,
-        () = abort => {}
+        opened = &mut limited => return match opened {
+            // A client which has left by then counts for a connection which
+            // failed (`back_handle_st_con`).
+            Err(Failure::Refused) if leaving_seen => tokio::select! {
+                biased;
+                () = &mut abort => Err(Failure::Aborted),
+                () = tokio::task::yield_now() => Err(Failure::Refused),
+            },
+            opened => opened,
+        },
+        () = &mut abort => {}
     }
     // C learns of the client's leaving and of what became of the connection in
     // the same turn. One which was made has had the request written by then

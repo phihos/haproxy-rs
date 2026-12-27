@@ -800,6 +800,11 @@ async fn connected<C: Client>(stream: &mut Stream<'_>, client: &mut C, server: u
     let expired = stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
     let mut opening = server::Opening::new(tls);
     opening.http = true;
+    // What a buffer cannot take is not read, and the close behind it not met.
+    let room = shared
+        .message_capacity()
+        .saturating_sub(max_rewrite(&shared));
+    opening.leaving_seen = client.split().0.body_size() <= room as u64;
     // C installs HTTP/1 on a connection before it is made, unless a handshake
     // has to say what it speaks. The request is then forwarded towards it.
     let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.alpn.is_some());
