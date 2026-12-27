@@ -410,6 +410,23 @@ fn a_refused_payload_is_refused_again_with_each_piece() {
 }
 
 #[test]
+fn a_frame_begun_before_its_stream_went_waits_for_bytes() {
+    let (mut conn, mut demux) = open(config());
+    let head = frame(frame_type::HEADERS, flag::END_HEADERS, 1, &block("POST"));
+    feed(&mut conn, &mut demux, &head);
+    let data = frame(frame_type::DATA, 0, 1, &[b'x'; 12]);
+    feed(&mut conn, &mut demux, &data[..9]);
+    super::demux::reset(&mut conn, 1, frame_type::HEADERS, ErrorCode::Cancel);
+    conn.streams.remove(&1);
+    conn.out.clear();
+    feed(&mut conn, &mut demux, &[]);
+    assert!(conn.out.is_empty());
+    feed(&mut conn, &mut demux, &data[9..]);
+    let sent = frames(&conn.out);
+    assert_eq!(sent.iter().filter(|f| f.0 == frame_type::RST_STREAM).count(), 1);
+}
+
+#[test]
 fn the_multiplexer_notes_what_it_says_goodbye_with() {
     let (mut conn, mut demux) = open(config());
     feed(

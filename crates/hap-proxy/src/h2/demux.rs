@@ -190,10 +190,17 @@ impl Demux {
         let old_window = conn.peer_window;
         let mut frames = conn.config.frames_at_once;
         let mut resets = conn.config.rst_at_once;
+        let mut resumed = self.frame.is_some();
         loop {
             if conn.phase >= Phase::Error || conn.output_full() {
                 break;
             }
+            // C: h2_process_demux looks at nothing without a byte of input, so
+            // a frame begun before waits for the next of them.
+            if at == self.buffer.len() && self.frame.is_some_and(|f| f.left != 0) && resumed {
+                break;
+            }
+            resumed = false;
             let step = match self.frame {
                 Some(current) => self.payload(conn, parsing, &mut at, current, events),
                 None => self.header(conn, &mut at, events),
