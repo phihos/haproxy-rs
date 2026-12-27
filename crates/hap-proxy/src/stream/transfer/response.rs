@@ -477,7 +477,10 @@ pub(super) async fn receive_response<'r>(
         // once more before the stream looks at the head: what that refuses is a response without one.
         if !head_done
             && !closed
-            && stream.response.status_line().is_some_and(|line| line.status >= 200)
+            && stream
+                .response
+                .status_line()
+                .is_some_and(|line| line.status >= 200)
             && source.buffered() > 0
             && source.announced() == 0
             && !source.is_done()

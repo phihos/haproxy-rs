@@ -942,6 +942,21 @@ mod tests {
     }
 
     #[test]
+    fn a_read_says_whether_forwarding_reached_the_end_of_the_data() {
+        let (producer, consumer) = (counters::H1::default(), counters::H1::default());
+        let mut forwarding = Forwarding {
+            producer: &producer,
+            consumer: Consumer::H1(&consumer),
+            inside: false,
+            buffer: 1000,
+            through: 0,
+        };
+        assert!(!forwarding.read(400, Some(2000)));
+        assert!(forwarding.read(1600, Some(1600)));
+        assert!(!forwarding.read(5, None));
+    }
+
+    #[test]
     fn what_was_read_as_the_forwarding_began_counts_again() {
         let reads = [(400, Some(2000)), (900, Some(1600)), (700, Some(700))];
         assert_eq!(counted(&reads), (400, 2000));
