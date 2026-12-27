@@ -329,6 +329,7 @@ port/configs/fcgi-app-server.cfg
 port/configs/fcgi-app-tcp.cfg
 port/configs/fcgi-app-use.cfg
 port/configs/fcgi-app-words.cfg
+port/configs/feature-names.cfg
 port/configs/filter-bad.cfg
 port/configs/filter-bwlim-inspect-delay.cfg
 port/configs/filter-config-bad.cfg
@@ -372,6 +373,7 @@ port/configs/httpclient-ca-unused.cfg
 port/configs/httpclient-resolvers-unknown.cfg
 port/configs/httpclient-timeout-bad.cfg
 port/configs/jwt-global-bad.cfg
+port/configs/jwt-jwk-binary-point.cfg
 port/configs/jwt-jwk-curves.cfg
 port/configs/jwt-jwk-prime-curves.cfg
 port/configs/keyword-out-of-section.cfg

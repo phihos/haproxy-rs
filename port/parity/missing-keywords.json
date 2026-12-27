@@ -3,8 +3,5 @@
  "configuration keywords: bind <addr> ssl npn +1",
  "configuration keywords: ktls +1",
  "configuration keywords: npn +1",
- "configuration keywords: shm-stats-file",
- "sample fetch functions: [ . . . . . . . . . . . Y Y Y Y Y Y Y Y Y . . ] bs.debug_str([integer]): str",
- "sample fetch functions: [ . Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y . . . ] fs.debug_str([integer]): str",
- "sample fetch functions: [ Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y Y . . ] fc_saved_syn: bin"
+ "configuration keywords: shm-stats-file"
 ]
