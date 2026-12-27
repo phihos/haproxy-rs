@@ -419,9 +419,14 @@ impl Certificate {
         validity.end()?;
         let subject = Name::parse(tbs.expect(der::SEQUENCE)?)?;
         let public_key = PublicKey::parse(tbs.expect(der::SEQUENCE)?)?;
-        // The unique identifiers.
+        // The unique identifiers, bit strings under tags of their own.
         for tag in [0x81, 0x82] {
-            tbs.optional(tag)?;
+            if let Some(value) = tbs.optional(tag)? {
+                der::primitive(der::Value {
+                    tag: der::BIT_STRING,
+                    ..value
+                })?;
+            }
         }
         let mut extensions = Vec::new();
         if let Some(wrapper) = tbs.last(context(3))? {
@@ -433,7 +438,7 @@ impl Certificate {
         der::more(&certificate, indefinite)?;
         let signature = algorithm_identifier(&mut certificate)?;
         der::more(&certificate, indefinite)?;
-        certificate.expect(der::BIT_STRING)?;
+        der::primitive(certificate.expect(der::BIT_STRING)?)?;
         if indefinite {
             return Err(DerError::MissingEoc);
         }
@@ -673,7 +678,7 @@ pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
     der::more(&list, indefinite)?;
     algorithm_identifier(&mut list)?;
     der::more(&list, indefinite)?;
-    list.expect(der::BIT_STRING)?;
+    der::primitive(list.expect(der::BIT_STRING)?)?;
     if indefinite {
         return Err(DerError::MissingEoc);
     }
