@@ -409,6 +409,12 @@ impl Conn {
             self.config.streams = allowed;
             self.config.rx_buffers = Config::frontend_rx_buffers(shared).max(allowed);
         }
+        self.commit_streams(elasticity);
+    }
+
+    /// Counts the streams beyond the first one which the connection may have
+    /// open until it is gone (`committed_extra_streams`).
+    pub fn commit_streams(&mut self, elasticity: Elasticity) {
         if self.config.streams > 1 {
             let streams = u64::from(self.config.streams - 1);
             elasticity.commit(streams);

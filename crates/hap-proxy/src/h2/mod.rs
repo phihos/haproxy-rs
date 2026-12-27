@@ -190,7 +190,15 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
             }
             (conn, Demux::new(received), Vec::new())
         }
-        Start::Turned(turned) => *turned,
+        Start::Turned(turned) => {
+            let (mut conn, demux, output) = *turned;
+            // One which was dialled out is a client's from here on, with
+            // the streams it had as a connection to a server.
+            if let Some(elasticity) = crate::quic::elasticity(&shared, session.thread) {
+                conn.commit_streams(elasticity);
+            }
+            (conn, demux, output)
+        }
     };
     let config = made.config;
     let mut options: Options = shared.client_parser;
