@@ -1,5 +1,5 @@
 title = "Filters: callbacks in the order and number of C's stream task"
-status = "ready"
+status = "active"
 priority = 5
 depends_on = ["sample-fastcgi-filters", "lua-services"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/tcp/filtering.rs", "crates/hap-proxy/src/lua/host.rs"]
