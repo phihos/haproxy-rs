@@ -117,3 +117,56 @@ impl Conn {
         self.frame(frame_type::PING, 0, 0, &PAYLOAD);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn in_ms(ms: u64) -> Option<Instant> {
+        Some(Instant::now() + Duration::from_millis(ms))
+    }
+
+    #[test]
+    fn an_unanswered_ping_ends_the_connection() {
+        let mut ping = Ping::new(100);
+        assert!(ping.arm(None, None, false).is_some());
+        assert_eq!(ping.expired(), Expiry::Ping);
+        ping.disarm();
+        // Other traffic sets the timer again, and the ACK is still awaited.
+        ping.arm(None, None, false);
+        assert_eq!(ping.expired(), Expiry::Unanswered);
+    }
+
+    #[test]
+    fn an_ack_counts_once_the_ping_is_out() {
+        let mut ping = Ping::new(100);
+        ping.arm(None, None, false);
+        assert_eq!(ping.expired(), Expiry::Ping);
+        // Still due: it has not gone out.
+        ping.answered();
+        assert!(ping.is_waiting());
+        ping.disarm();
+        ping.answered();
+        ping.arm(None, None, false);
+        assert_eq!(ping.expired(), Expiry::Ping);
+    }
+
+    #[test]
+    fn something_that_ends_sooner_forgets_the_ping() {
+        let mut ping = Ping::new(100);
+        ping.arm(None, None, false);
+        assert_eq!(ping.expired(), Expiry::Ping);
+        ping.arm(in_ms(10), None, false);
+        assert_eq!(ping.expired(), Expiry::Other);
+    }
+
+    #[test]
+    fn as_long_as_timeout_client_it_sends_none() {
+        let client = Duration::from_millis(100);
+        let mut ping = Ping::new(100);
+        ping.arm(Some(Instant::now() + client), Some(client), false);
+        assert_eq!(ping.expired(), Expiry::Other);
+        assert!(Ping::new(0).arm(None, None, false).is_none());
+        assert!(Ping::new(100).arm(None, None, true).is_none());
+    }
+}

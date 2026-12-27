@@ -650,6 +650,11 @@ async fn run(
                     break;
                 }
                 let mut conn = link.borrow_mut();
+                // A stream which has said nothing yet keeps the connection.
+                if conn.attached != 0 {
+                    ping_at = None;
+                    continue;
+                }
                 match conn.ping.expired() {
                     Expiry::Ping => {
                         if conn.phase < Phase::Error && conn.phase >= Phase::Settings {

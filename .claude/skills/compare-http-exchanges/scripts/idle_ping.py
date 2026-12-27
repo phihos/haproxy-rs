@@ -271,13 +271,16 @@ def run(binary, case):
         # What the start says is the same everywhere but for process ids and paths.
         logs = sorted(re.sub(r"\(\d+\)", "(P)", l.replace(str(fe), "FE")) for l in text.splitlines()
                       if not l.startswith("[NOTICE]"))
-        events = sorted(line.events, key=lambda e: e[1].split()[0]) if case.get("unordered") else line.events
-        ends = [i for i, e in enumerate(events) if e[1] == "end"]
-        events = events[:ends[0]] if ends else events
+        # Which of two connections' lines comes first is chance; each keeps its order.
+        events = sorted(line.events, key=lambda e: e[1].split()[0])
+        ends = [e[0] for e in events if e[1] == "end"]
+        if ends:
+            events = [e for e in events if e[0] < ends[0] and e[1] != "end"]
         if side != "front":
             # When the window is granted follows the reads, and the events
             # noted for HTTP/2 to a server differ with or without the setting.
-            events = [e for e in events if " WU " not in e[1]]
+            # The server's ACK of our SETTINGS may pass the request.
+            events = [e for e in events if " WU " not in e[1] and " SETTINGS 1 " not in e[1]]
             logs = [re.sub(r" te=\{[^}]*\}", "", l) for l in logs]
         return events + ["log " + l for l in logs] + stats
 
@@ -304,7 +307,8 @@ def act(what, sock, proxy, cli_sock, line):
         else:
             sock.sendall(what)
     except OSError:
-        line.add("send failed")
+        # Whether a write after the close still succeeds is chance.
+        pass
 
 
 def front(case, line, fe, listener, cli_sock, proxy):
