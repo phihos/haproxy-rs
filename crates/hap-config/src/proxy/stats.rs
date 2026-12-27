@@ -2,6 +2,9 @@
 //! and who may change servers on it.
 //! C: cfgparse-listen.c: proxy_parse_stats(), uri_auth.c
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::diag::Diagnostics;
 use bitflags::bitflags;
 use hap_core::msg;
@@ -62,8 +65,9 @@ pub struct StatsPage {
     pub rules: Vec<HttpRule>,
     /// `stats admin`: one which holds lets servers be changed.
     pub admin: Vec<Condition>,
-    /// The accounts have become the rule which asks for them.
-    converted: bool,
+    /// The accounts have become the rule which asks for them. A backend
+    /// added at run time may find the page in use and unconverted.
+    converted: AtomicBool,
 }
 
 impl Default for StatsPage {
@@ -79,7 +83,7 @@ impl Default for StatsPage {
             users: Vec::new(),
             rules: Vec::new(),
             admin: Vec::new(),
-            converted: false,
+            converted: AtomicBool::new(false),
         }
     }
 }
@@ -87,14 +91,16 @@ impl Default for StatsPage {
 impl StatsPage {
     /// What `stats auth` stands for once everything has been read. `Err` if
     /// there are `stats http-request` rules as well.
-    pub(super) fn convert(&mut self) -> Result<(), ()> {
-        if !self.converted
+    pub(super) fn convert(&self) -> Result<(), ()> {
+        if !self.converted.load(Ordering::Relaxed)
             && !self.rules.is_empty()
             && (!self.users.is_empty() || self.realm.is_some())
         {
             return Err(());
         }
-        self.converted |= !self.users.is_empty();
+        if !self.users.is_empty() {
+            self.converted.store(true, Ordering::Relaxed);
+        }
         Ok(())
     }
 }
@@ -103,10 +109,12 @@ impl StatsPage {
 fn page<'p>(line: &'p mut Line) -> &'p mut StatsPage {
     let pages = &mut line.context.proxies.stats_pages;
     let at = *line.proxy.stats_index.get_or_insert_with(|| {
-        pages.push(StatsPage::default());
+        pages.push(Arc::default());
         pages.len() - 1
     });
-    &mut pages[at]
+    // Only a configuration file has `stats` lines, and what is read from one
+    // has not been given to any proxy yet.
+    Arc::get_mut(&mut pages[at]).expect("no proxy has the page yet")
 }
 
 fn stats(line: &mut Line) -> Outcome {
@@ -142,9 +150,9 @@ fn stats(line: &mut Line) -> Outcome {
         }
         b"hide-version" => {
             if let Some(at) = line.proxy.stats_index {
-                line.context.proxies.stats_pages[at]
-                    .show
-                    .remove(Show::VERSION);
+                // As in `page()`.
+                let page = Arc::get_mut(&mut line.context.proxies.stats_pages[at]);
+                page.expect("no proxy has the page yet").show.remove(Show::VERSION);
             }
         }
         b"show-version" => page(line).show |= Show::VERSION,

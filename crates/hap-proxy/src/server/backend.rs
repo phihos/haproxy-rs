@@ -96,12 +96,17 @@ pub(crate) fn add(
         let why = b"failed to initialize the filters".to_vec();
         return Err((Failure::Creation(why), made.said));
     }
+    trace::initialized([&shared.proxies[at]]);
+    Ok(made)
+}
+
+/// What the threads say of the filters of the backend at `at`. C leaves this to
+/// tasks of theirs, which run after the command has said what it did.
+pub(crate) fn started(shared: &Shared, at: usize) {
     let proxy = &shared.proxies[at];
-    trace::initialized([proxy]);
     for tid in 0..shared.threads as usize {
         trace::thread([proxy], tid, true);
     }
-    Ok(made)
 }
 
 /// What the removal of the backend at `at` says and gives back.

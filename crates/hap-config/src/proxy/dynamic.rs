@@ -69,12 +69,6 @@ impl Runtime {
             );
             return Err(Failure::Answer(text));
         }
-        // The page is made of the configuration once, at the start.
-        if defaults.stats_index.is_some() {
-            return Err(Failure::Creation(
-                b"a statistics page is not served yet by this implementation".to_vec(),
-            ));
-        }
         let defaults = self.proxies.find_defaults(wanted.name);
         let taken = wanted
             .taken

@@ -145,7 +145,7 @@ impl Objects for Own<'_> {
 }
 
 /// Whether the proxy has a page with accounts, before the pages are attached.
-fn has_accounts(proxy: &Proxy, pages: &[StatsPage]) -> bool {
+fn has_accounts(proxy: &Proxy, pages: &[Arc<StatsPage>]) -> bool {
     let page = proxy.stats_index.and_then(|at| pages.get(at));
     page.is_some_and(|page| !page.users.is_empty())
 }
@@ -174,7 +174,7 @@ struct Checks<'a> {
     experimental: &'a mut bool,
     rulesets: &'a mut Rulesets,
     mailers: &'a mut Mailers,
-    stats_pages: &'a mut [StatsPage],
+    stats_pages: &'a [Arc<StatsPage>],
     rings: &'a Rings,
 }
 
@@ -363,7 +363,7 @@ fn check_all(
             experimental: &mut experimental,
             rulesets: &mut proxies.rulesets,
             mailers: &mut sections.mailers,
-            stats_pages: &mut proxies.stats_pages,
+            stats_pages: &proxies.stats_pages,
         };
         // An error ends the checks with the proxy that has it.
         if checks.finalize(&mut proxies.list, at) > 0 {
@@ -456,10 +456,7 @@ fn default_messages_load(global: &Global, diag: &mut Diagnostics) -> ErrorCode {
 
 /// Gives each proxy the statistics page it has.
 fn attach_pages(proxies: &mut Proxies) {
-    let pages: Vec<Arc<StatsPage>> = std::mem::take(&mut proxies.stats_pages)
-        .into_iter()
-        .map(Arc::new)
-        .collect();
+    let pages = &proxies.stats_pages;
     for proxy in &mut proxies.list {
         proxy.stats = proxy.stats_index.map(|at| pages[at].clone());
     }

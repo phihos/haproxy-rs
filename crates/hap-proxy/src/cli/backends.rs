@@ -146,6 +146,9 @@ fn add(client: &mut Client, args: &Args<'_>) -> Answer {
                 crate::lua::events::proxy(&shared, at, proxy_kind::ADD);
             }
             notice(&shared, &msg!("{}.", text));
+            if let Some(at) = at {
+                backend::started(&shared, at);
+            }
             Ok(info(usermsgs::take()))
         }
     }

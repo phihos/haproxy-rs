@@ -599,7 +599,7 @@ pub struct Proxies {
     /// The steps of the health checks.
     pub rulesets: checks::Rulesets,
     /// The statistics pages, which [`Proxy::stats_index`] names.
-    pub(crate) stats_pages: Vec<StatsPage>,
+    pub(crate) stats_pages: Vec<Arc<StatsPage>>,
     /// What `healthcheck` sections are read into.
     pub(crate) tcpchecks: Option<TcpChecks>,
     /// The proxy of the HTTP client, which no listing of the others has.
