@@ -3,7 +3,7 @@
 //! Nothing here says why an operation failed.
 //! C: jwe.c: do_decrypt_cek_rsa(), derive_ecdh_secret()
 
-use crypto_bigint::{BoxedUint, Integer, Resize};
+use crypto_bigint::{BoxedUint, Integer, NonZero, Resize};
 use getrandom::SysRng;
 use p256::elliptic_curve::ff::{Field, PrimeField};
 use p256::elliptic_curve::{CurveArithmetic, Scalar};
@@ -139,13 +139,22 @@ fn rsa(numbers: &RsaNumbers) -> Option<Kind> {
             let key = rsa::PrivateKey::from_p_q(p, q, e).ok()?;
             let size = key.as_ref().n().bits_precision();
             let same = key.as_ref().n().as_ref() == &n.try_resize(size)?;
-            // What the primes give must be what was said.
+            // What was said must do what the primes give: an exponent counts
+            // modulo its prime less one.
+            let [first, second] = key.primes() else {
+                return None;
+            };
+            let reduced = |said: &[u8], prime: &BoxedUint| {
+                let one = BoxedUint::one_with_precision(prime.bits_precision());
+                let modulus = NonZero::new(prime.wrapping_sub(&one)).into_option()?;
+                Some(number(said).rem(&modulus))
+            };
             let given = |number: &BoxedUint, said: &[u8]| {
                 der::magnitude(&number.to_be_bytes()) == der::magnitude(said)
             };
             (same
-                && given(key.dp()?, dp)
-                && given(key.dq()?, dq)
+                && reduced(dp, first.as_ref())? == *key.dp()?
+                && reduced(dq, second.as_ref())? == *key.dq()?
                 && given(&key.qinv()?.retrieve(), qi))
             .then_some(key)
         });
