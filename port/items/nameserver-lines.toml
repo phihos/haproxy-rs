@@ -1,5 +1,5 @@
 title = "nameserver lines: the remaining server settings, and how often a failing TLS name server is reconnected to"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["messages-servers-rest"]
 touches = ["crates/hap-proxy/src/resolvers/"]
