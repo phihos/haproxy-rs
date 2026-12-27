@@ -57,6 +57,16 @@ cfg('    mworker-max-reloads 1'); start()
 c=socket.create_connection(('127.0.0.1',18441)); c.sendall(b'GET / HT')
 show('reload'); show('show proc'); show('reload'); show('show proc'); show('reload'); time.sleep(0.5); show('show proc')
 ''',
+    # A command line which is nothing but a payload pattern: the master refuses it at once, the connection still open.
+    'master-payload-refused': '''
+cfg(); start()
+for lines in ['<<\\n', 'prompt i\\n<<\\n']:
+    c=socket.socket(socket.AF_UNIX); c.settimeout(2); c.connect('master.sock'); c.sendall(lines.encode()); r=b''
+    try:
+        while d := c.recv(4096): r+=d
+    except OSError as e: r+=repr(e).encode()
+    print(r); c.close()
+''',
     'first-start-bad': '''
 cfg(p='\\nfrontend bad\\n    nonsense\\n'); start(); alive()
 ''',

@@ -227,14 +227,24 @@ where
         }
     }
 
-    /// Takes the lines of a payload. A worker gets them as they come, the
-    /// master all at once.
+    /// Takes the lines of a payload. The process gets them as they come, the
+    /// last one is left in `request`.
     async fn payload(&mut self, target: &mut Target, request: &mut Vec<u8>) -> Flow {
         loop {
-            if let Target::Worker(worker) = target {
-                let _ = worker.write_all(request).await;
-                request.clear();
+            match target {
+                Target::Worker(worker) => {
+                    let _ = worker.write_all(request).await;
+                }
+                // The master may refuse the command line itself, at once.
+                Target::Master(applet) => {
+                    let outcome = applet.feed(&self.master, request).await;
+                    self.write(&outcome.output).await?;
+                    if outcome.close {
+                        return Err(Closed);
+                    }
+                }
             }
+            request.clear();
             self.prompt().await?;
             let line = loop {
                 match self.step() {
