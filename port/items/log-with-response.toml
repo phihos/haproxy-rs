@@ -1,0 +1,13 @@
+title = "The log line goes out with the end of the response, not a turn later"
+status = "ready"
+priority = 5
+depends_on = ["sample-requests-rest", "filters-ends"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/log/"]
+subsystems = []
+upstream = ["src/stream.c: process_stream(), the place of do_log()", "src/sc_strm.h, src/mux_h1.c: when what the stream passed on is written"]
+vtc = ["reg-tests/log/log_backend.vtc"]
+details = """
+With an idle machine the client has its response and a moment later the log line is made and its target chosen. When the thread loses the CPU between the two, a command of the CLI which comes after the response (enable or disable server of a log backend) is obeyed first, and the line goes to another log server. log_backend.vtc with 8 busy processes beside it: ours fails 2 of 253 runs, at another time 5 of 369; the reference none of 622. The line of `GET /backup` came after `enable server mylog-failover/s3`.
+Find out from C what comes first, the last write to the client or do_log(), for HTTP/1, HTTP/2, HTTP/3 and mode tcp, with and without keep-alive and `option logasap`, and do it in that order, with nothing awaited between them. Look for what else happens after the last write and can be seen: counters of `show stat`, stick table entries, `sess_cur`, the release of a server slot.
+Proof: flaky.py takes one worker for this test (fixed port 1514); 1,000 runs beside 8 busy processes without a failure, the reference alternating.
+"""
