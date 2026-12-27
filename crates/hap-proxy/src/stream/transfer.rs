@@ -442,6 +442,7 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
                 // A reused connection's is not at hand.
                 stream.server_fd.get_or_insert(0);
                 describe(stream, &mut upstream);
+                let reused = reused || stream.record.reused;
                 match forward(stream, client, upstream, reused, &mut replay).await {
                     Some(outcome) => return outcome,
                     None => stream.l7_retry(),
@@ -1773,7 +1774,10 @@ async fn forward<C: Client>(
     {
         // A connection whose response is through serves again.
         if matches!(error, ResponseError::Status)
-            && server.serves_again(&parser, exchange.want)
+            && {
+                server.take_what_is_read(&mut parser, stream.response.capacity());
+                server.serves_again(&parser, exchange.want)
+            }
             && progress.request_done.get()
         {
             server.keep(stream);
@@ -1914,7 +1918,12 @@ async fn forward<C: Client>(
         }
         // The server closed a kept connection as the request went out: the
         // client learns of it by losing its own (C: SF_SRV_REUSED).
-        (Some(Err(ResponseError::ServerClosed)), _) if reused && !progress.head_sent.get() => {
+        // Not where a retry was asked for and none is left.
+        (Some(Err(ResponseError::ServerClosed)), _)
+            if reused
+                && !progress.head_sent.get()
+                && !retry_on.is_some_and(|on| on.contains(RetryOn::DISCONNECTED)) =>
+        {
             stream.end(b"SH");
             stream.unlogged = true;
             Outcome::Close
@@ -2046,6 +2055,24 @@ impl Server {
                     && !parser.interim_close()
             }
             Server::H2(handle) => handle.complete(),
+        }
+    }
+
+    /// Takes the rest of the response where all of it has been read: C's
+    /// multiplexer parses what a read brought, not only the head, so the
+    /// connection of a response which is to be tried again is free of it.
+    fn take_what_is_read(&mut self, parser: &mut Parser, capacity: usize) {
+        let Server::H1 { reader, .. } = self else {
+            return;
+        };
+        if parser.is_done() || reader.buffer.is_empty() {
+            return;
+        }
+        let (mut rest, mut after) = (reader.buffer.clone(), parser.clone());
+        let parsed = after.parse(&mut rest, &mut Message::new(capacity), capacity);
+        if parsed.is_ok_and(|p| p.consumed == rest.len()) && after.is_done() {
+            reader.buffer.clear();
+            *parser = after;
         }
     }
 

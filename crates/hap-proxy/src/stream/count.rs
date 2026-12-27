@@ -356,6 +356,9 @@ impl Stream<'_> {
 
     /// A connection to the server is about to be used (`connect_server`).
     pub(crate) fn count_connection(&mut self, reused: bool) {
+        // C's flag stays with the stream: every later attempt of one which has
+        // had a kept connection counts as reusing.
+        let reused = reused || self.record.reused;
         self.publish(Some(ServerSide::Connecting));
         self.both(|c| {
             if reused {
