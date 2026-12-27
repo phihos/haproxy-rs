@@ -14,4 +14,5 @@ Left by filters-ends (skill compare-filters: random_filters.py, load.py).
 4. A unit test for a held tcp stream which nothing can move (`stuck` in tcp/filtering.rs).
 From the running proxy's sample: random_filters.py seed 72784000 case 1 (tcp probe: the order of "A#1 tcp req" and "B#1 tcp res") and case 11 (bodies limit 3 on the request, HEAD with an empty chunked body and a trailer: C answers 500, ours 200).
 Repeatable too: random_filters.py seed 4468000 cases 8 and 14.
+From spoe-details, with compare-spoe: `back-filter` (server `smax` 2, C 1); after `tcp-response content reject` in the agents' backend C also closes the connection to the agent; with `pool-max-conn 1` under load ours opens more connections (5% of the requests, C 0.2%); a unix server whose connect fails at once counts in `stot`, not in C.
 """

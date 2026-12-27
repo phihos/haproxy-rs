@@ -14,4 +14,5 @@ From server-guid: a server which answers 101 to a request without an upgrade cou
 Left by show errors: a head and an over-long chunk line in one packet, FastCGI flags where the application closes right after its answer, captures on QUIC frontends, a slow reader of a dump whose capture is replaced.
 For `PRI * HTTP/1.1` C has ereq one higher. h1_bytes_in and h1_bytes_out of requests with glitches differ by 2 bytes in a few cases (h1-glitches.py).
 From sample-requests-rest: a chunked HTTP/3 request with trailers which is denied logs 62 bytes in under C, 67 in ours (http3 seed 73400 case 30).
+From observe-layer7 (`observe_random.py`, seeds 7, 8 and 31337): `srv_abrt` is one or two short where a server closes behind an interim response, and for errors of h2 (`process_stream`, stream.c around 2079 and 2458). A server whose 503 and shut arrive at once after a failed attempt: C closes with FIN, ours resets (seed 31337 cases 11, 64, 134), sometimes 502 SH-- in C. `ends.py cases_h1.py get-shut`: the server's end is `error` in C, `reset` in ours. Not compared: a server which stops reading a large upload, `observe` on FastCGI.
 """
