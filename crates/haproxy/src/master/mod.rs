@@ -362,6 +362,8 @@ pub struct Master {
     old: RefCell<OldPids>,
     readiness: RefCell<Option<Readiness>>,
     daemon: bool,
+    /// What C calls itself in its messages (`progname`).
+    program: String,
     /// `-Ws`
     systemd: bool,
     /// The first failure of a worker, -1 while there is none.
@@ -458,6 +460,7 @@ impl Master {
         let bufsize = tune.bufsize as usize;
         let max_rewrite = usize::try_from(tune.max_rewrite).map_or(1024, |n| n.min(bufsize / 2));
         let master = Master {
+            program: program.rsplit('/').next().unwrap_or_default().to_owned(),
             diag: RefCell::new(std::mem::replace(diag, Diagnostics::captured().0)),
             procs: RefCell::new(std::mem::take(&mut start.procs)),
             env: env.clone(),
@@ -605,7 +608,9 @@ impl Master {
             && let Err(error) = readiness.ready()
         {
             self.alert(format!(
-                "Failed to write into pipe with parent process: {error}"
+                "[{}.main()] Failed to write into pipe with parent process: {}",
+                self.program,
+                hap_config::text::os_error(&error)
             ));
             self.exit(1);
         }

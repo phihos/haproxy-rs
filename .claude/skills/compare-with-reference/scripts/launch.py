@@ -139,6 +139,9 @@ STARTS = [
     ("inherited-unix-above-maxsock", "global\n maxconn 5\n@PROXY@ bind fd@300\n", ["-db"], python(HIGH)),
     ("inherited-sockpair-above-maxsock", "global\n maxconn 5\n@PROXY@ bind sockpair@300\n", ["-db"], python(HIGH)),
     ("unix-name-too-long-for-the-process-id", "@PROXY@ bind @LONG@\n", ["-db"], LONG_PID),
+    # None is left for a listener; without the settings the trial of the kernel would end the start first.
+    ("no-descriptor-for-a-unix-socket", "global\n maxconn 5\n no strict-limits\n nbthread 1\n tune.quic.fe.sock-per-conn force-off\n"
+     " tune.quic.fe.tx.udp-gso off\n tune.quic.be.tx.udp-gso off\n@PROXY@ bind @DIR@/nobodys/v\n", ["-db"], ["sh", "-c", 'ulimit -n 4; exec "$0" "$@"', *NOBODY]),
     # Not one descriptor is left for the socket with which every start tries the kernel.
     ("no-descriptor-for-a-socket", "global\n maxconn 5\n no strict-limits\n@PROXY@ bind @DIR@/nobodys/u\n", ["-db"], ["sh", "-c", 'ulimit -n 4; exec "$0" "$@"', *NOBODY]),
 ]

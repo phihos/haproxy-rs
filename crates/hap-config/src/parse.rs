@@ -300,6 +300,23 @@ impl Parser {
         if !users.is_empty() {
             return users;
         }
+        // C makes the pools of these buffers here. A negative size is
+        // sign-extended to the one a pool cannot have.
+        let tune = &self.global.tune;
+        let mut overflow = false;
+        for (name, size) in [("requri", tune.requri_len), ("capture", tune.cookie_len)] {
+            if let Some(size) = size.map(|n| i64::from(n.get())).filter(|&n| n < 0) {
+                diag.alert(format!(
+                    "Failed to create pool '{name}' of size '{}': overflow detected due to \
+                     too large a configured size and/or configured pool options. Aborting.",
+                    size as u64
+                ));
+                overflow = true;
+            }
+        }
+        if overflow {
+            return ErrorCode::ALERT | ErrorCode::FATAL;
+        }
         (
             self.global.hardening_trusted,
             self.global.hardening_untrusted,
