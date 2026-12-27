@@ -924,9 +924,12 @@ impl<'a, R: Recorder> Run<'a, R> {
         let connecting = match hap_net::connect(&address, port, &options) {
             Ok(connecting) => connecting,
             Err(error) => {
+                let written = hap_net::lines_written();
                 crate::server::connect::report(shared, proxy, error);
+                let first = hap_net::first_line_left_enotty(written);
                 // `conn_err_code_str()` and what `errno` was left at.
                 let errno = match error.0 {
+                    _ if first => Some(libc::ENOTTY),
                     ConnectErrorKind::Socket(errno)
                     | ConnectErrorKind::Refused(errno)
                     | ConnectErrorKind::Bind { errno, .. } => Some(errno).filter(|&e| e != 0),

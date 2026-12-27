@@ -19,10 +19,9 @@ description: Run the reference haproxy and ours with `namespace` bind and server
   of C itself: cases which compare them set `nbthread 1`, and `balance source` where servers differ.
 - In C a connection's own QUIC socket is made in the process's namespace, so a `quic4@` bind line in a namespace
   only answers with `tune.quic.fe.sock-per-conn force-off`. Ours does the same.
-- `check_fails` differs in the first `is DOWN` line only: C's `info` says `(Inappropriate ioctl for device)` there if the
-  failure's own `send_log()` was the first line the logger wrote to a `stdout`/`stderr` which is no terminal (its `isatty()`
-  leaves `ENOTTY`). Without a logger, on a terminal, or once a line has gone out, it says `Invalid argument`. `show stat`
-  and later runs agree.
+- `check_fails`: C's first `is DOWN` line says `(Inappropriate ioctl for device)` where the failure's own `send_log()`
+  was the first line the logger wrote to a `stdout`/`stderr` which is no terminal (its `isatty()` leaves `ENOTTY`), else
+  `Invalid argument`. Ours copies it (`hap_net::first_line_left_enotty`).
 
 # Source addresses and keys of connections
 

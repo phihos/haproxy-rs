@@ -208,6 +208,26 @@ pub fn md5sig_works() -> bool {
 /// Held while a line is written, so that lines of several threads are not mixed.
 static LINE_WRITERS: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
 
+/// Whether `write_line` has yet to look at standard output or error, one of
+/// which is no terminal: that look leaves `errno` at `ENOTTY` in C
+/// (`isatty()` of `fd_write_frag_line`), where a caller may still read it.
+/// The answer is for [`first_line_left_enotty`].
+pub fn lines_written() -> u64 {
+    *LINE_WRITERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether a line written since `before` was the first of a standard stream
+/// which is no terminal.
+pub fn first_line_left_enotty(before: u64) -> bool {
+    let new = lines_written() & !before;
+    [1, 2].into_iter().any(|fd| {
+        // SAFETY: isatty() only looks at the descriptor.
+        new & (1 << fd) != 0 && unsafe { libc::isatty(fd) } == 0
+    })
+}
+
 /// Writes `line` to an inherited or standard descriptor in one `write()`, which
 /// never blocks: unless it is a terminal the descriptor is made non-blocking
 /// the first time. What does not fit is lost.
