@@ -401,6 +401,26 @@ pub(super) async fn receive_response<'r>(
         if let Some(report) = progress.client_hardening.get() {
             stream.hardening[0] = Some(report);
         }
+        // Behind a head which has a line of the body's framing with it, unfinished, C reads and parses
+        // once more before the stream looks at the head: what that refuses is a response without one.
+        if !head_done
+            && !closed
+            && stream.response.status_line().is_some_and(|line| line.status >= 200)
+            && source.buffered() > 0
+            && source.announced() == 0
+            && !source.is_done()
+        {
+            source.top_up(size).await;
+            let held = log::payload(&stream.response);
+            let room = (shared.payload_limit() + stream.response.grown())
+                .saturating_sub(stream.response.used());
+            let record = errors_of_response(stream, progress, back);
+            source
+                .parse(&mut stream.response, room, record)
+                .map_err(|()| ResponseError::Invalid)?;
+            stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
+            stream.body_sizes[1] = source.body_len();
+        }
         // Content rules which wait see the close first, and what has come is passed on after them.
         if closed
             && parsed.consumed == 0
