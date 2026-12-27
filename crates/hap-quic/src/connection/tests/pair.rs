@@ -373,7 +373,7 @@ pub(super) fn local_parameters(side: Side) -> TransportParameters {
     )
 }
 
-fn time(ms: u32) -> Time {
+pub(super) fn time(ms: u32) -> Time {
     Time {
         ms,
         ns: u64::from(ms) * 1_000_000,

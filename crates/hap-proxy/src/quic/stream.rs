@@ -16,6 +16,7 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use super::conn::Link;
+use super::qmux::Wire;
 use super::streams::Head;
 use crate::runtime::Shared;
 use crate::session::Session;
@@ -625,7 +626,11 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
     let mut link = link.borrow_mut();
     let conn = &mut *link;
     conn.wake.notify_one();
-    if let Outcome::Drop(ttl) = outcome {
+    // QUIC has no socket to go quiet on: the stream is aborted like any other
+    // (`tcp_exec_action_silent_drop()`, `CO_FL_FDLESS`).
+    if let Outcome::Drop(ttl) = outcome
+        && matches!(conn.quic, Wire::Qmux(_))
+    {
         conn.silent = true;
         conn.drop_ttl = ttl;
     }

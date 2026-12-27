@@ -349,6 +349,41 @@ fn a_client_sends_early_data() {
     }
 }
 
+/// What the application closes with leaves a server in one 1-RTT packet, also
+/// while the handshake is not complete (`qc_send_mux()`).
+#[test]
+fn an_application_close_is_a_1rtt_packet() {
+    let mut server = (*pair::server_tls(b"hq")).clone();
+    server.max_early_data_size = u32::MAX;
+    let server = Arc::new(server);
+    let mut client = (*pair::client_tls(b"hq")).clone();
+    client.enable_early_data = true;
+    let client = Arc::new(client);
+    let setup = || Setup {
+        server_config: Some(server.clone()),
+        client_config: Some(client.clone()),
+        ..Setup::default()
+    };
+    let mut first = Pair::new(setup());
+    first.run(500);
+    let token = first.tokens.pop().expect("NEW_TOKEN");
+    let mut pair = Pair::new(Setup {
+        client_token: token,
+        client_early: Some(early_parameters(first.client.peer_parameters())),
+        ..setup()
+    });
+    pair.client.streams().write(b"early");
+    pair.run(8);
+    let now = pair.now;
+    let connection = pair.server.as_mut().expect("accepted");
+    assert!(connection.early_ready());
+    connection.close(ConnectionError::application(0x107));
+    let sent = connection.transmit(pair::time(now), usize::MAX);
+    assert_eq!(sent.len(), 1);
+    // A short header.
+    assert_eq!(sent[0][0] & 0x80, 0);
+}
+
 /// A server which takes no early data any more and allows less: the streams
 /// keep what was remembered, as the mux of C does.
 #[test]

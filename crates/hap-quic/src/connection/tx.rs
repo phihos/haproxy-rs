@@ -176,7 +176,17 @@ impl<S: Streams, H: Host> Connection<S, H> {
     /// The levels which have something to send (`qc_need_sending()`).
     fn levels(&mut self) -> Vec<Level<S::Record>> {
         let mut levels = Vec::new();
+        // What the application closes with, a server says in 1-RTT packets
+        // alone, whether or not the client has finished the handshake
+        // (`qc_send_mux()`).
+        let mux_close = self.immediate_close
+            && self.error.application
+            && self.side == Side::Server
+            && self.one_rtt.is_some();
         for space in Space::ALL {
+            if mux_close && space != Space::Application {
+                continue;
+            }
             let has_keys = match space {
                 Space::Initial => self.initial.is_some(),
                 Space::Handshake => self.handshake.is_some(),
