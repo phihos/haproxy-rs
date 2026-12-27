@@ -12,7 +12,6 @@ use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stick;
 use crate::stream::Stream;
 use crate::stream::client::{APPLICATION_KEEPS, Response, SendError};
-use crate::stream::count::{Consumer, Forwarding};
 use crate::stream::debug;
 use crate::stream::phases::{self, Intercept, ResponseRules};
 use crate::stream::upstream::{Captured, Source};
@@ -261,26 +260,8 @@ pub(super) async fn receive_response<'r>(
         Direction::Response,
         true,
     ));
-    // Of an HTTP/1 server's body, as far as no filter looks at it.
-    let mut forwarding = None;
-    if !filters
-        .as_ref()
-        .is_some_and(|f| f.filters_data(Direction::Response))
-    {
-        let consumer = if !client.multiplexed() {
-            Consumer::H1(&shared.states[stream.session.frontend].h1_front)
-        } else if stream
-            .request
-            .request_line()
-            .is_some_and(|line| line.version.starts_with(b"HTTP/3"))
-        {
-            Consumer::Quic
-        } else {
-            Consumer::H2
-        };
-        let producer = &shared.states[stream.backend].h1_back;
-        forwarding = Forwarding::new(&shared.global, producer, consumer);
-    }
+    // Of the body of an HTTP/1 server (C: h1_fastfwd).
+    let mut forwarding = stream.forwarding(shared, false, None);
     let size = shared.global.tune.bufsize as usize;
     let filled = size.saturating_sub(shared.global.tune.max_rewrite.max(0) as usize);
     let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;

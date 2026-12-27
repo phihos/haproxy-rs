@@ -492,6 +492,10 @@ impl Delivery {
 }
 
 impl Service for Delivery {
+    fn forwards(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &[u8] {
         b"<CACHE>"
     }

@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
 
 use super::client::{Request, RequestError, Response};
+use super::count::Forwarding;
 use super::count::counting;
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
@@ -215,6 +216,7 @@ async fn up(
     mut splice: Splice<'_>,
     activity: &Activity,
     bytes: &Cell<u64>,
+    mut forwarding: Option<Forwarding<'_>>,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
     loop {
@@ -248,8 +250,13 @@ async fn up(
             }
             continue;
         }
+        let left = client.unbuffered_body_left();
         let received = client.receive(&mut message, None).await;
-        splice.received(shared, client.take_read());
+        let read = client.take_read();
+        if let Some(forwarding) = &mut forwarding {
+            forwarding.read(read, left);
+        }
+        splice.received(shared, read);
         match received {
             Ok(()) => activity.touch(),
             Err(RequestError::Closed) => {
@@ -277,6 +284,7 @@ async fn down(
     mut splice: Splice<'_>,
     activity: &Activity,
     bytes: &Cell<u64>,
+    mut forwarding: Option<Forwarding<'_>>,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
     loop {
@@ -325,12 +333,16 @@ async fn down(
             }
             continue;
         }
+        let left = crate::h1::unread(parser, server);
         let Some(filled) = activity.hear(server.fill()).await else {
             client.finish().await;
             return Ok(());
         };
         match filled {
             Ok(n) => {
+                if let Some(forwarding) = &mut forwarding {
+                    forwarding.read(n, left);
+                }
                 splice.received(shared, n);
                 activity.arrived();
             }
@@ -445,6 +457,18 @@ pub(super) async fn run(
         parser.set_tunnel();
     }
     let (sent, received) = (Cell::new(0), Cell::new(0));
+    let (upward, downward) = {
+        let multiplexed = match &server {
+            Server::H1(..) => None,
+            Server::H2(handle) => Some(&**handle),
+        };
+        (
+            stream
+                .forwarding(&shared, true, multiplexed)
+                .map(Forwarding::late),
+            stream.forwarding(&shared, false, None),
+        )
+    };
     let contstats = stream.counts_running();
     let counted = Counted {
         stream: &mut *stream,
@@ -466,7 +490,8 @@ pub(super) async fn run(
                         proxies,
                     },
                     &activity,
-                    &sent
+                    &sent,
+                    upward
                 ),
                 closing(
                     &activity,
@@ -480,7 +505,8 @@ pub(super) async fn run(
                             proxies,
                         },
                         &activity,
-                        &received
+                        &received,
+                        downward
                     )
                 ),
             )
@@ -496,7 +522,8 @@ pub(super) async fn run(
                         proxies,
                     },
                     &activity,
-                    &sent
+                    &sent,
+                    upward
                 ),
                 closing(
                     &activity,

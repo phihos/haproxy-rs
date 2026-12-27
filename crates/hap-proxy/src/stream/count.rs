@@ -19,8 +19,10 @@ use super::Stream;
 use super::registry::{Doing, Identity, Listing, ServerSide};
 use crate::http_rules::{Phase, Verdict};
 use crate::persistence::ClientCookie;
+use crate::runtime::Shared;
 use crate::runtime::counters::{self, epoch_seconds};
 use crate::server::Failure;
+use crate::server::handle::Handle;
 use crate::tcp::pipe::Side;
 
 /// How often C looks at a running stream for its counters.
@@ -61,7 +63,7 @@ pub(crate) enum Consumer<'a> {
 pub(crate) struct Forwarding<'a> {
     producer: &'a counters::H1,
     consumer: Consumer<'a>,
-    /// The last read ended inside the data it began in.
+    /// The last read was forwarded and ended inside the data it began in.
     inside: bool,
     /// What one read takes, and what of the data which follows forwarded data
     /// C still passes through the stream.
@@ -96,6 +98,13 @@ impl<'a> Forwarding<'a> {
         })
     }
 
+    /// C takes a buffer of what comes next through the stream first, as it
+    /// does of what a client sends into a tunnel.
+    pub(crate) fn late(mut self) -> Forwarding<'a> {
+        self.through = self.buffer;
+        self
+    }
+
     /// `n` bytes have been read behind a head which has been passed on, `left`
     /// being what was then to be read of the data under way, if there was one.
     pub(crate) fn read(&mut self, n: usize, left: Option<u64>) {
@@ -112,10 +121,10 @@ impl<'a> Forwarding<'a> {
         };
         let data = n.min(left).saturating_sub(through);
         self.through = through.saturating_sub(n.min(left));
-        self.inside = n < left;
         if data == 0 {
             return;
         }
+        self.inside = n < left;
         if let Consumer::H1(consumer) = self.consumer {
             consumer.sent(data);
         }
@@ -138,6 +147,70 @@ pub(crate) struct ServerSessions {
 }
 
 impl Stream<'_> {
+    /// The [`Forwarding`] of what the server, `from_client` false, or else the
+    /// client sends. `h2` is the connection a multiplexed server is on.
+    pub(crate) fn forwarding<'s>(
+        &self,
+        shared: &'s Shared,
+        from_client: bool,
+        server: Option<&Handle>,
+    ) -> Option<Forwarding<'s>> {
+        let direction = match from_client {
+            true => Direction::Request,
+            false => Direction::Response,
+        };
+        let filtered = self
+            .filters
+            .as_ref()
+            .is_some_and(|f| f.filters_data(direction));
+        if filtered {
+            return None;
+        }
+        let front = &shared.states[self.session.frontend].h1_front;
+        let back = &shared.states[self.backend].h1_back;
+        if from_client {
+            let consumer = match server {
+                None => Consumer::H1(back),
+                Some(Handle::H2(_)) => Consumer::H2,
+                Some(Handle::Quic(_)) => Consumer::Quic,
+                Some(Handle::Fcgi(_)) => return None,
+            };
+            return Forwarding::new(&shared.global, front, consumer);
+        }
+        let version = self.request.request_line().map(|line| &line.version);
+        let consumer = match version {
+            Some(version) if version.starts_with(b"HTTP/3") => Consumer::Quic,
+            Some(version) if version.starts_with(b"HTTP/2") => Consumer::H2,
+            _ => Consumer::H1(front),
+        };
+        Forwarding::new(&shared.global, back, consumer)
+    }
+
+    /// What `h1_bytes_out` counts twice of an applet's response: all but the
+    /// first buffer, which goes through the stream.
+    pub(crate) fn count_applet_forwarding(&self) {
+        let global = &self.shared.global;
+        let http1 = self.request.request_line().is_none_or(|line| {
+            !line.version.starts_with(b"HTTP/2") && !line.version.starts_with(b"HTTP/3")
+        });
+        let filtered = self
+            .filters
+            .as_ref()
+            .is_some_and(|f| f.filters_data(Direction::Response));
+        let front = &self.shared.states[self.session.frontend].h1_front;
+        if http1
+            && !filtered
+            && global.no_effect.applet_zero_copy
+            && Forwarding::new(global, front, Consumer::H1(front)).is_some()
+        {
+            let first = global
+                .tune
+                .bufsize
+                .saturating_sub(global.tune.max_rewrite.max(0).unsigned_abs());
+            front.sent(self.record.bytes_out.saturating_sub(first.into()));
+        }
+    }
+
     /// What only the frontend counts, not its listeners: responses, rates
     /// and what is intercepted.
     pub(crate) fn frontend(&self, change: impl FnOnce(&mut counters::Frontend)) {
@@ -805,4 +878,44 @@ pub(crate) async fn counting<F: Future>(
         done
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    use super::*;
+
+    fn counted(reads: &[(usize, Option<u64>)]) -> (u64, u64) {
+        let (producer, consumer) = (counters::H1::default(), counters::H1::default());
+        let mut forwarding = Forwarding {
+            producer: &producer,
+            consumer: Consumer::H1(&consumer),
+            inside: false,
+            buffer: 1000,
+            through: 0,
+        };
+        for &(n, left) in reads {
+            forwarding.read(n, left);
+        }
+        (
+            producer.bytes_in.load(Relaxed),
+            consumer.bytes_out.load(Relaxed),
+        )
+    }
+
+    #[test]
+    fn what_was_read_as_the_forwarding_began_counts_again() {
+        let reads = [(400, Some(2000)), (900, Some(1600)), (700, Some(700))];
+        assert_eq!(counted(&reads), (400, 2000));
+    }
+
+    #[test]
+    fn what_follows_forwarded_data_goes_through_the_stream_for_a_buffer() {
+        // The data ends 100 bytes into the second read.
+        let reads = [(500, Some(600)), (400, Some(100)), (700, Some(5000))];
+        assert_eq!(counted(&reads), (500, 600));
+        let reads = [(500, Some(500)), (1200, Some(5000))];
+        assert_eq!(counted(&reads), (700, 700));
+    }
 }

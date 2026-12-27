@@ -391,6 +391,10 @@ fn push_head(
 }
 
 impl Service for Page {
+    fn forwards(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &[u8] {
         NAME
     }

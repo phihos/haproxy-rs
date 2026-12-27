@@ -584,6 +584,9 @@ pub(super) async fn run<C: Client>(
             }
         }
     };
+    if service.forwards() {
+        stream.count_applet_forwarding();
+    }
     drop(service);
     match end {
         None => {}

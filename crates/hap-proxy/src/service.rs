@@ -48,6 +48,13 @@ pub(crate) trait Service {
         true
     }
 
+    /// Whether C's applet in its place hands its response to the client's
+    /// multiplexer without the stream, once the first buffer has gone
+    /// (`SE_FL_MAY_FASTFWD_PROD`).
+    fn forwards(&self) -> bool {
+        false
+    }
+
     /// Goes on as far as it can. `stream` answers what it asks about its stream.
     fn run(&mut self, io: &mut Io, stream: &mut dyn Target) -> Step;
 }
