@@ -124,6 +124,34 @@ pub fn string(value: Value, depth: u8) -> Result<Vec<u8>, DerError> {
     Ok(out)
 }
 
+/// A value of a type which the reader does not know (`ANY`): sequences and
+/// sets and what is not universal stay as they are, a string may come in
+/// pieces, and the content is checked as that of the type it says.
+pub fn any_type(value: Value) -> Result<(), DerError> {
+    let number = value.tag & !CONSTRUCTED;
+    if value.tag & 0xc0 != 0 {
+        return Ok(());
+    }
+    if number == 16 || number == 17 {
+        return match value.tag & CONSTRUCTED {
+            0 => Err(DerError::TypeNotConstructed),
+            _ => Ok(()),
+        };
+    }
+    if value.tag & CONSTRUCTED == 0 {
+        return primitive(value);
+    }
+    if matches!(number, BOOLEAN | INTEGER | 0x05 | OID | 0x0a) {
+        return Err(DerError::NotPrimitive);
+    }
+    let content = string(value, 5)?;
+    primitive(Value {
+        tag: number,
+        content: &content,
+        whole: value.whole,
+    })
+}
+
 /// The bit of an identifier that says the content is made of values.
 const CONSTRUCTED: u8 = 0x20;
 pub const BOOLEAN: u8 = 0x01;

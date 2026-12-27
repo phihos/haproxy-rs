@@ -588,12 +588,12 @@ impl Certificate {
 }
 
 /// An `AlgorithmIdentifier`; the result is the dotted OID. The parameters may
-/// be anything, and a constructed one is not looked into.
+/// be of any type.
 pub(crate) fn algorithm_identifier(from: &mut Der) -> Result<String, DerError> {
     let mut fields = from.enter(der::SEQUENCE)?;
     let oid = der::oid_text(fields.expect(der::OID)?.content);
     if !fields.is_empty() {
-        der::primitive(fields.field()?)?;
+        der::any_type(fields.field()?)?;
     }
     fields.end()?;
     Ok(oid)
