@@ -120,3 +120,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Name servers (`resolvers-details`): one whose TLS handshake does not finish gets fewer sessions. On a `tcp@` line the start refuses `proto h1`, `h2` and `qmux`, and `sni` or `set-proxy-v2-tlv-fmt` expressions with a fetch which needs a stream (`sections/resolvers.rs` lists those it takes). An `sni` which is no DNS name is checked against the certificate and not sent.
 - Memory of removed servers and backends (`servers-free`): about 6 kB of each server and 18 kB of each backend that was added and removed at run time stays until the process ends.
 - Traces (`trace-sources`): lines are written for source `session` only, and not for the sessions of QUIC, checks and internal applets. A `traces` section or `-dt` which starts another source refuses the start; the command line takes it and the source stays silent.
+- Watchdog (`blocked-traffic`): `warn-blocked-traffic-after` is checked only; ours never warns of a task which blocks a thread and never ends a process for it.
+- `mode haterm` (`haterm-mode`): refused as an unknown mode, with `-c` too.
+- `tune.fd.tables per-thread-group` is accepted, but one table of descriptors is kept (`config-rest`).

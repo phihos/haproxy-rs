@@ -12,4 +12,5 @@ A log backend whose `source` cannot be bound: C alerted 8 times in 1.4 s, ours t
 QUIC servers: the report of a failed connect and transparent binding; the reference kept QUIC connection sockets slightly longer around the idle timeout in one run.
 `usesrc` with SPOE and `proto fcgi` servers; `tcp-md5sig` and `source` on checks, peers and rings; L7 retries with `tfo`; IPv6 (this machine has none: unit tests).
 Namespaces never tried with: SPOE and FastCGI servers, Lua, `bind rhttp@`, -x with `interface`. Descriptors and memory over many connections (leak.py for each way of ending), and the cost of two setns per connection with a release build.
+From messages-process-last: compare.py of compare-namespaces, case check_fails: the check log of C names "Inappropriate ioctl for device", probably an errno left from an earlier call, ours the error itself. If it is the same at every run, copy it.
 """
