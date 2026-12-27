@@ -1,5 +1,5 @@
 title = "Encrypted private keys and certificate checks which need no TLS library"
-status = "active"
+status = "done"
 priority = 13
 depends_on = ["tls-frontend"]
 touches = ["crates/hap-tls/src/store/", "crates/hap-tls/src/x509/", "crates/hap-tls/src/jose/", "crates/hap-sample/src/conv/crypto/", "crates/hap-tls/src/store/decrypt.rs", "crates/hap-tls/src/server/chain.rs"]
