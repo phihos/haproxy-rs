@@ -13,6 +13,9 @@ right after a fork is a race in both; a difference of that kind goes away on a s
 
 Traps:
 
+- `reload.py` listens on a fixed port: run the two binaries one after the other.
+- `abns@` binds the whole `sun_path`, padded with zeros; a script connects by name to `abnsz@` only.
+
 - A `-S` or `stats socket` path needs `unix@`; without it the address is read as host:port.
 - Start test processes with a minimal environment: `show env` prints all of it.
 - `NOTIFY_SOCKET` must be an absolute path, else nothing is sent and both sides agree on silence.
@@ -23,6 +26,10 @@ Traps:
   default. A new binary of the workspace which is signalled in a comparison needs the same.
 
 ## When does the old process end
+
+`scripts/softstop_clients.py <reference haproxy> <ours>` shows what HTTP/1, HTTP/2, TCP and TLS clients see around
+`SIGUSR1` (kept or closed, GOAWAY, `hard-stop-after`). C closes only what is idle as the stop begins; a connection
+which becomes idle later is kept. In a unit test, close the client before the stop.
 
     python3 -B scripts/softstop.py <reference haproxy> <ours> [case.lua...]
 

@@ -18,6 +18,11 @@ and prints what each command gets (`{dir}` is a scratch copy of the config's dir
 Use it to learn what C does before writing code. Build from inside the worktree: `cargo --manifest-path` from
 elsewhere takes the default toolchain, not the project's, and builds everything again.
 
+## Types of typed and JSON output
+
+`scripts/field_types.py <haproxy>` prints name, tags and type of every field, values left out; diff two binaries.
+A type or tag of C's can depend on `float` (`mkf_u32(0, ..)` against `mkf_flt(FN_RATE, ..)`).
+
 ## Commands nobody knows
 
 `scripts/help_random.py <reference haproxy> target/debug/haproxy <seed> 800` compares what both propose for unknown and
