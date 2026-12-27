@@ -676,15 +676,18 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             let Some(client) = pipe.as_deref_mut() else {
                 return Next::End;
             };
+            // The connect is made before the client's end counts.
+            let mut begun = false;
             loop {
-                if watch.gave_up(client) {
+                if begun && watch.gave_up(client) {
                     break Err(server::Failure::Aborted);
                 }
                 let heard = watch.on || client.received(Side::Client).is_empty();
                 tokio::select! {
                     biased;
                     opened = &mut open => break opened,
-                    _ = client.step(None), if heard => {}
+                    () = std::future::ready(()), if !begun => begun = true,
+                    _ = client.step(None), if begun && heard => {}
                 }
             }
         };
