@@ -163,6 +163,8 @@ where
     let waker = Arc::new(Waker::default());
     let mut context = StreamContext::default();
     let mut output = Vec::new();
+    // Whether the client has closed its side, rather than only been silent for too long.
+    let mut shut = *ended;
     // When the client last sent something or was sent something.
     let mut active = Instant::now();
     let result = loop {
@@ -184,6 +186,7 @@ where
                     shared,
                     entry,
                     probe,
+                    shut,
                     vars: &mut *vars,
                 }),
             };
@@ -243,7 +246,7 @@ where
             () = sleep(time.unwrap_or_default()), if time.is_some() => {}
             () = waker.raised() => {}
             read = reader.read(&mut chunk[..room]), if listening => match read {
-                Ok(0) => *ended = true,
+                Ok(0) => (*ended, shut) = (true, true),
                 Ok(n) => {
                     buffer.extend_from_slice(&chunk[..n]);
                     active = Instant::now();

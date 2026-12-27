@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use hap_config::proxy::Caps;
-use hap_core::term_events::TermLog;
+use hap_core::term_events::{Place, TermLog, event};
 use hap_lua::api::{OwnProxy, Reply, Scalar, Txn};
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarDesc, VarLimits, VarScopes, Vars, cond};
@@ -45,6 +45,8 @@ pub(crate) struct CliStream<'a> {
     pub shared: &'a Arc<Shared>,
     pub entry: &'a Arc<Entry>,
     pub probe: &'a hap_net::Probe,
+    /// The client has closed its side.
+    pub shut: bool,
     pub vars: &'a mut CliVars,
 }
 
@@ -141,10 +143,20 @@ impl Context for CliStream<'_> {
         crate::stream::context::tcp_figure(self.probe.clone(), what)
     }
 
-    /// Nothing is noted for this connection.
+    /// Nothing is noted for this connection while it is open. Once the client has closed its side: the
+    /// socket and the multiplexer have seen it, and the stream has passed it on to the applet.
     fn term_events(&self) -> Option<[Option<TermLog>; 7]> {
-        let none = Some(TermLog::default());
-        Some([none, none, none, none, none, None, None])
+        let none = TermLog::default();
+        let mut places = [none; 5];
+        if self.shut {
+            places[0].report(Place::Fd, false, event::SHUTR);
+            places[1].report(Place::Mux, false, event::SHUTR);
+            places[3].report(Place::Stream, false, event::SHUTR);
+            places[3].report(Place::Stream, true, event::SHUTW);
+            places[4].report(Place::Endpoint, true, event::SHUTW);
+        }
+        let [fd, mux, endpoint, stream, applet] = places.map(Some);
+        Some([fd, mux, endpoint, stream, applet, None, None])
     }
 
     fn is_local(&self, addr: std::net::IpAddr) -> Option<bool> {
