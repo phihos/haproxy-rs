@@ -131,10 +131,11 @@ pub(super) async fn connected_over_quic<C: Client>(
                 probe: None,
                 tls: tls.data_of(None, true).map(Arc::new),
                 // None for an attempt which was given up while it was made.
-                error: Some(refused.error).filter(|_| {
-                    let given_up = [server::Failure::Aborted, server::Failure::Timeout];
-                    !given_up.contains(&refused.failure)
-                }),
+                error: (!matches!(
+                    refused.failure,
+                    server::Failure::Aborted | server::Failure::Timeout
+                ))
+                .then_some(refused.error),
                 late: None,
             });
             // Of QUIC only the socket can fail to be begun.

@@ -745,6 +745,8 @@ pub(crate) async fn shake(
 
 /// The socket and the connection, with nothing sent yet. `early` is what the
 /// server is known to allow, for data ahead of the handshake.
+// What its callers give is as large: the handshake returns the same.
+#[allow(clippy::result_large_err)]
 fn begin(
     dial: Dial<'_>,
     early: Option<TransportParameters>,
