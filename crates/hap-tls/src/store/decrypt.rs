@@ -411,7 +411,12 @@ pub(super) fn encrypted_info(data: &[u8]) -> Result<(&[u8], &[u8]), DerError> {
     let (content, indefinite) = der::outer(data)?;
     let mut info = Der::new(content);
     der::more(&info, indefinite)?;
-    algorithm_identifier(&mut info.clone())?;
+    // Nothing at all, or an end marker right away, leaves every field out.
+    if info.is_empty() || indefinite && content.starts_with(&[0, 0]) {
+        return Err(DerError::FieldMissing);
+    }
+    // What is wrong inside the algorithm is an error of the nested kind.
+    algorithm_identifier(&mut info.clone()).map_err(|_| DerError::WrongTag)?;
     let identifier = info.expect(der::SEQUENCE)?.whole;
     der::more(&info, indefinite)?;
     let encrypted = info.expect(der::OCTET_STRING)?.content;
