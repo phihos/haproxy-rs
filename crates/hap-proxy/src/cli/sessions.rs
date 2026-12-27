@@ -373,7 +373,7 @@ impl<'a> Described<'a> {
         let (client, server) = self.descriptors();
         let connecting = self.connecting_left();
         let c_exp = match self.doing.server_side {
-            ServerSide::Connecting => &connecting[..],
+            ServerSide::Connecting | ServerSide::TurnAround => &connecting[..],
             _ => "",
         };
         let _ = write_to(
@@ -549,6 +549,7 @@ fn state_word(state: ServerSide) -> &'static str {
     match state {
         ServerSide::Initial => "INI",
         ServerSide::Queued => "QUE",
+        ServerSide::TurnAround => "TAR",
         ServerSide::Connecting => "CON",
         ServerSide::Established => "EST",
     }

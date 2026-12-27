@@ -238,7 +238,7 @@ async fn attempt(
     shared: &Shared,
     socket: &Socket,
     to: SocketAddr,
-) -> Result<Transport, ConnectErrorKind> {
+) -> Result<Transport, (ConnectErrorKind, bool)> {
     let address = match to {
         SocketAddr::V4(to) => Address::V4(*to.ip()),
         SocketAddr::V6(to) => Address::V6(*to.ip()),
@@ -249,12 +249,12 @@ async fn attempt(
     };
     let connecting = hap_net::connect(&address, to.port(), &options).map_err(|e| {
         report(shared, e);
-        e.0
+        (e.0, false)
     })?;
-    let mut transport = connecting.established().await.map_err(|e| e.0)?;
+    let mut transport = connecting.established().await.map_err(|e| (e.0, true))?;
     let tls = socket.lock().tls;
     if tls && !handshake(shared, &mut transport).await {
-        return Err(ConnectErrorKind::Refused(Default::default()));
+        return Err((ConnectErrorKind::Refused(Default::default()), true));
     }
     Ok(transport)
 }
@@ -269,23 +269,38 @@ async fn established(
 ) -> Option<Transport> {
     let sockets = &shared.lua.sockets;
     sockets.takes(socket.lock().timeout);
+    entry.doing.lock().script_tls = socket.lock().tls;
     let connecting = async {
         for turn in 1..=ATTEMPTS {
             // The attempts which have failed, of those which are made again.
             entry.doing.lock().retries = (turn - 1).min(ATTEMPTS - 1);
             match attempt(shared, socket, to).await {
                 Ok(transport) => return Some(transport),
-                // One which has timed out or found no socket is tried again at once, a refused one after a
-                // moment.
-                Err(ConnectErrorKind::TimedOut | ConnectErrorKind::MaxSock) => {}
-                Err(ConnectErrorKind::Socket(
-                    libc::ENFILE | libc::EMFILE | libc::ENOBUFS | libc::ENOMEM,
+                // One which has timed out or found no socket is tried again at once, as is one which failed
+                // before it was under way; a refused one after a moment.
+                Err((ConnectErrorKind::TimedOut | ConnectErrorKind::MaxSock, _)) => {}
+                Err((
+                    ConnectErrorKind::Socket(
+                        libc::ENFILE | libc::EMFILE | libc::ENOBUFS | libc::ENOMEM,
+                    ),
+                    _,
                 )) => {}
-                Err(ConnectErrorKind::Refused(_) | ConnectErrorKind::Failed(_))
+                Err((ConnectErrorKind::Refused(_) | ConnectErrorKind::Failed(_), false))
+                    if turn < ATTEMPTS => {}
+                Err((ConnectErrorKind::Refused(_) | ConnectErrorKind::Failed(_), true))
                     if turn < ATTEMPTS =>
                 {
-                    entry.doing.lock().retries = turn;
-                    sleep(sockets.turn()).await;
+                    let pause = sockets.turn();
+                    {
+                        let mut doing = entry.doing.lock();
+                        doing.retries = turn;
+                        doing.server_side = ServerSide::TurnAround;
+                        doing.connect_by = Some(Instant::now() + pause);
+                    }
+                    sleep(pause).await;
+                    let mut doing = entry.doing.lock();
+                    doing.server_side = ServerSide::Connecting;
+                    doing.connect_by = None;
                 }
                 // Without a socket to try with there is no next time.
                 Err(_) => return None,

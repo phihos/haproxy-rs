@@ -20,6 +20,7 @@ use hap_net::{Ends, socket_ends};
 
 use crate::Owner;
 use crate::cli::command::{Answer, Args, Client, Dump, Reply, error};
+use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
 
 /// `CLI_SHOWFD_F_*`
@@ -104,6 +105,8 @@ enum Holder {
     Front(usize, Option<usize>),
     /// To a server, for a stream of that thread.
     Server(usize, usize, usize),
+    /// The connection of a socket of a script, for a stream of that thread; with TLS or not.
+    Script(usize, bool),
 }
 
 /// What is known by its number, and where the listeners are.
@@ -128,6 +131,10 @@ impl Known {
             let backend = doing.backend.unwrap_or(identity.frontend);
             if let (false, Some(fd), Some(server)) = (identity.cli, doing.server_fd, doing.server) {
                 let holder = Holder::Server(backend, server, identity.thread);
+                known.descriptors.insert(fd, holder);
+            }
+            if let (STREAM_FRONTEND, Some(fd)) = (identity.frontend, doing.server_fd) {
+                let holder = Holder::Script(identity.thread, doing.script_tls);
                 known.descriptors.insert(fd, holder);
             }
         }
@@ -216,14 +223,14 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
     let asked = match holder {
         Holder::Listener(_) => kind::LISTENERS,
         Holder::Front(..) => kind::FRONT,
-        Holder::Server(..) => kind::SERVER,
+        Holder::Server(..) | Holder::Script(..) => kind::SERVER,
     };
     if mask & asked == 0 {
         return;
     }
     let thread = match holder {
         Holder::Front(_, thread) => thread,
-        Holder::Server(_, _, thread) => Some(thread),
+        Holder::Server(_, _, thread) | Holder::Script(thread, _) => Some(thread),
         Holder::Listener(_) => None,
     };
     let group = thread
@@ -259,6 +266,12 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             let _ = write!(out, " l.st={state} fe=");
             out.extend_from_slice(frontend(shared, at).0);
             family(out, &ends, false);
+        }
+        Holder::Script(_, tls) => {
+            out.extend_from_slice(b" back=1 cflg=0x00000000 cerr=0");
+            family(out, &ends, true);
+            out.extend_from_slice(b" sv=LUA-SOCKET/(null)");
+            transport(out, true, tls);
         }
         Holder::Front(at, _) => {
             let (name, raw, tls) = frontend(shared, at);

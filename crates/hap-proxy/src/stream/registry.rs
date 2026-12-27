@@ -18,6 +18,8 @@ pub(crate) enum ServerSide {
     #[default]
     Initial = 0,
     Queued = 2,
+    /// Waiting to try again (a socket of a script).
+    TurnAround = 3,
     Connecting = 5,
     Established = 8,
 }
@@ -49,6 +51,8 @@ pub(crate) struct Doing {
     pub server: Option<usize>,
     pub server_side: ServerSide,
     pub server_fd: Option<i32>,
+    /// The socket of a script speaks TLS.
+    pub script_tls: bool,
     pub retries: u32,
     /// There is a transaction.
     pub http: bool,
