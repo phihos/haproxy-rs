@@ -2,7 +2,7 @@ title = "Encrypted private keys and certificate checks which need no TLS library
 status = "ready"
 priority = 13
 depends_on = ["tls-frontend"]
-touches = ["crates/hap-tls/src/store/decrypt.rs", "crates/hap-tls/src/server/chain.rs"]
+touches = ["crates/hap-tls/src/store/", "crates/hap-tls/src/x509/", "crates/hap-tls/src/jose/", "crates/hap-sample/src/conv/crypto/", "crates/hap-tls/src/store/decrypt.rs", "crates/hap-tls/src/server/chain.rs"]
 subsystems = []
 upstream = ["OpenSSL 3.5: crypto/pkcs12, crypto/asn1/p5_pbe.c, crypto/x509/v3_addr.c, v3_asid.c, v3_ncons.c"]
 vtc = []
@@ -15,4 +15,10 @@ Chains with the extensions of RFC 3779, name constraints on xn-- mail addresses,
 Proof: keys made by openssl with every algorithm it lists, compare-certificates, the certificate cases of compare-tls-handshakes.
 From cli-ssl: the pass phrase command is not run for payloads of set ssl cert, only phrases known from the start are tried; for some damaged .key payloads ours says "Transaction created", C "unsupported".
 The certificate and CRL reader takes some damaged files which C refuses (invalid utf8string is one), at -c too: ssl_fuzz.py of compare-cli and certfuzz.py find them. Accepting more than C is a fault here.
+From jwt-rest (src/jwt.c, src/jwe.c; skill compare-certificates and record-reference-samples):
+Left by jwt-curves. The point of a literal JSON web key on a binary curve is not checked by `-c`: checking needs only public values, so our own arithmetic may do it.
+A certificate on a binary curve with `jwt on` from a crt-list, `ssl-f-use` or a bind line refuses at configuration:0 instead of its line.
+dp, dq and qi of an RSA JSON web key are not looked at, so some inconsistent keys which OpenSSL fails with decrypt. RSA1_5 decryption takes about four times as long as in C.
+Private keys are computed with by published crates only (docs/ARCHITECTURE.md).
+Finish both areas: no further item is planned for them.
 """

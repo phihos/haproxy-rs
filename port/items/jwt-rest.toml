@@ -1,5 +1,6 @@
 title = "JWT keys: binary curve points at -c, dp/dq/qi of RSA keys, speed of RSA1_5"
-status = "ready"
+status = "superseded"
+note = "tls-key-files"
 priority = 14
 depends_on = ["jwt-curves"]
 touches = ["crates/hap-tls/src/jose/", "crates/hap-sample/src/conv/crypto/"]
