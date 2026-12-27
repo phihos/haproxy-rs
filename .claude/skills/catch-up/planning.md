@@ -27,6 +27,9 @@ left (TLS, then QUIC), at least two on what the proxy does, at most two on confi
 - Keep the critical path short: what others wait for goes first and is handed in as soon as it is sound, the rest becomes an item. An
   item of a late phase only fills a slot that nothing on the way to the next phase can use.
 - One coherent piece, roughly 500-3000 lines of Rust. Split anything larger, and anything with several areas each of which needs its own reading of C: only the first gets done.
+- Leftovers of a finished item go into the open item whose files they are in, and only without one into a new item. Of 66 items made in one day 31 were
+  the rest of another one while 67 were finished, so the open count stood still. The second item of an area is told to finish it: it gets the
+  time for that, and what it leaves must be blocked by something, not merely small.
 - `touches` of items meant to run in parallel must not overlap. Name files where a directory is wanted by several open items; a file which they all need gets an item that cuts it up first.
 - `subsystems` counts towards the goal once the item is done, so list a subsystem only on the item that finishes it, after
   checking its `observable_surface` in `subsystems.json`.
@@ -81,7 +84,7 @@ Identical configurations are a measure of their own beside the tests: one place 
 The reading of a section is split from the large item that runs it.
 
 Checks take turns: `.claude/skills/catch-up/quiet.sh python3 .claude/skills/catch-up/scripts/port.py check <item>` waits for a lock and runs with priority; merges and exact time measurements go through it as well. Implementers once waited an hour and a half for a
-load average that never came. At most three work at a time on four cores. One case depends on the clock: `port/configs/auth-crypt-methods.cfg` warns only above ten milliseconds. If that is all that differs, repeat.
+load average that never came. One case depends on the clock: `port/configs/auth-crypt-methods.cfg` warns only above ten milliseconds. If that is all that differs, repeat.
 
 `merge_queue.sh` beside this file merges in turn with the checks and repeats a merge only when the two clock cases are all that was refused. Run it in the background and commit nothing to `main` until it ends.
 
