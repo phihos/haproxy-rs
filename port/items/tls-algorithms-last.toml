@@ -16,5 +16,5 @@ Left by tls-algorithms-more, under the same conditions (docs/ARCHITECTURE.md, Cr
 6. Not tried: peers which stall, close half way or send byte by byte, and memory, on the CCM, secp256k1, brainpool and DSA paths; security levels and CCM over QUIC.
 handshakes.py seed 58123 cases r216 and r270 differ.
 ARIA and Camellia suites, P-224, Ed448, X448 and brainpoolP512r1 stay out: no released crate meets the conditions.
-Repeatable in the sample: handshakes.py seed 4468000 case r009-notickets.
+Repeatable in the sample: handshakes.py seed 4468000 case r009-notickets, and seed 61393000 case r003-nonames (once).
 """
