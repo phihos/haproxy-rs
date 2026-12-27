@@ -184,6 +184,11 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
   servers and add, publish and delete backends, one server staying, so that no request may fail. Print every first
   line the CLI answered with its count: a warning the reference does not give, or a command which never succeeded,
   shows there and nowhere else.
+- `scripts/churn.py <haproxy> 30000 [srv|be] ["check"|"ssl verify none"]` adds and removes one after the other and
+  prints memory and time per cycle: what grows with everything ever removed shows there, not in a load test.
+  Look for `0..len()`, `.iter()` and `skip` over `Slots` when the time grows; `live()` and `live_from()` pass what
+  was removed. `valgrind --tool=callgrind --instr-atstart=no` with `callgrind_control -i on` after the churn names
+  the walk.
 - When one of our admin sockets stops answering, `gdb -p <pid> -batch -ex 'thread apply all bt'` names the line;
   the debug build keeps them.
 
