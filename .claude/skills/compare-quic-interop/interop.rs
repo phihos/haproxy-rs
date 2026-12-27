@@ -81,7 +81,7 @@ fn fnv(hash: u64, byte: u8) -> u64 {
 
 impl Hq {
     fn new(side: Side) -> Self {
-        let settings = streams::Settings { bufsize: 16384, max_frame_loss: 10, max_total_streams: 0, elasticity: None };
+        let settings = streams::Settings { bufsize: 16384, small: 1024, max_frame_loss: 10, max_total_streams: 0, elasticity: None };
         Self {
             mux: Mux::new(side, &local_parameters(side), settings),
             side,
@@ -159,6 +159,12 @@ impl Hq {
 }
 
 impl Streams for Hq {
+    fn wants_to_send_ends(&self) -> bool {
+        false
+    }
+    fn fill_ends(&mut self, _: usize, _: &mut Vec<u8>, _: &mut Vec<Self::Record>) -> bool {
+        false
+    }
     type Record = streams::Record;
 
     fn congestion_window(&mut self, bytes: u64) {
