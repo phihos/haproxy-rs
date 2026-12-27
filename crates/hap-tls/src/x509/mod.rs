@@ -203,6 +203,8 @@ pub enum Curve {
     P384,
     P521,
     Secp256k1,
+    BrainpoolP256,
+    BrainpoolP384,
     /// Another curve, or one given by its parameters.
     Other,
 }
@@ -219,6 +221,8 @@ impl Curve {
             "1.3.132.0.34" => Self::P384,
             "1.3.132.0.35" => Self::P521,
             "1.3.132.0.10" => Self::Secp256k1,
+            "1.3.36.3.3.2.8.1.1.7" => Self::BrainpoolP256,
+            "1.3.36.3.3.2.8.1.1.11" => Self::BrainpoolP384,
             _ => Self::Other,
         }
     }
@@ -248,8 +252,8 @@ impl Curve {
     pub fn bits(self) -> u32 {
         match self {
             Self::P224 => 224,
-            Self::P256 | Self::Secp256k1 => 256,
-            Self::P384 => 384,
+            Self::P256 | Self::Secp256k1 | Self::BrainpoolP256 => 256,
+            Self::P384 | Self::BrainpoolP384 => 384,
             Self::P521 => 521,
             Self::Other => 0,
         }

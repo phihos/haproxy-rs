@@ -13,10 +13,10 @@ use graviola::signing::ecdsa::{P256, P384, SigningKey as Graviola};
 use rustls::pki_types::PrivateKeyDer;
 use rustls::sign::{Signer, SigningKey};
 use rustls::{Error, SignatureAlgorithm, SignatureScheme};
-use sha2::{Digest, Sha256, Sha384};
+use sha2::{Digest, Sha256, Sha384, Sha512};
 use zeroize::Zeroizing;
 
-use super::{legacy, p521, sha1};
+use super::{curve_scheme, koblitz, legacy, p521, sha1};
 use crate::store::key::PrivateKey;
 use crate::x509::Curve;
 
@@ -30,6 +30,7 @@ enum Secret {
     P256(Graviola<P256>),
     P384(Graviola<P384>),
     P521(::p521::ecdsa::SigningKey),
+    Other(koblitz::Secret),
 }
 
 impl fmt::Debug for Secret {
@@ -71,6 +72,8 @@ const OLD: [u16; 2] = [legacy::ECDSA_SHA224, legacy::ECDSA_SHA1];
 struct Key {
     secret: Arc<Secret>,
     scalar: Arc<Scalar>,
+    /// The scheme of TLS 1.3 for the curve; secp256k1 has none.
+    own: Option<SignatureScheme>,
     any_hash: bool,
 }
 
@@ -106,25 +109,25 @@ pub(super) fn signing_key(
         Curve::P256 => Secret::P256(graviola_key!(P256, key.der()?)),
         Curve::P384 => Secret::P384(graviola_key!(P384, key.der()?)),
         Curve::P521 => Secret::P521(p521::private_key(key.scalar()?)?),
+        Curve::Secp256k1 | Curve::BrainpoolP256 | Curve::BrainpoolP384 => {
+            Secret::Other(koblitz::Secret::new(curve, key.scalar()?)?)
+        }
         _ => return None,
     };
     let scalar = Scalar(Zeroizing::new(key.scalar()?.to_vec()));
     Some(Arc::new(Key {
         secret: Arc::new(secret),
         scalar: Arc::new(scalar),
+        own: curve_scheme(curve),
         any_hash: !tls13,
     }))
 }
 
 impl SigningKey for Key {
     fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
-        let own = match *self.secret {
-            Secret::P256(_) => SCHEMES[0],
-            Secret::P384(_) => SCHEMES[1],
-            Secret::P521(_) => SCHEMES[2],
-        };
         let scheme = *offered.iter().find(|&&s| {
-            s == own || self.any_hash && (SCHEMES.contains(&s) || OLD.contains(&s.into()))
+            Some(s) == self.own
+                || self.any_hash && (SCHEMES.contains(&s) || OLD.contains(&s.into()))
         })?;
         Some(Box::new(Signing {
             secret: self.secret.clone(),
@@ -166,6 +169,7 @@ impl Signer for Signing {
                         p521::sign_digest(key, &sha1::pad::<66>(&digest)).map_err(|_| failed())?;
                     Ok(signature.to_der().as_bytes().to_vec())
                 }
+                Secret::Other(key) => key.sign(&digest).ok_or_else(failed),
             };
         }
         let mut buffer = [0; 160];
@@ -182,6 +186,14 @@ impl Signer for Signing {
                 }
                 .map_err(|_| failed())?;
                 Ok(signature.to_der().as_bytes().to_vec())
+            }
+            Secret::Other(key) => {
+                let digest = match u16::from(self.scheme) {
+                    0x0403 | 0x081a => Sha256::digest(message).to_vec(),
+                    0x0503 | 0x081b => Sha384::digest(message).to_vec(),
+                    _ => Sha512::digest(message).to_vec(),
+                };
+                key.sign(&digest).ok_or_else(failed)
             }
         }
     }

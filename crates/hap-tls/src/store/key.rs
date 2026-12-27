@@ -120,7 +120,7 @@ impl PrivateKey {
     pub fn can_sign(&self) -> bool {
         match self.algorithm {
             Algorithm::Rsa | Algorithm::RsaPss => (2048..=8192).contains(&self.bits),
-            Algorithm::Ec(curve) => matches!(curve, Curve::P256 | Curve::P384 | Curve::P521),
+            Algorithm::Ec(curve) => !matches!(curve, Curve::P224 | Curve::Other),
             Algorithm::Ed25519 => true,
             _ => false,
         }
@@ -453,6 +453,13 @@ pub(super) fn on_curve(curve: Curve, point: &[u8]) -> bool {
         Curve::P256 => VerifyingKey::<P256>::from_x962_uncompressed(point).is_ok(),
         Curve::P384 => VerifyingKey::<P384>::from_x962_uncompressed(point).is_ok(),
         Curve::P521 => p521::PublicKey::from_sec1_bytes(point).is_ok(),
+        Curve::Secp256k1 => k256::PublicKey::from_sec1_bytes(point).is_ok(),
+        Curve::BrainpoolP256 => {
+            ecdsa::VerifyingKey::<bp256::BrainpoolP256r1>::from_sec1_bytes(point).is_ok()
+        }
+        Curve::BrainpoolP384 => {
+            ecdsa::VerifyingKey::<bp384::BrainpoolP384r1>::from_sec1_bytes(point).is_ok()
+        }
         _ => true,
     }
 }
@@ -473,6 +480,24 @@ fn point(curve: Curve, scalar: &[u8]) -> Option<Vec<u8>> {
         Curve::P521 => {
             let secret = p521::SecretKey::from_slice(scalar).ok()?;
             Some(secret.public_key().to_sec1_bytes().into_vec())
+        }
+        Curve::Secp256k1 => {
+            let secret = k256::SecretKey::from_slice(scalar).ok()?;
+            let point =
+                k256::elliptic_curve::sec1::ToSec1Point::to_sec1_point(&secret.public_key(), false);
+            Some(point.as_bytes().to_vec())
+        }
+        Curve::BrainpoolP256 => {
+            let secret = bp256::r1::SecretKey::from_slice(scalar).ok()?;
+            let point =
+                k256::elliptic_curve::sec1::ToSec1Point::to_sec1_point(&secret.public_key(), false);
+            Some(point.as_bytes().to_vec())
+        }
+        Curve::BrainpoolP384 => {
+            let secret = bp384::r1::SecretKey::from_slice(scalar).ok()?;
+            let point =
+                k256::elliptic_curve::sec1::ToSec1Point::to_sec1_point(&secret.public_key(), false);
+            Some(point.as_bytes().to_vec())
         }
         _ => None,
     }

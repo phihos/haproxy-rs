@@ -32,9 +32,9 @@ pub use data::{Handshake, Reason};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its signature algorithms, in its order.
-const DEFAULT_SIGNATURES: [u16; 15] = [
-    0x0403, 0x0503, 0x0603, 0x0807, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501,
-    0x0601, 0x0203, 0x0201,
+const DEFAULT_SIGNATURES: [u16; 17] = [
+    0x0403, 0x0503, 0x0603, 0x0807, 0x081a, 0x081b, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806,
+    0x0401, 0x0501, 0x0601, 0x0203, 0x0201,
 ];
 /// The longest server name OpenSSL takes (`TLSEXT_MAXLEN_host_name`).
 const MAX_NAME: usize = 255;

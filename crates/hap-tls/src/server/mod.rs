@@ -50,9 +50,9 @@ pub use verify::{Found, Outcome, Verification};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its order of signature algorithms, which is also the server's preference.
-const DEFAULT_SIGNATURES: [u16; 17] = [
-    0x0403, 0x0503, 0x0603, 0x0807, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501,
-    0x0601, 0x0303, 0x0203, 0x0301, 0x0201,
+const DEFAULT_SIGNATURES: [u16; 19] = [
+    0x0403, 0x0503, 0x0603, 0x0807, 0x081a, 0x081b, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806,
+    0x0401, 0x0501, 0x0601, 0x0303, 0x0203, 0x0301, 0x0201,
 ];
 const CHACHA: [u16; 3] = [0x1303, 0xcca8, 0xcca9];
 
@@ -995,6 +995,7 @@ impl Server {
                 1 => client.rsa = true,
                 3 => client.ecdsa = true,
                 4..=6 | 9..=11 if hash == 8 => client.rsa = true,
+                0x1a..=0x1c if hash == 8 => client.ecdsa = true,
                 _ => {}
             }
         }

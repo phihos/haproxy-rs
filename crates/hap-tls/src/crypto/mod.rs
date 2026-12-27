@@ -6,6 +6,7 @@ mod curves;
 pub(crate) mod dhe;
 mod dsa;
 mod ecdsa;
+mod koblitz;
 mod legacy;
 mod p521;
 mod pss;
@@ -66,6 +67,8 @@ static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
     };
     let mut all: Vec<_> = base.all.iter().map(|&a| widened(a)).collect();
     all.extend_from_slice(&p521::ALL);
+    let others = [koblitz::SHA256, koblitz::SHA384, koblitz::SHA512];
+    all.extend(others.concat());
     let mut mapping: Vec<(
         SignatureScheme,
         Vec<&'static dyn SignatureVerificationAlgorithm>,
@@ -77,15 +80,24 @@ static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
     for (scheme, list) in &mut mapping {
         // In TLS 1.2 a scheme names a hash for a key on any curve.
         match *scheme {
-            SignatureScheme::ECDSA_NISTP256_SHA256 => list.push(p521::VERIFY_SHA256),
-            SignatureScheme::ECDSA_NISTP384_SHA384 => list.push(p521::VERIFY_SHA384),
+            SignatureScheme::ECDSA_NISTP256_SHA256 => {
+                list.push(p521::VERIFY_SHA256);
+                list.extend(koblitz::SHA256);
+            }
+            SignatureScheme::ECDSA_NISTP384_SHA384 => {
+                list.push(p521::VERIFY_SHA384);
+                list.extend(koblitz::SHA384);
+            }
             _ => {}
         }
     }
-    mapping.push((
-        SignatureScheme::ECDSA_NISTP521_SHA512,
-        p521::SCHEME_SHA512.to_vec(),
-    ));
+    let mut sha512 = p521::SCHEME_SHA512.to_vec();
+    sha512.extend(koblitz::SHA512);
+    mapping.push((SignatureScheme::ECDSA_NISTP521_SHA512, sha512));
+    let brainpool = [&koblitz::SCHEME_256, &koblitz::SCHEME_384];
+    for ((scheme, _), verify) in koblitz::BRAINPOOL_SCHEMES.into_iter().zip(brainpool) {
+        mapping.push((SignatureScheme::from(scheme), verify.to_vec()));
+    }
     for ((scheme, _), verify) in pss::SCHEMES.into_iter().zip(&pss::VERIFY) {
         mapping.push((SignatureScheme::from(scheme), verify.to_vec()));
     }
@@ -164,6 +176,8 @@ pub(crate) fn curve_group(curve: Curve) -> Option<u16> {
         Curve::P384 => 24,
         Curve::P521 => 25,
         Curve::Secp256k1 => 22,
+        Curve::BrainpoolP256 => 26,
+        Curve::BrainpoolP384 => 27,
         Curve::P224 => 21,
         Curve::Other => return None,
     })
@@ -175,6 +189,8 @@ pub(crate) fn curve_scheme(curve: Curve) -> Option<SignatureScheme> {
         Curve::P256 => SignatureScheme::ECDSA_NISTP256_SHA256,
         Curve::P384 => SignatureScheme::ECDSA_NISTP384_SHA384,
         Curve::P521 => SignatureScheme::ECDSA_NISTP521_SHA512,
+        Curve::BrainpoolP256 => SignatureScheme::from(0x081a),
+        Curve::BrainpoolP384 => SignatureScheme::from(0x081b),
         _ => return None,
     })
 }

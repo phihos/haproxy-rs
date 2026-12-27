@@ -12,6 +12,7 @@ use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use rustls_pki_types::alg_id;
 use sha2::Sha224;
 
+use super::koblitz;
 use super::legacy;
 use super::pss::Hash;
 use super::rsapublic;
@@ -133,7 +134,8 @@ fn ecdsa(key_algorithm: &[u8], key: &[u8], digest: &[u8], signature: &[u8]) -> b
     } else if key_algorithm == alg_id::ECDSA_P521.as_ref() {
         super::p521::verify_digest(key, digest, signature)
     } else {
-        false
+        koblitz::curve_of(key_algorithm)
+            .is_some_and(|curve| koblitz::verify(curve, key, digest, signature))
     }
 }
 
