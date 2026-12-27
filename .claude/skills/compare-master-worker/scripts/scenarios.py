@@ -75,11 +75,15 @@ for line in ['@@ @master', '@@ @!<pid>']: show(line)
     # Every refusal the master's own reading of a command has, at each level.
     'master-refusals': '''
 cfg(); start(['-W','-S','unix@master.sock','-S','unix@user.sock,level,user'])
-for line in ['@9 show info', '@@9', '@@!1 help', 'prompt x', 'set severity-output foo', 'set severity-output', '@nothing']: show(line)
-def as_user(line):
-    s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect('user.sock'); s.sendall(line.encode()+b'\\n'); s.shutdown(1)
-    print(line, s.recv(4096))
-for line in ['operator', 'expert-mode on', 'experimental-mode on', 'mcli-debug-mode on', 'user']: as_user(line)
+# The client does not close: whether its end came with the line decides whether a refusal is followed by one.
+def ask(line, path='master.sock'):
+    s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect(path); s.sendall(line.encode()+b'\\n'); r=b''
+    try:
+        while d := s.recv(4096): r+=d
+    except OSError: pass
+    print(repr(line), r.decode()); s.close()
+for line in ['@9 show info', '@@9', '@@!1 help', 'prompt x', 'set severity-output foo', 'set severity-output', '@nothing']: ask(line)
+for line in ['operator', 'expert-mode on', 'experimental-mode on', 'mcli-debug-mode on', 'user']: ask(line, 'user.sock')
 ''',
     'first-start-bad': '''
 cfg(p='\\nfrontend bad\\n    nonsense\\n'); start(); alive()
