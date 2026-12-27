@@ -61,6 +61,7 @@ pub(in crate::proxy) fn unusable(settings: &ServerSettings) -> Vec<&'static str>
         curves: ssl.curves.as_deref(),
         sigalgs: ssl.sigalgs.as_deref(),
         client_sigalgs: ssl.client_sigalgs.as_deref(),
+        to_server: true,
         tls12,
         tls13,
     };

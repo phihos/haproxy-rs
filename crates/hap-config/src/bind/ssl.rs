@@ -126,6 +126,7 @@ impl BindTls {
                 curves: own(|t| &t.curves).or(own(|t| &t.ecdhe)),
                 sigalgs: own(|t| &t.sigalgs),
                 client_sigalgs: own(|t| &t.client_sigalgs),
+                to_server: false,
                 tls12,
                 tls13,
             };

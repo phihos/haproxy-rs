@@ -20,13 +20,14 @@ pub(crate) mod verify;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rustls::crypto::CryptoProvider;
 use rustls::server::{
     ClientHello, ProducesTickets, ResolvesServerCert, ServerConfig, VerifierBuilderError,
 };
 use rustls::sign::{CertifiedKey, Signer, SigningKey};
 use rustls::{
     CipherSuite, CipherSuiteCommon, DistinguishedName, SignatureAlgorithm, SignatureScheme,
-    SupportedCipherSuite, Tls12CipherSuite,
+    SupportedCipherSuite, Tls12CipherSuite, Tls13CipherSuite,
 };
 
 use crate::algorithms::DhParameters;
@@ -49,9 +50,9 @@ pub use verify::{Found, Outcome, Verification};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its order of signature algorithms, which is also the server's preference.
-const DEFAULT_SIGNATURES: [u16; 13] = [
+const DEFAULT_SIGNATURES: [u16; 17] = [
     0x0403, 0x0503, 0x0603, 0x0807, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501,
-    0x0601,
+    0x0601, 0x0303, 0x0203, 0x0301, 0x0201,
 ];
 const CHACHA: [u16; 3] = [0x1303, 0xcca8, 0xcca9];
 /// The suites and groups of 128 bits, which levels 4 and 5 refuse.
@@ -382,7 +383,8 @@ pub struct Chosen {
 
 /// OpenSSL takes a certificate with an Ed25519 key under the suites with
 /// ECDSA of TLS 1.2 too, and one with an `rsassaPss` key under those with RSA,
-/// which those of rustls-graviola do not list.
+/// and signs with SHA-224 and SHA-1, none of which those of rustls-graviola
+/// list.
 pub(crate) fn with_more_schemes(suite: SupportedCipherSuite) -> SupportedCipherSuite {
     static MADE: Mutex<Vec<&'static Tls12CipherSuite>> = Mutex::new(Vec::new());
     let SupportedCipherSuite::Tls12(known) = suite else {
@@ -390,9 +392,15 @@ pub(crate) fn with_more_schemes(suite: SupportedCipherSuite) -> SupportedCipherS
     };
     let added: &[SignatureScheme] = if known.sign.contains(&SignatureScheme::ECDSA_NISTP256_SHA256)
     {
-        &[SignatureScheme::ED25519]
+        &[
+            SignatureScheme::ED25519,
+            SignatureScheme::Unknown(0x0303),
+            SignatureScheme::ECDSA_SHA1_Legacy,
+        ]
     } else {
         &[
+            SignatureScheme::Unknown(0x0301),
+            SignatureScheme::RSA_PKCS1_SHA1,
             SignatureScheme::Unknown(0x0809),
             SignatureScheme::Unknown(0x080a),
             SignatureScheme::Unknown(0x080b),
@@ -753,18 +761,69 @@ fn context_id(common: &Common, instance: &InstanceSpec) -> ContextId {
     id
 }
 
+/// rustls keeps a scheme it has no name for, `rsa_pss_pss_*` and those of
+/// SHA-224, only when a suite of TLS 1.3 is among those of the client and of
+/// the provider, whatever the version. For a client of an older one, a suite
+/// of its own offer is listed once more as one of TLS 1.3, which the choice of
+/// a suite for TLS 1.2 passes over.
+fn keep_unnamed_schemes(provider: &mut CryptoProvider, hello: &ClientHello) {
+    let unnamed = |s: &SignatureScheme| matches!(u16::from(*s), 0x0301 | 0x0303 | 0x0809..=0x080b);
+    if !hello.signature_schemes().iter().any(unnamed) {
+        return;
+    }
+    let offered = provider
+        .cipher_suites
+        .iter()
+        .find(|s| s.tls13().is_none() && hello.cipher_suites().contains(&s.suite()));
+    if let Some(id) = offered.map(|s| u16::from(s.suite())) {
+        provider.cipher_suites.extend(as_tls13(id));
+    }
+}
+
+/// A suite of TLS 1.3 under the number of one of TLS 1.2; one of each, for as
+/// long as the process runs.
+fn as_tls13(id: u16) -> Option<SupportedCipherSuite> {
+    static MADE: Mutex<Vec<&'static Tls13CipherSuite>> = Mutex::new(Vec::new());
+    let id = CipherSuite::from(id);
+    let mut made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(found) = made.iter().find(|s| s.common.suite == id) {
+        return Some(SupportedCipherSuite::Tls13(found));
+    }
+    let known = provider();
+    let known = known.cipher_suites.iter().find_map(|s| s.tls13())?;
+    let new: &'static Tls13CipherSuite = Box::leak(Box::new(Tls13CipherSuite {
+        common: CipherSuiteCommon {
+            suite: id,
+            hash_provider: known.common.hash_provider,
+            confidentiality_limit: known.common.confidentiality_limit,
+        },
+        hkdf_provider: known.hkdf_provider,
+        aead_alg: known.aead_alg,
+        quic: None,
+    }));
+    made.push(new);
+    Some(SupportedCipherSuite::Tls13(new))
+}
+
 /// What a ClientHello says which rustls does not pass on.
 #[derive(Default)]
 struct Asked {
     /// A stapled response.
     status: bool,
+    /// Whether TLS 1.3 is among the versions offered; true when unknown.
+    tls13: bool,
     certificate_signatures: Option<Vec<u16>>,
 }
 
 impl Asked {
     fn of(received: &[u8]) -> Asked {
-        crate::hello::client_hello(received).map_or_else(Asked::default, |hello| Asked {
+        let unknown = || Asked {
+            tls13: true,
+            ..Asked::default()
+        };
+        crate::hello::client_hello(received).map_or_else(unknown, |hello| Asked {
             status: crate::hello::asks_status(&hello),
+            tls13: crate::hello::offers_tls13(&hello),
             certificate_signatures: crate::hello::certificate_signatures(&hello),
         })
     }
@@ -964,7 +1023,11 @@ impl Server {
         hello: &ClientHello,
         server_name: Option<&[u8]>,
     ) -> Result<Chosen, Refusal> {
-        self.choose_for(hello, server_name, false, None, Asked::default())
+        let asked = Asked {
+            tls13: true,
+            ..Asked::default()
+        };
+        self.choose_for(hello, server_name, false, None, asked)
             .map(|(chosen, _)| chosen)
     }
 
@@ -1209,6 +1272,9 @@ impl Server {
         if provider.cipher_suites.is_empty() {
             provider.cipher_suites = self::provider().cipher_suites;
             dhe::retain_usable(&mut provider);
+        }
+        if !asked.tls13 && !quic {
+            keep_unnamed_schemes(&mut provider, hello);
         }
         let builder = ServerConfig::builder_with_provider(Arc::new(provider))
             .with_protocol_versions(if quic { &TLS13_ONLY } else { &context.versions })

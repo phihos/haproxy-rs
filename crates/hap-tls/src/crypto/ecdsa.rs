@@ -7,14 +7,16 @@ use std::fmt;
 use std::sync::Arc;
 
 use ::p521::ecdsa::signature::Signer as _;
+use ::p521::ecdsa::signature::hazmat::PrehashSigner as _;
 use graviola::hashing;
 use graviola::signing::ecdsa::{P256, P384, SigningKey as Graviola};
 use rustls::pki_types::PrivateKeyDer;
 use rustls::sign::{Signer, SigningKey};
 use rustls::{Error, SignatureAlgorithm, SignatureScheme};
 use sha2::{Digest, Sha256, Sha384};
+use zeroize::Zeroizing;
 
-use super::p521;
+use super::{legacy, p521, sha1};
 use crate::store::key::PrivateKey;
 use crate::x509::Curve;
 
@@ -36,17 +38,46 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// The private number, for the signatures graviola does not make.
+struct Scalar(Zeroizing<Vec<u8>>);
+
+impl fmt::Debug for Scalar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Scalar")
+    }
+}
+
+/// ECDSA on P-256 or P-384 of a digest shorter than the order, which stands
+/// for the same number with zeros in front.
+macro_rules! short_digest {
+    ($curve:ident, $size:literal, $scalar:expr, $digest:expr) => {{
+        let scalar = $scalar;
+        let start = scalar.len().saturating_sub($size);
+        let key = ::$curve::ecdsa::SigningKey::from_slice(&sha1::pad::<$size>(&scalar[start..]))
+            .map_err(|_| failed())?;
+        let signature: ::$curve::ecdsa::Signature = key
+            .sign_prehash(&sha1::pad::<$size>($digest))
+            .map_err(|_| failed())?;
+        Ok(signature.to_der().as_bytes().to_vec())
+    }};
+}
+
+/// The schemes of SHA-224 and SHA-1, for what came before TLS 1.3.
+const OLD: [u16; 2] = [legacy::ECDSA_SHA224, legacy::ECDSA_SHA1];
+
 /// A key for TLS 1.3, which signs with the scheme of its curve, or for what
 /// came before.
 #[derive(Debug)]
 struct Key {
     secret: Arc<Secret>,
+    scalar: Arc<Scalar>,
     any_hash: bool,
 }
 
 #[derive(Debug)]
 struct Signing {
     secret: Arc<Secret>,
+    scalar: Arc<Scalar>,
     scheme: SignatureScheme,
 }
 
@@ -77,8 +108,10 @@ pub(super) fn signing_key(
         Curve::P521 => Secret::P521(p521::private_key(key.scalar()?)?),
         _ => return None,
     };
+    let scalar = Scalar(Zeroizing::new(key.scalar()?.to_vec()));
     Some(Arc::new(Key {
         secret: Arc::new(secret),
+        scalar: Arc::new(scalar),
         any_hash: !tls13,
     }))
 }
@@ -90,11 +123,12 @@ impl SigningKey for Key {
             Secret::P384(_) => SCHEMES[1],
             Secret::P521(_) => SCHEMES[2],
         };
-        let scheme = *offered
-            .iter()
-            .find(|&&s| s == own || self.any_hash && SCHEMES.contains(&s))?;
+        let scheme = *offered.iter().find(|&&s| {
+            s == own || self.any_hash && (SCHEMES.contains(&s) || OLD.contains(&s.into()))
+        })?;
         Some(Box::new(Signing {
             secret: self.secret.clone(),
+            scalar: self.scalar.clone(),
             scheme,
         }))
     }
@@ -122,6 +156,18 @@ macro_rules! graviola_sign {
 
 impl Signer for Signing {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
+        if let Some(digest) = legacy::digest(self.scheme.into(), message) {
+            let scalar = self.scalar.0.as_slice();
+            return match &*self.secret {
+                Secret::P256(_) => short_digest!(p256, 32, scalar, &digest),
+                Secret::P384(_) => short_digest!(p384, 48, scalar, &digest),
+                Secret::P521(key) => {
+                    let signature =
+                        p521::sign_digest(key, &sha1::pad::<66>(&digest)).map_err(|_| failed())?;
+                    Ok(signature.to_der().as_bytes().to_vec())
+                }
+            };
+        }
         let mut buffer = [0; 160];
         match &*self.secret {
             Secret::P256(key) => graviola_sign!(key, self.scheme, message, buffer),

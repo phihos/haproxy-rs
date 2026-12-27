@@ -32,9 +32,9 @@ pub use data::{Handshake, Reason};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its signature algorithms, in its order.
-const DEFAULT_SIGNATURES: [u16; 13] = [
+const DEFAULT_SIGNATURES: [u16; 15] = [
     0x0403, 0x0503, 0x0603, 0x0807, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501,
-    0x0601,
+    0x0601, 0x0203, 0x0201,
 ];
 /// The suites and groups of 128 bits, which levels 4 and 5 refuse.
 const SMALL_SUITES: [u16; 5] = [0x1301, 0x009e, 0xc02b, 0xc02f, 0x00a8];
@@ -323,7 +323,8 @@ impl Client {
         if schemes.is_empty() {
             return Err(BuildError::Selection);
         }
-        schemes.retain(|&s| support::signature_allowed(s, level));
+        // rustls ends the handshake of a server which signs with SHA-224.
+        schemes.retain(|&s| support::signature_allowed(s, level) && s >> 8 != 3);
         // What OpenSSL cannot write a ClientHello with: the connections fail.
         let stillborn = no_group
             || schemes.is_empty()

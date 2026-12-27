@@ -65,11 +65,17 @@ pub fn key_share_allowed(groups: &super::Groups, level: u8) -> bool {
 /// The suites with a finite-field Diffie-Hellman key exchange.
 pub const DHE_SUITES: [u16; 3] = [0x009e, 0x009f, 0xccaa];
 /// ECDSA on P-256, P-384 and P-521, Ed25519, and RSA, both paddings and both
-/// kinds of key.
-pub const SIGNATURES: [u16; 13] = [
+/// kinds of key; in TLS 1.2 with SHA-224 and SHA-1 too.
+pub const SIGNATURES: [u16; 17] = [
     0x0403, 0x0503, 0x0603, 0x0807, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501,
-    0x0601,
+    0x0601, 0x0303, 0x0203, 0x0301, 0x0201,
 ];
+/// Whether rustls takes a signature scheme with SHA-224 from nobody: it has no
+/// name for one, so it neither asks a client for it nor lets a server sign
+/// with it.
+fn of_sha224(scheme: u16) -> bool {
+    scheme >> 8 == 3
+}
 
 /// The numbers of `selected` rustls has, in the selection's order.
 pub fn of(selected: impl IntoIterator<Item = u16>, rustls: &[u16]) -> Vec<u16> {
@@ -89,6 +95,8 @@ pub struct Selection<'a> {
     pub curves: Option<&'a [u8]>,
     pub sigalgs: Option<&'a [u8]>,
     pub client_sigalgs: Option<&'a [u8]>,
+    /// Of a `server` line, where `sigalgs` are those the server is offered.
+    pub to_server: bool,
     pub tls12: bool,
     pub tls13: bool,
 }
@@ -102,6 +110,8 @@ impl Selection<'_> {
             selected.is_some_and(|s| of(s, rustls).is_empty())
         };
         let ids = |list| super::ciphers(list).map(|v| v.iter().map(|c| c.id).collect());
+        let sha2 =
+            |list| super::sigalgs(list).map(|v| v.into_iter().filter(|&s| !of_sha224(s)).collect());
         let found = [
             (
                 !self.tls12 && !self.tls13,
@@ -124,11 +134,20 @@ impl Selection<'_> {
                 "curves with no group that rustls has",
             ),
             (
-                none(self.sigalgs.and_then(super::sigalgs), &SIGNATURES),
+                none(
+                    self.sigalgs.and_then(|l| {
+                        if self.to_server {
+                            sha2(l)
+                        } else {
+                            super::sigalgs(l)
+                        }
+                    }),
+                    &SIGNATURES,
+                ),
                 "sigalgs with no algorithm that rustls has",
             ),
             (
-                none(self.client_sigalgs.and_then(super::sigalgs), &SIGNATURES),
+                none(self.client_sigalgs.and_then(sha2), &SIGNATURES),
                 "client-sigalgs with no algorithm that rustls has",
             ),
         ];

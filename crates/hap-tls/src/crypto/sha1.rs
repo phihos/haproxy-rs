@@ -1,8 +1,8 @@
-//! Signatures with SHA-1, MD5 and SHA-224 on certificates, revocation lists and
-//! OCSP responses, which OpenSSL verifies and rustls-graviola has nothing for.
-//! Only for those: a handshake
-//! is never verified here. Whether the security level lets such a certificate
-//! be is for the chain to say (`check_sig_level()`); a list is not held to it.
+//! Signatures with SHA-1, MD5 and SHA-224 on certificates, revocation lists,
+//! OCSP responses and, but for MD5, handshakes of TLS 1.2, which OpenSSL
+//! verifies and rustls-graviola has nothing for. Whether the security level
+//! lets such a certificate be is for the chain to say (`check_sig_level()`); a
+//! list is not held to it.
 //! C (OpenSSL 3.5): a_verify.c: ASN1_item_verify_ctx(), rsa_sign.c:
 //! ossl_rsa_verify(), rsa_ossl.c: rsa_ossl_public_decrypt()
 
@@ -12,6 +12,7 @@ use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use rustls_pki_types::alg_id;
 use sha2::Sha224;
 
+use super::legacy;
 use super::pss::Hash;
 use super::rsapublic;
 use crate::x509::der::{self, Der, DerError};
@@ -69,6 +70,25 @@ pub(super) fn signed(
     }
 }
 
+/// A signature of a handshake with `scheme`, one of those of [`legacy`].
+pub(super) fn handshake(
+    scheme: u16,
+    key_algorithm: &[u8],
+    key: &[u8],
+    message: &[u8],
+    signature: &[u8],
+) -> bool {
+    let Some(digest) = legacy::digest(scheme, message) else {
+        return false;
+    };
+    let rsa_key = key_algorithm == alg_id::RSA_ENCRYPTION.as_ref();
+    match scheme {
+        legacy::RSA_SHA1 => rsa_key && rsa(key, DIGEST_INFO, &digest, signature),
+        legacy::RSA_SHA224 => rsa_key && rsa(key, SHA224_INFO, &digest, signature),
+        _ => ecdsa(key_algorithm, key, &digest, signature),
+    }
+}
+
 /// [`signed`] for the other two digests.
 pub(super) fn signed_md5_sha224(
     identifier: &[u8],
@@ -117,7 +137,7 @@ fn ecdsa(key_algorithm: &[u8], key: &[u8], digest: &[u8], signature: &[u8]) -> b
     }
 }
 
-fn pad<const N: usize>(digest: &[u8]) -> [u8; N] {
+pub(super) fn pad<const N: usize>(digest: &[u8]) -> [u8; N] {
     let mut out = [0; N];
     out[N - digest.len()..].copy_from_slice(digest);
     out

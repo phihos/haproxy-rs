@@ -3,6 +3,7 @@
 
 pub(crate) mod dhe;
 mod ecdsa;
+mod legacy;
 mod p521;
 mod pss;
 mod rsapublic;
@@ -82,6 +83,9 @@ static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
     for ((scheme, _), verify) in pss::SCHEMES.into_iter().zip(&pss::VERIFY) {
         mapping.push((SignatureScheme::from(scheme), verify.to_vec()));
     }
+    let legacy = legacy::mapping();
+    mapping.retain(|(scheme, _)| !legacy.iter().any(|(own, _)| own == scheme));
+    mapping.extend(legacy::mapping().map(|(scheme, list)| (scheme, list.to_vec())));
     let mapping: Vec<_> = mapping
         .into_iter()
         .map(|(scheme, list)| (scheme, &*list.leak()))
@@ -183,7 +187,12 @@ pub(crate) fn signing_key(
         let der = key.der().ok_or_else(unusable)?;
         return pss::signing_key(&der, public.pss.as_deref()).ok_or_else(unusable);
     }
-    rustls_graviola::default_provider()
+    let der = key.der().ok_or_else(unusable)?;
+    let loaded = rustls_graviola::default_provider()
         .key_provider
-        .load_private_key(key.der().ok_or_else(unusable)?)
+        .load_private_key(der.clone_key())?;
+    if !tls13 && key.algorithm == Algorithm::Rsa {
+        return Ok(legacy::rsa_key(loaded, der));
+    }
+    Ok(loaded)
 }
