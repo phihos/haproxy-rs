@@ -268,6 +268,7 @@ impl<'a> ResponseContent<'a> {
             Verdict::Abandon => {
                 self.done = true;
                 stream.abandoned[1] = true;
+                stream.left_by_script = true;
                 // C does not come to log such a stream.
                 stream.unlogged = true;
                 Look::Go

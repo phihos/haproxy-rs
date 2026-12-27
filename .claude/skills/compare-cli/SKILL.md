@@ -217,5 +217,5 @@ processes. Run `vtest` by hand on its VTC with `-b 8M`: the answer overflows the
 
 `scripts/lua_verdicts.py <reference haproxy> <ours>` returns every `act.*` value, an error and a failing service
 from every rule set, and diffs status, connection end and counters. It is also the cheapest way to see what a rule
-verdict counts at all. Left differing: after `act.DONE` in `http-response` C forwards without the body analyser
-(the connection stays open), and `req_tot` of a backend after `act.ABORT` in `tcp-response`.
+verdict counts at all. `show stat` of a stream which is still there lacks what is counted at its end, so look at
+`show sess` before reading a counter as wrong.

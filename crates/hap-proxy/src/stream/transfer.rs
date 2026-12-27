@@ -1779,6 +1779,9 @@ async fn forward<C: Client>(
         return None;
     }
     Some(match (response_result, request_result) {
+        (Some(Ok(())), _) if stream.left_by_script && !stream.until_close => {
+            std::future::pending().await
+        }
         // `act.ABORT` alone: nothing ends the transaction but the client.
         (Some(Ok(())), _) if stream.abandoned != [false; 2] => {
             if stream.abandoned[1] {
@@ -1786,7 +1789,10 @@ async fn forward<C: Client>(
             } else {
                 stream.unlogged = true;
             }
-            client.split().0.gone(None).await;
+            // A response which the server's close ends is passed on as such.
+            if !stream.until_close {
+                client.split().0.gone(None).await;
+            }
             // Closed, not reset, as far as this side still can.
             if let Server::H1 { writer, .. } = &mut server {
                 let _ = writer.shutdown().await;
@@ -3206,6 +3212,7 @@ async fn receive_response<'r>(
         // credited with.
         if head_done
             && content.done()
+            && !stream.abandoned[1]
             && !std::mem::replace(&mut counted, true)
             && let Some(status) = stream.record.server_status
         {

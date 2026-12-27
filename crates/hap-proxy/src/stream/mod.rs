@@ -191,6 +191,8 @@ pub struct Stream<'a> {
     pub(crate) no_status: bool,
     /// `act.ABORT` alone has ended the request rules, or the response rules.
     pub(crate) abandoned: [bool; 2],
+    /// `act.DONE` in `http-response` or `act.ABORT` in `tcp-response content` has left the transaction.
+    pub(crate) left_by_script: bool,
     /// What `txn:done` of a `tcp-request` or `tcp-response` rule has to say: a response, or nothing.
     pub(crate) script_reply: Option<Box<Message>>,
     /// What Lua functions keep from one rule to the next.
@@ -342,6 +344,7 @@ impl<'a> Stream<'a> {
             analysed: Default::default(),
             no_status: false,
             abandoned: [false; 2],
+            left_by_script: false,
             script_reply: None,
             lua: Default::default(),
             lua_signal: None,

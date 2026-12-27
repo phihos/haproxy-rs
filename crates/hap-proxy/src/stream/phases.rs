@@ -1150,7 +1150,12 @@ pub(super) fn response_rules<'r>(
                 rules.lua = Some(wake);
                 return Ok(());
             }
-            Verdict::Done => break,
+            // C: no body analyser, no cookie and no `http-after-response` rule after it.
+            Verdict::Done => {
+                stream.left_by_script = true;
+                stream.count_abandoned(Phase::Response);
+                break;
+            }
             Verdict::Abandon => {
                 stream.count_abandoned(Phase::Response);
                 break;
