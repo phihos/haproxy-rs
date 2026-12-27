@@ -1,6 +1,6 @@
 title = "Small differences of streams, second portion"
 status = "ready"
-priority = 9
+priority = 8
 depends_on = ["stream-details"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/tcp/"]
 subsystems = []
