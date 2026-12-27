@@ -46,6 +46,7 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 - `del server` of a TCP log server between two of its connections leaves C with a pointer to the freed server; ours forgets it.
 - Limits of ours in Lua: a `core.queue` holds 65536 items, then `push` returns false; one `receive` of a socket gathers at most 64 MiB and returns what it has; 65536 event subscriptions, further ones are left out with a warning.
   `Socket:send` with a start position in front of the string begins at its first byte.
+- `id` on a `bind` line whose shards span several thread groups: the number is lost, as in C, whose index of numbers is broken after that and skips some for later listeners; ours numbers without gaps.
 - An environment entry without `=` keeps a master's worker from starting in C, which goes on reporting `Unsupported env variable format`; ours leaves the entry alone and starts.
 - `-cc` with a variable whose value makes the condition longer than the argument: C reads behind the argument and may say `Line too long` or `Unmatched quote`; ours reads nothing there.
 - Ours differs in Lua's `req:data()` with nothing left, and in a TCP filter's `chn:set()` on a full buffer.

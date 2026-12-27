@@ -40,7 +40,7 @@ At every new `await` and `select!` ask what is lost if the future is dropped the
 yet handed to the other. One diff had both, a load run of 14,000 requests saw neither; polling the future once and dropping it is the test.
 At every new wait for a peer ask which time limit C has there, and try it with one that connects and stays silent: a script's command on the CLI waited for ever.
 
-Reasons for `port/unreachable-messages.toml` come in a file with the report; you add them. List with fnmatch what each pattern takes in, try to provoke the ones called dead branches, and run every script a reason names: a pattern for 13 messages had 4 that nothing compared.
+Reasons for `port/unreachable-messages.toml` come in a file with the report; you add them. Run the named cases on the reference and search its output for each text (two of 134 were not there: drop those). List with fnmatch what each pattern takes in, try to provoke the ones called dead branches, and run every script a reason names: a pattern for 13 messages had 4 that nothing compared.
 
 Every comparison of yours prints how many cases got to the point in question (accepted configurations, logins that succeed, cache hits, filters called, states seen).
 Count per kind (each algorithm, method, keyword), not in all: one kind that is off by default never succeeded and hid behind the sum.

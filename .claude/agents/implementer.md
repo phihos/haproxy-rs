@@ -63,6 +63,8 @@ only the CPU it may burn there is not.
   haproxy's own pid and kill that; look with `pgrep -af` before you hand in.
 - A setting is done when a case shows that its value changes something at run time, for each protocol and side it is for. Until then the start refuses it by name; taken and ignored is the worst of the three.
 - Put a new function or constant above the doc comment of the next one, never between comment and item: twice a comment ended up on the wrong function.
+- A random comparison comes first, its generator before the proxy: run C against itself, and correct what makes it differ (steps that race, questions asked by the
+  clock) before you read a difference as ours. What combines settings (listeners, threads, ids) is compared in random configurations too; chosen ones missed the numbering and the order of messages.
 - Say of each random comparison how many cases of a seed you had not used differ, before and after.
 - Never special-case a test. Fix the behaviour the test shows.
 - `python3 .claude/skills/catch-up/scripts/port.py check <id>` runs all gates: fmt, clippy, unit tests, no C dependencies,
