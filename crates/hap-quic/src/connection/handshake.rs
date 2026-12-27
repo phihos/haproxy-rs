@@ -142,7 +142,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             self.negotiated_version = Some(version);
             self.negotiated_initial = Some(initial_keys(version.tls(), &self.odcid, self.side));
         }
-        self.store_peer(peer);
+        self.store_peer(peer, true);
         let version = self.version();
         let Some(params) = self.local_params.encode(Side::Server, Some(version)) else {
             self.alert(INTERNAL_ERROR_ALERT);
@@ -160,13 +160,17 @@ impl<S: Streams, H: Host> Connection<S, H> {
         }
     }
 
-    fn store_peer(&mut self, peer: TransportParameters) {
+    /// `for_streams`: the limits of the peer are those of the streams from
+    /// now on.
+    fn store_peer(&mut self, peer: TransportParameters, for_streams: bool) {
         if peer.max_ack_delay != 0 {
             self.recovery.path.max_ack_delay =
                 u32::try_from(peer.max_ack_delay).unwrap_or(u32::MAX);
         }
         self.idle.max = u32::try_from(self.local_params.idle_timeout(&peer)).unwrap_or(u32::MAX);
-        self.streams.peer_parameters(&peer);
+        if for_streams {
+            self.streams.peer_parameters(&peer);
+        }
         self.peer_params = peer;
     }
 
@@ -278,7 +282,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
             early: early.as_ref().filter(|_| tls.is_early_data_accepted()),
         };
         match TransportParameters::from_peer(data, Side::Server, expected) {
-            Ok(peer) => self.store_peer(peer),
+            // Streams which began with what was remembered stay with it,
+            // whatever the server allows now. C: qcc_init() reads the
+            // limits once.
+            Ok(peer) => self.store_peer(peer, early.is_none()),
             Err(ParameterError::Malformed) => self.alert(HANDSHAKE_FAILURE),
             Err(ParameterError::Close(error)) => self.close(error),
         }

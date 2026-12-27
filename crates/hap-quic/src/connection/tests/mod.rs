@@ -349,6 +349,47 @@ fn a_client_sends_early_data() {
     }
 }
 
+/// A server which takes no early data any more and allows less: the streams
+/// keep what was remembered, as the mux of C does.
+#[test]
+fn refused_early_data_leaves_the_remembered_limits() {
+    let mut client = (*pair::client_tls(b"hq")).clone();
+    client.enable_early_data = true;
+    let client = Arc::new(client);
+    let mut first = Pair::new(Setup {
+        client_config: Some(client.clone()),
+        ..Setup::default()
+    });
+    first.run(500);
+    let token = first.tokens.pop().expect("NEW_TOKEN");
+    let mut remembered = early_parameters(first.client.peer_parameters());
+    // More than the server allows now, in each way.
+    remembered.initial_max_data *= 2;
+    remembered.initial_max_stream_data_bidi_remote *= 2;
+    remembered.initial_max_streams_bidi *= 2;
+
+    let mut pair = Pair::new(Setup {
+        client_config: Some(client),
+        client_token: token,
+        client_early: Some(remembered.clone()),
+        ..Setup::default()
+    });
+    pair.client.streams().write(b"early");
+    pair.run(20_000);
+    assert_eq!(pair.client.state(), State::Confirmed);
+    let now = pair.client.peer_parameters().initial_max_data;
+    assert!(now < remembered.initial_max_data);
+    assert_eq!(
+        pair.client.streams().mux.send_limits(),
+        [
+            remembered.initial_max_data,
+            remembered.initial_max_stream_data_bidi_local,
+            remembered.initial_max_stream_data_bidi_remote,
+            remembered.initial_max_streams_bidi,
+        ]
+    );
+}
+
 /// A client which only ever sends its first datagrams: the server never sends
 /// more than three times what it has got.
 #[test]

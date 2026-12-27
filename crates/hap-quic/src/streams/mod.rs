@@ -340,6 +340,17 @@ impl std::fmt::Debug for Mux {
 }
 
 impl Mux {
+    /// The connection's and the streams' limits on what is sent.
+    #[cfg(test)]
+    pub(crate) fn send_limits(&self) -> [u64; 4] {
+        [
+            self.credit.limit,
+            self.remote.stream_data_bidi_local,
+            self.remote.stream_data_bidi_remote,
+            self.remote.streams_bidi,
+        ]
+    }
+
     /// `local` are the transport parameters we announce.
     pub fn new(side: Side, local: &TransportParameters, settings: Settings) -> Self {
         let server = side == Side::Server;

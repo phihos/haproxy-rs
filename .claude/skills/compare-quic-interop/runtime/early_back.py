@@ -137,6 +137,11 @@ CASES = {
   "restart-post-small": dict(restart=dict(), bodies=(0, 10, 0)),
   "restart-post-noallow": dict(restart=dict(bind=""), bodies=(0, 3000, 0)),
   "restart-big": dict(restart=dict(), bodies=(0, 100000, 0)),
+  # A server which refuses the early data and now allows less.
+  "less-data": dict(restart=dict(glob="  tune.bufsize 4096"), bodies=(0, 14000, 0)),
+  "less-data-big": dict(restart=dict(glob="  tune.bufsize 4096"), bodies=(0, 100000, 0)),
+  "less-streams": dict(restart=dict(glob="  tune.quic.fe.stream.max-concurrent 1"), bodies=(0, 0, 0), copts=dict(reuse="always")),
+  "less-conn": dict(restart=dict(glob="  tune.bufsize 4096\n  tune.quic.fe.stream.max-concurrent 1"), bodies=(0, 14000, 14000)),
 }
 def randomised(rng):
     bind = " ".join(o for o, p in (("allow-0rtt", .85), ("no-tls-tickets", .1), ("quic-force-retry", .15)) if rng.random() < p)
