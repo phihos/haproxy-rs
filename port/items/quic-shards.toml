@@ -1,0 +1,15 @@
+title = "QUIC bind lines with shards and thread groups, and thread groups counted as in C"
+status = "ready"
+priority = 11
+depends_on = ["frontend-threads"]
+touches = ["crates/hap-proxy/src/quic/", "crates/hap-config/src/bind/", "crates/haproxy/src/listeners.rs"]
+subsystems = []
+upstream = ["src/listener.c, src/proto_quic.c, src/quic_sock.c", "src/cfgparse.c, src/thread.c: nbtgroups with thread-group lines"]
+vtc = []
+details = """
+Left by frontend-threads.
+1. `shards` other than 1 on a QUIC `bind` line refuses the start, and `by-group` over several thread groups or `by-thread` makes one listener where C makes several: see `show fd`, `show sess`, /proc/net/udp, and the datagrams of one connection which reach another listener's socket.
+2. `thread-group` lines without `thread-groups` or `nbthread`, with lines which leave a group empty or with a `cpu-map`: C keeps `nbtgroups` 1, ours counts the groups of the layout; `maxsock` is one or two higher and an automatic `maxconn` can differ. placement.py of compare-privileges shows it (seeds 5000-5299 and 7000-7199, one case each).
+3. `nice 0` on a `stats socket` line shows -64 in `show sess all`, 0 in C.
+4. On a machine with several nodes C's master binds itself to the usable processors; ours does not (made-up trees only so far).
+"""
