@@ -153,7 +153,9 @@ struct Progress {
     /// The request is all here and its filters hold some of it, during which the server's time runs.
     request_held: Cell<bool>,
     response_done: Cell<bool>,
-    /// Told when that has become true.
+    /// The response's filters are full and have no time of their own: only the client can end it.
+    response_stuck: Cell<bool>,
+    /// Told when either of these has become true.
     answered: Notify,
     /// Writing to an HTTP/1 server has failed, before its response was through.
     server_failed: Cell<bool>,
@@ -2622,18 +2624,19 @@ async fn send_request(
         } else {
             // Only the filter's own time is left to wait for. Where `timeout server` does not end the stream,
             // or no longer can, the client's leaving does.
+            // The response will not wake this side any more.
+            let ends_alone = progress.response_done.get() || progress.response_stuck.get();
             tokio::select! {
                 biased;
                 () = turn => Ok(()),
-                // The response can be through meanwhile.
-                () = progress.answered.notified(), if !progress.response_done.get() => Ok(()),
-                () = client.gone(None), if progress.server_timeout.get().is_none()
-                    || progress.response_done.get() => {
+                // The response can be through meanwhile, or stuck.
+                () = progress.answered.notified(), if !ends_alone => Ok(()),
+                () = client.gone(None), if progress.server_timeout.get().is_none() || ends_alone => {
                     Err(RequestError::Closed)
                 }
-                // With the response through, the filters full and no time of theirs, nothing can move the
+                // With the response through or stuck, the filters full and no time of theirs, nothing can move the
                 // request again, and the client's leaving is not seen with unread bytes in front of it.
-                () = quiet(client_timeout), if progress.response_done.get() && wake.is_none() => {
+                () = quiet(client_timeout), if ends_alone && wake.is_none() => {
                     Err(RequestError::TimedOut)
                 }
             }
@@ -3487,6 +3490,10 @@ async fn receive_response<'r>(
                 && stream.response.free_data() > max_rewrite
                 && filters.held(Direction::Response) + 32 < limit;
             let timeout = server_timeout.filter(|_| progress.request_done.get());
+            progress.response_stuck.set(!reads && wake.is_none());
+            if progress.response_stuck.get() {
+                progress.answered.notify_one();
+            }
             let late = parked!(
                 filter_wait(
                     source,
