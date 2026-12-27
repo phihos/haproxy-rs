@@ -52,7 +52,8 @@ pub struct Settings {
     /// Its name is not the configured one (`FQDN_CHANGED`).
     pub renamed: bool,
     /// `renamed` as `show servers state` tells it: from the next change of
-    /// the server's state on (`cur_admin`, which `srv_update_status` copies).
+    /// the server's state or weight on (`cur_admin`, which `srv_update_status`
+    /// copies).
     pub renamed_told: bool,
     /// What the tracked server passes on (`IMAINT`, `IDRAIN`).
     pub inherited_maint: bool,
@@ -644,6 +645,7 @@ pub fn apply(
         settings.operational = after.operational;
         settings.warming = after.warming;
         settings.weight = after.weight;
+        settings.renamed_told = settings.renamed;
     });
     if !before.maint && after.maint {
         run.idle.clear();

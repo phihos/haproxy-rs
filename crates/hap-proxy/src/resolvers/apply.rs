@@ -84,17 +84,21 @@ impl World for Servers<'_> {
         let initial = self.shared.proxies[server.0].servers[server.1]
             .settings
             .weight;
-        let balancer = &self.shared.states[server.0].balancer;
-        // What it has already costs nothing (`srv_lb_status_changed()`); in
-        // its slowstart the same weight is worth more by now.
-        let now = self.shared.states[server.0].servers[server.1].settings();
-        if now.weight == weight && now.warming.is_none() {
+        let state = &self.shared.states[server.0];
+        // A static algorithm takes all of the weight or none of it.
+        if weight != 0 && weight != initial && !state.balancer.takes_any_weight() {
             return;
         }
-        // A static algorithm takes all of the weight or none of it.
-        if weight == 0 || weight == initial || balancer.takes_any_weight() {
-            crate::checks::command(self.shared, server, &[Change::Weight(weight)]);
+        // What it has already costs nothing (`srv_lb_status_changed()`), but
+        // tells its new name; in its slowstart the same weight is worth more
+        // by now.
+        let run = &state.servers[server.1];
+        let now = run.settings();
+        if now.weight == weight && now.warming.is_none() {
+            run.change(|s| s.renamed_told = s.renamed);
+            return;
         }
+        crate::checks::command(self.shared, server, &[Change::Weight(weight)]);
     }
 
     fn notice(&mut self, server: ServerId, message: Vec<u8>) {
