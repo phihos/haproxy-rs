@@ -702,7 +702,7 @@ impl<'a, R: Recorder> Run<'a, R> {
         }
         let sent = match (stream.as_ref(), &mut message) {
             (Some(handle), Some(message)) => {
-                if let Handle::Fcgi(request) = &*handle {
+                if let Handle::Fcgi(request) = handle {
                     // There is no client: the parameters tell of the
                     // connection to the server.
                     request.describe(crate::fcgi::Client {
@@ -916,8 +916,8 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         let h1_back = &shared.states[self.ctx.backend].h1_back;
         let http = self.http();
-        let meter = (http && !offered && named.is_none_or(|m| m.name == "h1"))
-            .then(|| match lease {
+        let meter =
+            (http && !offered && named.is_none_or(|m| m.name == "h1")).then(|| match lease {
                 Some(_) => H1Connection::new(h1_back),
                 None => H1Connection::with_stream(h1_back),
             });

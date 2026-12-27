@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use hap_config::proxy::checks::CheckTarget;
 use hap_config::proxy::options::Flags;
+use std::sync::atomic::Ordering::Relaxed;
 use tokio::sync::Semaphore;
 use tokio::task::spawn_local;
-use std::sync::atomic::Ordering::Relaxed;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::context::CheckContext;
@@ -331,7 +331,14 @@ async fn task(
                 continue;
             }
         }
-        if shared.closing(server.0) || shared.proxies[server.0].servers.is_removed(server.1) {
+        let gone =
+            shared.closing(server.0) || shared.proxies[server.0].servers.is_removed(server.1);
+        // What was handed over and does not run is no longer due.
+        if adopted && (gone || !health.lock().active()) {
+            adopted = false;
+            load::of(&shared, thread.index).active.fetch_sub(1, Relaxed);
+        }
+        if gone {
             return;
         }
         if !health.lock().active() {
