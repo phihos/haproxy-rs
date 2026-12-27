@@ -279,6 +279,8 @@ pub(super) async fn receive_response<'r>(
     let mut counted = false;
     let mut rules = ResponseRules::default();
     let mut behind = None;
+    // Only the head of the response is to reach the client, which is then closed.
+    let mut head_alone = false;
     // A rule has made a `101` something else.
     let mut switched_away = false;
     let mut passed_on = false;
@@ -725,7 +727,14 @@ pub(super) async fn receive_response<'r>(
                         }
                     } else if !stream.until_close {
                         if stream.status == 101 {
-                            return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
+                            // With a filter on its data the head has left C before the client's
+                            // side gives up.
+                            head_alone = filters
+                                .as_ref()
+                                .is_some_and(|f| f.filters_data(Direction::Response));
+                            if !head_alone {
+                                return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
+                            }
                         }
                     } else if stream.status == 101
                         && shared.global.tune.fast_forward
@@ -843,6 +852,12 @@ pub(super) async fn receive_response<'r>(
                     }
                     let done = source.is_done();
                     let mut message = std::mem::replace(message, Message::new(0));
+                    if head_alone && message.status_line().is_some() {
+                        let mut head = take_head(&mut message);
+                        drop(guard);
+                        client.send(&mut head, 0, client_timeout).await?;
+                        return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
+                    }
                     if behind == Some(Behind::Ended) {
                     } else if behind.is_some() && message.status_line().is_some() {
                         let mut head = take_head(&mut message);
