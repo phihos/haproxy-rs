@@ -855,3 +855,7 @@
 "src/trace.c: trace_parse_cmds: *" = "only the way of starting says it: skills/compare-with-reference/scripts/launch.py, case trace-unknown-source"
 "src/trace.c: cfg_parse_traces: %s?n" = "said for an experimental keyword of a `traces` section; there is none"
 "src/wdt.c: init_wdt_per_thread: *" = "ours has no watchdog, so no timer to set up (needs a line in docs/DEVIATIONS.md); the reference: strace -f -o /dev/null -e trace=timer_create -e inject=timer_create:error=EAGAIN haproxy -db -f any.cfg"
+"src/haterm.c: hstream_build_responses: not enough memory*" = "an allocation of a few kB which fails at the start"
+"src/haterm.c: hstream_setup_master_pipe: Not enough memory for the haterm master pipe*" = "ours copies the bodies and has no pipe which could fail (DEVIATIONS.md)"
+"src/haterm.c: hstream_setup_master_pipe: Failed to fill haterm master pipe*" = "ours copies the bodies and has no pipe which could fail (DEVIATIONS.md)"
+"src/haterm.c: hstream_setup_master_pipe: Splicing in haterm is limited*" = "ours copies the bodies and has no pipe which could be small (DEVIATIONS.md)"

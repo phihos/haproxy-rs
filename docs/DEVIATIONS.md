@@ -121,6 +121,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Memory of removed servers and backends (`servers-free`): about 6 kB of each server and 18 kB of each backend that was added and removed at run time stays until the process ends.
 - Traces (`trace-sources`): lines are written for source `session` only, and not for the sessions of QUIC, checks and internal applets. A `traces` section or `-dt` which starts another source refuses the start; the command line takes it and the source stays silent.
 - Watchdog (`blocked-traffic`): `warn-blocked-traffic-after` is checked only; ours never warns of a task which blocks a thread and never ends a process for it.
-- `mode haterm` (`haterm-mode`): refused as an unknown mode, with `-c` too.
+- `mode haterm` (`haterm-rest`): not served on QUIC bind lines, where the start refuses it. Bodies are copied, never spliced from a pipe, so the three warnings about that pipe do not exist.
 - `tune.fd.tables per-thread-group` is accepted, but one table of descriptors is kept (`config-rest`).
 - Peers (`peers-last`): a lesson asked for in the middle of a burst of more than 400 messages can hold more of the entries of that burst than C's, which places what it learns 100 at a time.

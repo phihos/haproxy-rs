@@ -1,0 +1,16 @@
+title = "mode haterm over HTTP/3, and its small differences"
+status = "ready"
+priority = 9
+depends_on = ["haterm-mode", "transfer-parts"]
+touches = ["crates/hap-proxy/src/haterm/", "crates/hap-config/src/parse.rs", "crates/hap-proxy/src/h2/stream.rs"]
+subsystems = []
+upstream = ["src/haterm.c", "src/mux_h2.c", "src/h3.c"]
+vtc = []
+details = """
+Left by haterm-mode. Its comparisons: haterm_random.py and cases_haterm_h2.py of compare-http-exchanges.
+1. HTTP/3: the start refuses `mode haterm` with a QUIC bind line (hap-config/src/parse.rs). The reference serves as the client: a `quic4@` gateway in front, as the http3 area of sample_runtime.py does it.
+2. HTTP/1, a status below 100 (`?r=0`, `?r=99`) with a client which asks for the close: ours adds `connection: close`, C does not (the mux takes all below 200 for interim, C only 100 to 199).
+3. HTTP/2, `?r=` 100 to 199 except 101: C sends the head and then DATA, ours the head and RST_STREAM. 408 on a stalled body: ours sends RST_STREAM(NO_ERROR) before the GOAWAY. DATA frames of large bodies are cut at other places.
+4. Never compared: random HTTP/2 requests, counters over HTTP/2, maxconn reached, requests which arrive byte by byte, memory for each way of ending (ours 105 MB, C 66 to 77 with thousands of slow readers).
+5. An area `haterm` in sample_runtime.py of compare-with-reference.
+"""
