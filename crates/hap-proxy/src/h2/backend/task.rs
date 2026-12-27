@@ -224,6 +224,11 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, set
             Connect::Woken => {}
         }
     };
+    if let Some(Err(why)) = &transport
+        && let Some(state) = link.borrow_mut().server.as_mut()
+    {
+        state.failure = Some(*why);
+    }
     let transport = match (transport, setup) {
         (Some(made), Some(setup)) => {
             let mut setting = setup(made);
@@ -578,8 +583,15 @@ async fn run(
             () = wake.notified() => Event::Woken,
             () = yield_now(), if events.yielded => Event::Woken,
             read = limited.read_buf(&mut demux.buffer), if reading => {
-                if read.is_err() {
-                    link.borrow_mut().broken = true;
+                if let Err(error) = &read {
+                    let mut conn = link.borrow_mut();
+                    conn.broken = true;
+                    let errno = error.raw_os_error();
+                    if let Some(state) = conn.server.as_mut()
+                        && let Some(errno) = errno
+                    {
+                        state.failure = Some(hap_net::ErrorCode::from_errno(errno));
+                    }
                 }
                 Event::Read(read.unwrap_or(0))
             }

@@ -650,6 +650,12 @@ impl Handle {
         })
     }
 
+    /// What the system has said of the connection, as it was made or read
+    /// (`conn->err_code`).
+    pub fn connection_error(&self) -> Option<hap_net::ErrorCode> {
+        self.link.borrow().server.as_ref().and_then(|s| s.failure)
+    }
+
     /// Whether the server closed a tunnel cleanly.
     pub fn ended(&self) -> bool {
         self.link

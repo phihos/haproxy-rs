@@ -264,11 +264,17 @@ pub(super) async fn forward<C: Client>(
     if let Server::H1 { reader, .. } = &server {
         stream.server_glitched = (reader.glitched, parser.is_done());
     }
-    if let Server::H1 { reader, .. } = &server
-        && let Some(errno) = reader.errno()
+    let error = match &server {
+        Server::H1 { reader, .. } => reader.errno().map(ErrorCode::from_errno),
+        Server::H2(handle) => match &**handle {
+            crate::server::handle::Handle::H2(handle) => handle.connection_error(),
+            _ => None,
+        },
+    };
+    if let Some(error) = error
         && let Some(connection) = &mut stream.server_conn
     {
-        connection.error = Some(ErrorCode::from_errno(errno));
+        connection.error = Some(error);
     }
     if let Some(report) = progress.client_hardening.get() {
         stream.hardening[0] = Some(report);
