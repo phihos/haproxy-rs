@@ -102,10 +102,26 @@ impl Client for H3Client {
     /// The connection's task reads for the handshake; what ends the
     /// connection ends the wait.
     async fn handshake_done(&mut self, early: &hap_net::EarlyData) -> bool {
+        // C: qcc_wait_for_hs() wakes the streams which wait for more of their
+        // request. One which has all of a body it was sent by then is not
+        // woken, until something else wakes it.
+        let (length, received, complete) = (self.length, self.received, self.complete);
+        let (link, id) = (self.link.clone(), self.id);
         let (mut request, _) = self.split();
         tokio::select! {
             biased;
-            () = early.completed() => true,
+            () = early.completed() => {
+                let body = length.map_or(received > 0, |length| length > 0);
+                let ended = || {
+                    let conn = link.borrow();
+                    let stream = conn.app.as_ref().and_then(|app| app.streams.get(&id));
+                    stream.is_some_and(|stream| stream.ended)
+                };
+                if body && (complete || ended()) {
+                    request.gone(None).await;
+                }
+                true
+            }
             () = request.gone(None) => false,
         }
     }
