@@ -8,6 +8,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::task::yield_now;
 use tokio::time::{Instant, timeout, timeout_at};
 
 /// `sizeof(struct htx)`
@@ -21,16 +22,6 @@ const READ_OVERHEAD: usize = BUFFER_HEADER + 16;
 
 /// How many buffers a connection reads before the others get their turn.
 const TURN_READS: usize = 4;
-
-fn turn_reads() -> usize {
-    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("HAPTURN")
-            .ok()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(TURN_READS)
-    })
-}
 
 /// Why nothing more came.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,13 +130,19 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// [`TURN_READS`] buffers' worth of reads which filled most of their room,
     /// the other tasks of the thread get their turn before the next one.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {
-        // Asked once: where another event cancels the wait, the task goes on
-        // with that one, and a second wait could be cancelled for ever.
-        if self.held >= self.capacity.saturating_mul(turn_reads()) {
+        // Asked until it has been waited out: where another event cancels the
+        // wait, this side still owes it.
+        if self.owes_turn() {
+            yield_now().await;
             self.held = 0;
-            back_of_queue().await;
         }
         self.fill_now().await
+    }
+
+    /// Whether the others are to have their turn before more is read: who can
+    /// do without the bytes for now does not take them with `fill_now`.
+    pub fn owes_turn(&self) -> bool {
+        self.held >= self.capacity.saturating_mul(TURN_READS)
     }
 
     /// [`Reader::fill`] for who only takes what is there, without waiting: no
@@ -266,8 +263,8 @@ mod tests {
             assert!(reads < 100, "never let go");
         }
         assert!(reads >= TURN_READS);
-        // Given up once: the wait which was cancelled is not asked for again.
-        assert!(pin!(reader.fill()).poll(&mut context).is_ready());
+        // A wait which was cancelled is still owed.
+        assert!(pin!(reader.fill()).poll(&mut context).is_pending());
     }
 
     #[test]

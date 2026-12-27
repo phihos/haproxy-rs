@@ -380,6 +380,7 @@ impl Request for H1Request<'_> {
             && !self.empties
             && !self.parser.is_done()
             && !self.reader.buffer.is_empty()
+            && !self.reader.owes_turn()
         {
             tokio::select! {
                 biased;

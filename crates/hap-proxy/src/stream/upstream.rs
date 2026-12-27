@@ -196,7 +196,7 @@ impl Source<'_> {
             return true;
         };
         let rest = reader.buffer.len();
-        if rest == 0 || rest >= room {
+        if rest == 0 || rest >= room || reader.owes_turn() {
             return true;
         }
         reader.read_at_most(room - rest);
