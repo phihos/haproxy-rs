@@ -335,9 +335,7 @@ async fn task(
         if shared.closing(server.0) || shared.proxies[server.0].servers.is_removed(server.1) {
             // What was handed over is no longer due.
             if adopted {
-                load::of(&shared, thread.index)
-                    .active
-                    .fetch_sub(1, Relaxed);
+                load::of(&shared, thread.index).active.fetch_sub(1, Relaxed);
             }
             return;
         }
