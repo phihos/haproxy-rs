@@ -427,3 +427,15 @@ times before calling a difference.
 wrongly in every way C has a message for, `scripts/getsocks.py` for a new one; `launch.py` covers the ways of starting. Ask either before writing that a
 message of the start cannot be provoked: an append-only directory (`chattr +a`), a `/dev` without `null` in a mount
 namespace and `setpriv --securebits` reach failures which look like they need a broken machine.
+
+## Build features, switches and `-vv`
+
+- A feature name is proven only together with what it switches: diff `-vv` in full, then a `-c` file with one
+  `.if feature(X)` / `.notice` block per name of the reference's list (also `""` and prefixes), and one per name of
+  `cfg_eval_cond_enabled()`, under each of `-dG -dR -dp -de -dS -dF -dV`.
+- `enabled()` shows that a switch is known, not that it acts. Show the effect too: `-dG` refuses `server s 0x7f000001:80`,
+  `-dR` makes a second process fail to bind and warns about `shards`, `nopoll`/`-de` change what `-V` lists.
+- `-V` with `-db` prints pollers and filter classes to standard error; run it into a file under `timeout -s INT 2` inside a
+  script file (on the command line of the tool, SIGINT ends the shell too), with names of its own for two sides at once.
+- A `stats socket` in the scratchpad exceeds the 107 bytes of a UNIX socket path: use a short `mktemp -d /tmp/x.XXXXXX`.
+- No IPv6 in the sandbox (`::1` does not bind) and no kernel TLS (`CONFIG_TLS` is not set: `TCP_ULP "tls"` gives `ENOENT`).
