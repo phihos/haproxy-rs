@@ -21,6 +21,9 @@ python3 -B .claude/skills/compare-checks/scripts/events.py <reference haproxy> t
 `checks.py` describes the case form in its header. `-v` shows everything both said, which is the quickest way to learn a
 behaviour before writing it. About 100 cases take three minutes.
 
+`cases_agent_random.py` makes random agent answers (`SEED=1 N=60`); run it with `OURS=<reference>` first, which must
+give no difference. Ask `show stat` no later than 2s, or `lastchg` differs by the second it falls into.
+
 Other case files: `cases_agent.py` (agent answers, their CLI commands, added servers), `cases_external.py` (external
 checks, with their scripts), `cases_socks.py` (checks and traffic through a scripted SOCKS4 proxy, which a server of
 `servers` plays), `cases_init.py` (the health and state each server starts with; compare `show servers state`, the logs
