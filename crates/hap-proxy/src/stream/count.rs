@@ -268,6 +268,14 @@ impl Stream<'_> {
         }
     }
 
+    /// The same from an analyser of the response (C: `return_int_err`), which
+    /// asks whether there are backend counters: a `listen` has them before a
+    /// backend is chosen.
+    pub(crate) fn count_response_error(&self) {
+        self.front(|c| c.internal_errors += 1);
+        self.both(|c| c.internal_errors += 1);
+    }
+
     /// Counts `srv_abrt`, which C also keeps for the frontend and the
     /// listener: no column shows theirs, but a `stats-file` does.
     pub(crate) fn server_abort(&self) {
