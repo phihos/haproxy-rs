@@ -26,6 +26,9 @@ checks, with their scripts), `cases_socks.py` (checks and traffic through a scri
 `servers` plays), `cases_init.py` (the health and state each server starts with; compare `show servers state`, the logs
 are random there). A case may add `args` (argv), `before` (a callable) and POST `requests` `(at, path, body)`.
 
+`scripts/tls_checks.py` is for checks over TLS: a Python TLS server says whether each connection resumed a session and how
+the proxy ended it (answer, silence, close, FIN, garbage, failed verification, versions, ALPN). It runs both binaries itself.
+
 `cases_timing.py` has answers which are late, dripping, half-closed or never come, under each combination of
 `inter`, `timeout check`, `connect` and `server`. In C the check's deadline is set at each connect step and never
 renewed by what is read or written.
@@ -59,6 +62,7 @@ look at what it printed when a case is new.
 
 - A server which took nothing from a `default-server` starts with health 0 although it is up, so the first good check
   says `1/2 DOWN` and `show stat` may say `UP -1/3`.
+- A check connection neither offers nor keeps a TLS session.
 - A check connection is reset, unless the server closed first; between two `connect` steps of an HTTP check the first one
   is closed with a FIN.
 - The custom expect rules of the protocols record their result and the end of the ruleset records another, so one run can

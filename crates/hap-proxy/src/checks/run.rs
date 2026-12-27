@@ -96,10 +96,11 @@ fn inet(address: &Address, port: u16) -> Option<SocketAddr> {
 
 /// What a handshake which TLS refused, with `error`, is for the check.
 fn tls_fault(error: Option<&rustls::Error>) -> Fault {
-    let code = if error.and_then(hap_tls::client::name_mismatch) == Some(true) {
-        "Server presented an SSL certificate different from the expected one"
-    } else {
-        "SSL handshake failure"
+    // The name sent, or that of `verifyhost`.
+    let code = match error.and_then(hap_tls::client::name_mismatch) {
+        Some(true) => "Server presented an SSL certificate different from the expected one",
+        Some(false) => "Server presented an SSL certificate different from the configured one",
+        None => "SSL handshake failure",
     };
     Fault {
         code: Some(code),
@@ -845,6 +846,10 @@ impl<'a, R: Recorder> Run<'a, R> {
                     }));
                 }
                 Ok(Err(error)) => {
+                    // A server which has closed gets a FIN, not a reset.
+                    if matches!(error, HandshakeError::Closed { .. }) {
+                        connection.set_linger_risk(false);
+                    }
                     with.failed();
                     let fault = match &error {
                         HandshakeError::Tls { error, .. } => tls_fault(Some(error)),

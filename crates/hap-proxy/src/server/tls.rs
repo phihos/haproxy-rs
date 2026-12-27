@@ -152,6 +152,7 @@ fn client(
     server: &Server,
     offered: Option<&[u8]>,
     files: &dyn Material,
+    check: bool,
 ) -> Result<Client, String> {
     let ssl: &SslSettings = &server.settings.ssl;
     // It selects among OpenSSL's providers, which are not there.
@@ -216,7 +217,9 @@ fn client(
         security_level: store.options.security_level,
         skip_self_issued_ca: global.ssl.skip_self_issued_ca,
         max_record,
-        reuse: !ssl.no_reuse,
+        // A check neither offers nor keeps a session
+        // (`CO_FL_SSL_NO_CACHED_INFO`).
+        reuse: !check && !ssl.no_reuse,
         tickets: !ssl.no_tickets,
         quic,
     })
@@ -294,13 +297,13 @@ impl Clients {
         };
         if used(server) || server.settings.ssl.inherited {
             let offered = server.settings.ssl.alpn.as_deref();
-            let made = client(global, server, offered, files).map_err(refused)?;
+            let made = client(global, server, offered, files, false).map_err(refused)?;
             self.traffic.write().insert(at, Arc::new(made));
             let ws = server.settings.websocket;
             if proxy.mode == Mode::Http
                 && let Some(offered) = websocket_alpn(ws, offered)
             {
-                let made = client(global, server, Some(offered), files).map_err(refused)?;
+                let made = client(global, server, Some(offered), files, false).map_err(refused)?;
                 self.websockets.write().insert(at, Arc::new(made));
             }
         }
@@ -308,7 +311,7 @@ impl Clients {
             let key = (at.0, at.1, offered.to_vec());
             if let Entry::Vacant(entry) = self.checks.write().entry(key) {
                 let offered = (!offered.is_empty()).then_some(offered);
-                let made = client(global, server, offered, files).map_err(refused)?;
+                let made = client(global, server, offered, files, true).map_err(refused)?;
                 entry.insert(Arc::new(made));
             }
         }
@@ -368,7 +371,7 @@ impl Clients {
             .contains_key(&(backend, number))
             .then(|| {
                 let offered = server.settings.ssl.alpn.as_deref();
-                client(global, server, offered, files)
+                client(global, server, offered, files, false)
             })
             .transpose()?;
         let websocket = self
@@ -378,7 +381,7 @@ impl Clients {
             .then(|| {
                 let offered = server.settings.ssl.alpn.as_deref();
                 let offered = websocket_alpn(server.settings.websocket, offered);
-                client(global, server, offered, files)
+                client(global, server, offered, files, false)
             })
             .transpose()?;
         let offered: Vec<_> = self
@@ -392,7 +395,7 @@ impl Clients {
             .into_iter()
             .map(|alpn| {
                 let offered = (!alpn.is_empty()).then_some(alpn.as_slice());
-                let made = client(global, server, offered, files)?;
+                let made = client(global, server, offered, files, true)?;
                 Ok((alpn, made))
             })
             .collect::<Result<_, String>>()?;
