@@ -53,4 +53,5 @@ With `option http-server-close` and a response whose body arrives after its head
 The eviction order of a full table over sockets, `srvkey addr` with IPv6 and unix servers, and limits shared over QUIC were not compared (stick-table-details).
 A server which sends its head and right behind it a trailer line or a chunk extension that fills the buffer (from 16328 bytes): C answers 502 after the retries, ours passes the 200 and what came of the body on (full_buffer.py of compare-http-exchanges, 20 of 152 cases).
 From sample-requests-rest, not examined: fastcgi seed 73400 cases 7, 13 and 17 and seed 34918000 case 3 (where a body of 16,000 bytes is cut into two STDIN records: C's follows from how the blocks lie in the buffer, all bytes arrive), timeouts r025.
+From the running proxy's sample: compare-logs log_profile.py seed 45291201, repeatable. A client which aborts at once, `tcp-request session do-log`, `log-steps all`, an empty profile: ours sends "Connect from ADDR to ADDR (f/HTTP)", C no line.
 """

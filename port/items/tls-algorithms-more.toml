@@ -12,4 +12,5 @@ SHA-224 and SHA-1 handshake signatures in TLS 1.2 first (`s_client -tls1_2 -siga
 Not possible today: P-224, Ed448 and X448 (no release), DSS suites, engines.
 Smaller: the key share taken among several groups of a tuple, the hash a TLS 1.2 client signs with, the alert and the log after unusable DH parameters, the DH warnings of `commit ssl cert`; a client certificate on P-256 at level 4 or higher towards a TLS 1.2 server.
 Not tried: RSASSA-PSS with SHA-1 on certificates; security levels over QUIC; on the DHE and P-521 paths peers which stall, close half way or send byte by byte. reg-tests/ssl/ssl_dh.vtc is marked broken upstream: run it by hand on both.
+From the running proxy's sample: handshakes.py seed 45291000 case r001-strict differs now and then: C logs `SSL handshake failure (error:0A0000F4:SSL routines::unexpected message)`, ours `Connection closed during SSL handshake`. Find what the client did and whether C alone varies. The CBC suites (case r006-alpn) are a documented deviation: rustls has none; let handshakes.py leave them out, so that they do not count in the figure.
 """
