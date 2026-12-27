@@ -16,4 +16,5 @@ From the running proxy's sample: random_filters.py seed 72784000 case 1 (tcp pro
 Repeatable too: random_filters.py seed 4468000 cases 8 and 14.
 From spoe-details, with compare-spoe: `back-filter` (server `smax` 2, C 1); after `tcp-response content reject` in the agents' backend C also closes the connection to the agent; with `pool-max-conn 1` under load ours opens more connections (5% of the requests, C 0.2%); a unix server whose connect fails at once counts in `stot`, not in C.
 Seen by sample_runtime.py on b95935a, repeatable: random_filters.py seed 31529000 case 8; compare-fastcgi's random_cases.py seed 31529000 case 4 (two runs of three).
+Repeatable, of the kind of 424242 62: random_filters.py seed 21292000 case 11 (`set - both`, C logs PH and the server gets the head and the first chunk, ours PR and nothing).
 """
