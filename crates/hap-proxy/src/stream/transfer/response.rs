@@ -1094,7 +1094,11 @@ pub(super) async fn receive_response<'r>(
                 None => return Err(ResponseError::ServerTimeout),
             },
             // A rule which waits for the body goes on with what there is.
-            Some(Err(ReadError::Failed)) if head_done && rules.waiting.is_some() => closed = true,
+            Some(Err(ReadError::Failed))
+                if head_done && (rules.waiting.is_some() || !content.done()) =>
+            {
+                closed = true;
+            }
             Some(Err(ReadError::Failed)) => return Err(ResponseError::ServerClosed),
             Some(Err(ReadError::Closed)) => {
                 if !head_done {
