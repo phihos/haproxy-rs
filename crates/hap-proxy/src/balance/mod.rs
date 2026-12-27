@@ -922,6 +922,16 @@ impl Balancer {
         }
     }
 
+    /// The weight of the servers in use in the units of the configuration,
+    /// rounded up, as `send-state` tells it. It is kept as weights change,
+    /// so asking does not walk the servers.
+    /// C: httpchk_build_status_header
+    pub fn total_weight(&self) -> i32 {
+        let weight = self.members.read().weight.wrapping_mul(self.divisor) as i32;
+        let scale = self.scale as i32;
+        weight.wrapping_add(scale - 1) / scale
+    }
+
     /// Whether the weights of the servers in use add up to nothing
     /// (`!tot_weight`), which under `sticky` they also may with one in use.
     pub fn weightless(&self) -> bool {

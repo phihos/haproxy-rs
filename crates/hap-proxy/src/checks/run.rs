@@ -234,7 +234,6 @@ fn state_header(shared: &Shared, backend: usize, server: usize) -> Vec<u8> {
         _ => (String::new(), String::new()),
     };
     let node = shared.global.node.as_deref().unwrap_or(&shared.hostname);
-    let totals = crate::server::state::totals(proxy, state);
     let weight = state.balancer.weight(server, settings.weight);
     let queued = state.balancer.load().queued(server);
     let backend_streams = state.current.load(Ordering::Relaxed);
@@ -245,7 +244,7 @@ fn state_header(shared: &Shared, backend: usize, server: usize) -> Vec<u8> {
         String::from_utf8_lossy(&proxy.name),
         String::from_utf8_lossy(&proxy.servers[server].name),
         String::from_utf8_lossy(node),
-        totals.weight,
+        state.balancer.total_weight(),
         backend_streams.saturating_sub(state.balancer.load().backend_queued()),
     ));
     let slow = run.settings().warming;
