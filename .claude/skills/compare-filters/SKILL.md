@@ -46,6 +46,24 @@ differs, run the reference on the case's configuration with `-dt stream:develope
   puts it, not where the filter did: `-dt h1:developer` says why.
 - A pause of 20 ms between pieces is too short for the first request of a process: C has two at its first read.
 
+## What does not come to rest
+
+`load.py BINARY "OP - DIR"` runs hundreds of clients and servers which complete, abort, half-close, stall or never
+read, over HTTP/1, HTTP/2 and mode tcp, and then asks for CPU time, `show sess` and VmRSS. Ours only. Run it with
+every op of `bodies.lua` (mode tcp gets its `tcp_payload` from the script); `--client-ends`, `--server-ends`,
+`--sizes` and `--protocols` narrow a held stream down.
+
+- What holds a stream is mostly a filter which keeps a full buffer (`upper_hold` with 40000 bytes and more): no read
+  is pending then, and a peer's close hides behind the unread bytes. Every wait of a filtered stream needs a time, or
+  an event which can still happen.
+- A peer of a load script is gone only after an abort: `close()` waits for bytes the proxy will never read.
+
+## Writes which end a chunked body
+
+`h1_make_trailers` is given the whole count of the write, data included, not the rest. To see which calls went into
+which write, `strace -f -e trace=sendto,sendmsg` both binaries on one case of `random_filters.py`, and log
+`msg:input()` and `msg:output()` in a copy of `bodies.lua` (`random_filters.HERE` names the directory).
+
 ## Bandwidth limits
 
 `rate.py` runs a server, the proxy and clients and prints the cumulated bytes at the receiving side over time,
