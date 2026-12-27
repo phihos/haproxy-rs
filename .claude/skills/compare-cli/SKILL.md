@@ -131,7 +131,8 @@ The groups `ssl *` (`-k ssl`) are in `scripts/ssl_cases.py`, with a configuratio
 takes a file with `{f:name}`. `scripts/ssl_fuzz.py <reference dir> <ours> [seed [seconds]]` damages the payloads of
 `set ssl cert`, `ca-file` and `crl-file`; expected are keys rustls refuses at the commit and the finer reasons of the
 PEM, key and DER readers, which compare-certificates covers at `-c`. `scripts/ssl_load.py` replaces certificates under
-handshakes. What handshakes, resumption and connections to servers see after a commit needs `openssl s_client
+handshakes. `scripts/ssl_refusals.py <reference> <ours>` has two refusals that need their own set up: the certificate
+lock held by a long commit, and a name longer than a buffer. What handshakes, resumption and connections to servers see after a commit needs `openssl s_client
 -sess_out/-sess_in` and a server of your own next to `ask.py`; no script of the skill does that.
 
 - The answer of a commit has the warnings of its contexts, without `[WARNING] (pid)`. Whether standard error has

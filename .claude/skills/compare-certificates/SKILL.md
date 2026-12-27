@@ -23,8 +23,20 @@ python3 -I .claude/skills/compare-certificates/scripts/fuzz_pem.py "$PWD" <refer
 
 Each case is a mutated PEM file given to `server ... ssl crt` or `ca-file` and checked with `-c` by both binaries, a few
 hundred a second. It prints the kinds of differences with case numbers; `--keep N` leaves case N in `/tmp/fuzz-pem/N`.
-About 0.2% differ, deep inside damaged DER. OpenSSL reports the first thing its templates meet, and the last field of a
-SEQUENCE is not treated as optional.
+`--as` chooses where the file goes: `server`, `server-ca`, `bind`, `bind-ca`, `crl`, `sign` (`ca-sign-file`), `dh`
+(`ssl-dh-param-file`) or `crt-dh`. `--work DIR` keeps the directories of the cases that differ, `--only N,N` runs
+those again after a change. The differences are listed worst first: one hangs, only one takes the file, the exit
+status, the text. About 1 in 20,000 seeds per position differs, all inside a SEQUENCE of indefinite length that is
+not the outermost one, which `x509/der.rs` does not read.
+
+- OpenSSL reports the first thing its templates meet, and the last field of a SEQUENCE is not treated as optional.
+- A value of type ANY is checked by the type its tag says, constructed ones included.
+- `PEM_read_bio_PrivateKey` reads twice: the decoders first, which skip a block they cannot read and look at a header
+  only when it is longer than ten characters, then the legacy reader, which takes the first block whose name ends in
+  `PRIVATE KEY`. Only the second one may ask for a pass phrase.
+
+To see which of these applies, link a harness which prints, for each PEM block, the error queue after `d2i_X509` and
+`d2i_AutoPrivateKey`, then what the file-wide readers say.
 
 ## OCSP responses
 
