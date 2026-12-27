@@ -387,6 +387,7 @@ fn show_servers(
     mut out: Vec<u8>,
     lines: fn(&Shared, usize, &mut Vec<u8>),
 ) -> Answer {
+    let _pieces = crate::watchdog::InPieces::new();
     let shared = &client.shared;
     let name = args.get(3);
     let only = if name.is_empty() {

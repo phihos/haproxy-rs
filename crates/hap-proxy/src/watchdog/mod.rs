@@ -45,6 +45,8 @@ struct Slot {
     /// [`Lua`] which runs on it, and whether that is the shared state.
     lua: AtomicU8,
     lua_shared: AtomicBool,
+    /// It is at what C does a buffer at a time, see [`InPieces`].
+    pieces: AtomicBool,
     /// A command of the command line keeps it.
     command: AtomicBool,
 }
@@ -188,7 +190,8 @@ fn look(watched: &mut Watched, ran: u64) -> Option<(Arc<Slot>, Tick)> {
     let polls = slot.polls.load(Ordering::Relaxed);
     let answered = slot.probed.load(Ordering::Relaxed) == watched.probe;
     // Without a probe under way there is nothing it can have failed to do.
-    let alive = watched.probe == 0 || answered || polls != watched.polls;
+    let pieces = slot.pieces.load(Ordering::Relaxed);
+    let alive = watched.probe == 0 || answered || pieces || polls != watched.polls;
     watched.polls = polls;
     if alive && (watched.probe == 0 || answered) {
         watched.probe = watched.probe.wrapping_add(1).max(1);
@@ -286,6 +289,27 @@ impl Drop for Script {
         own(|slot| {
             slot.lua.store(self.before.0, Ordering::Relaxed);
             slot.lua_shared.store(self.before.1, Ordering::Relaxed);
+        });
+    }
+}
+
+/// What is under way on the calling thread while this lives is computed here in
+/// one piece where C gives the scheduler its turn after every buffer of it: it
+/// is not what keeps a thread from going on.
+pub(crate) struct InPieces(());
+
+impl InPieces {
+    pub(crate) fn new() -> InPieces {
+        own(|slot| slot.pieces.store(true, Ordering::Relaxed));
+        InPieces(())
+    }
+}
+
+impl Drop for InPieces {
+    fn drop(&mut self) {
+        own(|slot| {
+            slot.pieces.store(false, Ordering::Relaxed);
+            add(&slot.polls, 1);
         });
     }
 }
