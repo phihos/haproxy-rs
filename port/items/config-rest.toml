@@ -13,4 +13,6 @@ With two thread groups C counts one socket per shard for maxsock, ours one per b
 After `disable frontend` C has closed an abstract socket before the CLI answers, ours a moment later.
 Accepted without effect, probably: busy-polling, noepoll and nopoll, tune.fail-alloc, no-memory-trimming, -dM. For each: what a user can see of it in C (`show info`, -vv, `show pools`, warnings, CPU use), and ours the same where it can be seen.
 The pause and listener changes of messages-config had no run under load: reload and `disable`/`enable frontend` with traffic, descriptors before and after.
+From messages-process-last, neither compared nor explained yet: `_getsocks_send_one: Failed to transfer sockets`; `mworker_cli_master_proxy_new_listener: ... error encountered while processing` (does a bind keyword fail without a message?); `step_init_2: Fatal errors found in configuration.`; `quic_connect_server: Cannot bind to tproxy source address` over QUIC.
+An inherited descriptor listed twice which cannot be duplicated: C says "cannot dup() receiving socket", ours makes a new socket silently. scenarios.py of compare-master-worker differs from itself by the order of lines in `port-taken`, `systemd-notify` and `max-reloads`.
 """

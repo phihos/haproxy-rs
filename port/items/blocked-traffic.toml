@@ -1,0 +1,14 @@
+title = "The watchdog and the warning about blocked traffic"
+status = "ready"
+priority = 12
+depends_on = ["process-modes"]
+touches = ["crates/hap-proxy/src/watchdog/"]
+subsystems = []
+upstream = ["src/wdt.c", "src/debug.c: ha_stuck_warning(), ha_thread_dump_one()", "src/clock.c", "doc/configuration.txt: warn-blocked-traffic-after"]
+vtc = []
+details = """
+`warn-blocked-traffic-after` is only checked: ours never warns that a task blocks a thread and never ends a process whose thread stays stuck, but for the loops of `debug dev`.
+Find what of it a user sees: when the warning comes and what its lines say, how often it is repeated, when the process ends and with which status, and what a master makes of it. Provoke it in both with a Lua fetch which computes for long, a long map_reg, and `debug dev loop`.
+No unsafe code and no signal handler which does more than count: a thread of its own which looks at a counter each runtime thread moves at every turn is enough. What a dump of C's stack shows cannot be had; say what the task was doing instead, and propose the line for docs/DEVIATIONS.md.
+"Failed to setup watchdog timer" (wdt.c) is never said by ours.
+"""

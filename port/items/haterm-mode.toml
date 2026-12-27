@@ -1,0 +1,16 @@
+title = "mode haterm: the dummy HTTP server of C in a frontend"
+status = "ready"
+priority = 4
+depends_on = ["runtime-http1"]
+touches = ["crates/hap-proxy/src/haterm/", "crates/hap-config/src/proxy/settings.rs"]
+subsystems = []
+upstream = ["src/haterm.c", "src/cfgparse-listen.c: proxy_parse_mode()", "src/proxy.c: stream_new_from_sc", "doc/haterm.txt"]
+vtc = []
+details = """
+C accepts `mode haterm` in `defaults`, `frontend` and `listen`, ours says `unknown proxy mode 'haterm'`, with -c too: a gap in strictness which no comparison showed, because the case for it (config-listen-mode-haterm.cfg) has a backend.
+First the configuration, committed alone: the mode is HTTP for every check and message; it is inherited from `defaults` and undone by another `mode`; a start says that it is not served yet until it is. Cases in port/configs for each section, inheritance, what a haterm frontend accepts and warns about (rules, use_backend, servers, filters, stats, default_backend, log formats).
+Then the server itself (hstream_new() to hstream_build_responses()): parameters of the URI and of the header `X-haterm...` as doc/haterm.txt and hstream_parse_uri() read them, the help page, sizes, times, chunked and random answers, request bodies, HEAD, Expect, keep-alive and early ends, over HTTP/1, HTTP/2 and QUIC. A haterm frontend bypasses the analysers: which rules, logs, counters and stick tables still see the request?
+Memory: a client chooses size and time of the answer, so nothing may be held for it beyond buffers; load many slow readers and compare with C.
+Not part of it: the separate programs `haterm` and `haload`, and splicing from the master pipe unless it can be seen from outside; its messages (hstream_setup_master_pipe) then need a reason in port/unreachable-messages.toml.
+Proof: a random comparison of URIs, versions and bodies, added to sample_runtime.py as an area; the four messages of src/haterm.c.
+"""
