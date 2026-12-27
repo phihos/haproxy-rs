@@ -1,5 +1,5 @@
 title = "Lua: what lua-last left - TCP services at their first call, verdicts, CLI applets, setters at load"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["lua-last"]
 touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/src/", "crates/hap-proxy/src/tcp/service.rs", "crates/hap-proxy/src/cli/engine/descriptors.rs"]
