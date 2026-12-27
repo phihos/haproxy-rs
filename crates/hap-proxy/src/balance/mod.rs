@@ -60,8 +60,9 @@ enum Source {
     RdpCookie(Vec<u8>),
     Expression(Expr),
     /// `log-hash` of a `mode log` backend: the hash of the message, which
-    /// [`Balancer::pick_log`] is given.
-    Log,
+    /// [`Balancer::pick_log`] is given. A stream has no message: it takes
+    /// the whole expression, whose `str(dummy)` stands for one.
+    Log(Expr),
 }
 
 #[derive(Debug)]
@@ -286,7 +287,10 @@ impl Balancer {
                 .map_or(Algorithm::Random { draws: 0 }, |e| {
                     hash(Source::Expression(e))
                 }),
-            Balance::LogHash(_) if proxy.mode == Mode::Log => hash(Source::Log),
+            Balance::LogHash(_) if proxy.mode == Mode::Log => proxy
+                .balance_expr
+                .clone()
+                .map_or(Algorithm::RoundRobin(Vec::new()), |e| hash(Source::Log(e))),
             // The configuration has fallen back to round robin.
             Balance::LogHash(_) => Algorithm::RoundRobin(Vec::new()),
         };
@@ -551,7 +555,7 @@ impl Balancer {
             (Algorithm::Random { .. }, Lookup::Ring(ring)) => {
                 self.on_ring(&members, ring, random(), None)
             }
-            (Algorithm::Hash(Source::Log), Lookup::Map(map)) => map.by_hash(hashed?),
+            (Algorithm::Hash(Source::Log(_)), Lookup::Map(map)) => map.by_hash(hashed?),
             (Algorithm::Sticky, &Lookup::Sticky(server)) => server,
             (Algorithm::RoundRobin(groups), _) => match members.class()? {
                 Class::One(server) => Some(server),
@@ -681,8 +685,6 @@ impl Balancer {
         // expression.
         let hash = |key: &[u8]| if alone { 0 } else { hasher.hash(key) };
         match source {
-            // A stream has no message to hash: the round robin is left.
-            Source::Log => None,
             Source::Address => {
                 let address = request.source()?;
                 Some(if alone { 0 } else { hasher.source(address) })
@@ -718,7 +720,7 @@ impl Balancer {
                 let value = request.rdp_cookie(name).filter(|value| !value.is_empty())?;
                 Some(hash(&value))
             }
-            Source::Expression(expression) => {
+            Source::Expression(expression) | Source::Log(expression) => {
                 if alone {
                     return Some(0);
                 }

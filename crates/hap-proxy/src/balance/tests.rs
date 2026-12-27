@@ -48,6 +48,7 @@ fn balancer(balance: &str, servers: &[&str]) -> Balancer {
 struct Asked {
     uri: Vec<u8>,
     random: u32,
+    sampled: Vec<u8>,
 }
 
 impl Request for Asked {
@@ -67,7 +68,7 @@ impl Request for Asked {
         None
     }
     fn sample(&mut self, _: &Expr, _: SmpType) -> Option<Vec<u8>> {
-        None
+        (!self.sampled.is_empty()).then(|| self.sampled.clone())
     }
     fn session_rate(&self, _: usize) -> u64 {
         0
@@ -243,4 +244,19 @@ fn sums_kept_over_changes_are_those_of_all_servers() {
             }
         }
     }
+}
+
+/// A stream of a `listen` in `mode log` has no message: what the expression
+/// makes of `str(dummy)` chooses, so all of them go to one server.
+#[test]
+fn streams_of_log_hash_go_by_the_expression() {
+    let lines = " mode log\n balance log-hash lower";
+    let lb = balancer(lines, &[""; 3]);
+    let mut asked = Asked {
+        sampled: b"dummy".to_vec(),
+        ..Asked::default()
+    };
+    let first = lb.pick(0, &mut asked);
+    assert!(first.is_some());
+    assert!((0..5).all(|_| lb.pick(0, &mut asked) == first));
 }
