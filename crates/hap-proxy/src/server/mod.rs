@@ -383,11 +383,17 @@ pub async fn open(
                 let Some(mut transport) = transport else {
                     return Err(Failure::Refused);
                 };
-                if let Some(tls) = &mut opening.tls
-                    && let Err(failure) = tls.run(&mut transport, limit).await
-                {
-                    opening.error = Some(tls.error());
-                    return Err(failure);
+                if let Some(tls) = &mut opening.tls {
+                    // An HTTP stream of C closes a connection whose handshake
+                    // fails or runs out of time, where one of `mode tcp`
+                    // resets it.
+                    let risk = transport.linger_risk();
+                    transport.set_linger_risk(risk && !opening.http);
+                    if let Err(failure) = tls.run(&mut transport, limit).await {
+                        opening.error = Some(tls.error());
+                        return Err(failure);
+                    }
+                    transport.set_linger_risk(risk);
                 }
                 opening.error = Some(ErrorCode::None);
                 Ok(transport)
