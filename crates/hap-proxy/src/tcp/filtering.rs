@@ -219,16 +219,41 @@ pub(super) async fn response(stream: &mut Stream<'_>) -> bool {
     analyse(stream, Which::Response).await && pre_analyze(stream, ana::RES_INSPECT).await
 }
 
-/// From there to the end of the stream.
+/// Which directions C's `process_stream` would look at again: those whose channel has had an event, or
+/// which the end of the other has woken (`CF_WAKE_ONCE`).
+struct Wakes {
+    last: [Option<Seen>; 2],
+    once: [bool; 2],
+}
+
+impl Wakes {
+    /// What has come of the request and has been passed on was looked at before the server's filters.
+    fn new(pipe: Option<&Pipe>) -> Wakes {
+        let request = pipe
+            .filter(|p| p.received(Side::Client).is_empty() && !p.ended(Side::Client))
+            .map(|p| seen(p, Side::Client));
+        Wakes {
+            last: [request, None],
+            once: [false; 2],
+        }
+    }
+
+    fn take(&mut self, at: usize, now: Seen) -> bool {
+        let changed = self.last[at].replace(now) != Some(now);
+        std::mem::take(&mut self.once[at]) || changed
+    }
+}
+
+/// From there to the end of the stream. The request goes first, as in C.
 pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
-    let directions = [Direction::Response, Direction::Request];
+    let directions = [Direction::Request, Direction::Response];
+    let mut wakes = Wakes::new(stream.pipe.as_deref());
     if let Some(pipe) = &mut stream.pipe {
         if chain.filters_data(Direction::Response) {
             pipe.filter(Side::Server);
         }
         pipe.release_response();
     }
-    let mut last: [Option<Seen>; 2] = [None; 2];
     let mut over = [false; 2];
     loop {
         let mut again = false;
@@ -237,13 +262,13 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
             let Some(pipe) = &stream.pipe else {
                 return;
             };
-            if over[at] || pipe.closed(Side::Client) {
+            // After an error or a timeout nothing but the ends is left.
+            if over[at] || (pipe.closed(Side::Client) && pipe.cause().is_some()) {
+                wakes.once[at] = false;
                 continue;
             }
-            let now = seen(pipe, side);
             let due = chain.wake(direction).is_some_and(|at| at <= Instant::now());
-            if chain.filters_data(direction) && (last[at] != Some(now) || due) {
-                last[at] = Some(now);
+            if chain.filters_data(direction) && (wakes.take(at, seen(pipe, side)) || due) {
                 if let Err(error) = pass(stream, &chain, direction) {
                     failed(stream, &error, b'D');
                     return;
@@ -260,6 +285,8 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
                 if let Ok(Step::Done) = chain.end_analyze(direction, stream) {
                     chain.close(direction);
                 }
+                wakes.once = [true; 2];
+                again = true;
             }
         }
         let wake = directions
@@ -270,11 +297,36 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
         let Some(pipe) = &mut stream.pipe else {
             return;
         };
+        // The end of the response has woken the request, which looks before anything more is read.
+        if wakes.once[0] && !over[0] && chain.filters_data(Direction::Request) {
+            continue;
+        }
         if pipe.finished() {
             return;
         }
         let wake = wake.into_iter().chain(counted_by).min();
         let until = if again { Some(Instant::now()) } else { wake };
         pipe.step(until).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Seen, Wakes};
+
+    #[test]
+    fn a_direction_is_looked_at_on_an_event_of_its_own_or_when_woken() {
+        let mut wakes = Wakes::new(None);
+        let quiet = Seen {
+            received: 2,
+            written: 0,
+            ended: false,
+        };
+        assert!(wakes.take(0, quiet));
+        assert!(!wakes.take(0, quiet));
+        wakes.once[0] = true;
+        assert!(wakes.take(0, quiet));
+        assert!(!wakes.take(0, quiet));
+        assert!(wakes.take(0, Seen { written: 2, ..quiet }));
     }
 }
