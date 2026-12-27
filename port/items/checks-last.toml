@@ -1,5 +1,5 @@
 title = "Health checks: over QUIC, and what is left"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["check-reuse-pool"]
 touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/quic/backend/"]
