@@ -51,7 +51,8 @@ Mistakes of C are copied (`docs/ARCHITECTURE.md`, rule 1). Listed here is only w
 - `-cc` with a variable whose value makes the condition longer than the argument: C reads behind the argument and may say `Line too long` or `Unmatched quote`; ours reads nothing there.
 - Ours differs in Lua's `req:data()` with nothing left, and in a TCP filter's `chn:set()` on a full buffer.
 - `debug dev` commands which take addresses of C's memory: `hex`, `sym`, `stream` and `task` answer as C does for an address it cannot read. `abort`, `bug`, `check`, `warn` and the watchdog's warning and panic
-  come without call trace or thread dump, and the watchdog watches only the threads which `debug dev loop` and `deadlock` block. `debug counters` lists only the conditions of `debug dev bug`, `warn` and `check`.
+  have thread lines but no call trace, stream or task dump or Lua traceback, and `exec_ctx` is said only for commands of the command line. The watchdog is one thread more in every worker.
+  With a `warn-blocked-traffic-after` of a few milliseconds the number of warnings differs. `clear table`, and `show table` with a filter, are warned of but never end the process, where C's ends once the walk takes more than a second; `commit map` and `clear map` free in pieces and are not warned of. `debug counters` lists only the conditions of `debug dev bug`, `warn` and `check`.
   `debug dev close` leaves the end of a pipe at the number, `debug dev sched` makes at most 65536 entries at a time.
 - `-dt <source>::<name>` for a source without verbosity names, such as `session`, with a name other than `default` or `quiet`: C ends without a message, ours refuses it and names `quiet`.
 - `trace ... lock session` tells sessions apart by the client's descriptor, where C uses the session's address.
@@ -120,7 +121,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Name servers (`resolvers-details`): one whose TLS handshake does not finish gets fewer sessions. On a `tcp@` line the start refuses `proto h1`, `h2` and `qmux`, and `sni` or `set-proxy-v2-tlv-fmt` expressions with a fetch which needs a stream (`sections/resolvers.rs` lists those it takes). An `sni` which is no DNS name is checked against the certificate and not sent.
 - Memory of removed servers and backends (`servers-free`): about 6 kB of each server and 18 kB of each backend that was added and removed at run time stays until the process ends.
 - Traces (`trace-sources`): lines are written for source `session` only, and not for the sessions of QUIC, checks and internal applets. A `traces` section or `-dt` which starts another source refuses the start; the command line takes it and the source stays silent.
-- Watchdog (`blocked-traffic`): `warn-blocked-traffic-after` is checked only; ours never warns of a task which blocks a thread and never ends a process for it.
 - `mode haterm` (`haterm-rest`): not served on QUIC bind lines, where the start refuses it. Bodies are copied, never spliced from a pipe, so the three warnings about that pipe do not exist.
 - `tune.fd.tables per-thread-group` is accepted, but one table of descriptors is kept (`config-rest`).
 - Peers (`peers-last`): a lesson asked for in the middle of a burst of more than 400 messages can hold more of the entries of that burst than C's, which places what it learns 100 at a time.

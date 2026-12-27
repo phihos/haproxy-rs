@@ -14,4 +14,5 @@ Found by resolvers-details with balance.py (compare-http-exchanges, CHANGES=0.5)
 Rerun compare.py (default, sequence, tcp) and doresolve.py of compare-resolvers on a quiet machine: under load the reference differs from itself in up to 400 of 1000 cases. `tcp-request content do-resolve` under load and the statistics page for maintenance by resolution were never compared.
 From sample-requests-rest: round robin with a slowstart server and a backup, the order differs from step 47 on (seed 73400, rr/14).
 From log-with-response: queues.py 1 91222 (repeatable): one server with `maxconn 1 maxqueue 1`, `option redispatch`, then `state maint` and `state ready`, after which scur is 2 above maxconn 1. After the last release C dispatches the queued request 5, ours leaves it queued: the accounting of the queue after a requeue.
+Repeatable in the sample: balance.py seed 4468000 case rr/0.
 """

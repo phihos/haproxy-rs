@@ -13,4 +13,5 @@ Left by filters-ends (skill compare-filters: random_filters.py, load.py).
 3. Not looked at: boundaries of FastCGI STDIN records, HEAD with `remove`, `msg:may_recv()` with a full buffer, held bytes against the room for reading on HTTP/2 and HTTP/3.
 4. A unit test for a held tcp stream which nothing can move (`stuck` in tcp/filtering.rs).
 From the running proxy's sample: random_filters.py seed 72784000 case 1 (tcp probe: the order of "A#1 tcp req" and "B#1 tcp res") and case 11 (bodies limit 3 on the request, HEAD with an empty chunked body and a trailer: C answers 500, ours 200).
+Repeatable too: random_filters.py seed 4468000 cases 8 and 14.
 """
