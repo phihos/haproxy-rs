@@ -349,7 +349,7 @@ impl Client {
     /// The list of commands for `help`, or for a command that does not exist.
     pub fn usage(&self, args: &Args<'_>) -> Vec<u8> {
         let visible = all().filter(|c| self.sees(c));
-        let built_in: Vec<(Vec<&[u8]>, Option<&[u8]>)> = visible
+        let built_in: Vec<Owned> = visible
             .map(|c| (as_bytes(c.words), listed_line(c.usage).map(str::as_bytes)))
             .collect();
         let thread = crate::runtime::current_thread().index;
@@ -374,6 +374,9 @@ const MAX_MATCHES: usize = 5;
 /// The words which name a command, and its line in `help` if it has one.
 type Shown<'c> = (&'c [&'c [u8]], Option<&'c [u8]>);
 
+/// A [`Shown`] whose words are gathered here.
+type Owned<'c> = (Vec<&'c [u8]>, Option<&'c [u8]>);
+
 fn as_bytes(words: &[&'static str]) -> Vec<&'static [u8]> {
     words.iter().map(|w| w.as_bytes()).collect()
 }
@@ -383,7 +386,7 @@ pub fn usage<'c>(
     visible: impl Iterator<Item = (&'c [&'c str], &'c str)> + Clone,
     words: &[Vec<u8>],
 ) -> Vec<u8> {
-    let visible: Vec<(Vec<&[u8]>, Option<&[u8]>)> = visible
+    let visible: Vec<Owned> = visible
         .map(|(w, text)| {
             let words = w.iter().map(|w| w.as_bytes()).collect();
             (words, listed_line(text).map(str::as_bytes))
