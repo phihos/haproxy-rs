@@ -134,6 +134,8 @@ Reading `early_back.py` differences:
 - To see the frames our client sends, trace the serving reference (`trace quic sink stderr level
   developer verbosity clean start now` under `traces`, with `expose-experimental-directives`): the
   `RX frm` lines give STREAM offsets and RESET_STREAM.
+- `runtime/early_load.py` loads `http-reuse always` with uploads which the server stops, and counts
+  what client and log saw.
 - With `nbthread` above 1 the reference keeps a session per thread and server: after a restart of
   the server `bc_resumed` differs by which thread took the request.
 
