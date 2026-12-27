@@ -35,33 +35,39 @@ impl Map {
     /// number of places, which without an active server or `allbackups` is the
     /// weight of the first backup alone, shared among all of them.
     pub fn rebuild(&mut self, servers: &[(u32, bool)], backup: bool, total: u32) {
-        let total = i64::from(total);
-        // Those of the class in use.
-        let of_class = || {
-            servers
-                .iter()
-                .enumerate()
-                .filter(move |&(_, &(w, is_backup))| w != 0 && is_backup == backup)
-                .map(|(at, &(w, _))| (at, i64::from(w)))
-        };
-        let mut scores = vec![0i64; servers.len()];
+        // C's `int`.
+        let places = total as i32;
+        // The servers of the class in use: number, weight and score. They are
+        // taken out once, as every place of the table looks at all of them.
+        let mut class: Vec<(u32, i32, i32)> = servers
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(w, is_backup))| w != 0 && is_backup == backup)
+            .map(|(at, &(w, _))| (at as u32, w as i32, 0))
+            .collect();
         self.table.clear();
-        self.table.extend((0..total).filter_map(|_| {
-            let mut best: Option<(usize, i64)> = None;
-            for (at, weight) in of_class() {
-                if total == 1 {
-                    return Some(at as u32);
-                }
-                scores[at] += weight;
-                let score = (scores[at] + total) / total;
-                if best.is_none_or(|(_, max)| score > max) {
-                    best = Some((at, score));
+        self.table.reserve(total as usize);
+        for _ in 0..places {
+            // The one server there may be takes a lone place without a score.
+            if places == 1 {
+                self.table.extend(class.first().map(|&(at, ..)| at));
+                continue;
+            }
+            let mut best = None;
+            let mut max = i32::MIN;
+            for (number, (_, weight, score)) in class.iter_mut().enumerate() {
+                *score += *weight;
+                let share = (*score + places) / places;
+                if share > max {
+                    (best, max) = (Some(number), share);
                 }
             }
-            let (at, _) = best?;
-            scores[at] -= total;
-            Some(at as u32)
-        }));
+            if let Some(number) = best {
+                let (at, _, score) = &mut class[number];
+                *score -= places;
+                self.table.push(*at);
+            }
+        }
     }
 
     pub fn by_hash(&self, hash: u32) -> Option<usize> {
