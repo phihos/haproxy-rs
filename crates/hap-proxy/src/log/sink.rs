@@ -2,7 +2,6 @@
 //! the `ring` sections and those made for `log` lines to stream servers.
 //! C: sink.c
 
-use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -91,13 +90,7 @@ impl Sink {
                 let mut line = [&front[..], message].concat();
                 line.truncate(longest);
                 line.push(b'\n');
-                match fd {
-                    1 => {
-                        let mut out = std::io::stdout();
-                        out.write_all(&line).and_then(|()| out.flush()).is_ok()
-                    }
-                    _ => std::io::stderr().write_all(&line).is_ok(),
-                }
+                hap_net::write_line(*fd, &line).is_ok()
             }
         }
     }
