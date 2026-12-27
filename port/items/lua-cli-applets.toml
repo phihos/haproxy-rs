@@ -1,5 +1,5 @@
 title = "Lua: register_cli applets, setters at load, socket retries, and what was never compared"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["lua-services"]
 touches = ["crates/hap-proxy/src/lua/", "crates/hap-lua/src/", "crates/hap-proxy/src/cli/engine/"]

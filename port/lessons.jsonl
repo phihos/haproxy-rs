@@ -181,3 +181,4 @@
 {"item": "peers-rest", "refusals": {"cargo test failed": 1}, "lesson": "A test over random buckets must put its keys into one bucket (same_bucket), or it fails now and then."}
 {"item": "log-with-response", "refusals": {}, "lesson": "A timeout of zero around a read waits for a turn of the runtime: what must happen in one turn uses try_read. A flaky test is judged with the reference beside it, under the same load."}
 {"item": "haterm-mode", "refusals": {}, "lesson": "What the parser refuses only because it is not built hides behind a full strictness figure: take the setting first, refuse it at the start, then serve it."}
+{"item": "lua-cli-applets", "refusals": {}, "lesson": "Probe an object of the script API by calling each of its functions once on both and diffing the output from a file: what raises an error in ours only is found in one run."}
