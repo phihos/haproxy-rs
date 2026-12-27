@@ -30,12 +30,30 @@ fn derive(phrase: &[u8], salt: &[u8], length: usize) -> Zeroizing<Vec<u8>> {
     key
 }
 
+/// Whether only the legacy provider has the cipher of a name, which then is
+/// one that no decoder supports.
+fn is_legacy(name: &[u8]) -> bool {
+    let name = name.to_ascii_lowercase();
+    let triple = name.starts_with(b"des-ede") || name == b"des3" || name == b"des3-wrap";
+    let prefixes: [&[u8]; 8] = [
+        b"des",
+        b"rc2",
+        b"rc4",
+        b"bf",
+        b"blowfish",
+        b"cast",
+        b"seed",
+        b"idea",
+    ];
+    !triple && prefixes.iter().any(|p| name.starts_with(p))
+}
+
 /// Decrypts the data of a block with a `Proc-Type` header.
 pub(super) fn traditional(
     header: &[u8],
     data: &[u8],
     phrases: &mut dyn PassPhrases,
-    good: impl Fn(&[u8]) -> bool,
+    good: impl Fn(&[u8]) -> Result<(), KeyError>,
 ) -> Result<Vec<u8>, KeyError> {
     let Ok(Some((name, iv))) = cipher_info(header) else {
         return Err(KeyError::Unsupported);
@@ -57,8 +75,13 @@ pub(super) fn traditional(
             c.decrypt(&key, Some(&iv), data)
         });
         match plain {
-            Some(plain) if good(&plain) => return Ok(plain),
-            _ => failure = KeyError::BadDecrypt,
+            Some(plain) => match good(&plain) {
+                Ok(()) => return Ok(plain),
+                // Padding, or the lack of it, let through what is no key.
+                Err(why) => failure = why,
+            },
+            None if is_legacy(name) => failure = KeyError::Unsupported,
+            None => failure = KeyError::BadDecrypt,
         }
     }
     Err(failure)

@@ -32,6 +32,8 @@ pub enum KeyError {
     Decode,
     /// A block with a header that is not an encryption.
     NotProcType,
+    /// An encryption header that cannot be followed: what is said of it.
+    Header(&'static str),
     /// An elliptic curve key whose public point is not on the curve.
     Point,
     /// A PKCS#8 key on a curve nothing is known of.
@@ -50,6 +52,7 @@ impl KeyError {
             Self::Cipher => "error:11800074:PKCS12 routines::pkcs12 cipherfinal error",
             Self::Decode => "error:11800065:PKCS12 routines::decode error",
             Self::NotProcType => "error:0480006B:PEM routines::not proc type",
+            Self::Header(said) => said,
             Self::Point => "error:0800008E:elliptic curve routines::decode error",
             Self::UnknownGroup => "error:08000081:elliptic curve routines::unknown group",
         }
@@ -161,6 +164,21 @@ pub trait PassPhrases {
     fn next(&mut self, attempt: usize) -> Option<Vec<u8>>;
 }
 
+/// What `PEM_get_EVP_CIPHER_INFO()` queues.
+fn header_error(why: &str) -> KeyError {
+    KeyError::Header(match why {
+        "not proc type" => return KeyError::NotProcType,
+        "not encrypted" => "error:0480006A:PEM routines::not encrypted",
+        "short header" => "error:04800070:PEM routines::short header",
+        "not dek info" => "error:04800069:PEM routines::not dek info",
+        "unsupported encryption" => "error:04800072:PEM routines::unsupported encryption",
+        "missing dek iv" => "error:04800081:PEM routines::missing dek iv",
+        "unexpected dek iv" => "error:04800082:PEM routines::unexpected dek iv",
+        "bad iv chars" => "error:04800067:PEM routines::bad iv chars",
+        _ => return KeyError::Unsupported,
+    })
+}
+
 /// The first private key of `content`, as OpenSSL looks for it: its decoders
 /// go through all blocks, and when they fail the old code reads the first block
 /// that is called a key.
@@ -178,10 +196,9 @@ pub fn read(content: &[u8], phrases: &mut dyn PassPhrases) -> Result<PrivateKey,
         let header = block.header.len() > 10;
         if header && let Err(why) = cipher_info(&block.header) {
             let why = match why {
-                "not proc type" => KeyError::NotProcType,
                 // It says nothing, and the next block is looked at.
                 "PEM lib" => continue,
-                _ => KeyError::Unsupported,
+                why => header_error(why),
             };
             return named_key(content, phrases).ok_or(why);
         }
@@ -249,7 +266,9 @@ fn key_of(
     if header && block.header.starts_with(b"Proc-Type:") {
         let format = format.ok_or(Failure::Skip(KeyError::Malformed))?;
         let data = decrypt::traditional(&block.header, &block.data, phrases, |plain| {
-            parse(plain, format).is_ok()
+            parse(plain, format)
+                .map(drop)
+                .map_err(|e| Failure::from_parse(e).error())
         })
         .map_err(Failure::Final)?;
         return parse(&data, format).map(Some).map_err(Failure::from_parse);
@@ -266,6 +285,12 @@ fn key_of(
 }
 
 impl Failure {
+    fn error(self) -> KeyError {
+        match self {
+            Self::Skip(e) | Self::Final(e) => e,
+        }
+    }
+
     fn from_parse(e: DerError) -> Self {
         // A SEQUENCE that ends early lacks a field.
         Self::Skip(match e {
