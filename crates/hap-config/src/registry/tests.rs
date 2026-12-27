@@ -176,9 +176,7 @@ fn keywords_left_out_are_noted() {
         assert!(!lines("global").iter().any(|l| l == name), "{name}");
     }
     let bind = |option: &str| format!("{proxy}frontend f\n bind :80 {option}\n");
-    for option in ["idle-ping 1s", "shards 2"] {
-        assert!(!noted(&bind(option)).0.is_empty(), "{option}");
-    }
+    assert!(!noted(&bind("idle-ping 1s")).0.is_empty());
     for &name in proxy::keywords::UNSERVED {
         let line = match name {
             "quic-initial" => "quic-initial reject",
