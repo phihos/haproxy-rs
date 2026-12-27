@@ -447,10 +447,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     conn.wake_sender();
                 }
                 Event::TimedOut => {
-                    let mut conn = link.borrow_mut();
-                    let expiry = conn.ping.expired();
+                    let expiry = link.borrow_mut().ping.expired();
                     match expiry {
                         Expiry::Ping => {
+                            let mut conn = link.borrow_mut();
                             if conn.phase == Phase::Open {
                                 conn.send_ping();
                             }
@@ -460,20 +460,21 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                         }
                         Expiry::Unanswered => {
                             // One GOAWAY, unless output is stuck, and the end.
-                            let last = (conn.pending() == 0).then(|| {
-                                conn.error = ErrorCode::NoError;
-                                conn.last_sid = Some(conn.max_id);
-                                conn.goaway();
-                                std::mem::take(&mut conn.out)
-                            });
-                            drop(conn);
+                            let last = {
+                                let mut conn = link.borrow_mut();
+                                (conn.pending() == 0).then(|| {
+                                    conn.error = ErrorCode::NoError;
+                                    conn.last_sid = Some(conn.max_id);
+                                    conn.goaway();
+                                    std::mem::take(&mut conn.out)
+                                })
+                            };
                             if let Some(goaway) = last {
                                 drop(last_words(&mut writer, goaway).await);
                             }
                             break false;
                         }
                         Expiry::Other => {
-                            drop(conn);
                             time_out(&link, &mut demux, &mut reader, &mut writer, &timers).await;
                             break false;
                         }
