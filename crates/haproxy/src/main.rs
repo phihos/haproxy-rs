@@ -186,6 +186,13 @@ fn start(
             };
         }
     };
+    // C's `devnullfd`: opened before the configuration is read in full, and
+    // without it nothing starts, `-c` included.
+    if privileges::null_device().is_none() {
+        diag.prefix = None;
+        diag.alert("Cannot open /dev/null");
+        return 1;
+    }
     if read::read(&files, &mut parser, env, diag, true).is_err() {
         return match master.filter(|m| m.reexec) {
             Some(master) => keep_workers(master, "parse", options, &mut parser, env, diag),

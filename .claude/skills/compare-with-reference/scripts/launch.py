@@ -41,6 +41,9 @@ HIDDEN = [
 ]
 
 
+NO_NULL = ["unshare", "-m", "sh", "-c", 'mount -t tmpfs none /dev; exec "$0" "$@"']
+
+
 # A start which fails, or serves until `timeout` ends it: name, the whole configuration, command line, what starts it.
 STARTS = [
     ("pidfile-directory-missing", "@PROXY@", ["-D", "-p", "@DIR@/no/pid"], []),
@@ -79,6 +82,17 @@ STARTS = [
     ("unix-onto-a-directory", "@PROXY@ bind @DIR@/nobodys/taken\n", ["-db"], NOBODY),
     # A file which may not grow: the backing file of a ring cannot be given its size.
     ("ring-backing-file-may-not-grow", "ring r\n backing-file @DIR@/ring.file\n@PROXY@", ["-c"], ["sh", "-c", 'trap "" XFSZ; ulimit -f 0; exec "$0" "$@"']),
+    # A leftover of a socket which cannot be removed: the shell's process id stays with what it becomes.
+    ("unix-temporary-is-a-directory", "@PROXY@ bind @DIR@/leftover/s\n", ["-db"], ["sh", "-c", 'mkdir "@DIR@/leftover/s.$$.tmp"; exec "$0" "$@"']),
+    ("unix-backup-is-a-directory", "@PROXY@ bind @DIR@/leftover/s\n", ["-db"], ["sh", "-c", 'mkdir "@DIR@/leftover/s.$$.bak"; exec "$0" "$@"']),
+    # An append-only directory: the socket is made there and cannot be renamed.
+    ("unix-rename-refused", "@PROXY@ bind @DIR@/append/s\n", ["-db"], []),
+    # A /dev without `null`, in a mount namespace of its own.
+    ("no-dev-null", "@PROXY@", ["-db"], NO_NULL),
+    ("no-dev-null-checking", "@PROXY@", ["-c"], NO_NULL),
+    ("no-dev-null-daemon", "@PROXY@", ["-D"], NO_NULL),
+    ("no-dev-null-master-worker", "@PROXY@", ["-W", "-db"], NO_NULL),
+    ("no-dev-null-quiet", "@PROXY@", ["-q", "-db"], NO_NULL),
     ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
 ]
 
@@ -132,6 +146,9 @@ def starts(binaries, top):
     (top / "nobodys/taken").mkdir()
     (top / "roots/file").write_text("")
     (top / "roots/closed").mkdir(0o700)
+    (top / "leftover").mkdir()
+    (top / "append").mkdir()
+    subprocess.run(["chattr", "+a", top / "append"], check=True)
     for name, config, args, wrapper in STARTS:
         # A port of its own: another program may hold the one of the cases above, which only check.
         with socket.socket() as probe:
@@ -142,11 +159,26 @@ def starts(binaries, top):
         seen = []
         for binary in binaries.values():
             words = [w.replace("@DIR@", str(top)) for w in args]
-            argv = ["timeout", "--preserve-status", "1", *wrapper, str(binary), *words, "-f", "start.cfg"]
+            before = [w.replace("@DIR@", str(top)) for w in wrapper]
+            argv = ["timeout", "--preserve-status", "1", *before, str(binary), *words, "-f", "start.cfg"]
             status, output = launch(argv, top, None)
             output = output.replace(str(binary).encode(), b"HAPROXY")
             seen.append((status, re.sub(rb"\(\d+\)|(?<=Process )\d+", b"(PID)", output)))
         yield name, seen
+    subprocess.run(["chattr", "-a", top / "append"], check=True)
+
+
+def dangling_entry(binaries, top):
+    """A configuration directory with a link which leads nowhere."""
+    directory = top / "dangling.d"
+    directory.mkdir()
+    (directory / "a.cfg").write_text(PROXY)
+    (directory / "b.cfg").symlink_to("nosuch")
+    seen = []
+    for binary in binaries.values():
+        status, output = launch([str(binary), "-c", "-f", "dangling.d"], top, None)
+        seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
+    return ("config-directory-dangling-entry", seen)
 
 
 def paths_of_starts(top):
@@ -261,7 +293,7 @@ def main():
             status, output = launch([*wrapper, str(binary), *words], top, None)
             seen.append((status, re.sub(rb"\(\d+\)", b"(PID)", output.replace(str(binary).encode(), b"HAPROXY"))))
         differ += report(name, seen)
-        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), *command_lines(binaries, top)]:
+        for name, seen in [*hidden(binaries, top), *paths(binaries, top), *starts(binaries, top), dangling_entry(binaries, top), *command_lines(binaries, top)]:
             differ += report(name, seen)
     finally:
         shutil.rmtree(top, ignore_errors=True)

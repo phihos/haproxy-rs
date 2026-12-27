@@ -270,6 +270,11 @@ pub fn fork(
             unblock.add(Signal::SIGINT);
             unblock.add(Signal::SIGCHLD);
             let _ = pthread_sigmask(SigmaskHow::SIG_UNBLOCK, Some(&unblock), None);
+            diag.prefix = Some("config");
+            for value in start.initial_env.refused_names() {
+                diag.warning(refused(value));
+            }
+            diag.prefix = None;
             let mut worker_env = start.initial_env.clone();
             let _ = worker_env.set(b"HAPROXY_MWORKER", b"1", true);
             let _ = worker_env.set(b"HAPROXY_MASTER_ID", &settings.master_id, true);
@@ -648,6 +653,9 @@ impl Master {
         ));
         let procs = self.procs.borrow();
         let mut env = self.start.initial_env.clone();
+        for value in env.refused_names() {
+            self.warning(refused(value));
+        }
         let _ = env.set(b"HAPROXY_MWORKER_REEXEC", b"1", true);
         let _ = env.set(b"HAPROXY_MASTER_ID", &self.master_id, true);
         let _ = env.set(b"HAPROXY_PROCESSES", &procs::serialize(&procs), true);
@@ -994,4 +1002,9 @@ fn listen_reload(master: &Rc<Master>) {
     if let Some(receiver) = pair_listener(channel) {
         spawn_local(accept(master.clone(), receiver, Source::Reload));
     }
+}
+
+/// C: restore_env: the entry `=value` has no name `setenv()` takes.
+fn refused(value: &[u8]) -> Vec<u8> {
+    hap_core::msg!("setenv() fails for ''='{}': Invalid argument.", value)
 }

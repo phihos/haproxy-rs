@@ -112,6 +112,15 @@ impl Environment {
             .filter_map(|(n, v)| Some((n.as_slice(), v.as_deref()?)))
     }
 
+    /// The values of the entries with nothing before their `=`: restoring the
+    /// environment of the start, `setenv()` refuses them.
+    pub fn refused_names(&self) -> impl Iterator<Item = &[u8]> {
+        self.vars.iter().filter_map(|(entry, value)| match value {
+            None => entry.strip_prefix(b"="),
+            Some(_) => None,
+        })
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &[u8]> {
         self.entries().map(|(n, _)| n)
     }
