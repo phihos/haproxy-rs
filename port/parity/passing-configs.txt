@@ -412,6 +412,7 @@ port/configs/long-line.cfg
 port/configs/lua-actions.cfg
 port/configs/lua-bytes-names.cfg
 port/configs/lua-filters-bad.cfg
+port/configs/lua-handler-error.cfg
 port/configs/lua-keywords.cfg
 port/configs/lua-load-errors.cfg
 port/configs/lua-load-stop.cfg
@@ -422,6 +423,7 @@ port/configs/master-cli-without-master.cfg
 port/configs/master-worker-arguments.cfg
 port/configs/master-worker-daemon-systemd.cfg
 port/configs/messages-cond-depth.cfg
+port/configs/messages-log-backend-balance.cfg
 port/configs/messages-lua-cli-twice.cfg
 port/configs/messages-peers-names.cfg
 port/configs/messages-pool-overflow.cfg
