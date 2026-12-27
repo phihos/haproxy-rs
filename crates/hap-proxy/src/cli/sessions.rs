@@ -431,7 +431,7 @@ impl<'a> Described<'a> {
             format_args!(
                 " ts=00 epoch={epoch} age={} calls={} rate=0 cpu=0 lat=0 \
                  rq[f=000000h,i=0,an=00h,ax=] rp[f=000000h,i=0,an=00h,ax=] \
-                 scf=[8,0h,fd=1/{client},rex=,wex=] scb=[{},0h,fd=1/{server},rex=,wex=] \
+                 scf=[8,0h,fd=1/{client},rex=,wex=] scb=[{},1h,fd=1/{server},rex=,wex=] \
                  exp={connecting} rc={} c_exp={c_exp}",
                 self.age(),
                 self.entry.kill.calls(),
