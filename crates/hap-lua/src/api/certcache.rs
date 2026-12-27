@@ -16,9 +16,9 @@ pub struct CertificateUpdate {
     pub fields: Vec<(Vec<u8>, Option<Vec<u8>>)>,
 }
 
-/// A string as C reads it, up to its first NUL.
 const UNDER_LOCK: &[u8] = b"CertCache already under lock";
 
+/// A string as C reads it, up to its first NUL.
 fn text(lua: &Lua, value: Value) -> Option<Vec<u8>> {
     match value {
         Value::Int(_) | Value::Float(_) => Some(lua.number_text(value).into_bytes()),

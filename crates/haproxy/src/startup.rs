@@ -321,8 +321,11 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
             .collect(),
     };
     let listening_on_checks = proxies.check_sockets();
-    let sockets_by_proxy: Vec<usize> = (proxies.list.iter())
-        .map(|proxy| proxy.binds.iter().map(BindLine::sockets).sum())
+    let sockets_by_proxy: Vec<(bool, usize)> = (proxies.list.iter())
+        .map(|proxy| {
+            let sockets = proxy.binds.iter().map(BindLine::sockets).sum();
+            (proxy.disabled, sockets)
+        })
         .collect();
     let list = std::mem::take(&mut proxies.list);
     let http_clients = std::mem::take(&mut proxies.http_clients);
@@ -397,8 +400,8 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     // What a `register_init` function has stopped never listens.
     plan.stop(|proxy| served.stopped(proxy));
     let unheard: usize = (sockets_by_proxy.iter().enumerate())
-        .filter(|&(at, _)| served.stopped(at))
-        .map(|(_, sockets)| sockets)
+        .filter(|&(at, &(disabled, _))| disabled || served.stopped(at))
+        .map(|(_, &(_, sockets))| sockets)
         .sum();
     let mut needed = Needed {
         network: global.net_admin_needed,

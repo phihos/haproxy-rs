@@ -774,9 +774,6 @@ struct Attached {
 }
 
 impl Booting {
-    /// Takes the sockets, in the order of the listeners, and serves until the process is told to stop and
-    /// its connections have ended. A listener of a proxy which has been stopped since has none. `setup`
-    /// gives what [`boot`] has left in it. `warn` shows a warning as start-up does.
     /// `hlua_post_init()`: the states of the other threads, whose scripts `loader` serves, and the
     /// `register_init` functions. `aside` takes what the process says meanwhile.
     pub fn post_init(
@@ -912,6 +909,9 @@ impl Booting {
         })
     }
 
+    /// Takes the sockets, in the order of the listeners, and serves until the process is told to stop and
+    /// its connections have ended. A listener of a proxy which has been stopped since has none. `late`
+    /// gives what [`boot`] could not have yet. `warn` shows a warning as start-up does.
     pub fn serve(
         self,
         late: Late,
