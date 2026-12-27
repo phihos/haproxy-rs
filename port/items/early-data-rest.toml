@@ -1,0 +1,23 @@
+title = "Early data: what is left, over TCP and QUIC"
+status = "ready"
+priority = 9
+depends_on = ["early-data-quic-servers"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-tls/src/", "crates/hap-net/src/tls.rs", "crates/hap-proxy/src/server/tls.rs"]
+subsystems = []
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Skills: compare-quic-interop (runtime/early_back.py, early.py, quic_resume.py, early_ends.py), compare-tls-handshakes.
+Found by the review, both older than allow-0rtt on servers, serving side, repeatable with early_ends.py (4 clients are enough for the first):
+1. `http-request silent-drop` on a QUIC line: a haproxy in front answers 502 at once if C serves, 504 after its timeout if ours does. See what C sends for the stream or the connection.
+2. `http-request reject` on a QUIC line with allow-0rtt: ours leaves about one in five without an answer (504 in front) under load, C none. Without allow-0rtt ours answers all.
+Left by early-data-quic-servers:
+3. A server restarted with less connection window (`less-conn` of early_back.py: tune.bufsize 4096, max-concurrent 1, POSTs of 14000): the second request gets 200 with C, 502 with ours.
+4. `nbthread` above 1, allow-0rtt to a QUIC server and POSTs of 20000 bytes: C answers the third with 504 in every run, ours 200. Find why and copy it.
+5. bc_err 34 against 48 for a reset or an end during the handshake to a TCP server; a thread which claims a connection still being made with early data makes its own, where the plain path hands it over.
+6. CA keys of `ca-sign-file` other than RSA, P-256 and P-384 refuse the start; the session_key samples do where a line allows TLS 1.3; SPOP connections send no early data.
+7. Bind lines with allow-0rtt: a closed connection still counts in %ac/%fc when the next request follows within 150 ms; with `wait-for-handshake` C often answers a 0-RTT request with 504, ours answers it; a lost Finished and a response 2 s later: C's reaches the client at 3 s, ours at 2 s.
+8. A server stopped with SIGSTOP and a bind line without allow-0rtt: once it goes on, ours logs the second GET, C does not. POSTs of 20000 bytes and more: the server logs `SD--` in C, `----` in ours, without early data too. A probe connection with no server: bc_reused `0`, `-` in C. TCP `cuts`: our bind line sends one TLS record fewer.
+9. `curves` naming X448: C sends a share for it, ours for the next group.
+10. early_back.py seed 1 (30 cases) differed in 4 before the last changes: run it again, and an unused seed.
+Not tried: large bodies to a server which never reads, a refusal after a large early body, speed, send-proxy, http-reuse always on many threads; over QUIC a reload or soft stop with early data, master-worker, datagrams in another order. Unit tests for the new parts in hap-proxy.
+"""
