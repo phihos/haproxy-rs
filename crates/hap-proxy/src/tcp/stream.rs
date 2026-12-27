@@ -338,6 +338,15 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
         let Some(server) = pipe(stream) else {
             return Next::End;
         };
+        // C counts a server in error whatever the rules then make of it
+        // (`process_stream`); one which is accepted counts by how it ends.
+        let failed = server.closed(Side::Server);
+        if failed && matches!(verdict, Verdict::Reject | Verdict::Drop(_)) {
+            stream.both(|c| c.failed_responses += 1);
+        }
+        let Some(server) = pipe(stream) else {
+            return Next::End;
+        };
         match verdict {
             Verdict::Accept | Verdict::SwitchToHttp => return Next::Go,
             Verdict::Abandon => {
