@@ -418,12 +418,23 @@ mod tests {
         }
         slots.remove(5000);
         assert!(slots.live().map(|(at, _)| at).eq(left));
-        assert!(slots.live().rev().map(|(_, v)| *v).eq(left.into_iter().rev()));
+        assert!(
+            slots
+                .live()
+                .rev()
+                .map(|(_, v)| *v)
+                .eq(left.into_iter().rev())
+        );
         let mut both = slots.live();
         assert_eq!(both.next_back(), Some((1999, &1999)));
         assert!(both.map(|(at, _)| at).eq([0, 63, 64, 127, 700]));
         assert!(slots.is_removed(5000) && !slots.is_removed(127));
-        assert!(slots.live_from(64).map(|(at, _)| at).eq([64, 127, 700, 1999]));
+        assert!(
+            slots
+                .live_from(64)
+                .map(|(at, _)| at)
+                .eq([64, 127, 700, 1999])
+        );
         assert_eq!(slots.live_from(2000).next(), None);
         assert!(slots.iter().skip(1998).copied().eq([1998, 1999]));
         assert_eq!(slots.iter().nth(3000), None);

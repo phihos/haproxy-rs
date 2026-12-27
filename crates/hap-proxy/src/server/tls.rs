@@ -7,8 +7,8 @@
 //! ssl_sock_handshake(); backend.c: connect_server()
 
 use hap_core::slots::Slots;
-use std::collections::{HashMap, VecDeque};
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
