@@ -165,3 +165,4 @@
 {"item": "cli-debug", "refusals": {}, "lesson": "a process started as root has changed its root directory: nothing in /proc or /dev opens at run time, ask the descriptors instead"}
 {"item": "sample-filters", "refusals": {}, "lesson": "write down when C calls (its wakes, two writes per wake) before changing anything: one rule settled most of the differing cases"}
 {"item": "sample-unexamined", "refusals": {"formatting differs": 1}, "lesson": "an item of three areas ends with one: give each area of the runtime sample its own item"}
+{"item": "messages-servers-rest", "refusals": {}, "lesson": "check that the script of an external check really ran: with an empty PATH both sides agreed on nothing"}

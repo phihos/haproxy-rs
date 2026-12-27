@@ -1,5 +1,5 @@
 title = "Rest of the messages of servers and checks"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["messages-servers"]
 touches = ["port/configs/servers-*", "crates/hap-proxy/src/checks/", "crates/hap-config/src/proxy/server/"]
