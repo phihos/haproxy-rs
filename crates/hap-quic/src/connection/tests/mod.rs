@@ -349,6 +349,40 @@ fn a_client_sends_early_data() {
     }
 }
 
+/// 0-RTT packets of a server which is not ready for them wait, and are read
+/// once it is.
+#[test]
+fn held_early_data_is_read_on_release() {
+    let mut server = (*pair::server_tls(b"hq")).clone();
+    server.max_early_data_size = u32::MAX;
+    let server = Arc::new(server);
+    let mut client = (*pair::client_tls(b"hq")).clone();
+    client.enable_early_data = true;
+    let client = Arc::new(client);
+    let setup = || Setup {
+        server_config: Some(server.clone()),
+        client_config: Some(client.clone()),
+        ..Setup::default()
+    };
+    let mut first = Pair::new(setup());
+    first.run(500);
+    let token = first.tokens.pop().expect("NEW_TOKEN");
+    let mut pair = Pair::new(Setup {
+        client_token: token,
+        client_early: Some(early_parameters(first.client.peer_parameters())),
+        ..setup()
+    });
+    pair.server_holds_early = true;
+    pair.client.streams().write(b"early");
+    pair.run(8);
+    let connection = pair.server.as_mut().expect("accepted");
+    assert_eq!(connection.streams().received_len(), 0);
+    connection.release_early();
+    pair.run(20);
+    let connection = pair.server.as_mut().expect("accepted");
+    assert_eq!(connection.streams().received_len(), 5);
+}
+
 /// What the application closes with leaves a server in one 1-RTT packet, also
 /// while the handshake is not complete (`qc_send_mux()`).
 #[test]

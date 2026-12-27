@@ -340,6 +340,8 @@ pub(super) struct Pair {
     pub events: Vec<Event>,
     pub tokens: Vec<Vec<u8>>,
     pub server_streams_after_accept: Vec<u8>,
+    /// The server does not open 0-RTT packets yet.
+    pub server_holds_early: bool,
     /// The pacer's budget of both ends.
     pub limit: usize,
     /// What has been sent, to the server or not.
@@ -439,6 +441,7 @@ impl Pair {
             events: Vec::new(),
             tokens: Vec::new(),
             server_streams_after_accept: Vec::new(),
+            server_holds_early: false,
             limit: 64,
             log: Vec::new(),
         }
@@ -557,6 +560,9 @@ impl Pair {
                     TestStreams::new(Side::Server),
                     time(self.now),
                 );
+                if self.server_holds_early {
+                    server.hold_early();
+                }
                 server.receive(datagram, from, time(self.now));
                 self.server = Some(server);
             }

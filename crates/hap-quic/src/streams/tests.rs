@@ -266,6 +266,29 @@ fn a_body_is_framed_per_buffer() {
     assert_eq!(data[73..75], [0, taken as u8]);
 }
 
+/// A server which asks for no more of a request is told of only while the
+/// end of it is not sent: what `aborts_request()` of the proxy rests on.
+#[test]
+fn stop_sending_counts_until_the_fin_is_sent() {
+    let limits = parameters(100_000, 10_000, 4);
+    for sent in [false, true] {
+        let mut client = mux(Side::Client, &limits, &limits, settings());
+        let id = client.open(true).expect("a stream");
+        assert_eq!(client.write(id, b"all of it", true), 9);
+        if sent {
+            fill(&mut client, 1000);
+        }
+        client
+            .receive(&Frame::StopSending { id, code: 0x10c })
+            .expect("taken");
+        let mut told = false;
+        while let Some(event) = client.poll_event() {
+            told |= matches!(event, Event::StopSending { .. });
+        }
+        assert_eq!(told, !sent);
+    }
+}
+
 #[test]
 fn what_came_before_a_reset_can_still_be_read() {
     let limits = parameters(100_000, 10_000, 4);
