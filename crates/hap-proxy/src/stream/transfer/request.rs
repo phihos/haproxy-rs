@@ -485,6 +485,10 @@ pub(super) async fn send_request(
             std::future::pending::<()>().await;
         }
     }
+    if progress.client_over.get() {
+        progress.client_gone.notify_one();
+        std::future::pending::<()>().await;
+    }
     Err(RequestError::Closed.into())
 }
 

@@ -178,6 +178,10 @@ struct Progress {
     client_left: Cell<Option<u8>>,
     /// The end of the client's side does not end the exchange any more.
     client_unheard: Cell<bool>,
+    /// The client has its whole response while the server's side stays a tunnel: its leaving ends
+    /// the exchange without an abort. Told through `client_gone`.
+    client_over: Cell<bool>,
+    client_gone: Notify,
     /// A filter waits with the whole head of the response here: it goes on without what it waits for when the
     /// client leaves, and the response's status is the server's.
     filter_holds_head: Cell<bool>,

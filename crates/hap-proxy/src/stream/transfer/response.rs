@@ -178,6 +178,37 @@ enum Behind {
     Ended,
 }
 
+/// What becomes of a `101` which a rule has made something else: the server's side stays a tunnel,
+/// while the client's has its whole response with the head. The first bytes of the tunnel fail the
+/// client; returns how many came, none if the server had closed with its head. The wait is that of
+/// a tunnel: it ends with the client's time, and the server is blamed if its own is shorter.
+async fn behind_switch(
+    source: &mut Source<'_>,
+    (client, server): (Option<Duration>, Option<Duration>),
+) -> Result<usize, ResponseError<'static>> {
+    let blamed = server.filter(|server| client.is_none_or(|client| *server < client));
+    let due = client.or(server).map(|limit| Instant::now() + limit);
+    let mut first = true;
+    loop {
+        if source.buffered() > 0 {
+            return Ok(source.buffered());
+        }
+        let deadline = if first { Some(Instant::now()) } else { due };
+        match source.fill_before(None, deadline).await {
+            Ok(_) => {}
+            Err(ReadError::TimedOut) if first => {}
+            Err(ReadError::TimedOut) if blamed.is_some() || client.is_none() => {
+                return Err(ResponseError::ServerTimeout);
+            }
+            Err(ReadError::TimedOut) => return Err(ResponseError::ClientTimeout(false)),
+            Err(_) if first => return Ok(0),
+            // One which closes later is left to the client's side.
+            Err(_) => std::future::pending().await,
+        }
+        first = false;
+    }
+}
+
 /// The head alone out of `message`, which keeps what came behind it.
 fn take_head(message: &mut Message) -> Message {
     let mut head = Message::new(message.capacity());
@@ -248,6 +279,8 @@ pub(super) async fn receive_response<'r>(
     let mut counted = false;
     let mut rules = ResponseRules::default();
     let mut behind = None;
+    // A rule has made a `101` something else.
+    let mut switched_away = false;
     let mut passed_on = false;
     // Whether what a waiting function waits for has happened, and whether it was the server's time running
     // out.
@@ -673,6 +706,9 @@ pub(super) async fn receive_response<'r>(
                     stream.status = line.status;
                 }
                 log::response_read(stream);
+                switched_away = stream.status != 101
+                    && stream.record.server_status == Some(101)
+                    && !client.multiplexed();
                 // A rule has made an ordinary response a `1xx`. One which
                 // switches protocols and says where it ends closes the
                 // client's side without a word.
@@ -888,6 +924,23 @@ pub(super) async fn receive_response<'r>(
                     if !filter_waits {
                         if let Some(filters) = &filters {
                             filters.completed(Direction::Response);
+                        }
+                        if switched_away {
+                            let limits = (client_timeout, server_timeout);
+                            // A final status has its whole response with the head.
+                            progress.client_over.set(stream.status >= 200);
+                            let behind = parked!(tokio::select! {
+                                behind = behind_switch(source, limits) => behind,
+                                () = progress.client_gone.notified() => Ok(0),
+                            })?;
+                            stream.record.bytes_out += behind as u64;
+                            if behind > 0 && stream.status < 200 {
+                                return Err(ResponseError::ClientGone);
+                            }
+                            // A client which has had a whole response keeps its connection.
+                            if behind > 0 {
+                                stream.end(b"CD");
+                            }
                         }
                         return Ok(());
                     }
