@@ -401,3 +401,8 @@ A setting that acts gets a case in `settings_act.py` (socket options show under 
 `settings_read.py` sets one keyword each in `defaults` and says when a case would look the same without it. Without
 `balance first` or `balance source` the first server of a round robin is chosen at random in the reference: run it several
 times before calling a difference.
+
+`scripts/old_process.py <reference haproxy> <ours>` stands in for the old process of `-x` and answers `_getsocks`
+wrongly in every way C has a message for; `launch.py` covers the ways of starting. Ask either before writing that a
+message of the start cannot be provoked: an append-only directory (`chattr +a`), a `/dev` without `null` in a mount
+namespace and `setpriv --securebits` reach failures which look like they need a broken machine.

@@ -271,7 +271,12 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     // command line.
     let mut old_sockets = OldSockets::default();
     if let Some(socket) = options.old_socket.as_ref().filter(|s| *s != "/dev/null") {
-        match OldSockets::receive(socket.as_bytes()) {
+        let mut warnings = Vec::new();
+        let received = OldSockets::receive(socket.as_bytes(), &mut warnings);
+        for warning in warnings {
+            diag.warning(warning);
+        }
+        match received {
             Ok(sockets) => old_sockets = sockets,
             Err(messages) => {
                 for message in messages {

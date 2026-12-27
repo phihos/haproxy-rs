@@ -133,8 +133,12 @@ pub struct OldSockets(Vec<Transferred>);
 
 impl OldSockets {
     /// Asks on `address`, a UNIX socket path or `sockpair@<fd>`, for the
-    /// sockets. The messages are those C prints, the last one its failure.
-    pub fn receive(address: &[u8]) -> Result<OldSockets, Vec<String>> {
+    /// sockets. The messages of a failure are those C prints, the last one what
+    /// failed; `warnings` collects what it says and goes on.
+    pub fn receive(
+        address: &[u8],
+        warnings: &mut Vec<String>,
+    ) -> Result<OldSockets, Vec<String>> {
         let channel = connect(address)?;
         let channel = channel.as_fd();
         let failed = |message: &str| vec![message.to_owned()];
@@ -185,6 +189,11 @@ impl OldSockets {
         let mut rest = &records[..];
         let mut taken = Vec::new();
         for fd in fds {
+            // Not a socket: left out, and its record stays for the next one.
+            if SockRef::from(&fd).local_addr().is_err() {
+                warnings.push("Failed to get socket address".to_owned());
+                continue;
+            }
             let (Some(netns), Some(interface), Some(_)) =
                 (field(&mut rest), field(&mut rest), rest.split_off(..4))
             else {
@@ -403,7 +412,7 @@ mod tests {
             let sockets = [(listener.as_fd(), (None, None)); 300];
             send_sockets(client.as_fd(), &sockets).expect("sent");
         });
-        let mut sockets = OldSockets::receive(&path).expect("received");
+        let mut sockets = OldSockets::receive(&path, &mut Vec::new()).expect("received");
         sender.join().expect("sender");
         let _ = std::fs::remove_file(&directory);
         let mut endpoint = Endpoint {
