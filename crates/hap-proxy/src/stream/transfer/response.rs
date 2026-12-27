@@ -284,6 +284,9 @@ pub(super) async fn receive_response<'r>(
     // A rule has made a `101` something else.
     let mut switched_away = false;
     let mut passed_on = false;
+    // Portions of a body which the server's close ends, taken behind the head without fast
+    // forwarding.
+    let mut portions = 0u32;
     // Whether what a waiting function waits for has happened, and whether it was the server's time running
     // out.
     let mut woken = false;
@@ -401,6 +404,38 @@ pub(super) async fn receive_response<'r>(
         if std::mem::take(&mut reads_on) && !closed && !source.is_done() {
             source.top_up(shared.global.tune.bufsize as usize).await;
         }
+        // Without fast forwarding, C has no analyser left for such a body and marks what it has
+        // received as output only as long as the server's side is open: what one read brings
+        // together with the close is counted and never sent. The head's read is the exception.
+        let lossy = !shared.global.tune.fast_forward
+            && !client.multiplexed()
+            && head_done
+            && stream.until_close
+            && stream.status != 101
+            && progress.head_sent.get()
+            && matches!(source, Source::H1 { .. })
+            && !source.is_application()
+            && filters
+                .as_ref()
+                .is_none_or(|f| !f.filters_data(Direction::Response));
+        // What C takes in one read: a block's header less once the buffer has been used.
+        let portion = shared
+            .payload_limit()
+            .saturating_sub(if portions == 0 { 0 } else { 8 });
+        // C takes it whole, so what has arrived is gathered here.
+        while lossy && !closed && !source.is_done() && (1..portion).contains(&source.buffered()) {
+            drop(guard);
+            yield_now().await;
+            source.read_at_most(portion - source.buffered());
+            let read = source.fill_before(None, Some(Instant::now())).await;
+            guard = cell.borrow_mut();
+            stream = &mut guard;
+            match read {
+                Ok(_) => {}
+                Err(ReadError::TimedOut) => break,
+                Err(_) => closed = true,
+            }
+        }
         let held_back = filters.as_ref().map_or(0, |f| f.held(Direction::Response));
         let used = stream.response.used() + held_back;
         let held = log::payload(&stream.response);
@@ -411,6 +446,8 @@ pub(super) async fn receive_response<'r>(
             (shared.message_capacity() + stream.response.grown()).saturating_sub(APPLICATION_KEEPS)
         } else if forwarded {
             stream.response.free_data()
+        } else if lossy {
+            portion.saturating_sub(used)
         } else {
             (shared.payload_limit() + stream.response.grown()).saturating_sub(used)
         };
@@ -852,6 +889,20 @@ pub(super) async fn receive_response<'r>(
                     }
                     let done = source.is_done();
                     let mut message = std::mem::replace(message, Message::new(0));
+                    if lossy && parsed.consumed != 0 {
+                        portions += 1;
+                        // All that has arrived: is the close there too?
+                        if !closed && source.buffered() == 0 {
+                            drop(guard);
+                            yield_now().await;
+                            let read = source.fill_before(None, Some(Instant::now())).await;
+                            guard = cell.borrow_mut();
+                            closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
+                        }
+                        if closed && source.buffered() == 0 {
+                            while message.pop_front().is_some() {}
+                        }
+                    }
                     if head_alone && message.status_line().is_some() {
                         let mut head = take_head(&mut message);
                         drop(guard);
