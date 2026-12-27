@@ -5,6 +5,7 @@ mod accept;
 mod code;
 mod connect;
 mod debug;
+mod environ;
 mod inherited;
 mod listen;
 mod meter;
@@ -29,6 +30,7 @@ pub use connect::{
     PortRange, Priority, Report, SourceBind, StreamError, Transparent, connect, connect_datagrams,
 };
 pub use debug::{Described, LOADED_OBJECTS, close_in_place, describe, raise};
+pub use environ::ordered_environment;
 pub use inherited::{Ends, InheritedFds, socket_ends, socket_info};
 pub use listen::{
     BindOptions, Endpoint, ErrorFlags, Receiver, Status, Suspended, bind_receiver,

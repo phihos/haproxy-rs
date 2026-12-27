@@ -39,7 +39,7 @@ def case(name, command, server='', globals_='', backend='', seconds=0.8, cli=Non
 
     def forget():
         for name in os.listdir(DIR):
-            if name.startswith('tell.once'):
+            if name.startswith(('tell.once', 'order.once')):
                 shutil.rmtree(DIR + '/' + name, ignore_errors=True)
     CASES.append(dict(name=name, config=text, servers={'s1': [('hang',)]}, seconds=seconds,
                       before=forget,
@@ -48,6 +48,13 @@ def case(name, command, server='', globals_='', backend='', seconds=0.8, cli=Non
 
 case('tell', TELL)
 case('tell-preserve', TELL, globals_='  external-check preserve-env\n  setenv FOO bar\n'
+     '  unsetenv HOME\n  setenv HAPROXY_SERVER_NAME mine\n')
+# The order, as the program was started with it (a shell sorts what it passes on).
+ORDER = script('order', '''if /bin/mkdir "$0.once.$PPID" 2>/dev/null; then
+  /usr/bin/tr '\\0' '\\n' < /proc/$$/environ | /bin/grep -v '^\\(PWD\\|SHLVL\\|_\\|OLDPWD\\)=' >&2
+fi''')
+case('order', ORDER, path=DIR + ':/usr/bin')
+case('order-preserve', ORDER, globals_='  external-check preserve-env\n  setenv FOO bar\n'
      '  unsetenv HOME\n  setenv HAPROXY_SERVER_NAME mine\n')
 case('tell-path', 'tell', path=DIR + ':/usr/bin:/bin')
 case('tell-listen', TELL, config='listen b\n  bind 127.0.0.1:18641\n  bind 127.0.0.2:18642\n'

@@ -4,7 +4,7 @@
 //! C: extcheck.c: prepare_external_check(), connect_proc_chk(),
 //! process_chk_proc()
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{CString, OsStr, OsString};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
@@ -185,14 +185,33 @@ fn prepare(
 
     let mut child = Command::new(OsStr::from_bytes(command));
     child.args([&proxy_address, &proxy_port, &address, &port].map(|a| OsStr::from_bytes(a)));
-    child.env_clear();
-    if shared.global.external_check == Some(ExternalCheck::PreserveEnv) {
-        let kept = shared.env.entries();
-        child.envs(kept.map(|(n, v)| (OsStr::from_bytes(n), OsStr::from_bytes(v))));
-    }
-    // Setting `PATH` here also makes the search for the command use it.
-    child.envs(set);
+    let preserved = shared.global.external_check == Some(ExternalCheck::PreserveEnv);
+    let kept = preserved
+        .then(|| shared.env.entries())
+        .into_iter()
+        .flatten();
+    hap_net::ordered_environment(&mut child, environment(kept, &set));
     child
+}
+
+/// The variables of a run as C passes them: those of the process it keeps in
+/// their order, each of the check's own at the place of the same name there,
+/// the others behind them (`setenv()`).
+fn environment<'a>(
+    kept: impl Iterator<Item = (&'a [u8], &'a [u8])>,
+    set: &'a [(&str, OsString)],
+) -> Vec<CString> {
+    let mut list: Vec<(&[u8], &[u8])> = kept.collect();
+    for (name, value) in set {
+        let (name, value) = (name.as_bytes(), value.as_bytes());
+        match list.iter_mut().find(|(n, _)| *n == name) {
+            Some(entry) => entry.1 = value,
+            None => list.push((name, value)),
+        }
+    }
+    list.iter()
+        .filter_map(|&(name, value)| CString::new([name, b"=", value].concat()).ok())
+        .collect()
 }
 
 /// The address and port of the first `bind` line which has one, as the
