@@ -1,5 +1,6 @@
 //! The server's side of one exchange: its connection, or its stream of one.
 
+use super::connect::Upstream;
 use crate::h1::Glitched;
 use crate::h1::{Reader, Want, Writer};
 use crate::runtime::counters::H1Stream;
@@ -8,6 +9,7 @@ use crate::server::handle::Handle;
 use crate::server::idle::Lease;
 use crate::server::reuse;
 use crate::stream::Stream;
+use hap_config::proxy::options::Flags;
 
 use hap_http::h1::Parser;
 use hap_http::message::Message;
@@ -31,6 +33,57 @@ pub(super) enum Server {
 }
 
 impl Server {
+    /// What carries the request of `stream` on the connection `upstream`.
+    pub(super) fn of(stream: &mut Stream<'_>, upstream: Upstream, drop_trailers: bool) -> Server {
+        let shared = stream.shared.clone();
+        let backend = &shared.proxies[stream.backend];
+        match upstream {
+            Upstream::Multiplexed(handle) => {
+                if let Some(connection) = &mut stream.server_conn {
+                    connection.glitches = Some(handle.glitches());
+                }
+                if let server::handle::Handle::Fcgi(request) = &*handle {
+                    request.describe(crate::fcgi::Client {
+                        source: stream.client.source,
+                        destination: stream.client.destination,
+                        https: crate::tls::on_line(&shared, stream.session),
+                        check: false,
+                    });
+                }
+                Server::H2(handle)
+            }
+            Upstream::Single(transport, lease) => {
+                if let Some(connection) = &mut stream.server_conn {
+                    connection.glitches = Some(lease.glitches.clone());
+                }
+                let splice = transport.splice_handle();
+                let (read, writer) = tokio::io::split(*transport);
+                let mut request_writer = Writer::new(false);
+                request_writer.drop_trailers = drop_trailers;
+                if backend
+                    .options
+                    .on
+                    .contains(Flags::H1_CASE_ADJUST_BOGUS_SERVER)
+                {
+                    request_writer.case_map = Some(shared.case_map.clone());
+                }
+                request_writer.server_name = backend
+                    .connections
+                    .server_name_header
+                    .as_deref()
+                    .map(Into::into);
+                Server::H1 {
+                    _counted: H1Stream::new(&shared.states[stream.backend].h1_back),
+                    reader: Reader::new(read, shared.global.tune.bufsize as usize),
+                    writer,
+                    splice,
+                    request_writer: Box::new(request_writer),
+                    lease,
+                }
+            }
+        }
+    }
+
     /// Whether its connection is through with the response and may take
     /// another request.
     pub(super) fn serves_again(&self, parser: &Parser, want: Want) -> bool {

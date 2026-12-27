@@ -4,10 +4,8 @@
 use crate::cli::errors as show_errors;
 use crate::filters::{Facts, Failed};
 use crate::h1::Glitched;
-use crate::h1::{Exchange, Reader, Writer, response_options, server_modes, write_all};
+use crate::h1::{Exchange, response_options, server_modes, write_all};
 use crate::log;
-use crate::runtime::counters::H1Stream;
-use crate::server;
 use crate::stream::client::{Client, Request, RequestError, Response};
 use crate::stream::count::counting;
 use crate::stream::phases::Intercept;
@@ -73,51 +71,7 @@ pub(super) async fn forward<C: Client>(
         .options
         .on
         .contains(Flags::HTTP_DROP_REQUEST_TRAILERS);
-    let mut server = match upstream {
-        Upstream::Multiplexed(handle) => {
-            if let Some(connection) = &mut stream.server_conn {
-                connection.glitches = Some(handle.glitches());
-            }
-            if let server::handle::Handle::Fcgi(request) = &*handle {
-                request.describe(crate::fcgi::Client {
-                    source: stream.client.source,
-                    destination: stream.client.destination,
-                    https: crate::tls::on_line(&shared, stream.session),
-                    check: false,
-                });
-            }
-            Server::H2(handle)
-        }
-        Upstream::Single(transport, lease) => {
-            if let Some(connection) = &mut stream.server_conn {
-                connection.glitches = Some(lease.glitches.clone());
-            }
-            let splice = transport.splice_handle();
-            let (read, writer) = tokio::io::split(*transport);
-            let mut request_writer = Writer::new(false);
-            request_writer.drop_trailers = drop_trailers;
-            if backend
-                .options
-                .on
-                .contains(Flags::H1_CASE_ADJUST_BOGUS_SERVER)
-            {
-                request_writer.case_map = Some(shared.case_map.clone());
-            }
-            request_writer.server_name = backend
-                .connections
-                .server_name_header
-                .as_deref()
-                .map(Into::into);
-            Server::H1 {
-                _counted: H1Stream::new(&shared.states[stream.backend].h1_back),
-                reader: Reader::new(read, shared.global.tune.bufsize as usize),
-                writer,
-                splice,
-                request_writer: Box::new(request_writer),
-                lease,
-            }
-        }
-    };
+    let mut server = Server::of(stream, upstream, drop_trailers);
     let mut exchange = Exchange::default();
     exchange.modes = server_modes(
         &shared.proxies[stream.session.frontend],
