@@ -164,7 +164,9 @@ def starts(binaries, top):
             argv = ["timeout", "--preserve-status", "1", *before, str(binary), *words, "-f", "start.cfg"]
             status, output = launch(argv, top, None)
             output = output.replace(str(binary).encode(), b"HAPROXY")
-            seen.append((status, re.sub(rb"\(\d+\)|(?<=Process )\d+|(?<=connection fd )\d+|(?<=over the sockpair@)\d+", b"(PID)", output)))
+            # Whether a worker still finds its master gone is a race.
+            output = re.sub(rb"[^\n]*Cannot transfer connection fd [^\n]*\n", b"", output)
+            seen.append((status, re.sub(rb"\(\d+\)|(?<=Process )\d+", b"(PID)", output)))
         yield name, seen
     subprocess.run(["chattr", "-a", top / "append"], check=True)
 
@@ -296,8 +298,8 @@ def report(name, seen):
     # A case both binaries accept without a word compares nothing.
     print(name, "same" if same else "DIFF", f"exit={seen[0][0]}", *[x.decode(errors="replace")[-200:] for x in seen[0][1].split(b"config : ")[1:2]])
     if not same:
-        print("--- reference", seen[0][1].decode(errors="replace")[:1000], sep="\n")
-        print("--- ours", seen[1][1].decode(errors="replace")[:1000], sep="\n")
+        print("--- reference", seen[0][1].decode(errors="replace")[-600:], sep="\n")
+        print("--- ours", seen[1][1].decode(errors="replace")[-600:], sep="\n")
     return not same
 
 
