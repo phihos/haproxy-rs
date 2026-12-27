@@ -79,6 +79,8 @@ class Peer:
 
     def __init__(self, sock, line, who, case, server=False):
         self.sock, self.line, self.who, self.case, self.server = sock, line, who, case, server
+        # Without this an ACK waits behind a delayed one of TCP, longer than a short idle-ping.
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.lock = threading.Lock()
         self.pings = 0
         self.thread = threading.Thread(target=self.run, daemon=True)
