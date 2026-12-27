@@ -189,16 +189,42 @@ pub(super) async fn body<'a, C: Client>(
         && !client.split().0.complete()
         && !filters.sent_end(Direction::Request)
     {
-        let mut empty = Message::new(0);
-        match filters.payload(Direction::Request, &mut empty, Some(stream), false) {
-            Ok(Some(mut given)) => {
-                while let Some(block) = given.pop_front() {
-                    // The message has its room: it held this a moment ago.
-                    let _ = stream.request.push(block);
-                }
+        // What has been forwarded no longer counts against `tune.maxrewrite`, so that much more of what has
+        // arrived goes in before they are asked (`channel_recv_limit`).
+        let room = stream.shared.global.tune.max_rewrite.max(0) as usize;
+        let mut more = Message::new(room);
+        loop {
+            let had = more.used();
+            let (mut request, _) = client.split();
+            if request.complete() {
+                break;
             }
-            Ok(None) => {}
-            Err(failed) => return Err(body_failure(stream, failed, b'R')),
+            request.keep_free(0);
+            tokio::select! {
+                biased;
+                // A fault is met again by whoever waits for the rest.
+                _ = request.receive(&mut more, None) => {}
+                () = std::future::ready(()) => {}
+            }
+            if more.used() == had {
+                break;
+            }
+        }
+        stream.record.bytes_in += log::payload(&more);
+        stream.body_sizes[0] = client.split().0.body_size();
+        // What came in is followed by one more look, at the wake which the writing of it makes.
+        let rounds = if more.is_empty() { 1 } else { 2 };
+        for _ in 0..rounds {
+            match filters.payload(Direction::Request, &mut more, Some(stream), false) {
+                Ok(Some(mut given)) => {
+                    while let Some(block) = given.pop_front() {
+                        // The message has its room: it held this a moment ago.
+                        let _ = stream.request.push(block);
+                    }
+                }
+                Ok(None) => {}
+                Err(failed) => return Err(body_failure(stream, failed, b'R')),
+            }
         }
         // What this gave is written once the server is there, after which they are asked once more.
         if !filters.moved(Direction::Request) {
