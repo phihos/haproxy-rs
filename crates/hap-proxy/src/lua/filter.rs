@@ -141,7 +141,8 @@ impl Engine {
                         self.confs.write().insert(key, Arc::new(conf));
                     }
                     Err(error) => {
-                        alert(&[b"Lua filter '", name, b"' : ", &error].concat());
+                        let text = [b"Lua filter '", name, b"' : ", &error].concat();
+                        crate::usermsgs::say_unterminated("ALERT", b"", &text, false);
                         let proxy = String::from_utf8_lossy(&shared.proxies[proxy].name);
                         match thread {
                             None => alert(

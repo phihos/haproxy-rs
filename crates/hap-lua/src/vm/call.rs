@@ -198,6 +198,10 @@ impl Lua {
             return Ok(());
         }
         if size > MAX_STACK {
+            if self.thread.overflowed {
+                return Err(self.handler_error()?);
+            }
+            self.thread.overflowed = true;
             return Err(self.error("stack overflow"));
         }
         let new_len = size.max(len * 2).clamp(32, MAX_STACK);
@@ -250,17 +254,21 @@ impl Lua {
         self.push_all(&[value])
     }
 
+    /// `LUA_ERRERR`
+    fn handler_error(&mut self) -> Result<LuaError, LuaError> {
+        Ok(LuaError {
+            value: self.new_string("error in error handling")?,
+            kind: ErrorKind::Handler,
+        })
+    }
+
     /// The C stack check made when C calls into Lua.
     fn check_c_depth(&mut self) -> Result<(), LuaError> {
         if self.thread.c_depth + 1 == MAX_C_DEPTH {
             return Err(self.error("C stack overflow"));
         }
         if self.thread.c_depth + 1 >= MAX_C_DEPTH / 10 * 11 {
-            let value = self.new_string("error in error handling")?;
-            return Err(LuaError {
-                value,
-                kind: ErrorKind::Handler,
-            });
+            return Err(self.handler_error()?);
         }
         Ok(())
     }
@@ -609,6 +617,8 @@ impl Lua {
                 None => self.back_to_resumer(&[], None),
             };
         }
+        // Caught: C shrinks the stack again.
+        self.thread.overflowed = false;
         self.thread.top = level;
         self.push(value)?;
         let kind = error.map_or(ErrorKind::Runtime, |e| e.kind);
@@ -669,10 +679,7 @@ impl Lua {
                 self.count_c_call();
                 return step;
             }
-            error = LuaError {
-                value: self.new_string("error in error handling")?,
-                kind: ErrorKind::Handler,
-            };
+            error = self.handler_error()?;
         }
         self.close_level(catcher, level, Some(error))
     }

@@ -635,7 +635,7 @@ fn start_lua(
         && global.no_effect.fd_tables_per_thread_group
         && global.thread_groups.len() > 1
     {
-        diag.alert(
+        diag.alert_unterminated(
             "tune.fd.tables per-thread-groups is incompatible with lua-load, please use lua-load-per-thread",
         );
         return None;

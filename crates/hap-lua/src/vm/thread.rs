@@ -117,6 +117,9 @@ pub(crate) struct Thread {
     pub frame_room: usize,
     /// Open upvalues with their slots, in ascending order.
     pub open: Vec<(usize, UpvalRef)>,
+    /// The stack overflowed and the error is not caught yet: another one is
+    /// an error in error handling (`luaD_growstack` in its extra space).
+    pub overflowed: bool,
     /// Slots holding to-be-closed values, in ascending order.
     pub to_close: Vec<usize>,
     pub state: ThreadState,
@@ -141,6 +144,7 @@ impl Default for Thread {
             frames: Vec::new(),
             frame_room: 0,
             open: Vec::new(),
+            overflowed: false,
             to_close: Vec::new(),
             state: ThreadState::Start,
             no_yield: 0,

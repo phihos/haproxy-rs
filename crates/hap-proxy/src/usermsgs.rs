@@ -45,10 +45,20 @@ pub(crate) fn take() -> Vec<u8> {
 /// Says one message: keeps it, and prints it unless `quiet`. `label` is
 /// without its brackets; `context` is printed only.
 pub(crate) fn say(label: &str, context: &[u8], message: &[u8], quiet: bool) {
+    put(label, context, message, b"\n", quiet);
+}
+
+/// `say` for a message which C ends with no line feed: the next one follows on
+/// the same line.
+pub(crate) fn say_unterminated(label: &str, context: &[u8], message: &[u8], quiet: bool) {
+    put(label, context, message, b"", quiet);
+}
+
+fn put(label: &str, context: &[u8], message: &[u8], end: &[u8], quiet: bool) {
     let cli = MESSAGES.with_borrow_mut(|m| {
-        if SIZE - m.kept.len() >= message.len() + 2 {
+        if SIZE - m.kept.len() >= message.len() + end.len() + 1 {
             m.kept.extend_from_slice(message);
-            m.kept.push(b'\n');
+            m.kept.extend_from_slice(end);
         }
         m.cli
     });
@@ -61,7 +71,7 @@ pub(crate) fn say(label: &str, context: &[u8], message: &[u8], quiet: bool) {
     }
     line.extend_from_slice(context);
     line.extend_from_slice(message);
-    line.push(b'\n');
+    line.extend_from_slice(end);
     // Without a standard error there is nobody to tell.
     let _ = std::io::stderr().lock().write_all(&line);
 }

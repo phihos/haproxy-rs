@@ -235,6 +235,85 @@ CASES["start-profile-needs-http"] = ("# args: -dD\n" + """log-profile cap
 """, [])
 
 
+# hlua.c: what the start says of scripts which fail, or which register in some threads only
+def lua(script, load="lua-load", glob="", request=()):
+    """A start with one script, and what it prints."""
+    return ("global\n" + glob + "    tune.lua.bool-sample-conversion normal\n    %s {d}/s.lua\n" % load + HEAD +
+            "frontend f\n    bind 127.0.0.1:{p}\n    http-request return status 200\n", list(request), {"s.lua": script})
+
+
+CASES["lua-init-runtime-error"] = lua('core.register_init(function() error("boom") end)\n')
+CASES["lua-init-error-not-a-string"] = lua('core.register_init(function() error({}) end)\n')
+CASES["lua-init-out-of-memory"] = lua('core.register_init(function() local t={} while true do t[#t+1]=string.rep("x", 100000) .. #t end end)\n',
+                                      glob="    tune.lua.maxmem 2\n")
+CASES["lua-load-error-in-thread"] = lua('if core.thread == 2 then error("late") end\n', "lua-load-per-thread",
+                                        "    nbthread 2\n")
+CASES["lua-function-in-some-threads"] = lua('if core.thread == 1 then core.register_fetches("x", function() return 1 end) end\n',
+                                            "lua-load-per-thread", "    nbthread 2\n")
+FILTER = 'local F = {}\nF.id = "x"\nF.__index = F\nfunction F:new() return setmetatable({}, F) end\n'
+REGISTER = 'core.register_filter("x", F, function(f, args) return f end)\n'
+CASES["lua-filter-in-some-threads"] = lua(FILTER + "if core.thread == 1 then " + REGISTER.strip() + " end\n",
+                                          "lua-load-per-thread", "    nbthread 2\n")
+BOTH = ('if core.thread < 1 then core.register_fetches("x", function() return 1 end) else core.register_fetches("x", function() return 1 end) end\n'
+        + FILTER + REGISTER)
+CASES["lua-both-states"] = ("global\n    nbthread 2\n    tune.lua.bool-sample-conversion normal\n    lua-load {d}/a.lua\n"
+                            "    lua-load-per-thread {d}/a.lua\n" + HEAD + "frontend f\n    bind 127.0.0.1:{p}\n", [], {"a.lua": BOTH})
+CASES["lua-shared-with-thread-groups"] = lua("", glob="    nbthread 4\n    thread-groups 2\n    expose-experimental-directives\n"
+                                             "    tune.fd.tables per-thread-group\n")
+
+
+def filtered(register, head=""):
+    return (HEAD.replace("global\n", "global\n    tune.lua.bool-sample-conversion normal\n    lua-load {d}/s.lua\n" + head, 1)
+            + "frontend f\n    bind 127.0.0.1:{p}\n    filter lua.x a b\n    http-request return status 200\n",
+            [], {"s.lua": FILTER + register})
+
+
+CASES["lua-filter-new-fails"] = filtered('core.register_filter("x", F, function(f, args) error("bad " .. args[1]) end)\n')
+CASES["lua-filter-new-fails-without-text"] = filtered('core.register_filter("x", F, function(f, args) error({}) end)\n')
+
+# hlua_fcn.c and hlua.c: the deprecated attributes, and an action which may not wait any more
+CASES["lua-deprecated-attributes"] = (HEAD.replace("global\n", "global\n    tune.lua.bool-sample-conversion normal\n    lua-load {d}/s.lua\n", 1)
+                                      + """frontend f
+    bind 127.0.0.1:{p}
+    http-request lua.names
+    http-request return status 200
+backend b
+    server s 127.0.0.1:1
+""", ["GET / HTTP/1.0\\r\\n\\r\\n"], {"s.lua": 'core.register_action("names", {"http-req"}, function(txn)\n'
+                                      ' local b = core.backends["b"]\n local s = b.servers["s"]\n'
+                                      ' core.Info(tostring(b.name) .. " " .. tostring(b.uuid) .. " " .. tostring(s.name) .. " " .. tostring(s.puid))\nend)\n'})
+CASES["lua-action-cannot-yield"] = (HEAD.replace("global\n", "global\n    tune.lua.bool-sample-conversion normal\n    lua-load {d}/s.lua\n", 1)
+                                    + """    timeout client 300ms
+frontend f
+    bind 127.0.0.1:{p}
+    tcp-request inspect-delay 200ms
+    tcp-request content lua.wait
+    default_backend b
+backend b
+    server s 127.0.0.1:1
+""", ["GET /", "sleep:0.5"], {"s.lua": 'core.register_action("wait", {"tcp-req"}, function(txn) core.msleep(2000) end)\n'})
+
+# hlua.c: what CertCache.set refuses
+def pem():
+    d = tempfile.mkdtemp(prefix="rules-rt-pem-")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3000",
+                    "-subj", "/CN=x", "-keyout", d + "/k", "-out", d + "/c"], check=True, stderr=subprocess.DEVNULL)
+    return open(d + "/c").read() + open(d + "/k").read()
+
+
+CASES["lua-certcache-refusals"] = (HEAD.replace("global\n", "global\n    tune.lua.bool-sample-conversion normal\n    lua-load {d}/s.lua\n", 1)
+                                   + """frontend f
+    bind 127.0.0.1:{p} ssl crt {d}/c.pem
+""", ["sleep:0.3"], {"c.pem": pem(), "s.lua": """core.register_task(function()
+  local d = debug.getinfo(1, "S").source:match("@(.*)/")
+  for _, t in ipairs({{}, {filename = d .. "/none"}, {filename = d .. "/c.pem", zz = "1"}, {filename = d .. "/c.pem", crt = "junk"}}) do
+    local ok, e = pcall(CertCache.set, t)
+    core.Info(tostring(ok) .. " " .. tostring(e))
+  end
+end)
+"""})
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != "-v"]
     ref, ours, names = args[0], args[1], args[2:]
