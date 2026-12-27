@@ -13,7 +13,7 @@ use hap_config::proxy::server::LogProto;
 use hap_config::proxy::{Mode, Proxy, Server};
 use hap_config::sections::ring::Ring as Section;
 use hap_core::addr::Address;
-use hap_net::{ConnectError, ConnectOptions, Transcript, Transport, connect as dial};
+use hap_net::{ConnectError, ConnectOptions, StreamError, Transcript, Transport, connect as dial};
 
 use crate::server::connect;
 use hap_sample::{Context, SmpType, opt};
@@ -314,12 +314,20 @@ async fn open(shared: &Shared, peer: &Peer) -> Option<Transport> {
             .and_then(|(proxy, server)| shared.states[proxy].servers.get(server))
             .map(|server| server.settings())
             .map_or((peer.address.clone(), peer.port), |s| (s.address, s.port));
-        let connecting = async {
-            let connecting = dial(&address, port, &options)
-                .map_err(|error| not_begun(shared, peer, error))
-                .ok()?;
-            connecting.established().await.ok()
+        let connecting = match dial(&address, port, &options) {
+            Ok(connecting) => connecting,
+            Err(error) => {
+                not_begun(shared, peer, error);
+                // One which could not be begun is tried again without a wait,
+                // and not at all for an internal reason
+                // (`back_handle_st_cer`, `connect_server`).
+                if error.stream_error() == StreamError::Internal {
+                    return None;
+                }
+                continue;
+            }
         };
+        let connecting = async { connecting.established().await.ok() };
         let made = match peer.connect {
             Some(limit) => match timeout(limit, connecting).await {
                 Ok(made) => made,
