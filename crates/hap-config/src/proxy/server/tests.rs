@@ -264,6 +264,20 @@ fn servers_over_quic() {
 }
 
 #[test]
+fn early_data_over_quic_is_not_sent() {
+    let config = "global\n expose-experimental-directives\nbackend b\n \
+                  default-server allow-0rtt\n server a quic4@127.0.0.1:443 ssl verify none\n";
+    let (parser, _) = load(config);
+    let unserved: Vec<_> = parser
+        .unserved
+        .settings()
+        .iter()
+        .map(|s| String::from_utf8_lossy(&s.keyword).into_owned())
+        .collect();
+    assert_eq!(unserved, ["server allow-0rtt over QUIC"]);
+}
+
+#[test]
 fn checks_and_muxes_of_quic_servers() {
     let config = "global\n expose-experimental-directives\nbackend b\n option httpchk\n \
                   server a quic4@127.0.0.1:443 check send-proxy verify none\n \
