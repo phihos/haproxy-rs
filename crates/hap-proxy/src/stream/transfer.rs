@@ -198,6 +198,9 @@ struct Progress {
     script_waits: Cell<bool>,
     /// Why the client's side ended while a function waited: `C` or `c`.
     client_left: Cell<Option<u8>>,
+    /// A filter waits with the whole head of the response here: it goes on without what it waits for when the
+    /// client leaves, and the response's status is the server's.
+    filter_holds_head: Cell<bool>,
     /// When the client last took something.
     client_took: Cell<Option<Instant>>,
     changed: Notify,
@@ -1667,8 +1670,16 @@ async fn forward<C: Client>(
                             Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
                             _ => None,
                         };
+                        // A filter of the response which waits gives up and notes it (`SPOE_CTX_ERR_INTERRUPT`).
+                        if matches!(cause, Some(b'C'))
+                            && let Ok(mut stream) = cell.try_borrow_mut()
+                            && let Some(filters) = stream.filters.clone()
+                        {
+                            filters.interrupt(&mut **stream);
+                        }
                         if let Some(cause) = cause
-                            && progress.script_waits.get()
+                            && (progress.script_waits.get()
+                                || cause == b'C' && progress.filter_holds_head.get())
                         {
                             progress.client_left.set(Some(cause));
                             progress.changed.notify_one();
@@ -2995,8 +3006,12 @@ async fn receive_response<'r>(
         if let (Some(filters), Some(bit)) = (&filters, due) {
             match filters.pre_analyze(bit, stream) {
                 Ok(Step::Done) if bit == ana::RES_INSPECT => inspected = true,
-                Ok(Step::Done) => processed = true,
+                Ok(Step::Done) => {
+                    processed = true;
+                    progress.filter_holds_head.set(false);
+                }
                 Ok(Step::Wait) => {
+                    progress.filter_holds_head.set(bit == ana::RES_HTTP_PROCESS);
                     let wake = filters.wake(Direction::Response);
                     // Nothing is read for a filter which waits.
                     parked!(

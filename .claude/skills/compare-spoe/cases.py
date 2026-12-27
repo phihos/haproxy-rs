@@ -374,6 +374,15 @@ for name, srv_timeout, processing in [("noread", "1s", "20ms"), ("noread-server"
          show="", **{"global": ["tune.sndbuf.backend 4096"]}, format="%ST err=%[var(txn.spoe.err)]")
 
 
+# The client gives up while the agent is asked: what `set-on-error` says of it (`SPOE_CTX_ERR_INTERRUPT`), and
+# the status of the response which was already there.
+for event in ["on-client-session", "on-frontend-http-request", "on-server-session", "on-http-response"]:
+    for reset in [False, True]:
+        case("abort-%s-%s" % (event, "reset" if reset else "shut"), agent={"acks": [("late", 0.9, b""), "ok"]},
+             options=ERRS, processing="2s", steps=[get("a", abort=0.2, reset=reset)],
+             messages="spoe-message m\n    args src\n    event %s\n" % event)
+
+
 def drawn(seed, count):
     """Random combinations of what the agent does, the settings and the requests: cases `rnd000`..."""
     r = random.Random(seed)

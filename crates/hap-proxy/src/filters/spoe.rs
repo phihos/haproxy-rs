@@ -312,7 +312,8 @@ impl SpoeContext {
     /// Takes a processing as far as it goes (`spoe_process_messages`). `None`
     /// while the answer is awaited.
     fn run(&mut self, which: Which, direction: Direction, target: &mut dyn Target) -> Option<()> {
-        if matches!(self.state, State::Over) {
+        // Once interrupted, the client is gone and nothing more is asked.
+        if matches!(self.state, State::Over) || self.aborted {
             return Some(());
         }
         let now = Instant::now();

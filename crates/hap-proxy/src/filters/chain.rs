@@ -528,9 +528,6 @@ impl Chain {
 
     /// The stream ends while filters may wait.
     pub fn interrupt(&self, target: &mut dyn Target) {
-        if !self.hooked.get() {
-            return;
-        }
         let count = self.filters.borrow().len();
         for filter in (0..count).filter_map(|at| self.filter(at)) {
             filter.borrow_mut().interrupted(target);
