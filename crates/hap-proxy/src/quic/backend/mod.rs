@@ -20,6 +20,7 @@ use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use hap_core::freq::tick;
@@ -57,7 +58,13 @@ pub(crate) type Link = Rc<RefCell<Conn>>;
 thread_local! {
     /// The token each server has given for the next connection to it
     /// (`srv->per_thr[].quic_retry_token`): one for a server.
-    static TOKENS: RefCell<HashMap<(usize, usize), Vec<u8>>> = RefCell::default();
+    static TOKENS: RefCell<HashMap<(usize, usize), (u32, Vec<u8>)>> = RefCell::default();
+}
+
+/// Tells the server of `place` from one which was deleted from the same slot.
+fn revision(shared: &Shared, place: Place) -> u32 {
+    let server = &shared.states[place.backend].servers[place.server];
+    server.revision.load(Relaxed)
 }
 
 /// What is kept of one stream.
@@ -694,7 +701,13 @@ pub(crate) async fn shake(
         tls: Some(error),
         ..Broken::default()
     })?;
-    let token = TOKENS.with_borrow(|tokens| tokens.get(&(place.backend, place.server)).cloned());
+    let current = revision(shared, place);
+    let token = TOKENS.with_borrow(|tokens| {
+        tokens
+            .get(&(place.backend, place.server))
+            .filter(|(of, _)| *of == current)
+            .map(|(_, token)| token.clone())
+    });
     let quic = Connection::connect(
         &config,
         &local,
@@ -794,7 +807,10 @@ fn advance(shared: &Shared, place: Place, conn: &mut Conn) -> bool {
         match event {
             Event::Complete => complete = true,
             Event::NewToken(token) => TOKENS.with_borrow_mut(|tokens| {
-                tokens.insert((place.backend, place.server), token);
+                tokens.insert(
+                    (place.backend, place.server),
+                    (revision(shared, place), token),
+                );
             }),
             Event::PeerClosed(error) => {
                 if !error.application {
