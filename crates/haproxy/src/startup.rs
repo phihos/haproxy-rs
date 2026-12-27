@@ -321,6 +321,9 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
             .collect(),
     };
     let listening_on_checks = proxies.check_sockets();
+    let sockets_by_proxy: Vec<usize> = (proxies.list.iter())
+        .map(|proxy| proxy.binds.iter().map(BindLine::sockets).sum())
+        .collect();
     let list = std::mem::take(&mut proxies.list);
     let http_clients = std::mem::take(&mut proxies.http_clients);
     let vars = std::mem::take(&mut proxies.sample.vars);
@@ -393,6 +396,10 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     }
     // What a `register_init` function has stopped never listens.
     plan.stop(|proxy| served.stopped(proxy));
+    let unheard: usize = (sockets_by_proxy.iter().enumerate())
+        .filter(|&(at, _)| served.stopped(at))
+        .map(|(_, sockets)| sockets)
+        .sum();
     let mut needed = Needed {
         network: global.net_admin_needed,
         system: global.sys_admin_needed,
@@ -449,7 +456,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         worker.forget_old();
     }
     // A worker always has its `master-socket`.
-    if listening == listening_on_checks && worker.is_none() {
+    if listening - unheard == listening_on_checks && worker.is_none() {
         diag.alert(main(
             "No enabled listener found (check for 'bind' directives) ! Exiting.",
         ));

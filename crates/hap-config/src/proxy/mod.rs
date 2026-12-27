@@ -786,8 +786,10 @@ impl Proxies {
 
     /// Whether anything would be listening.
     pub fn has_listener(&self) -> bool {
-        self.list
-            .iter()
-            .any(|p| !p.disabled && !p.binds.iter().all(|b| b.listen.is_empty()))
+        self.list.iter().enumerate().any(|(at, p)| {
+            !p.disabled
+                && !self.stopped.contains(&at)
+                && !p.binds.iter().all(|b| b.listen.is_empty())
+        })
     }
 }
