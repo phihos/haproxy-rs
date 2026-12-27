@@ -28,6 +28,7 @@ use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::Owner;
+use crate::h1::back_of_queue;
 use crate::log;
 use crate::runtime::Shared;
 use crate::runtime::counters::h2;
@@ -77,6 +78,8 @@ enum Event {
     Read(usize),
     Wrote(usize),
     Woken,
+    /// The other tasks of the thread had their turn since the last read.
+    Turn,
     /// The state of the process changed; false once it cannot again.
     Stopping(bool),
     TimedOut,
@@ -319,6 +322,12 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     let mut pinged = false;
     // `silent-drop` has put the socket in repair mode.
     let mut repaired = false;
+    // C: `h2_io_cb` reads once per wakeup, and again while that ends within a
+    // frame (`h2_process`, `extra_reads`). What has arrived since waits until
+    // the other tasks had their turn and the sockets were looked at.
+    let mut read_this_turn = false;
+    let mut extra_reads = EXTRA_READS;
+    let mut just_read = false;
     let turned = !mute
         && loop {
             let mut events = Events::default();
@@ -330,6 +339,13 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 }
                 let running = conn.phase < Phase::Error;
                 demux.run(conn, &parsing, closed, &mut events);
+                if std::mem::take(&mut just_read) {
+                    if demux.in_progress() && extra_reads > 0 {
+                        extra_reads -= 1;
+                    } else {
+                        read_this_turn = true;
+                    }
+                }
                 // What the end of the input was to the multiplexer, ahead of
                 // any GOAWAY of ours.
                 events.term = conn.term;
@@ -459,8 +475,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 }
             }
             flush_counts(&shared, session.frontend, &link);
-            let reading =
-                !closed && demux.buffer.len() < limit && link.borrow().phase < Phase::Error;
+            let reading = !closed
+                && !read_this_turn
+                && demux.buffer.len() < limit
+                && link.borrow().phase < Phase::Error;
             let writing = written < output.len();
             demux
                 .buffer
@@ -473,7 +491,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
                 () = wake.notified() => Event::Woken,
                 // Frames are left over: the rest of the thread gets a turn first.
-                () = yield_now(), if events.yielded => Event::Woken,
+                () = yield_now(), if events.yielded && !read_this_turn => Event::Woken,
+                () = back_of_queue(), if read_this_turn => Event::Turn,
                 read = limited.read_buf(&mut demux.buffer), if reading => {
                     if read.is_err() {
                         link.borrow_mut().broken = true;
@@ -497,7 +516,14 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     let mut conn = link.borrow_mut();
                     conn.goaway_failed |= conn.err_pending;
                 }
-                Event::Read(_) => looks = true,
+                Event::Read(_) => {
+                    looks = true;
+                    just_read = true;
+                }
+                Event::Turn => {
+                    read_this_turn = false;
+                    extra_reads = EXTRA_READS;
+                }
                 Event::Woken => {}
                 // The channel goes with the process.
                 Event::Stopping(open) => {
@@ -611,6 +637,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
         }
     }
 }
+
+/// The reads beyond the first one of a turn.
+const EXTRA_READS: u32 = 12;
 
 /// `idle-ping` of the `bind` line the session came in by.
 fn bind_ping(shared: &Shared, session: &Session) -> Ping {

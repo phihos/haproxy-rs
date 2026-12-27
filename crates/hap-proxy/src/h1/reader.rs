@@ -2,7 +2,9 @@
 //! is full, so a slow peer holds the other back.
 
 use crate::h1::Glitched;
+use std::future::poll_fn;
 use std::io;
+use std::task::Poll;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -35,6 +37,9 @@ pub struct Reader<R> {
     most: usize,
     /// Bytes taken from the front since the buffer was last empty.
     taken: usize,
+    /// The last read took about all there was room for, so more is likely
+    /// there: the next one waits for its turn.
+    busy: bool,
     /// The error of the system which a read ended with.
     errno: Option<i32>,
     /// A read has found that the peer sends nothing more.
@@ -53,6 +58,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             capacity,
             most: capacity,
             taken: 0,
+            busy: false,
             errno: None,
             ended: false,
             glitched: Glitched::Tolerated,
@@ -115,6 +121,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 
     /// Reads once into the free room of the buffer and returns how much came.
     /// Cancelling it loses nothing.
+    ///
+    /// C reads once for each wakeup of a connection (`h1_io_cb`). After a read
+    /// which filled most of its room, the other tasks of the thread get their
+    /// turn and the sockets are looked at before the next one.
     pub async fn fill(&mut self) -> Result<usize, ReadError> {
         if self.glitched == Glitched::Fails {
             return Err(ReadError::Failed);
@@ -128,6 +138,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             // The parser refuses a full buffer it cannot use; wait for ever
             // rather than spin.
             std::future::pending::<()>().await;
+        }
+        if self.busy {
+            back_of_queue().await;
+            self.busy = false;
         }
         let rest = self.buffer.len();
         self.buffer.reserve(room.min(self.capacity));
@@ -143,6 +157,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                     self.taken = 0;
                 }
                 self.heard = Instant::now();
+                self.busy = n > room / 2;
                 Ok(n)
             }
             Err(error) => {
@@ -166,6 +181,23 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             None => self.fill().await,
         }
     }
+}
+
+/// Lets what else is ready run: the calling task goes to the end of its
+/// thread's queue. The runtime looks at the sockets every 61 tasks, so this does
+/// not wait for a turn of the poller as `yield_now` does, which would cost a
+/// system call for each buffer of a lone transfer.
+pub(crate) async fn back_of_queue() {
+    let mut waited = false;
+    poll_fn(|context| {
+        if waited {
+            return Poll::Ready(());
+        }
+        waited = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
 }
 
 /// Writes all of `data`, failing when the peer takes nothing for `inactivity`.

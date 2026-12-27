@@ -11,6 +11,7 @@ pub use encode::{Exchange, Modes, Want, WriteError, Writer};
 pub(crate) use front::unread;
 pub use front::{Front, Refused};
 pub(crate) use reader::BUFFER_HEADER;
+pub(crate) use reader::back_of_queue;
 pub use reader::{ReadError, Reader, write_all};
 
 use crate::filters::load;

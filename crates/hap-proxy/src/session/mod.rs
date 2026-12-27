@@ -24,6 +24,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::cli::errors as show_errors;
 use crate::errors;
+use crate::h1::back_of_queue;
 use crate::h1::{
     Front, GlitchLimit, Glitched, ReadError, Reader, Refused, client_modes, client_violations,
     write_all,
@@ -858,11 +859,13 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             }
         }
         first = false;
-        // A client which sends its next request at once would otherwise keep
-        // the thread; C queues the connection behind what is ready, where
-        // other connections may have been sent to. A turn of the poller after
-        // every request would cost too much.
-        if RESUMED.get().elapsed() >= LONG_HELD {
+        // C makes a stream of each request, which waits its turn in the run
+        // queue: a request which is here already is served behind what else
+        // is ready. So is one which follows at once, after a while, as a turn
+        // of the poller after every request would cost too much.
+        if !front.reader.buffer.is_empty() {
+            back_of_queue().await;
+        } else if RESUMED.get().elapsed() >= LONG_HELD {
             tokio::task::yield_now().await;
         }
         session.accepted = now();
