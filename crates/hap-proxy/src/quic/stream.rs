@@ -45,7 +45,6 @@ struct Sent {
     tunnel: bool,
     /// Its length is told by its end (`HTX_SL_F_XFER_LEN` unset).
     unknown_length: bool,
-    status: u16,
 }
 
 struct H3Client {
@@ -403,7 +402,6 @@ impl H3Response<'_> {
         self.sent.any = true;
         if !interim {
             self.sent.head = true;
-            self.sent.status = status;
             self.sent.unknown_length = unknown_length;
             self.sent.tunnel = tunnel;
             self.sent.done = end;
@@ -419,8 +417,10 @@ impl H3Response<'_> {
     }
 
     /// Whether what is sent after the head is thrown away.
+    /// Unlike HTTP/1 and 2, C's `h3_resp_data_send()` sends what there is
+    /// behind a 204 or 304.
     fn bodyless(&self) -> bool {
-        self.method == Method::Head || matches!(self.sent.status, 204 | 304)
+        self.method == Method::Head
     }
 }
 
