@@ -638,6 +638,7 @@ CASES = {
     ],
     "general": [
         cli("show version\n"),
+        cli("echo" + " a" * 70 + "\n"),
         cli("show env HAPROXY_LOCALPEER;show env NOPE;show env HAPROXY_LOC\n"),
         cli("show cli sockets\n"),
         cli("show anon;set anon on 5;show anon;set anon off;show anon\n"),
@@ -842,7 +843,11 @@ LOOK = [
 # `wait` with every end it has: expired, interrupted by the client's end unless `-u`, done.
 CASES["wait"] = [
     ("hold",),
+    cli("wait 1ms srv-removable be/s1\n"),
     cli("disable server be/s1\n"),
+    ("waiting", b"wait -u 10s srv-removable be/s1\n"),
+    cli("kill unintr\n"),
+    ("waited",),
     cli("wait 200ms srv-removable be/s1\n", shut=False),
     cli("wait 5s srv-removable be/s1\n"),
     cli("wait -u 200ms srv-removable be/s1\n"),
@@ -1180,6 +1185,14 @@ def run_group(binary, ports, steps, bufsize=16384, config=CONFIG):
                 held.sendall(b"GET /hold HTTP/1.1\r\nhost: a\r\n\r\n")
                 time.sleep(0.2)
                 continue
+            elif step[0] == "waiting":
+                # A command which is left to wait while the next steps run.
+                waiting = run.kept["waiting"] = run.connect("adm")
+                waiting.sendall(step[1])
+                time.sleep(0.2)
+                continue
+            elif step[0] == "waited":
+                out, label = run.kept["waiting"].recv(65536).decode("latin1"), "the waiting command"
             elif step[0] == "keep":
                 out = run.keep(*step[1:])
                 label = " ".join(step)
