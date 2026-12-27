@@ -141,7 +141,16 @@ fn handshake(
     client: &Client,
     sni: Option<&[u8]>,
 ) -> Result<HandshakeKind, rustls::Error> {
-    let connect = client.connect(sni);
+    handshake_on(0, server, client, sni)
+}
+
+fn handshake_on(
+    thread: usize,
+    server: &Arc<ServerConfig>,
+    client: &Client,
+    sni: Option<&[u8]>,
+) -> Result<HandshakeKind, rustls::Error> {
+    let connect = client.connect(thread, sni);
     let mut near = ClientConnection::new(connect.config.clone(), connect.name.clone())?;
     let mut far = ServerConnection::new(server.clone())?;
     let pipe = |from: &mut dyn FnMut(&mut dyn Write) -> io::Result<usize>| {
@@ -184,6 +193,22 @@ fn a_session_is_taken_up_only_for_the_name_it_was_made_with() {
         assert_eq!(kind(b"b.w.example"), HandshakeKind::Full);
         // Only the last one is kept.
         assert_eq!(kind(b"a.example"), HandshakeKind::Full);
+    }
+}
+
+#[test]
+fn a_thread_without_a_session_takes_that_of_the_first_one() {
+    let ca = ca();
+    for tls13 in [false, true] {
+        let config = server();
+        let client = client(&ca, None, true, tls13);
+        let name = Some(b"a.example".as_slice());
+        let kind = |thread| handshake_on(thread, &config, &client, name).expect("handshake");
+        assert_eq!(kind(0), HandshakeKind::Full);
+        assert_eq!(kind(1), HandshakeKind::Resumed);
+        // rustls takes a session up again only with the verifier it was made
+        // with, which the threads share.
+        assert_eq!(kind(2), HandshakeKind::Resumed);
     }
 }
 
