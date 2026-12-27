@@ -123,7 +123,8 @@ pub(crate) fn start_purge(shared: &Arc<Shared>) {
     }
 }
 
-/// Once the soft stop has stopped the proxy and no `peers` section holds its
+/// Once the soft stop has stopped the proxy, or `shutdown frontend` has during
+/// its `grace`, and no `peers` section holds its
 /// table for the new process, the entries nobody holds are dropped, those
 /// held once they are released, looking every second. Once the table is empty
 /// it is left alone, also if a stream which goes on fills it again, and a
@@ -131,14 +132,26 @@ pub(crate) fn start_purge(shared: &Arc<Shared>) {
 /// C: proxy.c: manage_proxy
 async fn purge(shared: Arc<Shared>, proxy: usize, table: Arc<Table>) {
     let mut changes = shared.state.subscribe();
-    while !shared.stops_proxies() {
+    // Whether `shutdown frontend` has stopped it before the process was
+    // told to stop, which C is not told twice.
+    let mut stopped_before = false;
+    loop {
+        let stopped = shared.states[proxy].status() == Status::Stopped;
+        if !shared.stopping() {
+            stopped_before = stopped;
+        } else if stopped && !stopped_before {
+            // `shutdown frontend` during `grace` wakes it at once.
+            break;
+        }
+        if shared.stops_proxies() {
+            if stopped {
+                return;
+            }
+            break;
+        }
         if changes.changed().await.is_err() {
             return;
         }
-    }
-    // `shutdown frontend` has stopped it before, which is not told twice.
-    if shared.states[proxy].status() == Status::Stopped {
-        return;
     }
     // The first look comes before the sections learn of the stop.
     if table.used() != 0 && shared.peers.shares(&table) {
