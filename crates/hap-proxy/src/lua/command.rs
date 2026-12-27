@@ -65,6 +65,8 @@ pub(crate) struct Connection<'a, R, W> {
     pub limit: Option<Duration>,
     /// The connection among the streams.
     pub entry: &'a Arc<Entry>,
+    /// What asks the system about the socket.
+    pub probe: &'a hap_net::Probe,
     /// The variables of its stream.
     pub vars: &'a mut CliVars,
 }
@@ -155,6 +157,7 @@ where
         size,
         limit,
         entry,
+        probe,
         vars,
     } = connection;
     let waker = Arc::new(Waker::default());
@@ -180,6 +183,7 @@ where
                 stream: Some(CliStream {
                     shared,
                     entry,
+                    probe,
                     vars: &mut *vars,
                 }),
             };

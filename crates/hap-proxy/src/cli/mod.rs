@@ -131,6 +131,8 @@ async fn serve(
     let mut client = Client::new(shared, bind);
     client.stream = Some(entry.clone());
     let mut input = Input::new(bufsize, max_payload);
+    let mut transport = transport;
+    let probe = transport.probe();
     let (mut reader, mut writer) = tokio::io::split(transport);
     let mut buffer = Vec::new();
     // Those of the stream, for the commands of scripts.
@@ -230,6 +232,7 @@ async fn serve(
                                 size: bufsize,
                                 limit: client.timeout,
                                 entry: &entry,
+                                probe: &probe,
                                 vars: &mut variables,
                             };
                             let done = crate::lua::command::run(&client.shared, found, connection);

@@ -191,7 +191,8 @@ fn counter(smp: &mut Sample, ctx: &mut dyn Context, what: ConnInfo) -> bool {
 
 /// `smp_fetch_src_is_local` and its siblings.
 fn local(smp: &mut Sample, ctx: &mut dyn Context, addr: Option<SocketAddr>) -> bool {
-    let local = addr.and_then(|a| ctx.is_local(a.ip()));
+    // A connection without an address of IP is over a UNIX socket, which C counts as local.
+    let local = addr.map_or(Some(true), |a| ctx.is_local(a.ip()));
     boolean(smp, local)
 }
 

@@ -200,7 +200,8 @@ fn thread(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn tgroup(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    smp.set_sint(ctx.thread().1);
+    // C counts its groups from 1 and answers from 0.
+    smp.set_sint(ctx.thread().1 - 1);
     true
 }
 

@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use hap_config::proxy::Caps;
+use hap_core::term_events::TermLog;
 use hap_lua::api::{OwnProxy, Reply, Scalar, Txn};
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarDesc, VarLimits, VarScopes, Vars, cond};
 use hap_sample::{
-    Addresses, ConnectionError, Context, LocalTime, Measure, Mux, Names, Objects, ProxyValue,
-    ServerValue,
+    Addresses, ConnInfo, ConnectionError, Context, LocalTime, Measure, Mux, Names, Objects,
+    ProxyValue, ServerValue,
 };
 use hap_stick::Table;
 
@@ -43,6 +44,7 @@ impl Default for CliVars {
 pub(crate) struct CliStream<'a> {
     pub shared: &'a Arc<Shared>,
     pub entry: &'a Arc<Entry>,
+    pub probe: &'a hap_net::Probe,
     pub vars: &'a mut CliVars,
 }
 
@@ -126,6 +128,19 @@ impl Context for CliStream<'_> {
             source: self.entry.identity.source,
             destination: self.entry.identity.destination,
         }
+    }
+
+    fn connection_info(&self, server: bool, what: ConnInfo) -> Option<i64> {
+        if server {
+            return None;
+        }
+        crate::stream::context::tcp_figure(self.probe.clone(), what)
+    }
+
+    /// Nothing is noted for this connection.
+    fn term_events(&self) -> Option<[Option<TermLog>; 7]> {
+        let none = Some(TermLog::default());
+        Some([none, none, none, none, none, None, None])
     }
 
     fn is_local(&self, addr: std::net::IpAddr) -> Option<bool> {

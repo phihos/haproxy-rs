@@ -428,17 +428,7 @@ impl hap_sample::Context for Stream<'_> {
             }
             self.session.probe.clone()
         };
-        let info = probe?.tcp_info()?;
-        Some(i64::from(match what {
-            ConnInfo::Rtt => info.rtt,
-            ConnInfo::RttVar => info.rttvar,
-            ConnInfo::Unacked => info.unacked,
-            ConnInfo::Sacked => info.sacked,
-            ConnInfo::Lost => info.lost,
-            ConnInfo::Retrans => info.retrans,
-            ConnInfo::Fackets => info.fackets,
-            ConnInfo::Reordering => info.reordering,
-        }))
+        tcp_figure(probe?, what)
     }
 
     fn mux(&self, server: bool) -> Option<Option<Mux>> {
@@ -927,4 +917,19 @@ pub fn utc(seconds: i64) -> LocalTime {
         offset: 0,
         zone: "UTC".to_string(),
     }
+}
+
+/// The field of `TCP_INFO` which `fc_rtt` and its siblings ask for.
+pub(crate) fn tcp_figure(probe: hap_net::Probe, what: ConnInfo) -> Option<i64> {
+    let info = probe.tcp_info()?;
+    Some(i64::from(match what {
+        ConnInfo::Rtt => info.rtt,
+        ConnInfo::RttVar => info.rttvar,
+        ConnInfo::Unacked => info.unacked,
+        ConnInfo::Sacked => info.sacked,
+        ConnInfo::Lost => info.lost,
+        ConnInfo::Retrans => info.retrans,
+        ConnInfo::Fackets => info.fackets,
+        ConnInfo::Reordering => info.reordering,
+    }))
 }
