@@ -1,5 +1,5 @@
 title = "Peers: lessons in the middle of a burst, and what was not measured"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = ["peers-rest"]
 touches = ["crates/hap-proxy/src/peers/", "crates/hap-stick/src/"]
