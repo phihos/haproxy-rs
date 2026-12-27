@@ -2,7 +2,7 @@ title = "show sess with every value C shows, and every kind of session"
 status = "ready"
 priority = 10
 depends_on = ["cli-dumps-rest", "stream-details-rest"]
-touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/log/receive.rs", "crates/haproxy/src/master/"]
+touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/log/", "crates/haproxy/src/master/"]
 subsystems = []
 vtc = []
 details = """
@@ -12,4 +12,5 @@ C: stream.c, the short form in cli_io_handler_dump_sess (near line 4300), the fu
 2. Full form: stream flags, conn_et, srv_conn, pend_pos, waiting, the p_con/p_stc/p_req/p_res/p_prp line; txn->flags, req.f, rsp.f; each side's ioto, endp, sub, in, out, rto, wto, iobuf; the mux lines (H1, H2, FCGI, QUIC) and co0/co1 (ctrl, xprt, mux, target, fd state); channels: tofwd, an_exp, `o p i size`, the HTX line. `show fd` names no mux in ours. Pointers and such inner values need only the same shape; values an operator reads (flags, states, times, sizes) are to be C's.
 3. Sessions which are missing: an inbound log-forward connection (`fe=lf be=<NONE> srv=<none>`, mode=syslog), peers inbound (`fe=a be=a`) and outbound (`proto=?`, `frontend=a (id=4294967295 mode=peers) ... server=b (id=0)`), those of the internal HTTP client. Every reader of Identity.frontend takes it for the index of a proxy: check each.
 Left by cli-last: with `mcli-debug-mode on`, `show info` of the master gives CumConns, CumReq, CumStreams and Tasks as 0; C counts the connections and commands of the master's command line (3 and 5 after two connections, 17 and 35 later; those to workers do not add). Our files: crates/haproxy/src/master/debug.rs and session.rs. `show sess all` and `show fd` there list the client itself in C and nothing in ours.
+Left by config-rest: the connection to a server of a `mode log` proxy is an applet with a stream in C (src/sink.c: sink_forward_session_init()): it shows as `<SINKFWD>` in `show sess`, counts in the server's statistics, and `timeout server` closes it, after which it is made anew. Ours is a task (crates/hap-proxy/src/log/forward.rs). With `timeout server 1s` over 3 s C has stot 2 and scur 0, ours stot 1 and scur 1.
 """
