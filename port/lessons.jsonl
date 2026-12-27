@@ -155,3 +155,4 @@
 {"item": "lua-last", "refusals": {"clippy failed": 1, "formatting differs": 1}, "lesson": "let every verdict run in every rule set and compare the counters: an ignored verdict looks like an accepted one"}
 {"item": "silent-settings", "refusals": {}, "lesson": "refusing the start is for settings whose absence somebody would notice: ask who could tell before refusing"}
 {"item": "acme-rest", "refusals": {}, "lesson": "a pattern which stands for several messages needs each of them seen: run the named cases on the reference and search for every text"}
+{"item": "sample-fastcgi-filters", "refusals": {}, "lesson": "the generator's own races were half of the noise: run C against itself first and correct the script before the proxy"}

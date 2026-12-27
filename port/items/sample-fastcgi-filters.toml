@@ -1,5 +1,5 @@
 title = "What the runtime sample shows of FastCGI and filters"
-status = "active"
+status = "done"
 priority = 4
 depends_on = []
 touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/filters/", "crates/hap-http/src/fcgi/", "crates/hap-proxy/src/tcp/filtering.rs"]
