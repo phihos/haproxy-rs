@@ -439,10 +439,14 @@ def drawn(seed, count):
         return how
 
     def hello():
-        return r.choice(["ok"] * 12 + ["never", "close", ("late", 0.2), ("split", 1), ("kv", {"vsn": "2.1"}),
+        bad = r.choice(["never", "close", ("late", 0.2), ("split", 1), ("kv", {"vsn": "2.1"}),
                         ("kv", {"vsn": "1.0"}), ("kv", {"size": r.choice([255, 256, 1000, 16381])}),
                         ("kv", {"caps": r.choice(["", "async", "pipelining, fragmentation"])}),
                         ("kv", {"drop": (r.choice(["version", "max-frame-size", "capabilities"]),)})])
+        # Most cases get as far as a `NOTIFY`: an odd `HELLO` is rare, and often only the first connection's.
+        if r.random() < 0.75:
+            return "ok"
+        return [bad, "ok"] if r.random() < 0.5 else bad
 
     events = ["on-frontend-http-request", "on-frontend-http-request", "on-backend-http-request",
               "on-http-response", "on-client-session", "on-server-session", "on-switching-rules"]

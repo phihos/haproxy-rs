@@ -607,6 +607,8 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
     let mut shutting = false;
     // A frame has closed it, and only its time is left.
     let mut held = false;
+    // What is to be written has had to wait for the socket.
+    let mut blocked = false;
     loop {
         let (deadline, done, writing) = {
             let mut state = conn.state.borrow_mut();
@@ -630,7 +632,11 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
             // The buffers of a held one are gone.
             read = reader.read(scratch.get_mut(..room).unwrap_or_default()), if room > 0 && !held => Woken::Read(read),
             written = poll_fn(|context| match conn.state.borrow().out.front() {
-                Some(head) => Pin::new(&mut writer).poll_write(context, head),
+                Some(head) => {
+                    let written = Pin::new(&mut writer).poll_write(context, head);
+                    blocked |= written.is_pending();
+                    written
+                }
                 None => Poll::Pending,
             }), if writing => Woken::Written(written),
             () = poll_fn(|context| {
@@ -647,7 +653,20 @@ async fn run(conn: Rc<Conn>, transport: Transport) {
                 }
             } => Woken::Expired,
         };
-        if matches!(woken, Woken::Read(_) | Woken::Written(_)) {
+        // C: spop_snd_buf writes at once what the socket takes and no
+        // `spop_process` follows, so the time stands; only what is written
+        // later, from spop_io_cb, clears it as what is read does.
+        let clears = match &woken {
+            Woken::Read(_) => true,
+            Woken::Written(written) => {
+                let waited = blocked;
+                let left = conn.state.borrow().out.front().map_or(0, Vec::len);
+                blocked = matches!(written, Ok(written) if *written < left);
+                waited
+            }
+            _ => false,
+        };
+        if clears {
             let mut state = conn.state.borrow_mut();
             if !state.slots.is_empty() {
                 state.deadline = None;
