@@ -402,7 +402,11 @@ pub(super) async fn forward<C: Client>(
                 let (mut reading, _) = client.split();
                 tokio::select! {
                     () = reading.gone(None) => {}
-                    () = async { while reader.fill().await.is_ok() {} } => {}
+                    // `timeout server` still runs: the response is not all there.
+                    () = async {
+                        let limit = progress.server_timeout.get().unwrap_or(std::time::Duration::MAX);
+                        while matches!(tokio::time::timeout(limit, reader.fill()).await, Ok(Ok(_))) {}
+                    } => {}
                 }
             } else if !stream.until_close || unsent {
                 client.split().0.gone(None).await;

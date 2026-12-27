@@ -177,6 +177,15 @@ What C does that looks like a bug and is kept: `applet.length` is 0; `AppletTCP:
 drops what it had gathered when the time runs out with nothing new; `txn.f:path()` and other fetches of the buffers
 raise in a service; `use-service` ends the rules like `allow`, and a frontend's service gets no backend.
 
+`scripts/response_verdicts.py` shows what the client gets when a response rule says `act.ABORT`, `act.DONE` or
+waits while the server closes or resets, with and without a filter on the stream: run the reference twice and ours
+side by side. A server which closes at once after sending races the rule in C: give it 50 ms. With any filter on
+the stream C's verdicts differ (the filters' end analyser stops the plain forwarding).
+
+Stream messages (`core.Info` in an action or a filter's `new`) reach stderr only in part: give the proxy a `log`
+line. A filter of an HTTP proxy is attached only with `flags = filter.FLT_CFG_FL_HTX`, else nothing is called and
+nothing is said.
+
 `scripts/tcp_service_end.py` diffs the termination state of TCP services against what the client sends and when.
 To see what C's applet holds at each call and why a stream ends, start the reference with
 `-dt "applet:developer:clean,stream:developer:clean"`: `appctx_snd_buf` marks the data which reached the applet.
