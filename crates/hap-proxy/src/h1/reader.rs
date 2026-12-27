@@ -160,18 +160,6 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             None => self.fill().await,
         }
     }
-
-    /// Takes in what has already arrived and forgets it, so that closing does
-    /// not reset the connection before the peer has read the response.
-    pub async fn drain(&mut self) {
-        let mut scratch = [0; 4096];
-        for _ in 0..16 {
-            match timeout(Duration::ZERO, self.io.read(&mut scratch)).await {
-                Ok(Ok(n)) if n > 0 => {}
-                _ => break,
-            }
-        }
-    }
 }
 
 /// Writes all of `data`, failing when the peer takes nothing for `inactivity`.
