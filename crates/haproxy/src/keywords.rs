@@ -217,9 +217,7 @@ fn converters(lua: Option<&States>) -> String {
 /// The fetches, each with the places it may be used at.
 fn fetches(lua: Option<&States>) -> String {
     let scripts = lua.map_or(&[][..], |states| states.keywords().fetches());
-    let mut fetches: Vec<_> = samples::fetches()
-        .chain(scripts.iter().copied())
-        .collect();
+    let mut fetches: Vec<_> = samples::fetches().chain(scripts.iter().copied()).collect();
     fetches.sort_unstable_by_key(|f| f.name);
     let mut text = checkpoint_header();
     for fetch in fetches {

@@ -5,6 +5,8 @@
 
 use std::fmt::Write as _;
 
+use hap_http::message::{LineFlags, RequestLine};
+
 use crate::args::{Arg, Args};
 use crate::context::{Context, Direction, MuxKind};
 use crate::sample::{Sample, flag};
@@ -66,6 +68,7 @@ pub(super) fn debug_str(
 
 /// What is known of one side of the stream.
 struct Side {
+    server: bool,
     id: i64,
     streams: u32,
     method: &'static str,
@@ -84,7 +87,12 @@ impl Side {
     fn of(ctx: &mut dyn Context, server: bool, streams: u32) -> Side {
         let id = ctx.mux_stream(server).flatten().unwrap_or(0);
         let method = known_method(ctx.transaction_method().flatten());
-        let request = ctx.message(Direction::Request).is_none_or(|m| m.eom());
+        // A head which has gone on is no longer here to say what follows it;
+        // then the request counts as read.
+        let request = ctx.message(Direction::Request).is_none_or(|m| {
+            let bodyless = |line: &RequestLine| line.flags.has(LineFlags::BODYLESS);
+            m.eom() || m.request_line().is_none_or(bodyless)
+        });
         let response = ctx.message(Direction::Response).map(|m| m.eom());
         // The client's multiplexer has no status before it sends the response.
         let status = if server { ctx.server_status() } else { None };
@@ -116,6 +124,7 @@ impl Side {
             text
         });
         Side {
+            server,
             id,
             streams,
             method,
@@ -154,7 +163,7 @@ impl Side {
             ),
             MuxKind::Quic | MuxKind::Qmux => {
                 let buffers = if kind == MuxKind::Quic {
-                    " buf=0(0)/0"
+                    "  buf=0(0)/0"
                 } else {
                     ""
                 };
@@ -209,9 +218,10 @@ impl Side {
                 } else {
                     ("", "")
                 };
+                let end = if self.server { 'B' } else { 'F' };
                 write!(
                     out,
-                    " qcc=(nil)(F){qc} .st=INIT .sc={streams} .hreq={streams} .flg=0x0000 \
+                    " qcc=(nil)({end}){qc} .st=INIT .sc={streams} .hreq={streams} .flg=0x0000 \
                      .evts={mux} .tx=0 0/0{window}"
                 )
             }
@@ -271,7 +281,10 @@ mod tests {
         );
         let all = asked(h1, 0).expect("all");
         assert!(all.starts_with(" h1s=(nil) ") && all.contains(" h1c.flg=0x0 "));
-        assert_eq!(asked(Some(MuxKind::Quic), 4).as_deref(), Some(" qc.wnd=0/0"));
+        assert_eq!(
+            asked(Some(MuxKind::Quic), 4).as_deref(),
+            Some(" qc.wnd=0/0")
+        );
         assert_eq!(asked(None, 0), None);
     }
 }
