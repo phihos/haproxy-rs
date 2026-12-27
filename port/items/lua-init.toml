@@ -1,5 +1,5 @@
 title = "Lua: what register_init may do"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["lua-rest"]
 touches = ["crates/haproxy/src/startup.rs", "crates/hap-proxy/src/lib.rs", "crates/hap-proxy/src/lua/"]
