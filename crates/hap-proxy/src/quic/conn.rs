@@ -36,7 +36,10 @@ use super::host::Host;
 use super::qmux::Wire;
 use super::stream::{self, Sending};
 use super::streams::{App, Head, Timeouts};
-use super::{BURST, DATAGRAM_LIMIT, Datagram, Frontend, Listener, Listening, tx_memory};
+use super::{
+    BURST, DATAGRAM_LIMIT, Datagram, Frontend, Listener, Listening, next_change, set_alarm,
+    tx_memory,
+};
 use crate::filters::load;
 use crate::h2::within;
 use crate::listener::{self, Admitted, Reserved, Socket};
@@ -863,13 +866,21 @@ pub(super) async fn run(
         new,
     };
     let source: Option<IpAddr> = task.new.destination.map(|a| a.ip());
-    let mut state = shared.state.subscribe();
+    // Kept from turn to turn: making them anew would register each with the
+    // runtime, or with all threads, once for every datagram.
+    let changed = next_change(shared.state.subscribe());
+    tokio::pin!(changed);
     let mut watching = true;
+    let alarm = sleep_until(Instant::now());
+    tokio::pin!(alarm);
     loop {
-        // Registered before looking, so that no release is missed.
+        // Registered before looking, so that no release is missed; only a
+        // connection which is not accepted yet may wait for one.
         let released = shared.released.notified();
         tokio::pin!(released);
-        released.as_mut().enable();
+        if task.link.borrow().app.is_none() {
+            released.as_mut().enable();
+        }
         let Some(turn) = task.turn() else {
             break;
         };
@@ -907,7 +918,7 @@ pub(super) async fn run(
         {
             break;
         }
-        let deadline = turn.deadline;
+        let armed = set_alarm(alarm.as_mut(), turn.deadline);
         tokio::select! {
             biased;
             datagram = inbox.recv() => {
@@ -932,13 +943,11 @@ pub(super) async fn run(
             }
             () = wake.notified() => {}
             () = &mut released, if task.full => {}
-            changed = state.changed(), if watching => watching = changed.is_ok(),
-            () = async {
-                match deadline {
-                    Some(at) => sleep_until(at).await,
-                    None => std::future::pending().await,
-                }
-            } => {}
+            (state, alive) = &mut changed, if watching => {
+                watching = alive;
+                changed.set(next_change(state));
+            }
+            () = &mut alarm, if armed => {}
         }
     }
     task.forget();

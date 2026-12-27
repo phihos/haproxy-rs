@@ -123,12 +123,31 @@ impl Outgoing<'_> {
         }
     }
 
+    /// The bytes [`Self::header`] writes.
+    fn header_length(&self) -> usize {
+        match self.head {
+            Head::Long {
+                packet_type,
+                dcid,
+                scid,
+                token,
+                ..
+            } => {
+                let token = if packet_type == PacketType::Initial {
+                    varint::size(token.len() as u64) + token.len()
+                } else {
+                    0
+                };
+                7 + dcid.len() + scid.len() + token
+            }
+            Head::Short { dcid, .. } => 1 + dcid.len(),
+        }
+    }
+
     /// The bytes of frames which a packet of at most `room` bytes can take.
     pub fn frame_room(&self, room: usize) -> usize {
         let number = packet_number_length(self.packet_number, self.largest_acked);
-        let mut header = Vec::new();
-        self.header(number, &mut header);
-        let left = room.saturating_sub(header.len() + TAG);
+        let left = room.saturating_sub(self.header_length() + TAG);
         let field = match self.head {
             Head::Long { .. } => varint::size(left as u64),
             Head::Short { .. } => 0,
@@ -207,5 +226,42 @@ impl Outgoing<'_> {
         keys.header_key()
             .encrypt_in_place(&sample, first, field)
             .ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_header_is_measured_as_it_is_written() {
+        let (dcid, scid) = (Cid::default(), Cid::new(&[7; 9]).expect("a CID"));
+        let token = [1; 70];
+        let long = |packet_type, token| Head::Long {
+            packet_type,
+            version: Version::V1,
+            dcid: &dcid,
+            scid: &scid,
+            token,
+        };
+        for head in [
+            long(PacketType::Initial, &token[..]),
+            long(PacketType::Initial, &[]),
+            long(PacketType::Handshake, &[]),
+            Head::Short {
+                dcid: &scid,
+                spin: true,
+                key_phase: false,
+            },
+        ] {
+            let outgoing = Outgoing {
+                head,
+                packet_number: 1,
+                largest_acked: None,
+            };
+            let mut header = Vec::new();
+            outgoing.header(1, &mut header);
+            assert_eq!(outgoing.header_length(), header.len());
+        }
     }
 }

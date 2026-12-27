@@ -525,6 +525,19 @@ pub(super) async fn serve(
     link: Link,
     head: Head,
     shared: Arc<Shared>,
+    session: Session,
+    sending: Sending,
+) {
+    // The future of a stream is some 26 kB. The task is made with a small one,
+    // so that the large one is built once, in its place on the heap, and not
+    // copied on the way there.
+    Box::pin(run(link, head, shared, session, sending)).await;
+}
+
+async fn run(
+    link: Link,
+    head: Head,
+    shared: Arc<Shared>,
     mut session: Session,
     sending: Sending,
 ) {

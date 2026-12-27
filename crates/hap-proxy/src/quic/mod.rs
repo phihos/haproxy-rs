@@ -44,9 +44,11 @@ use hap_sample::ConnInfo;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
 
 use hap_config::global::Global;
 use hap_core::freq::FreqCtr;
@@ -55,8 +57,9 @@ use hap_quic::connection::accept::{self, Decision, Load, Verdict};
 use hap_quic::recovery::TxMemory;
 use hap_quic::{Cid, ClusterSecret};
 use parking_lot::Mutex;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::{spawn_local, yield_now};
+use tokio::time::{Instant, Sleep};
 
 use crate::Owner;
 use crate::listener::{self, Socket};
@@ -158,6 +161,26 @@ impl Quic {
     pub(crate) fn committed(&self, group: usize) -> Arc<AtomicU32> {
         self.committed.lock().entry(group).or_default().clone()
     }
+}
+
+/// Waits for the process's state to change. `false` once it cannot any more.
+/// The receiver is handed back, so that one future serves until a change.
+async fn next_change(mut state: watch::Receiver<State>) -> (watch::Receiver<State>, bool) {
+    let alive = state.changed().await.is_ok();
+    (state, alive)
+}
+
+/// Sets `alarm` to `deadline`; `false` if there is none. One which is set for
+/// the same millisecond is left alone: the timers count no finer.
+fn set_alarm(alarm: Pin<&mut Sleep>, deadline: Option<Instant>) -> bool {
+    let Some(at) = deadline else {
+        return false;
+    };
+    let set = alarm.deadline();
+    if at < set || at > set + Duration::from_millis(1) {
+        alarm.reset(at);
+    }
+    true
 }
 
 /// The memory counter of the calling thread's congestion windows.

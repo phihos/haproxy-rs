@@ -233,7 +233,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 break;
             }
             let end = may.map_or(self.mtu, |may| may.min(self.mtu)) as usize;
-            let mut datagram = Vec::new();
+            let mut datagram = Vec::with_capacity(end);
             let mut packets: Vec<Built<S::Record>> = Vec::new();
             let mut pad = false;
             let mut stop = false;
@@ -387,7 +387,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         }
         let mut payload = Payload {
             room: outgoing.frame_room(available),
-            bytes: Vec::new(),
+            bytes: Vec::with_capacity(outgoing.frame_room(available)),
             frames: Vec::new(),
             eliciting: false,
         };

@@ -1,6 +1,7 @@
 //! Sockets of datagrams, with the local address each one came to: what
 //! `quic_sock.c` needs of the system.
 
+use std::cell::RefCell;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -15,6 +16,12 @@ use tokio::net::{UdpSocket, UnixDatagram};
 use crate::connect::PortLease;
 use crate::listen::{BindOptions, Receiver};
 use crate::sys;
+
+thread_local! {
+    /// Room for what comes with a datagram, kept from one call to the next.
+    static CONTROL: RefCell<Vec<u8>> =
+        RefCell::new(nix::cmsg_space!(libc::in_pktinfo, libc::in6_pktinfo));
+}
 
 /// What there is to receive: data, or an error.
 const RECEIVE: Interest = Interest::READABLE.add(Interest::ERROR);
@@ -157,29 +164,30 @@ impl Datagrams {
     /// there is none to read now.
     pub fn try_receive(&self, buffer: &mut [u8]) -> io::Result<Option<Received>> {
         let read = self.socket.try_io(Interest::READABLE, || {
-            let mut control = nix::cmsg_space!(libc::in_pktinfo, libc::in6_pktinfo);
-            let mut iov = [IoSliceMut::new(buffer)];
-            let message = recvmsg::<SockaddrStorage>(
-                self.socket.as_raw_fd(),
-                &mut iov,
-                Some(&mut control),
-                MsgFlags::empty(),
-            )?;
-            let mut to = None;
-            for item in message.cmsgs().into_iter().flatten() {
-                match item {
-                    ControlMessageOwned::Ipv4PacketInfo(info) => {
-                        let bits = u32::from_be(info.ipi_addr.s_addr);
-                        to = Some(IpAddr::V4(Ipv4Addr::from(bits)));
+            CONTROL.with_borrow_mut(|control| {
+                let mut iov = [IoSliceMut::new(buffer)];
+                let message = recvmsg::<SockaddrStorage>(
+                    self.socket.as_raw_fd(),
+                    &mut iov,
+                    Some(control),
+                    MsgFlags::empty(),
+                )?;
+                let mut to = None;
+                for item in message.cmsgs().into_iter().flatten() {
+                    match item {
+                        ControlMessageOwned::Ipv4PacketInfo(info) => {
+                            let bits = u32::from_be(info.ipi_addr.s_addr);
+                            to = Some(IpAddr::V4(Ipv4Addr::from(bits)));
+                        }
+                        ControlMessageOwned::Ipv6PacketInfo(info) => {
+                            to = Some(IpAddr::V6(Ipv6Addr::from(info.ipi6_addr.s6_addr)));
+                        }
+                        _ => {}
                     }
-                    ControlMessageOwned::Ipv6PacketInfo(info) => {
-                        to = Some(IpAddr::V6(Ipv6Addr::from(info.ipi6_addr.s6_addr)));
-                    }
-                    _ => {}
                 }
-            }
-            let from = message.address.as_ref().and_then(address);
-            Ok((message.bytes, from, to))
+                let from = message.address.as_ref().and_then(address);
+                Ok((message.bytes, from, to))
+            })
         });
         match read {
             Ok((length, Some(from), to)) => Ok(Some(Received { length, from, to })),
