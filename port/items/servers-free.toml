@@ -13,4 +13,5 @@ Index cannot give a guard: some 640 places (`servers[`, `proxies[`) change. Do t
 Proof: churn.py of compare-cli with 200,000 servers and 20,000 backends beside TLS, checks and traffic: memory level after the first thousand, as the reference; CPU per request of configured servers unchanged. Not tried in servers-reclaim: HTTP/2 and QUIC servers, `purge all servers`, reload, resolvers, a Lua object of a removed server.
 reg-tests/server/cli_purge_all_servers.vtc is a race between the purge and the first request; under load the reference failed 15 of 700 runs, ours 25: look whether ours is later there.
 reg-tests/server/cli_purge_server.vtc under load: the reference failed 18 of 400, ours 24, of which 3 with a 503 for client c2 that the reference never gave: look at those.
+From state-files-rest, not tried: health checks over TLS after a server state file has set use_ssl to -1 (C: check.c:1836; checks/run.rs does not read the server's value), `sticky` and hash balancing during a slowstart which a state file continues.
 """
