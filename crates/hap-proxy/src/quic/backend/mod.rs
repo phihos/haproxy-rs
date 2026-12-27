@@ -402,6 +402,12 @@ impl Multiplexed for Conn {
         !self.reusable()
     }
 
+    /// C closes such a connection by the transport: a `CONNECTION_CLOSE` with
+    /// no error, and no `GOAWAY`.
+    fn destroy(&mut self) {
+        self.bare = true;
+    }
+
     fn attached(&self) -> usize {
         self.attached
     }
@@ -1198,8 +1204,10 @@ async fn run(
                     conn.active + limit <= now_instant
                 });
             // Without a stream the connection is left once it is of no more
-            // use, or wanted no more.
-            if conn.bare {
+            // use, or wanted no more. One which closes already is left to its
+            // closing period.
+            if !conn.quic.is_open() {
+            } else if conn.bare {
                 if let Some(quic) = conn.quic.quic() {
                     quic.close(ConnectionError::transport(0));
                 }
@@ -1259,11 +1267,13 @@ async fn run(
             break;
         }
         // A connection without streams which the server cannot use again is
-        // let go once its goodbye has left, without waiting for the closing
-        // period.
+        // let go once its goodbye has left, unless it is one of ours: in the
+        // closing period what the server still sends is answered with it
+        // again (C: `quic_conn_closed`).
         {
             let conn = link.borrow();
-            if conn.gone && conn.attached == 0 {
+            let closing = conn.quic.quic_ref().map(Connection::phase) == Some(Phase::Closing);
+            if conn.gone && conn.attached == 0 && !closing {
                 break;
             }
         }

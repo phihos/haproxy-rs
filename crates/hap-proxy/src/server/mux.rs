@@ -80,6 +80,8 @@ pub trait Multiplexed {
     fn room(&self) -> u32;
     /// Whether it is of no more use once its streams are gone.
     fn done_for(&self) -> bool;
+    /// The session which kept it for itself has ended (`conn_release`).
+    fn destroy(&mut self) {}
     /// The streams of the proxy which use it.
     fn attached(&self) -> usize;
     /// Whether it cannot be shared yet for want of the transport
@@ -211,6 +213,26 @@ pub fn reclaim(place: Place, id: u64) -> Option<Option<Rc<Server>>> {
     conn.wake();
     drop(conn);
     Some(fit.then_some(server))
+}
+
+/// Ends the waiting connection `id` of `place`, if it is one of this thread:
+/// its session has ended.
+pub(crate) fn destroy(place: Place, id: u64) {
+    let server = PARKED.with_borrow_mut(|list| {
+        let at = list.iter().position(|&(p, i, _)| p == place && i == id)?;
+        Some(list.swap_remove(at).2)
+    });
+    if let Some(server) = server {
+        release(&server);
+    }
+}
+
+/// Ends the connection of `server` as `conn_release()` does.
+pub(crate) fn release(server: &Server) {
+    if let Ok(mut conn) = server.conn().try_borrow_mut() {
+        conn.destroy();
+        conn.wake();
+    }
 }
 
 /// Takes a connection off those which wait on this thread.

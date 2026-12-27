@@ -730,11 +730,13 @@ impl Private {
 
 impl Drop for Owned {
     fn drop(&mut self) {
-        // Those with streams are on their own now: nobody owns them when
-        // their last stream has gone.
-        self.busy.clear();
+        // Those with streams are released too.
+        for server in self.busy.drain(..) {
+            mux::release(&server);
+        }
         if let Some(shared) = &self.shared {
             for own in &self.connections {
+                mux::destroy(own.place, own.id);
                 pool(shared, own.place)
                     .lists
                     .lock()
