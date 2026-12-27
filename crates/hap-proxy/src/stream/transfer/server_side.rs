@@ -150,10 +150,12 @@ impl Server {
         }
     }
 
-    /// Closes a connection which is not kept, with a reset if `reset`. A
-    /// stream of HTTP/2 only ends.
+    /// Closes a connection which is not kept, with a reset if `reset` and the
+    /// server has not been seen to close: C gives up `nolinger` once it has
+    /// read the end. A stream of HTTP/2 only ends.
     pub(super) async fn close(self, reset: bool) {
         if let Server::H1 { reader, writer, .. } = self {
+            let reset = reset && !reader.ended;
             let mut transport = reader.into_inner().unsplit(writer);
             if reset {
                 transport.set_linger_risk(true);

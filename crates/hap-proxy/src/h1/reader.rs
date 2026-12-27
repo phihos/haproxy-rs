@@ -37,6 +37,8 @@ pub struct Reader<R> {
     taken: usize,
     /// The error of the system which a read ended with.
     errno: Option<i32>,
+    /// A read has found that the peer sends nothing more.
+    pub ended: bool,
     /// What the glitches of what was read here have made of the connection.
     pub glitched: Glitched,
     /// When bytes last came, or the request now awaited was turned to.
@@ -52,6 +54,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             most: capacity,
             taken: 0,
             errno: None,
+            ended: false,
             glitched: Glitched::Tolerated,
             heard: Instant::now(),
         }
@@ -130,7 +133,10 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         self.buffer.reserve(room.min(self.capacity));
         let mut limited = (&mut self.io).take(room as u64);
         match limited.read_buf(&mut self.buffer).await {
-            Ok(0) => Err(ReadError::Closed),
+            Ok(0) => {
+                self.ended = true;
+                Err(ReadError::Closed)
+            }
             Ok(n) => {
                 // C moves a small rest back to the front before it reads.
                 if rest < SMALL_REST {

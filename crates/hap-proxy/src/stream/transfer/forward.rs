@@ -326,8 +326,11 @@ pub(super) async fn forward<C: Client>(
             server.keep(stream);
         } else {
             // A handshake which failed for its early data leaves nothing to
-            // reset.
-            let reset = !early_refused(stream);
+            // reset. One whose response was read and found unwanted is only
+            // closed (`do_l7_retry`); one which failed has been reset before.
+            let reset = !early_refused(stream)
+                && !matches!(error, ResponseError::Status)
+                && !progress.head_refused.get();
             server.close(reset).await;
         }
         if let Some(kept) = replay {
@@ -463,14 +466,10 @@ pub(super) async fn forward<C: Client>(
             {
                 server.keep(stream);
             } else {
-                // A refused response leaves the server with a closed
-                // connection, unless the request was still going to it
-                // (`h1_shutw_conn`); after other failures it is reset.
-                let refused =
-                    matches!(error, ResponseError::Rule(_)) && progress.request_done.get();
-                // One in error for its glitches is only closed.
+                // The server of a response which is not passed on is reset
+                // (`SC_FL_NOLINGER`). One in error for its glitches is only closed.
                 let failed = stream.server_glitched.0 == Glitched::Fails;
-                let reset = !refused && !failed && !early_refused(stream);
+                let reset = !failed && !early_refused(stream);
                 server.close(reset).await;
             }
             response_failed(stream, client, &progress, error).await
