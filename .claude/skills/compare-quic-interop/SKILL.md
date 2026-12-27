@@ -69,6 +69,8 @@ scratch directory). The client of the HTTP scripts is the reference with a `quic
 - `exchanges.py`: requests of all shapes one after another; answers and server log lines.
 - `streams.py`: many streams at once (`N=`, `P=`, `BIND=`, `EXTRA=`; argument `ref` or `ours` for one side).
 - `cancel.py`, `stop.py`: clients which leave or stall; soft stop with requests under way.
+- `haterm.py SEED N`: random requests to a `mode haterm` listener, answers, log lines and counters. To see frames,
+  resets and close codes, drive `probe.py`'s `connect()` and record in `QClient.on_frames`.
 - `probe.py`: a raw QUIC client (`reg-tests/quic/qclient`) which prints frames and their times: timeouts, GOAWAY and
   CONNECTION_CLOSE with their codes, rules, limits, Retry, ALPN. Needs `python3-cryptography`.
 - `reg_clients.py both`: the Python clients of `reg-tests/quic`.

@@ -133,6 +133,9 @@ def main():
     print("counters", a[2], "" if a[2] == b[2] else "DIFFER %s" % b[2])
     print("seed %d: %d cases, %d answers differ, %d log lines; alive %s" % (seed, len(cases), len(different), len(logs),
                                                                         [a[3], b[3]]))
+    ids = [str(n) for n in range(len(cases))]
+    print("SAMPLE " + json.dumps({"cases": ids, "reached": [n for n in ids if a[0][int(n)].startswith(b"HTTP/1.")],
+                                  "differ": [str(n) for n in different], "crashed": [] if a[3] else ids}))
 
 
 if __name__ == "__main__":

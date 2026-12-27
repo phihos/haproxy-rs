@@ -101,6 +101,13 @@ def areas():
         "http3": (False, [Source(
             lambda r, s, n: py(QUIC / "exchanges.py", "random", s, n),
             lambda r, s, n: {"OURS": r.ours, "W": r.own("h3")})]),
+        # HTTP/1, 2 and 3; the reference is the HTTP/3 client.
+        "haterm": (True, [
+            Source(lambda r, s, n: py(HTTP / "haterm_random.py", s, n), lambda r, s, n: {"OURS": r.ours}, wide=True),
+            Source(lambda r, s, n: py(HTTP / "h2frames.py", HTTP / "cases_haterm_h2_random.py"),
+                   lambda r, s, n: {"OURS": r.ours, "SEED": s, "N": n, "JOBS": 4}, wide=True),
+            Source(lambda r, s, n: py(QUIC / "haterm.py", s, n),
+                   lambda r, s, n: {"OURS": r.ours, "W": r.own("haterm"), "NOFIXED": 1}, wide=True)]),
         "tls-handshakes": (False, [Source(
             lambda r, s, n: py(SKILLS / "compare-tls-handshakes/scripts/handshakes.py", "random", s, n),
             lambda r, s, n: {"OURS": r.ours, "HAPROXY_REF": r.ref})]),

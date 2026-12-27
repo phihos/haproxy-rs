@@ -139,6 +139,15 @@ What the reference does, where guessing goes wrong:
 - Trailers are decoded only once the stream has taken the data before them.
 - Empty CONTINUATION frames are joined away and cost nothing; a block which fills the buffer is INTERNAL_ERROR.
 
+## `mode haterm`
+
+`haterm_random.py SEED N` (HTTP/1), `SEED=1 N=300 JOBS=8 h2frames.py cases_haterm_h2_random.py` and
+`cases_haterm_h2.py` (HTTP/2), `haterm_limits.py` (counters, maxconn, bytewise), `haterm_memory.py HAPROXY h1|h2`
+(`PROXY=1`: the same clients at an ordinary proxy, which tells what is haterm's own), and `haterm.py` of
+compare-quic-interop (HTTP/3). `sample_runtime.py --areas haterm` runs the three random ones. C's `time=` is mostly 0
+and bytes counted differ by its digits. C's HTTP/2 mux keeps a stream blocked by a window of 0 for ever, except where
+the request's end came behind the head within the same millisecond.
+
 ## HTTP/2 to servers
 
 ```sh

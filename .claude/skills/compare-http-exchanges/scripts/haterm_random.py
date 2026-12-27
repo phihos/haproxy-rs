@@ -6,6 +6,7 @@
 One process of each serves all cases, ten at a time. Times are masked, random
 bodies (`?R=1`) count by length. Differences are printed by URI.
 """
+import json
 import os
 import random
 import re
@@ -139,7 +140,7 @@ def main():
                                           stderr=subprocess.DEVNULL))
             ports.append(port)
         time.sleep(0.5)
-        different = []
+        different, reached = [], []
         try:
             def both(n):
                 one = case(seed * 100000 + n)
@@ -147,6 +148,9 @@ def main():
 
             with ThreadPoolExecutor(10) as pool:
                 for n, one, a, b in pool.map(both, range(count)):
+                    # The point: the reference answered.
+                    if str(a[0]).find("HTTP/1.") >= 0:
+                        reached.append(n)
                     if a != b:
                         different.append(n)
                         if len(different) <= int(os.environ.get("MOST", 8)):
@@ -155,6 +159,9 @@ def main():
                                 print("   ", x[1], len(x[0]), x[0][:600])
             print("seed %d: %d cases, %d differ; alive %s" % (seed, count, len(different),
                                                               [p.poll() is None for p in procs]))
+            print("SAMPLE " + json.dumps({"cases": list(map(str, range(count))), "reached": list(map(str, reached)),
+                                          "differ": list(map(str, different)),
+                                          "crashed": list(map(str, range(count))) if procs[0].poll() is not None else []}))
         finally:
             for p in procs:
                 p.kill()
