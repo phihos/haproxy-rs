@@ -394,6 +394,11 @@ for name, server in (("connect-source-not-local", "127.0.0.1:1 source 192.0.2.1"
     bind 127.0.0.1:{p}
     server s """ + server + "\n", ["GET / HTTP/1.0\r\n\r\n", "sleep:0.3"])
 
+# The transparent source is of the other family than the server, which no socket can be bound to.
+CASES["quic-connect-tproxy-source-other-family"] = (HEAD.replace("global\n", "global\n    expose-experimental-directives\n", 1) + """listen f
+    bind 127.0.0.1:{p}
+    server s quic4@127.0.0.1:1 ssl verify none source 127.0.0.1 usesrc ipv6@::1:0
+""", ["GET / HTTP/1.0\r\n\r\n", "sleep:0.3"])
 
 def main():
     args = [a for a in sys.argv[1:] if a != "-v"]
