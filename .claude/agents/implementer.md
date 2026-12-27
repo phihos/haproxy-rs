@@ -37,6 +37,8 @@ only the CPU it may burn there is not.
 - Comparisons which do not depend on each other never run one after another: the reference against itself, the build from before and yours, and each seed of them, go into
   one call of `.claude/skills/catch-up/side.py DIR LABEL='COMMAND' ...`. Calls of more than two minutes, most of them comparisons in turn, were half the time of nine items, on a machine half idle; side by side
   takes a third. Results of the reference and of the old build stay in DIR: run them again only if the script or the seed has changed. Case files go through `cases.sh` of compare-http-exchanges.
+- Write down `date` when you begin, and look again before you say that time ran out: one item came back after 53 minutes of two hours with four of six points not
+  begun. Before the time is up hand in only when every point is done, blocked, or shown to be gone.
 - Never wait in a loop or in the foreground for more than two minutes while a next point is open: start the command in the background, read the C code of the next point, and
   look at the result when its end is reported.
 - What really takes longer (a build of everything, constant garbage collection) goes to the
