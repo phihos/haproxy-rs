@@ -14,8 +14,8 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
 
 use super::client::{Request, RequestError, Response};
-use super::count::Forwarding;
 use super::count::counting;
+use super::count::{Forwarding, Mux};
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
 use crate::h2::backend::Taken;
@@ -462,11 +462,12 @@ pub(super) async fn run(
             Server::H1(..) => None,
             Server::H2(handle) => Some(&**handle),
         };
+        let client = Some(Mux::of_client(&client_response));
         (
             stream
-                .forwarding(&shared, true, multiplexed)
+                .forwarding(&shared, Direction::Request, Mux::of_server(multiplexed))
                 .map(Forwarding::late),
-            stream.forwarding(&shared, false, None),
+            stream.forwarding(&shared, Direction::Response, client),
         )
     };
     let contstats = stream.counts_running();

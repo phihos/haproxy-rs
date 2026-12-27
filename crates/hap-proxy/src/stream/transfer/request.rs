@@ -8,6 +8,7 @@ use crate::server;
 use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stream::Stream;
 use crate::stream::client::{APPLICATION_KEEPS, Client, Request, RequestError, SendError};
+use crate::stream::count::Mux;
 use crate::stream::upstream::Sink;
 use hap_http::message::Message;
 use hap_net::SpliceHandle;
@@ -186,7 +187,9 @@ pub(super) async fn send_request(
             Sink::H1 { .. } => None,
             Sink::H2 { stream, .. } => Some(&**stream),
         };
-        stream.borrow().forwarding(shared, true, server)
+        stream
+            .borrow()
+            .forwarding(shared, Direction::Request, Mux::of_server(server))
     };
     // As much as a buffer takes may be held back by the filters.
     let limit = shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity());

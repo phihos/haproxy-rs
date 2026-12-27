@@ -181,6 +181,11 @@ pub trait Response {
         false
     }
 
+    /// Whether that connection is one of QUIC.
+    fn over_quic(&self) -> bool {
+        false
+    }
+
     /// Whether `1xx` responses may be sent.
     fn takes_interim(&self) -> bool;
 

@@ -12,6 +12,7 @@ use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stick;
 use crate::stream::Stream;
 use crate::stream::client::{APPLICATION_KEEPS, Response, SendError};
+use crate::stream::count::Mux;
 use crate::stream::debug;
 use crate::stream::phases::{self, Intercept, ResponseRules};
 use crate::stream::upstream::{Captured, Source};
@@ -261,7 +262,8 @@ pub(super) async fn receive_response<'r>(
         true,
     ));
     // Of the body of an HTTP/1 server (C: h1_fastfwd).
-    let mut forwarding = stream.forwarding(shared, false, None);
+    let mux = Some(Mux::of_client(client));
+    let mut forwarding = stream.forwarding(shared, Direction::Response, mux);
     let size = shared.global.tune.bufsize as usize;
     let filled = size.saturating_sub(shared.global.tune.max_rewrite.max(0) as usize);
     let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;

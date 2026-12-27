@@ -584,7 +584,7 @@ pub(super) async fn run<C: Client>(
             }
         }
     };
-    if service.forwards() {
+    if service.forwards() && !client.split().1.multiplexed() {
         stream.count_applet_forwarding();
     }
     drop(service);

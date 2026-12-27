@@ -23,6 +23,7 @@ use crate::runtime::Shared;
 use crate::runtime::counters::{self, epoch_seconds};
 use crate::server::Failure;
 use crate::server::handle::Handle;
+use crate::stream::client::Response;
 use crate::tcp::pipe::Side;
 
 /// How often C looks at a running stream for its counters.
@@ -47,7 +48,34 @@ pub(crate) fn class(status: u16) -> usize {
     }
 }
 
-/// The mux a body is forwarded to.
+/// The multiplexer a body is forwarded to.
+#[derive(Clone, Copy)]
+pub(crate) enum Mux {
+    H1,
+    H2,
+    Quic,
+}
+
+impl Mux {
+    /// Of the server's side. None forwards to FastCGI.
+    pub(crate) fn of_server(stream: Option<&Handle>) -> Option<Mux> {
+        match stream {
+            None => Some(Mux::H1),
+            Some(Handle::H2(_)) => Some(Mux::H2),
+            Some(Handle::Quic(_)) => Some(Mux::Quic),
+            Some(Handle::Fcgi(_)) => None,
+        }
+    }
+
+    pub(crate) fn of_client(client: &impl Response) -> Mux {
+        match (client.multiplexed(), client.over_quic()) {
+            (false, _) => Mux::H1,
+            (true, false) => Mux::H2,
+            (true, true) => Mux::Quic,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Consumer<'a> {
     H1(&'a counters::H1),
@@ -147,18 +175,14 @@ pub(crate) struct ServerSessions {
 }
 
 impl Stream<'_> {
-    /// The [`Forwarding`] of what the server, `from_client` false, or else the
-    /// client sends. `h2` is the connection a multiplexed server is on.
+    /// The [`Forwarding`] of a body which comes over HTTP/1 and goes to
+    /// `consumer`, unless a filter looks at it.
     pub(crate) fn forwarding<'s>(
         &self,
         shared: &'s Shared,
-        from_client: bool,
-        server: Option<&Handle>,
+        direction: Direction,
+        consumer: Option<Mux>,
     ) -> Option<Forwarding<'s>> {
-        let direction = match from_client {
-            true => Direction::Request,
-            false => Direction::Response,
-        };
         let filtered = self
             .filters
             .as_ref()
@@ -168,38 +192,28 @@ impl Stream<'_> {
         }
         let front = &shared.states[self.session.frontend].h1_front;
         let back = &shared.states[self.backend].h1_back;
-        if from_client {
-            let consumer = match server {
-                None => Consumer::H1(back),
-                Some(Handle::H2(_)) => Consumer::H2,
-                Some(Handle::Quic(_)) => Consumer::Quic,
-                Some(Handle::Fcgi(_)) => return None,
-            };
-            return Forwarding::new(&shared.global, front, consumer);
-        }
-        let version = self.request.request_line().map(|line| &line.version);
-        let consumer = match version {
-            Some(version) if version.starts_with(b"HTTP/3") => Consumer::Quic,
-            Some(version) if version.starts_with(b"HTTP/2") => Consumer::H2,
-            _ => Consumer::H1(front),
+        let (producer, to) = match direction {
+            Direction::Request => (front, back),
+            Direction::Response => (back, front),
         };
-        Forwarding::new(&shared.global, back, consumer)
+        let consumer = match consumer? {
+            Mux::H1 => Consumer::H1(to),
+            Mux::H2 => Consumer::H2,
+            Mux::Quic => Consumer::Quic,
+        };
+        Forwarding::new(&shared.global, producer, consumer)
     }
 
     /// What `h1_bytes_out` counts twice of an applet's response: all but the
     /// first buffer, which goes through the stream.
     pub(crate) fn count_applet_forwarding(&self) {
         let global = &self.shared.global;
-        let http1 = self.request.request_line().is_none_or(|line| {
-            !line.version.starts_with(b"HTTP/2") && !line.version.starts_with(b"HTTP/3")
-        });
         let filtered = self
             .filters
             .as_ref()
             .is_some_and(|f| f.filters_data(Direction::Response));
         let front = &self.shared.states[self.session.frontend].h1_front;
-        if http1
-            && !filtered
+        if !filtered
             && global.no_effect.applet_zero_copy
             && Forwarding::new(global, front, Consumer::H1(front)).is_some()
         {

@@ -513,6 +513,10 @@ impl Response for H3Response<'_> {
         self.sent.tunnel
     }
 
+    fn over_quic(&self) -> bool {
+        true
+    }
+
     fn multiplexed(&self) -> bool {
         true
     }
