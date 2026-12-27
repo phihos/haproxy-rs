@@ -179,6 +179,8 @@ defaults
         events.append((case['kill'], 'kill'))
     if 'stop' in case:
         events.append((case['stop'], 'stop'))
+    for at, command in case.get('commands', []):
+        events.append((at, 'cli ' + command.format(**fill)))
     answers = []
     stat = ''
     try:
@@ -189,6 +191,14 @@ defaults
                 continue
             if what == 'stop':
                 front.send_signal(signal.SIGUSR1)
+                continue
+            if what.startswith('cli '):
+                s = socket.socket(socket.AF_UNIX)
+                s.settimeout(3)
+                s.connect(work + '/s.sock')
+                s.sendall(what[4:].encode() + b'\n')
+                answers.append(s.recv(4096).decode(errors='replace').strip().replace(work, 'W'))
+                s.close()
                 continue
             try:
                 with urllib.request.urlopen('http://127.0.0.1:%d/traffic' % front_bind, timeout=3) as r:
@@ -311,6 +321,19 @@ CASES = {
     'no-streams': dict(proxy=http('/ok'), global_='    tune.quic.fe.stream.max-concurrent 0'),
     'stopped-under-way': dict(proxy=http('/late'), stop=0.8, seconds=2.6),
     'stopped': dict(proxy=http('/ok'), stop=0.8, seconds=2.0),
+    'added': dict(proxy=['option httpchk', H[1] % '/ok', 'server s {addr} ssl verify none alpn h3 check inter 500ms'],
+                  commands=[(0.2, 'add server b/t {addr} ssl verify none alpn h3 check inter 500ms'), (0.3, 'enable server b/t'),
+                            (0.4, 'enable health b/t'), (1.5, 'show servers state b'), (1.6, 'disable server b/t'),
+                            (1.7, 'del server b/t')], seconds=2.0),
+    'added-socks4': dict(proxy=['server s 127.0.0.1:{app}'],
+                         commands=[(0.2, 'add server b/t {addr} ssl verify none alpn h3 check socks4 127.0.0.1:1'),
+                                   (0.3, 'add server b/u {addr} ssl verify none alpn h3 check socks4 127.0.0.1:1 check-via-socks4'),
+                                   (0.4, 'add server b/v 127.0.0.1:{app} check addr quic4@127.0.0.1 socks4 127.0.0.1:1 check-via-socks4 check-ssl verify none')],
+                         seconds=0.8),
+    'added-refused': dict(proxy=['server s 127.0.0.1:{app}'],
+                          commands=[(0.2, 'add server b/t {addr} alpn h3 check'), (0.3, 'add server b/u {addr} ssl verify none check send-proxy'),
+                                    (0.4, 'add server b/v {addr} ssl verify none check check-proto h2'),
+                                    (0.5, 'add server b/w 127.0.0.1:{app} check check-proto quic')], seconds=0.8),
     'traffic': dict(proxy=http('/ok'), requests=[0.2, 0.9], seconds=1.4),
 }
 
