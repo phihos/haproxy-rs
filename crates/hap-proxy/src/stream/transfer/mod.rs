@@ -237,6 +237,8 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
                 Ok(server) => server,
                 Err(outcome) => return outcome,
             };
+            // C: sess_prepare_conn_req() notes it at every choice.
+            stream.record.queue = stream.elapsed();
         }
     }
 }

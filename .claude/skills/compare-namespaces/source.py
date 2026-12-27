@@ -208,6 +208,21 @@ for use in ("", "source 127.0.0.9","source 127.0.0.9 usesrc client","source 127.
     port=9001 if "md5" in use else 9002
     CASES["spoe "+use]=spoe(f"server s 127.0.0.1:{port} {use}")
     CASES["fcgi "+use]=fcgi(f"server s 127.0.0.1:{port} {use} proto fcgi")
+def udp(port):
+    s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("127.0.0.1",port))
+    def run():
+        while True:
+            d,a=s.recvfrom(4000); seen.setdefault("udp",[]).append((a[0],a[1],d[:1],False))
+    threading.Thread(target=run,daemon=True).start()
+udp(9010)
+def quic(line,extra="",retries=0):
+    def f(b):
+        cfg=f"global\n    expose-experimental-directives\nfrontend f\n    bind 127.0.0.1:18500\n    log-format \"%ST %ts %si %bi %rc\"\n    default_backend x\nbackend x\n    retries {retries}\n    timeout connect 300ms\n    {extra}\n    server s quic4@127.0.0.1:9010 ssl verify none alpn h3 {line}\n"
+        out,o=run(b,cfg,lambda:[ask(hdr=b"x-ip: 127.0.0.77\r\n")[0]],wait=0.4)
+        return [out,addresses().get("udp"),[re.sub(r"\(\d+\)","(N)",l) for l in o.splitlines() if re.match("\\d\\d\\d ",l) or ("ALERT" in l or "server socket" in l or "Connect" in l or "Cannot" in l) and "main" not in l]]
+    return f
+for use in ("", "source 127.0.0.9","source 127.0.0.9 usesrc client","source 127.0.0.9 usesrc clientip","source 127.0.0.9 usesrc 127.0.0.7","source 127.0.0.9 usesrc hdr_ip(x-ip)","source 10.9.9.9","source 127.0.0.9:23000-23001","source 127.0.0.9 check inter 10s"):
+    CASES["quic "+use]=quic(use,retries=1)
 ONLY=sys.argv[3:]
 differing=[]
 try:

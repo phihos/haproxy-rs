@@ -639,6 +639,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                                 Some(chosen) => server = chosen,
                                 None => return Next::End,
                             }
+                            stream.record.queue = stream.elapsed();
                         }
                         continue;
                     }

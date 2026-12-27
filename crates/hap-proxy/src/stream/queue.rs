@@ -346,7 +346,12 @@ impl Stream<'_> {
         }
         self.observe(Observed::ConnectFailed);
         self.count_disconnection();
-        let first = *self.record.failure.get_or_insert(failure);
+        let first = self.record.failure.unwrap_or(failure);
+        // One which could not be begun leaves `conn_err_type` as it was, so
+        // that a later attempt tells what the stream ends with.
+        if failure != Failure::Unreached {
+            self.record.failure = Some(first);
+        }
         let backend = &self.shared.proxies[self.backend];
         let retries = backend.connections.retry_on.contains(RetryOn::CONN_FAILED);
         let connect = backend.timeouts.connect;
@@ -356,6 +361,7 @@ impl Stream<'_> {
             self.record.retries = self.max_retries();
         }
         if self.record.retries >= self.max_retries() || !retries {
+            self.record.failure = Some(first);
             self.both(|c| c.failed_connections += 1);
             self.slot = None;
             return Retry::GiveUp(first);

@@ -35,3 +35,7 @@ those who sign.
 `leak.py <haproxy> [seconds]` runs connections between namespaces to every kind of end and prints descriptors and VmRSS;
 run it for both side by side. The two `setns()` of a connection cost about 1 us together (measured alone): too little
 to show in the CPU time per connection of a shared machine.
+- QUIC servers: `%bi` of an attempt which times out is `-` or the source address by chance, in the reference too.
+
+`random_connect.py <reference> <ours> [seed [cases]]` mixes servers which fail in every way with ones which answer and
+compares log lines and `show stat` (C against itself: 0 differ; `FIRST=n` shows cases, `ONLY=n ALL=1` one in full).

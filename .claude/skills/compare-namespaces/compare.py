@@ -513,6 +513,7 @@ def internal(b):
         bad + "\n    retries 3\n    option redispatch",
         "option redispatch\n    balance source\n    server a 127.0.0.1:9000 namespace file\n    server b 127.0.0.1:9000",
         "server s 127.0.0.1:9000 namespace file proto h2",
+        "server s quic4@127.0.0.1:9000 namespace file ssl verify none alpn h3",
         "server s 127.0.0.1:9000 namespace file maxconn 1",
         "server s 127.0.0.1:9000 namespace file\n    errorfile 500 TMP/e500",
         "server s 127.0.0.1:9000 namespace file send-proxy check inter 10s",
@@ -529,7 +530,7 @@ def internal(b):
                 stat = dict(zip(head, row))
                 got.append(row[1] + " " + " ".join(f"{k}={stat.get(k)}" for k in keep))
             return got
-        out += run(b, cfg, act, glob="    nbthread 1")
+        out += run(b, cfg, act, glob="    nbthread 1\n    expose-experimental-directives")
     listen = "listen l\n    mode tcp\n    bind 127.0.0.1:8000\n    retries 3\n" + fmt + "    server s 127.0.0.1:9000 namespace file\n"
     out += run(b, listen, reach(((None, 8000), (None, 8000))), glob="    nbthread 1")
     return out
