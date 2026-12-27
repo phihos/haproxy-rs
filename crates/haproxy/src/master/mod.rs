@@ -250,6 +250,7 @@ pub fn fork(
     match process::fork() {
         Err(_) => {
             let program = String::from_utf8_lossy(&start.invoked);
+            let program = program.rsplit('/').next().unwrap_or_default();
             diag.alert(format!("[{program}.main()] Cannot fork."));
             Side::Exit(1)
         }

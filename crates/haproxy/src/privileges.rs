@@ -130,11 +130,9 @@ pub fn chroot(
     let (directory, target): (PathBuf, PathBuf) = if automatic {
         let template = "/tmp/haproxy.XXXXXX";
         let Ok(made) = unistd::mkdtemp(template) else {
-            return Err(alert(&[
-                b"Cannot create(",
-                template.as_bytes(),
-                b") for chroot auto.",
-            ]));
+            // C shows its template as `mkdtemp()` left it: filled in.
+            let filled = [&b"/tmp/haproxy."[..], &random_suffix()].concat();
+            return Err(alert(&[b"Cannot create(", &filled, b") for chroot auto."]));
         };
         entered = unistd::chdir(&made);
         // The working directory keeps it alive.
@@ -348,6 +346,17 @@ pub fn make_dumpable(strict: bool, program: &[u8], diag: &mut Diagnostics) -> Op
         ));
     }
     Some(())
+}
+
+/// Six characters as `mkdtemp()` chooses them.
+fn random_suffix() -> [u8; 6] {
+    const LETTERS: &[u8; 62] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let mut seed = crate::process::random_seed();
+    std::array::from_fn(|_| {
+        let letter = LETTERS[(seed % 62) as usize];
+        seed /= 62;
+        letter
+    })
 }
 
 /// `/dev/null` for [`detach_stdio`], to be opened while it can be reached: a

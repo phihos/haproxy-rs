@@ -107,6 +107,13 @@ STARTS = [
     ("drop-groups-refused", "global\n gid 1\n@PROXY@", ["-db"], ["setpriv", "--reuid=65534", "--regid=65534", "--groups=1,2"]),
     # The first step of keeping capabilities over `setuid()` is refused.
     ("keep-capabilities-locked", "global\n uid 65534\n gid 65534\n setcap cap_net_raw\n@PROXY@", ["-db"], ["setpriv", "--securebits=+keep_caps_locked"]),
+    ("chroot-auto-read-only-tmp", "global\n chroot auto\n@PROXY@", ["-db"], ["unshare", "-m", "sh", "-c", 'mount --bind /tmp /tmp && mount -o remount,ro,bind /tmp && exec "$0" "$@"']),
+    # `ulimit -u` is bash's; root is not held to it.
+    ("fork-refused-daemon", "@PROXY@", ["-D"], [*NOBODY, "bash", "-c", 'ulimit -u 0; exec "$0" "$@"']),
+    ("fork-refused-master-worker", "@PROXY@", ["-W", "-db"], [*NOBODY, "bash", "-c", 'ulimit -u 0; exec "$0" "$@"']),
+    # A master is left with a child it did not make.
+    ("inherited-child", "@PROXY@", ["-W", "-db"], ["bash", "-c", 'sleep 0.5 & exec "$0" "$@"']),
+    ("master-process-list-damaged", "@PROXY@", ["-W", "-db"], ["env", "HAPROXY_MWORKER_REEXEC=1", "HAPROXY_PROCESSES=garbage|x=1"]),
     ("inherited-not-listening", "@PROXY@ bind fd@0\n", ["-db"], []),
 ]
 
@@ -174,6 +181,10 @@ def starts(binaries, top):
             argv = ["timeout", "--preserve-status", "1", *before, str(binary), *words, "-f", "start.cfg"]
             status, output = launch(argv, top, None)
             output = output.replace(str(binary).encode(), b"HAPROXY")
+            output = re.sub(rb"(?<=/tmp/haproxy\.)\w{6}", b"XXXXXX", output)
+            if name == "inherited-child":
+                # Master and worker write at the same time: only what is said of the stranger is compared.
+                output = b"\n".join(l for l in output.split(b"\n") if b"Process" in l)
             if name.startswith("master-cli-"):
                 # What the worker still says when its master has gone is a race.
                 output = b"\n".join(l for l in output.split(b"\n") if l.startswith(b"[ALERT]") and len(l) > 30 and b"Cannot transfer" not in l)
