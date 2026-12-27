@@ -404,65 +404,92 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
     }
 }
 
-/// The `tcp-response content` rules over a service which has not said anything
-/// yet, as C runs them once it is there; false if they end the stream. What
-/// waits for bytes of the service (`inspect-delay`) lets it go on.
-pub(super) fn judge_service(stream: &mut Stream<'_>) -> bool {
-    let shared = stream.shared.clone();
-    let proxy = &shared.proxies[stream.backend];
-    let response = lists(proxy, |p| &p.tcp.response);
-    if response.iter().all(|rules| rules.is_empty()) {
-        return true;
+/// Where the `tcp-response content` rules over a service stand. C runs them
+/// from before the service has said anything, on what it has written so far.
+#[derive(Default)]
+pub(super) struct ServiceRules {
+    at: Position,
+    /// When what there is has to do (`inspect-delay`).
+    pub deadline: Option<Instant>,
+    /// They have accepted: what the service says goes on its way.
+    pub done: bool,
+}
+
+impl ServiceRules {
+    /// Runs the rules; false if they end the stream. `ended` says that the
+    /// service will say no more.
+    pub fn judge(&mut self, stream: &mut Stream<'_>, ended: bool) -> bool {
+        if self.done {
+            return true;
+        }
+        let shared = stream.shared.clone();
+        let proxy = &shared.proxies[stream.backend];
+        let response = lists(proxy, |p| &p.tcp.response);
+        if response.iter().all(|rules| rules.is_empty()) {
+            self.done = true;
+            return true;
+        }
+        stream.enter_response_scope();
+        let delay = millis(proxy.tcp.response_inspect_delay);
+        let last = delay.is_none() || self.deadline.is_some_and(|d| d <= Instant::now());
+        let full = stream.pipe.as_ref().is_some_and(|p| p.full(Side::Server));
+        let verdict = rules::run(
+            response,
+            &proxy.name,
+            Direction::Response,
+            Finality {
+                conditions: ended || full || last,
+                actions: ended || last,
+            },
+            stream,
+            &mut Expect::default(),
+            &mut self.at,
+        );
+        let Some(client) = pipe(stream) else {
+            return false;
+        };
+        let cause = match verdict {
+            Verdict::Wait => {
+                if self.deadline.is_none() {
+                    self.deadline = delay.map(|d| Instant::now() + d);
+                }
+                return true;
+            }
+            Verdict::Reject => {
+                client.abort();
+                stream.count_response_refusal(false);
+                b'P'
+            }
+            // C logs this one as refused at the request.
+            Verdict::Drop(ttl) => {
+                stream.count_response_refusal(true);
+                silent_drop(stream, ttl);
+                end(stream, b'P', b'R');
+                return false;
+            }
+            // What is closed is the service: what it has said is lost with it.
+            Verdict::CloseServer => {
+                client.abort();
+                return false;
+            }
+            Verdict::Scripted => {
+                client.flush_to_client();
+                client.abort();
+                stream.close_without_status();
+                b'L'
+            }
+            Verdict::Broken { internal } => {
+                client.abort();
+                if internal { b'I' } else { b'P' }
+            }
+            _ => {
+                self.done = true;
+                return true;
+            }
+        };
+        end(stream, cause, b'D');
+        false
     }
-    stream.enter_response_scope();
-    let last = millis(proxy.tcp.response_inspect_delay).is_none();
-    let verdict = rules::run(
-        response,
-        &proxy.name,
-        Direction::Response,
-        Finality {
-            conditions: last,
-            actions: last,
-        },
-        stream,
-        &mut Expect::default(),
-        &mut Position::default(),
-    );
-    let Some(client) = pipe(stream) else {
-        return false;
-    };
-    let cause = match verdict {
-        Verdict::Reject => {
-            client.abort();
-            stream.count_response_refusal(false);
-            b'P'
-        }
-        // C logs this one as refused at the request.
-        Verdict::Drop(ttl) => {
-            stream.count_response_refusal(true);
-            silent_drop(stream, ttl);
-            end(stream, b'P', b'R');
-            return false;
-        }
-        // What is closed is the service, which has not said anything.
-        Verdict::CloseServer => {
-            client.abort();
-            return false;
-        }
-        Verdict::Scripted => {
-            client.flush_to_client();
-            client.abort();
-            stream.close_without_status();
-            b'L'
-        }
-        Verdict::Broken { internal } => {
-            client.abort();
-            if internal { b'I' } else { b'P' }
-        }
-        _ => return true,
-    };
-    end(stream, cause, b'D');
-    false
 }
 
 /// Completes once the client has failed, or has closed with nothing left to

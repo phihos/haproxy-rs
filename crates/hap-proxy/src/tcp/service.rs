@@ -5,6 +5,7 @@ use tokio::task::yield_now;
 use tokio::time::Instant;
 
 use super::pipe::{Pipe, Side};
+use super::stream::ServiceRules;
 use crate::log;
 use crate::service::{Io, Service, Step};
 use crate::stream::Stream;
@@ -50,8 +51,18 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
     stream.count_service();
     log::connect_step(stream);
     log::server_connected(stream);
-    if !super::stream::judge_service(stream) {
+    let mut rules = ServiceRules::default();
+    if let Some(pipe) = &mut stream.pipe {
+        pipe.hold_response();
+    }
+    if !rules.judge(stream, false) {
         return;
+    }
+    if rules.done
+        && let Some(pipe) = &mut stream.pipe
+    {
+        pipe.release_response();
+        pipe.forward(Side::Server, usize::MAX);
     }
     // Whether it has said something in its last run.
     let mut spoke;
@@ -60,16 +71,37 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
             return;
         };
         receive(pipe, &mut io);
-        io.room = bufsize.saturating_sub(pipe.output(Side::Server));
+        io.room = bufsize
+            .saturating_sub(pipe.output(Side::Server) + pipe.received(Side::Server).len());
         let step = service.run(&mut io, stream);
         let Some(pipe) = &mut stream.pipe else {
             return;
         };
         spoke = !io.output.is_empty();
         if spoke {
-            pipe.produce(&io.output);
+            if rules.done {
+                pipe.produce(&io.output);
+            } else {
+                pipe.offer(&io.output);
+            }
             io.output.clear();
         }
+        if !rules.done {
+            if !rules.judge(stream, step == Step::Done || step == Step::Failed) {
+                return;
+            }
+            // What they held goes on once they accept.
+            if rules.done
+                && let Some(pipe) = &mut stream.pipe
+            {
+                pipe.release_response();
+                pipe.forward(Side::Server, usize::MAX);
+            }
+        }
+        let held = rules.deadline.filter(|_| !rules.done);
+        let Some(pipe) = &mut stream.pipe else {
+            return;
+        };
         match step {
             Step::Done => break true,
             Step::Failed => break false,
@@ -83,6 +115,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
                 let Some(pipe) = &mut stream.pipe else {
                     return;
                 };
+                let until = until.into_iter().chain(held).min();
                 tokio::select! {
                     _ = pipe.step(until) => {}
                     () = crate::lua::signalled(signal) => {}

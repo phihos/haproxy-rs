@@ -332,6 +332,14 @@ impl Pipe {
         self.server.total += data.len() as u64;
     }
 
+    /// What a service has made, kept until [`Pipe::forward`] as what a server
+    /// has sent is while rules look at it.
+    pub fn offer(&mut self, data: &[u8]) {
+        let at = self.server.received.len() - self.server.forwarded;
+        self.rewrite(Side::Server, at, 0, data);
+        self.server.total += data.len() as u64;
+    }
+
     /// Takes `count` bytes of what the client has sent for a service, which counts as passed on to a server.
     pub fn consume(&mut self, count: usize) {
         self.rewrite(Side::Client, 0, count, &[]);
