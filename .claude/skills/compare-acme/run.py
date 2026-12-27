@@ -193,6 +193,8 @@ class Ctx:
 
 
 def normal(text, d, *ports):
+    text = re.sub(r"acme_ctx=0x[0-9a-f]+", "acme_ctx=P", text)
+    text = re.sub(r"<\d+>\[\d\d\|(?=acme)", "[--|", text)
     text = text.replace(d, "$D")
     text = re.sub(r"(path to executable is |\[)/\S*/haproxy", r"\1haproxy", text)
     for port, name in zip(ports, ("$ACME", "$HTTP", "$HTTPS")):

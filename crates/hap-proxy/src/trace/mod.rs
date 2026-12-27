@@ -5,6 +5,7 @@
 //! A source which is off costs the one load of [`Tracer::on`]. Who writes a
 //! line asks that first and builds the [`Context`] and the text only then.
 
+pub(crate) mod acme;
 pub(crate) mod check;
 pub(crate) mod peers;
 pub(crate) mod session;
@@ -23,6 +24,7 @@ use crate::runtime::Shared;
 /// How detailed a line is (`enum trace_level`).
 pub(crate) mod level {
     pub const ERROR: usize = 0;
+    pub const USER: usize = 1;
     pub const PROTO: usize = 2;
     pub const STATE: usize = 3;
     pub const DATA: usize = 4;
@@ -31,6 +33,7 @@ pub(crate) mod level {
 
 /// The number of each source among [`Traces::sources`].
 pub(crate) mod source {
+    pub const ACME: usize = 3;
     pub const SSL: usize = 4;
     pub const PEERS: usize = 10;
     pub const CHECK: usize = 11;
@@ -327,6 +330,7 @@ mod tests {
     #[test]
     fn the_sources_are_where_they_say() {
         for (at, name) in [
+            (source::ACME, "acme"),
             (source::SSL, "ssl"),
             (source::PEERS, "peers"),
             (source::CHECK, "check"),

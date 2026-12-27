@@ -145,16 +145,17 @@ async fn scheduler(shared: Arc<Shared>) {
             continue;
         };
         for certificate in certificates.state().renewed() {
-            if schedule::will_expire(certificate.certificate)
-                && let Err(why) = start_task(
+            if schedule::will_expire(certificate.certificate) {
+                crate::trace::acme::scheduled(&shared);
+                if let Err(why) = start_task(
                     &shared,
                     certificate.name,
                     certificate.described,
                     certificate.parts,
-                )
-            {
-                let parts = [b"acme: ", certificate.name, b": ", &why, b" Aborting."];
-                log(&shared, NOTICE, &parts);
+                ) {
+                    let parts = [b"acme: ", certificate.name, b": ", &why, b" Aborting."];
+                    log(&shared, NOTICE, &parts);
+                }
             }
         }
         drop(certificates);
@@ -255,6 +256,7 @@ pub(crate) fn start_task(
         &[b"acme: ", name, b": Starting update of the certificate."],
     );
     let task = task::Task::new(running, progress, account, parts, request, domains, ips);
+    crate::trace::acme::started(shared, task.traced(task::State::Resources, false), name);
     let _ = shared.acme.start.send(task);
     Ok(())
 }

@@ -19,6 +19,7 @@ use super::{NOTICE, Running, jws, log};
 use crate::cli::acme_store;
 use crate::httpclient::{Body, Client, Event, Request};
 use crate::runtime::{Shared, current_thread};
+use crate::trace::acme as trace;
 
 /// `ACME_RETRY`: how often a step is tried.
 const RETRIES: i32 = 5;
@@ -99,6 +100,8 @@ pub(super) struct Task {
     finalize: Vec<u8>,
     certificate: Option<Vec<u8>>,
     retry_after: i32,
+    /// The state being run, for the traces.
+    state: State,
 }
 
 /// The stream of an answer which does not fit reads nothing more.
@@ -146,6 +149,7 @@ impl Task {
             finalize: Vec::new(),
             certificate: None,
             retry_after: 0,
+            state: State::Resources,
         }
     }
 
@@ -153,7 +157,25 @@ impl Task {
         let mut state = State::Resources;
         let mut retries = RETRIES;
         loop {
-            match self.step(&shared, state).await {
+            trace::handled(&shared, self.traced(state, false));
+            let step = self.step(&shared, state).await;
+            // C goes through a second state once a name has been looked up.
+            let ready = match state {
+                State::InitialCheck => Some("ACME_INITIAL_RSLV_READY"),
+                State::Lookup => Some("ACME_RSLV_READY"),
+                _ => None,
+            };
+            if let Some(ready) = ready {
+                let task = self.traced(state, false);
+                trace::handled(
+                    &shared,
+                    trace::Task {
+                        state: ready,
+                        ..task
+                    },
+                );
+            }
+            match step {
                 Step::Next(next) => {
                     state = next;
                     retries = RETRIES;
@@ -189,6 +211,34 @@ impl Task {
             }
         }
         self.forget_tokens(&shared);
+    }
+
+    /// What the traces say of the task in `state`.
+    pub(super) fn traced(&self, state: State, answered: bool) -> trace::Task {
+        let state = match state {
+            State::Resources => "ACME_RESOURCES",
+            State::NewNonce => "ACME_NEWNONCE",
+            State::CheckAccount => "ACME_CHKACCOUNT",
+            State::NewAccount => "ACME_NEWACCOUNT",
+            State::NewOrder => "ACME_NEWORDER",
+            State::Authorization => "ACME_AUTH",
+            State::InitialCheck => "ACME_INITIAL_RSLV_TRIGGER",
+            State::CliWait => "ACME_CLI_WAIT",
+            State::InitialDelay => "ACME_INITIAL_DELAY",
+            State::RetryDelay => "ACME_RSLV_RETRY_DELAY",
+            State::Lookup => "ACME_RSLV_TRIGGER",
+            State::Challenge => "ACME_CHALLENGE",
+            State::CheckChallenge => "ACME_CHKCHALLENGE",
+            State::Finalize => "ACME_FINALIZE",
+            State::CheckOrder => "ACME_CHKORDER",
+            State::Certificate => "ACME_CERTIFICATE",
+        };
+        trace::Task {
+            // The task's own while it runs.
+            id: Arc::as_ptr(&self.progress).addr(),
+            answered,
+            state,
+        }
     }
 
     /// The certificate's.
@@ -305,6 +355,7 @@ impl Task {
                 }
             }
         }
+        trace::handled(shared, self.traced(self.state, true));
         Some(response)
     }
 
@@ -343,11 +394,13 @@ impl Task {
             let said = format!("couldn't generate the JWS token: {why}");
             Step::Retry(said.into_bytes())
         })?;
+        trace::asked(shared, self.traced(self.state, false), url);
         let response = self.exchange(shared, b"POST", url, Some(message)).await;
         response.ok_or_else(|| Step::Retry(b"couldn't generate the http request".to_vec()))
     }
 
     async fn step(&mut self, shared: &Arc<Shared>, state: State) -> Step {
+        self.state = state;
         let done = match state {
             State::Resources => self.resources(shared).await,
             State::NewNonce => self.first_nonce(shared).await,

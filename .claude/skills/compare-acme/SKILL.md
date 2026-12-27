@@ -11,7 +11,8 @@ Nothing goes to a real CA: `server.py` is the CA, on a port of 127.0.0.1.
     python3 -B run.py --show REF OURS late                                          # both transcripts
     python3 -B run.py --keep REF OURS late                                          # keeps the directories
 
-Ten cases run side by side, the whole takes about five minutes.
+Ten cases run side by side, the whole takes about five minutes. `ACME_TRACE=clean` or `=simple` in front compares
+the lines of `trace acme` with the log.
 
 - `server.py` checks each JWS with openssl (the key of an account from its `jwk`), the binding of an external account,
   and the request for the certificate; it fetches the challenge from the proxy and signs with a CA of its own.

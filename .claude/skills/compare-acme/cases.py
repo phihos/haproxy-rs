@@ -1,4 +1,5 @@
 """The cases of run.py: a configuration, faults of the server and what is done."""
+import os
 import time
 
 
@@ -82,7 +83,10 @@ def config(case, d, acme, http, https, srv, ns=0):
         resolvers = f"resolvers default\n  nameserver n 127.0.0.1:{ns}\n" + \
             case.get("resolvers", "  timeout retry 300ms\n  timeout resolve 300ms\n"
                      "  resolve_retries 2\n  hold valid 100ms\n")
-    return f"""global
+    # ACME_TRACE=clean (or simple): `trace acme` beside the log.
+    verbosity = os.environ.get("ACME_TRACE")
+    traces = f"traces\n  trace acme sink stdout level user verbosity {verbosity} start now\n" if verbosity else ""
+    return f"""{traces}global
   expose-experimental-directives
   log stdout format raw local0
   stats socket {d}/sock level admin
