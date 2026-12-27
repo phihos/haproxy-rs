@@ -114,6 +114,11 @@ pub trait Context {
         16384
     }
 
+    /// `tune.bufsize.large`, or 0 without such buffers.
+    fn large_bufsize(&self) -> usize {
+        0
+    }
+
     /// The current date: seconds since the epoch and microseconds.
     fn now(&self) -> (i64, u32) {
         std::time::SystemTime::now()

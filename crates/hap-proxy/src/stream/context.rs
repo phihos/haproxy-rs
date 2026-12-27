@@ -184,6 +184,10 @@ impl hap_sample::Context for Stream<'_> {
         self.shared.global.tune.bufsize as usize
     }
 
+    fn large_bufsize(&self) -> usize {
+        self.shared.global.tune.bufsize_large as usize
+    }
+
     fn proxy_connection(&self) -> bool {
         self.to_proxy
     }

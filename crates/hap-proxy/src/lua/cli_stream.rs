@@ -94,6 +94,10 @@ impl Context for CliStream<'_> {
         self.shared.global.tune.bufsize as usize
     }
 
+    fn large_bufsize(&self) -> usize {
+        self.shared.global.tune.bufsize_large as usize
+    }
+
     fn local_time(&self, seconds: i64) -> LocalTime {
         (self.shared.local_time)(seconds)
     }

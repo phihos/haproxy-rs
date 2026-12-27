@@ -168,17 +168,23 @@ fn check_add_item(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>
     Ok(())
 }
 
-/// C asks for a buffer for all the parts together, and there is none beyond `tune.bufsize`.
-fn fits(args: &[Arg], var: &[u8], input: &[u8], size: usize) -> bool {
-    input.len() + text(args, 0).len() + var.len() + text(args, 2).len() <= size
+/// The size of the buffer C gets for all the parts together (`alloc_best_trash_chunk`), if there is
+/// one: none beyond `tune.bufsize`, unless the input alone is longer and there are large buffers.
+fn room(args: &[Arg], var: &[u8], input: &[u8], (size, large): (usize, usize)) -> Option<usize> {
+    let wanted = input.len() + text(args, 0).len() + var.len() + text(args, 2).len();
+    if wanted <= size {
+        Some(size)
+    } else {
+        (input.len() > size && wanted <= large).then_some(large)
+    }
 }
 
 fn concat(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let var = variable(args, 1, smp, ctx);
-    let size = ctx.bufsize();
-    if !fits(args, &var, smp.data.bytes(), size) {
+    let sizes = (ctx.bufsize(), ctx.large_bufsize());
+    let Some(size) = room(args, &var, smp.data.bytes(), sizes) else {
         return false;
-    }
+    };
     let mut out = smp.data.take_bytes();
     out.truncate(size.saturating_sub(1));
     append(&mut out, text(args, 0), size);
@@ -190,10 +196,10 @@ fn concat(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 
 fn add_item(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let var = variable(args, 1, smp, ctx);
-    let size = ctx.bufsize();
-    if !fits(args, &var, smp.data.bytes(), size) {
+    let sizes = (ctx.bufsize(), ctx.large_bufsize());
+    let Some(size) = room(args, &var, smp.data.bytes(), sizes) else {
         return false;
-    }
+    };
     let mut out = smp.data.take_bytes();
     let had_input = !out.is_empty();
     out.truncate(size.saturating_sub(1));
