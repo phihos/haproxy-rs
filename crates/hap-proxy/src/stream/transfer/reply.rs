@@ -4,13 +4,13 @@ use crate::errors;
 use crate::log;
 use crate::server::millis;
 use crate::stream::client::{Client, Request, Response};
-use crate::stream::phases::{self};
+use crate::stream::phases;
 use crate::stream::{Outcome, Stream};
 use hap_config::proxy::http_rules::Reply;
 use hap_http::message::{Block, Message};
 use hap_stick::Event;
 
-use super::*;
+use super::request::arrived;
 
 /// A response made by the proxy.
 #[derive(Debug)]

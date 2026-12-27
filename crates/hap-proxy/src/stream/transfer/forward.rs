@@ -4,43 +4,40 @@
 use crate::cli::errors as show_errors;
 use crate::filters::{Facts, Failed};
 use crate::h1::Glitched;
-use crate::h1::{Exchange, Reader, Want, Writer, response_options, server_modes, write_all};
+use crate::h1::{Exchange, Reader, Writer, response_options, server_modes, write_all};
 use crate::log;
 use crate::runtime::counters::H1Stream;
-use crate::server::handle::Handle;
-use crate::server::idle::Lease;
-use crate::server::reuse::{self};
-use crate::server::{self};
-use crate::stream::client::{Client, Request, RequestError, Response, SendError};
+use crate::server;
+use crate::stream::client::{Client, Request, RequestError, Response};
 use crate::stream::count::counting;
 use crate::stream::phases::Intercept;
 use crate::stream::upstream::{Sink, Source};
 use crate::stream::{Outcome, Stream, options, tunnel};
-use connect::{Connected, Upstream, connected, describe, obtain_server, preferred_server};
-use failure::{
-    early_refused, request_failed, request_filter_failed, response_failed, retried_status, retries,
-};
 use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::options::Flags;
-use hap_http::h1::{Hardening, MsgFlags, Parser};
+use hap_http::h1::{MsgFlags, Parser};
 use hap_http::message::{LineFlags, Message};
 use hap_http::method::Method;
-use hap_net::SpliceHandle;
-use hap_net::{ErrorCode, Transport};
+use hap_net::ErrorCode;
 use hap_sample::Direction;
-use request::{arrived, max_rewrite, receive_all_arrived, receive_arrived, send_request};
-use response::receive_response;
 use std::cell::{Cell, RefCell};
-use std::os::fd::AsRawFd as _;
-use std::time::Duration;
-use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
-use tokio::sync::Notify;
+use tokio::io::AsyncWriteExt;
 use tokio::time::Instant;
 
-use super::*;
+use super::connect::Upstream;
+use super::failure::{
+    early_refused, request_failed, request_filter_failed, response_failed, retries,
+};
+use super::reply::{Local, answer};
+use super::request::{
+    client_has_left, max_rewrite, receive_all_arrived, receive_arrived, send_request,
+};
+use super::response::receive_response;
+use super::server_side::{Server, to_application};
+use super::{Progress, ResponseError, UploadError};
 
 /// The request as it went out, kept to be sent again (`l7_buffer`).
-struct Replay {
+pub(super) struct Replay {
     /// The request which the choice of another server looks at.
     request: Message,
     /// As the filters left it, which HTTP/2 writes anew.

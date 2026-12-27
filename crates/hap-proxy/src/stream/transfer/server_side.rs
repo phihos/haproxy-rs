@@ -1,43 +1,19 @@
 //! The server's side of one exchange: its connection, or its stream of one.
 
-use crate::cli::errors as show_errors;
-use crate::filters::{Facts, Failed};
 use crate::h1::Glitched;
-use crate::h1::{Exchange, Reader, Want, Writer, response_options, server_modes, write_all};
-use crate::log;
+use crate::h1::{Reader, Want, Writer};
 use crate::runtime::counters::H1Stream;
+use crate::server;
 use crate::server::handle::Handle;
 use crate::server::idle::Lease;
-use crate::server::reuse::{self};
-use crate::server::{self};
-use crate::stream::client::{Client, Request, RequestError, Response, SendError};
-use crate::stream::count::counting;
-use crate::stream::phases::Intercept;
-use crate::stream::upstream::{Sink, Source};
-use crate::stream::{Outcome, Stream, options, tunnel};
-use connect::{Connected, Upstream, connected, describe, obtain_server, preferred_server};
-use failure::{
-    early_refused, request_failed, request_filter_failed, response_failed, retried_status, retries,
-};
-use forward::forward;
-use hap_config::proxy::connections::RetryOn;
-use hap_config::proxy::options::Flags;
-use hap_http::h1::{Hardening, MsgFlags, Parser};
-use hap_http::message::{LineFlags, Message};
-use hap_http::method::Method;
-use hap_net::SpliceHandle;
-use hap_net::{ErrorCode, Transport};
-use hap_sample::Direction;
-use request::{arrived, max_rewrite, receive_all_arrived, receive_arrived, send_request};
-use response::receive_response;
-use std::cell::{Cell, RefCell};
-use std::os::fd::AsRawFd as _;
-use std::time::Duration;
-use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
-use tokio::sync::Notify;
-use tokio::time::Instant;
+use crate::server::reuse;
+use crate::stream::Stream;
 
-use super::*;
+use hap_http::h1::Parser;
+use hap_http::message::Message;
+use hap_net::SpliceHandle;
+use hap_net::Transport;
+use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
 /// The server's side of one exchange.
 pub(super) enum Server {
@@ -57,7 +33,7 @@ pub(super) enum Server {
 impl Server {
     /// Whether its connection is through with the response and may take
     /// another request.
-    fn serves_again(&self, parser: &Parser, want: Want) -> bool {
+    pub(super) fn serves_again(&self, parser: &Parser, want: Want) -> bool {
         match self {
             // One with too many glitches takes no further request.
             Server::H1 { reader, .. } => {
@@ -74,7 +50,7 @@ impl Server {
     /// Takes the rest of the response where all of it has been read: C's
     /// multiplexer parses what a read brought, not only the head, so the
     /// connection of a response which is to be tried again is free of it.
-    fn take_what_is_read(&mut self, parser: &mut Parser, capacity: usize) {
+    pub(super) fn take_what_is_read(&mut self, parser: &mut Parser, capacity: usize) {
         let Server::H1 { reader, .. } = self else {
             return;
         };
@@ -90,7 +66,7 @@ impl Server {
     }
 
     /// Puts the connection away. That of a stream of HTTP/2 goes on by itself.
-    fn keep(self, stream: &mut Stream<'_>) {
+    pub(super) fn keep(self, stream: &mut Stream<'_>) {
         match self {
             Server::H1 {
                 reader,
@@ -123,7 +99,7 @@ impl Server {
 
     /// Closes a connection which is not kept, with a reset if `reset`. A
     /// stream of HTTP/2 only ends.
-    async fn close(self, reset: bool) {
+    pub(super) async fn close(self, reset: bool) {
         if let Server::H1 { reader, writer, .. } = self {
             let mut transport = reader.into_inner().unsplit(writer);
             if reset {

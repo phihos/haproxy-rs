@@ -2,14 +2,15 @@
 
 use crate::checks::Observed;
 use crate::filters::Failed;
-use crate::server::{self};
+use crate::server;
 use crate::stream::client::{Client, Request, RequestError};
-use crate::stream::phases::{self};
+use crate::stream::phases;
 use crate::stream::{Outcome, Stream};
 use hap_config::proxy::connections::RetryOn;
 use hap_stick::Event;
 
-use super::*;
+use super::reply::{Local, answer, refuse};
+use super::{Progress, ResponseError, Stage};
 
 /// Whether `retry-on` has the request sent again for this.
 pub(super) fn retries(on: RetryOn, error: &ResponseError<'_>) -> bool {

@@ -1,40 +1,23 @@
 //! A request on a stream of a multiplexed server connection, new or shared.
 
-use crate::balance;
 use crate::checks::Observed;
-use crate::h1::write_all;
-use crate::runtime::Shared;
-use crate::runtime::counters::{H1Connection, H1Stream};
+use crate::server;
 use crate::server::handle::Handle;
-use crate::server::idle::{Key, Lease, Place};
+use crate::server::idle::Lease;
 use crate::server::mux;
-use crate::server::reuse::{self, Demand, Found};
-use crate::server::{self};
-use crate::stream::client::{Client, Request, Response};
-use crate::stream::phases::{self};
-use crate::stream::queue::{self, Refusal, Retry};
-use crate::stream::*;
+use crate::stream::client::{Client, Request};
 use crate::stream::{Outcome, Stream};
-use crate::tcp::header;
-use hap_config::proxy::options::Flags;
 use hap_config::proxy::persistence::Reuse;
-use hap_config::proxy::server::{Namespace, Websocket};
 use hap_core::addr::Address;
-use hap_http::message::{LineFlags, Message};
-use hap_http::method::Method;
 use hap_net::{ConnectOptions, ErrorCode, Transport};
 use hap_sample::logformat::LogAddress;
-use hap_sample::{SmpType, opt};
-use std::cell::Cell;
-use std::net::SocketAddr;
-use std::os::fd::AsRawFd as _;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
-use super::*;
+use super::connect::{Connected, Upstream, connect_failed};
+use super::reply::{Local, answer, refuse};
 
 /// A stream of a connection which was just made. Over FastCGI with
 /// `option get-values` the request waits for what the application says first,

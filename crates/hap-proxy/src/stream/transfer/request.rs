@@ -4,12 +4,10 @@ use crate::filters::{Filters, Step};
 use crate::h1::WriteError;
 use crate::log;
 use crate::runtime::Shared;
-use crate::server::{self};
+use crate::server;
 use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stream::Stream;
-use crate::stream::client::{
-    APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError,
-};
+use crate::stream::client::{APPLICATION_KEEPS, Client, Request, RequestError, SendError};
 use crate::stream::upstream::Sink;
 use hap_http::message::Message;
 use hap_net::SpliceHandle;
@@ -21,7 +19,7 @@ use tokio::io::{AsyncWriteExt, WriteHalf};
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until};
 
-use super::*;
+use super::{Progress, UploadError};
 
 /// Takes what a stream of HTTP/2 has of its request, which the stream has
 /// received although nothing was done with it. Returns the bytes, as logs

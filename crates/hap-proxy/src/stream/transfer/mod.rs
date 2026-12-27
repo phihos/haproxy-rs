@@ -12,59 +12,27 @@ mod request;
 mod response;
 mod server_side;
 
+use connect::{Connected, connected, describe, obtain_server, preferred_server};
+use forward::forward;
+
 pub(super) use reply::{Local, answer, refuse};
 
 pub(crate) use connect::connect_options;
-use server_side::{Server, to_application};
 
-use forward::forward;
-
-use failure::{
-    early_refused, request_failed, request_filter_failed, response_failed, retried_status, retries,
-};
-
-use response::receive_response;
-
-use request::{arrived, max_rewrite, receive_all_arrived, receive_arrived, send_request};
 pub(super) use request::{client_has_left, drain_request};
 
-use connect::{
-    Connected, Upstream, connect_failed, connected, describe, forwards_early, is_websocket,
-    obtain_server, preferred_server,
-};
-use connect_mux::{connected_over_qmux, connected_over_quic, list, opened_stream};
-
-use crate::cli::errors as show_errors;
-use crate::h1::Glitched;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::time::Duration;
 
 use hap_config::proxy::connections::RetryOn;
-use hap_config::proxy::options::Flags;
-use hap_http::h1::{Hardening, MsgFlags, Parser};
-use hap_http::message::{LineFlags, Message};
-use hap_http::method::Method;
-use hap_net::SpliceHandle;
-use hap_net::{ErrorCode, Transport};
-use hap_sample::Direction;
-use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use hap_http::h1::Hardening;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use super::client::{Client, Request, RequestError, Response, SendError};
-use super::count::counting;
+use super::client::{Client, RequestError, SendError};
 use super::phases::Intercept;
-use super::upstream::{Sink, Source};
-use super::{Outcome, Stream, options, tunnel};
-use crate::filters::{Facts, Failed};
-use crate::h1::{Exchange, Reader, Want, Writer, response_options, server_modes, write_all};
-use crate::log;
-use crate::runtime::counters::H1Stream;
-use crate::server::handle::Handle;
-use crate::server::idle::Lease;
-use crate::server::reuse::{self};
-use crate::server::{self};
-use std::os::fd::AsRawFd as _;
+use super::{Outcome, Stream};
+use crate::filters::Failed;
 
 /// What stops the response.
 #[derive(Debug)]

@@ -5,13 +5,13 @@ use crate::checks::Observed;
 use crate::h1::write_all;
 use crate::runtime::Shared;
 use crate::runtime::counters::{H1Connection, H1Stream};
+use crate::server;
 use crate::server::handle::Handle;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::mux;
 use crate::server::reuse::{self, Demand, Found};
-use crate::server::{self};
 use crate::stream::client::{Client, Request, Response};
-use crate::stream::phases::{self};
+use crate::stream::phases;
 use crate::stream::queue::{self, Refusal, Retry};
 use crate::stream::{Outcome, Stream};
 use crate::tcp::header;
@@ -27,13 +27,14 @@ use hap_sample::{SmpType, opt};
 use std::cell::Cell;
 use std::net::SocketAddr;
 use std::os::fd::AsRawFd as _;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
-use super::*;
+use super::connect_mux::{connected_over_qmux, connected_over_quic, list, opened_stream};
+use super::reply::{Local, answer, refuse};
+use super::request::{arrived, max_rewrite};
 
 /// How `stream` connects to `server` of its backend, from the address
 /// `taken_over` from the request if there is one. `data` is whether something

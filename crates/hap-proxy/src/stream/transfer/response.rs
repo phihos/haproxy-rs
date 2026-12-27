@@ -11,7 +11,7 @@ use crate::runtime::Shared;
 use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stick;
 use crate::stream::Stream;
-use crate::stream::client::{APPLICATION_KEEPS, Request, Response, SendError};
+use crate::stream::client::{APPLICATION_KEEPS, Response, SendError};
 use crate::stream::debug;
 use crate::stream::phases::{self, Intercept, ResponseRules};
 use crate::stream::upstream::{Captured, Source};
@@ -31,7 +31,8 @@ use tokio::sync::Notify;
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
-use super::*;
+use super::failure::retried_status;
+use super::{Progress, ResponseError, Stage};
 
 /// Waits for what a filter of the response may be asked again for: the server's bytes or end, the request
 /// being through, or its time. True if the server's time has run out.
