@@ -9,6 +9,7 @@
 
 mod answer;
 mod apply;
+mod context;
 mod engine;
 mod members;
 mod net;
@@ -22,11 +23,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hap_config::global::Global;
-use hap_config::proxy::server::{ProxyProtocol, Server};
+use hap_config::proxy::server::{ProxyProtocol, Server, UseSource};
 use hap_config::proxy::{Caps, Proxy};
 use hap_config::sections::resolvers::ResolversSections;
+use hap_core::addr::Address;
 use hap_core::slots::Slots;
-use hap_net::ConnectOptions;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio::task::spawn_local;
@@ -38,7 +39,7 @@ pub use apply::{change_address, differences};
 use engine::{Config, Counters, Engine, Nameserver, Poll, Requester};
 pub use engine::{Target, Text};
 use members::Member;
-use net::{Deliver, Endpoints, Net, Peer, Secured};
+use net::{Deliver, Endpoints, Net, Peer, Secured, Told};
 
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -146,16 +147,8 @@ impl Resolvers {
                             Some((peer, server.settings.max_conn))
                         });
                         let fallback = datagram.clone().filter(|_| n.tcp_fallback);
-                        let asked = n.stream.clone().filter(|server| {
-                            let settings = &server.settings;
-                            let header = ProxyProtocol::V1 | ProxyProtocol::V2;
-                            settings.ssl.enabled == 1
-                                || settings.proxy_protocol.intersects(header)
-                                || settings.source.address.is_some()
-                                || settings.socks4.is_some()
-                        });
                         Endpoints {
-                            asked,
+                            asked: n.stream.clone(),
                             name: n.name.clone(),
                             stream: stream.or_else(|| fallback.map(|peer| (peer, 0))),
                             datagram,
@@ -508,41 +501,54 @@ impl Deliver for Inbox {
 const WARNING: u8 = 4;
 
 /// What the line of the name server `at` asks of its connections. A line with
-/// `ssl` whose client the start has not made is not connected to at all.
-fn dialed(shared: &Shared, at: (usize, usize), server: &Server) -> Option<Secured> {
+/// `ssl` whose client the start has not made is not connected to at all, and
+/// neither is one whose `source` takes its address from a client.
+fn dialed(shared: &Arc<Shared>, at: (usize, usize), server: &Server) -> Option<Secured> {
     let settings = &server.settings;
     let tls = match settings.ssl.enabled {
-        1 => {
-            let client = shared.tls.resolvers.of_traffic(at.0, at.1);
-            Some((client?, crate::log::forward::server_name(server)))
-        }
+        1 => Some(shared.tls.resolvers.of_traffic(at.0, at.1)?),
         _ => None,
     };
-    // No client's connection is behind this one: `UNKNOWN` or `LOCAL`.
-    let options = settings.proxy_protocol;
-    let limit = shared.global.tune.bufsize as usize;
-    let header = if options.contains(ProxyProtocol::V2) {
-        let header = hap_net::ProxyV2 {
-            crc32c: options.contains(ProxyProtocol::CRC32C),
-            ssl: options.contains(ProxyProtocol::SSL).then(Default::default),
-            ..Default::default()
-        };
-        hap_net::make_proxy_v2(&header, limit)
-    } else if options.contains(ProxyProtocol::V1) {
-        hap_net::make_proxy_v1(None, limit)
-    } else {
-        Some(Vec::new())
+    // No client's connection is behind this one.
+    let taken_over = match &settings.source.usesrc {
+        Some(UseSource::Address(address)) => match address.address {
+            Address::V4(ip) => Some((ip, address.port as u16).into()),
+            Address::V6(ip) => Some((ip, address.port as u16).into()),
+            _ => None,
+        },
+        Some(_) => return None,
+        None => None,
+    };
+    let ports = crate::server::connect::port_range(settings);
+    let mut options = crate::server::connect::options(
+        &shared.global,
+        shared.max_fd,
+        None,
+        &server.address,
+        settings,
+        ports.as_ref(),
+    );
+    options.source = crate::server::connect::bind_of(None, settings, ports.as_ref(), taken_over);
+    options.socks4 = settings.socks4_proxy();
+    // `option tcp-smart-connect`, which the proxy of the section has: the
+    // first ACK waits for what there is to send.
+    let pp = ProxyProtocol::V1 | ProxyProtocol::V2;
+    options.delay_ack = settings.proxy_protocol.intersects(pp) || settings.socks4.is_some();
+    let prepare = {
+        let shared = shared.clone();
+        let server = server.clone();
+        move |local, peer| {
+            Some(Told {
+                header: context::proxy_header(&shared, &server, local, peer)?,
+                name: context::server_name(&shared, &server, local, peer),
+            })
+        }
     };
     Some(Secured {
         address: server.address.address.clone(),
         port: u16::try_from(server.address.port).unwrap_or(0),
-        options: ConnectOptions {
-            max_fd: shared.max_fd,
-            source: crate::server::connect::bind_of(None, settings, None, None),
-            socks4: settings.socks4_proxy(),
-            ..ConnectOptions::default()
-        },
-        header: header?,
+        options,
+        prepare: Box::new(prepare),
         tls,
         connections: shared.tls.connections.clone(),
     })

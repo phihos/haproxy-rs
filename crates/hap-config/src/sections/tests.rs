@@ -437,6 +437,42 @@ fn resolvers_values_and_the_addresses_of_nameservers() {
 }
 
 #[test]
+fn what_a_nameserver_line_asks_of_its_connections() {
+    let line = |words: &str| {
+        let text = format!("resolvers r\n nameserver n tcp@127.0.0.1:55 {words}\n");
+        let parser = accepted(&text);
+        parser.unserved.settings().to_vec()
+    };
+    assert!(line("ssl verify none sni str(a) proto none").is_empty());
+    assert!(line("send-proxy-v2 set-proxy-v2-tlv-fmt(0xe1) %[srv_name]-%ci").is_empty());
+    for (words, refused) in [
+        ("proto h2", "server proto h2 on a nameserver"),
+        (
+            "ssl verify none sni fc_pp_unique_id",
+            "sni fc_pp_unique_id on a nameserver",
+        ),
+        (
+            "send-proxy-v2 set-proxy-v2-tlv-fmt(0xe1) %[uuid]",
+            "set-proxy-v2-tlv-fmt uuid on a nameserver",
+        ),
+    ] {
+        let settings = line(words);
+        let [setting] = &settings[..] else {
+            panic!("{words}: {settings:?}");
+        };
+        assert_eq!(setting.keyword, refused.as_bytes());
+    }
+    let (_, status, messages) = load("resolvers r\n nameserver n tcp@127.0.0.1:55 proto fcgi\n");
+    assert!(status.contains(ErrorCode::FATAL));
+    assert!(
+        messages
+            .iter()
+            .any(|m| m == "proxy '(null)': FCGI server 'n' has no FCGI app configured."),
+        "{messages:?}"
+    );
+}
+
+#[test]
 fn servers_and_rules_name_sections_that_must_exist() {
     let (_, status, messages) =
         load("defaults\n mode http\nbackend b\n server s 127.0.0.1:1 resolvers no\n");

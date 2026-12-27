@@ -13,6 +13,7 @@ use hap_core::addr::{
 use hap_core::number::atol;
 use hap_core::text::invalid_name_char;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
+use hap_sample::logformat::Node;
 
 use crate::diag::{Diagnostics, ErrorCode};
 use crate::global::Global;
@@ -495,6 +496,9 @@ fn nameserver(context: &mut Context, section: &mut Resolvers, statement: &Statem
             return status | ErrorCode::ABORT;
         }
         new.stream = section.proxy.servers.get(before).cloned().map(Box::new);
+        for what in new.stream.iter().flat_map(|server| unanswerable(server)) {
+            context.not_served(&what);
+        }
     } else {
         if !statement.arg(3).is_empty() {
             context.warning(&[
@@ -513,6 +517,62 @@ fn nameserver(context: &mut Context, section: &mut Resolvers, statement: &Statem
     }
     section.nameservers.push(new);
     status
+}
+
+/// The fetches an `sni` or a TLV format of a `nameserver` line may use: what
+/// each gives where no client is can be answered for a name server.
+const FETCHES: &[&str] = &[
+    "be_id",
+    "be_name",
+    "bin",
+    "bool",
+    "date",
+    "date_us",
+    "dst",
+    "env",
+    "hdr",
+    "hostname",
+    "int",
+    "pid",
+    "rand",
+    "req.hdr",
+    "src",
+    "srv_id",
+    "srv_name",
+    "ssl_fc_sni",
+    "str",
+    "var",
+];
+
+/// What the line of a `tcp@` nameserver asks for and its connections cannot
+/// do.
+fn unanswerable(server: &Server) -> Vec<Vec<u8>> {
+    let mut found = Vec::new();
+    // HTTP/1 and HTTP/2 do not carry name queries in C either; `fcgi` is
+    // refused by the checks of the section.
+    if let Some(mux) = server
+        .settings
+        .mux
+        .filter(|m| !matches!(m.name, "none" | "fcgi"))
+    {
+        found.push(format!("server proto {} on a nameserver", mux.name).into_bytes());
+    }
+    let formats = server.settings.tlvs.iter();
+    let formats = formats.filter_map(|tlv| tlv.compiled.as_deref());
+    let nodes = formats.flat_map(|format| format.nodes.iter());
+    let exprs = nodes.filter_map(|node| match node {
+        Node::Expr(expr, _) => Some(("set-proxy-v2-tlv-fmt", &**expr)),
+        _ => None,
+    });
+    let sni = server.sni.iter().map(|expr| ("sni", expr));
+    for (keyword, expr) in sni.chain(exprs) {
+        let lua = expr.convs.iter().any(|c| c.conv.name.starts_with("lua."));
+        if !FETCHES.contains(&expr.fetch.name) || lua {
+            let name = expr.fetch.name;
+            found.push(format!("{keyword} {name} on a nameserver").into_bytes());
+        }
+    }
+    found
 }
 
 fn read_resolv_conf(system: &dyn System) -> std::io::Result<Vec<u8>> {

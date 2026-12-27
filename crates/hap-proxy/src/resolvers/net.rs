@@ -11,15 +11,14 @@ use std::os::linux::net::SocketAddrExt;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use hap_config::proxy::server::Server;
 use hap_core::addr::Address;
-use hap_net::{ConnectOptions, Transport};
+use hap_net::ConnectOptions;
 use hap_tls::client::Client;
 use socket2::SockRef;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, Interest, ReadBuf};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
 use tokio::net::{TcpStream, UdpSocket, UnixDatagram, UnixStream};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, spawn_local};
@@ -263,8 +262,8 @@ impl Pool {
 
 struct Stream {
     peer: Peer,
-    /// `Some(None)` where what its line asks for cannot be had: nothing is
-    /// connected to then.
+    /// The server of its line, if it has one of its own: `Some(None)` where
+    /// what the line asks for cannot be had, and nothing is connected to.
     asked: Option<Option<Secured>>,
     /// The server's `maxconn`; 0 is no limit.
     max: usize,
@@ -283,21 +282,29 @@ pub struct Endpoints {
     pub name: Vec<u8>,
     pub datagram: Option<Peer>,
     pub stream: Option<(Peer, u32)>,
-    /// The stream server of a line which asks for more than a connection.
+    /// The server of a `tcp@` line.
     pub asked: Option<Box<Server>>,
 }
 
-/// How a name server whose line asks for more than a plain connection is
-/// connected to: `ssl`, `send-proxy` or `source`.
+/// The PROXY protocol header, empty without one, and the SNI of one
+/// connection.
+pub struct Told {
+    pub header: Vec<u8>,
+    pub name: Option<Vec<u8>>,
+}
+
+type Prepare = dyn Fn(Option<SocketAddr>, Option<SocketAddr>) -> Option<Told>;
+
+/// How a name server with a line of its own is connected to, as the server
+/// keywords of the line say.
 pub struct Secured {
     pub address: Address,
     pub port: u16,
     pub options: ConnectOptions,
-    /// The PROXY protocol header, empty without one.
-    pub header: Vec<u8>,
-    /// The client of a line with `ssl`, with its `sni`, which no stream
-    /// decides.
-    pub tls: Option<(Arc<Client>, Option<Vec<u8>>)>,
+    /// What a connection with these two ends is told first.
+    pub prepare: Box<Prepare>,
+    /// The client of a line with `ssl`.
+    pub tls: Option<Arc<Client>>,
     /// `maxsslconn`
     pub connections: Arc<Connections>,
 }
@@ -521,21 +528,36 @@ async fn close_idle(stream: Rc<Stream>) {
 trait Duplex: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Duplex for T {}
 
-/// The connection of a server with such a line. `timeout resolve` bounds the
-/// connection and what comes before the handshake, which is part of the
-/// session: its queries wait for it.
-async fn connect_as_asked(how: &Secured) -> io::Result<Box<dyn Duplex>> {
+/// A connection which has been made, and the handshake it is still to have.
+enum Made {
+    Open(Box<dyn Duplex>),
+    /// Not bounded in time: C takes the connection for established.
+    Secure(Pin<Box<dyn Future<Output = io::Result<Box<dyn Duplex>>>>>),
+}
+
+/// The connection of a server with such a line, up to the handshake.
+/// `timeout resolve` bounds it.
+async fn connect_as_asked(how: &Secured) -> io::Result<Made> {
     let refused = |_| io::Error::from(io::ErrorKind::ConnectionRefused);
     let connecting = hap_net::connect(&how.address, how.port, &how.options).map_err(refused)?;
     let mut transport = connecting.established().await.map_err(refused)?;
-    transport.write_all(&how.header).await?;
-    let Some((client, name)) = &how.tls else {
-        return Ok(Box::new(transport));
+    let local = transport.local_address().ok().and_then(|a| a.inet());
+    let peer = match how.address {
+        Address::V4(ip) => Some((ip, how.port).into()),
+        Address::V6(ip) => Some((ip, how.port).into()),
+        _ => None,
+    };
+    let Some(told) = (how.prepare)(local, peer) else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    transport.write_all(&told.header).await?;
+    let Some(client) = &how.tls else {
+        return Ok(Made::Open(Box::new(transport)));
     };
     let Some(permit) = how.connections.take() else {
         return Err(io::ErrorKind::OutOfMemory.into());
     };
-    let mut prepared = client.connect(name.as_deref());
+    let mut prepared = client.connect(told.name.as_deref());
     prepared.offer();
     let handshake = async move {
         let mut transcript = hap_net::Transcript::default();
@@ -551,83 +573,30 @@ async fn connect_as_asked(how: &Secured) -> io::Result<Box<dyn Duplex>> {
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         transport.set_tls_guard(Box::new(permit));
-        Ok(transport)
+        Ok(Box::new(transport) as Box<dyn Duplex>)
     };
-    Ok(Box::new(Handshaking::Under(Box::pin(handshake))))
+    Ok(Made::Secure(Box::pin(handshake)))
 }
 
-/// A connection whose handshake whoever first reads or writes carries on.
-enum Handshaking {
-    Under(Pin<Box<dyn Future<Output = io::Result<Transport>>>>),
-    Done(Box<Transport>),
-    Failed,
-}
-
-impl Handshaking {
-    fn poll_done(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<&mut Transport>> {
-        if let Handshaking::Under(handshake) = self {
-            match ready!(handshake.as_mut().poll(cx)) {
-                Ok(transport) => *self = Handshaking::Done(Box::new(transport)),
-                Err(error) => {
-                    *self = Handshaking::Failed;
-                    return Poll::Ready(Err(error));
-                }
-            }
-        }
-        Poll::Ready(match self {
-            Handshaking::Done(transport) => Ok(transport),
-            _ => Err(io::ErrorKind::ConnectionAborted.into()),
-        })
-    }
-}
-
-impl AsyncRead for Handshaking {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let transport = ready!(self.get_mut().poll_done(cx))?;
-        Pin::new(transport).poll_read(cx, buf)
-    }
-}
-
-impl AsyncWrite for Handshaking {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        let transport = ready!(self.get_mut().poll_done(cx))?;
-        Pin::new(transport).poll_write(cx, buf)
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let transport = ready!(self.get_mut().poll_done(cx))?;
-        Pin::new(transport).poll_flush(cx)
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let transport = ready!(self.get_mut().poll_done(cx))?;
-        Pin::new(transport).poll_shutdown(cx)
-    }
-}
-
-async fn connect(stream: &Stream) -> io::Result<Box<dyn Duplex>> {
+async fn connect(stream: &Stream) -> io::Result<Made> {
     match &stream.asked {
         Some(Some(how)) => return connect_as_asked(how).await,
         Some(None) => return Err(io::ErrorKind::ConnectionRefused.into()),
         None => {}
     }
     let peer = &stream.peer;
-    Ok(match peer {
-        Peer::Inet(to) => Box::new(TcpStream::connect(to).await?),
+    Ok(Made::Open(match peer {
+        Peer::Inet(to) => {
+            let socket = TcpStream::connect(to).await?;
+            socket.set_nodelay(true)?;
+            Box::new(socket)
+        }
         _ => {
             let socket = std::os::unix::net::UnixStream::connect_addr(&peer.unix()?)?;
             socket.set_nonblocking(true)?;
             Box::new(UnixStream::from_std(socket)?)
         }
-    })
+    }))
 }
 
 /// One TCP session and the queries it has.
@@ -638,7 +607,9 @@ struct Connection<D> {
     connect: Duration,
     deliver: D,
     queries: mpsc::UnboundedReceiver<Vec<u8>>,
-    unsent: VecDeque<Vec<u8>>,
+    /// The queries not yet put on the wire, and since when they have been
+    /// waiting for this handshake.
+    unsent: VecDeque<(Vec<u8>, Instant)>,
     /// The queries waiting for an answer, by the id they were sent with: the
     /// one they had and when they are given up.
     sent: HashMap<u16, ([u8; 2], Instant)>,
@@ -682,34 +653,78 @@ impl<D: Deliver> Connection<D> {
         true
     }
 
-    /// Connects and carries queries until the connection ends.
-    async fn serve(&mut self) -> End {
-        let mut connection = None;
+    /// Connects, `None` if no connection is to be had.
+    async fn establish(&mut self) -> Result<Option<Box<dyn Duplex>>, End> {
         // Once again, as `retries 1` of the server's proxy.
-        for _ in 0..2 {
-            let attempt = tokio::time::timeout(self.connect, connect(&self.stream));
-            match attempt.await {
-                Ok(Ok(made)) => {
-                    connection = Some(made);
-                    break;
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(self.connect.min(RECONNECT)).await;
+            }
+            let connecting = tokio::time::timeout(self.connect, connect(&self.stream));
+            match connecting.await {
+                Ok(Ok(Made::Open(connection))) => return Ok(Some(connection)),
+                Ok(Ok(Made::Secure(handshake))) => {
+                    if let Some(connection) = self.shake(handshake).await? {
+                        return Ok(Some(connection));
+                    }
                 }
-                _ => tokio::time::sleep(self.connect.min(RECONNECT)).await,
+                _ => {}
             }
         }
-        let Some(connection) = connection else {
-            return End::Broken;
+        Ok(None)
+    }
+
+    /// Waits for a handshake. Nothing is on the wire meanwhile, so the queries
+    /// stay, for the next connection too. One which has waited as long as an
+    /// answer may take gives its place up, which differs from C.
+    async fn shake(
+        &mut self,
+        mut handshake: Pin<Box<dyn Future<Output = io::Result<Box<dyn Duplex>>>>>,
+    ) -> Result<Option<Box<dyn Duplex>>, End> {
+        let now = Instant::now();
+        for (_, since) in &mut self.unsent {
+            *since = now;
+        }
+        loop {
+            let expire = self.unsent.front().map(|&(_, since)| since + QUERY_LIFE);
+            tokio::select! {
+                biased;
+                done = &mut handshake => return Ok(done.ok()),
+                query = self.queries.recv() => match query {
+                    Some(query) => self.unsent.push_back((query, Instant::now())),
+                    None => return Err(End::Closed),
+                },
+                () = tokio::time::sleep_until(expire.unwrap_or_else(Instant::now)),
+                    if expire.is_some() =>
+                {
+                    let now = Instant::now();
+                    let before = self.unsent.len();
+                    self.unsent.retain(|&(_, since)| since + QUERY_LIFE > now);
+                    let expired = before - self.unsent.len();
+                    self.stream.pool.borrow_mut().release_slots(self.id, expired);
+                }
+            }
+        }
+    }
+
+    /// Connects and carries queries until the connection ends.
+    async fn serve(&mut self) -> End {
+        let connection = match self.establish().await {
+            Ok(Some(connection)) => connection,
+            Ok(None) => return End::Broken,
+            Err(end) => return end,
         };
         let (mut from, mut to) = tokio::io::split(connection);
         let mut input = Vec::new();
         let mut output = Vec::new();
         loop {
-            while let Some(query) = self.unsent.pop_front() {
+            while let Some((query, _)) = self.unsent.pop_front() {
                 self.frame(&query, &mut output);
             }
             let expire = self.sent.values().map(|&(_, at)| at).min();
             tokio::select! {
                 query = self.queries.recv() => match query {
-                    Some(query) => self.unsent.push_back(query),
+                    Some(query) => self.unsent.push_back((query, Instant::now())),
                     None => return End::Closed,
                 },
                 written = to.write(&output), if !output.is_empty() => match written {

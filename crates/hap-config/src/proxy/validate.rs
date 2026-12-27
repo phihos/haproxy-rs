@@ -1742,6 +1742,18 @@ fn check_each_with(
             return ErrorCode::ALERT_FATAL;
         }
     }
+    // The internal proxies of the `resolvers` sections are checked as any
+    // other, and their `tcp@` nameservers may have `proto fcgi`.
+    for section in &sections.resolvers.list {
+        let fcgi = |s: &&crate::proxy::Server| s.settings.mux.is_some_and(|m| m.name == "fcgi");
+        if let Some(server) = section.proxy.servers.iter().find(fcgi) {
+            let tail = b"' has no FCGI app configured.";
+            let message = [&b"proxy '(null)': FCGI server '"[..], &server.name, tail];
+            diag.alert(message.concat());
+            diag.alert("Fatal errors found in configuration.");
+            return ErrorCode::ALERT_FATAL;
+        }
+    }
     status
 }
 
