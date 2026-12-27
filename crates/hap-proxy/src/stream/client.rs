@@ -34,10 +34,10 @@ pub enum SendError {
     TimedOut,
 }
 
-/// The receiving half of one exchange.
 /// What of a message's room a block of data of C's buffer does not reach.
 pub const APPLICATION_KEEPS: usize = 8;
 
+/// The receiving half of one exchange.
 pub trait Request {
     /// Adds to `message` more of the request, waiting at most `inactivity`
     /// for the client. Once [`Request::tunnel`] was called it is the bytes of
