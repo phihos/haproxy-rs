@@ -194,14 +194,22 @@ def show(ft, flags, sid, payload):
     return text
 
 
-def frames(buf):
-    out = []
+def frames(buf, join=False):
+    """With `join`, a stream's DATA counts as one frame, listed last, and WINDOW_UPDATE not at all: both follow
+    from the reads."""
+    out, held = [], {}
     while len(buf) >= 9:
         n = int.from_bytes(buf[:3], "big")
         if len(buf) < 9 + n:
             break
-        out.append(show(buf[3], buf[4], int.from_bytes(buf[5:9], "big"), buf[9:9 + n]))
+        ft, flags, sid, payload = buf[3], buf[4], int.from_bytes(buf[5:9], "big"), buf[9:9 + n]
         buf = buf[9 + n:]
+        if join and ft == DATA:
+            before = held.get(sid, (0, b""))
+            held[sid] = (before[0] | flags, before[1] + payload)
+        elif not (join and ft == WU):
+            out.append(show(ft, flags, sid, payload))
+    out += [show(DATA, held[sid][0], sid, held[sid][1]) for sid in sorted(held)]
     if buf:
         out.append("trailing " + repr(buf[:80]))
     return out
@@ -265,7 +273,7 @@ def client(port, case, proc):
     read(case.get("quiet", 0.5))
     if not closed:
         conn.close()
-    return frames(got) + events
+    return frames(got, case.get("join_data", False)) + events
 
 
 def normal(line):
@@ -328,9 +336,13 @@ def main():
     binaries = [REF] if os.environ.get("SHOW") else [REF, OURS]
     different = 0
     sample = {"cases": [], "reached": [], "differ": [], "crashed": []}
-    with ThreadPoolExecutor(2) as pool:
-        for case in cases:
-            results = list(pool.map(lambda b: run(b, case, config), binaries))
+    # `JOBS=10` runs that many cases at once, for files whose cases mostly wait.
+    jobs = int(os.environ.get("JOBS", "1"))
+    with ThreadPoolExecutor(2 * jobs) as pool, ThreadPoolExecutor(jobs) as runners:
+        def both(case):
+            return case, list(pool.map(lambda b: run(b, case, config), binaries))
+
+        for case, results in runners.map(both, cases):
             if not os.environ.get("SHOW"):
                 sample["cases"].append(case["name"])
                 # The point: the reference answered a stream or ended one.
