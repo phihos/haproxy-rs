@@ -14,4 +14,5 @@ engine.rs and members.rs have no unit tests: give the timers, holds and retries 
 Not tried: a name server over IPv6 or an abstract socket, reload with resolvers sections, `tcp-request content do-resolve` under load, one thread and many, the statistics page in HTML for maintenance by resolution.
 `init-addr last` needs the server-state file (item server-state). A client which closes its side during `http-request pause` is logged `-1 CR` by ours, `200 LR` by C.
 Proof: compare-resolvers in all modes.
+From nameserver-lines: with 8 clients on `do-resolve` and a name server which closes after every answer, ours completes 3 to 6 times as many requests as C (when is the close noticed?); `mptcp` was not tried, and `stream+unix@` lines resolved on neither side in the probe.
 """
