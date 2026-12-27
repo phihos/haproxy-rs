@@ -185,6 +185,7 @@ pub(super) async fn body<'a, C: Client>(
     let passed = log::payload(&stream.request) > 0;
     // One which gives more than it takes has filled the room there is.
     if passed
+        && filters.filters_data(Direction::Request)
         && !filters.expands(Direction::Request)
         && !client.split().0.complete()
         && !filters.sent_end(Direction::Request)
@@ -222,7 +223,13 @@ pub(super) async fn body<'a, C: Client>(
                         let _ = stream.request.push(block);
                     }
                 }
-                Ok(None) => {}
+                // None looks at the body any more: it goes on as it came.
+                Ok(None) => {
+                    while let Some(block) = more.pop_front() {
+                        let _ = stream.request.push(block);
+                    }
+                    break;
+                }
                 Err(failed) => return Err(body_failure(stream, failed, b'R')),
             }
         }

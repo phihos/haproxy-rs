@@ -119,3 +119,9 @@ runs for a configuration.
 - Test with a ratio of 1000 and hundreds of clients which do not read, and compare VmRSS: bytes forwarded and not yet
   written stay in the same buffer as what the filter adds (`tcp/pipe.rs`).
 - One Python process with many peers needs `selectors`: a thread per connection fails under `RLIMIT_AS`.
+
+## Bodies which must arrive whole
+
+`uploads.py <binary>` sends numbered bodies around the size of a buffer, in one piece or split, through every filter
+to an HTTP/1 and an HTTP/2 server and lists each which does not arrive as it was sent. Run it for both binaries after
+any change of who reads the body: a proxy whose filters look at no body takes another path than one without filters.
