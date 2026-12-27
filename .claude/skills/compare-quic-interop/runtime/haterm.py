@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # `mode haterm` over HTTP/3: random requests (haterm_random.py's) through the reference as client to the reference's
 # listener and to ours; the answers, the client's log lines and the listener's counters are compared.
-#   haterm.py [SEED [CASES]]      BOTH=ref compares the reference with itself; SPLIT=1 keeps one request a case
+#   haterm.py [SEED [CASES]]      BOTH=ref compares the reference with itself; BASE= apart for runs side by side
 from common import *
 import json, random, socket
 from concurrent.futures import ThreadPoolExecutor

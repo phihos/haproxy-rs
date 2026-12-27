@@ -158,7 +158,7 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
             if !exchange.started {
                 respond_error(&stream, client, status, exchange.timeout).await;
             }
-            // C's mux reads what a request which is too slow still sends, for
+            // C's HTTP/1 mux reads what a request which is too slow still sends, for
             // the client's time, before it closes.
             if status == 408 {
                 let (mut request, response) = client.split();

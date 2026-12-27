@@ -909,7 +909,7 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome, haterm: bool) {
             && conn
                 .streams
                 .get(&sid)
-            .is_some_and(|s| s.state == State::HalfClosedLocal)
+                .is_some_and(|s| s.state == State::HalfClosedLocal)
         {
             conn.end_reset(sid, ErrorCode::NoError);
             conn.close(sid);
