@@ -204,10 +204,13 @@ fn run_fetch(lua: &mut Lua, data: &Shared, class: TableRef, fetch: &'static Fetc
         return Err(bare_error(lua, message.as_bytes()));
     }
     let given = given(lua, 2);
-    let own = fetch.name.strip_prefix(LUA_PREFIX).filter(|name| {
-        let registry = lock(data);
-        registry.fetches.iter().any(|f| f.name == name.as_bytes())
-    });
+    let own = fetch
+        .raw
+        .strip_prefix(LUA_PREFIX.as_bytes())
+        .filter(|name| {
+            let registry = lock(data);
+            registry.fetches.iter().any(|f| f.name == *name)
+        });
     let bool_as_integer = lock(data).bool_as_integer;
     let state = lock(data).state;
     Ok(Action::Host(Box::new(move |lua, host| {
@@ -217,18 +220,23 @@ fn run_fetch(lua: &mut Lua, data: &Shared, class: TableRef, fetch: &'static Fetc
         let args = arguments(lua, txn, (fetch.name, fetch.args), fetch.check, given, 2)?;
         let found = if let Some(name) = own {
             // C resumes the coroutine which is running, which Lua refuses.
-            let message = format!(
-                "Lua sample-fetch '{name}': [state-id {state}] runtime error: cannot resume \
-                 non-suspended coroutine."
-            );
-            host.alert(message.as_bytes());
+            let message = [
+                b"Lua sample-fetch '",
+                name,
+                format!(
+                    "': [state-id {state}] runtime error: cannot resume non-suspended coroutine."
+                )
+                .as_bytes(),
+            ]
+            .concat();
+            host.alert(&message);
             None
         } else {
             let Some(context) = txn.sample() else {
                 return Err(lua.error_from_host(NO_STREAM));
             };
             let mut sample = Sample::new(options(this.response));
-            let found = match fetch.name.strip_prefix(LUA_PREFIX) {
+            let found = match fetch.raw.strip_prefix(LUA_PREFIX.as_bytes()) {
                 Some(name) => context.lua_fetch(name, &args, &mut sample),
                 None => (fetch.run)(&args, &mut sample, context),
             };
@@ -245,14 +253,14 @@ fn run_conv(lua: &mut Lua, data: &Shared, class: TableRef, conv: &'static Conv) 
     let given = given(lua, 3);
     let value = data_of(lua, lua.arg(2));
     // A converter of this state runs on top of the running function.
-    let own = conv.name.strip_prefix(LUA_PREFIX).and_then(|name| {
-        let registry = lock(data);
-        let found = registry
-            .converters
-            .iter()
-            .find(|c| c.name == name.as_bytes());
-        found.map(|c| lua.deref_ref(&c.function))
-    });
+    let own = conv
+        .raw
+        .strip_prefix(LUA_PREFIX.as_bytes())
+        .and_then(|name| {
+            let registry = lock(data);
+            let found = registry.converters.iter().find(|c| c.name == name);
+            found.map(|c| lua.deref_ref(&c.function))
+        });
     let bool_as_integer = lock(data).bool_as_integer;
     Ok(Action::Host(Box::new(move |lua, host| {
         let Some(txn) = host.txn() else {
@@ -297,7 +305,7 @@ fn run_conv(lua: &mut Lua, data: &Shared, class: TableRef, conv: &'static Conv) 
         };
         let mut sample = Sample::new(options(this.response));
         sample.data = input;
-        let done = match conv.name.strip_prefix(LUA_PREFIX) {
+        let done = match conv.raw.strip_prefix(LUA_PREFIX.as_bytes()) {
             Some(name) => context.lua_conv(name, &args, &mut sample),
             None => (conv.run)(&args, &mut sample, context),
         };
@@ -312,8 +320,15 @@ fn run_conv(lua: &mut Lua, data: &Shared, class: TableRef, conv: &'static Conv) 
 }
 
 /// A keyword as a method: Lua has no dots, dashes or plus signs in names.
-fn method_name(name: &str) -> String {
-    name.replace(['.', '-', '+'], "_")
+fn method_name(name: &[u8]) -> Vec<u8> {
+    let plain = |&c: &u8| {
+        if matches!(c, b'.' | b'-' | b'+') {
+            b'_'
+        } else {
+            c
+        }
+    };
+    name.iter().map(plain).collect()
 }
 
 /// The metatables of the fetch and converter objects, holding the keywords known when the state is made.
@@ -337,7 +352,8 @@ pub(super) fn classes(
         let function = lua.create_function(Vec::new(), move |lua| {
             run_fetch(lua, &data, fetch_class, fetch)
         })?;
-        lua.set_field(index, &method_name(fetch.name), function)?;
+        let key = lua.new_string(method_name(fetch.raw))?;
+        lua.raw_set(index, key, function)?;
     }
 
     let conv_class = lua.create_table(0, 1)?;
@@ -348,7 +364,8 @@ pub(super) fn classes(
         let function = lua.create_function(Vec::new(), move |lua| {
             run_conv(lua, &data, conv_class, conv)
         })?;
-        lua.set_field(index, &method_name(conv.name), function)?;
+        let key = lua.new_string(method_name(conv.raw))?;
+        lua.raw_set(index, key, function)?;
     }
     Ok((fetch_class, conv_class))
 }

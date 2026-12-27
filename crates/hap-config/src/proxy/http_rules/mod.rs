@@ -682,9 +682,7 @@ fn unknown(set: RuleSet, word: &[u8], lua: &[Vec<u8>]) -> Vec<u8> {
         missing,
         names::suggestion(
             set.actions(),
-            &lua.iter()
-                .filter_map(|name| std::str::from_utf8(name).ok())
-                .collect::<Vec<_>>(),
+            &lua.iter().map(Vec::as_slice).collect::<Vec<_>>(),
             word
         )
     );

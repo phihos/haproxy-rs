@@ -168,12 +168,12 @@ impl hap_sample::Context for Stream<'_> {
         Some(self.termination)
     }
 
-    fn lua_fetch(&mut self, name: &str, args: &[Arg], smp: &mut Sample) -> bool {
-        crate::lua::run_fetch(self, name.as_bytes(), args, smp)
+    fn lua_fetch(&mut self, name: &[u8], args: &[Arg], smp: &mut Sample) -> bool {
+        crate::lua::run_fetch(self, name, args, smp)
     }
 
-    fn lua_conv(&mut self, name: &str, args: &[Arg], smp: &mut Sample) -> bool {
-        crate::lua::run_conv(self, name.as_bytes(), args, smp)
+    fn lua_conv(&mut self, name: &[u8], args: &[Arg], smp: &mut Sample) -> bool {
+        crate::lua::run_conv(self, name, args, smp)
     }
 
     fn jwt(&self) -> Option<&hap_tls::jose::Jwt> {

@@ -620,7 +620,7 @@ impl Expr {
     pub fn convert(&self, smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         self.convs.iter().all(|c| {
             smp.data.convert(c.conv.input)
-                && match c.conv.name.strip_prefix(LUA_PREFIX) {
+                && match c.conv.raw.strip_prefix(LUA_PREFIX.as_bytes()) {
                     Some(name) => ctx.lua_conv(name, &c.args, smp),
                     None => (c.conv.run)(&c.args, smp, ctx),
                 }
@@ -630,7 +630,7 @@ impl Expr {
     /// Fetches and converts into `smp`, whose options say how (`sample_process`).
     /// On failure its flags still tell whether to try again later.
     pub fn process(&self, smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-        let fetched = match self.fetch.name.strip_prefix(LUA_PREFIX) {
+        let fetched = match self.fetch.raw.strip_prefix(LUA_PREFIX.as_bytes()) {
             Some(name) => ctx.lua_fetch(name, &self.args, smp),
             None => (self.fetch.run)(&self.args, smp, ctx),
         };

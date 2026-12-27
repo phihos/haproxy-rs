@@ -1,6 +1,7 @@
 //! A command line client, the commands it may run and the usage message.
 //! C: cli.c: cli_process_cmdline, cli_gen_usage_msg
 
+use hap_core::msg;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -348,25 +349,22 @@ impl Client {
     /// The list of commands for `help`, or for a command that does not exist.
     pub fn usage(&self, args: &Args<'_>) -> Vec<u8> {
         let visible = all().filter(|c| self.sees(c));
-        let visible = visible.map(|c| (c.words, listed_line(c.usage)));
+        let built_in: Vec<(Vec<&[u8]>, Option<&[u8]>)> = visible
+            .map(|c| (as_bytes(c.words), listed_line(c.usage).map(str::as_bytes)))
+            .collect();
         let thread = crate::runtime::current_thread().index;
-        let scripts: Vec<(Vec<String>, String)> = self
+        let scripts: Vec<(Vec<&[u8]>, &[u8])> = self
             .shared
             .lua
             .commands(thread)
-            .map(|(words, usage)| {
-                let text = |w: &Vec<u8>| String::from_utf8_lossy(w).into_owned();
-                (words.iter().map(text).collect(), text(usage))
-            })
+            .map(|(words, usage)| (words.iter().map(Vec::as_slice).collect(), &usage[..]))
             .collect();
-        let words: Vec<Vec<&str>> = scripts
-            .iter()
-            .map(|(words, _)| words.iter().map(String::as_str).collect())
-            .collect();
-        let scripts = words.iter().zip(&scripts);
+        let built_in = built_in.iter().map(|(words, line)| (&words[..], *line));
         // A script's line is listed also when it is empty.
-        let scripts = scripts.map(|(words, (_, line))| (words.as_slice(), Some(line.as_str())));
-        usage_of(visible.chain(scripts), &args.words)
+        let scripts = scripts
+            .iter()
+            .map(|(words, line)| (&words[..], Some(*line)));
+        usage_of(built_in.chain(scripts), &args.words)
     }
 }
 
@@ -374,14 +372,24 @@ impl Client {
 const MAX_MATCHES: usize = 5;
 
 /// The words which name a command, and its line in `help` if it has one.
-type Shown<'c> = (&'c [&'c str], Option<&'c str>);
+type Shown<'c> = (&'c [&'c [u8]], Option<&'c [u8]>);
+
+fn as_bytes(words: &[&'static str]) -> Vec<&'static [u8]> {
+    words.iter().map(|w| w.as_bytes()).collect()
+}
 
 /// `cli_gen_usage_msg()` over the commands `visible` to whom `words` come from.
 pub fn usage<'c>(
     visible: impl Iterator<Item = (&'c [&'c str], &'c str)> + Clone,
     words: &[Vec<u8>],
 ) -> Vec<u8> {
-    usage_of(visible.map(|(w, text)| (w, listed_line(text))), words)
+    let visible: Vec<(Vec<&[u8]>, Option<&[u8]>)> = visible
+        .map(|(w, text)| {
+            let words = w.iter().map(|w| w.as_bytes()).collect();
+            (words, listed_line(text).map(str::as_bytes))
+        })
+        .collect();
+    usage_of(visible.iter().map(|(w, line)| (&w[..], *line)), words)
 }
 
 /// The line of a command of the proxy's own, which is not listed without one.
@@ -394,11 +402,11 @@ fn usage_of<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u
     let help = given(0) == b"help";
     let word = |at: usize| given(at + usize::from(help));
     // How many words of the command line some command begins with.
-    let matching = |command: &[&str]| {
+    let matching = |command: &[&[u8]]| {
         command
             .iter()
             .enumerate()
-            .take_while(|&(at, w)| !word(at).is_empty() && word(at) == w.as_bytes())
+            .take_while(|&(at, &w)| !word(at).is_empty() && word(at) == w)
             .count()
     };
     let length = visible.clone().map(|(w, _)| matching(w)).max().unwrap_or(0);
@@ -416,7 +424,7 @@ fn usage_of<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u
         });
     }
     // Those whose other words look most like the other words of the line.
-    let mut close: Vec<(usize, &str)> = Vec::new();
+    let mut close: Vec<(usize, &[u8])> = Vec::new();
     if !word(length).is_empty() {
         for (names, text) in visible.clone() {
             let Some(text) = text else { continue };
@@ -431,7 +439,7 @@ fn usage_of<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u
                 total += word(at).len();
             }
             for w in names.iter().skip(length) {
-                had.add(w.as_bytes());
+                had.add(w);
                 total += w.len();
             }
             let distance = wanted.distance(&had);
@@ -442,7 +450,7 @@ fn usage_of<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u
         close.sort_by_key(|&(distance, _)| distance);
         close.truncate(MAX_MATCHES);
     }
-    let mut listed: Vec<&str> = match close.first() {
+    let mut listed: Vec<&[u8]> = match close.first() {
         Some(&(best, _)) => close
             .iter()
             .take_while(|&&(distance, _)| distance <= 5 * best / 2)
@@ -455,7 +463,7 @@ fn usage_of<'c>(visible: impl Iterator<Item = Shown<'c>> + Clone, words: &[Vec<u
     };
     listed.sort_unstable();
     for line in listed {
-        out.extend_from_slice(format!("  {line}\n").as_bytes());
+        out.extend(msg!("  {}\n", line));
     }
     out.extend_from_slice(
         b"  help [<command>]                        : list matching or all commands\n\

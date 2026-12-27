@@ -82,12 +82,12 @@ pub struct Names<'a> {
 pub trait Context {
     /// Runs the fetch a script registered as `lua.<name>` into `smp`. False if there is no result, which
     /// is what there is without a stream.
-    fn lua_fetch(&mut self, _name: &str, _args: &[Arg], _smp: &mut Sample) -> bool {
+    fn lua_fetch(&mut self, _name: &[u8], _args: &[Arg], _smp: &mut Sample) -> bool {
         false
     }
 
     /// The same of a converter, which gets the value of `smp`.
-    fn lua_conv(&mut self, _name: &str, _args: &[Arg], _smp: &mut Sample) -> bool {
+    fn lua_conv(&mut self, _name: &[u8], _args: &[Arg], _smp: &mut Sample) -> bool {
         false
     }
 

@@ -546,10 +546,10 @@ fn unknown(
         (own, REQUEST_EXTRA)
     };
     let mut list = action_names::list(table);
-    let mut others: Vec<&str> = extra.to_vec();
+    let mut others: Vec<&[u8]> = extra.iter().map(|w| w.as_bytes()).collect();
     for name in lua {
         list.extend(msg!(", '{}'", name));
-        others.extend(std::str::from_utf8(name));
+        others.push(name);
     }
     let expects = msg!("' expects {}{} in ", own, list);
     let suggestion = action_names::suggestion(table, &others, word);

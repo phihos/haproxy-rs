@@ -21,7 +21,11 @@ pub type FetchFn = fn(&[Arg], &mut Sample, &mut dyn Context) -> bool;
 pub type CheckFn = fn(&mut Vec<Arg>, &mut ParseEnv) -> Result<(), Vec<u8>>;
 
 pub struct Fetch {
+    /// For messages of the built-in ones; what a script has registered may be
+    /// no UTF-8, and only [`Fetch::raw`] says what it is.
     pub name: &'static str,
+    /// The name as it is looked up.
+    pub raw: &'static [u8],
     pub args: Spec,
     pub check: Option<CheckFn>,
     pub output: SmpType,
@@ -45,7 +49,11 @@ impl Fetch {
 }
 
 pub struct Conv {
+    /// For messages of the built-in ones; what a script has registered may be
+    /// no UTF-8, and only [`Conv::raw`] says what it is.
     pub name: &'static str,
+    /// The name as it is looked up.
+    pub raw: &'static [u8],
     pub args: Spec,
     pub check: Option<CheckFn>,
     pub input: SmpType,
@@ -63,6 +71,7 @@ pub(crate) const fn new_fetch(
 ) -> Fetch {
     Fetch {
         name,
+        raw: name.as_bytes(),
         args,
         check,
         output,
@@ -82,6 +91,7 @@ pub(crate) const fn new_conv(
 ) -> Conv {
     Conv {
         name,
+        raw: name.as_bytes(),
         args,
         check,
         input,
@@ -123,11 +133,11 @@ pub fn converters() -> impl Iterator<Item = &'static Conv> {
 }
 
 pub fn find_fetch(name: &[u8]) -> Option<&'static Fetch> {
-    fetches().find(|f| f.name.as_bytes() == name)
+    fetches().find(|f| f.raw == name)
 }
 
 pub fn find_conv(name: &[u8]) -> Option<&'static Conv> {
-    converters().find(|c| c.name.as_bytes() == name)
+    converters().find(|c| c.raw == name)
 }
 
 /// What names the keywords scripts register (`core.register_fetches`, `core.register_converters`).
@@ -147,10 +157,14 @@ pub struct Keywords {
     convs: Vec<&'static Conv>,
 }
 
-/// `lua.<name>`, kept for good.
-fn lua_name(name: &[u8]) -> &'static str {
-    let name = String::from_utf8_lossy(name);
-    Box::leak(format!("{LUA_PREFIX}{name}").into_boxed_str())
+/// `lua.<name>`, kept for good: as text and as it is.
+fn lua_name(name: &[u8]) -> (&'static str, &'static [u8]) {
+    let raw = [LUA_PREFIX.as_bytes(), name].concat();
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    (
+        Box::leak(text.into_boxed_str()),
+        Box::leak(raw.into_boxed_slice()),
+    )
 }
 
 impl Keywords {
@@ -165,14 +179,14 @@ impl Keywords {
     /// The fetch `name`, registered or built in.
     pub fn find_fetch(&self, name: &[u8]) -> Option<&'static Fetch> {
         find_fetch(name).or_else(|| {
-            let found = self.fetches.iter().find(|f| f.name.as_bytes() == name);
+            let found = self.fetches.iter().find(|f| f.raw == name);
             found.copied()
         })
     }
 
     pub fn find_conv(&self, name: &[u8]) -> Option<&'static Conv> {
         find_conv(name).or_else(|| {
-            let found = self.convs.iter().find(|c| c.name.as_bytes() == name);
+            let found = self.convs.iter().find(|c| c.raw == name);
             found.copied()
         })
     }
@@ -180,35 +194,32 @@ impl Keywords {
     /// The fetch a script registered as `name` (without `lua.`), which the context runs
     /// ([`Context::lua_fetch`]).
     pub fn add_lua_fetch(&mut self, name: &[u8]) {
-        let found = |f: &&Fetch| f.name.as_bytes().strip_prefix(b"lua.") == Some(name);
+        let found = |f: &&Fetch| f.raw.strip_prefix(b"lua.") == Some(name);
         if self.fetches.iter().any(found) {
             return;
         }
         // C: it says HTTP, though it serves TCP rules too.
-        let fetch = new_fetch(
-            lua_name(name),
+        let (text, raw) = lua_name(name);
+        let mut fetch = new_fetch(
+            text,
             LUA_ARGS,
             None,
             SmpType::Str,
             crate::place::use_::HTTP_ANY,
             not_served,
         );
+        fetch.raw = raw;
         self.fetches.push(Box::leak(Box::new(fetch)));
     }
 
     pub fn add_lua_conv(&mut self, name: &[u8]) {
-        let found = |c: &&Conv| c.name.as_bytes().strip_prefix(b"lua.") == Some(name);
+        let found = |c: &&Conv| c.raw.strip_prefix(b"lua.") == Some(name);
         if self.convs.iter().any(found) {
             return;
         }
-        let conv = new_conv(
-            lua_name(name),
-            LUA_ARGS,
-            None,
-            SmpType::Str,
-            SmpType::Str,
-            not_served,
-        );
+        let (text, raw) = lua_name(name);
+        let mut conv = new_conv(text, LUA_ARGS, None, SmpType::Str, SmpType::Str, not_served);
+        conv.raw = raw;
         self.convs.push(Box::leak(Box::new(conv)));
     }
 }

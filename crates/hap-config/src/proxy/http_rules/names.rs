@@ -191,7 +191,7 @@ pub(crate) fn list(table: Names) -> Vec<u8> {
 
 /// ` Did you mean 'x' maybe ?`, or nothing. `extra` are words without a
 /// registered action.
-pub(crate) fn suggestion(table: Names, extra: &[&str], word: &[u8]) -> Vec<u8> {
+pub(crate) fn suggestion(table: Names, extra: &[&[u8]], word: &[u8]) -> Vec<u8> {
     if word.is_empty() {
         return Vec::new();
     }
@@ -199,11 +199,14 @@ pub(crate) fn suggestion(table: Names, extra: &[&str], word: &[u8]) -> Vec<u8> {
     let others = extra.iter().map(|&name| (name, false));
     let best = table
         .iter()
-        .map(|&entry| split(entry))
+        .map(|&entry| {
+            let (name, prefix) = split(entry);
+            (name.as_bytes(), prefix)
+        })
         .chain(others)
-        .filter(|(name, _)| name.as_bytes() != word)
+        .filter(|&(name, _)| name != word)
         .map(|(name, prefix)| {
-            let distance = wanted.distance(&Fingerprint::new(name.as_bytes()));
+            let distance = wanted.distance(&Fingerprint::new(name));
             (distance, name, prefix)
         })
         .min_by_key(|&(distance, ..)| distance);
