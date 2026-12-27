@@ -56,8 +56,7 @@ still there; run C twice before reading a difference as ours. A case which ends 
   `DISCONNECT` comes `timeout server` after the first one left, unless the time passed while a stream waited for
   its own end. To see such times, add the time to what `agent.py` notes (in a copy) and subtract the `HELLO`'s;
   `show sess` on the stats socket, polled, shows when the exchange's own stream ends.
-- A connection which `cases.py` cannot show as closed or not is settled by the time of the test's end: a
-  `DISCONNECT` which is there in some runs of the reference only is one due right then.
+- A `DISCONNECT` which only some runs of the reference show is one which falls due as the case ends.
 - A connection holds 31 buffers of `tune.bufsize` to be written. A `NOTIFY` which finds no room stays with its
   exchange, which counts as sent to for `timeout server`; idle with something left to write, the connection ends
   without a `DISCONNECT`. To see it, the agent reads nothing and `tune.sndbuf.backend` is small (cases `noread*`).
