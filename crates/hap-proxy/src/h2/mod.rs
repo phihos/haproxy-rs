@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use hap_config::global::H2LogErrors;
 use hap_config::proxy::options::Flags;
+use hap_core::term_events::{TermLog, event};
 use hap_http::h1::Options;
 use hap_net::Transport;
 use hap_stick::Event as Counted;
@@ -57,6 +58,12 @@ pub(crate) fn facts(link: &Link, sid: u32) -> Option<MuxFacts> {
     })
 }
 
+/// What the multiplexer of `link` has noted, if it has noted anything.
+pub(crate) fn term_log(link: &Link) -> Option<TermLog> {
+    let log = link.try_borrow().ok()?.term;
+    (log != TermLog::default()).then_some(log)
+}
+
 /// Whether what a client of an HTTP/1 connection sent first is the preface of
 /// HTTP/2, all of it or so far (`h1_match_h2_preface`).
 pub fn preface(buffer: &[u8]) -> Option<bool> {
@@ -92,6 +99,8 @@ impl Timers {
         let now = Instant::now();
         let after = |limit: Option<Duration>| limit.map(|l| now + l);
         conn.ping.disarm();
+        // Nothing has arrived: the timer of `h2_init` runs on.
+        let untouched = !conn.preface_seen && !buffered;
         self.deadline = if conn.attached != 0 {
             None
         } else if conn.pending() != 0 || !conn.senders.is_empty() {
@@ -106,17 +115,18 @@ impl Timers {
                 .min()
                 .or(after(self.client))
         } else {
-            let idle = if conn.max_id > 0 && !buffered && self.keep_alive.is_some() {
+            let idle = if untouched {
+                None
+            } else if conn.max_id > 0 && !buffered && self.keep_alive.is_some() {
                 self.keep_alive
             } else {
                 self.request
             };
             let other = idle.map(|l| conn.idle_start + l).or(after(self.client));
-            // Before the first byte only what was set at the start runs.
-            if conn.preface_seen || buffered {
-                conn.ping.arm(other, self.client, self.stopped)
-            } else {
+            if untouched {
                 other
+            } else {
+                conn.ping.arm(other, self.client, self.stopped)
             }
         };
         // Idle connections are closed all over the window of a soft stop.
@@ -283,7 +293,14 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 if demux.too_many && conn.attached <= config.streams {
                     demux.too_many = false;
                 }
+                let running = conn.phase < Phase::Error;
                 demux.run(conn, &parsing, closed, &mut events);
+                // What the end of the input was to the multiplexer, ahead of
+                // any GOAWAY of ours.
+                events.term = conn.term;
+                if closed && running && !conn.streams.values().any(|s| s.unparsed) {
+                    conn.note_end(demux.in_progress());
+                }
                 // One which was due before anything could be said goes out now.
                 if conn.ping.is_waiting() && conn.phase == Phase::Open {
                     conn.send_ping();
@@ -315,6 +332,17 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
             if log_errors == H2LogErrors::Stream {
                 lines += events.stream_logs;
             }
+            if let Some(data) = events.bad_preface {
+                let options = &shared.proxies[session.frontend].options.on;
+                let mut conn = link.borrow_mut();
+                if data || !options.contains(Flags::HTTP_IGNORE_PROBES) {
+                    conn.count(h2::CONNECTION_ERRORS);
+                }
+                // Said once by the preface's reader and once by its caller.
+                if data || !options.intersects(Flags::DONTLOGNULL | Flags::HTTP_IGNORE_PROBES) {
+                    conn.glitch(1);
+                }
+            }
             for _ in 0..lines {
                 let empty = demux.buffer.is_empty();
                 let ignored = shared.proxies[session.frontend]
@@ -322,7 +350,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     .on
                     .contains(Flags::HTTP_IGNORE_PROBES);
                 if preface_seen || !empty || !ignored {
-                    log::session_error(&shared, &mut session, 0, *b"PR", preface_seen || !empty);
+                    let received = preface_seen || !empty;
+                    log::mux_error(&shared, &mut session, events.term, received);
                 }
             }
             let counters = &session.counters;
@@ -431,6 +460,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 // What has arrived is still read and dealt with.
                 Event::Wrote(0) => {
                     let mut conn = link.borrow_mut();
+                    conn.note(event::SND_ERR);
                     conn.err_pending = true;
                     conn.out.clear();
                     conn.writing = 0;

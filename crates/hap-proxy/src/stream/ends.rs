@@ -376,13 +376,25 @@ pub(super) fn places(stream: &Stream<'_>) -> [Option<TermLog>; 7] {
         None if server.is_some() => Some(TermLog::default()),
         found => found,
     };
+    // HTTP/2 keeps the account of its connection, which the streams only
+    // read (`h2_ctl` of `MUX_CTL_TEVTS`).
+    let client_mux = match &stream.session.mux {
+        ClientMux::H2(link, _) => crate::h2::term_log(link),
+        _ => None,
+    };
+    let server_mux = match server.map(|c| &c.mux) {
+        Some(ServerMux::H2(link, ..)) => crate::h2::term_log(link),
+        _ => None,
+    };
     [
         client,
-        Some(ends.client_mux),
+        Some(client_mux.unwrap_or(ends.client_mux)),
         Some(ends.client_endpoint),
         Some(ends.stream),
         Some(ends.server_endpoint),
-        server_socket.is_some().then_some(ends.server_mux),
+        server_socket
+            .is_some()
+            .then_some(server_mux.unwrap_or(ends.server_mux)),
         server_socket,
     ]
 }

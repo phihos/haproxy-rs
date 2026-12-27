@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_config::global::H2LogErrors;
+use hap_core::term_events::{Place, TermLog, event};
 use hap_http::h1::Hardening;
 use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
 use hap_http::hpack::Decoder;
@@ -265,6 +266,11 @@ pub enum Lookup {
     Live,
 }
 
+/// Events of the multiplexer which streams and endpoints do not have
+/// (`muxc_term_event_type`).
+pub const OTHER_ERR: u8 = 11;
+pub const GRACEFUL_SHUT: u8 = 12;
+
 #[derive(Debug)]
 pub struct Conn {
     pub config: Config,
@@ -273,6 +279,8 @@ pub struct Conn {
     pub goaway_sent: bool,
     /// Nothing more can be said.
     pub goaway_failed: bool,
+    /// What `term_events` says of the multiplexer (`h2c->term_evts_log`).
+    pub term: TermLog,
     /// A write has failed (`H2_CF_ERR_PENDING`): nothing more is written, and
     /// the streams go on until what has arrived is read to its end.
     pub err_pending: bool,
@@ -368,6 +376,7 @@ impl Conn {
             goaway_sent: false,
             broken: false,
             goaway_failed: false,
+            term: TermLog::default(),
             err_pending: false,
             last_sid: None,
             max_id: 0,
@@ -509,6 +518,24 @@ impl Conn {
         self.frame(frame_type::RST_STREAM, 0, sid, &code.code().to_be_bytes());
     }
 
+    /// Notes an event of the multiplexer (`h2c_report_term_evt`).
+    pub fn note(&mut self, event: u8) {
+        self.term.report(Place::Mux, self.config.back, event);
+    }
+
+    /// The input has ended, or broke (`h2_process_demux`): cut short if
+    /// there are streams or `in_frame`.
+    pub fn note_end(&mut self, in_frame: bool) {
+        let cut = !self.streams.is_empty() || in_frame;
+        let seen = match (self.broken, cut) {
+            (true, false) => event::RCV_ERR,
+            (true, true) => event::TRUNCATED_RCV_ERR,
+            (false, false) => event::SHUTR,
+            (false, true) => event::TRUNCATED_SHUTR,
+        };
+        self.note(seen);
+    }
+
     /// Says goodbye (`h2c_send_goaway_error`).
     pub fn goaway(&mut self) {
         if self.goaway_failed || self.phase < Phase::Settings {
@@ -520,13 +547,19 @@ impl Conn {
         payload[4..].copy_from_slice(&self.error.code().to_be_bytes());
         self.frame(frame_type::GOAWAY, 0, 0, &payload);
         self.goaway_sent = true;
-        if !matches!(
-            self.error,
-            ErrorCode::NoError
-                | ErrorCode::EnhanceYourCalm
-                | ErrorCode::RefusedStream
-                | ErrorCode::Cancel
-        ) {
+        let (seen, counted) = match self.error {
+            ErrorCode::NoError | ErrorCode::EnhanceYourCalm => (Some(GRACEFUL_SHUT), false),
+            ErrorCode::RefusedStream | ErrorCode::Cancel => (None, false),
+            ErrorCode::ProtocolError | ErrorCode::FrameSizeError | ErrorCode::CompressionError => {
+                (Some(event::PROTO_ERR), true)
+            }
+            ErrorCode::InternalError => (Some(event::INTERNAL_ERR), true),
+            _ => (Some(OTHER_ERR), true),
+        };
+        if let Some(seen) = seen {
+            self.note(seen);
+        }
+        if counted {
             self.count(h2::GOAWAY_SENT);
         }
     }

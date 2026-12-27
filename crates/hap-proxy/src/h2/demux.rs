@@ -2,6 +2,7 @@
 //! C: mux_h2.c: h2_process_demux, h2_frame_check_vs_state and the h2c_handle_*
 //! functions
 
+use hap_core::term_events::event;
 use hap_http::h1::{Hardening, LiveHardening, Options};
 use hap_http::h2::{
     Direction, FrameHeader, MsgFlags, PREFACE, check_frame, check_setting, flag, frame_type,
@@ -37,6 +38,10 @@ pub struct Events {
     /// without a request, which its session counts.
     pub refused: u32,
     pub errors: u32,
+    /// The preface was refused, and whether anything of it had arrived.
+    pub bad_preface: Option<bool>,
+    /// The multiplexer's events as they were when the lines were asked for.
+    pub term: hap_core::term_events::TermLog,
     /// More frames are buffered; the rest of the thread gets a turn first.
     pub yielded: bool,
 }
@@ -143,6 +148,12 @@ impl Demux {
         self.joining || !self.buffer.is_empty()
     }
 
+    /// Whether a frame has been begun and not been dealt with
+    /// (`H2_CF_DEM_IN_PROGRESS`).
+    pub fn in_progress(&self) -> bool {
+        self.frame.is_some() || self.joining
+    }
+
     /// Takes in all complete frames of the buffer. `closed` is whether the
     /// client has closed its side.
     pub fn run(&mut self, conn: &mut Conn, parsing: &Parsing, closed: bool, events: &mut Events) {
@@ -158,9 +169,9 @@ impl Demux {
             let whole = have.len() == PREFACE.len();
             if whole && have != PREFACE || !whole && closed {
                 conn.glitch(1);
-                conn.count(h2::CONNECTION_ERRORS);
                 conn.fail(ErrorCode::ProtocolError);
                 conn.phase = Phase::Failed;
+                events.bad_preface = Some(!self.buffer.is_empty());
                 events.logs += 1;
                 return;
             }
@@ -248,6 +259,9 @@ impl Demux {
             };
             if let Some(error) = error {
                 conn.glitch(1);
+                if error == ErrorCode::ProtocolError {
+                    conn.count(h2::CONNECTION_ERRORS);
+                }
                 conn.fail(error);
                 conn.phase = Phase::Failed;
                 events.logs += 1;
@@ -258,6 +272,7 @@ impl Demux {
         } else {
             if header.len as usize > conn.config.bufsize {
                 conn.glitch(1);
+                conn.count(h2::CONNECTION_ERRORS);
                 conn.fail(ErrorCode::FrameSizeError);
                 log_alone(conn, events);
                 return Step::Stop;
@@ -272,6 +287,7 @@ impl Demux {
         if frame_type::is_padded(header.ft) && header.flags & flag::PADDED != 0 {
             if length < 1 {
                 conn.glitch(1);
+                conn.count(h2::CONNECTION_ERRORS);
                 conn.fail(ErrorCode::FrameSizeError);
                 events.logs += 1;
                 return Step::Stop;
@@ -283,6 +299,7 @@ impl Demux {
                 Ok(n) => n,
                 Err(error) => {
                     conn.glitch(1);
+                    conn.count(h2::CONNECTION_ERRORS);
                     conn.fail(error);
                     events.logs += 1;
                     return Step::Stop;
@@ -329,6 +346,7 @@ impl Demux {
         };
         if let Err(error) = check_frame(checked, direction, conn.config.bufsize as u32) {
             conn.glitch(1);
+            conn.count(h2::CONNECTION_ERRORS);
             conn.fail(error);
             events.logs += 1;
             return Step::Stop;
@@ -424,6 +442,7 @@ impl Demux {
                         }
                         _ if refused.is_some() => {
                             conn.glitch(1);
+                            conn.count(h2::CONNECTION_ERRORS);
                             return self.fail(conn, ErrorCode::ProtocolError, events);
                         }
                         setting::MAX_FRAME_SIZE => conn.peer_frame_size = value,
@@ -466,6 +485,10 @@ impl Demux {
                     return match code {
                         Ok(code) => self.reset_stream(conn, at, current, code),
                         Err(code) => {
+                            // Not for a window grown past its limit.
+                            if code == ErrorCode::ProtocolError {
+                                conn.count(h2::CONNECTION_ERRORS);
+                            }
                             conn.fail(code);
                             Step::Stop
                         }
@@ -475,6 +498,7 @@ impl Demux {
             }
             frame_type::CONTINUATION => {
                 conn.glitch(1);
+                conn.count(h2::CONNECTION_ERRORS);
                 self.fail(conn, ErrorCode::ProtocolError, events)
             }
             frame_type::HEADERS => self.headers(conn, parsing, at, current, events),
@@ -508,9 +532,11 @@ impl Demux {
                 if conn.config.back {
                     let last = self.word(*at) & 0x7fff_ffff;
                     receive::goaway(conn, last, self.word(*at + 4));
+                    conn.note(event::RESET_RECEIVED);
                     return self.drop_frame(at, current);
                 }
                 conn.error = ErrorCode::from_code(self.word(*at + 4)).unwrap_or(conn.error);
+                conn.note(event::RESET_RECEIVED);
                 if conn.last_sid.is_none() {
                     conn.last_sid = Some(conn.max_id);
                 }
@@ -732,6 +758,7 @@ impl Demux {
             };
             if next.ft != frame_type::CONTINUATION || next.sid != current.sid {
                 conn.glitch(1);
+                conn.count(h2::CONNECTION_ERRORS);
                 return Err(ErrorCode::ProtocolError);
             }
             if next.len as usize > conn.config.bufsize {
@@ -790,6 +817,7 @@ impl Demux {
             if most != 0 && conn.total_streams >= most.saturating_add(conn.config.streams) {
                 conn.glitch(1);
                 events.logs += 1;
+                conn.count(h2::CONNECTION_ERRORS);
                 conn.fail(ErrorCode::EnhanceYourCalm);
                 events.refused += u32::from(!back);
                 return Step::Stop;
@@ -861,6 +889,9 @@ impl Demux {
                 conn.glitch(1);
                 self.seen(conn, sid);
                 events.logs += 1;
+                if error == ErrorCode::ProtocolError {
+                    conn.count(h2::CONNECTION_ERRORS);
+                }
                 conn.fail(error);
                 undecoded(events);
                 return Step::Stop;

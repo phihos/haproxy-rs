@@ -38,9 +38,9 @@ pub(crate) use needs::Needs;
 pub(crate) use record::{Counted, Record, payload};
 pub(crate) use stream::{
     accepted, address, captures_headers, compiled, connect_step, connection_error, forward_line,
-    handshake_error, keeps_request_line, proxy_event, proxy_line, request_processed, request_read,
-    response_read, rule_log, server_connected, session_error, session_rule_log, stream_ended,
-    unique_id,
+    handshake_error, keeps_request_line, mux_error, proxy_event, proxy_line, request_processed,
+    request_read, response_read, rule_log, server_connected, session_error, session_rule_log,
+    stream_ended, unique_id,
 };
 
 use backend::LogBackend;

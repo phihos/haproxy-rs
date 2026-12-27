@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 
 use super::conn::{Config, Conn, ErrorCode, Phase, State};
 use super::demux::{Demux, Events, Parsing};
+use crate::runtime::counters::h2;
 
 fn config() -> Config {
     Config {
@@ -406,4 +407,24 @@ fn a_refused_payload_is_refused_again_with_each_piece() {
         assert_eq!(resets(&mut conn), expected);
         assert!(!demux.in_frame());
     }
+}
+
+#[test]
+fn the_multiplexer_notes_what_it_says_goodbye_with() {
+    let (mut conn, mut demux) = open(config());
+    feed(
+        &mut conn,
+        &mut demux,
+        &frame(frame_type::PING, 0, 1, &[0; 8]),
+    );
+    assert_eq!(conn.phase, Phase::Error);
+    // Nothing yet: the line of the error is written before the GOAWAY.
+    let mut text = String::new();
+    conn.term.write_to(&mut text);
+    assert_eq!(text, "");
+    assert_eq!(conn.counts[h2::CONNECTION_ERRORS], 1);
+    conn.goaway();
+    conn.note_end(false);
+    conn.term.write_to(&mut text);
+    assert_eq!(text, "m9m2");
 }

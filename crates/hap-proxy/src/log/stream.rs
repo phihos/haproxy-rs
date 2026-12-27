@@ -434,6 +434,23 @@ pub(crate) fn session_error(
         received,
         code,
         "sess_error",
+        None,
+    );
+}
+
+/// [`session_error`] of a multiplexed connection, whose events so far are
+/// `mux` (`h2_sess_log_conn`).
+pub(crate) fn mux_error(shared: &Shared, session: &mut Session, mux: TermLog, received: bool) {
+    let code = ErrorCode::None;
+    failed_session(
+        shared,
+        session,
+        0,
+        *b"PR",
+        received,
+        code,
+        "sess_error",
+        Some(mux),
     );
 }
 
@@ -458,6 +475,7 @@ pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, rule: &Do
         code: ErrorCode::None,
         origin: rule.origin,
         received: false,
+        mux: None,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -504,6 +522,7 @@ fn failed_session(
     received: bool,
     code: ErrorCode,
     origin: &'static str,
+    mux: Option<TermLog>,
 ) {
     let at = session.frontend;
     let proxy = &shared.proxies[at];
@@ -531,6 +550,7 @@ fn failed_session(
         code,
         origin,
         received,
+        mux,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -614,7 +634,7 @@ pub(crate) fn handshake_error(
         return;
     }
     if compiled(&proxy.logging.error).is_some() {
-        failed_session(shared, session, 0, *b"PR", true, code, "sess_killed");
+        failed_session(shared, session, 0, *b"PR", true, code, "sess_killed", None);
         return;
     }
     let level = if proxy.options.on.contains(Flags::LOG_SEPARATE_ERRORS) {
@@ -669,6 +689,7 @@ pub(crate) fn handshake_error(
         code,
         origin: "sess_killed",
         received: false,
+        mux: None,
     };
     let mut event = Event {
         origin: "sess_killed",
@@ -692,6 +713,8 @@ struct Failed<'a> {
     origin: &'static str,
     /// Something of a request had arrived.
     received: bool,
+    /// The multiplexer's own account, where it keeps one.
+    mux: Option<TermLog>,
 }
 
 impl Context for Failed<'_> {
@@ -744,6 +767,9 @@ impl Context for Failed<'_> {
         let eos = socket.is_some_and(|log| log.has(event::SHUTR));
         let reset = socket.is_some_and(|log| log.has(event::RCV_ERR));
         let mux = (self.origin == "sess_error").then(|| {
+            if let Some(mux) = self.mux {
+                return mux;
+            }
             let mut log = TermLog::default();
             let seen = match self.termination[0] {
                 b'P' => Some(event::PROTO_ERR),
