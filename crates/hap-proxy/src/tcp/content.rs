@@ -190,6 +190,8 @@ pub struct ResponseContent<'a> {
     pub deadline: Option<Instant>,
     at: Position,
     done: bool,
+    /// The server has failed with the response cut short, so no action may wait.
+    refused: bool,
     /// When a Lua function which waits for a time is to go on.
     wake: Option<Instant>,
     /// What had come from the server when the rules last looked.
@@ -206,6 +208,7 @@ impl<'a> ResponseContent<'a> {
             delay: millis(proxy.tcp.response_inspect_delay),
             deadline: None,
             at: Position::default(),
+            refused: false,
             wake: None,
             seen: Default::default(),
         }
@@ -214,6 +217,11 @@ impl<'a> ResponseContent<'a> {
     /// Whether the rules are through, so that the response may go on.
     pub fn done(&self) -> bool {
         self.done
+    }
+
+    /// The server has closed although the response was not all there (`ACT_OPT_FINAL_EARLY`).
+    pub fn refuse(&mut self) {
+        self.refused = true;
     }
 
     /// What the function which waits has been waiting for has happened: the next look runs the rules.
@@ -239,6 +247,7 @@ impl<'a> ResponseContent<'a> {
         let seen = (stream.record.bytes_out, stream.response.used(), finished);
         // A waiting function is woken by the server and by its time, not by what the client does.
         if self.at.wake.is_some()
+            && !self.refused
             && seen == self.seen
             && !self.expired()
             && !self.wake.is_some_and(|at| at <= Instant::now())
@@ -246,7 +255,7 @@ impl<'a> ResponseContent<'a> {
             return Look::Go;
         }
         self.seen = seen;
-        let last = self.delay.is_none() || self.expired();
+        let last = self.delay.is_none() || self.expired() || self.refused;
         let finality = Finality {
             conditions: last || finished,
             actions: last,

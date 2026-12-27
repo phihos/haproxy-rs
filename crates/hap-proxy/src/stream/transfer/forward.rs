@@ -455,7 +455,14 @@ pub(super) async fn forward<C: Client>(
                         && parser.flags().has(MsgFlags::XFER_LEN);
                 server.close(reset).await;
             }
-            if made_up || client_closed || client_broken && !client.split().1.multiplexed() {
+            // `act.DONE` sent nothing of a response which the close ends (`unsent` in `response.rs`).
+            let unsent =
+                stream.left_by_script && stream.until_close && !client.split().1.complete();
+            if made_up
+                || unsent
+                || client_closed
+                || client_broken && !client.split().1.multiplexed()
+            {
                 Outcome::Close
             } else {
                 // What the server will not take, or the client is late with,

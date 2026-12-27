@@ -245,6 +245,8 @@ pub(super) async fn receive_response<'r>(
     // The next round is for a rest only: the filters are not called if it gives nothing.
     let mut rest_only = false;
     let mut head_done = false;
+    // `act.ABORT` or `act.DONE` left a response which only the server's close could end, and it had closed.
+    let mut unsent = false;
     let mut counted = false;
     let mut rules = ResponseRules::default();
     let mut behind = None;
@@ -401,8 +403,10 @@ pub(super) async fn receive_response<'r>(
         if let Some(report) = progress.client_hardening.get() {
             stream.hardening[0] = Some(report);
         }
+        // Content rules which wait see the close first, and what has come is passed on after them.
         if closed
             && parsed.consumed == 0
+            && content.done()
             && rules.waiting.is_none()
             && rules.lua.is_none()
             && !source.end_of_input(&mut stream.response)
@@ -532,6 +536,13 @@ pub(super) async fn receive_response<'r>(
                 filters.before(ana::RES_HTTP_PROCESS);
             }
         }
+        if closed
+            && !content.done()
+            && !source.is_done()
+            && !source.end_of_input(&mut stream.response)
+        {
+            content.refuse();
+        }
         let finished = closed || head_done && stream.response.free_data() <= max_rewrite;
         match content.look(stream, finished) {
             Look::Go => {}
@@ -626,6 +637,8 @@ pub(super) async fn receive_response<'r>(
                 return Err(ResponseError::Rule(Intercept::Abort(*b"sD")));
             }
             if rules.done {
+                unsent =
+                    closed && stream.abandoned[1] && stream.until_close && !client.multiplexed();
                 stream.left_unfinished = stream.left_by_script && !source.is_done();
                 if !stream.abandoned[1]
                     && let Err(spoiled) = phases::response_cookies(stream)
@@ -758,6 +771,9 @@ pub(super) async fn receive_response<'r>(
                         client.early_data();
                     }
                     stream.sent.res_out += log::payload(message);
+                    if unsent {
+                        return Ok(());
+                    }
                     let multiplexed = client.multiplexed();
                     let done = source.is_done();
                     let mut message = std::mem::replace(message, Message::new(0));
