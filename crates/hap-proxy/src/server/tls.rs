@@ -7,7 +7,7 @@
 //! ssl_sock_handshake(); backend.c: connect_server()
 
 use hap_core::slots::Slots;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -24,7 +24,7 @@ use hap_tls::client::{Client, Connect as Prepared, Handshake, Reason, ServerSpec
 use hap_tls::connection::ConnectionData;
 use hap_tls::server::Keys;
 use hap_tls::store::{CaFile, CertificateData, Store};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use rustls::{CommonState, HandshakeKind};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
@@ -47,7 +47,15 @@ pub struct Clients {
     /// connections: the multiplexer of the next one which is alike is chosen
     /// by it before its handshake (`path_params`).
     negotiated: RwLock<Negotiated>,
+    /// The servers removed whose clients are still there, oldest first.
+    removed: Mutex<VecDeque<Removed>>,
 }
+
+/// A server, and the protocol lists of its checks.
+type Removed = ((usize, usize), Vec<Vec<u8>>);
+
+/// How many removed servers keep their clients.
+const KEPT_REMOVED: usize = 64;
 
 /// By backend and server.
 type Negotiated = HashMap<(usize, usize), (Key, Vec<u8>)>;
@@ -309,15 +317,26 @@ impl Clients {
 }
 
 impl Clients {
-    /// Drops the clients of a server removed at run time, each of which keeps
-    /// room for its sessions.
+    /// Takes note that a server has been removed at run time. Its clients,
+    /// each of which keeps room for sessions, are dropped once
+    /// [`KEPT_REMOVED`] others have been removed after it: a stream which
+    /// chose it just before it went still finds what it takes TLS with.
     pub(crate) fn remove(&self, at: (usize, usize), server: &Server) {
-        self.traffic.write().remove(&at);
-        self.websockets.write().remove(&at);
-        self.negotiated.write().remove(&at);
-        let mut checks = self.checks.write();
-        for offered in connects(server).filter_map(|c| check_alpn(server, c)) {
-            checks.remove(&(at.0, at.1, offered.to_vec()));
+        let offered = connects(server).filter_map(|c| check_alpn(server, c));
+        let offered = offered.map(<[u8]>::to_vec).collect();
+        let mut removed = self.removed.lock();
+        removed.push_back((at, offered));
+        while removed.len() > KEPT_REMOVED {
+            let Some((at, offered)) = removed.pop_front() else {
+                break;
+            };
+            self.traffic.write().remove(&at);
+            self.websockets.write().remove(&at);
+            self.negotiated.write().remove(&at);
+            let mut checks = self.checks.write();
+            for offered in offered {
+                checks.remove(&(at.0, at.1, offered));
+            }
         }
     }
 
