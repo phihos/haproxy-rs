@@ -90,7 +90,7 @@ pub(crate) fn message(
     {
         let source = source.to_string().into_bytes();
         joined = if host == Some(HostOption::Append) && !meta.host.is_empty() {
-            [meta.host, b",", &source].concat()
+            appended(meta.host, &source)
         } else {
             source
         };
@@ -107,6 +107,13 @@ pub(crate) fn message(
         parsed.message,
         None,
     );
+}
+
+/// What `option host append` makes of the host of a message and its source.
+/// C: syslog_io_handler: the host is printed with `%.*s`, which a NUL ends.
+fn appended(host: &[u8], source: &[u8]) -> Vec<u8> {
+    let host = host.split(|&c| c == 0).next().unwrap_or_default();
+    [host, b",", source].concat()
 }
 
 /// Turns CR and LF into spaces, except those at the end, which the sending
@@ -474,6 +481,13 @@ mod tests {
         assert_eq!(frame(b"16 aaaaaaaaaaaaa", 16, false), Frame::Partial);
         assert_eq!(frame(b"17 ", 16, false), Frame::Error);
         assert_eq!(frame(b"1111111111111111", 16, false), Frame::Error);
+    }
+
+    #[test]
+    fn a_nul_ends_the_host_which_is_appended_to() {
+        assert_eq!(appended(b"a", b"s"), b"a,s");
+        assert_eq!(appended(b"a\0b", b"s"), b"a,s");
+        assert_eq!(appended(b"\0", b"s"), b",s");
     }
 
     #[test]
