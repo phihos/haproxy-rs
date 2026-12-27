@@ -357,10 +357,14 @@ impl Transport {
     }
 
     /// Waits until the peer of an idle connection closes it or sends data,
-    /// which is lost with it. Dropping the future loses nothing.
+    /// which is lost with it. Dropping the future loses nothing. A peer which
+    /// has closed is closed to and not reset, as one whose end has been read
+    /// (`conn_sock_read0`).
     pub async fn disturbed(&mut self) {
         if self.tls.is_none() {
-            let _ = self.peek(&mut [0]).await;
+            if matches!(self.peek(&mut [0]).await, Ok(0)) {
+                self.linger_risk = false;
+            }
             return;
         }
         if !self.is_quiet() {
@@ -375,6 +379,11 @@ impl Transport {
             };
             match tls.try_read(guard.get_inner(), &mut [0]) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => guard.clear_ready(),
+                Ok(0) => {
+                    drop(guard);
+                    self.linger_risk = false;
+                    return;
+                }
                 _ => return,
             }
         }
