@@ -108,6 +108,8 @@ pub(super) async fn response_failed<C: Client>(
             .retry_on
             .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
     {
+        let (mut request, _) = client.split();
+        request.gone(None).await;
         stream.close_without_status();
         stream.end(b"SD");
         return Outcome::Close;
