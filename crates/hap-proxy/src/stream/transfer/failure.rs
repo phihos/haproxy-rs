@@ -68,6 +68,11 @@ pub(super) fn observe_failure(
         ResponseError::Filter(Failed::Error, Stage::Body) => Observed::InvalidResponse,
         _ => return,
     };
+    // Where it is the server's connection which has failed, C counts it off the server before the
+    // analysers see the failure: "sessions active" does not include the stream.
+    if !progress.head_refused.get() && !matches!(error, ResponseError::Filter(..)) {
+        stream.count_disconnection();
+    }
     // A response refused once it is under way is one the server failed to give, which the end of the
     // stream does not count. A head refused on a stream of HTTP/2 counts that stream's error besides.
     let uncounted = progress.head_sent.get() || waiting && multiplexed;

@@ -3,7 +3,11 @@
 HTTP/1 and HTTP/2, one request after another.
 
     python3 -B observe_random.py SEED CASES [-v] [--only N] [--proto h1|h2]
+    python3 -B observe_random.py --each [--down] [--second] [--proto h1|h2] [RETRIES RETRY-ON]
     BOTH=ref python3 -B observe_random.py ...      # the reference against itself first
+
+`--each` runs every behaviour of a server alone (the list is H1 and H2 below), with `--down` under
+`on-error mark-down`, with `--second` on a connection which has served before.
 
 The path of a request says what the server does with each attempt of it, so retries are
 deterministic. Compared: what each client gets and how its connection ends, the log lines, what the
@@ -367,7 +371,7 @@ def make_case(seed, number, proto=None):
     }
 
 
-def each(number, proto=None, retries=0, retry=None, second=False):
+def each(number, proto=None, retries=0, retry=None, second=False, down=False):
     """One behaviour alone, each as a case: `--each`. With `--second` behind a request which leaves
     the connection to be reused."""
     table = [('h1', k) for k in H1] + [('h2', k) for k in H2]
@@ -379,7 +383,7 @@ def each(number, proto=None, retries=0, retry=None, second=False):
     if second:
         requests = [('/r1', 'GET', ['ok'] * 4), ('/r2', 'GET', [kind, 'ok', 'ok', 'ok'])]
     return {'proto': proto, 'rules': kind.startswith(('deny', 'inv', 'wfb')), 'requests': requests,
-            'observe': 'layer7', 'limit': 1, 'onerror': 'fail-check', 'retries': retries, 'retry': retry,
+            'observe': 'layer7', 'limit': 1, 'onerror': 'mark-down' if down else 'fail-check', 'retries': retries, 'retry': retry,
             'reuse': 'always' if second else None, 'checks': (1, 5)}
 
 
@@ -531,8 +535,8 @@ def main():
     verbose = '-v' in args
     args = [a for a in args if a != '-v']
     only, proto = None, None
-    matrix, second = '--each' in args, '--second' in args
-    args = [a for a in args if a not in ('--each', '--second')]
+    matrix, second, down = '--each' in args, '--second' in args, '--down' in args
+    args = [a for a in args if a not in ('--each', '--second', '--down')]
     if '--only' in args:
         at = args.index('--only')
         only = int(args[at + 1])
@@ -547,7 +551,7 @@ def main():
         while each(count, proto):
             count += 1
         seed, numbers = 'each', [only] if only is not None else range(count)
-        make = lambda number: each(number, proto, retries, retry, second)
+        make = lambda number: each(number, proto, retries, retry, second, down)
     else:
         seed, count = int(args[0]), int(args[1])
         numbers = [only] if only is not None else range(count)

@@ -411,7 +411,14 @@ pub(super) async fn receive_response<'r>(
             };
             let (status, flags) = (line.status, line.flags);
             stream.until_close = !flags.has(LineFlags::XFER_LEN);
-            // `observe` sees every status, before anything is made of it.
+            // `observe` sees every status, before anything is made of it. A stream of HTTP/2 which has
+            // had its whole response is off its server by then, once the request has gone.
+            if matches!(source, Source::H2 { .. })
+                && source.is_done()
+                && progress.request_done.get()
+            {
+                stream.count_disconnection();
+            }
             stream.observe(Observed::of_status(status));
             // Statuses below 200 need HTTP/1.1 on both sides.
             if status < 200
@@ -419,6 +426,7 @@ pub(super) async fn receive_response<'r>(
                 && !interim_accepted(backend, shared)
             {
                 stream.count_answer(status);
+                progress.head_refused.set(true);
                 return Err(ResponseError::Invalid);
             }
             if status < 200 && (status == 100 || status >= 102) {
@@ -465,6 +473,7 @@ pub(super) async fn receive_response<'r>(
             }
             if status == 101 && !(progress.upgrade_asked && flags.has(LineFlags::CONN_UPG)) {
                 stream.count_answer(status);
+                progress.head_refused.set(true);
                 return Err(ResponseError::Invalid);
             }
             // An HTTP/1 server may switch only once it has the whole request:
