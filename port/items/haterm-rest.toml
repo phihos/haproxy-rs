@@ -1,5 +1,5 @@
 title = "mode haterm over HTTP/3, and its small differences"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["haterm-mode", "transfer-parts"]
 touches = ["crates/hap-proxy/src/haterm/", "crates/hap-config/src/parse.rs"]
