@@ -1,5 +1,5 @@
 title = "Namespaces and connects to servers: what is left"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["namespaces", "stream-details"]
 touches = ["crates/hap-proxy/src/stream/transfer/connect.rs", "crates/hap-proxy/src/stream/transfer/connect_mux.rs", "crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/server/connect.rs", "crates/hap-net/src/connect.rs", "crates/hap-proxy/src/log/forward.rs"]
