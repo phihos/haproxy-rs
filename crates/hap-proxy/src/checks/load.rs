@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use tokio::sync::Semaphore;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::Kind;
@@ -45,6 +45,32 @@ fn all(shared: &Shared) -> &'static [Load] {
     })
 }
 
+/// A check which has its turn on a thread.
+pub struct Turn {
+    load: &'static Load,
+    _permit: Option<OwnedSemaphorePermit>,
+}
+
+impl Turn {
+    /// `permit` is what a limit gave; the check is already counted as due.
+    pub fn new(shared: &Shared, thread: ThreadInfo, permit: Option<OwnedSemaphorePermit>) -> Turn {
+        let load = of(shared, thread.index);
+        load.started.fetch_add(1, Relaxed);
+        load.running.fetch_add(1, Relaxed);
+        Turn {
+            load,
+            _permit: permit,
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.load.running.fetch_sub(1, Relaxed);
+        self.load.active.fetch_sub(1, Relaxed);
+    }
+}
+
 /// The counts of the thread with `index`.
 pub fn of(shared: &Shared, index: usize) -> &'static Load {
     let all = all(shared);
@@ -64,32 +90,31 @@ pub fn handed(shared: &Shared, thread: ThreadInfo) -> Option<UnboundedReceiver<C
         .take()
 }
 
-/// Whether to move `mine` from the first as against the second: it has more
-/// (`check_thread_cmp_active()`) and either it is full or has more than twice
-/// as many (`check_thread_cmp_load()`, whose run queues are not looked at).
-fn moves(mine: u32, theirs: u32, full: bool) -> bool {
-    u64::from(mine) * 128 >= u64::from(theirs) * 129 && (full || theirs * 2 < mine)
+/// Whether to move from the first as against the second, which has less to do
+/// by more than the margin of `check_thread_cmp_active()`.
+fn moves(mine: u32, theirs: u32) -> bool {
+    u64::from(mine) * 128 >= u64::from(theirs) * 129
 }
 
 /// Gives a check which is due on `thread` to one with less to do: only where
 /// others already wait here, and three are due.
-pub fn hand_over(shared: &Shared, thread: ThreadInfo, running: &Semaphore, check: Check) -> bool {
+pub fn hand_over(shared: &Shared, thread: ThreadInfo, check: Check) -> bool {
+    let limit = shared.global.tune.max_checks_per_thread;
     let all = all(shared);
     let count = all.len();
     let here = of(shared, thread.index);
     for _ in 0..count.min(3) {
+        // More are due than may run, so some wait and the thread is full:
+        // C's comparison of the loads does not come into it.
         let active = here.active.load(Relaxed);
-        let runs = here.running.load(Relaxed);
-        // Some wait for a turn.
-        if active < 3 || active <= runs || running.available_permits() != 0 {
+        if limit == 0 || active < 3 || active <= limit {
             break;
         }
         let other = &all[((u64::from(crate::runtime::random()) * count as u64) >> 32) as usize];
         if std::ptr::eq(other, here) {
             continue;
         }
-        let full = runs >= shared.global.tune.max_checks_per_thread;
-        if moves(active, other.active.load(Relaxed), full) {
+        if moves(active, other.active.load(Relaxed)) {
             other.active.fetch_add(1, Relaxed);
             other.adopted.fetch_add(1, Relaxed);
             if other.hand.send(check).is_ok() {
@@ -107,9 +132,8 @@ mod tests {
 
     #[test]
     fn a_full_thread_moves_to_one_with_fewer() {
-        assert!(moves(4, 3, true));
-        assert!(!moves(3, 3, true));
-        assert!(!moves(4, 3, false));
-        assert!(moves(5, 2, false));
+        assert!(moves(4, 3));
+        assert!(!moves(3, 4));
+        assert!(!moves(3, 3));
     }
 }

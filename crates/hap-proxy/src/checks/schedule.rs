@@ -5,7 +5,6 @@
 
 use hap_core::msg;
 use std::cell::OnceCell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -307,12 +306,14 @@ async fn task(
     kind: Kind,
     thread: ThreadInfo,
     first: Instant,
-    running: Option<Rc<Semaphore>>,
+    running: Option<Arc<Semaphore>>,
     // Whether another thread has handed the check over to run now.
     mut adopted: bool,
 ) {
     let health = shared.states[server.0].servers[server.1].check(kind);
     let mut due = first;
+    // The check's turn, given back once it has run.
+    let mut turn = None;
     loop {
         tokio::select! {
             () = sleep_until(due) => {}
@@ -331,15 +332,34 @@ async fn task(
                 continue;
             }
         }
-        let gone =
-            shared.closing(server.0) || shared.proxies[server.0].servers.is_removed(server.1);
-        // What was handed over and does not run is no longer due.
-        if adopted && (gone || !health.lock().active()) {
-            adopted = false;
-            load::of(&shared, thread.index).active.fetch_sub(1, Relaxed);
-        }
-        if gone {
+        if shared.closing(server.0) || shared.proxies[server.0].servers.is_removed(server.1) {
+            // What was handed over is no longer due.
+            if adopted {
+                load::of(&shared, thread.index)
+                    .active
+                    .fetch_sub(1, Relaxed);
+            }
             return;
+        }
+        // `tune.max-checks-per-thread`, which does not count the health check
+        // of `option external-check`.
+        if turn.is_none() && !runs_command(&shared, server, kind) {
+            if !std::mem::take(&mut adopted) {
+                // C looks for a thread with less to do before the first.
+                if load::hand_over(&shared, thread, (server, kind)) {
+                    return;
+                }
+                let here = load::of(&shared, thread.index);
+                here.active.fetch_add(1, Relaxed);
+            }
+            let permit = match &running {
+                Some(running) => {
+                    health.lock().fast = false;
+                    running.clone().acquire_owned().await.ok()
+                }
+                None => None,
+            };
+            turn = Some(load::Turn::new(&shared, thread, permit));
         }
         if !health.lock().active() {
             let inter = Duration::from_millis(health.lock().inter.max(1).into());
@@ -348,36 +368,8 @@ async fn task(
             }
             continue;
         }
-        // The health check of `option external-check` is not counted.
-        if runs_command(&shared, server, kind) {
-            check_once(&shared, server, kind, thread).await;
-        } else {
-            let here = load::of(&shared, thread.index);
-            if !std::mem::take(&mut adopted) {
-                // C looks for a thread with less to do before the first.
-                if let Some(running) = &running
-                    && load::hand_over(&shared, thread, running, (server, kind))
-                {
-                    return;
-                }
-                here.active.fetch_add(1, Relaxed);
-            }
-            {
-                // `tune.max-checks-per-thread`
-                let _turn = match &running {
-                    Some(running) => {
-                        health.lock().fast = false;
-                        running.acquire().await.ok()
-                    }
-                    None => None,
-                };
-                here.started.fetch_add(1, Relaxed);
-                here.running.fetch_add(1, Relaxed);
-                check_once(&shared, server, kind, thread).await;
-                here.running.fetch_sub(1, Relaxed);
-            }
-            here.active.fetch_sub(1, Relaxed);
-        }
+        check_once(&shared, server, kind, thread).await;
+        turn = None;
         let interval = interval(&shared, server, kind);
         let percent = shared.global.spread_checks;
         due = Instant::now() + Duration::from_millis(spread(interval, percent).max(1));
@@ -459,14 +451,14 @@ pub fn start(shared: &Arc<Shared>, thread: ThreadInfo) {
 
 /// What `tune.max-checks-per-thread` leaves this thread to run at once, the
 /// same for every check it has.
-fn running(shared: &Shared) -> Option<Rc<Semaphore>> {
+fn running(shared: &Shared) -> Option<Arc<Semaphore>> {
     thread_local! {
-        static RUNNING: OnceCell<Option<Rc<Semaphore>>> = const { OnceCell::new() };
+        static RUNNING: OnceCell<Option<Arc<Semaphore>>> = const { OnceCell::new() };
     }
     let limit = shared.global.tune.max_checks_per_thread;
     RUNNING.with(|running| {
         running
-            .get_or_init(|| (limit != 0).then(|| Rc::new(Semaphore::new(limit as usize))))
+            .get_or_init(|| (limit != 0).then(|| Arc::new(Semaphore::new(limit as usize))))
             .clone()
     })
 }
