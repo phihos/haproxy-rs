@@ -463,10 +463,12 @@ fn wait_request<'a>(stream: &mut Stream<'_>) -> Result<(), Intercept<'a>> {
         stream.count_tracked(Event::HttpErr);
         // Refused before C keeps the line for the log.
         stream.uri = None;
+        stream.front(|c| c.failed_requests += 1);
         return Err(bad);
     }
     if method == Method::Other && line.name.eq_ignore_ascii_case(b"PRI") {
         stream.uri = None;
+        stream.front(|c| c.failed_requests += 1);
         return Err(bad);
     }
     let frontend = &stream.shared.proxies[stream.session.frontend];
