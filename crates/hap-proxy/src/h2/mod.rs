@@ -3,9 +3,9 @@
 //! C: mux_h2.c, the frontend side
 
 pub(crate) mod backend;
-pub(crate) mod load;
 mod conn;
 mod demux;
+pub(crate) mod load;
 mod ping;
 mod stream;
 #[cfg(test)]

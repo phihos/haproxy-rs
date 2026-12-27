@@ -1,6 +1,7 @@
 //! What the operating system knows about this process, its limits and its
 //! forks. The only place in the binary that may need `unsafe`.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, OsStr};
 use std::fs::File;
@@ -688,8 +689,20 @@ pub fn child_setup(boot: (u64, u64), quiet: bool) -> impl Fn(&mut std::process::
     }
 }
 
-/// `localtime_r()` in the zone of the process.
+/// The time in the zone of the process, the last one of each thread kept:
+/// every log line asks for it (`get_localtime`).
 pub fn local_time(seconds: i64) -> LocalTime {
+    thread_local! {
+        static LAST: RefCell<Option<(i64, LocalTime)>> = const { RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| match last {
+        Some((at, time)) if *at == seconds => time.clone(),
+        _ => last.insert((seconds, broken_down_local(seconds))).1.clone(),
+    })
+}
+
+/// `localtime_r()` in the zone of the process.
+fn broken_down_local(seconds: i64) -> LocalTime {
     let mut tm = MaybeUninit::<libc::tm>::zeroed();
     let time = seconds as libc::time_t;
     // SAFETY: both pointers are valid, and localtime_r() writes the structure

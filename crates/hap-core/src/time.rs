@@ -104,10 +104,24 @@ pub fn gmt_offset(local: &Tm, utc: &Tm) -> String {
 fn log_date(tm: &Tm) -> Option<String> {
     let month = MONTHS.get(tm.month as usize)?;
     (0..=9999).contains(&tm.year).then(|| {
-        format!(
-            "{:02}/{month}/{:04}:{:02}:{:02}:{:02}",
-            tm.day, tm.year, tm.hour, tm.minute, tm.second
-        )
+        // Once for every log line: without the formatter. Room for what
+        // follows the date too.
+        let mut date = String::with_capacity(32);
+        let two = |date: &mut String, n: u32| {
+            date.push(char::from(b'0' + (n / 10 % 10) as u8));
+            date.push(char::from(b'0' + (n % 10) as u8));
+        };
+        two(&mut date, tm.day);
+        date.push('/');
+        date.push_str(month);
+        date.push('/');
+        two(&mut date, (tm.year / 100) as u32);
+        two(&mut date, (tm.year % 100) as u32);
+        for part in [tm.hour, tm.minute, tm.second] {
+            date.push(':');
+            two(&mut date, part);
+        }
+        date
     })
 }
 

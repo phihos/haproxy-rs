@@ -510,6 +510,9 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     }
 
     let (uid, gid) = (global.uid, global.gid);
+    // The zone is read from files which a chroot does not have (C has asked
+    // for the date by now).
+    let _ = process::local_time(0);
     if global.chroot.is_none() && !global.set_dumpable {
         let permitted = Uid::effective().is_root();
         if privileges::chroot(Root::Opportunistic, invoked, uid, gid).is_err() && permitted {

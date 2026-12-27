@@ -812,9 +812,8 @@ pub(super) async fn receive_response<'r>(
                     // C sees the server's error ahead of what the client's
                     // side cannot write, when both come with the head.
                     let server_first = !head_before && source.cut_short() && sent.is_err();
-                    stream.short_of_length |= server_first
-                        && !multiplexed
-                        && matches!(sent, Err(SendError::Unwritable));
+                    stream.short_of_length |=
+                        server_first && !multiplexed && matches!(sent, Err(SendError::Unwritable));
                     sent.map_err(|error| match error {
                         SendError::Unwritable if server_first => ResponseError::ServerClosed,
                         // C logs the head which HTTP/2 cannot encode so.
