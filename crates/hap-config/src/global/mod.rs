@@ -240,7 +240,7 @@ pub const KEYWORDS: &[Keyword] = &[
     keyword("unresolvable-server-fqdn", values::unresolvable_fqdn),
     keyword("profiling.tasks", services::profiling_tasks),
     keyword("default-path", values::default_path),
-    unserved(
+    keyword(
         "tune.peers.max-updates-at-once",
         services::max_updates_at_once,
     ),

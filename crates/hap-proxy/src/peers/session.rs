@@ -537,7 +537,7 @@ fn exchange(
     let mut taken = 0;
     let mut used = 0;
     let mut outcome = Turn::Wait;
-    while taken <= section.max_updates {
+    while taken < section.max_updates {
         match wire::next_message(&input.buffer[used..], input.room) {
             Framed::Partial => break,
             Framed::BadLength => return Turn::End(End::Protocol),
@@ -591,7 +591,7 @@ fn exchange(
     if taken != 0 {
         section.wake.notify_one();
     }
-    if taken > section.max_updates {
+    if taken >= section.max_updates {
         outcome = Turn::Again;
     }
     if peer.flags & flag::WAIT_SYNC_ACK != 0 {
