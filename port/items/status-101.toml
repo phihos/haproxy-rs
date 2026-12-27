@@ -1,5 +1,5 @@
 title = "Status 101 on a response that is no upgrade; a half-closed upload to a slow server"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["copy-c-behaviour"]
 touches = ["crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/stream/transfer/request.rs", "crates/hap-proxy/src/stream/transfer/drive.rs", "crates/hap-proxy/src/stream/transfer/failure.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/"]
