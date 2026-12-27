@@ -325,7 +325,9 @@ def serve(sock, name):
                     break
                 data += more
                 while b"\r\n\r\n" in data:
-                    data = data.split(b"\r\n\r\n", 1)[1]
+                    head, data = data.split(b"\r\n\r\n", 1)
+                    if head.startswith(b"GET /hold "):
+                        time.sleep(1.5)
                     c.sendall(b"HTTP/1.1 200 OK\r\nsrv: %s\r\nContent-Length: 2\r\n\r\nok" % name)
         except OSError:
             pass
@@ -837,6 +839,17 @@ LOOK = [
 ]
 
 # `get var` and `set var`, and what `debug dev log` sends.
+# `wait` with every end it has: expired, interrupted by the client's end unless `-u`, done.
+CASES["wait"] = [
+    ("hold",),
+    cli("disable server be/s1\n"),
+    cli("wait 200ms srv-removable be/s1\n", shut=False),
+    cli("wait 5s srv-removable be/s1\n"),
+    cli("wait -u 200ms srv-removable be/s1\n"),
+    cli("wait 5s srv-removable be/s1\n", shut=False),
+    cli("wait 200ms\n", shut=False),
+]
+
 CASES["vars"] = [
     cli("get var;get var proc.a;get var sess.a;get var x;set var proc.a int(1)\n"),
     cli("experimental-mode on -;set var;set var proc.a;set var x int(1);set var sess.x int(1);set var proc. int(1)\n"),
@@ -1145,7 +1158,7 @@ def run_group(binary, ports, steps, bufsize=16384, config=CONFIG):
                 pieces = [p.replace(b"{dir}", run.dir.encode()) for p in pieces]
                 # The connection before is over, as `Jobs` counts.
                 time.sleep(0.03)
-                out = mask(run.talk(who, pieces), run, options)
+                out = mask(run.talk(who, pieces, shut=options.get("shut", True)), run, options)
                 label = f"{who} {b''.join(pieces)[:150]!r}"
             elif step[0] == "http":
                 out = run.http(step[1], step[2]).decode("latin1")
@@ -1161,6 +1174,12 @@ def run_group(binary, ports, steps, bufsize=16384, config=CONFIG):
                 sent = text.replace("{}", "#" + named).replace("{dir}", run.dir)
                 out = mask(run.talk("adm", [sent.encode()]), run, {})
                 label = f"byref {listing!r} {at} {text!r}"
+            elif step[0] == "hold":
+                # A request which stays in its server for a while.
+                held = run.kept["hold"] = socket.create_connection(("127.0.0.1", run.ports["fe"]), 5)
+                held.sendall(b"GET /hold HTTP/1.1\r\nhost: a\r\n\r\n")
+                time.sleep(0.2)
+                continue
             elif step[0] == "keep":
                 out = run.keep(*step[1:])
                 label = " ".join(step)
