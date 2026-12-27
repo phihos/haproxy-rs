@@ -362,6 +362,10 @@ port/configs/global-threads.cfg
 port/configs/global-tune-bad.cfg
 port/configs/global-tune.cfg
 port/configs/global-unknown-keyword.cfg
+port/configs/haterm-checks.cfg
+port/configs/haterm-frontend.cfg
+port/configs/haterm-inherit.cfg
+port/configs/haterm-sections.cfg
 port/configs/http-default-messages-bufsize.cfg
 port/configs/http-default-messages-maxhdr.cfg
 port/configs/httpclient-ca-unused.cfg
