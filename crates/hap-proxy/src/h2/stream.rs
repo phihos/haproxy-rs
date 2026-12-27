@@ -377,6 +377,21 @@ impl Request for H2Request<'_> {
         }
     }
 
+    /// Nothing more of the request will be taken, so what is queued of it
+    /// hides nothing.
+    async fn gone_unread(&mut self) {
+        loop {
+            let notify = {
+                let conn = self.link.borrow();
+                match conn.streams.get(&self.sid) {
+                    Some(stream) if !stream.gone => stream.readable.clone(),
+                    _ => return,
+                }
+            };
+            notify.notified().await;
+        }
+    }
+
     fn overtaken(&self) -> bool {
         let conn = self.link.borrow();
         conn.streams
