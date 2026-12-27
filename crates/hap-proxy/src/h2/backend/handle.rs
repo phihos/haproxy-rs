@@ -671,6 +671,7 @@ impl Drop for Handle {
                 conn.counts[h2::OPEN_STREAMS] -= 1;
             }
             conn.attached = conn.attached.saturating_sub(1);
+            conn.ping.stale = true;
             conn.wake_sender();
             conn.wake.notify_one();
         }

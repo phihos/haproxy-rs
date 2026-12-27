@@ -772,7 +772,6 @@ impl BindLine {
                     .is_some_and(|m| !matches!(m.name, "h1" | "h2" | "none" | "qmux")),
                 "bind proto",
             ),
-            (self.idle_ping != 0, "bind idle-ping"),
             // QUIC connections are found on the socket their first datagram
             // came to.
             (

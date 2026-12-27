@@ -13,9 +13,9 @@ use hap_http::message::Message;
 use hap_net::{ProxyV2, SslTlv, Transport};
 use hap_sample::{SmpType, opt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::{Duration, Instant, timeout_at};
+use tokio::time::{Duration, Instant, sleep_until, timeout_at};
 
-use crate::h2::{Config, Conn, Demux, Events, Parsing, Phase, Turn};
+use crate::h2::{Config, Conn, Demux, Events, Expiry, Parsing, Phase, Ping, Turn};
 use crate::runtime::Shared;
 use crate::runtime::counters::h2;
 use crate::server::idle::{Key, Lease, Place};
@@ -218,6 +218,8 @@ async fn exchange(
     conn.out = PREFACE.to_vec();
     conn.out.extend_from_slice(&config.settings());
     let mut demux = Demux::new(Vec::new());
+    let server = &shared.proxies[place.backend].servers[place.server];
+    conn.ping = Ping::new(server.settings.idle_ping);
     let parsing = Parsing::server(shared, place);
     let limit = config.bufsize + FRAME_HEADER_SIZE + 1;
     loop {
@@ -230,10 +232,27 @@ async fn exchange(
             .buffer
             .reserve(limit.saturating_sub(demux.buffer.len()));
         let room = limit.saturating_sub(demux.buffer.len()) as u64;
-        let read = (&mut *transport)
-            .take(room)
-            .read_buf(&mut demux.buffer)
-            .await;
+        // `idle-ping` of the server line runs here already.
+        let mut at = conn.ping.arm(None, None, false);
+        let read = loop {
+            let mut limited = (&mut *transport).take(room);
+            tokio::select! {
+                biased;
+                read = limited.read_buf(&mut demux.buffer) => break read,
+                () = sleep_until(at.unwrap_or_else(Instant::now)), if at.is_some() => {
+                    if conn.ping.expired() != Expiry::Ping {
+                        return Err(Failed::Connection);
+                    }
+                    conn.send_ping();
+                    let ping = std::mem::take(&mut conn.out);
+                    transport
+                        .write_all(&ping)
+                        .await
+                        .map_err(|_| Failed::Connection)?;
+                    at = conn.ping.interval.map(|i| Instant::now() + i);
+                }
+            }
+        };
         let closed = !matches!(read, Ok(n) if n > 0);
         demux.run(&mut conn, &parsing, closed, &mut Events::default());
         flush_counts(shared, place.backend, &mut conn);

@@ -46,6 +46,9 @@ pub struct State {
     /// The TCP connection is not there yet, which keeps it from the other
     /// streams of its session (`CO_FL_WAIT_XPRT`).
     pub unconnected: bool,
+    /// The socket was accepted: a reversed connection, which is not reset
+    /// when it is closed.
+    pub accepted: bool,
     /// Told when the server's first SETTINGS are in, or cannot come.
     pub settled: Arc<Notify>,
 }
@@ -75,6 +78,7 @@ impl State {
             max_reuse,
             listing: Listing::new(place, lease),
             unconnected: false,
+            accepted: false,
             settled: Arc::new(Notify::new()),
         }
     }

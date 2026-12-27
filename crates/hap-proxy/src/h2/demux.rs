@@ -452,6 +452,8 @@ impl Demux {
                     let mut payload = [0; 8];
                     payload.copy_from_slice(&self.buffer[*at..*at + 8]);
                     conn.frame(frame_type::PING, flag::ACK, 0, &payload);
+                } else {
+                    conn.ping.answered();
                 }
                 self.drop_frame(at, current)
             }

@@ -335,6 +335,8 @@ pub struct Conn {
     pub turn: Turn,
     /// What a client's connection holds of `tune.streams-elasticity`.
     pub committed: Option<Committed>,
+    /// `idle-ping`.
+    pub ping: super::ping::Ping,
 }
 
 /// Streams counted as committed until the connection is gone.
@@ -394,6 +396,7 @@ impl Conn {
             server: None,
             turn: Turn::No,
             committed: None,
+            ping: Default::default(),
             config,
         }
     }

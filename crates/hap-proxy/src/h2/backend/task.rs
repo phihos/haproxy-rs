@@ -14,6 +14,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 
 use super::super::conn::{Config, Conn, ErrorCode, Link, Phase};
 use super::super::demux::{Demux, Events, Parsing};
+use super::super::ping::{Expiry, Ping};
 use super::State;
 use crate::runtime::counters::h2;
 use crate::runtime::{Shared, ThreadInfo};
@@ -354,7 +355,8 @@ pub fn reversed(
     // Our stream ids start over.
     conn.max_id = 0;
     let place = lease.place;
-    let state = State::new(&conn.config, max_reuse, place, Some(lease));
+    let mut state = State::new(&conn.config, max_reuse, place, Some(lease));
+    state.accepted = true;
     conn.server = Some(Box::new(state));
     conn.count(h2::OPEN_CONNECTIONS);
     conn.count(h2::CONNECTIONS);
@@ -463,6 +465,8 @@ async fn run(
         return;
     };
     let write_limit = millis(shared.proxies[place.backend].timeouts.server);
+    let server_line = &shared.proxies[place.backend].servers[place.server];
+    link.borrow_mut().ping.interval = Ping::new(server_line.settings.idle_ping).interval;
     let parsing = Parsing::server(&shared, place);
     let wake = link.borrow().wake.clone();
     let (mut reader, mut writer) = tokio::io::split(transport);
@@ -474,6 +478,10 @@ async fn run(
     let mut stalled: Option<Instant> = None;
     // The claim of who took the connection over, to be answered.
     let mut claim: Option<Claim> = None;
+    // By when the peer of a connection without streams is asked, or given up
+    // (`idle-ping`), and whether something happened that sets this anew.
+    let mut ping_at: Option<Instant> = None;
+    let mut active = true;
     loop {
         let mut events = Events::default();
         let (mut parked, closed) = {
@@ -524,6 +532,22 @@ async fn run(
             break;
         }
         let writing = written < output.len();
+        {
+            let mut conn = link.borrow_mut();
+            let ping = &mut conn.ping;
+            let changed = std::mem::take(&mut ping.stale) | std::mem::take(&mut active);
+            if ping.interval.is_none() || attached != 0 {
+                ping.disarm();
+                ping_at = None;
+            } else if changed {
+                ping.disarm();
+                ping_at = if writing {
+                    None
+                } else {
+                    ping.arm(None, None, shared.closing(place.backend))
+                };
+            }
+        }
         if attached == 0 && writing {
             stalled.get_or_insert_with(Instant::now);
         } else {
@@ -536,6 +560,7 @@ async fn run(
         let room = limit.saturating_sub(demux.buffer.len()) as u64;
         let mut limited = (&mut reader).take(room);
         let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
+        let deadline = deadline.into_iter().chain(ping_at).min();
         let event = tokio::select! {
             biased;
             claimed = claimed(&mut parked) => Event::Claimed(claimed),
@@ -582,7 +607,8 @@ async fn run(
                 server.unlist();
                 forget(&server, &link, &mut parked);
             }
-            Event::Read(_) | Event::Woken => {}
+            Event::Read(_) => active = true,
+            Event::Woken => {}
             Event::Wrote(0) => {
                 // Reading goes on to the end or an error of the socket: what
                 // the server sent before it closed is still to come.
@@ -598,6 +624,7 @@ async fn run(
                 forget(&server, &link, &mut parked);
             }
             Event::Wrote(n) => {
+                active = true;
                 written += n;
                 stalled = None;
                 let mut conn = link.borrow_mut();
@@ -618,7 +645,28 @@ async fn run(
                 }
                 break;
             }
-            Event::TimedOut => break,
+            Event::TimedOut => {
+                if ping_at.is_none_or(|at| at > Instant::now()) {
+                    break;
+                }
+                let mut conn = link.borrow_mut();
+                match conn.ping.expired() {
+                    Expiry::Ping => {
+                        if conn.phase < Phase::Error && conn.phase >= Phase::Settings {
+                            conn.send_ping();
+                        }
+                        ping_at = conn.ping.interval.map(|i| Instant::now() + i);
+                    }
+                    // One GOAWAY and the end.
+                    Expiry::Unanswered => {
+                        conn.error = ErrorCode::NoError;
+                        conn.last_sid = Some(conn.max_id);
+                        conn.goaway();
+                        break;
+                    }
+                    Expiry::Other => break,
+                }
+            }
         }
     }
     if claim.is_none() {
@@ -626,8 +674,12 @@ async fn run(
     }
     let mut transport = reader.unsplit(writer);
     let Some(claim) = claim else {
-        let closed = link.borrow().server.as_ref().is_none_or(|s| s.closed);
-        if !closed {
+        let reset = link
+            .borrow()
+            .server
+            .as_ref()
+            .is_some_and(|s| !s.closed && !s.accepted);
+        if reset {
             transport.set_linger_risk(true);
         }
         return;
