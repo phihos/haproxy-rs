@@ -1,0 +1,17 @@
+title = "Health checks: over QUIC, and what is left"
+status = "ready"
+priority = 7
+depends_on = ["check-reuse-pool"]
+touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/quic/backend/"]
+subsystems = []
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Skill compare-checks (cases_random.py, cases_reuse_random.py, cases_timing.py).
+1. A check of a `quic4@` server: C sends the request over HTTP/3 and takes the answer (a server refuses it without a `host` header), and pools the connection with `check-reuse-pool`. Ours sends nothing and says "Socket error", so such a server is always DOWN. checks/run.rs says that a check carries nothing over QUIC, which is wrong. Also `http-check` with several steps, `connect` steps over QUIC, agent and tcp-check to such a server, observe, bodies, timeouts, a server which goes, load and leaks.
+2. HTTP/2 check whose answer has DATA behind HEADERS and whose connection is not kept: C sends GOAWAY before the reset, ours does not (`h2-data-never`).
+3. HTTP/2 check of a server which closes right after the preface: C writes HEADERS by themselves and may say "Poller reported POLLERR (Broken pipe)"; ours writes both together and gives no reason.
+4. `tune.max-checks-per-thread` under overload: fast servers beside slow ones got 22 to 51 checks in 6 s, 19 to 27 in C. Several runs of each before anything is changed.
+5. `rhttp@` check after the device has gone: C names a left errno, "Connection reset by peer", ours "Invalid argument".
+6. A failed TLS handshake of a check names no error number.
+Not tried: FastCGI and TLS under load with check-reuse-pool, stalling TLS peers, `add server` with socks4 and QUIC, reload.
+"""

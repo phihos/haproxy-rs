@@ -78,10 +78,10 @@ Differences of today which are not forced. Each has a work item, and a start ref
   tell of errors while data is written, nor, in `mode tcp`, of any after the connection was made.
 - Statistics page (`samples-connection`): the process part always says `bit rate = 0.000 kbps`, `Running tasks: 0/0` and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;
   `Kill Sessions` does not move the streams waiting in the server's queue elsewhere; with `tune.bufsize` below the size of the page's parts C cuts them off, ours does not.
-- Health checks (`check-reuse-pool`): `check-reuse-pool` refuses the start. `socks4` is left out for QUIC servers. What `observe layer7` counts with retries: `observe-layer7`. Check connections are not
-  counted in `need_conn_est`, `tune.max-checks-per-thread` does not move checks between threads, and a failed TLS handshake of a check names no error number.
+- Health checks (`checks-last`): `socks4` with a QUIC server, or `check-via-socks4` on a check over QUIC, refuses the start. An HTTP check over QUIC sends no request and fails.
+  A failed TLS handshake of a check names no error number.
 - Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
-- `allow-0rtt` on a QUIC `server` refuses the start (`early-data-quic-servers`). A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-shards`).
+- A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-shards`).
 - JWT private keys are used only on P-256, P-384, P-521, secp256k1, brainpoolP256r1 and brainpoolP384r1: on another curve a `jwt on` certificate or a literal JSON web key refuses the start, and a key from a variable or added over the CLI decrypts nothing. Signatures are checked on every prime curve.
   Binary curves are not computed with at all: such a certificate or literal name refuses the start, one added over the CLI verifies nothing, and a literal JSON web key on one passes `-c` without its point being checked.
 - RSA keys with a public exponent above 2^33 decrypt no RSA1_5 token, and some inconsistent RSA JSON web keys that OpenSSL fails with still decrypt (limits of the `rsa` crate).
