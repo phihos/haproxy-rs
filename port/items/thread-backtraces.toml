@@ -1,0 +1,15 @@
+title = "Call traces in panics, warnings and show threads"
+status = "ready"
+priority = 13
+depends_on = ["feature-list"]
+touches = ["crates/hap-proxy/src/watchdog/", "crates/hap-net/src/sys.rs", "crates/hap-core/src/features.rs"]
+subsystems = []
+upstream = ["src/debug.c: ha_dump_backtrace(), ha_thread_dump_one()", "include/haproxy/compat.h", "src/sym.c", "src/wdt.c"]
+vtc = []
+details = """
+The features BACKTRACE and MINIDEBUG of -vv, off so far: after a thread that hangs, in a panic and in `show threads` C prints the calls the thread is in, with symbol names.
+Find out first where C prints them and in which layout (debug.c), and what a user needs of them: where a thread is stuck. Ours gives the same block with its own function names; addresses and names can never be C's, and docs/DEVIATIONS.md says that.
+A stuck thread has to be interrupted by a signal and its stack read from the handler, where nothing may allocate or lock: compare walking frame pointers (build with them, measure what that costs) with released pure Rust crates; symbol names are looked up outside the handler. Release binaries are stripped or not: say what is printed then.
+Prove it with `debug dev loop`, `debug dev panic`, a Lua script that never returns and `show threads` under load, many times: a dump must never hang or end the process.
+Turn a feature on only when it works. Also from feature-list: `show threads` says mostly zeros; fill in what is known (stream, task) when it is cheap.
+"""

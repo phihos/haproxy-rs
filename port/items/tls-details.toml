@@ -2,7 +2,7 @@ title = "TLS details that differ without need"
 status = "ready"
 priority = 14
 depends_on = ["tls-backend"]
-touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/"]
+touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/", "crates/hap-tls/src/store/", "crates/hap-tls/src/x509/", "crates/hap-tls/src/jose/"]
 subsystems = []
 upstream = ["src/ssl_sock.c: maxrecord, keyupdate limit, certificate compression, sctl", "OpenSSL 3.5: ssl/statem"]
 vtc = []
@@ -21,4 +21,7 @@ ACME over HTTPS (compare-acme, https-other-name and https-ip-only): for a certif
 Runtime sample, seed 93539000 of handshakes.py: r001-verifyfile and r008-crl differ, not examined.
 From certificates-rest: a certificate or CRL whose outer SEQUENCE has an indefinite length is refused where OpenSSL takes it, and inner indefinite lengths are not read (fuzz_pem.py seed 2001192 as bind-ca, 2005665 as bind, sign and server); 7100434 as sign says `invalid bit string bits left` in C and `wrong tag` in ours. Compressed EC points in chain certificates are not checked to lie on the curve.
 From sample-requests-rest: `handshakes.py resume-ignored-error`: after a verify error which is ignored, ours does not complete the second, resumed request.
+From tls-key-files, all found with fuzz_pem.py --as key and ssl_fuzz.py (compare-certificates, compare-cli): only the words of an error differ for a damaged encrypted PKCS#8 key (C `decode error` or `unsupported prf`, ours `cipherfinal error`), a damaged certificate (`header too long`, ours `wrong tag`) and a damaged key (`nested asn1 error`, ours `not proc type`); over the CLI `cipher parameter error` and `unknown pbe algorithm`.
+RSA JSON web keys at run time (jose/private.rs against rsa_ossl_mod_exp()): with p equal to n and a right d C decrypts nothing and ours does; with d raised by a multiple of phi and broken numbers of the remainder theorem it is the other way round. RSA-OAEP with a key from a variable costs 2.7 to 3.5 ms per request, C 1 to 1.3: the key is built and checked for each request; profile it.
+Not tried: load on the verification of client chains with the new checks, on set ssl cert with an encrypted key and on JWT decryption.
 """

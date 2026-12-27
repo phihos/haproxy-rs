@@ -74,7 +74,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - State files (`state-files-rest`): a server of an SRV record does not take its host name from a server state file. `shm-stats-file` is not created at `-c` and refuses a start.
 - TLS details (`tls-details`): a TLS 1.3 KeyUpdate counts no glitch, certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record,
   and with several groups in one tuple a client may be asked for another key share.
-- Chains with RFC 3779 extensions, mail constraints with xn-- labels and revocation lists with an unreadable extension are refused (`tls-key-files`).
 - TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, one session per server is shared by
   all threads. `npn` and `pha` refuse the start.
 - TLS samples: `ssl_fc_session_key` and `ssl_bc_session_key` refuse the start where the lines they can be asked about allow TLS 1.3, as rustls does not give the master secret of its sessions out; `ssl_fc_unique_id` and `ssl_bc_unique_id` do over QUIC. An X448 key share is neither offered nor taken: no released crate has it.
@@ -85,7 +84,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
   `Kill Sessions` does not move the streams waiting in the server's queue elsewhere; with `tune.bufsize` below the size of the page's parts C cuts them off, ours does not.
 - Health checks (`checks-last`): `socks4` with a QUIC server, or `check-via-socks4` on a check over QUIC, refuses the start. An HTTP check over QUIC sends no request and fails.
   A failed TLS handshake of a check names no error number.
-- Private keys encrypted with PBES1, PKCS#12 PBE, DES, Camellia or ARIA (`tls-key-files`).
 - A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-shards`).
 - JWT private keys are used only on P-256, P-384, P-521, secp256k1, brainpoolP256r1 and brainpoolP384r1: on another curve a `jwt on` certificate or a literal JSON web key refuses the start, and a key from a variable or added over the CLI decrypts nothing. Signatures are checked on every prime curve.
   Binary curves are not computed with at all: such a certificate or literal name refuses the start, one added over the CLI verifies nothing, and a literal JSON web key on one passes `-c` without its point being checked.
@@ -94,7 +92,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   `bs.debug_str`, `fs.debug_str` and `fc_saved_syn` refuse the start.
 - `ip.df` and `hex` after `mqtt_field_value` can differ on some inputs, where the reference reads or writes its scratch buffer out of turn.
 - Regular expressions: whether PCRE2's limits could end a search of a pattern run by the linear matcher is estimated, so in a corner case such a pattern may match where PCRE2 gives up. `\X` and case folding follow a newer Unicode version.
-- Certificates over the CLI: the commands about OCSP are missing (`ocsp-update on` and `do-ocsp-request` refuse the start, and a stapled response is not shared between files which hold the same certificate), `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, the pass phrase command is not run for payloads, `show ssl cert` has no line on a
+- Certificates over the CLI: the commands about OCSP are missing (`ocsp-update on` and `do-ocsp-request` refuse the start, and a stapled response is not shared between files which hold the same certificate), `add ssl crt-list` takes `allow-0rtt` with a warning and refuses `npn`, `ktls` and `ocsp-update on`, `show ssl cert` has no line on a
   stapled response, a key that rustls cannot sign with fails the commit, and `show ssl providers` names only `default`.
 - Stick tables over the CLI: `set table` on the table of a disabled proxy answers `Unable to allocate a new entry`. A second or later data filter whose word is shorter than `data.` is read on into the words after it, and past the end of the line it is an unknown data type. Whether the line of
   `show table <t> key|ptr` fits is decided without earlier answers of the same command line that still wait to be sent.
