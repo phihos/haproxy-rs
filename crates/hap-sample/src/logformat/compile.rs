@@ -63,6 +63,9 @@ pub struct LogFormat {
 pub struct LogProxy<'a> {
     /// HTTP mode, or able to upgrade to it.
     pub http: bool,
+    /// The proxy is checked already and makes no HTTP transaction for its
+    /// streams, so that nothing can make it do so any more.
+    pub without_transaction: bool,
     /// A `defaults` section, about which nothing can be told.
     pub defaults: bool,
     /// `frontend`, `backend` or `proxy`.
@@ -484,6 +487,9 @@ impl LogFormat {
                     let http = used & use_::HTTP_ANY != 0;
                     if !proxy.defaults && !proxy.http && http {
                         env.diag(msg!("parsing [{}:{}]: sample fetch '{}' used from {} '{}' may not work as expected (item depends on HTTP proxy mode).\n", file, line, expr.fetch.name, proxy.kind, proxy.id));
+                    }
+                    if proxy.without_transaction && http {
+                        env.diag(msg!("parsing [{}:{}]: sample fetch '{}' used from {} '{}' requires HTTP-specific proxy attributes, but the current proxy lacks them.\n", file, line, expr.fetch.name, proxy.kind, proxy.id));
                     }
                     needs.http |= http;
                     needs.response |= used & (use_::HRSHP | use_::HRSHV | use_::HRSBO) != 0;

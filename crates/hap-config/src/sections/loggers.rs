@@ -4,7 +4,9 @@
 
 use hap_core::msg;
 use hap_core::text::invalid_name_char;
-use hap_sample::logformat::LogProxy;
+use hap_sample::expr::Expr;
+use hap_sample::logformat::{LogProxy, Node};
+use hap_sample::place::use_;
 
 use super::Sections;
 use super::log_profile::LogProfiles;
@@ -13,6 +15,7 @@ use crate::diag::{Diagnostics, ErrorCode};
 use crate::filters::spoe;
 use crate::global::Global;
 use crate::parse::{Context, Modifier, Section, Statement};
+use crate::proxy::http_rules::Action;
 use crate::proxy::logging::{LogTarget, Logger, parse_logger};
 use crate::proxy::{Mode, Proxies, Proxy, find_backend};
 
@@ -149,6 +152,8 @@ enum Place<'a> {
 #[derive(Clone, Copy)]
 struct Owner<'a> {
     http: bool,
+    /// Something of the proxy reads HTTP (`px->http_needed`).
+    http_needed: bool,
     kind: &'static str,
     id: &'a [u8],
 }
@@ -244,6 +249,7 @@ impl Resolver<'_> {
             return found;
         };
         let proxy = LogProxy {
+            without_transaction: !owner.http_needed,
             http: owner.http,
             defaults: false,
             kind: owner.kind,
@@ -303,6 +309,50 @@ impl Resolver<'_> {
         }
         status
     }
+}
+
+/// Whether C makes an HTTP transaction for the streams of `proxy`
+/// (`px->http_needed`): HTTP mode, or a sample expression of its own, outside
+/// the formats of a profile, which reads HTTP.
+fn http_needed(proxy: &Proxy) -> bool {
+    let reads = |bits: u32| bits & use_::HTTP_ANY != 0;
+    let of = |expr: &Expr| reads(expr.fetch.use_bits);
+    let tcp = &proxy.tcp;
+    let rules = [
+        &tcp.connection,
+        &tcp.session,
+        &tcp.content,
+        &tcp.response,
+    ];
+    let logging = &proxy.logging;
+    let formats = [
+        &logging.format,
+        &logging.structured,
+        &logging.unique_id,
+        &logging.error,
+    ];
+    proxy.mode == Mode::Http
+        || formats
+            .into_iter()
+            .filter_map(|line| line.as_ref()?.compiled.as_deref())
+            .flat_map(|format| &format.nodes)
+            .any(|node| matches!(node, Node::Expr(expr, _) if of(expr)))
+        || rules.into_iter().flatten().any(|rule| {
+            rule.condition.as_ref().is_some_and(|c| reads(c.use_bits))
+                || matches!(&rule.action, Action::Capture { expr, .. } if of(expr))
+                || matches!(&rule.action, Action::TrackSc { key, .. } if of(key))
+        })
+        || proxy
+            .switching_rules
+            .iter()
+            .filter_map(|r| r.condition.as_ref())
+            .chain(proxy.server_rules.iter().map(|r| &r.condition))
+            .any(|c| reads(c.use_bits))
+        || proxy
+            .stick_rules
+            .iter()
+            .any(|r| of(&r.key) || r.condition.as_ref().is_some_and(|c| reads(c.use_bits)))
+        || proxy.balance_expr.as_ref().is_some_and(of)
 }
 
 fn owner(proxy: &Proxy) -> (bool, &'static str, Vec<u8>) {
@@ -374,6 +424,7 @@ pub(crate) fn resolve(
         let (http, kind, id) = owner(proxy);
         let owned = Owner {
             http,
+            http_needed: http_needed(proxy),
             kind,
             id: &id,
         };
@@ -383,6 +434,7 @@ pub(crate) fn resolve(
     for name in INTERNAL {
         let owned = Owner {
             http: true,
+            http_needed: true,
             kind: "proxy",
             id: name.as_bytes(),
         };

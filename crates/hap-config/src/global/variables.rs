@@ -108,6 +108,7 @@ fn check_format(
     id: &[u8],
 ) -> Result<(), String> {
     let about = LogProxy {
+        without_transaction: true,
         http: false,
         defaults: false,
         kind: "proxy",

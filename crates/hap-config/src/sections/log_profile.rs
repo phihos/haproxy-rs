@@ -331,6 +331,7 @@ fn compile(context: &mut Context, text: &[u8]) -> Result<LogFormat, Vec<u8>> {
         // Settles the options of the nodes; what depends on a proxy is said
         // by those which use the profile.
         let anyone = LogProxy {
+            without_transaction: false,
             http: true,
             defaults: true,
             kind: "",

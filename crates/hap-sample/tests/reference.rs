@@ -229,6 +229,7 @@ fn compile(text: &str, env: &mut ParseEnv) -> Result<LogFormat, String> {
     let mut format = logformat::compile(text.as_bytes(), env, options::HTTP, val::FE_HRQ_HDR)
         .map_err(|e| String::from_utf8_lossy(&e).into_owned())?;
     let proxy = LogProxy {
+        without_transaction: false,
         http: true,
         defaults: false,
         kind: "frontend",
@@ -432,6 +433,7 @@ fn lines() {
         let logged = logformat::compile(case.as_bytes(), &mut env, forced, val::FE_LOG_END).map(
             |mut format| {
                 let proxy = LogProxy {
+                    without_transaction: false,
                     http: true,
                     defaults: false,
                     kind: "frontend",

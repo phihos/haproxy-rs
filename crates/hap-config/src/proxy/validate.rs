@@ -1681,6 +1681,7 @@ fn check_each_with(
         let mut server_rules = std::mem::take(&mut proxy.server_rules);
         let name = proxy.name.to_vec();
         let described = LogProxy {
+            without_transaction: false,
             http: proxy.mode == Mode::Http || proxy.http_upgrade,
             defaults: false,
             kind: proxy.type_name(),

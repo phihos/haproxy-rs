@@ -226,6 +226,15 @@ CASES["ring-backing-resize"] = (RING % "file", [])
 CASES["start-traces-sink-missing"] = ("traces\n    trace h1 sink nosuch\n" + HEAD + "frontend f\n    bind 127.0.0.1:{p}\n", [])
 
 
+# log.c: lf_expr_postcheck() in a proxy which was already checked, of a log-profile whose fetch needs HTTP
+CASES["start-profile-needs-http"] = ("# args: -dD\n" + """log-profile cap
+    on any format "%[capture.req.method]"
+""" + HEAD.replace("    mode http\n", "") + """frontend f
+    bind 127.0.0.1:{p}
+    log 127.0.0.1:1 profile cap local0
+""", [])
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != "-v"]
     ref, ours, names = args[0], args[1], args[2:]

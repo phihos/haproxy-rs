@@ -91,6 +91,7 @@ fn render(text: &str, stream: &mut Stream, size: usize) -> String {
     let mut env = ParseEnv::new(resolve, read);
     let mut format = compile(text.as_bytes(), &mut env, 0, val::FE_LOG_END).expect(text);
     let proxy = LogProxy {
+        without_transaction: false,
         http: true,
         defaults: false,
         kind: "frontend",

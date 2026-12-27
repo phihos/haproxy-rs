@@ -142,6 +142,7 @@ pub(crate) fn check(
                 // complete; this is for what diagnostic mode says.
                 let id = &proxy.name;
                 let about = LogProxy {
+                    without_transaction: false,
                     http: proxy.mode == Mode::Http || proxy.http_upgrade,
                     defaults: caps.contains(Caps::DEF),
                     kind: proxy.type_name(),

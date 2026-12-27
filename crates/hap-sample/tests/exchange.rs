@@ -171,6 +171,7 @@ fn evaluate(case: &str, kind: &str, ctx: &mut Ctx) -> String {
         Err(e) => return String::from_utf8_lossy(&e).into_owned(),
     };
     let proxy = LogProxy {
+        without_transaction: false,
         http: kind != "tcp",
         defaults: false,
         kind: "frontend",
