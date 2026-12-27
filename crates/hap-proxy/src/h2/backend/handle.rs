@@ -53,6 +53,8 @@ pub struct Handle {
     sent: Notify,
     /// The request cannot go out any more.
     refused: Cell<bool>,
+    /// The stream of the proxy has left without shutting its end.
+    unshut: Cell<bool>,
 }
 
 /// What [`drain`] moved.
@@ -153,7 +155,15 @@ impl Handle {
             seen: Rc::default(),
             sent: Notify::new(),
             refused: Cell::new(false),
+            unshut: Cell::new(false),
         }
+    }
+
+    /// The request is to be sent again because of what the response says:
+    /// nothing is shut, so the server is told nothing of this one
+    /// (`do_l7_retry`, `sc_reset_endp`).
+    pub fn leave_unshut(&self) {
+        self.unshut.set(true);
     }
 
     pub fn server(&self) -> &Rc<Server> {
@@ -676,7 +686,11 @@ impl Drop for Handle {
                 self.abort.set(stream.abort.map(u64::from));
                 self.seen.set(stream.seen);
                 let flags = stream.flags;
-                if usable && stream.state != StreamState::Closed && !flags.reset_sent {
+                if usable
+                    && !self.unshut.get()
+                    && stream.state != StreamState::Closed
+                    && !flags.reset_sent
+                {
                     // Without more to come the request ends cleanly.
                     let code = if stream.state == StreamState::Error {
                         Some(stream.error)

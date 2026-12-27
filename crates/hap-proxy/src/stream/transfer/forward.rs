@@ -331,6 +331,12 @@ pub(super) async fn forward<C: Client>(
             let reset = !early_refused(stream)
                 && !matches!(error, ResponseError::Status)
                 && !progress.head_refused.get();
+            if let Server::H2(handle) = &server
+                && let crate::server::handle::Handle::H2(handle) = &**handle
+                && matches!(error, ResponseError::Status)
+            {
+                handle.leave_unshut();
+            }
             server.close(reset).await;
         }
         if let Some(kept) = replay {
