@@ -547,7 +547,7 @@ pub(super) async fn connected<C: Client>(
 }
 
 /// Whether a request asks for a WebSocket.
-pub(super) fn is_websocket(request: &Message) -> bool {
+fn is_websocket(request: &Message) -> bool {
     let upgrade = request
         .request_line()
         .is_some_and(|line| line.flags.has(LineFlags::CONN_UPG));
@@ -621,7 +621,7 @@ pub(super) async fn connect_failed<C: Client>(
 
 /// Whether a request's body is passed to a server's connection without the
 /// stream looking at it, as far as the settings go.
-pub(super) fn forwards_early(shared: &Shared) -> bool {
+fn forwards_early(shared: &Shared) -> bool {
     let global = &shared.global;
     global.tune.fast_forward
         && global.tune.zero_copy_forwarding

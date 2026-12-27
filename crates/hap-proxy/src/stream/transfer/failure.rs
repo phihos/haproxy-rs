@@ -1,5 +1,8 @@
 //! What a failure of either side becomes.
 
+use super::reply::{Local, answer, refuse};
+use super::server_side::Server;
+use super::{Progress, ResponseError, Stage, UploadError};
 use crate::checks::Observed;
 use crate::filters::Failed;
 use crate::server;
@@ -7,10 +10,8 @@ use crate::stream::client::{Client, Request, RequestError};
 use crate::stream::phases;
 use crate::stream::{Outcome, Stream};
 use hap_config::proxy::connections::RetryOn;
+use hap_http::h1::Parser;
 use hap_stick::Event;
-
-use super::reply::{Local, answer, refuse};
-use super::{Progress, ResponseError, Stage};
 
 /// Whether `retry-on` has the request sent again for this.
 pub(super) fn retries(on: RetryOn, error: &ResponseError<'_>) -> bool {
@@ -170,7 +171,7 @@ async fn filter_failed<C: Client>(
 }
 
 /// Ends a stream a filter of the request has failed while the body was passed on.
-pub(super) async fn request_filter_failed<C: Client>(
+async fn request_filter_failed<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     progress: &Progress,
@@ -200,7 +201,7 @@ pub(super) async fn request_filter_failed<C: Client>(
     }
 }
 
-pub(super) async fn request_failed<C: Client>(
+async fn request_failed<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     progress: &Progress,
@@ -235,4 +236,122 @@ pub(super) async fn request_failed<C: Client>(
         return Outcome::Close;
     }
     refuse(stream, client, status).await
+}
+
+/// Whether the request is to be sent again after `error` of its response.
+pub(super) fn sent_again(
+    stream: &Stream<'_>,
+    error: &ResponseError<'_>,
+    progress: &Progress,
+    attempts_left: bool,
+) -> bool {
+    !progress.head_sent.get()
+        && !(matches!(error, ResponseError::ServerClosed) && progress.closed_with_interim.get())
+        && attempts_left
+        && progress.retry_on.is_some_and(|on| match error {
+            // Not an empty response, but a retry of its own.
+            ResponseError::ServerClosed if early_refused(stream) => {
+                on.contains(RetryOn::EARLY_DATA_REJECTED)
+            }
+            _ => retries(on, error),
+        })
+}
+
+/// Ends the stream for what has stopped the request behind a response which is
+/// through.
+pub(super) fn end_of_upload(
+    stream: &mut Stream<'_>,
+    upload: &Option<Result<(), UploadError>>,
+    progress: &Progress,
+) {
+    match upload {
+        Some(Err(UploadError::Client(error))) => stream.end(match error {
+            RequestError::Closed | RequestError::Reset => b"CL",
+            RequestError::TimedOut => b"cL",
+            RequestError::Invalid(_) => {
+                stream.front(|c| c.failed_requests += 1);
+                b"PL"
+            }
+        }),
+        Some(Err(UploadError::ServerStalled)) => stream.end(b"sD"),
+        // `return_bad_req`
+        Some(Err(UploadError::Filter(Failed::Error))) => {
+            stream.front(|c| c.failed_requests += 1);
+            stream.end(b"PL");
+        }
+        Some(Err(UploadError::ServerGone)) => {
+            stream.both(|c| c.failed_responses += 1);
+            stream.server_abort();
+            // C has the request done by the write which found the
+            // server gone, or not.
+            stream.end(if progress.request_sent.get() {
+                b"SD"
+            } else {
+                b"SL"
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Ends a stream whose request has stopped before the response was had.
+pub(super) async fn request_stopped<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    server: Server,
+    parser: &Parser,
+    progress: &Progress,
+    upload: Option<Result<(), UploadError>>,
+) -> Outcome {
+    match upload {
+        Some(Err(UploadError::Unwritable { short })) => {
+            server.close(true).await;
+            // The side which was written to is blamed (`SH`), or else the
+            // proxy itself (`IH`).
+            let (cause, status) = if short { (b'S', 502) } else { (b'I', 500) };
+            let started = progress.head_sent.get();
+            stream.end(&[cause, if started { b'D' } else { b'H' }]);
+            if started {
+                Outcome::Close
+            } else {
+                answer(stream, client, Local::Error(status)).await
+            }
+        }
+        Some(Err(UploadError::NotWhole)) => {
+            server.close(true).await;
+            stream.end(b"PH");
+            answer(stream, client, Local::Error(400)).await
+        }
+        Some(Err(UploadError::Client(error))) => {
+            // A multiplexed stream knows that only the client's side is left
+            // once the whole response is in.
+            let last = match &server {
+                Server::H1 { .. } => parser.is_done(),
+                Server::H2(handle) => handle.complete(),
+            } && !client.drains();
+            // The server of a client which is late, or has sent what cannot
+            // be, is closed and not reset.
+            if matches!(error, RequestError::TimedOut | RequestError::Invalid(_)) {
+                server.close(false).await;
+            }
+            request_failed(stream, client, progress, (error, last)).await
+        }
+        Some(Err(UploadError::ServerStalled)) => {
+            // A server which takes nothing has failed, as a stream of HTTP/2
+            // whose window stays shut has: the log shows its doing.
+            stream.end(match (&server, progress.head_sent.get()) {
+                (_, false) => b"SH",
+                (_, true) => b"sD",
+            });
+            if progress.head_sent.get() {
+                Outcome::Close
+            } else {
+                answer(stream, client, Local::Error(502)).await
+            }
+        }
+        Some(Err(UploadError::Filter(failed))) => {
+            request_filter_failed(stream, client, progress, failed).await
+        }
+        _ => Outcome::Close,
+    }
 }
