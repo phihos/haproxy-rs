@@ -1,5 +1,5 @@
 title = "What is logged and sent when an HTTP/2 or reversed connection goes wrong"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["h2-idle-ping", "log-with-response"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/rhttp/", "crates/hap-proxy/src/stream/ends.rs"]
