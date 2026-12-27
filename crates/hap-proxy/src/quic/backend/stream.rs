@@ -438,6 +438,10 @@ impl Drop for Handle {
     /// The stream of the proxy is over: the server is told how, if it does
     /// not know (`qcm_strm_shut()`, `qcm_strm_detach()`).
     fn drop(&mut self) {
+        // A session's own connection whose handshake is not over is closed
+        // with its last stream: nothing of the request reaches the server
+        // later.
+        let private = self.server.private();
         let left = {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
@@ -474,6 +478,13 @@ impl Drop for Handle {
             mux.detach(self.id);
             mux.process();
             conn.attached = conn.attached.saturating_sub(1);
+            let unmade = conn
+                .quic
+                .quic_ref()
+                .is_some_and(|q| q.state() < hap_quic::connection::State::Complete);
+            if private && unmade && conn.attached == 0 && !conn.gone {
+                conn.closing.get_or_insert(hap_http::h3::Code::H3_NO_ERROR);
+            }
             conn.active = tokio::time::Instant::now();
             conn.wake.notify_one();
             conn.quic.streams_ref().has(self.id) && conn.reusable()
