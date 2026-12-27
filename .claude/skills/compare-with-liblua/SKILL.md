@@ -156,6 +156,10 @@ drops what it had gathered when the time runs out with nothing new; `txn.f:path(
 raise in a service; `use-service` ends the rules like `allow`, and a frontend's service gets no backend.
 
 `scripts/tcp_service_end.py` diffs the termination state of TCP services against what the client sends and when.
+To see what C's applet holds at each call and why a stream ends, start the reference with
+`-dt "applet:developer:clean,stream:developer:clean"`: `appctx_snd_buf` marks the data which reached the applet.
+To try methods of `Server` while servers come and go (`add server`, `del server`, health changes), keep references
+from earlier calls in a Lua table and count the errors: the kinds say more than single answers.
 
 Kept out of tests: the order of different response header names (table order), a second `start_response`, and a
 task which only ever calls `core.yield()`, with which C does not exit on a soft stop.

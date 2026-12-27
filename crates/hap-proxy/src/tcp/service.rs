@@ -43,7 +43,9 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
     stream.record.queue = stream.record.request;
     stream.record.connect = stream.record.request;
     if let Some(pipe) = &mut stream.pipe {
-        pipe.release_request();
+        pipe.serve();
+        // C's applet is run after the request has been read into the buffer the rules leave free.
+        pipe.sync_receive(Side::Client);
     }
     stream.count_service();
     log::connect_step(stream);
@@ -51,24 +53,20 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
     if !super::stream::judge_service(stream) {
         return;
     }
-    // Whether it has said anything, and whether it has ever waited.
-    let (mut spoke, mut waited) = (false, false);
+    // Whether it has said something in its last run.
+    let mut spoke;
     let done = loop {
         let Some(pipe) = &mut stream.pipe else {
             return;
         };
         receive(pipe, &mut io);
         io.room = bufsize.saturating_sub(pipe.output(Side::Server));
-        let held = io.input().len();
         let step = service.run(&mut io, stream);
-        // C's applet has nothing at its first call: a service which has read something had to wait for it.
-        waited |= io.input().len() < held;
         let Some(pipe) = &mut stream.pipe else {
             return;
         };
-        waited |= matches!(step, Step::Wait(_) | Step::Yield);
-        if !io.output.is_empty() {
-            spoke = true;
+        spoke = !io.output.is_empty();
+        if spoke {
             pipe.produce(&io.output);
             io.output.clear();
         }
@@ -106,12 +104,11 @@ pub(super) async fn run(stream: &mut Stream<'_>, mut service: Box<dyn Service>) 
         return;
     };
     flush(pipe).await;
-    // C: the applet of a service which has ended discards what the client sends, if the service never said
-    // anything, or what has come while it was waiting. Bytes which the stream cannot hand to it any more, those
-    // after the end and those there for one which ended at its first call, make the stream a failure, unless
-    // the client has closed behind them.
-    let unread = |pipe: &Pipe| !pipe.received(Side::Client).is_empty() && !pipe.ended(Side::Client);
-    let mut failed = !done || (spoke && !waited && (unread(pipe) || !io.input().is_empty()));
+    // C: the applet of a service which has ended discards what it holds of the request and what comes after.
+    // If it has said something in its last run, the stream takes what the client still sends for the failure
+    // of the applet (`sc_applet_process`).
+    let unread = |pipe: &Pipe| !pipe.received(Side::Client).is_empty();
+    let mut failed = !done || (spoke && unread(pipe));
     if !failed {
         discard(pipe);
         pipe.end_sending();

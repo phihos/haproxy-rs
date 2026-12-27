@@ -208,6 +208,8 @@ struct Expired {
 pub struct Pipe {
     client: End,
     server: End,
+    /// A service answers the client in place of a server.
+    served: bool,
     /// `tune.bufsize`
     bufsize: usize,
     /// What the rules which are still to run want free
@@ -255,6 +257,7 @@ impl Pipe {
         Pipe {
             client: end,
             server: End::default(),
+            served: false,
             bufsize,
             reserve: reserve.min(bufsize),
             request_held: true,
@@ -391,7 +394,7 @@ impl Pipe {
     /// The most that may be held of what one side sends.
     pub fn limit(&self, side: Side) -> usize {
         let held = match side {
-            Side::Client => self.request_held || !self.connected(),
+            Side::Client => self.request_held || !(self.connected() || self.served),
             Side::Server => self.response_held,
         };
         if held || self.reserved[side as usize] {
@@ -404,6 +407,12 @@ impl Pipe {
     /// Whether no more of what `side` sends can be taken in (`channel_full`).
     pub fn full(&self, side: Side) -> bool {
         self.end(side).received.len() >= self.bufsize - self.reserve
+    }
+
+    /// The rules are done, and a service takes what the client sends.
+    pub fn serve(&mut self) {
+        self.served = true;
+        self.release_request();
     }
 
     /// The rules are done with what the client sends.
