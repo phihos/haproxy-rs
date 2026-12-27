@@ -71,7 +71,6 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - rustls has no names for `rsa_pss_pss_*`: towards a server, a certificate with an RSA-PSS key works only in TLS 1.3, and so does such a client certificate in either direction. A CertificateRequest does not name them.
 - A TLS 1.2 client takes DHE parameters from a server only if they are ffdhe2048 to ffdhe8192; rustls accepts no others.
 - ACME: account keys of binary-field curves, secp160*, secp192*, secp224*, brainpoolP512r1 and SM2, and RSA ones above 16384 bits, are not made, and the start is refused (C makes them). Certificate keys which the TLS library cannot serve refuse the start too, also with `generate-dummy`: RSA below 2048 or above 8192 bits, curves other than P-256, P-384 and P-521.
-- State files (`state-files-rest`): a server of an SRV record does not take its host name from a server state file. `shm-stats-file` is not created at `-c` and refuses a start.
 - TLS details (`tls-details`): a TLS 1.3 KeyUpdate counts no glitch, certificates are not compressed, `ssl-mode-async` and `tune.ssl.keyupdate-rate-limit` have no effect, `.sctl` files are not sent, `tune.ssl.maxrecord` limits every record,
   and with several groups in one tuple a client may be asked for another key share.
 - TLS to servers (`tls-details`): a name that is no DNS name, such as an address, is verified against but not sent, a trailing dot is not sent, one session per server is shared by
