@@ -3,7 +3,7 @@
 //! C: cli.c: _getsocks(); sock.c: sock_get_old_sockets(),
 //! sock_find_compatible_fd()
 //!
-//! The old process sends their number, then messages of up to 253 descriptors,
+//! The old process sends their number, then messages of up to 252 descriptors,
 //! each with a record per descriptor: the length and name of its namespace
 //! (none here), the same of its interface, and four zero bytes. Every message
 //! is acknowledged by an integer.
@@ -26,7 +26,7 @@ use crate::sockaddr::{query_name, to_sockaddr};
 use crate::sys;
 
 /// The most descriptors one message carries (`MAX_SEND_FD`).
-const PER_MESSAGE: usize = 253;
+const PER_MESSAGE: usize = 252;
 
 /// How long each side waits for the other.
 const PATIENCE: Duration = Duration::from_secs(1);

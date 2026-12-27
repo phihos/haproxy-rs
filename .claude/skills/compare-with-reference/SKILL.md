@@ -403,6 +403,6 @@ A setting that acts gets a case in `settings_act.py` (socket options show under 
 times before calling a difference.
 
 `scripts/old_process.py <reference haproxy> <ours>` stands in for the old process of `-x` and answers `_getsocks`
-wrongly in every way C has a message for; `launch.py` covers the ways of starting. Ask either before writing that a
+wrongly in every way C has a message for, `scripts/getsocks.py` for a new one; `launch.py` covers the ways of starting. Ask either before writing that a
 message of the start cannot be provoked: an append-only directory (`chattr +a`), a `/dev` without `null` in a mount
 namespace and `setpriv --securebits` reach failures which look like they need a broken machine.
