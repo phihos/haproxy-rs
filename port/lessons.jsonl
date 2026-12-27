@@ -163,3 +163,4 @@
 {"item": "sample-checks-tls", "refusals": {}, "lesson": "settle a generator first: two thirds of the differences in random health checks were the time at which the proxy was asked"}
 {"item": "frontend-details", "refusals": {"clippy failed": 1}, "lesson": "compare random configurations of a new layout, not chosen ones: numbers and the order of messages differed only there"}
 {"item": "cli-debug", "refusals": {}, "lesson": "a process started as root has changed its root directory: nothing in /proc or /dev opens at run time, ask the descriptors instead"}
+{"item": "sample-filters", "refusals": {}, "lesson": "write down when C calls (its wakes, two writes per wake) before changing anything: one rule settled most of the differing cases"}
