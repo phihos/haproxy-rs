@@ -1,5 +1,5 @@
 title = "shm-stats-file, and the rest of server state files"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["server-state", "resolvers-details"]
 touches = ["crates/hap-config/src/global/state_files.rs", "crates/hap-proxy/src/server/statefile.rs", "crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/runtime/counters.rs"]
