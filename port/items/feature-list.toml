@@ -1,8 +1,8 @@
 title = "The feature list of -vv, and Prometheus and device detection for good"
 status = "ready"
-priority = 16
-depends_on = ["acme", "namespaces", "traces", "cli-debug", "tls-details", "messages-process"]
-touches = ["crates/hap-core/src/features.rs", "crates/haproxy/src/"]
+priority = 5
+depends_on = ["acme", "namespaces", "traces", "cli-debug", "messages-process"]
+touches = ["crates/hap-sample/src/fetch/", "crates/hap-net/src/tls.rs", "crates/hap-net/src/listen.rs", "crates/hap-core/src/features.rs", "crates/haproxy/src/"]
 subsystems = ["prometheus", "device-detection"]
 upstream = ["src/haproxy.c: display_version(), build features", "Makefile: USE_*"]
 vtc = []
@@ -12,4 +12,8 @@ For each: what the feature lets a user do or see (`-vv`, `feature()` and `enable
 Where a feature names only a C library or call and ours does the same another way, + is right: a configuration which asks for it works.
 Compare .if feature() and enabled() over every name, `-vv` in full, and the switches that turn a mechanism off.
 prometheus and device-detection: compare `observable_surface` in docs/analysis/subsystems.json with ours; the exporter with all parameters, scopes and extra counters.
+Finish this area: these are the last entries of port/parity/feature-differences.json (19) and missing-keywords.json (8), and the goal needs both empty.
+Keywords without an item so far: `fc_saved_syn` (TCP_SAVED_SYN, with `tcp-ss` or whatever C asks for), `bs.debug_str` and `fs.debug_str`; they refuse the start today.
+kTLS: `ktls` on bind and server lines, the feature KTLS and the lines of `-vv` about it. The kernel does the encryption after setsockopt(TCP_ULP, "tls"); rustls as released hands its traffic secrets over (dangerous_extract_secrets). See whether this kernel has it, when C uses it (experimental, which versions and suites), what a user sees of it (counters, `show fd`, splicing), and serve it in the same way or say what stands against it.
+`npn` belongs to tls-details, shm-stats-file to state-files-rest.
 """
