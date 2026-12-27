@@ -919,6 +919,15 @@ impl Balancer {
         }
     }
 
+    /// The part a server which is out of use has kept.
+    pub fn kept_part(&self, server: usize) -> Option<u32> {
+        let members = self.members.read();
+        let member = &members.all[server];
+        member
+            .kept
+            .then(|| member.current * self.divisor * SCALE / self.scale)
+    }
+
     /// The server is, or stays, out of use while in its slowstart. C keeps
     /// the part of that moment (`cur_eweight`): the one it had, or `starts`
     /// where it starts to warm while out of use.

@@ -638,12 +638,14 @@ fn listener_line(
 
 /// The status of a server (`srv_hlt_st`). `check` and `agent` are those of
 /// the server at the end of its tracking chain, `via` names the one it
-/// tracks.
+/// tracks. `stopped` is whether that one at the end of the chain is down,
+/// which decides what the two numbers are.
 fn server_status(
     settings: &Settings,
     check: &CheckState,
     agent: &CheckState,
     via: Option<&[u8]>,
+    stopped: bool,
 ) -> Vec<u8> {
     if settings.resolve_maint {
         return "MAINT (resolution)".into();
@@ -655,27 +657,31 @@ fn server_status(
         return "MAINT".into();
     }
     let full = check.health == check.rise + check.fall - 1;
-    let going = |what: &str, now: i32, of: i32| format!("{what} {now}/{of}");
-    let up = check.health - check.rise + 1;
+    let going = |what: &str| {
+        let (now, of) = if stopped {
+            (check.health, check.rise)
+        } else {
+            (check.health - check.rise + 1, check.fall)
+        };
+        format!("{what} {now}/{of}")
+    };
     let text = match settings.operational {
         Operational::Running => {
             let falling = check.enabled && check.health < check.rise + check.fall - 1;
             match (settings.drain, falling) {
                 (true, _) if agent.enabled => "DRAIN (agent)".to_string(),
-                (true, true) => going("DRAIN", up, check.fall),
+                (true, true) => going("DRAIN"),
                 (true, false) => "DRAIN".to_string(),
-                (false, true) => going("UP", up, check.fall),
+                (false, true) => going("UP"),
                 (false, false) if check.enabled => "UP".to_string(),
                 (false, false) => "no check".to_string(),
             }
         }
         Operational::Stopping if !check.enabled && via.is_none() || full => "NOLB".to_string(),
-        Operational::Stopping => going("NOLB", up, check.fall),
+        Operational::Stopping => going("NOLB"),
         Operational::Stopped if agent.enabled && agent.health == 0 => "DOWN (agent)".to_string(),
         Operational::Stopped if check.enabled && check.health == 0 => "DOWN".to_string(),
-        Operational::Stopped if check.enabled || agent.enabled => {
-            going("DOWN", check.health, check.rise)
-        }
+        Operational::Stopped if check.enabled || agent.enabled => going("DOWN"),
         Operational::Stopped => "DOWN".to_string(),
     };
     text.into()
@@ -827,8 +833,13 @@ fn server_line(
         let name = [&followed.name[..], b"/", &followed.servers[s].name].concat();
         line.set(px::TRACKED, Field::str(CONFIG_NAME, name));
     }
-    if settings.warming.is_some() && !settings.drain && line.wants(px::THROTTLE) {
-        let part = shared.states[at].balancer.warming_part(server);
+    // `server_is_draining()`: no weight is draining too.
+    let draining = settings.drain || settings.weight == 0;
+    if settings.warming.is_some() && !draining && line.wants(px::THROTTLE) {
+        let balancer = &shared.states[at].balancer;
+        let part = balancer
+            .warming_part(server)
+            .or_else(|| balancer.kept_part(server));
         // `server_throttle_rate`
         let percent = match (part, u64::from(settings.weight)) {
             (Some(part), weight @ 1..) => (100 * u64::from(part) + 15) / (16 * weight),
@@ -858,7 +869,9 @@ fn server_line(
         let end = followed_to_the_end(shared, (at, server));
         let reference = shared.states[end.0].servers[end.1].health.snapshot();
         let agent = shared.states[end.0].servers[end.1].agent.snapshot();
-        let status = server_status(&settings, &reference, &agent, via.as_deref());
+        let followed = shared.states[end.0].servers[end.1].settings();
+        let stopped = followed.operational == Operational::Stopped;
+        let status = server_status(&settings, &reference, &agent, via.as_deref(), stopped);
         line.set(px::STATUS, Field::str(STATUS, status));
     }
     if line.wants(px::WEIGHT) {
