@@ -379,6 +379,7 @@ impl Request for H1Request<'_> {
         }
         loop {
             if !self.reader.buffer.is_empty() {
+                let had = (message.used(), message.eom());
                 let parsed = self
                     .parser
                     // What is left of the room the message may fill.
@@ -408,7 +409,12 @@ impl Request for H1Request<'_> {
                         RequestError::Invalid(error.status)
                     })?;
                 self.reader.consume(parsed.consumed);
-                if parsed.consumed != 0 {
+                // The framing of a chunk alone is nothing the client has
+                // been heard to send (C: sc_ep_report_read_activity): the
+                // caller's time for it goes on.
+                if parsed.consumed != 0
+                    && (had != (message.used(), message.eom()) || self.parser.is_done())
+                {
                     return Ok(());
                 }
             }
