@@ -318,8 +318,8 @@ async fn serve(
             }
         }
     }
-    drop(counted);
     if hand_over {
+        drop(counted);
         if client.shared.global.stats.sockets[bind].expose_listeners {
             send_listeners(&client.shared, reader.unsplit(writer).as_fd());
         }
@@ -327,6 +327,16 @@ async fn serve(
     }
     let _ = writer.shutdown().await;
     if ended {
+        return;
+    }
+    // C keeps the stream while the client neither says more nor closes, up to `stats timeout`.
+    let next = reader.read(&mut chunk);
+    let next = match client.timeout {
+        Some(limit) => timeout(limit, next).await.unwrap_or(Ok(0)),
+        None => next.await,
+    };
+    drop(counted);
+    if matches!(next, Ok(0) | Err(_)) {
         return;
     }
     // Closing with unread input would reset the connection.
