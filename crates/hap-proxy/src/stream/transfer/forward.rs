@@ -190,7 +190,7 @@ pub(super) async fn forward<C: Client>(
         progress: &progress,
     };
     let cell = &uploaded.stream;
-    let (request_result, response_result, answered_early) = {
+    let (mut request_result, response_result, answered_early) = {
         let facts = Facts {
             method,
             request_11,
@@ -262,6 +262,16 @@ pub(super) async fn forward<C: Client>(
         .await
     };
     drop(uploaded);
+    // A request which was all given to the mux and not all sent when the
+    // server asked for no more of it: the server has aborted
+    // (`qcc_recv_stop_sending()` sets the error on the stream).
+    if matches!(response_result, Some(Ok(())))
+        && !matches!(request_result, Some(Err(_)))
+        && matches!(&server, Server::H2(handle) if handle.aborts_request())
+    {
+        progress.request_sent.set(true);
+        request_result = Some(Err(UploadError::ServerGone));
+    }
     if let Server::H1 { reader, .. } = &server {
         stream.server_glitched = (reader.glitched, parser.is_done());
     }
