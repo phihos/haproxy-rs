@@ -268,37 +268,111 @@ impl ThreadGroup {
     }
 }
 
-/// How many listeners the threads of `resolved` in `shards` shards make: each
-/// shard takes threads in turn and needs one per group among them.
-pub(crate) fn listeners(resolved: &[u64; GROUPS], shards: u32) -> u32 {
-    let threads: Vec<usize> = resolved
+/// One listener which `shards` and the thread groups make of an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Member {
+    pub shard: u32,
+    /// The thread group, from 0, and which of its threads accept.
+    pub group: usize,
+    pub mask: u64,
+    /// It shares the socket of the shard's listener which has `first`.
+    pub first: bool,
+    /// The line's `id` is its number.
+    pub keeps_id: bool,
+}
+
+/// The listeners the threads of `resolved` in `shards` shards make, in the
+/// order C has them in (`bind_complete_thread_setup`): each shard takes threads
+/// in turn and needs one listener per group among them. A clone goes before the
+/// listener it is made of, so the first one of all comes last.
+pub(crate) fn layout(resolved: &[u64; GROUPS], shards: u32) -> Vec<Member> {
+    let threads: Vec<(usize, u64)> = resolved
         .iter()
         .enumerate()
-        .flat_map(|(g, &m)| (0..64).filter(move |t| m & (1 << t) != 0).map(move |_| g))
+        .flat_map(|(g, &m)| {
+            (0..64)
+                .map(|t| 1u64 << t)
+                .filter(move |bit| m & bit != 0)
+                .map(move |bit| (g, bit))
+        })
         .collect();
     let (todo, shards) = (threads.len() as u32, shards.max(1));
     let mut next = threads.iter();
-    let (mut done, mut made) = (0, 0);
-    for _ in 0..shards {
-        let mut last = None;
+    let mut done = 0;
+    let mut of_shards: Vec<Vec<Member>> = Vec::new();
+    for shard in 0..shards {
+        let mut own: Vec<Member> = Vec::new();
         while done < todo {
-            let Some(&group) = next.next() else {
+            let Some(&(group, bit)) = next.next() else {
                 break;
             };
-            if last != Some(group) {
-                made += 1;
-                last = Some(group);
+            match own.last_mut() {
+                Some(last) if last.group == group => last.mask |= bit,
+                _ => own.push(Member {
+                    shard,
+                    group,
+                    mask: bit,
+                    first: own.is_empty(),
+                    keeps_id: false,
+                }),
             }
             done += shards;
         }
         done = done.saturating_sub(todo);
+        of_shards.push(own);
     }
-    made
+    // A clone for another group takes the number with it, and loses it.
+    let single = |at: usize| of_shards.get(at).is_some_and(|own| own.len() == 1);
+    let numbered = usize::from(shards > 1);
+    if single(0) && single(numbered) {
+        if let Some(member) = of_shards.get_mut(numbered).and_then(|own| own.first_mut()) {
+            member.keeps_id = true;
+        }
+    }
+    let mut first_of_all = None;
+    let mut all = Vec::new();
+    for (shard, mut own) in of_shards.into_iter().enumerate() {
+        if shard == 0 && !own.is_empty() {
+            first_of_all = Some(own.remove(0));
+        }
+        all.extend(own.into_iter().rev());
+    }
+    all.extend(first_of_all);
+    all
+}
+
+/// How many there are of them.
+pub(crate) fn listeners(resolved: &[u64; GROUPS], shards: u32) -> u32 {
+    layout(resolved, shards).len() as u32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shards_in_cs_order() {
+        let shown = |resolved: [u64; 2], shards| {
+            let mut all = [0; GROUPS];
+            all[..2].copy_from_slice(&resolved);
+            layout(&all, shards)
+                .iter()
+                .map(|m| (m.shard, m.group, m.mask, m.first, m.keeps_id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown([0b1111, 0], 3),
+            [
+                (1, 0, 0b0100, true, true),
+                (2, 0, 0b1000, true, false),
+                (0, 0, 0b0011, true, false),
+            ]
+        );
+        assert_eq!(
+            shown([0b11, 0b11], 1),
+            [(0, 1, 0b11, false, false), (0, 0, 0b11, true, false)]
+        );
+    }
 
     fn set(text: &str) -> Result<ThreadSet, String> {
         let mut set = ThreadSet::default();

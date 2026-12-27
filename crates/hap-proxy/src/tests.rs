@@ -234,7 +234,10 @@ impl Proxying {
             env,
             hostname: b"host".to_vec(),
             threads: Vec::new(),
-            sockets: sockets.into_iter().map(|(o, r)| (o, Some(r))).collect(),
+            sockets: sockets
+                .into_iter()
+                .map(|(o, r)| (o, Some(r), None))
+                .collect(),
             max_conn,
             max_fd: None,
             local_time: utc,

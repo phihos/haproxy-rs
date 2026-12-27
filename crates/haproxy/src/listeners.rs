@@ -7,6 +7,7 @@ use std::os::fd::OwnedFd;
 use std::thread::sleep;
 use std::time::Duration;
 
+use hap_config::bind::{Member, line_listeners};
 use hap_config::diag::Diagnostics;
 use hap_config::global::{BindLine, Global};
 use hap_config::proxy::Proxy;
@@ -46,6 +47,13 @@ struct Listener<'a> {
     bound: Option<Listening>,
     /// Its place among the listeners in the order of the configuration.
     declared: usize,
+    /// Which of the listeners of its address it is, for one of streams.
+    member: Option<Member>,
+    /// For a listener which shares the socket of another: where that is
+    /// declared.
+    shares: Option<usize>,
+    /// Its address has a listener before this one.
+    further: bool,
 }
 
 /// What listening has come to.
@@ -55,9 +63,21 @@ enum Listening {
     Reverse,
 }
 
-/// The number of sockets `global` listens on.
+/// The number of addresses `global` listens on.
 pub fn count(global: &Global) -> usize {
-    listeners(global, &[], &[], &[], 0).len()
+    let all = listeners(global, &[], &[], &[], 0);
+    all.iter().filter(|l| !l.further).count()
+}
+
+/// The listeners which shards and thread groups make beyond one an address.
+pub fn further(
+    global: &Global,
+    proxies: &[Proxy],
+    forwards: &[LogForward],
+    peers: &[PeersSection],
+) -> usize {
+    let all = listeners(global, proxies, forwards, peers, 0);
+    all.iter().filter(|l| l.further).count()
 }
 
 /// The sockets of one `bind` line.
@@ -84,31 +104,61 @@ fn add<'a>(
                 Address::Sockpair(fd) | Address::Fd(fd) => Some(fd),
                 _ => parsed.fd,
             };
-            all.push(Listener {
-                line,
-                owner,
-                frontend,
-                backlog,
-                protocol,
-                endpoint: Endpoint {
-                    address: parsed.address.clone(),
-                    port: port as u16,
-                    mptcp: matches!(protocol, Protocol::Mptcp4 | Protocol::Mptcp6),
-                    datagram: matches!(
+            let endpoint = Endpoint {
+                address: parsed.address.clone(),
+                port: port as u16,
+                mptcp: matches!(protocol, Protocol::Mptcp4 | Protocol::Mptcp6),
+                datagram: matches!(
+                    protocol,
+                    Protocol::Quic4
+                        | Protocol::Quic6
+                        | Protocol::Udp4
+                        | Protocol::Udp6
+                        | Protocol::UnixDgram
+                        | Protocol::AbnsDgram
+                        | Protocol::AbnszDgram
+                ),
+            };
+            let mut members: Vec<Option<Member>> = Vec::new();
+            if !endpoint.datagram && protocol != Protocol::Rhttp {
+                let made = line_listeners(line, protocol, global);
+                members = made.into_iter().map(Some).collect();
+            }
+            if members.is_empty() {
+                members.push(None);
+            }
+            // Where the listener which binds each shard will be.
+            let start = all.len();
+            let binds: Vec<Option<usize>> = members
+                .iter()
+                .map(|member| {
+                    let of = member.filter(|m| !m.first)?.shard;
+                    let at = members
+                        .iter()
+                        .position(|m| m.is_some_and(|m| m.first && m.shard == of))?;
+                    Some(start + at)
+                })
+                .collect();
+            all.extend(
+                members
+                    .into_iter()
+                    .zip(binds)
+                    .enumerate()
+                    .map(|(at, (member, shares))| Listener {
+                        line,
+                        owner,
+                        frontend,
+                        backlog,
                         protocol,
-                        Protocol::Quic4
-                            | Protocol::Quic6
-                            | Protocol::Udp4
-                            | Protocol::Udp6
-                            | Protocol::UnixDgram
-                            | Protocol::AbnsDgram
-                            | Protocol::AbnszDgram
-                    ),
-                },
-                inherited,
-                bound: None,
-                declared: all.len(),
-            });
+                        endpoint: endpoint.clone(),
+                        inherited,
+                        bound: None,
+                        declared: start + at,
+                        member,
+                        shares,
+                        further: at > 0,
+                    }),
+            );
         }
     }
 }
@@ -221,7 +271,7 @@ fn reverse_status(line: &BindLine, proxies: &[Proxy]) -> Status {
 }
 
 /// The sockets of the process, listening.
-pub type Bound = Vec<(Owner, Option<Receiver>)>;
+pub type Bound = Vec<(Owner, Option<Receiver>, Option<Member>)>;
 
 /// Reports a `status` which is worth it. `phase` is `Binding` or `Starting`.
 fn report(
@@ -266,7 +316,10 @@ fn bind_once(
     diag: &mut Diagnostics,
 ) -> ErrorFlags {
     let mut flags = ErrorFlags::empty();
-    for listener in all.iter_mut().filter(|l| l.bound.is_none()) {
+    for listener in all
+        .iter_mut()
+        .filter(|l| l.bound.is_none() && l.shares.is_none())
+    {
         if listener.protocol == Protocol::Rhttp {
             let status = reverse_status(listener.line, proxies);
             flags |= status.flags;
@@ -388,6 +441,23 @@ pub fn environment_list<'a>(receivers: impl IntoIterator<Item = &'a Receiver>) -
     names.collect::<Vec<_>>().join(&b';')
 }
 
+/// Gives the listeners of further thread groups the sockets of those they
+/// share with, `all` being in the order of their declaration.
+fn share_sockets(all: &mut [Listener]) {
+    for at in 0..all.len() {
+        let Some(from) = all.get(at).and_then(|l| l.shares) else {
+            continue;
+        };
+        let receiver = match all.get(from).and_then(|l| l.bound.as_ref()) {
+            Some(Listening::Socket(receiver)) => receiver.duplicate().ok(),
+            _ => None,
+        };
+        if let Some(listener) = all.get_mut(at) {
+            listener.bound = receiver.map(Listening::Socket);
+        }
+    }
+}
+
 /// Binds every listener, asking old processes to make room. `None` after the
 /// alerts of a failure.
 pub fn bind_all(
@@ -430,6 +500,7 @@ pub fn bind_all(
     }
     // A frontend numbers and shows its listeners as its lines name them.
     all.sort_by_key(|l| l.declared);
+    share_sockets(&mut all);
     Some(
         all.into_iter()
             .filter_map(|l| {
@@ -437,7 +508,7 @@ pub fn bind_all(
                     Listening::Socket(receiver) => Some(receiver),
                     Listening::Reverse => None,
                 };
-                Some((l.owner, receiver))
+                Some((l.owner, receiver, l.member))
             })
             .collect(),
     )

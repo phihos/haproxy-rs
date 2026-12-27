@@ -29,10 +29,11 @@ use crate::sections::hardening::Profiles;
 use crate::sections::namespaces::Namespaces;
 
 pub use certificates::{CliBrackets, Instance};
+pub use checks::line_listeners;
 pub(crate) use checks::{EntryVersions, Frontend, finalize, finish_line, prepare};
 pub(crate) use f_use::{FUse, finish_f_use, parse_f_use};
 pub use ssl::{BindQuic, BindTls, ClientVerify, QuicSocket};
-pub use threads::{ThreadGroup, ThreadSet};
+pub use threads::{Member, ThreadGroup, ThreadSet};
 
 /// `shards`
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

@@ -142,6 +142,14 @@ impl Receiver {
         self
     }
 
+    /// Another listener on the same socket, for another thread group, which
+    /// leaves suspending it and passing it on to this one (`RX_F_MUST_DUP`).
+    pub fn duplicate(&self) -> std::io::Result<Receiver> {
+        let mut other = self.try_clone()?;
+        other.inherited = true;
+        Ok(other)
+    }
+
     /// Whether the parent handed its socket down.
     pub fn is_inherited(&self) -> bool {
         self.inherited

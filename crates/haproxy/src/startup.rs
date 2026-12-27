@@ -167,7 +167,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         process::descriptor_limits_at_boot(),
         (options.maxconn, options.memory_limit),
         threads,
-        listening + inherited,
+        listening + listeners::further(&global, &proxies.list, &forwards, &peers.list) + inherited,
     );
     // The sessions of the peers of a section do not count against `maxconn`,
     // and have their descriptors besides.
@@ -462,7 +462,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     let mut env = env.clone();
     let mut command_sockets: Vec<_> = bound
         .iter()
-        .filter_map(|(owner, receiver)| match owner {
+        .filter_map(|(owner, receiver, _)| match owner {
             Owner::Cli { bind } => Some((*bind, receiver.as_ref()?)),
             _ => None,
         })

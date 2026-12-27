@@ -79,6 +79,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
+use hap_config::bind::Member;
 use hap_config::bind::ThreadGroup;
 use hap_config::diag::StartupLog;
 use hap_config::env::Environment;
@@ -185,7 +186,7 @@ pub struct Setup {
     /// The threads in C's order.
     pub threads: Vec<ThreadInfo>,
     /// The listening sockets.
-    pub sockets: Vec<(Owner, Option<Receiver>)>,
+    pub sockets: Vec<(Owner, Option<Receiver>, Option<Member>)>,
     /// The effective `global.maxconn`.
     pub max_conn: u32,
     /// `global.maxsock`
@@ -486,7 +487,12 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
 
 /// Which threads accept on the sockets of the `bind` line of `owner` (`bind_complete_thread_setup`): all
 /// without `thread`.
-fn accepting_threads(shared: &Shared, owner: Owner, threads: &[ThreadInfo]) -> Arc<[bool]> {
+fn accepting_threads(
+    shared: &Shared,
+    owner: Owner,
+    member: Option<Member>,
+    threads: &[ThreadInfo],
+) -> Arc<[bool]> {
     let line = match owner {
         Owner::Frontend { proxy, bind } => &shared.proxies[proxy].binds[bind],
         Owner::Cli { bind } => &shared.global.stats.sockets[bind],
@@ -512,6 +518,11 @@ fn accepting_threads(shared: &Shared, owner: Owner, threads: &[ThreadInfo]) -> A
         .iter()
         .map(|thread| {
             let number = thread.index - bases[thread.group];
+            if let Some(member) = member {
+                return member.group == thread.group
+                    && number < 64
+                    && member.mask & (1 << number) != 0;
+            }
             let mask = resolved.as_ref().map_or(u64::MAX, |r| r[thread.group]);
             number >= 64 || mask & (1 << number) != 0
         })
@@ -559,15 +570,17 @@ fn guid_of(
 }
 
 /// The number of a frontend's listener: its line's `id`, else the first after
-/// the listener before it which no line of the frontend asks for.
-fn luid(binds: &[hap_config::bind::BindLine], bind: usize, previous: u32) -> u32 {
-    binds[bind].id.unwrap_or_else(|| {
+/// the listener before it which is not `taken`.
+fn luid(taken: &mut std::collections::HashSet<u32>, id: Option<u32>, previous: u32) -> u32 {
+    let number = id.unwrap_or_else(|| {
         let mut number = previous.saturating_add(1);
-        while binds.iter().any(|line| line.id == Some(number)) {
-            number = number.saturating_add(1);
+        while taken.contains(&number) && number < u32::MAX {
+            number += 1;
         }
         number
-    })
+    });
+    taken.insert(number);
+    number
 }
 
 /// The shared state and the sockets as the threads take them.
@@ -578,17 +591,26 @@ fn prepare(setup: &mut Setup, threads: &[ThreadInfo]) -> Result<Prepared, String
     global.tune.max_rewrite = global.tune.max_rewrite.min(half);
     let mut shared = shared(setup, global, threads);
     let mut numbers = vec![0_u32; shared.proxies.len()];
+    // What each frontend's lines ask for, and what has been given
+    // (`listener_get_next_id`).
+    let mut taken = vec![std::collections::HashSet::new(); shared.proxies.len()];
     let mut command_sockets = 0;
     let mut sockets = Vec::new();
     let load: rhttp::Load = threads.iter().map(|_| AtomicU32::new(0)).collect();
     // How many listeners each `bind` line has had (`guid_idx`).
     let mut of_line = std::collections::HashMap::new();
-    for (owner, receiver) in std::mem::take(&mut setup.sockets) {
-        let accepting = accepting_threads(&shared, owner, threads);
+    for (owner, receiver, member) in std::mem::take(&mut setup.sockets) {
+        let accepting = accepting_threads(&shared, owner, member, threads);
         let (limit, number) = match owner {
             Owner::Frontend { proxy, bind } => {
                 let binds = &shared.proxies[proxy].binds;
-                numbers[proxy] = luid(binds, bind, numbers[proxy]);
+                // Of the listeners of an address one has the line's `id`.
+                let id = binds[bind].id.filter(|_| member.is_none_or(|m| m.keeps_id));
+                let taken = &mut taken[proxy];
+                if taken.is_empty() {
+                    taken.extend(binds.iter().filter_map(|b| b.id));
+                }
+                numbers[proxy] = luid(taken, id, numbers[proxy]);
                 (binds[bind].max_conn, numbers[proxy])
             }
             Owner::Cli { bind } => {

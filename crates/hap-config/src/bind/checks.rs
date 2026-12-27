@@ -10,7 +10,7 @@ use hap_core::addr::{Protocol, SockType};
 use hap_core::text::invalid_name_char;
 use hap_tls::algorithms;
 
-use super::threads::{self, ThreadGroup};
+use super::threads::{self, Member, ThreadGroup};
 use super::{BindLine, BindShards, BindTls};
 use crate::certificates::{self, Certificates, Files};
 use crate::diag::Diagnostics;
@@ -228,16 +228,9 @@ pub(crate) fn finalize(
     }
 
     // `bind_complete_thread_setup()`
-    let fallback = [ThreadGroup {
-        base: 0,
-        count: global.threads.count.unwrap_or(1),
-    }];
-    let groups = match global.thread_groups.as_slice() {
-        [] => &fallback[..],
-        groups => groups,
-    };
+    let groups = thread_groups(global);
     let mut listeners = 0u64;
-    match bind.threads.resolve(groups) {
+    match bind.threads.resolve(&groups) {
         Err(error) => {
             diag.alert(cat(&[
                 &named,
@@ -276,19 +269,10 @@ pub(crate) fn finalize(
                     let tail = msg!(" because SO_REUSEPORT is disabled for {} protocol.", name);
                     cat(&[b"[", &place, middle.as_slice(), &named, tail.as_slice()])
                 };
-                let mut shards = match bind.shards {
-                    BindShards::ByThread if reusable => threads,
-                    BindShards::ByThread => {
-                        if !front.cli {
-                            diag.diag_warning(disabled("per-thread sharding"));
-                        }
-                        1
-                    }
-                    BindShards::ByGroup if reusable => spread,
-                    BindShards::ByGroup => 1,
-                    BindShards::Count(n) => n,
+                if bind.shards == BindShards::ByThread && !reusable && !front.cli {
+                    diag.diag_warning(disabled("per-thread sharding"));
                 }
-                .min(threads);
+                let mut shards = shard_count(bind.shards, (threads, spread), reusable);
                 if shards > 1 && !reusable {
                     diag.warning(disabled("sharding"));
                     shards = 1;
@@ -329,6 +313,45 @@ pub(crate) fn finalize(
         }
     }
     found
+}
+
+/// The shards a `bind` line asks for with `threads` threads in `spread` groups.
+/// More than one of a protocol which cannot be `reusable` is for the caller to
+/// refuse.
+fn shard_count(shards: BindShards, (threads, spread): (u32, u32), reusable: bool) -> u32 {
+    match shards {
+        BindShards::ByThread if reusable => threads,
+        BindShards::ByGroup if reusable => spread,
+        BindShards::ByThread | BindShards::ByGroup => 1,
+        BindShards::Count(n) => n,
+    }
+    .min(threads)
+}
+
+/// The thread groups `thread` is resolved against.
+fn thread_groups(global: &Global) -> Vec<ThreadGroup> {
+    match global.thread_groups.as_slice() {
+        [] => vec![ThreadGroup {
+            base: 0,
+            count: global.threads.count.unwrap_or(1),
+        }],
+        groups => groups.to_vec(),
+    }
+}
+
+/// The listeners made of one address of `protocol` on a `bind` line, in C's
+/// order. None for a line whose threads there are not, which has been refused.
+pub fn line_listeners(bind: &BindLine, protocol: Protocol, global: &Global) -> Vec<Member> {
+    let Ok(resolved) = bind.threads.resolve(&thread_groups(global)) else {
+        return Vec::new();
+    };
+    let threads = resolved.iter().map(|m| m.count_ones()).sum();
+    let spread = resolved.iter().filter(|&&m| m != 0).count() as u32;
+    let ipv6 = matches!(protocol, Protocol::Tcp6 | Protocol::Mptcp6);
+    let reusable = describe(protocol).1 && global.reuseport && !(ipv6 && global.no_ipv6_reuseport);
+    let shards = shard_count(bind.shards, (threads, spread), reusable);
+    let shards = if reusable { shards } else { shards.min(1) };
+    threads::layout(&resolved, shards)
 }
 
 /// The protocol's name in C, and whether it has `SO_REUSEPORT`.
@@ -750,8 +773,11 @@ impl BindLine {
                 "bind proto",
             ),
             (self.idle_ping != 0, "bind idle-ping"),
+            // QUIC connections are found on the socket their first datagram
+            // came to.
             (
-                !matches!(self.shards, BindShards::ByGroup | BindShards::Count(1))
+                self.quic_transport
+                    && !matches!(self.shards, BindShards::ByGroup | BindShards::Count(1))
                     && self.shards_given,
                 "bind shards",
             ),
