@@ -137,6 +137,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     of_forwards.extend(of_peers);
     let tls = tls.and_then(|mut tls| {
         tls.add_forwards(&global, &of_forwards)?;
+        tls.add_resolvers(&global, &resolvers)?;
         let first = proxies.list.len();
         tls.add_http_clients(&global, first, &proxies.http_clients)?;
         Ok(tls)

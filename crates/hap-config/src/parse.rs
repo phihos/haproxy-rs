@@ -377,7 +377,7 @@ impl Parser {
 
     /// The checks C leaves for a start, which `-c` does not reach
     /// (`post_check_list`). False ends the start.
-    pub fn post_check(&self, diag: &mut Diagnostics) -> bool {
+    pub fn post_check(&mut self, diag: &mut Diagnostics) -> bool {
         let ssl = self.global.check_async_tables(diag);
         // C ends with the check that fails; the applications' come first.
         let (proxies, sections) = (&self.proxies, &self.sections);
@@ -397,7 +397,12 @@ impl Parser {
         if !self.lua.as_ref().is_some_and(|lua| lua.native_mailers()) {
             proxy::checks::email_without_mailers(&self.sections.mailers, diag);
         }
-        sinks && ssl
+        if !(sinks && ssl) {
+            return false;
+        }
+        self.sections
+            .resolvers
+            .prepare_tls(&mut self.global, self.system.as_ref(), diag)
     }
 
     /// Looks up the host names of server addresses. False ends the start.

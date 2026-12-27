@@ -7,13 +7,15 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
-
 use std::os::linux::net::SocketAddrExt;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hap_config::proxy::server::Server;
 use hap_core::addr::Address;
+use hap_net::ConnectOptions;
+use hap_tls::client::Client;
 use socket2::SockRef;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
 use tokio::net::{TcpStream, UdpSocket, UnixDatagram, UnixStream};
@@ -23,6 +25,7 @@ use tokio::time::Instant;
 
 use super::engine::{Counters, Transmit, count};
 use super::wire::MAX_MESSAGE;
+use crate::tls::Connections;
 
 /// `DNS_STREAM_MAX_PIPELINED_REQ`
 const PIPELINED: usize = 4;
@@ -258,6 +261,7 @@ impl Pool {
 
 struct Stream {
     peer: Peer,
+    asked: Option<Secured>,
     /// The server's `maxconn`; 0 is no limit.
     max: usize,
     pool: RefCell<Pool>,
@@ -275,6 +279,23 @@ pub struct Endpoints {
     pub name: Vec<u8>,
     pub datagram: Option<Peer>,
     pub stream: Option<(Peer, u32)>,
+    /// The stream server of a line which asks for more than a connection.
+    pub asked: Option<Box<Server>>,
+}
+
+/// How a name server whose line asks for more than a plain connection is
+/// connected to: `ssl`, `send-proxy` or `source`.
+pub struct Secured {
+    pub address: Address,
+    pub port: u16,
+    pub options: ConnectOptions,
+    /// The PROXY protocol header, empty without one.
+    pub header: Vec<u8>,
+    /// The client of a line with `ssl`, with its `sni`, which no stream
+    /// decides.
+    pub tls: Option<(Arc<Client>, Option<Vec<u8>>)>,
+    /// `maxsslconn`
+    pub connections: Arc<Connections>,
 }
 
 pub struct Net<D> {
@@ -288,9 +309,11 @@ impl<D: Deliver> Net<D> {
     pub fn new(
         addresses: &[Endpoints],
         counters: impl Iterator<Item = Arc<Counters>>,
+        secured: impl Iterator<Item = Option<Secured>>,
         connect: Duration,
         deliver: D,
     ) -> Net<D> {
+        let mut secured = secured;
         let nameservers: Vec<Nameserver> = addresses
             .iter()
             .zip(counters)
@@ -306,6 +329,7 @@ impl<D: Deliver> Net<D> {
                 stream: address.stream.clone().map(|(peer, max)| {
                     Rc::new(Stream {
                         peer,
+                        asked: secured.next().flatten(),
                         max: max as usize,
                         pool: RefCell::default(),
                     })
@@ -493,7 +517,42 @@ async fn close_idle(stream: Rc<Stream>) {
 trait Duplex: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Duplex for T {}
 
-async fn connect(peer: &Peer) -> io::Result<Box<dyn Duplex>> {
+/// The connection of a server with such a line, once what is said first has
+/// been.
+async fn connect_as_asked(how: &Secured) -> io::Result<Box<dyn Duplex>> {
+    let refused = |_| io::Error::from(io::ErrorKind::ConnectionRefused);
+    let connecting = hap_net::connect(&how.address, how.port, &how.options).map_err(refused)?;
+    let mut transport = connecting.established().await.map_err(refused)?;
+    transport.write_all(&how.header).await?;
+    let Some((client, name)) = &how.tls else {
+        return Ok(Box::new(transport));
+    };
+    let Some(permit) = how.connections.take() else {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    };
+    let mut prepared = client.connect(name.as_deref());
+    prepared.offer();
+    let mut transcript = hap_net::Transcript::default();
+    let done = transport
+        .connect_tls(
+            prepared.config.clone(),
+            prepared.name.clone(),
+            &mut transcript,
+        )
+        .await;
+    if done.is_err() {
+        prepared.failed();
+        return Err(io::ErrorKind::ConnectionAborted.into());
+    }
+    transport.set_tls_guard(Box::new(permit));
+    Ok(Box::new(transport))
+}
+
+async fn connect(stream: &Stream) -> io::Result<Box<dyn Duplex>> {
+    if let Some(how) = &stream.asked {
+        return connect_as_asked(how).await;
+    }
+    let peer = &stream.peer;
     Ok(match peer {
         Peer::Inet(to) => Box::new(TcpStream::connect(to).await?),
         _ => {
@@ -561,7 +620,7 @@ impl<D: Deliver> Connection<D> {
         let mut connection = None;
         // Once again, as `retries 1` of the server's proxy.
         for _ in 0..2 {
-            let attempt = tokio::time::timeout(self.connect, connect(&self.stream.peer));
+            let attempt = tokio::time::timeout(self.connect, connect(&self.stream));
             match attempt.await {
                 Ok(Ok(made)) => {
                     connection = Some(made);

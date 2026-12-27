@@ -367,7 +367,7 @@ fn trace_statements() {
 
 #[test]
 fn unknown_sinks_end_a_start_only() {
-    let parser =
+    let mut parser =
         accepted("traces\n trace h1 sink stderr\n trace h2 sink no sink none\n trace all sink b\n");
     let (mut diag, _, err) = Diagnostics::captured();
     assert!(!parser.post_check(&mut diag));

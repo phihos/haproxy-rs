@@ -22,9 +22,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hap_config::global::Global;
+use hap_config::proxy::server::{ProxyProtocol, Server};
 use hap_config::proxy::{Caps, Proxy};
 use hap_config::sections::resolvers::ResolversSections;
 use hap_core::slots::Slots;
+use hap_net::ConnectOptions;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio::task::spawn_local;
@@ -36,7 +38,7 @@ pub use apply::{change_address, differences};
 use engine::{Config, Counters, Engine, Nameserver, Poll, Requester};
 pub use engine::{Target, Text};
 use members::Member;
-use net::{Deliver, Endpoints, Net, Peer};
+use net::{Deliver, Endpoints, Net, Peer, Secured};
 
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -144,7 +146,15 @@ impl Resolvers {
                             Some((peer, server.settings.max_conn))
                         });
                         let fallback = datagram.clone().filter(|_| n.tcp_fallback);
+                        let asked = n.stream.clone().filter(|server| {
+                            let settings = &server.settings;
+                            let header = ProxyProtocol::V1 | ProxyProtocol::V2;
+                            settings.ssl.enabled == 1
+                                || settings.proxy_protocol.intersects(header)
+                                || settings.source.address.is_some()
+                        });
                         Endpoints {
+                            asked,
                             name: n.name.clone(),
                             stream: stream.or_else(|| fallback.map(|peer| (peer, 0))),
                             datagram,
@@ -496,6 +506,46 @@ impl Deliver for Inbox {
 /// The level of `LOG_WARNING`.
 const WARNING: u8 = 4;
 
+/// What the line of the name server `at` asks of its connections. A line with
+/// `ssl` whose client the start has not made is not connected to at all.
+fn dialed(shared: &Shared, at: (usize, usize), server: &Server) -> Option<Secured> {
+    let settings = &server.settings;
+    let tls = match settings.ssl.enabled {
+        1 => {
+            let client = shared.tls.resolvers.of_traffic(at.0, at.1);
+            Some((client?, crate::log::forward::server_name(server)))
+        }
+        _ => None,
+    };
+    // No client's connection is behind this one: `UNKNOWN` or `LOCAL`.
+    let options = settings.proxy_protocol;
+    let limit = shared.global.tune.bufsize as usize;
+    let header = if options.contains(ProxyProtocol::V2) {
+        let header = hap_net::ProxyV2 {
+            crc32c: options.contains(ProxyProtocol::CRC32C),
+            ssl: options.contains(ProxyProtocol::SSL).then(Default::default),
+            ..Default::default()
+        };
+        hap_net::make_proxy_v2(&header, limit)
+    } else if options.contains(ProxyProtocol::V1) {
+        hap_net::make_proxy_v1(None, limit)
+    } else {
+        Some(Vec::new())
+    };
+    Some(Secured {
+        address: server.address.address.clone(),
+        port: u16::try_from(server.address.port).unwrap_or(0),
+        options: ConnectOptions {
+            max_fd: shared.max_fd,
+            source: crate::server::connect::bind_of(None, settings, None, None),
+            ..ConnectOptions::default()
+        },
+        header: header?,
+        tls,
+        connections: shared.tls.connections.clone(),
+    })
+}
+
 /// The task of one section (`process_resolvers()`).
 async fn run(shared: Arc<Shared>, section: usize) {
     let this = &shared.resolvers.sections[section];
@@ -513,9 +563,15 @@ async fn run(shared: Arc<Shared>, section: usize) {
             .collect();
         (counters, engine.config.timeout_resolve)
     };
+    // The streams are in the order of the name servers which have one.
+    let streams = this.endpoints.iter().enumerate();
+    let secured = streams
+        .filter(|(_, endpoints)| endpoints.stream.is_some())
+        .map(|(number, endpoints)| dialed(&shared, (section, number), endpoints.asked.as_deref()?));
     let net = Rc::new(Net::new(
         &this.endpoints,
         counters.into_iter(),
+        secured,
         Duration::from_millis(connect.into()),
         inbox.clone(),
     ));

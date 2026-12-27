@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+use hap_config::global::Global;
+use hap_config::sections::resolvers::ResolversSections;
 use hap_tls::server::{Generated, Server, Sessions, TicketKeys};
 use parking_lot::RwLock;
 
@@ -67,6 +69,9 @@ pub struct Tls {
     pub(crate) certificates: crate::cli::ssl::Certificates,
     /// Those of the `server` lines.
     pub(crate) servers: crate::server::tls::Clients,
+    /// Those of the servers of `resolvers` sections, by section and name
+    /// server.
+    pub(crate) resolvers: crate::server::tls::Clients,
     pub sessions: Arc<Sessions>,
     /// The certificates of `generate-certificates`, of all lines.
     generated: Arc<Generated>,
@@ -80,6 +85,7 @@ impl Default for Tls {
             ticket_files: Vec::new(),
             certificates: Default::default(),
             servers: Default::default(),
+            resolvers: Default::default(),
             sessions: Arc::new(Sessions::new(0, 0)),
             generated: Arc::new(Generated::new(0)),
             connections: Arc::default(),
@@ -88,6 +94,28 @@ impl Default for Tls {
 }
 
 impl Tls {
+    /// Makes what the `tcp@` name servers with `ssl` are connected to with.
+    pub fn add_resolvers(
+        &mut self,
+        global: &Global,
+        sections: &ResolversSections,
+    ) -> Result<(), String> {
+        for (at, section) in sections.list.iter().enumerate() {
+            for (number, nameserver) in section.nameservers.iter().enumerate() {
+                let Some(server) = nameserver.stream.as_deref() else {
+                    continue;
+                };
+                if server.settings.ssl.enabled != 1 {
+                    continue;
+                }
+                let (proxy, files) = (&section.proxy, &global.tls.store);
+                self.resolvers
+                    .add(global, proxy, (at, number), server, files)?;
+            }
+        }
+        Ok(())
+    }
+
     /// What a handshake on the line is made with now. It stays as it is
     /// however long the handshake takes.
     pub fn line(&self, frontend: usize, bind: usize) -> Option<Arc<Server>> {

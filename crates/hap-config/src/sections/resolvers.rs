@@ -15,8 +15,10 @@ use hap_core::text::invalid_name_char;
 use hap_core::units::{TimeError, TimeUnit, parse_time};
 
 use crate::diag::{Diagnostics, ErrorCode};
+use crate::global::Global;
 use crate::global::{Datagram, ParserEnv, System};
 use crate::parse::{Context, Section, Statement};
+use crate::proxy::prepare_peer_tls;
 use crate::proxy::{Caps, Proxy, Server, server_line};
 use crate::text::c_str;
 
@@ -130,6 +132,48 @@ pub struct ResolversSections {
 impl ResolversSections {
     pub fn find(&self, name: &[u8]) -> Option<&Resolvers> {
         self.list.iter().find(|r| r.name == name)
+    }
+
+    /// Makes the TLS contexts of the name servers reached with `ssl`, which
+    /// C does after the configuration has been checked: `-c` says nothing of
+    /// them. False ends the start.
+    /// C: cfg_post_check_resolvers()
+    pub(crate) fn prepare_tls(
+        &self,
+        global: &mut Global,
+        system: &dyn System,
+        diag: &mut Diagnostics,
+    ) -> bool {
+        let mut certificates = std::mem::take(&mut global.tls);
+        certificates.store.options.buffer_size = global.tune.bufsize as usize;
+        let mut prepared = true;
+        for section in &self.list {
+            let servers = section.proxy.servers.iter();
+            // A section ends with the first server which cannot.
+            let failed = servers
+                .filter(|server| server.settings.ssl.enabled == 1)
+                .find(|server| {
+                    prepare_peer_tls(
+                        &section.proxy,
+                        &server.name,
+                        &server.settings,
+                        global,
+                        system,
+                        &mut certificates,
+                        diag,
+                    ) > 0
+                });
+            if let Some(server) = failed {
+                diag.alert(msg!(
+                    "unable to prepare SSL for server '{}' in resolvers section '{}'.",
+                    server.name,
+                    section.name
+                ));
+                prepared = false;
+            }
+        }
+        global.tls = certificates;
+        prepared
     }
 
     /// Makes the section `default` from `/etc/resolv.conf` if there is none

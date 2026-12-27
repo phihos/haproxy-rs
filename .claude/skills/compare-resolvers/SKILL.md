@@ -16,6 +16,7 @@ python3 -B $S/compare.py $REF target/debug/haproxy --extra "dns-accept-family ip
 python3 -B $S/doresolve.py $REF target/debug/haproxy
 python3 -B $S/leak.py timeout target/debug/haproxy 15                        # then on $REF
 python3 -B $S/templates.py srv target/debug/haproxy 1
+python3 -B $S/tlsns.py $REF target/debug/haproxy               # `nameserver ... ssl`, send-proxy, source
 ```
 
 `dns.py` is the name server (UDP and TCP on one port): `answer(query, tcp, times)`
@@ -65,6 +66,9 @@ internal HTTP client proxy while it cannot be made, so its complaints repeat.
   `snd_error`, on both sides; nothing waits for room.
 - C never reaches a datagram name server at an `abns@` or `abnsz@` address and
   says `can't connect socket` for each query, to the global log.
-- This machine has no IPv6 sockets.
+- This machine has no IPv6 sockets, so `nameserver x [::1]:53` says `can't
+  create socket for nameserver`.
+- What a `tcp@ ssl` line gets wrong stops the start and `-c` is silent: C
+  prepares these contexts after the checks (`cfg_post_check_resolvers`).
 - `parse-resolv-conf` messages: `unshare -m sh -c 'mount --bind FILE
   /etc/resolv.conf; haproxy -c -f CFG'` gives each side a file of its own.
