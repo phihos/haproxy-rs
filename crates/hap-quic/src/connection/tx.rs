@@ -143,6 +143,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
         out
     }
 
+    /// A client whose data goes in 0-RTT packets.
+    fn sends_early(&self) -> bool {
+        self.side == Side::Client && self.early.is_some() && self.one_rtt.is_none()
+    }
+
     fn check_key_limit(&mut self) {
         if self.phase != Phase::Open || self.immediate_close {
             return;
@@ -180,6 +185,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                         && (self.state >= State::Complete
                             || self.immediate_close
                             || self.early_ready())
+                        || self.sends_early() && !self.immediate_close
                 }
             };
             if !has_keys {
@@ -358,7 +364,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
             (Side::Client, Space::Initial) => self.token.clone(),
             _ => Vec::new(),
         };
-        let head = if application {
+        let zero_rtt = application && self.sends_early();
+        let head = if application && !zero_rtt {
             Head::Short {
                 dcid: &dcid,
                 spin: self.spin,
@@ -366,7 +373,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
             }
         } else {
             Head::Long {
-                packet_type: packet_type(space),
+                packet_type: if zero_rtt {
+                    PacketType::ZeroRtt
+                } else {
+                    packet_type(space)
+                },
                 version,
                 dcid: &dcid,
                 scid: &scid,
@@ -439,9 +450,13 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 Space::Handshake => self.handshake.as_ref(),
                 Space::Application => None,
             };
+            let keys = match &self.early {
+                Some(early) if zero_rtt => Some(early),
+                _ => keys.map(|keys| &keys.local),
+            };
             match (keys, &mut self.one_rtt) {
-                (Some(keys), _) => {
-                    outgoing.write(datagram, &payload.bytes, padding, &mut &keys.local)
+                (Some(mut keys), _) => {
+                    outgoing.write(datagram, &payload.bytes, padding, &mut keys)
                 }
                 (None, Some(one_rtt)) if application => {
                     outgoing.write(datagram, &payload.bytes, padding, one_rtt)

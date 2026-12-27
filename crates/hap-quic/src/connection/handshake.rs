@@ -207,6 +207,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
                     self.one_rtt = Some(OneRtt::new(keys, next));
                     self.tls_space = Space::Application;
                     if self.side == Side::Client {
+                        // RFC 9001 4.9.3
+                        self.early = None;
                         self.server_parameters();
                     }
                 }
@@ -268,10 +270,12 @@ impl<S: Streams, H: Host> Connection<S, H> {
             return;
         };
         let retried = (!self.retry_token.is_empty()).then_some(&self.odcid[..]);
+        // A server which has taken 0-RTT data may lower no limit of it.
+        let early = self.early_params.take();
         let expected = Expected {
             source_cid: &self.dcid,
             retry_source_cid: retried,
-            early: None,
+            early: early.as_ref().filter(|_| tls.is_early_data_accepted()),
         };
         match TransportParameters::from_peer(data, Side::Server, expected) {
             Ok(peer) => self.store_peer(peer),

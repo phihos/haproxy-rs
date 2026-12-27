@@ -296,6 +296,56 @@ fn early_data() {
     }
 }
 
+/// A client which remembers the server sends its data in 0-RTT packets. The
+/// server has it at once, and may answer before the handshake is complete,
+/// unless it takes no early data any more: then it is sent again.
+#[test]
+fn a_client_sends_early_data() {
+    let early_server = |limit: u32| {
+        let mut server = (*pair::server_tls(b"hq")).clone();
+        server.max_early_data_size = limit;
+        Arc::new(server)
+    };
+    let server = early_server(u32::MAX);
+    let mut client = (*pair::client_tls(b"hq")).clone();
+    client.enable_early_data = true;
+    let client = Arc::new(client);
+    let mut first = Pair::new(Setup {
+        server_config: Some(server.clone()),
+        client_config: Some(client.clone()),
+        ..Setup::default()
+    });
+    first.run(500);
+    let token = first.tokens.pop().expect("NEW_TOKEN");
+    let remembered = early_parameters(first.client.peer_parameters());
+
+    // Taken, and refused by a server which has other ticket keys.
+    for server in [server, early_server(u32::MAX)] {
+        let takes = first.setup.server_config.as_ref();
+        let takes = takes.is_some_and(|c| Arc::ptr_eq(c, &server));
+        let mut pair = Pair::new(Setup {
+            server_config: Some(server),
+            client_config: Some(client.clone()),
+            client_token: token.clone(),
+            client_early: Some(remembered.clone()),
+            ..Setup::default()
+        });
+        pair.client.streams().write(b"early");
+        pair.server_streams_after_accept = b"back".to_vec();
+        // One flight each way is not enough to complete the handshake of the
+        // server: what it has then is early data.
+        pair.run(8);
+        let connection = pair.server.as_mut().expect("accepted");
+        assert!(connection.state() < State::Complete);
+        assert_eq!(connection.early_ready(), takes);
+        assert_eq!(connection.streams().received_len(), if takes { 5 } else { 0 });
+        pair.run(20_000);
+        let connection = pair.server.as_mut().expect("accepted");
+        assert_eq!(connection.streams().received_len(), 5);
+        assert_eq!(connection.state(), State::Confirmed);
+    }
+}
+
 /// A client which only ever sends its first datagrams: the server never sends
 /// more than three times what it has got.
 #[test]

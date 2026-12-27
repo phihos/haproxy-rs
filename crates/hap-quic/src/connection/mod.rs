@@ -15,7 +15,9 @@
 //!
 //! A server takes 0-RTT packets if the [`ServerTls`] of [`Host::accept_tls`]
 //! allows early data, and may then answer before the handshake is complete
-//! ([`Connection::early_ready`]); a client sends none yet. A client cannot follow a server
+//! ([`Connection::early_ready`]). A client whose [`Connect::early`] has the
+//! server's transport parameters of an earlier connection sends what it has to
+//! say in 0-RTT packets if the TLS session allows it. A client cannot follow a server
 //! which switches to another version, as rustls has no way to: its
 //! `version_information` offers the version it uses and no other.
 
@@ -223,8 +225,11 @@ pub struct Connection<S: Streams, H: Host> {
     negotiated_initial: Option<Keys>,
     handshake: Option<Keys>,
     one_rtt: Option<OneRtt>,
-    /// A server's keys for 0-RTT packets, if it takes them.
+    /// The keys of 0-RTT packets: a server's if it takes them, a client's
+    /// until it has those of 1-RTT packets.
     early: Option<DirectionalKeys>,
+    /// The parameters a client sends 0-RTT data with.
+    early_params: Option<TransportParameters>,
     /// The client's first datagram had a token which holds.
     token_validated: bool,
     spaces: [PnSpace<S::Record>; 3],
@@ -290,6 +295,25 @@ pub struct Connect {
     pub token: Vec<u8>,
     /// The TLS side, made with [`Connection::client_parameters`].
     pub tls: ClientConnection,
+    /// What the server has said of itself before, of [`early_parameters`],
+    /// if data may go ahead of the handshake.
+    pub early: Option<TransportParameters>,
+}
+
+/// What of a server's transport parameters is remembered for 0-RTT data
+/// (`qc_early_transport_params_cpy()`).
+pub fn early_parameters(peer: &TransportParameters) -> TransportParameters {
+    TransportParameters {
+        max_udp_payload_size: peer.max_udp_payload_size,
+        initial_max_data: peer.initial_max_data,
+        initial_max_stream_data_bidi_local: peer.initial_max_stream_data_bidi_local,
+        initial_max_stream_data_bidi_remote: peer.initial_max_stream_data_bidi_remote,
+        initial_max_stream_data_uni: peer.initial_max_stream_data_uni,
+        initial_max_streams_bidi: peer.initial_max_streams_bidi,
+        initial_max_streams_uni: peer.initial_max_streams_uni,
+        active_connection_id_limit: peer.active_connection_id_limit,
+        ..TransportParameters::defaults()
+    }
 }
 
 impl<S: Streams, H: Host> Connection<S, H> {
@@ -367,7 +391,17 @@ impl<S: Streams, H: Host> Connection<S, H> {
         );
         connection.token = connect.token;
         connection.validate_address_if(true);
+        if let Some(early) = connect.early {
+            connection.streams.peer_parameters(&early);
+            connection.peer_params = early.clone();
+            connection.early_params = Some(early);
+        }
         connection.pump_tls();
+        if connection.early_params.is_some()
+            && let Tls::Client(tls) = &connection.tls
+        {
+            connection.early = tls.zero_rtt_keys();
+        }
         connection
     }
 
@@ -431,6 +465,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             handshake: None,
             one_rtt: None,
             early: None,
+            early_params: None,
             token_validated: false,
             spaces: Default::default(),
             recovery,

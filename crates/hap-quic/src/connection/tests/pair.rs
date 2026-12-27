@@ -297,6 +297,8 @@ pub(super) struct Setup {
     pub force_retry: bool,
     pub refuse_aes128: bool,
     pub client_token: Vec<u8>,
+    /// The server's parameters of before, for 0-RTT data.
+    pub client_early: Option<TransportParameters>,
     /// Shared between connections for resumption.
     pub server_config: Option<Arc<rustls::ServerConfig>>,
     pub client_config: Option<Arc<rustls::ClientConfig>>,
@@ -313,6 +315,7 @@ impl Default for Setup {
             force_retry: false,
             refuse_aes128: false,
             client_token: Vec::new(),
+            client_early: None,
             server_config: None,
             client_config: None,
             network: Box::new(|_, _, _| vec![5]),
@@ -416,6 +419,7 @@ impl Pair {
                 peer: "192.0.2.2:443".parse().expect("address"),
                 token: setup.client_token.clone(),
                 tls,
+                early: setup.client_early.clone(),
             },
             host,
             TestStreams::new(Side::Client),

@@ -246,7 +246,7 @@ fn run_client(token: Vec<u8>, port: u32) -> Vec<u8> {
     let params = Connection::<Hq, TestHost>::client_parameters(&local, cid, version).expect("params");
     let tls = rustls::quic::ClientConnection::new(client_tls(b"hq-interop"), version.tls(), ServerName::try_from("a.example").expect("name"), params).expect("client");
     let host = TestHost::new(env("SEED", 1) as u64 + 3);
-    let mut c = Connection::connect(&config(&secret, &memory), &local, Connect { version, cid, peer, token, tls }, host, Hq::new(Side::Client), clock(start));
+    let mut c = Connection::connect(&config(&secret, &memory), &local, Connect { version, cid, peer, token, tls, early: None }, host, Hq::new(Side::Client), clock(start));
     let mut events = Vec::new();
     let mut new_token = Vec::new();
     let mut closed = false;
