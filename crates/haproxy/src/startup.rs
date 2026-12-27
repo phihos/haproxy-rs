@@ -245,22 +245,29 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
             output::poller_text(features::has)
         ));
     }
-    // `init_pollers()`: only epoll may have tables of its own per thread group,
-    // so without it no poller is left.
-    let disabled = &options.switches.disabled;
-    if global.no_effect.fd_tables_per_thread_group && disabled.contains(&"EPOLL") {
-        for (switch, name) in [("POLL", "poll"), ("SELECT", "select")] {
-            if !disabled.contains(&switch) {
-                diag.alert(format!(
-                    "Can't use poller '{name}' with per-thread-group FD tables"
-                ));
+    // `init_pollers()`: only epoll runs here, but `noepoll`, `nopoll`, `-de`
+    // and `-dp` decide as in C which one is named and whether any will do.
+    let off = |switch| {
+        options.switches.disabled.contains(&switch)
+            || global.no_effect.disabled_pollers.contains(&switch)
+    };
+    let Some(poller) = poller(off, global.no_effect.fd_tables_per_thread_group, limits.maxsock)
+    else {
+        // Only epoll may have tables of its own per thread group.
+        if global.no_effect.fd_tables_per_thread_group && off("EPOLL") {
+            for (switch, name) in [("POLL", "poll"), ("SELECT", "select")] {
+                if !off(switch) {
+                    diag.alert(format!(
+                        "Can't use poller '{name}' with per-thread-group FD tables"
+                    ));
+                }
             }
         }
         diag.alert(no_poller(limits.maxconn, limits.maxsock));
         return 1;
-    }
+    };
     if diag.verbose || options.debug {
-        diag.print_err("Using epoll() as the polling mechanism.\n");
+        diag.print_err(format!("Using {poller}() as the polling mechanism.\n"));
     }
     // `hlua_post_init()`. C has no buffers for loggers while it reads the configuration, so what the
     // scripts logged so far is gone.
@@ -677,6 +684,25 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     served.serve(late, bound, &mut |message| diag.warning(message))
 }
 
+/// The poller C would take of those `off` leaves, if one can work: `select()`
+/// stops at `FD_SETSIZE`.
+fn poller(
+    off: impl Fn(&'static str) -> bool,
+    tables_per_group: bool,
+    maxsock: i64,
+) -> Option<&'static str> {
+    if !off("EPOLL") {
+        return Some("epoll");
+    }
+    if tables_per_group {
+        return None;
+    }
+    if !off("POLL") {
+        return Some("poll");
+    }
+    (maxsock <= 1024).then_some("select")
+}
+
 /// What C says when no poller could be used. Its figures are those of
 /// `select()`, whose `FD_SETSIZE` is 1024 here.
 fn no_poller(maxconn: i32, maxsock: i64) -> String {
@@ -742,4 +768,19 @@ fn ticket_files(proxies: &Proxies) -> BTreeMap<Vec<u8>, Vec<u8>> {
             Some((path.clone(), content))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::poller;
+
+    #[test]
+    fn the_poller_named_is_the_one_c_would_take() {
+        let off = |names: &'static [&str]| move |switch| names.contains(&switch);
+        assert_eq!(poller(off(&[]), false, 20000), Some("epoll"));
+        assert_eq!(poller(off(&["EPOLL"]), false, 20000), Some("poll"));
+        assert_eq!(poller(off(&["EPOLL"]), true, 100), None);
+        assert_eq!(poller(off(&["EPOLL", "POLL"]), false, 1024), Some("select"));
+        assert_eq!(poller(off(&["EPOLL", "POLL"]), false, 1025), None);
+    }
 }
