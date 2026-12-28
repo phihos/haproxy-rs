@@ -793,7 +793,7 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
         conn.silent = true;
         conn.drop_ttl = ttl;
     }
-    let Some(mut app) = conn.app.take() else {
+    let Some(app) = conn.app.as_mut() else {
         return;
     };
     let id = client.id;
@@ -846,11 +846,12 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
         }
         // What the response ended with leaves first: a client which is told to
         // stop sending may look at nothing that comes later.
-        conn.flush(time);
+        conn.flush_detaching(time);
         conn.quic.streams().stop_sending(id, code.0);
     }
-    app.detach(conn.quic.streams(), id);
-    conn.app = Some(app);
+    if let Some(app) = conn.app.as_mut() {
+        app.detach(conn.quic.streams(), id);
+    }
 }
 
 #[cfg(test)]

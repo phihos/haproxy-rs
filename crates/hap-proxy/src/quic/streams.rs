@@ -132,7 +132,7 @@ impl App {
             attached: 0,
             opening: BTreeMap::new(),
             requested: false,
-            idle_start: Instant::now(),
+            idle_start: crate::clock::now(),
             shutting: false,
             control: None,
             settings: None,
@@ -347,7 +347,7 @@ impl App {
         self.traced(traced::ATTACH, Some(id));
         if request {
             self.requested = true;
-            self.opening.insert(id, Instant::now());
+            self.opening.insert(id, crate::clock::now());
         }
         if let Some(code) = refused.filter(|_| !self.hq) {
             self.abort(mux, id, code);
@@ -602,7 +602,7 @@ impl App {
         mux.process();
         self.streams.remove(&id);
         self.attached = self.attached.saturating_sub(1);
-        self.idle_start = Instant::now();
+        self.idle_start = crate::clock::now();
     }
 
     #[cold]

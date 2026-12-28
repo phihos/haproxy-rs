@@ -110,6 +110,11 @@ pub(crate) struct Conn {
 
 pub(crate) type Link = Rc<RefCell<Conn>>;
 
+thread_local! {
+    /// An empty list of datagrams with room, for the next turn.
+    static SPARE: std::cell::Cell<Vec<Vec<u8>>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 impl Conn {
     /// What the traces need of the connection, wherever it is.
     fn traced(&self) -> Option<&Tracing> {
@@ -130,14 +135,15 @@ impl Conn {
         }
     }
 
-    /// Gathers what is to be sent now, as the pacer allows.
-    pub(super) fn flush(&mut self, time: Time) {
+    /// [`Self::flush`] while a stream is let go, which forgets what is freed
+    /// by itself.
+    pub(super) fn flush_detaching(&mut self, time: Time) {
         // Records leave as the socket takes them (`super::qmux`), in the
         // order the streams have them then.
         let Wire::Quic(quic) = &mut self.quic else {
             return;
         };
-        self.pace = flush(quic, &mut self.app, &mut self.out, time);
+        self.pace = flush(quic, &mut None, &mut self.out, time);
         if quic.stream_datagrams() > 0 {
             self.paced = quic.stream_datagrams();
         }
@@ -176,16 +182,15 @@ pub(super) fn transmit<H: hap_quic::connection::Host>(
         } else {
             usize::MAX
         };
-        let datagrams = quic.transmit(time, limit);
+        quic.transmit_into(time, limit, out);
         if paced && !held {
             let sent = quic.stream_datagrams();
             quic.recovery().paced(sent as u32);
             if sent >= limit && quic.streams().wants_to_send() && quic.recovery().room() > 0 {
                 let delay = quic.recovery().interrupt_pacing();
-                pace = Some(Instant::now() + Duration::from_millis(delay.into()));
+                pace = Some(crate::clock::now() + Duration::from_millis(delay.into()));
             }
         }
-        out.extend(datagrams);
         hap_net::count_sent(quic.streams().take_sent() as usize);
         // What left may have ended streams, which the peer is then allowed
         // more of (`qcc_io_cb()`: send, then purge).
@@ -244,7 +249,7 @@ fn count(new: &New, resumed: Option<bool>) {
 pub(super) fn now(shared: &Shared) -> Time {
     Time {
         ms: shared.clock.now() as u32,
-        ns: u64::try_from(shared.started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+        ns: u64::try_from(crate::clock::since(shared.started).as_nanos()).unwrap_or(u64::MAX),
     }
 }
 
@@ -410,7 +415,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         destination: addresses.destination,
         connection: addresses,
         accepted: session::now(),
-        accepted_at: Instant::now(),
+        accepted_at: crate::clock::now(),
         handshake: 0,
         idle: None,
         client_socket: None,
@@ -981,7 +986,7 @@ impl Task {
                 }
                 let expired = app
                     .deadline(&self.timeouts, quic.streams().wants_to_send(), self.active)
-                    .is_some_and(|at| at <= Instant::now());
+                    .is_some_and(|at| at <= crate::clock::now());
                 if expired {
                     app.shut_down(quic.streams());
                     self.over = true;
@@ -1019,6 +1024,10 @@ impl Task {
         }
         if conn.silent {
             return None;
+        }
+        // The list of the datagrams of the last turn, on any connection.
+        if conn.out.capacity() == 0 {
+            conn.out = SPARE.take();
         }
         // What the streams have said leaves before the connection closes,
         // unless an error closes it: C's mux sends nothing more then
@@ -1077,7 +1086,7 @@ impl Task {
             // The last words are still to be sent.
             return (!turn.datagrams.is_empty()).then_some(turn);
         }
-        let now_instant = Instant::now();
+        let now_instant = crate::clock::now();
         let transport = quic
             .timeout()
             .map(|at| now_instant + Duration::from_millis(tick::remain(time.ms, at).max(0) as u64));
@@ -1203,7 +1212,7 @@ impl Task {
     }
 
     fn try_accept(&mut self, conn: &mut Conn) {
-        if self.retry.is_some_and(|at| at > Instant::now()) {
+        if self.retry.is_some_and(|at| at > crate::clock::now()) {
             return;
         }
         let Some(process) = self.process.take() else {
@@ -1215,13 +1224,13 @@ impl Task {
             Taken::Wait(process, wait) => {
                 self.process = Some(process);
                 self.full = true;
-                self.retry = wait.map(|w| Instant::now() + w);
+                self.retry = wait.map(|w| crate::clock::now() + w);
             }
             Taken::Accepted(app, admitted) => {
                 self.early = app.session.early.clone();
                 self.unaccepted.leave();
                 self.slot = Some(admitted);
-                self.active = Instant::now();
+                self.active = crate::clock::now();
                 conn.app = Some(*app);
                 if let Wire::Quic(quic) = &mut conn.quic {
                     quic.release_early();
@@ -1276,7 +1285,7 @@ impl Task {
             };
             quic.receive(&datagram.bytes, datagram.from, time);
         }
-        self.heard = Instant::now();
+        self.heard = crate::clock::now();
     }
 
     /// Takes the connection out of the table.
@@ -1358,8 +1367,8 @@ pub(super) async fn run(
         alerted: false,
         full: false,
         retry: None,
-        active: Instant::now(),
-        heard: Instant::now(),
+        active: crate::clock::now(),
+        heard: crate::clock::now(),
         glitches: 0,
         new,
     };
@@ -1369,7 +1378,7 @@ pub(super) async fn run(
     let changed = next_change(shared.state.subscribe());
     tokio::pin!(changed);
     let mut watching = true;
-    let alarm = sleep_until(Instant::now());
+    let alarm = sleep_until(crate::clock::now());
     tokio::pin!(alarm);
     // Datagrams have just been given to the transport.
     let mut heard = false;
@@ -1432,6 +1441,11 @@ pub(super) async fn run(
             if gso {
                 task.segmented(hap_net::segmented_bytes(&turn.datagrams));
             }
+        }
+        let mut sent = turn.datagrams;
+        if sent.capacity() <= 64 {
+            sent.clear();
+            SPARE.set(sent);
         }
         if task
             .transport()
