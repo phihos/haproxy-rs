@@ -59,7 +59,7 @@ else
 	flags=''
 fi
 
-# build DIR FLAG: `--target` keeps the flags from build scripts and macros.
+# build DIR FLAGS: `--target` keeps the flags from build scripts and macros.
 build() {
 	CARGO_TARGET_DIR="$target/$1" CARGO_ENCODED_RUSTFLAGS="$flags$2" \
 		cargo build --release --locked --target "$host" -p haproxy
@@ -98,7 +98,9 @@ fi
 "$profdata" show "$profile" >/dev/null || die "$profile is no profile of this toolchain"
 
 echo "== 3/3: the build with the profile"
-build optimised "-Cprofile-use=$profile"
+# `pgso`: LLVM would make what the training never ran small and slow, and a
+# configuration may well live there. It costs a megabyte of binary.
+build optimised "-Cprofile-use=$profile$sep-Cllvm-args=-pgso=false"
 
 out=${out:-$target/haproxy}
 cp "$target/optimised/$host/release/haproxy" "$out"
