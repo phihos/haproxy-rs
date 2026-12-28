@@ -114,11 +114,14 @@ pub(crate) enum Step {
     Wait(Wake),
 }
 
+/// The name of an action, its words, and the file and line of its rule.
+pub(crate) type Written<'a> = (&'a [u8], &'a [Vec<u8>], (&'a [u8], u32));
+
 /// Runs the action for one turn. `None` goes on with the next rule; `pending` is left where the function has
 /// to be resumed. `proxy` is the name of the proxy of the rules.
 pub(crate) fn run_action(
     kind: RuleKind,
-    (name, args, place): (&[u8], &[Vec<u8>], (&[u8], u32)),
+    (name, args, place): Written<'_>,
     proxy: &[u8],
     target: &mut dyn Target,
     pending: &mut Option<Box<Pending>>,
