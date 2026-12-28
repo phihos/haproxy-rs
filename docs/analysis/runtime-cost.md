@@ -44,3 +44,5 @@ Not measured: several threads, TLS, HTTP/2 and QUIC in the prototypes.
   over HTTP/1 differs by the speed of AES-GCM.
 - QUIC: `return` of 100 bytes 68.0k instructions, C 41k; through an origin 102k and 60k; a download 13M a MB and 9.3M; handshakes less
   CPU than C's (`qcg.py` and `speed.py` of compare-quic-interop).
+- Memory per connection in kB, before, now, C: idle HTTP/1 27.6, 3.6, 1.3; idle HTTP/2 31.6, 7.8, 10.3; idle TLS with HTTP/1 55.5, 12.6, 29 and
+  with HTTP/2 55.0, 16.7, 38.2; waiting for its server 35.5, 14.4, 5.0 (`idle_memory.py` of compare-http-exchanges).
