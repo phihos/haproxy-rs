@@ -148,3 +148,9 @@ requests (run `compare-http-exchanges/scripts/queues.py` after any change to ser
 warnings of every step: run a few seeds side by side, each with a directory of its own, after any change of server states.
 
 `scripts/traces.py <ref> <ours> <lo> <hi>` (or `show <seed>`) compares the lines of `trace check` over random checks.
+
+## Slowstart
+
+- The `weight` column of `show stat` is the effective weight, so a slowstart is followed without traffic with
+  `set server ... health down|stopping|up`. C computes the first weight and the first dequeue of a server which comes
+  up from the time of the change before, the later steps from this one.

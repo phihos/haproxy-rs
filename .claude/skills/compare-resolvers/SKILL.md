@@ -16,6 +16,7 @@ python3 -B $S/compare.py $REF target/debug/haproxy --extra "dns-accept-family ip
 python3 -B $S/doresolve.py $REF target/debug/haproxy
 python3 -B $S/leak.py timeout target/debug/haproxy 15                        # then on $REF
 python3 -B $S/templates.py srv target/debug/haproxy 1
+python3 -B $S/churn.py target/debug/haproxy 40 leastconn      # state changes under traffic; then on $REF
 python3 -B $S/tlsns.py $REF target/debug/haproxy               # `nameserver ... ssl`, send-proxy, source
 python3 -B $S/nsline.py $REF target/debug/haproxy              # every server keyword of a `tcp@` line
 python3 -B $S/nsline.py $REF target/debug/haproxy --random 100 --seed 4  # several keywords at once
@@ -29,6 +30,8 @@ build them. `run.py` starts a proxy and asks its stats socket.
 
 ## Telling a difference from chance
 
+- `compare.py` runs 5 rounds of 200 cases at once; several such runs side by side overload the script's name server and
+  half of the cases differ, also reference against reference. With `side.py` use `--cases 100 --rounds 3 --jobs 1`.
 - A case which differs alone (`--only`) is run reference against reference
   (`compare.py $REF $REF --only N`), several times. `sequence` mode differs on a
   few percent of its cases that way: which resolution's answer comes first
@@ -49,6 +52,11 @@ internal HTTP client proxy while it cannot be made, so its complaints repeat.
 
 ## Behaviour of C worth knowing
 
+- A check without rules closes before the handshake is over, so a listener never accepts it: count checks of a
+  server with `option httpchk`. A check due at start runs before the first answer of a name server is read.
+- The port in a server's address is that of its line only when the line has an IP literal; a host name, and an
+  address taken away once, carry 0. Only the comparison of equal dynamic cookies sees it.
+- A server whose name gave no address at start counts one down transition (`chkdown`), and so does its backend.
 - A resolution which never ran is due at once because C's clock starts 20 s
   before it wraps; answers do not run the section's task, they only move its
   timer.
