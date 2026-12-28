@@ -54,7 +54,6 @@ pub enum Note<'a> {
     /// A packet whose protection did not come off is dropped.
     Undecryptable {
         packet_type: PacketType,
-        version: Option<Version>,
         number: u64,
     },
     /// The TLS handshake has failed.

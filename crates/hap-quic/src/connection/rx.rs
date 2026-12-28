@@ -262,7 +262,6 @@ impl<S: Streams, H: Host> Connection<S, H> {
             Err(counted) => {
                 self.tell(super::watch::Note::Undecryptable {
                     packet_type: packet.packet_type,
-                    version: packet.version,
                     number: pn,
                 });
                 self.counters.dropped_packets += 1;

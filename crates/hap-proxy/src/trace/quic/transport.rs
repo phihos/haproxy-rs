@@ -264,19 +264,18 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
             }
             Note::Undecryptable {
                 packet_type,
-                version,
                 number: pn,
             } => {
-                let (number, form) = kind(packet_type);
-                let mut text = format!(
-                    "packet decryption failed -> dropped{} pkt@0x{:x} type=0x{number:02x} {form} \
-                     pn={pn}",
+                let el = match packet_type {
+                    PacketType::Initial => 'I',
+                    PacketType::Handshake => 'H',
+                    _ => 'A',
+                };
+                let text = format!(
+                    "packet decryption failed -> dropped{} pkt@0x{:x} el={el} pn={pn}",
                     start(),
                     ids.qc() + 2
                 );
-                if let Some(version) = version {
-                    let _ = write!(text, " ver=0x{:08x}", version.wire());
-                }
                 let at = "src/quic_rx.c:1473";
                 write(shared, ids, level::ERROR, RXPKT, at, &text);
             }
