@@ -174,6 +174,12 @@ pub trait Context {
         false
     }
 
+    /// The line is one of a session which has no stream: C's fetches of a
+    /// stream give nothing there (`!smp->strm`).
+    fn without_stream(&self) -> bool {
+        false
+    }
+
     /// A fetch of HTTP is about to look for a message of its direction. C makes the stream its
     /// transaction there if it has none (`smp_prefetch_htx`).
     fn prefetches(&self) {}

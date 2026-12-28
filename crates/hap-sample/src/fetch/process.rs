@@ -33,6 +33,9 @@ macro_rules! measure {
 macro_rules! timer {
     (|$t:ident| $value:expr) => {{
         fn f(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+            if ctx.without_stream() {
+                return false;
+            }
             let value = ctx.as_log().map(|log| {
                 let $t: Timing = log.timing();
                 $value
@@ -46,6 +49,9 @@ macro_rules! timer {
 macro_rules! count {
     ($field:ident) => {{
         fn f(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+            if ctx.without_stream() {
+                return false;
+            }
             let value = ctx.as_log().map(|log| {
                 let counts: Counts = log.counts();
                 counts.$field
@@ -152,7 +158,11 @@ pub(super) const TABLE: &[Fetch] = &[
     }),
     plain("bc_be_queue", use_::L4SRV, count!(backend_queue)),
     plain("bc_srv_queue", use_::L4SRV, count!(server_queue)),
-    plain("fc.timer.handshake", use_::L4CLI, timer!(|t| t.handshake)),
+    // The one the session answers too.
+    plain("fc.timer.handshake", use_::L4CLI, |_, smp, ctx| {
+        let value = ctx.as_log().map(|log| log.timing().handshake);
+        exact(smp, value)
+    }),
     plain("fc.timer.total", use_::SSFIN, timer!(|t| t.close)),
     plain("req.timer.idle", use_::HRQHV, timer!(|t| t.idle)),
     plain("req.timer.tq", use_::HRQHV, timer!(|t| t.request)),

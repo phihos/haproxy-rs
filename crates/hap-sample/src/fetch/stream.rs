@@ -428,7 +428,15 @@ fn so_name(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     })
 }
 object!(frontend, fe_id, fe_name);
-object!(backend, be_id, be_name);
+/// The backend is the stream's: without one there is none, though `%b` of
+/// such a line names the frontend.
+fn be_id(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    !ctx.without_stream() && id(smp, ctx, |n| n.backend)
+}
+
+fn be_name(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    !ctx.without_stream() && name(smp, ctx, |n| n.backend)
+}
 object!(server, srv_id, srv_name);
 
 /// Leaves the number of units in a second (`smp_check_accept_date_unit`).
@@ -599,6 +607,9 @@ pub(super) const LATER: &[Fetch] = &[
         })
     }),
     fetch("txn.id32", NONE, None, T::Sint, U::INTRN, |_, smp, ctx| {
+        if ctx.without_stream() {
+            return false;
+        }
         let Some(number) = ctx.as_log().map(|log| log.counts().request) else {
             return false;
         };

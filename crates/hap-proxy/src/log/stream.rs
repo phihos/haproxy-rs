@@ -17,14 +17,18 @@ use hap_net::ErrorCode;
 use hap_sample::Measure;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, LogFormat, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
-use hap_sample::{Addresses, ConnectionError, Context, LocalTime, Names};
+use hap_sample::{
+    Addresses, ConnInfo, ConnectionError, Context, LocalTime, Mux, Names, ProxyValue,
+};
 use hap_tls::connection::ConnectionData;
 
 use super::profile::Event;
 use super::{Counted, DoLog, ERR, INFO, Line, Needs, Target};
+use crate::balance::info::{Asking, proxy_value};
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::Stream;
+use crate::stream::context::tcp_figure;
 
 /// The structured data of the messages the proxy writes itself.
 const NO_STRUCTURED_DATA: &[u8] = b"- ";
@@ -749,6 +753,68 @@ impl Context for Failed<'_> {
 
     fn table(&self, name: &[u8]) -> Option<Arc<Table>> {
         self.shared.tables.named(name).cloned()
+    }
+
+    fn without_stream(&self) -> bool {
+        true
+    }
+
+    fn is_local(&self, addr: std::net::IpAddr) -> Option<bool> {
+        let listener = self.shared.listeners.get(self.session.socket);
+        hap_net::is_local(listener.and_then(|l| l.netns.as_deref()), addr)
+    }
+
+    fn listener_connections(&self) -> Option<i64> {
+        let listener = self.shared.listeners.get(self.session.socket)?;
+        Some(listener.connections.load(Ordering::Relaxed).into())
+    }
+
+    fn received_proxy(&self) -> Option<bool> {
+        Some(self.session.rcvd_proxy)
+    }
+
+    fn saved_syn(&self) -> Option<Vec<u8>> {
+        self.session.probe.as_ref()?.saved_syn()
+    }
+
+    fn connection_info(&self, server: bool, what: ConnInfo) -> Option<i64> {
+        if server || self.origin == "quic-init" {
+            return None;
+        }
+        tcp_figure(self.session.probe.clone()?, what)
+    }
+
+    fn mux(&self, server: bool) -> Option<Option<Mux>> {
+        // A request which was refused had its multiplexer.
+        (!server && self.origin == "sess_error").then(|| {
+            self.session.mux.facts().map(|facts| Mux {
+                http: facts.http,
+                streams: facts.streams,
+                limit: facts.limit,
+            })
+        })
+    }
+
+    /// The backend's own figures take a stream.
+    fn proxy_value(&self, name: &[u8], what: ProxyValue) -> Option<i64> {
+        use ProxyValue as V;
+        if matches!(
+            what,
+            V::ConnectTimeout
+                | V::MaxRetries
+                | V::QueueTimeout
+                | V::ServerTimeout
+                | V::BackendTarpitTimeout
+                | V::TunnelTimeout
+        ) {
+            return None;
+        }
+        let asking = Asking {
+            shared: self.shared,
+            backend: self.session.frontend,
+            frontend: self.session.frontend,
+        };
+        proxy_value(asking, name, what)
     }
 
     fn ticks(&self) -> u32 {
