@@ -129,7 +129,12 @@ pub(super) async fn dial(
     };
     let _used = Lease::new(shared, place, key, false);
     // A source which comes from requests has been refused ([`super::target`]).
-    let options = crate::server::connect::of_server(shared, backend, server, state);
+    let mut options = crate::server::connect::of_server(shared, backend, server, state);
+    // `usesrc` with an address takes it over also here (`alloc_bind_address`).
+    let ports = state.source_ports.as_ref();
+    options.source =
+        crate::server::connect::clientless_source(Some(backend), &server.settings, ports)
+            .map_err(|_| Failed::Allocation)?;
     let limit = millis(backend.timeouts.connect).unwrap_or(DEFAULT_LIMIT);
     let deadline = Instant::now() + limit;
     let mut connecting =
