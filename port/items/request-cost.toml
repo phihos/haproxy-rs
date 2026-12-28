@@ -1,5 +1,5 @@
 title = "CPU per request: idle server connections, allocations, HTTP/2, logging"
-status = "active"
+status = "done"
 priority = 1
 depends_on = ["stream-cpu"]
 touches = ["crates/hap-proxy/src/server/idle.rs", "crates/hap-proxy/src/server/shutdown.rs", "crates/hap-proxy/src/server/mod.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-net/src/", "crates/hap-sample/src/logformat/"]
