@@ -1,5 +1,5 @@
 title = "Regular expressions: startup with many rules, dead code for patterns that cannot run"
-status = "active"
+status = "done"
 priority = 14
 depends_on = ["regex-backtracking", "maps-memory"]
 touches = ["crates/hap-sample/src/regex/", "crates/hap-sample/src/regex.rs", "crates/hap-config/src/", "crates/hap-lua/src/"]
