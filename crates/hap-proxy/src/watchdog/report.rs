@@ -205,7 +205,10 @@ fn lua_note(out: &mut String, shared: &Shared) {
 
 /// `ha_stuck_warning()`
 pub(super) fn warn(shared: &Shared, slot: &Slot, since: u64, now: u64) {
-    shared.tainted.fetch_or(BLOCKED, Ordering::Relaxed);
+    // A panic under way says it all.
+    if shared.tainted.fetch_or(BLOCKED, Ordering::Relaxed) & PANIC != 0 {
+        return;
+    }
     WARNINGS.fetch_add(1, Ordering::Relaxed);
     let thread = slot.index + 1;
     let blocked = now.saturating_sub(since) / 1_000_000;
@@ -267,7 +270,12 @@ fn system(shared: &Shared) -> String {
 /// `ha_panic()`: says all that is known of every thread and ends the process
 /// with `SIGABRT`.
 pub(crate) fn panic_now(shared: &Shared, caller: usize, stuck: Option<u64>) -> ! {
-    shared.tainted.fetch_or(PANIC, Ordering::Relaxed);
+    // Who comes second leaves the first to its dump, which ends the process.
+    if shared.tainted.fetch_or(PANIC, Ordering::Relaxed) & PANIC != 0 {
+        loop {
+            std::thread::park();
+        }
+    }
     say(&format!(
         "\nPANIC! Thread {} is about to kill the process (pid {}).\n\
          \nHAProxy info:\n  version: {}\n  features: {}\n{}",
