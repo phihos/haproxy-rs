@@ -125,3 +125,12 @@ runs for a configuration.
 `uploads.py <binary>` sends numbered bodies around the size of a buffer, in one piece or split, through every filter
 to an HTTP/1 and an HTTP/2 server and lists each which does not arrive as it was sent. Run it for both binaries after
 any change of who reads the body: a proxy whose filters look at no body takes another path than one without filters.
+
+## Reading what differs in the random cases
+
+- A `forward` script shows C's sending: one run of `process_stream` sends at most twice, the third time it wakes
+  itself instead (`sc_sync_send`, `include/haproxy/sc_strm.h`). So `msg:output()` is 6 every third call, and behind a
+  forwarded part comes one more round of `forward=0`. Ours writes each time: a known difference.
+- To tell timing from behaviour, copy this directory and lengthen `time.sleep(0.02)` in the copy's
+  `random_filters.py`. It slows the client's pieces too, so read server timeouts there with care.
+- `side.py` keeps a command's result: after a new build use a new result directory.
