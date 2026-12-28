@@ -1,5 +1,5 @@
 title = "show fd of connections without a stream, show tasks and dumps, the rest"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["show-sess-rest"]
 touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/watchdog/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/checks/"]
