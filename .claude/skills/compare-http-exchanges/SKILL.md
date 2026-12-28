@@ -376,6 +376,10 @@ after a change of files is not yet the change's doing.
 `scripts/icount.py` counts the same with callgrind for one proxy before an origin of its own, without pipelining, and
 says which functions and which callers the instructions are (`sum`). What it has found:
 
+- Whose instructions they are: `scripts/attribute.py DUMP N` reads the dump of an `icount.py ... ir N OUT` of a release
+  build with symbols and splits it into tokio and mio by part, our crates, memcpy and the allocator, counting inlined
+  code for the file it was written in; with calls per request of epoll_wait, task polls, wakes, spawns, timers, malloc,
+  memcpy and `clock_gettime`, and who makes them.
 - Instructions are not time. Zeroing and copying count a byte each, and the CPU time of one binary still varies by a
   fifth with the load: keep a change for its instruction count, then time the whole with the builds in turn.
 - A future is copied whole when it is made and moved, also the part of it nothing has written yet: 30 kB twice for each
