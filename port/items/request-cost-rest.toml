@@ -1,5 +1,5 @@
 title = "CPU and latency per request, second half: from 1.44 times C to 1.2"
-status = "active"
+status = "done"
 priority = 1
 depends_on = ["request-cost"]
 touches = ["crates/hap-http/src/message/", "crates/hap-http/src/h1/", "crates/hap-proxy/src/server/shutdown.rs", "crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/clock.rs", "crates/hap-sample/src/"]
