@@ -325,15 +325,18 @@ async fn exchange(
     Ok((conn, demux, output))
 }
 
-/// A GOAWAY if it is due one, and the end, which is no reset.
+/// A GOAWAY if it is due one, and the end, which is no reset. One whose
+/// SETTINGS never came says no goodbye and is left to be reset.
 async fn give_up(transport: &mut Transport, conn: &mut Conn) {
-    // One whose SETTINGS never came says no goodbye.
+    let never_greeted = conn.phase == Phase::Failed;
     if conn.phase == Phase::Error {
         conn.goaway();
     }
     let last = std::mem::take(&mut conn.out);
     drop(transport.write_all(&last).await);
-    drop(transport.shutdown().await);
+    if !never_greeted {
+        drop(transport.shutdown().await);
+    }
 }
 
 /// How many of the bytes received come before the first request.
