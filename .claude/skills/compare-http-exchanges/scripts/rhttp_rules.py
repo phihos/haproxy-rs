@@ -27,7 +27,8 @@ core.register_service("svc", "http", function(applet)
 end)
 core.register_service("tsvc", "tcp", function(applet) applet:send("x") end)
 '''
-FMT = '"%ST %tsc %B %U %f %b/%s rc=%rc %[var(txn.note)] %[var(sess.n)] %{+Q}r"'
+# `%bi:%bp` of a reversed connection tells whether something asked for `dst` before the attach.
+FMT = '"%ST %tsc %B %U %f %b/%s rc=%rc %[var(txn.note)] %[var(sess.n)] bi=%bi:%bp %{+Q}r"'
 def req(p, method="GET", path="/x", body=b"", headers=""):
     try:
         s=socket.create_connection(('127.0.0.1',p)); s.settimeout(6)
@@ -117,6 +118,13 @@ EDGE = {
  "e-delay": ("tcp-request inspect-delay 500ms\n    tcp-request content accept if WAIT_END", ""),
  "e-back-lua": ("", "http-request lua.note\n    http-response lua.note"),
  "e-back-content": ("", "tcp-request content set-var(txn.note) be_name\n    tcp-response content set-var(sess.n) res.ver"),
+ "e-dst": ("tcp-request session set-var(sess.n) dst", ""),
+ "e-dst-port": ("tcp-request connection set-var(sess.n) dst_port", ""),
+ "e-fc-dst": ("tcp-request session set-var(sess.n) fc_dst", ""),
+ "e-dst-local": ("tcp-request session accept if { dst_is_local }", ""),
+ "e-dst-unasked": ("tcp-request session accept if { src 10.0.0.0/8 } { dst 10.0.0.1 }", ""),
+ "e-set-dst": ("tcp-request session set-dst ipv4(10.1.2.3)", ""),
+ "e-set-src": ("tcp-request session set-src ipv4(10.1.2.3)", ""),
  "e-back-fetch": ("", "http-response set-header x-b %[bc_src]-%[bc_dst]-%[bc_reused]-%[srv_name]\n    http-request set-var(txn.note) lua.who"),
 }
 ours=os.path.abspath(sys.argv[1])

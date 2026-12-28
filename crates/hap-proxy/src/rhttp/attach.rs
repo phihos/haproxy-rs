@@ -96,10 +96,12 @@ pub(crate) fn attached(
     let ends = &session.connection;
     // C has the address the client came to only if something asked for it
     // before this (`conn_get_dst`), which a PROXY protocol header answers.
-    let local = session
-        .rcvd_proxy
-        .then(|| address(ends.destination))
-        .flatten();
+    // Else the source is what nothing fills in for such a server.
+    let local = if session.rcvd_proxy || session.private.local_asked() {
+        address(ends.destination)
+    } else {
+        Some(LogAddress::Unspecified)
+    };
     lease.log_addresses = (local, address(ends.source));
     lease.tls = session.tls.as_deref().map(|data| Arc::new(data.clone()));
     lease.probe = Some(transport.probe());

@@ -11,6 +11,8 @@ struct Stream {
     timing: Timing,
     early: bool,
     unix: bool,
+    /// The server's source was never filled in.
+    unfilled: bool,
     captures: Vec<Option<Vec<u8>>>,
 }
 
@@ -30,6 +32,7 @@ impl Default for Stream {
             },
             early: false,
             unix: false,
+            unfilled: false,
             captures: Vec::new(),
         }
     }
@@ -49,6 +52,7 @@ impl LogContext for Stream {
         let server: SocketAddr = "192.168.1.2:8080".parse().ok()?;
         match end {
             _ if self.unix => Some(LogAddress::Unix),
+            Endpoint::Backend if self.unfilled => Some(LogAddress::Unspecified),
             Endpoint::Client => self.client().source.map(LogAddress::Ip),
             Endpoint::Frontend => self.client().destination.map(LogAddress::Ip),
             _ => Some(LogAddress::Ip(server)),
@@ -159,6 +163,18 @@ fn connections() {
     assert_eq!(render("%ci:%cp %si:%sp", &mut unix, 1024), "unix:0 unix:0");
     // there is no address to write in hexadecimal: the line ends
     assert_eq!(render("a %{+X}ci b", &mut unix, 1024), "a ");
+}
+
+#[test]
+fn unfilled_addresses() {
+    let mut reversed = Stream {
+        unfilled: true,
+        ..Stream::default()
+    };
+    assert_eq!(
+        render("%bi:%bp %si:%sp", &mut reversed, 1024),
+        "-:0 192.168.1.2:8080"
+    );
 }
 
 #[test]

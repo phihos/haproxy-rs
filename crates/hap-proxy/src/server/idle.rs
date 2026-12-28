@@ -716,6 +716,8 @@ pub struct Owned {
     connections: Vec<Own>,
     /// Those which have streams, and take more while they have room.
     busy: Vec<Rc<Server>>,
+    /// The address the client came to has been asked for (`conn->dst`).
+    local_asked: bool,
 }
 
 impl Owned {
@@ -752,6 +754,15 @@ impl From<Rc<RefCell<Owned>>> for Private {
 impl Private {
     pub fn weak(&self) -> Weak<RefCell<Owned>> {
         Rc::downgrade(&self.0)
+    }
+
+    /// Notes that something has looked at where the client came to.
+    pub fn ask_local(&self) {
+        self.0.borrow_mut().local_asked = true;
+    }
+
+    pub fn local_asked(&self) -> bool {
+        self.0.borrow().local_asked
     }
 
     /// Keeps a connection with streams on the session's list.

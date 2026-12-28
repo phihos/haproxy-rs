@@ -11,6 +11,8 @@ pub enum LogAddress {
     Ip(SocketAddr),
     /// A UNIX socket, named or abstract.
     Unix,
+    /// An address which was never filled in (`AF_UNSPEC`): no IP, port 0.
+    Unspecified,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

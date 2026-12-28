@@ -322,10 +322,12 @@ fn src_port(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn dst(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    ctx.asks_destination();
     address(smp, ctx.client().destination)
 }
 
 fn dst_port(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    ctx.asks_destination();
     port(smp, ctx.client().destination)
 }
 
@@ -338,10 +340,12 @@ fn fc_src_port(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn fc_dst(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    ctx.asks_destination();
     address(smp, ctx.connection().destination)
 }
 
 fn fc_dst_port(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
+    ctx.asks_destination();
     port(smp, ctx.connection().destination)
 }
 
@@ -652,10 +656,12 @@ pub(super) const LATER: &[Fetch] = &[
         port(smp, ctx.server_connection().and_then(|c| c.source))
     }),
     fetch("dst_is_local", NONE, None, T::Bool, U::L4CLI, |_, smp, ctx| {
+        ctx.asks_destination();
         let addr = ctx.client().destination;
         local(smp, ctx, addr)
     }),
     fetch("fc_dst_is_local", NONE, None, T::Bool, U::L4CLI, |_, smp, ctx| {
+        ctx.asks_destination();
         let addr = ctx.connection().destination;
         local(smp, ctx, addr)
     }),

@@ -27,6 +27,9 @@ fn ip(line: &mut Line, address: Option<LogAddress>) -> Written {
         // there are no bytes to write in hexadecimal
         Some(LogAddress::Unix) if line.has(options::HEXA) => Err(Full),
         Some(LogAddress::Unix) => line.string(Some(b"unix")),
+        // C: lf_ip: no family, no bytes; its text is empty.
+        Some(LogAddress::Unspecified) if line.has(options::HEXA) => Err(Full),
+        Some(LogAddress::Unspecified) => line.bytes(b""),
     }
 }
 
@@ -296,6 +299,7 @@ impl Builder {
                     Some(LogAddress::Unix) => {
                         line.int(ctx.names().listener.map_or(0, |(_, id)| id))
                     }
+                    Some(LogAddress::Unspecified) => port(line, 0),
                 }
             }
             Field::BackendPort | Field::ServerPort => {
@@ -307,7 +311,7 @@ impl Builder {
                 match ctx.log_address(end) {
                     None => line.bytes(b""),
                     Some(LogAddress::Ip(a)) => port(line, a.port()),
-                    Some(LogAddress::Unix) => port(line, 0),
+                    Some(LogAddress::Unix | LogAddress::Unspecified) => port(line, 0),
                 }
             }
             Field::Date

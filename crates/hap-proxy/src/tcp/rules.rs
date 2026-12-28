@@ -402,6 +402,12 @@ pub fn set_address_from(target: &mut dyn Target, part: AddressPart, value: &Expr
         AddressPart::SourcePort | AddressPart::DestinationPort => SmpType::Sint,
     };
     if let Some(sample) = value.fetch_as(options, kind, target) {
+        if matches!(
+            part,
+            AddressPart::Destination | AddressPart::DestinationPort
+        ) {
+            target.asks_destination();
+        }
         set_address(target.client_mut(), part, &sample.data);
     }
 }

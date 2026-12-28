@@ -209,6 +209,10 @@ pub trait Context {
 
     fn set_no_credentials(&mut self) {}
 
+    /// A fetch or an action is about to look at where the client came to, which C asks the
+    /// system for only then (`conn_get_dst`) and keeps.
+    fn asks_destination(&self) {}
+
     /// The addresses of the client connection.
     fn client(&self) -> Addresses {
         Addresses::default()

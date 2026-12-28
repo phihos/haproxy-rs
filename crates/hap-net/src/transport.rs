@@ -457,6 +457,9 @@ impl Transport {
         if !self.inet {
             return false;
         }
+        // C: tcp_exec_action_silent_drop: what has arrived is acknowledged at
+        // once, so that the peer does not send it again to a closed socket.
+        let _ = sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_QUICKACK, 1);
         if ttl == 0 && sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_REPAIR, 1).is_ok() {
             self.linger_risk = false;
             return true;

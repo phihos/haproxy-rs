@@ -275,7 +275,10 @@ impl hap_sample::Context for Stream<'_> {
 
     fn request_version(&self) -> Option<&[u8]> {
         // At the accept the request has not been looked at.
-        let seen = self.client_version.as_ref().filter(|_| !self.record.accepting);
+        let seen = self
+            .client_version
+            .as_ref()
+            .filter(|_| !self.record.accepting);
         seen.map(Text::as_slice)
     }
 
@@ -396,6 +399,13 @@ impl hap_sample::Context for Stream<'_> {
     fn priority(&self) -> Option<(i64, i64)> {
         let (class, offset) = self.record.priority;
         Some((class.into(), offset.into()))
+    }
+
+    fn asks_destination(&self) {
+        // Only `attach-srv` minds, and its rules run for the session.
+        if self.session_rules {
+            self.session.private.ask_local();
+        }
     }
 
     fn client(&self) -> Addresses {

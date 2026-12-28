@@ -968,7 +968,13 @@ fn unmade(mut stream: Stream<'_>, handshaken: bool) {
         .is_some_and(|p| p.total(Side::Client) > 0)
         .then(hap_net::ResetDropped::new);
     if handshaken {
-        log::handshake_error(&stream.shared, stream.session, hap_net::ErrorCode::None, None, None);
+        log::handshake_error(
+            &stream.shared,
+            stream.session,
+            hap_net::ErrorCode::None,
+            None,
+            None,
+        );
     }
     drop(stream);
     drop(reset);
