@@ -161,16 +161,9 @@ pub(super) struct Changes(Arc<Mutex<Vec<Change>>>, Arc<Mutex<Vec<usize>>>);
 impl Changes {
     pub(super) fn apply(&self, sections: &mut Proxies) {
         let proxies = &mut sections.list;
-        // A proxy stopped before it listens is never checked.
         for &at in lock(&self.1).iter() {
-            let proxy = &mut proxies[at];
-            if sections.stopped.contains(&at) {
-                continue;
-            }
-            sections.stopped.push(at);
-            for server in &mut proxy.servers {
-                server.settings.check.enabled = false;
-                server.settings.agent.enabled = false;
+            if !sections.stopped.contains(&at) {
+                sections.stopped.push(at);
             }
         }
         for ((proxy, server), changed) in lock(&self.0).drain(..) {

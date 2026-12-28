@@ -1,0 +1,16 @@
+local b = core.backends["b"]
+local s = b.servers["s"]
+s:set_drain()
+s:check_force_down()
+s:check_force_down()
+s:check_force_nolb()
+s:set_maxconn("x")
+s:set_addr("127.0.0.2", "81")
+s:set_addr("nohost")
+s:set_weight("300")
+b.servers["off"]:check_force_down()
+b.servers["spare"]:check_force_down()
+b.servers["follower"]:check_force_down()
+core.frontends["a"]:stop()
+core.frontends["a"]:stop()
+core.backends["b"]:stop()

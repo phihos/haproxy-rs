@@ -430,6 +430,14 @@ fn check_all(
         }
         health::resolve(proxies, &surroundings, diag);
     }
+    // The servers of a proxy a script has stopped are never checked, which what follows them is not
+    // told of (`PR_FL_STOPPED`).
+    for &at in &proxies.stopped {
+        for server in &mut proxies.list[at].servers {
+            server.settings.check.enabled = false;
+            server.settings.agent.enabled = false;
+        }
+    }
     attach_pages(proxies);
     mark_referred(&mut proxies.list, declared);
     status | acme
