@@ -717,8 +717,12 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
             lease.late = connection.late.clone();
         }
         if let Some(error) = opening.unmade {
-            stream.count_unbegun(before, server::Failure::of_unbegun(error));
+            let failure = server::Failure::of_unbegun(error);
+            stream.count_unbegun(before, failure);
             server::connect::report(shared, backend, error);
+            if failure == server::Failure::Unreached {
+                stream.server_conn = Some(server::ServerConn::unbegun(error.code()));
+            }
         }
         let failure = match opened {
             Ok(mut transport) => {

@@ -464,7 +464,7 @@ impl hap_sample::Context for Stream<'_> {
                 ServerMux::H2(..) => Some(MuxKind::H2),
                 ServerMux::Fcgi(..) => Some(MuxKind::Fcgi),
                 ServerMux::Quic(..) => Some(quic(connection.probe.is_some())),
-                ServerMux::None | ServerMux::Raw => None,
+                ServerMux::None | ServerMux::Raw | ServerMux::Unbegun => None,
             };
         }
         if self.session_rules || self.pipe.is_some() {

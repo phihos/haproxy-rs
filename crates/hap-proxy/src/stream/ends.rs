@@ -111,13 +111,17 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         .as_ref()
         .map(|p| p.events())
         .unwrap_or_default();
-    let unreached = outline.termination == *b"SC";
+    let unreached = matches!(&outline.termination, b"SC" | b"sC");
     // A client which was gone before the stream was made gives it up before
     // the server has anything of it.
     let connected = server.is_some() && !unreached && !stream.client_left;
 
     let mut ends = stream.ends;
-    ends.refused = unreached;
+    // Without a server to ask there was no connection to say anything of.
+    let tried = server.map_or(stream.record.failure.is_some(), |c| {
+        !matches!(c.mux, ServerMux::Unbegun)
+    });
+    ends.refused = outline.termination == *b"SC" && tried;
     // Before anything else: what its own connection tells the stream.
     let h2 = match server.map(|c| &c.mux) {
         Some(ServerMux::H2(link, sid, _, left)) if connected && !outline.tcp => {
@@ -222,7 +226,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             }
             client(Place::Stream, seen, &mut ends);
         }
-        if timeout {
+        if timeout && !unreached {
             ends.stream
                 .report(Place::Stream, cause == b's', event::TIMEOUT);
         }
@@ -365,8 +369,8 @@ fn conclude_tcp(
     connected: bool,
 ) {
     let [cause, _] = outline.termination;
-    let unreached = outline.termination == *b"SC";
-    let timeout = matches!(cause, b'c' | b's');
+    let unreached = matches!(&outline.termination, b"SC" | b"sC");
+    let timeout = matches!(cause, b'c' | b's') && outline.termination != *b"sC";
     let mut stream = |server: bool, event: u8| ends.stream.report(Place::Stream, server, event);
     let mut client_mux = TermLog::default();
     let mut server_mux = TermLog::default();
@@ -472,8 +476,8 @@ pub(super) fn places(stream: &Stream<'_>) -> [Option<TermLog>; 7] {
         Some(ends.stream),
         Some(ends.server_endpoint),
         server_socket
-            .is_some()
-            .then_some(server_mux.unwrap_or(ends.server_mux)),
+            .filter(|_| !server.is_some_and(|c| matches!(c.mux, ServerMux::Unbegun)))
+            .map(|_| server_mux.unwrap_or(ends.server_mux)),
         server_socket,
     ]
 }

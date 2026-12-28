@@ -24,3 +24,7 @@ The reference's answers shift with timing for a client which closes at once afte
 
 `h2tls.py` with `h2c.py` does the same for HTTP/2, TLS and PROXY protocol lines; make `s.pem` beside them with
 `openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=a`.
+
+`scripts/noserver.py` (streams which get no connection) and `scripts/cli_ends.py` (streams ended by the CLI and by a
+soft stop) print what differs from the reference. A server which has not been connected to shows three ways: no
+attempt `-,-` (server mux, socket), `connect()` failing at once `-,` with `bc_err`, refused `,F7`.

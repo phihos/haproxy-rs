@@ -92,6 +92,18 @@ pub struct ServerConn {
 }
 
 impl ServerConn {
+    /// What is left of a connection which could not be begun.
+    pub(crate) fn unbegun(error: ErrorCode) -> Self {
+        Self {
+            glitches: None,
+            mux: ServerMux::Unbegun,
+            probe: None,
+            tls: None,
+            error: Some(error),
+            late: None,
+        }
+    }
+
     /// What `ssl_bc_*` and `ssl_s_*` read.
     pub(crate) fn tls(&self) -> Option<&Arc<ConnectionData>> {
         let ended = self.late.as_ref().and_then(|late| late.end.get());
@@ -154,6 +166,9 @@ pub(crate) enum ServerMux {
     Fcgi(crate::fcgi::Link, Rc<Cell<u32>>),
     /// `mode tcp`
     Raw,
+    /// `connect()` itself has failed: C keeps the connection, with its error
+    /// and no multiplexer.
+    Unbegun,
 }
 
 impl ServerMux {
@@ -179,6 +194,7 @@ impl ServerMux {
             }
             ServerMux::Fcgi(link, id) => Some(crate::fcgi::facts(link, id.get())),
             ServerMux::Raw => Some(MuxFacts::raw()),
+            ServerMux::Unbegun => None,
         }
     }
 }
@@ -192,6 +208,7 @@ impl std::fmt::Debug for ServerMux {
             ServerMux::Quic(..) => "Quic",
             ServerMux::Fcgi(..) => "FCGI",
             ServerMux::Raw => "Raw",
+            ServerMux::Unbegun => "Unbegun",
         })
     }
 }

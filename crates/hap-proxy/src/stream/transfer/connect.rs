@@ -364,6 +364,9 @@ pub(super) async fn connected<C: Client>(
                     Address::V6(ip) => LogAddress::Ip((ip, lease_port).into()),
                     _ => LogAddress::Unix,
                 });
+                if failure == server::Failure::Unreached {
+                    stream.server_conn = Some(server::ServerConn::unbegun(error.code()));
+                }
                 return connect_failed(stream, client, failure).await;
             }
         };
@@ -489,6 +492,9 @@ pub(super) async fn connected<C: Client>(
             if let Some(error) = opening.unmade {
                 stream.count_unbegun(before, failure);
                 server::connect::report(&shared, backend, error);
+                if failure == server::Failure::Unreached {
+                    stream.server_conn = Some(server::ServerConn::unbegun(error.code()));
+                }
             }
             // C installs HTTP/1 on a connection before it is made, unless a
             // handshake has to say what it speaks.
