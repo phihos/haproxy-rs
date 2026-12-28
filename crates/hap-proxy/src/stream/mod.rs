@@ -44,6 +44,7 @@ pub(crate) mod queue;
 pub(crate) mod registry;
 mod service;
 mod timeouts;
+mod timing;
 mod transfer;
 mod tunnel;
 mod upstream;
@@ -228,6 +229,8 @@ pub struct Stream<'a> {
     pub(crate) bc_tos: Option<u8>,
     /// Told when a change of a server's state ends the stream.
     pub(crate) kill: Arc<crate::server::shutdown::Kill>,
+    /// What `profiling.tasks on` measures of the task.
+    pub(crate) timing: Option<Arc<timing::Timing>>,
     /// The slot it has of its server.
     slot: Option<queue::Slot>,
     /// The proxy has denied or could not rewrite the response, which is no
@@ -385,6 +388,7 @@ impl<'a> Stream<'a> {
             bc_mark: None,
             bc_tos: None,
             kill: Arc::default(),
+            timing: None,
             slot: None,
             response_refused: false,
             persist: persistence::Transaction::default(),
@@ -559,12 +563,20 @@ impl<'a> Stream<'a> {
         self.message_vars = message_vars;
     }
 
+    /// Starts to time the task if tasks are profiled, and gives the timer.
+    pub(crate) fn timed(&mut self) -> Option<Arc<timing::Timing>> {
+        let on = self.shared.profiled.load(Ordering::Relaxed);
+        self.timing = on.then(timing::Timing::new);
+        self.timing.clone()
+    }
+
     /// The figures of the stream's task. Without profiling of tasks C does
     /// not time them.
     pub(crate) fn measure_task(&self, what: Measure) -> Option<i64> {
         match what {
             Measure::CpuCalls => Some(self.kill.calls().into()),
-            Measure::CpuTime | Measure::Latency => Some(0),
+            Measure::CpuTime => Some(self.timing.as_ref().map_or(0, |t| t.cpu() as i64)),
+            Measure::Latency => Some(self.timing.as_ref().map_or(0, |t| t.latency() as i64)),
             _ => self.shared.measure(what),
         }
     }
@@ -610,12 +622,13 @@ impl<'a> Stream<'a> {
             log::accepted(&mut self);
         }
         let kill = self.kill.clone();
+        let timing = self.timed();
         // A server's connection which goes with a stream that is ended is
         // reset (`SC_FL_NOLINGER`).
         let mut reset = None;
         let ran = {
             let mut served = std::pin::pin!(phases::run(&mut self, client));
-            let ran = counted(&kill, async {
+            let ran = counted(&kill, timing, async {
                 tokio::select! {
                     outcome = &mut served => Ok(outcome),
                     cause = kill.told() => Err(cause),
@@ -704,11 +717,18 @@ fn method_number(method: &[u8]) -> u8 {
 }
 
 /// Runs `task`, counting how often it is run.
-pub(crate) async fn counted<F: Future>(kill: &Kill, task: F) -> F::Output {
+pub(crate) async fn counted<F: Future>(
+    kill: &Kill,
+    timing: Option<Arc<timing::Timing>>,
+    task: F,
+) -> F::Output {
     let mut task = std::pin::pin!(task);
     std::future::poll_fn(|context| {
         kill.ran();
-        task.as_mut().poll(context)
+        match &timing {
+            None => task.as_mut().poll(context),
+            Some(timing) => timing.run(context, |context| task.as_mut().poll(context)),
+        }
     })
     .await
 }

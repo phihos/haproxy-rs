@@ -204,8 +204,9 @@ fn log(client: &mut Client, args: &Args<'_>) -> Answer {
     Ok(Reply::Silent)
 }
 
-/// `set profiling`, `show profiling`. There are no tasks to measure and no
-/// pools, so what is measured stays empty; the states are those of C.
+/// `set profiling`, `show profiling`. There are no functions of tasks and no
+/// pools to list, so the tables stay empty; the states are those of C, and the
+/// streams are timed while tasks are profiled.
 #[derive(Debug)]
 pub(crate) struct Measured {
     tasks: TaskProfiling,
@@ -260,6 +261,8 @@ fn set_profiling(client: &mut Client, args: &Args<'_>) -> Answer {
         }
         at += 1;
     }
+    let on = client.shared.profiling.lock().tasks() == TaskProfiling::On;
+    client.shared.profiled.store(on, Ordering::Relaxed);
     if at == 3 || !args.get(at).is_empty() {
         return Ok(error(WHAT));
     }

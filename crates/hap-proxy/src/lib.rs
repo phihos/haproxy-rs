@@ -501,6 +501,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         debug_commands: AtomicU32::new(0),
         server_removals: AtomicU64::new(0),
         streams: stream::registry::Registry::new(threads.len()),
+        profiled: (global.profiling.tasks == hap_config::global::TaskProfiling::On).into(),
         profiling: Mutex::new(cli::debug::Measured::new(global.profiling.tasks)),
         var_limits,
         env: std::mem::take(&mut setup.env),
