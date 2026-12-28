@@ -196,3 +196,10 @@ second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT s
 - `show quic`: replace addresses, IDs and pointers before comparing; `fd=`, `cwnd`, `sentbytes` differ by nature.
   Compare `show stat` twice with the reference first: `quic_sent_pkt`, `quic_retry_*` and
   `quic_transp_err_*` vary from run to run.
+
+- `runtime/hq.py CLIENT SERVER`: `hq-interop` between two proxies; the bind line wants `tune.quic.interop fe`
+  behind `expose-experimental-directives`. `runtime/qmux_figures.py CLIENT SERVER`: clear QMux (`proto qmux` on both
+  lines) through a byte-counting tap.
+- A status at the client of a proxy pair can be a race of equal timeouts on the two sides: give them different ones
+  before reading a difference as ours. A temporary `eprintln!` where a `SendError` is made, printing what the mux
+  waits for (stream, connection, window), found in minutes what status counts did not.
