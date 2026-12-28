@@ -191,6 +191,7 @@ enum Step {
 struct Scratch {
     frames: Vec<Frame>,
     trail: Vec<(u32, (usize, usize))>,
+    groups: Vec<(usize, usize)>,
 }
 
 /// The longest lists which are kept.
@@ -1705,8 +1706,13 @@ impl Program {
         }
         // As the library lays its frames out.
         let frame = 128 + 16 * u64::from(self.groups);
-        let groups = vec![UNSET; self.groups as usize + 1];
-        let Scratch { frames, trail } = SCRATCH.take();
+        let Scratch {
+            frames,
+            trail,
+            mut groups,
+        } = SCRATCH.take();
+        groups.clear();
+        groups.resize(self.groups as usize + 1, UNSET);
         let mut machine = Machine {
             program: self,
             subject,
@@ -1741,28 +1747,36 @@ impl Program {
             ignore_skip_args: 0,
             end: subject.len(),
         };
-        let outcome = machine.search();
-        let (mut frames, mut trail) = (machine.frames, machine.trail);
-        if frames.capacity() <= MOST_KEPT && trail.capacity() <= MOST_KEPT {
+        let found = match machine.search() {
+            Ok(Some(_)) => Some(Some((machine.state.start_match, machine.state.pos))),
+            _ if machine.spent => None,
+            _ => Some(None),
+        };
+        let top = machine.state.top;
+        let (mut frames, mut trail, mut groups) = (machine.frames, machine.trail, machine.groups);
+        let kept = match found {
+            // The groups are what a match is made of.
+            Some(Some(_)) => std::mem::take(&mut groups),
+            _ => Vec::new(),
+        };
+        if frames.capacity() <= MOST_KEPT
+            && trail.capacity() <= MOST_KEPT
+            && groups.capacity() <= MOST_KEPT
+        {
             frames.clear();
             trail.clear();
-            SCRATCH.set(Scratch { frames, trail });
+            SCRATCH.set(Scratch {
+                frames,
+                trail,
+                groups,
+            });
         }
-        match outcome {
-            Ok(Some(_)) => {}
-            _ if machine.spent => return None,
-            _ => return Some(None),
-        }
-        let State {
-            start_match,
-            pos,
-            top,
-            ..
-        } = machine.state;
-        Some(Some(Matched {
-            whole: (start_match, pos),
-            groups: machine.groups,
-            top,
-        }))
+        found.map(|whole| {
+            whole.map(|whole| Matched {
+                whole,
+                groups: kept,
+                top,
+            })
+        })
     }
 }

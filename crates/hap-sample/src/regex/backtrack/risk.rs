@@ -18,6 +18,9 @@ pub(super) struct Choices {
     /// The most frames one way through the pattern makes: a group and a verb
     /// make one each, whether there is a choice or not.
     frames: u32,
+    /// The shortest subject for which a limit could end a search, which every
+    /// search asks for.
+    from: usize,
 }
 
 impl Choices {
@@ -59,6 +62,18 @@ impl Choices {
         found.frames = found
             .frames
             .saturating_add(u32::try_from(found.ways.len()).unwrap_or(NONE));
+        // What holds for a length holds for all longer ones.
+        let (mut low, mut high) = (0, NONE as usize);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if found.reach(middle) {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        found.from = if found.reach(low) { low } else { usize::MAX };
+        found.ways = Vec::new();
         found
     }
 
@@ -79,6 +94,6 @@ impl Choices {
 impl Program {
     /// Whether a limit could end a search of `length` bytes.
     pub(in super::super) fn may_give_up(&self, length: usize) -> bool {
-        self.choices.reach(length)
+        length >= self.choices.from
     }
 }
