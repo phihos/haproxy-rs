@@ -103,3 +103,5 @@ implementer; ask for figures of CPU then, too: one system call at each wake-up h
 
 Every ten merges, or after a refused merge whose test passes when repeated, run `race_sweep.py`: the gates repeat a failing test and so hide one which fails now and then. The first sweep (27 December, 8 rounds, 6 minutes) found four tests, all of which fail as often with C.
 A gate which refuses finished work for its time limit is to be profiled at the second refusal, not repeated: five hand-ins, 5 to 15 minutes each, went to strictness cases which waited for our joining of Lua strings.
+28 December, after stream-cpu, quic-last, regex-rest and socket-takeover: calls longer than two minutes are down from half of the time to a tenth, items take 1.5 to 2.5 hours. A cause
+which a report names as not confirmed is worth sending back while the context is there: both of socket-takeover's were other ones than named, and small.

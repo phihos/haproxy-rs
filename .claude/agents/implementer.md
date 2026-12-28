@@ -48,8 +48,11 @@ only the CPU it may burn there is not.
   does not end is a bug to find, not a timeout to wait for.
 - Compare and load test with `target/debug` (opt-level 1), which the gates build anyway. The debug binary
   needs about half as much CPU again per request as an optimised one, so do not judge speed by it, and let load tests that look for rare faults
-  run half as long again (or on a release build): they get fewer requests done in the same time. A release build compiles all dependencies a second time: at most
+  run half as long again (or on a release build): they get fewer requests done in the same time. To compare two builds of ours use
+  `cargo build --profile quick` (2 minutes after an edit, a release takes 7); figures against the reference need `--release`: at most
   one per item, only to measure speed.
+- What a proxy does when a server fails depends on whether its connection was reused: compare a failure on a fresh connection and,
+  behind a successful request, on a kept one.
 - Correct first, then fast: measure speed once, fix what is cheap, name the factor and hand in.
 - Configuration parsing is exactly as strict as C's: same warnings and errors, same order, line and exit code; neither more
   lenient nor stricter. Run the groups you work on before you finish:
