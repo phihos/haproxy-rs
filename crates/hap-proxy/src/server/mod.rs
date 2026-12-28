@@ -98,8 +98,19 @@ impl ServerConn {
         ended.map(|ended| &ended.data).or(self.tls.as_ref())
     }
 
-    /// `conn->err_code`
+    /// `conn->err_code`: of a connection which was made without one, what
+    /// its socket has said since.
     pub(crate) fn error_code(&self) -> Option<ErrorCode> {
+        let made = self.made_error_code();
+        if made == Some(ErrorCode::None)
+            && let Some(errno) = self.probe.as_ref().and_then(hap_net::Probe::errno)
+        {
+            return Some(ErrorCode::from_errno(errno));
+        }
+        made
+    }
+
+    fn made_error_code(&self) -> Option<ErrorCode> {
         let Some(late) = &self.late else {
             return self.error;
         };

@@ -40,6 +40,13 @@ pub enum Reason {
     WrongVersionNumber,
     DataLengthTooLong,
     UnsupportedProtocol,
+    /// What OpenSSL cannot write a ClientHello without.
+    NoCiphers,
+    NoGroups,
+    NoSignatures,
+    NoKeyShare,
+    /// One of those a message which cannot be taken gets, with its text.
+    Said(u32, &'static str),
 }
 
 impl Reason {
@@ -49,6 +56,13 @@ impl Reason {
         // A record starts with its type and a version of major 3.
         if received.len() >= 3 && received[1] != 3 {
             return Some(Reason::WrongVersionNumber);
+        }
+        // An alert of a level there is not.
+        if let Error::AlertReceived(_) = error
+            && let [21, _, _, _, _, level, ..] = received
+            && !matches!(level, 1 | 2)
+        {
+            return Some(Reason::Said(0xf6, "unknown alert type"));
         }
         Some(match error {
             Error::AlertReceived(alert) => Reason::Alert(u8::from(*alert)),
@@ -60,7 +74,10 @@ impl Reason {
                 PeerIncompatible::ServerTlsVersionIsDisabledByOurConfig
                 | PeerIncompatible::ServerDoesNotSupportTls12Or13,
             ) => Reason::UnsupportedProtocol,
-            _ => return None,
+            _ => {
+                let (number, text) = super::reasons::of(error, received)?;
+                Reason::Said(number, text)
+            }
         })
     }
 
@@ -72,6 +89,11 @@ impl Reason {
             Reason::WrongVersionNumber => 0x10b,
             Reason::DataLengthTooLong => 0x92,
             Reason::UnsupportedProtocol => 0x102,
+            Reason::NoCiphers => 0xb5,
+            Reason::NoGroups => 0x127,
+            Reason::NoSignatures => 0x76,
+            Reason::NoKeyShare => 0x65,
+            Reason::Said(number, _) => number,
         }
     }
 
@@ -106,7 +128,8 @@ impl Connect {
         let tls13 = match &answer {
             Some(answer) => answer.version == TLS13,
             // Before the ClientHello, the highest version there is.
-            None => offered.is_none_or(|h| {
+            None if offered.is_none() => !self.no_tls13,
+            None => offered.is_some_and(|h| {
                 hello::capture(h, usize::from(u16::MAX))
                     .is_some_and(|c| c.supported_versions.chunks_exact(2).any(|v| v == [3, 4]))
             }),

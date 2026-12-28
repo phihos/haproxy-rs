@@ -500,14 +500,19 @@ impl Transport {
         more: bool,
     ) -> Poll<io::Result<usize>> {
         let sent = if let Some(tls) = &mut self.tls {
-            ready!(tls.poll_write(cx, &self.io, buf, more))?
+            let written = ready!(tls.poll_write(cx, &self.io, buf, more));
+            if let Err(error) = &written {
+                self.keep_errno(error);
+            }
+            written?
         } else {
             let flags = libc::MSG_NOSIGNAL | if more { libc::MSG_MORE } else { 0 };
             loop {
                 let mut guard = ready!(self.io.poll_write_ready(cx))?;
                 match guard.try_io(|io| io.get_ref().send_with_flags(buf, flags)) {
                     Ok(result) => {
-                        if result.is_err() {
+                        if let Err(error) = &result {
+                            self.keep_errno(error);
                             self.note(event::SND_ERR);
                         }
                         let sent = result?;
@@ -555,7 +560,20 @@ impl Transport {
         }
     }
 
+    /// Keeps why a read or a write failed, for [`Probe::errno`].
+    fn keep_errno(&self, error: &io::Error) {
+        if let (Some(ending), Some(errno)) = (&self.alive, error.raw_os_error())
+            && error.kind() != io::ErrorKind::WouldBlock
+        {
+            let kept = &ending.errno;
+            let _ = kept.compare_exchange(0, errno, Ordering::Relaxed, Ordering::Relaxed);
+        }
+    }
+
     fn note_read<T>(&self, result: &io::Result<T>, read: usize) {
+        if let Err(error) = result {
+            self.keep_errno(error);
+        }
         match result {
             Ok(_) if read == 0 => self.note(event::SHUTR),
             Err(e) if e.kind() != io::ErrorKind::WouldBlock => self.note(event::RCV_ERR),
@@ -631,6 +649,7 @@ impl AsyncRead for Transport {
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                 Err(error) => {
+                    this.keep_errno(&error);
                     this.note(event::RCV_ERR);
                     return Poll::Ready(Err(error));
                 }
@@ -648,7 +667,8 @@ impl AsyncRead for Transport {
                     if result.as_ref().is_ok_and(|&n| n != 0 && n < asked) {
                         guard.clear_ready();
                     }
-                    if result.is_err() {
+                    if let Err(error) = &result {
+                        self.keep_errno(error);
                         self.note(event::RCV_ERR);
                     }
                     break result?;

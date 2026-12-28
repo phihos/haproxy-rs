@@ -5,6 +5,7 @@ use hap_core::netns::Netns;
 use hap_core::term_events::{Place, SharedTermLog, TermLog};
 use std::net::IpAddr;
 use std::os::fd::RawFd;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::netns;
@@ -35,6 +36,8 @@ pub(crate) struct Ending {
     info: Mutex<Option<Option<TcpInfo>>>,
     /// What happened to the connection (`conn->term_evts_log`).
     pub(crate) events: SharedTermLog,
+    /// The `errno` of the first read or write which failed, 0 for none.
+    pub(crate) errno: AtomicI32,
 }
 
 impl Ending {
@@ -45,6 +48,11 @@ impl Ending {
 }
 
 impl Probe {
+    /// What the first read or write which failed said (`conn_set_errno()`).
+    pub fn errno(&self) -> Option<i32> {
+        Some(self.ending.errno.load(Ordering::Relaxed)).filter(|&e| e != 0)
+    }
+
     /// What has happened to the connection, as far as its layers noticed.
     pub fn events(&self) -> TermLog {
         self.ending.events.get()

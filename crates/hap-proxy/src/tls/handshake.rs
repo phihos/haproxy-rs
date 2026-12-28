@@ -80,6 +80,11 @@ pub fn error_of(reason: Reason) -> (u32, String) {
         Reason::WrongVersionNumber => "wrong version number",
         Reason::DataLengthTooLong => "data length too long",
         Reason::UnsupportedProtocol => "unsupported protocol",
+        Reason::NoCiphers => "no ciphers available",
+        Reason::NoGroups => "no suitable groups",
+        Reason::NoSignatures => "no suitable signature algorithm",
+        Reason::NoKeyShare => "no suitable key share",
+        Reason::Said(_, text) => text,
         Reason::Alert(_) => match reason.alert().and_then(alert_reason) {
             Some(text) => text,
             None => return (code, openssl(code, &format!("reason({})", reason.number()))),

@@ -5,6 +5,7 @@
 
 mod data;
 mod hostcheck;
+mod reasons;
 mod sessions;
 #[cfg(test)]
 mod tests;
@@ -41,6 +42,9 @@ const DEFAULT_SIGNATURES: [u16; 17] = [
     0x0403, 0x0503, 0x0603, 0x0807, 0x081a, 0x081b, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806,
     0x0401, 0x0501, 0x0601, 0x0203, 0x0201,
 ];
+/// The `max_fragment_size` of a configuration with which no connection can be
+/// made and for which OpenSSL sends the alert `internal_error`.
+pub const STILLBORN: usize = 1;
 /// The longest server name OpenSSL takes (`TLSEXT_MAXLEN_host_name`).
 const MAX_NAME: usize = 255;
 
@@ -194,6 +198,10 @@ pub struct Client {
     sessions: Arc<sessions::Sessions>,
     /// Whether it is a health check's.
     check: bool,
+    /// See [`Connect::stillborn`].
+    stillborn: Option<Reason>,
+    /// `ssl-max-ver` leaves no TLS 1.3.
+    no_tls13: bool,
     /// For the server name of each thread's last connection.
     last: Mutex<BTreeMap<usize, Arc<Made>>>,
 }
@@ -215,6 +223,10 @@ pub struct Connect {
     offered: sessions::Known,
     /// The tickets the server had given before this connection.
     tickets: u64,
+    /// Why no handshake can begin, as OpenSSL says when the security level
+    /// leaves it nothing to write a ClientHello with.
+    pub stillborn: Option<Reason>,
+    no_tls13: bool,
     /// A suite which is offered without having been selected, for QUIC: a
     /// connection which ends up with it is not to be used. rustls makes no
     /// QUIC client without `TLS_AES_128_GCM_SHA256` among what it offers.
@@ -284,16 +296,30 @@ impl Client {
             .unwrap_or_default();
         let mut tls12: Vec<u16> = algorithms::ciphers(spec.ciphers.unwrap_or(b"DEFAULT"))
             .map_or_else(Vec::new, |c| c.iter().map(|c| c.id).collect());
-        tls13.retain(|&id| support::suite_allowed(id, level));
-        tls12.retain(|&id| support::suite_allowed(id, level));
         if !spec.tls13 {
             tls13.clear();
         }
         if !spec.tls12 || spec.quic {
             tls12.clear();
         }
-        let tls13 = support::of(tls13, &support::TLS13_SUITES);
-        let tls12 = support::of(tls12, &support::TLS12_SUITES);
+        let mut tls13 = support::of(tls13, &support::TLS13_SUITES);
+        let mut tls12 = support::of(tls12, &support::TLS12_SUITES);
+        let weak13 = tls13.clone();
+        let weak12 = tls12.clone();
+        tls13.retain(|&id| support::suite_allowed(id, level));
+        tls12.retain(|&id| support::suite_allowed(id, level));
+        // A level which refuses every suite of the line's highest version
+        // fails the connections (`ssl_cipher_list_to_bytes()`).
+        let (listed, left) = if spec.tls13 {
+            (&weak13, &tls13)
+        } else {
+            (&weak12, &tls12)
+        };
+        let no_suite = !listed.is_empty() && left.is_empty();
+        // rustls is given them all the same.
+        if tls13.is_empty() && tls12.is_empty() {
+            (tls13, tls12) = (weak13, weak12);
+        }
         let versions: Vec<_> = [
             (&tls13, &rustls::version::TLS13),
             (&tls12, &rustls::version::TLS12),
@@ -380,10 +406,25 @@ impl Client {
         }
         // rustls ends the handshake of a server which signs with SHA-224.
         schemes.retain(|&s| support::signature_allowed(s, level) && s >> 8 != 3);
-        // What OpenSSL cannot write a ClientHello with: the connections fail.
-        let stillborn = no_group
-            || schemes.is_empty()
-            || !tls13.is_empty() && !support::key_share_allowed(&selected_groups, level);
+        // What OpenSSL cannot write a ClientHello with: the connections fail,
+        // for the first of these it meets. In TLS 1.2 alone no signature
+        // algorithm leaves no suite, and no group does not matter to OpenSSL,
+        // which sends its hello without.
+        let stillborn = if no_suite || tls13.is_empty() && schemes.is_empty() {
+            Some(Reason::NoCiphers)
+        } else if tls13.is_empty() {
+            None
+        } else if no_group {
+            Some(Reason::NoGroups)
+        } else if schemes.is_empty() {
+            Some(Reason::NoSignatures)
+        } else if !support::key_share_allowed(&selected_groups, level) {
+            Some(Reason::NoKeyShare)
+        } else {
+            None
+        };
+        // Of those it does not matter, rustls still needs a group.
+        let silent = stillborn.is_none() && no_group;
         let schemes: Vec<SignatureScheme> =
             schemes.into_iter().map(SignatureScheme::from).collect();
         let context = ContextSpec {
@@ -451,10 +492,13 @@ impl Client {
         base.alpn_protocols = spec.alpn.to_vec();
         base.max_fragment_size =
             (spec.max_record > 0).then(|| (spec.max_record as usize).clamp(27, 16384) + 5);
-        if stillborn {
-            // rustls refuses to make a connection of this, before it has
-            // written anything.
-            base.max_fragment_size = Some(1);
+        // rustls refuses to make a connection of this, before it has written
+        // anything. Where OpenSSL sends an alert, whoever connects does, at
+        // [`STILLBORN`].
+        if stillborn.is_some() {
+            base.max_fragment_size = Some(STILLBORN);
+        } else if silent {
+            base.max_fragment_size = Some(STILLBORN + 1);
         }
         Ok(Client {
             base,
@@ -467,6 +511,8 @@ impl Client {
             unwanted,
             sessions: Arc::default(),
             check: spec.check,
+            stillborn,
+            no_tls13: !spec.tls13,
             last: Mutex::default(),
         })
     }
@@ -569,6 +615,8 @@ impl Client {
                 .unwrap_or_else(|| ServerName::IpAddress(std::net::Ipv4Addr::UNSPECIFIED.into())),
             offered: made.sessions.known(),
             tickets: made.sessions.tickets(),
+            stillborn: self.stillborn,
+            no_tls13: self.no_tls13,
             made,
             unwanted: self.unwanted,
         }

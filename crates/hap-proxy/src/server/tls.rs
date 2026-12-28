@@ -770,6 +770,13 @@ impl Attempt {
             self.connect.failed();
             self.count(None);
             self.error = ErrorCode::SslHandshake;
+            // What the socket said stands before what TLS would
+            // (`conn_set_errno()`).
+            if let HandshakeError::Io { error, .. } = &error
+                && let Some(errno) = error.raw_os_error()
+            {
+                self.error = ErrorCode::from_errno(errno);
+            }
             let HandshakeError::Tls { error, .. } = &error else {
                 return Err(Failure::Refused);
             };
@@ -992,7 +999,10 @@ impl Attempt {
 
     /// The failure a handshake which TLS refused comes to.
     fn refusal(&mut self, error: &rustls::Error) -> Failure {
-        self.reason = Reason::of(error, &self.transcript.received);
+        self.reason = self
+            .connect
+            .stillborn
+            .or_else(|| Reason::of(error, &self.transcript.received));
         match hap_tls::client::name_mismatch(error) {
             Some(true) => {
                 self.error = ErrorCode::SslMismatchSni;

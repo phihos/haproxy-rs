@@ -969,6 +969,27 @@ pub(crate) async fn accept<C: Into<Choice>>(
     Ok(tls)
 }
 
+/// The connection of `config`. One which cannot say hello tells the server
+/// with an alert, as OpenSSL does (`hap_tls::client::STILLBORN`).
+fn client_side(
+    io: &AsyncFd<Socket>,
+    config: Arc<ClientConfig>,
+    name: ServerName<'static>,
+) -> Result<ClientConnection, HandshakeError> {
+    let stillborn = config.max_fragment_size == Some(1);
+    ClientConnection::new(config, name).map_err(|error| {
+        if stillborn {
+            // The record has the version of a first flight.
+            let alert = [21, 3, 1, 0, 2, 2, 80];
+            let _ = io.get_ref().send_with_flags(&alert, libc::MSG_NOSIGNAL);
+        }
+        HandshakeError::Tls {
+            error,
+            first: Vec::new(),
+        }
+    })
+}
+
 /// The client side of a handshake on `io`, which calls the server `name`.
 /// Cancelling it leaves the connection unusable, and in `transcript` what had
 /// passed.
@@ -978,10 +999,7 @@ pub(crate) async fn connect(
     name: ServerName<'static>,
     transcript: &mut Transcript,
 ) -> Result<Tls, HandshakeError> {
-    let conn = ClientConnection::new(config, name).map_err(|error| HandshakeError::Tls {
-        error,
-        first: Vec::new(),
-    })?;
+    let conn = client_side(io, config, name)?;
     let mut tls = Tls::new(Connection::Client(conn));
     finish(io, &mut tls, Vec::new(), transcript, None).await?;
     Ok(tls)
@@ -1000,10 +1018,7 @@ pub(crate) async fn connect_early(
     without: Without,
     done: Completion,
 ) -> Result<(Tls, Option<bool>), HandshakeError> {
-    let mut conn = ClientConnection::new(config, name).map_err(|error| HandshakeError::Tls {
-        error,
-        first: Vec::new(),
-    })?;
+    let mut conn = client_side(io, config, name)?;
     let early = conn.early_data().is_some();
     let mut tls = Tls::new(Connection::Client(conn));
     if !early && without == Without::Wait {

@@ -120,7 +120,33 @@ class Raw(Server):
         c.close()
 
 
-def run(binary, servers, be='', fe='', reqs=1, clients=1, mode='http', glob='', abort=None, defaults='retries 0'):
+class Reset(Server):
+    """A server which resets an established connection: after the request's head (`read`), with
+    nothing of its body taken (`write`), or after part of a response (`answer`)."""
+
+    def __init__(self, when, tls=True):
+        self.when, self.tls = when, tls
+        self.ctx = Server().ctx
+        self.listen()
+
+    def one(self, c):
+        try:
+            t = self.ctx.wrap_socket(c, server_side=True) if self.tls else c
+            t.recv(100)
+            time.sleep(0.2)
+            if self.when == 'answer':
+                t.sendall(b'HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nxx')
+                time.sleep(0.2)
+            linger = b'\x01\x00\x00\x00\x00\x00\x00\x00'
+            t.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+            t.detach() if self.tls else None
+        except (OSError, ssl.SSLError):
+            pass
+        finally:
+            c.close()
+
+
+def run(binary, servers, body=0, be='', fe='', reqs=1, clients=1, mode='http', glob='', abort=None, defaults='retries 0'):
     port = free()
     config = '%s/%d.cfg' % (WORK, port)
     open(config, 'w').write('''global
@@ -153,6 +179,13 @@ backend be
             if abort:
                 c.sendall(b'GET / HTTP/1.1\r\nHost: a\r\n\r\n')
                 time.sleep(abort)
+            elif body:
+                c.sendall(b'POST / HTTP/1.1\r\nHost: a\r\nContent-Length: %d\r\n\r\n' % (body * 1000) + b'x' * 1000)
+                for _ in range(body - 1):
+                    time.sleep(0.05)
+                    c.sendall(b'x' * 1000)
+                c.settimeout(3)
+                answers.append(c.recv(1000)[:12])
             elif mode == 'tcp':
                 c.sendall(b'GET / HTTP/1.1\r\nHost: a\r\n\r\n')
                 c.settimeout(3)
@@ -239,6 +272,13 @@ for name, second in (('good', lambda: (Server().port, V)), ('refused', lambda: (
 case('return', one(main), be='    http-request return status 200 if TRUE')
 case('plain-server', lambda: [(Server().port, '')], reqs=2)
 case('plain-tcp', lambda: [(Server().port, '')], mode='tcp')
+for mode, when in (('http', 'read'), ('http', 'answer'), ('tcp', 'read'), ('tcp', 'answer')):
+    for tls in (True, False):
+        name = '%s-reset-%s%s' % (mode, when, '-tls' if tls else '')
+        case(name, lambda: [(Reset(when, tls).port, V if tls else '')], mode=mode)
+for mode in ('http', 'tcp'):
+    case(mode + '-reset-upload', lambda: [(Reset('read').port, V)], mode=mode, body=12)
+    case(mode + '-reset-upload-plain', lambda: [(Reset('read', False).port, '')], mode=mode, body=12)
 case('response-rules', one(main), be='    http-response set-header x-bc "%[ssl_bc]/%[ssl_bc_sni]/%[bc_err]/%[ssl_s_s_dn]"', reqs=3)
 case('after-response-503', one(None), be='    http-after-response set-header x-bc "%[ssl_bc]/%[ssl_bc_sni]/%[bc_err]"')
 case('keylog-off', one(main), glob='    tune.ssl.keylog off')
