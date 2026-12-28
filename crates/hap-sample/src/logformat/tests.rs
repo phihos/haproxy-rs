@@ -52,7 +52,7 @@ impl LogContext for Stream {
         let server: SocketAddr = "192.168.1.2:8080".parse().ok()?;
         match end {
             _ if self.unix => Some(LogAddress::Unix),
-            Endpoint::Backend if self.unfilled => Some(LogAddress::Unspecified),
+            Endpoint::BackendSource if self.unfilled => Some(LogAddress::Unspecified),
             Endpoint::Client => self.client().source.map(LogAddress::Ip),
             Endpoint::Frontend => self.client().destination.map(LogAddress::Ip),
             _ => Some(LogAddress::Ip(server)),
