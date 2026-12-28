@@ -119,7 +119,16 @@ pub fn prepare(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
         }
     }
     let served = |state: &ProxyState| state.servers.iter().any(|s| s.settings().usable());
-    let before: Vec<bool> = states.iter().map(served).collect();
+    // Those whose name gave no address were up until it was looked up.
+    let looked_up = |server: &Server| {
+        let settings = &server.settings;
+        server.unresolved && !settings.disabled && !settings.starts_down && settings.weight != 0
+    };
+    let before: Vec<bool> = proxies
+        .iter()
+        .zip(states.iter())
+        .map(|(proxy, state)| served(state) || proxy.servers.iter().any(looked_up))
+        .collect();
     for (at, proxy) in proxies.iter().enumerate() {
         for number in 0..proxy.servers.len() {
             inherit(states, (at, number));

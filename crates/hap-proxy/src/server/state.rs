@@ -182,6 +182,9 @@ impl ServerState {
             }),
             counters: counters::Counted::new(counters::Backend {
                 last_change: epoch_seconds(),
+                // C takes one whose name gave no address down as the
+                // process starts, and counts that.
+                down_transitions: u64::from(unresolved && !disabled && !down),
                 ..counters::Backend::default()
             }),
             current: AtomicU32::new(0),
