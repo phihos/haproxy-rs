@@ -203,7 +203,7 @@ struct Progress {
 impl Progress {
     /// Something of the response has come.
     fn server_read(&self) {
-        self.server_active.set(Some(Instant::now()));
+        self.server_active.set(Some(crate::clock::now()));
     }
 
     /// Whether the server's time to answer runs.

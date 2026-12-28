@@ -12,7 +12,7 @@ use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::timeout_at;
 
 use super::{
     Exchange, GlitchLimit, Glitched, ReadError, Reader, Want, WriteError, Writer, announced, spare,
@@ -157,7 +157,7 @@ impl Front {
         self.no_delay = false;
         self.unclocked = false;
         self.head_glitched = Glitched::Tolerated;
-        self.reader.heard = Instant::now();
+        self.reader.heard = crate::clock::now();
     }
 
     /// Whether the client's close of its side has been read along with the

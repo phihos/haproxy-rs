@@ -566,7 +566,7 @@ async fn forward_to(
     reads: &mut bool,
 ) -> Result<(), UploadError> {
     // When the server last took something.
-    let mut since = Instant::now();
+    let mut since = crate::clock::now();
     while *reads && !data.is_empty() {
         let limit = progress.server_timeout.get();
         let expired = async {
@@ -603,7 +603,7 @@ async fn receive(
     let Some(limit) = limit else {
         return client.receive(message, None).await;
     };
-    let mut since = Instant::now();
+    let mut since = crate::clock::now();
     let received = client.receive(message, None);
     tokio::pin!(received);
     loop {
@@ -628,7 +628,7 @@ async fn take_request(
     let Some(limit) = limit else {
         return Ok(shared.splicing.take(from, count).await);
     };
-    let mut since = Instant::now();
+    let mut since = crate::clock::now();
     let taken = shared.splicing.take(from, count);
     tokio::pin!(taken);
     loop {

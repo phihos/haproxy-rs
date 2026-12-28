@@ -467,7 +467,7 @@ pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, rule: &Do
         return;
     }
     let size = shared.logs.size;
-    let close = session.accepted_at.elapsed().as_millis() as i64;
+    let close = crate::clock::since(session.accepted_at).as_millis() as i64;
     let mut context = Failed {
         number: shared.logs.requests.fetch_add(1, Ordering::Relaxed),
         shared,
@@ -543,7 +543,7 @@ fn failed_session(
     };
     let format = compiled(&proxy.logging.error).or_else(|| compiled(&proxy.logging.format));
     let size = shared.logs.size;
-    let close = session.accepted_at.elapsed().as_millis() as i64;
+    let close = crate::clock::since(session.accepted_at).as_millis() as i64;
     let mut context = Failed {
         number: shared.logs.requests.fetch_add(1, Ordering::Relaxed),
         shared,
@@ -682,7 +682,7 @@ pub(crate) fn handshake_error(
     };
     let targets = &shared.logs.proxies[at].targets;
     let size = shared.logs.size;
-    let close = session.accepted_at.elapsed().as_millis() as i64;
+    let close = crate::clock::since(session.accepted_at).as_millis() as i64;
     let mut context = Failed {
         number: shared.logs.requests.load(Ordering::Relaxed),
         shared,

@@ -332,7 +332,7 @@ async fn read_request(
     let client = millis(timeouts.client);
     let request = millis(timeouts.http_request);
     let keep_alive = millis(timeouts.http_keep_alive);
-    let after = |limit: Option<Duration>| limit.map(|l| Instant::now() + l);
+    let after = |limit: Option<Duration>| limit.map(|l| crate::clock::now() + l);
 
     let mut waiting = !first && front.reader.buffer.is_empty();
     // `timeout http-request` starts anew with the first byte of a request.
@@ -385,7 +385,7 @@ async fn read_request(
                 .counted
                 .get_or_insert_with(|| H1Stream::new(&shared.states[frontend].h1_front));
             session.idle.get_or_insert_with(|| {
-                session.accepted_at.elapsed().as_millis() as i64 - session.handshake
+                crate::clock::since(session.accepted_at).as_millis() as i64 - session.handshake
             });
             let parsed = front.parser.parse(
                 &mut front.reader.buffer,

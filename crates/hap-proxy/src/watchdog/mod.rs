@@ -315,6 +315,7 @@ impl<F: Future> Future for Moving<F> {
 
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
         let this = &mut *self;
+        let _turn = crate::clock::turn();
         if let Some(slot) = &this.slot {
             add(&slot.polls, 1);
             let task = std::ptr::from_ref::<F>(&this.task).addr();

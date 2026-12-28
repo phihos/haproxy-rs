@@ -178,7 +178,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                 if rest < SMALL_REST {
                     self.taken = 0;
                 }
-                self.heard = Instant::now();
+                self.heard = crate::clock::now();
                 self.held = if n > room / 2 { self.held + n } else { 0 };
                 Ok(n)
             }
@@ -195,7 +195,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         inactivity: Option<Duration>,
         deadline: Option<Instant>,
     ) -> Result<usize, ReadError> {
-        let idle = inactivity.map(|t| Instant::now() + t);
+        let idle = inactivity.map(|t| crate::clock::now() + t);
         match deadline.into_iter().chain(idle).min() {
             Some(at) => timeout_at(at, self.fill())
                 .await

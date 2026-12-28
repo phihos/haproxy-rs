@@ -134,7 +134,7 @@ impl Clock {
     /// Milliseconds, late enough for a counter nothing has counted to start
     /// its second with its first event.
     pub fn now(&self) -> u64 {
-        self.0.elapsed().as_millis() as u64 + 2 * FreqCounter::PERIOD
+        crate::clock::since(self.0).as_millis() as u64 + 2 * FreqCounter::PERIOD
     }
 }
 

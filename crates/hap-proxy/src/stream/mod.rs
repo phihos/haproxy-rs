@@ -487,7 +487,7 @@ impl<'a> Stream<'a> {
 
     /// Milliseconds since the session accepted this request.
     pub(crate) fn elapsed(&self) -> i64 {
-        self.session.accepted_at.elapsed().as_millis() as i64
+        crate::clock::since(self.session.accepted_at).as_millis() as i64
     }
 
     /// A server has the stream: the timeouts no rule has set are the backend's.

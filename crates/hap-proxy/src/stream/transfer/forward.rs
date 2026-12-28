@@ -18,7 +18,6 @@ use hap_http::method::Method;
 use hap_net::ErrorCode;
 use std::cell::{Cell, RefCell};
 use tokio::io::AsyncWriteExt;
-use tokio::time::Instant;
 
 use super::connect::Upstream;
 use super::drive::both_directions;
@@ -152,7 +151,7 @@ pub(super) async fn forward<C: Client>(
             },
         body_follows_head: !client.drains(),
         retry_on,
-        server_active: Cell::new(Some(Instant::now())),
+        server_active: Cell::new(Some(crate::clock::now())),
         independent: backend.options.on.contains(Flags::INDEPENDENT_STREAMS),
         ..Progress::default()
     };

@@ -31,6 +31,7 @@ mod auth;
 mod balance;
 mod checks;
 mod cli;
+mod clock;
 /// How the command line of the `stats socket` lines reads and lists commands,
 /// for the master's, which has its own commands.
 pub mod command_line {

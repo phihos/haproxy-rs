@@ -187,13 +187,17 @@ async fn behind_switch(
     (client, server): (Option<Duration>, Option<Duration>),
 ) -> Result<usize, ResponseError<'static>> {
     let blamed = server.filter(|server| client.is_none_or(|client| *server < client));
-    let due = client.or(server).map(|limit| Instant::now() + limit);
+    let due = client.or(server).map(|limit| crate::clock::now() + limit);
     let mut first = true;
     loop {
         if source.buffered() > 0 {
             return Ok(source.buffered());
         }
-        let deadline = if first { Some(Instant::now()) } else { due };
+        let deadline = if first {
+            Some(crate::clock::now())
+        } else {
+            due
+        };
         match source.fill_before(None, deadline).await {
             Ok(_) => {}
             Err(ReadError::TimedOut) if first => {}
@@ -601,7 +605,7 @@ pub(super) async fn receive_response<'r>(
                 }
                 stream.sent.res_out += log::payload(&interim);
                 parked!(client.send(&mut interim, 0, client_timeout).await)?;
-                progress.client_took.set(Some(Instant::now()));
+                progress.client_took.set(Some(crate::clock::now()));
                 continue;
             }
             if status == 101 && !(progress.upgrade_asked && flags.has(LineFlags::CONN_UPG)) {
@@ -1023,7 +1027,7 @@ pub(super) async fn receive_response<'r>(
                         }
                         error => error.into(),
                     })?;
-                    progress.client_took.set(Some(Instant::now()));
+                    progress.client_took.set(Some(crate::clock::now()));
                 }
                 if torn {
                     return Err(ResponseError::Unwritable);
@@ -1222,7 +1226,7 @@ pub(super) async fn receive_response<'r>(
                     let sent = |n| {
                         client_side.front.lock().spliced[1] += n as u64;
                         client_side.h1_front.sent(n as u64);
-                        progress.client_took.set(Some(Instant::now()));
+                        progress.client_took.set(Some(crate::clock::now()));
                     };
                     let done = source.is_done();
                     let given = parked!(splicing::give(pipe, &to, || client_timeout, sent).await);
