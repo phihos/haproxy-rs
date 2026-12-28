@@ -15,7 +15,6 @@ use rustls::{Error, SignatureAlgorithm, SignatureScheme};
 use shake::{ExtendableOutput, Update, XofReader};
 use zeroize::Zeroizing;
 
-
 /// A private key with its public half.
 pub(crate) struct Secret {
     expanded: Expanded,
@@ -320,9 +319,7 @@ impl SignatureVerificationAlgorithm for Verify {
             65 => verified::<MlDsa65>(public_key, message, signature),
             _ => verified::<MlDsa87>(public_key, message, signature),
         };
-        good.unwrap_or(false)
-            .then_some(())
-            .ok_or(InvalidSignature)
+        good.unwrap_or(false).then_some(()).ok_or(InvalidSignature)
     }
 
     fn public_key_alg_id(&self) -> AlgorithmIdentifier {

@@ -85,12 +85,13 @@ pub fn key_share_allowed(groups: &super::Groups, level: u8) -> bool {
 
 /// The suites with a finite-field Diffie-Hellman key exchange.
 pub const DHE_SUITES: [u16; 7] = [0x009e, 0x009f, 0xccaa, 0xc09e, 0xc09f, 0xc0a2, 0xc0a3];
-/// ECDSA on P-256, P-384, P-521 and, for TLS 1.3 by schemes of their own, the
-/// brainpool curves of 256 and 384 bits, Ed25519, and RSA, both paddings and
-/// both kinds of key; in TLS 1.2 with SHA-224 and SHA-1 too.
+/// ML-DSA of the three sizes; ECDSA on P-256, P-384, P-521 and, for TLS 1.3 by
+/// schemes of their own, the brainpool curves of 256 and 384 bits; Ed25519; and
+/// RSA, both paddings and both kinds of key; in TLS 1.2 with SHA-224 and SHA-1
+/// too.
 pub const SIGNATURES: [u16; 22] = [
-    0x0905, 0x0906, 0x0904,    0x0403, 0x0503, 0x0603, 0x0807, 0x081a, 0x081b, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806,
-    0x0401, 0x0501, 0x0601, 0x0303, 0x0203, 0x0301, 0x0201,
+    0x0905, 0x0906, 0x0904, 0x0403, 0x0503, 0x0603, 0x0807, 0x081a, 0x081b, 0x0809, 0x080a, 0x080b,
+    0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601, 0x0303, 0x0203, 0x0301, 0x0201,
 ];
 /// Whether rustls takes a signature scheme with SHA-224 from nobody: it has no
 /// name for one, so it neither asks a client for it nor lets a server sign
