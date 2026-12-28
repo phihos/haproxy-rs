@@ -8,9 +8,9 @@ upstream = ["include/haproxy/sc_strm.h 383-392: sc_sync_send()", "src/stream.c 2
 vtc = []
 details = """
 Left by filters-last; random_filters.py of compare-filters (seed/case), compare.py of compare-spoe.
-1. `forward` counts, seen by Lua filters alone (6100/37, 76, 86; 93100/94; 4468000/14; 40274000/0; 20262028/16; 5550123/36): one run of process_stream sends at most twice, the third time it wakes itself, so `output()` is 6 every third call and a round of `forward=0` follows a drained part. Ours writes each round.
+1. `forward` counts, seen by Lua filters alone (6100/37, 76, 86; 93100/94; 4468000/14; 40274000/0; 20262028/16; 5550123/36; 51234000/15): one run of process_stream sends at most twice, the third time it wakes itself, so `output()` is 6 every third call and a round of `forward=0` follows a drained part. Ours writes each round.
 2. Extra `payload res` calls with small pieces of the server 20 ms apart (51737/98, 424242/40).
-3. 615243/29 (`limit 7` both ways): the log's state `sD` in C, `--` in ours: its request channel stays in MSG_DATA.
+3. 615243/29 (`limit 7` both ways): the log's state `sD` in C, `--` in ours: its request channel stays in MSG_DATA. 51234000/10 (`limit 1 both`): the response ends without its last chunk in C, ours finishes it: look at this one first, the client sees it.
 4. 84300/72: 15357 bytes logged in C, 15365 in ours; perhaps the slot of a header which `set_body_len("chunked")` removed.
 5. 424242/62, 20262028/40: the first chunk of a `set` body is one byte larger for each filter.
 6. SPOE: `back-filter` (server `smax` 2, C 1; releasing earlier in spop/exchange.rs broke group-twice, group-never-cont, two-engines); `noread` differs in some runs; `pool-max-conn 1` under load. Idle connections: C has one purge task for each thread, which a server with a shorter `pool-purge-delay` does not bring forward (rnd033 of 51828000); ours has a timer for each server (server/idle.rs `purge_every`, near 990).
