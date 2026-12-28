@@ -8,7 +8,7 @@ MODE  server  s_client with many group lists against `bind` lines: group, number
       peer    handshakes with another haproxy (PEER=binary) as server: ssl_bc_curve
       quic    the same over QUIC: PEER's `bind` lines, BINARY's `server` lines
       cost    [N] microseconds of processor per handshake of BINARY, as server and as client of PEER (release builds, under
-              quiet.sh); GROUPS=a,b chooses them
+              quiet.sh); CURVES=a,b chooses them
       bad     wrong key shares in either direction, and the alert which answers them
       random  SEED COUNT: random `curves` lines against random s_client lists
 """
@@ -375,7 +375,7 @@ def busy(pid):
 
 def cost():
     count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
-    for group in os.environ.get("GROUPS", "X25519,X25519MLKEM768,P-256,MLKEM768,SecP256r1MLKEM768").split(","):
+    for group in os.environ.get("CURVES", "X25519,X25519MLKEM768,P-256,MLKEM768,SecP256r1MLKEM768").split(","):
         for side in ("server", "client"):
             server_binary, client_binary = (BINARY, os.environ["PEER"]) if side == "server" else (os.environ["PEER"], BINARY)
             ports, config = server_config({"f": f"curves {group}"})
