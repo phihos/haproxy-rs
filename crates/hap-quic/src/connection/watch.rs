@@ -101,8 +101,11 @@ pub enum Note<'a> {
     },
     /// The peer's transport parameters have been read.
     PeerParameters(&'a TransportParameters),
-    /// The TLS handshake has failed.
-    TlsFailed(State),
+    /// TLS has an alert for the peer.
+    TlsAlert {
+        alert: u8,
+        state: State,
+    },
     Closing,
     Draining,
     /// The keys of a packet number space are dropped.

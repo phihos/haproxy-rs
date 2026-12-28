@@ -39,6 +39,7 @@ const RMHP: u64 = 1 << 13;
 const PRSFRM: u64 = 1 << 16;
 const PRSAFRM: u64 = 1 << 17;
 const TRMHP: u64 = 1 << 20;
+const SSLALERT: u64 = 1 << 27;
 
 /// The packet whose protection came off last, and what the path was like
 /// when the last one was built.
@@ -535,20 +536,15 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 let at = "src/quic_tp.c:840";
                 write(shared, ids, level::PROTO, TRANSP_PARAMS, at, &text);
             }
-            Note::TlsFailed(state) => {
-                let text = format!(
-                    "SSL handshake error{} state={}  ssl_err=1 early_data_status=NOT_SENT",
-                    start(),
-                    state_name(state, back)
-                );
-                write(
-                    shared,
-                    ids,
-                    level::ERROR,
-                    IO_CB,
-                    "src/quic_ssl.c:837",
-                    &text,
-                );
+            Note::TlsAlert { alert, state } => {
+                let el = match state {
+                    State::Initial => 'I',
+                    State::Handshake => 'H',
+                    _ => 'A',
+                };
+                let text = format!("Received TLS alert{} alert=0x{alert:02x} el={el}", start());
+                let at = "src/quic_ssl.c:166";
+                write(shared, ids, level::PROTO, SSLALERT, at, &text);
             }
             Note::Taken {
                 packet_type,

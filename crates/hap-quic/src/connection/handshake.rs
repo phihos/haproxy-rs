@@ -32,7 +32,6 @@ use super::watch::Failure;
 
 impl<S: Streams, H: Host> Connection<S, H> {
     fn alert(&mut self, alert: u8) {
-        self.tell(super::watch::Note::TlsFailed(self.state));
         self.close(ConnectionError::tls(alert));
     }
 
@@ -84,7 +83,12 @@ impl<S: Streams, H: Host> Connection<S, H> {
         };
         if let Some(alert) = failed {
             self.take_tls_output();
-            self.alert(alert.map_or(INTERNAL_ERROR_ALERT, u8::from));
+            let alert = alert.map_or(INTERNAL_ERROR_ALERT, u8::from);
+            self.tell(Note::TlsAlert {
+                alert,
+                state: self.state,
+            });
+            self.alert(alert);
         }
     }
 
