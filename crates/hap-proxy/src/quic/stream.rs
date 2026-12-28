@@ -760,57 +760,71 @@ pub(super) async fn serve(
     Box::into_pin(Box::write(place, run(link, head, shared, session, sending))).await;
 }
 
-async fn run(link: Link, head: Head, shared: Arc<Shared>, mut session: Session, sending: Sending) {
-    let Head {
-        id,
-        message,
-        hardening,
-        length,
-    } = head;
-    let gone = {
-        let conn = link.borrow();
-        let stream = conn.app.as_ref().and_then(|a| a.streams.get(&id));
-        stream.is_none_or(|s| s.reset || s.stopped)
-    };
-    let method = message
-        .request_line()
-        .map_or(Method::Other, |line| line.method);
-    // The stream starts with the head; what was decoded behind it comes as
-    // the body does, which leaves rules their room.
-    let (message, early) = split(message, shared.message_capacity());
-    let complete = message.eom();
-    let rewrite = shared.global.tune.max_rewrite.max(0) as usize;
-    let mut client = H3Client {
-        rewrite,
-        link: link.clone(),
-        id,
-        sending,
-        complete,
-        tunnel: false,
-        method,
-        length,
-        received: 0,
-        early,
-        hardening,
-        left: Vec::new(),
-        response: Sent::default(),
-        kill: false,
-    };
-    let clock = shared.clone();
-    let session = &mut session;
-    let make = move || {
-        let mut stream = Stream::new(shared, session, message, false);
-        // The client has given up before the request was looked at: the rules
-        // run but nothing is sent.
-        if gone {
-            stream.abandoned_by_client(complete);
-        }
-        stream
-    };
-    // [`Stream::run`] would hold the stream twice.
-    let outcome = Stream::run_made(make, &mut client).await;
-    let time = super::conn::now(&clock);
-    detach(&link, &client, outcome, time);
+/// An `async fn` would hold the session twice: what it takes and the local it
+/// moves that into.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "an `async fn` would hold the session twice"
+)]
+fn run(
+    link: Link,
+    head: Head,
+    shared: Arc<Shared>,
+    mut session: Session,
+    sending: Sending,
+) -> impl Future<Output = ()> {
+    async move {
+        let Head {
+            id,
+            message,
+            hardening,
+            length,
+        } = head;
+        let gone = {
+            let conn = link.borrow();
+            let stream = conn.app.as_ref().and_then(|a| a.streams.get(&id));
+            stream.is_none_or(|s| s.reset || s.stopped)
+        };
+        let method = message
+            .request_line()
+            .map_or(Method::Other, |line| line.method);
+        // The stream starts with the head; what was decoded behind it comes as
+        // the body does, which leaves rules their room.
+        let (message, early) = split(message, shared.message_capacity());
+        let complete = message.eom();
+        let rewrite = shared.global.tune.max_rewrite.max(0) as usize;
+        let mut client = H3Client {
+            rewrite,
+            link: link.clone(),
+            id,
+            sending,
+            complete,
+            tunnel: false,
+            method,
+            length,
+            received: 0,
+            early,
+            hardening,
+            left: Vec::new(),
+            response: Sent::default(),
+            kill: false,
+        };
+        let clock = shared.clone();
+        let session = &mut session;
+        let make = move || {
+            let mut stream = Stream::new(shared, session, message, false);
+            // The client has given up before the request was looked at: the rules
+            // run but nothing is sent.
+            if gone {
+                stream.abandoned_by_client(complete);
+            }
+            stream
+        };
+        // [`Stream::run`] would hold the stream twice.
+        let outcome = Stream::run_made(make, &mut client).await;
+        let time = super::conn::now(&clock);
+        detach(&link, &client, outcome, time);
+    }
 }
 
 /// The stream of the application is over (`h3_lclose()`,

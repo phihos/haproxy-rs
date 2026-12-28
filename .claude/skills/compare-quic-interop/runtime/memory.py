@@ -3,9 +3,10 @@
 
     memory.py BINARY... [N=1000]   KIND=idle (each connection has had one request) or stream (each has one which the
                                    server never answers)
+EXTRA=lines of `global` and WARM=seconds after the start, for massif (runtime/heap.py).
 The reference is the client, `http-reuse never`, so each TCP connection to it is one QUIC connection. W, BASE as in
 common.py."""
-import os, socket, sys, tempfile, time, resource
+import os, socket, subprocess, sys, tempfile, time, resource
 sys.dont_write_bytecode = True
 os.environ.setdefault("W", tempfile.mkdtemp(prefix="qmem-"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,6 +36,7 @@ def measure(binary, n):
   limited-quic
   nbthread 1
   maxconn 9000
+{os.environ.get("EXTRA", "")}
 defaults
   mode http
   timeout client 300s
@@ -51,7 +53,7 @@ frontend f
             .replace("  nbthread 1\n", "  nbthread 1\n  maxconn 9000\n")
         procs.append(start(REF, client, "memcli"))
         wait_port(FRONT)
-        time.sleep(0.5)
+        time.sleep(float(os.environ.get("WARM", "0.5")))
 
         def one():
             s = socket.create_connection(("127.0.0.1", FRONT), timeout=10)
@@ -69,9 +71,14 @@ frontend f
     finally:
         for s in held:
             s.close()
-        for p in procs:
-            p.kill()
-            p.wait()
+        for p in reversed(procs):
+            # Not killed at once: massif writes its file as the process ends.
+            p.terminate()
+            try:
+                p.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
         silent.close()
 
 
