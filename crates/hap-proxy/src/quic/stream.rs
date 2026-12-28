@@ -699,6 +699,8 @@ fn say_fin(link: &Link, id: u64) {
 /// Parts `message` behind its head.
 fn split(mut message: Message, capacity: usize) -> (Message, Message) {
     let mut head = Message::new(capacity.max(message.used()));
+    // Taking out its last block makes a message forget its end.
+    let ends = message.eom();
     while let Some(block) = message.pop_front() {
         let last = block == Block::EndOfHeaders;
         // They are taken from a message which held them.
@@ -708,7 +710,7 @@ fn split(mut message: Message, capacity: usize) -> (Message, Message) {
             break;
         }
     }
-    if message.is_empty() && message.eom() {
+    if ends && message.is_empty() {
         head.set_eom();
     }
     (head, message)
@@ -849,4 +851,26 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
     }
     app.detach(conn.quic.streams(), id);
     conn.app = Some(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_head_keeps_the_end_which_came_with_it() {
+        let whole = |body: bool| {
+            let mut message = Message::new(1024);
+            message.push(Block::EndOfHeaders).unwrap();
+            if body {
+                message.push(Block::Data(b"x".to_vec())).unwrap();
+            }
+            message.set_eom();
+            split(message, 1024)
+        };
+        let (head, rest) = whole(false);
+        assert!(head.eom() && rest.is_empty());
+        let (head, rest) = whole(true);
+        assert!(!head.eom() && rest.eom());
+    }
 }
