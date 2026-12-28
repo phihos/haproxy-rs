@@ -255,6 +255,8 @@ pub(crate) struct Logs {
     complained: AtomicBool,
     /// The same of the socket which could not be made, told apart by C.
     without_socket: AtomicBool,
+    /// C has not made what a line is written into: what is logged now is lost.
+    not_yet: AtomicBool,
 }
 
 fn program_name() -> Vec<u8> {
@@ -330,7 +332,13 @@ impl Logs {
             dropped: AtomicU64::new(0),
             complained: AtomicBool::new(false),
             without_socket: AtomicBool::new(false),
+            not_yet: AtomicBool::new(false),
         }
+    }
+
+    /// Whether what is logged goes nowhere, as while C checks the configuration.
+    pub fn discard(&self, discard: bool) {
+        self.not_yet.store(discard, Ordering::Relaxed);
     }
 
     /// Forgets what [`Logs::attach`] was told: the state moves once `register_init` has run.
@@ -524,6 +532,9 @@ impl Logs {
         message: &[u8],
         mut event: Option<&mut Event<'_>>,
     ) {
+        if self.not_yet.load(Ordering::Relaxed) {
+            return;
+        }
         let mut number = 0;
         for target in targets {
             let logger = &target.logger;

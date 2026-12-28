@@ -146,8 +146,10 @@ pub(crate) fn post_init(
     };
     // What start-up has said since the filters' turn.
     let waiting = host.loader.take_output();
+    shared.logs.discard(true);
     let done = init_filters(shared, &mut states, &mut host).and_then(|filters| {
         shared.lua.queue_for(states.take_subscriptions());
+        shared.logs.discard(false);
         host.loader.say_output(waiting);
         host.logging = true;
         let states = states.post_init(threads, &mut host);
