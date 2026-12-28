@@ -517,6 +517,23 @@ pub(super) fn glitches(shared: &Shared, app: &App, counted: &mut u32) -> Option<
         .then_some(Code::H3_EXCESSIVE_LOAD)
 }
 
+/// A job of the process (`jobs`).
+struct OwnedJob(Arc<Shared>);
+
+impl OwnedJob {
+    fn new(shared: Arc<Shared>) -> Self {
+        shared.jobs.fetch_add(1, Ordering::AcqRel);
+        OwnedJob(shared)
+    }
+}
+
+impl Drop for OwnedJob {
+    fn drop(&mut self) {
+        self.0.jobs.fetch_sub(1, Ordering::AcqRel);
+        self.0.released.notify_waiters();
+    }
+}
+
 /// The task of one connection.
 struct Task {
     new: New,
@@ -533,6 +550,9 @@ struct Task {
     connected_for: Option<SocketAddr>,
     /// The end of the window of `close-spread-time`.
     spread_end: Option<Instant>,
+    /// Held while a connection with a socket of its own is open: a stopping
+    /// process serves it on, from its handshake.
+    job: Option<OwnedJob>,
     /// The counts of an accepted connection.
     slot: Option<Admitted>,
     tls: Option<Permit>,
@@ -863,6 +883,13 @@ impl Task {
             .filter(|_| wanted)
             .and_then(|local| Datagrams::connected(local, peer).ok())
             .map(Rc::new);
+        match &self.own {
+            Some(_) if self.job.is_none() => {
+                self.job = Some(OwnedJob::new(self.new.shared.clone()));
+            }
+            Some(_) => {}
+            None => self.job = None,
+        }
     }
 
     fn try_accept(&mut self, conn: &mut Conn) {
@@ -1002,6 +1029,7 @@ pub(super) async fn run(
         own: None,
         connected_for: None,
         spread_end: None,
+        job: None,
         slot: None,
         tls: Some(tls),
         handshake,
@@ -1059,6 +1087,13 @@ pub(super) async fn run(
             break;
         };
         task.connect_socket(peer);
+        // C gives the job up as the connection begins to close.
+        // `hard-stop-after` leaves a handshake to end by itself.
+        let closes = task.transport().is_none_or(|(_, phase)| phase != Phase::Open);
+        let hard = *shared.state.borrow() == crate::runtime::State::HardStop;
+        if closes || hard && task.slot.is_some() {
+            task.job = None;
+        }
         let own = task.own.clone();
         // The listener's socket is gone once it stops, and with it the way out.
         let (socket, source) = match own.clone() {
