@@ -75,6 +75,13 @@ pub trait Platform: Send + Sync {
     fn print(&self, text: &[u8]);
     /// The CPU time of the calling thread in milliseconds, which the timeouts count.
     fn cpu_ms(&self) -> u64;
+    /// Whether who watches the process wants to know where the script of the
+    /// calling thread is.
+    fn traceback_wanted(&self) -> bool {
+        false
+    }
+    /// What it wanted: the calls of the script, a line each.
+    fn traceback(&self, _lines: Vec<u8>) {}
 }
 
 /// The settings of `tune.lua.*`.

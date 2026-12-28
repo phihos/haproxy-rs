@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hap_config::global::TaskProfiling;
 use hap_core::{features, version};
@@ -44,6 +44,25 @@ fn say(text: &str) {
 
 /// How long a thread has to say what it is in.
 const PATIENCE: Duration = Duration::from_secs(1);
+const SCRIPT_PATIENCE: Duration = Duration::from_millis(200);
+
+/// The calls of the script a thread runs, which it says at the next count of
+/// its instructions; nothing of one which is in a function of the library.
+fn script_calls(slot: &Slot) -> Option<String> {
+    slot.script.lock().take();
+    slot.ask_script.store(true, Ordering::Relaxed);
+    let limit = Instant::now() + SCRIPT_PATIENCE;
+    loop {
+        if let Some(calls) = slot.script.lock().take() {
+            return Some(calls);
+        }
+        if Instant::now() >= limit {
+            slot.ask_script.store(false, Ordering::Relaxed);
+            return None;
+        }
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
 
 /// The calls a thread is in, as `ha_dump_backtrace()` writes them.
 fn trace(out: &mut String, addresses: &[u64]) {
@@ -129,10 +148,24 @@ fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Opti
         }
         None => out.push_str("             curr_task=0\n"),
     }
-    if lua == Lua::Stream as u8 {
-        out.push_str("             Current executing Lua from a stream analyser -- \n");
-    } else if lua == Lua::Task as u8 {
-        out.push_str("             Current executing a Lua task -- \n");
+    let script = match lua {
+        lua if lua == Lua::Stream as u8 => Some("Current executing Lua from a stream analyser"),
+        lua if lua == Lua::Task as u8 => Some("Current executing a Lua task"),
+        _ => None,
+    };
+    if let Some(script) = script {
+        let _ = write!(out, "             {script} -- ");
+        // Only at a panic, as C has it: to ask may disturb the script.
+        if shared.tainted.load(Ordering::Relaxed) & PANIC != 0
+            && let Some(calls) = script_calls(&slot)
+        {
+            out.push_str("stack traceback:");
+            for line in calls.lines() {
+                out.push_str("\n                 ");
+                out.push_str(line);
+            }
+        }
+        out.push('\n');
     }
     // One which waits for events is in no call worth showing, and is left
     // alone.

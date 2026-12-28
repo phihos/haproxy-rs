@@ -29,6 +29,8 @@ pub enum Hook {
     Yield,
     /// Raise this message as an error.
     Abort(Vec<u8>),
+    /// Let this look at the running thread, and go on.
+    Inspect(Box<dyn FnOnce(&Lua, ThreadRef) + Send>),
 }
 
 type HookFn = Box<dyn FnMut(bool) -> Hook + Send>;

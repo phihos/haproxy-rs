@@ -82,6 +82,7 @@ pub mod tls;
 mod trace;
 mod usermsgs;
 mod watchdog;
+pub use watchdog::{traceback, traceback_wanted};
 
 use hap_core::netns::Netns;
 use hap_core::slots::Slots;

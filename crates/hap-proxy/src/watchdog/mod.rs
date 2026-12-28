@@ -57,6 +57,22 @@ struct Slot {
     stuck: AtomicBool,
     /// The task it is at.
     running: Running,
+    /// The calls of its script are wanted, and what they are.
+    ask_script: AtomicBool,
+    script: Mutex<Option<String>>,
+}
+
+/// Whether a dump waits for the calls of the script the calling thread runs.
+pub fn traceback_wanted() -> bool {
+    own(|slot| slot.ask_script.load(Ordering::Relaxed)).unwrap_or(false)
+}
+
+/// The calls of that script.
+pub fn traceback(lines: Vec<u8>) {
+    own(|slot| {
+        slot.ask_script.store(false, Ordering::Relaxed);
+        *slot.script.lock() = Some(String::from_utf8_lossy(&lines).into_owned());
+    });
 }
 
 /// The calling thread waits for events from here on.

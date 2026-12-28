@@ -294,6 +294,7 @@ impl Lua {
                             return Ok(Step::Exit(Resume::Preempted));
                         }
                     }
+                    Hook::Inspect(look) => look(self, self.thread_ref),
                     Hook::Abort(message) => {
                         let value = self.new_string(message)?;
                         return Err(LuaError::runtime(value));

@@ -5,10 +5,15 @@ use crate::vm::Lua;
 use crate::vm::debug::{FrameInfo, FrameType};
 
 pub(crate) fn traceback(lua: &Lua, thread: ThreadRef) -> Vec<u8> {
-    join(&lua.traceback(thread))
+    join(&lua.traceback(thread), ", ")
 }
 
-fn join(frames: &[FrameInfo]) -> Vec<u8> {
+/// The same with a line for each call, as a dump of a thread has it.
+pub(crate) fn lines(lua: &Lua, thread: ThreadRef) -> Vec<u8> {
+    join(&lua.traceback(thread), "\n")
+}
+
+fn join(frames: &[FrameInfo], between: &str) -> Vec<u8> {
     let mut parts = Vec::new();
     for frame in frames {
         let line = frame.current_line.unwrap_or(0);
@@ -34,5 +39,5 @@ fn join(frames: &[FrameInfo]) -> Vec<u8> {
         }
         parts.push(text);
     }
-    parts.join(", ").into_bytes()
+    parts.join(between).into_bytes()
 }

@@ -54,6 +54,14 @@ impl Platform for Host {
     fn cpu_ms(&self) -> u64 {
         process::thread_cpu_ms()
     }
+
+    fn traceback_wanted(&self) -> bool {
+        hap_proxy::traceback_wanted()
+    }
+
+    fn traceback(&self, lines: Vec<u8>) {
+        hap_proxy::traceback(lines);
+    }
 }
 
 pub fn platform() -> Arc<dyn Platform> {

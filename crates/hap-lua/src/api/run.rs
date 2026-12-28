@@ -263,6 +263,12 @@ impl Timers {
 
 fn hook(platform: Arc<dyn Platform>, timers: Timers) -> impl FnMut(bool) -> Hook + Send {
     move |yieldable| {
+        if platform.traceback_wanted() {
+            let platform = platform.clone();
+            return Hook::Inspect(Box::new(move |lua, thread| {
+                platform.traceback(crate::api::trace::lines(lua, thread));
+            }));
+        }
         if yieldable {
             return Hook::Yield;
         }
