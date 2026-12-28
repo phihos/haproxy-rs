@@ -405,6 +405,9 @@ says which functions and which callers the instructions are (`sum`). What it has
   directory of its own.
 - A future which is waited for in every turn of a loop (`notified()`, `watch::changed()`) is made once outside and
   pinned: making it anew registers and unregisters a waiter behind a lock each time.
+- A recycled buffer has been written all over, so its pages are resident, a fresh one's mostly not: handed to a
+  connection which then waits, it costs its whole size (11 kB per idle connection once). Read the `idle connection`
+  line of `performance.py` after any change to who allocates a buffer, not only the instructions.
 
 ## The proxy's own HTTP client
 
