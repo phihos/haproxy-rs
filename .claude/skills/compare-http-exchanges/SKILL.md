@@ -380,6 +380,10 @@ says which functions and which callers the instructions are (`sum`). What it has
   build with symbols and splits it into tokio and mio by part, our crates, memcpy and the allocator, counting inlined
   code for the file it was written in; with calls per request of epoll_wait, task polls, wakes, spawns, timers, malloc,
   memcpy and `clock_gettime`, and who makes them.
+- performance.py's CPU per request moves with how many requests the proxy finds at each wake-up: where h2load and not
+  the proxy is the limit, the cheaper proxy sleeps more often and can show more CPU per request. `scripts/cpusplit.py
+  ROUNDS NAME=BINARY...` saturates each and splits user from system time. Its latency at a fixed rate comes in bursts
+  (h2load `--rps`), so the median there is mostly CPU per request times the burst, not the time of one request.
 - Instructions are not time. Zeroing and copying count a byte each, and the CPU time of one binary still varies by a
   fifth with the load: keep a change for its instruction count, then time the whole with the builds in turn.
 - A future is copied whole when it is made and moved, also the part of it nothing has written yet: 30 kB twice for each
