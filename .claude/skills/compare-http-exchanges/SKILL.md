@@ -396,7 +396,10 @@ says which functions and which callers the instructions are (`sum`). What it has
   sleeps per request (`origin woken` of `cpusplit.py`) shows it: 0.02 with C, 0.2 with ours at 400 connections
   (item request-cost-rest; slowing C down by 5 us a request did not raise its share, so it is not speed alone). An
   `LD_PRELOAD` shim around send, recv and epoll_wait with `rdtsc` and a histogram in a mapped file finds such a thing
-  in minutes (haproxy takes the signals, so read the counters from the file).
+  in minutes (haproxy takes the signals, so read the counters from the file). What raises the share is the order of the work: the
+  reference receives from every ready connection before its tasks send, so its sends to a server come in a run, while a
+  task which receives, processes and sends in one go spaces them by a whole request's work. A `yield_now()` right before
+  a send shows the effect (origin sleeps 0.4 to 0.02 per request); one farther back, with other awaits between, does not.
 - Instructions are not time. Zeroing and copying count a byte each, and the CPU time of one binary still varies by a
   fifth with the load: keep a change for its instruction count, then time the whole with the builds in turn.
 - A future is copied whole when it is made and moved, also the part of it nothing has written yet: 30 kB twice for each
