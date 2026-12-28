@@ -1,9 +1,10 @@
 //! The request side of a stream with filters before a server is connected to, and what ends both sides.
 //! C: http_ana.c and stream.c: the filter analysers among the others (`AN_REQ_FLT_*`, `AN_RES_FLT_END`)
 
-use hap_http::message::Message;
+use hap_http::message::{Block, Message};
 use hap_sample::Direction;
-use tokio::time::{Instant, sleep_until};
+use std::time::Duration;
+use tokio::time::{Instant, sleep, sleep_until};
 
 use super::Stream;
 use super::client::{Client, Request};
@@ -192,8 +193,16 @@ pub(super) async fn body<'a, C: Client>(
     {
         // What has been forwarded no longer counts against `tune.maxrewrite`, so that much more of what has
         // arrived goes in before they are asked (`channel_recv_limit`).
-        let room = stream.shared.global.tune.max_rewrite.max(0) as usize;
-        let mut more = Message::new(room);
+        // C fills what the message leaves of its buffer (`channel_recv_max`).
+        let free = stream
+            .shared
+            .message_capacity()
+            .saturating_sub(stream.request.used());
+        let mut more = Message::new(free);
+        // A socket which was read in full says that there is more only once the poller has been asked.
+        if !client.split().0.complete() {
+            sleep(Duration::from_millis(1)).await;
+        }
         loop {
             let had = more.used();
             let (mut request, _) = client.split();
@@ -219,8 +228,16 @@ pub(super) async fn body<'a, C: Client>(
             match filters.payload(Direction::Request, &mut more, Some(stream), false) {
                 Ok(Some(mut given)) => {
                     while let Some(block) = given.pop_front() {
-                        // The message has its room: it held this a moment ago.
-                        let _ = stream.request.push(block);
+                        // The message has its room: it held this a moment ago. Data joins the block
+                        // which is not written yet.
+                        match block {
+                            Block::Data(data) => {
+                                stream.request.push_data(&data, false);
+                            }
+                            block => {
+                                let _ = stream.request.push(block);
+                            }
+                        }
                     }
                 }
                 // None looks at the body any more: it goes on as it came.
