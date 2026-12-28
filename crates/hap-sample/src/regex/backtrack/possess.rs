@@ -288,9 +288,10 @@ fn disjoint(base: &Single, next: Next, can_be_empty: bool, utf: bool) -> bool {
             Next::End => true,
             Next::LineEnd { multiline } => !multiline && !is_vspace(c),
             Next::Single(s) => match &s.atom {
-                // PCRE2 never finds `\p{Xuc}` apart from a character.
+                // PCRE2 never finds `\p{Xuc}` or a bidi class apart from a
+                // character.
                 Atom::Prop {
-                    kind: PropKind::UniversalName,
+                    kind: PropKind::UniversalName | PropKind::Bidi,
                     ..
                 } => false,
                 // These are not looked at.

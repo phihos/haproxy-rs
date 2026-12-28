@@ -462,9 +462,19 @@ impl Machine<'_> {
         let item = self.program.singles.get(single as usize)?;
         let (c, len) = self.char_at(at);
         let after = (at + len).min(self.end);
+        // Past `\C` the place may be inside a character: `.` goes on to where
+        // the next one starts, and no literal is found there.
+        let past = || {
+            let mut next = at + 1;
+            while self.program.utf && next < self.end && self.byte(next) & 0xc0 == 0x80 {
+                next += 1;
+            }
+            next
+        };
         match item.atom {
-            Atom::Type(Type::Any) => self.newline_at(at).is_none().then_some(after),
-            Atom::Type(Type::AllAny) => Some(after),
+            Atom::Type(Type::Any) => self.newline_at(at).is_none().then(past),
+            Atom::Type(Type::AllAny) => Some(past()),
+            Atom::Char { .. } if self.program.utf && self.byte(at) & 0xc0 == 0x80 => None,
             Atom::Type(Type::AnyByte) => Some(at + 1),
             Atom::Type(Type::Grapheme) => Some(self.cluster(at)),
             Atom::Type(Type::AnyNewline) if c == 13 => {
@@ -1352,9 +1362,20 @@ impl Machine<'_> {
                 if count >= max {
                     return no;
                 }
-                let Some(next) = self.take(single, self.state.pos) else {
+                let Some(mut next) = self.take(single, self.state.pos) else {
                     return no;
                 };
+                // Where PCRE2 takes more of a lazy repeat in UTF mode it
+                // reads a character, whatever the item then takes of it.
+                if self.program.utf
+                    && self
+                        .program
+                        .singles
+                        .get(single as usize)
+                        .is_some_and(|s| matches!(s.atom, Atom::Type(Type::AnyByte)))
+                {
+                    next = (self.state.pos + self.char_at(self.state.pos).1).min(self.end);
+                }
                 self.state.pos = next;
                 let resume = Resume::Lazy {
                     single,

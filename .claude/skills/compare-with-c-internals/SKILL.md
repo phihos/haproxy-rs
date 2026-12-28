@@ -191,6 +191,12 @@ the library's answers:
 - A panic of a matching library shows in the harness as `PANIC`: subjects come from the network, so none may be left.
 - `LIMITED=.6` gives most patterns small limits (`(*LIMIT_MATCH=k)`), which shows whether frames are counted as the
   library counts them; `DEEP=1` makes long subjects over few letters, `WIDE=.7` mostly UTF and UCP patterns.
+- Where a frame is made and what is possessified shows only under a small limit: `scripts/regex/limits.py MODE SEED
+  SECONDS DIR` puts every item beside every other under `(*LIMIT_DEPTH=k)` and builds random sequences of them.
+  Millions of pairs a minute; run it (all modes) after a change to `backtrack/`. `diff.py` had found none of the five
+  differences it found in one hour.
+- `Regex` tries the matcher which goes back first and asks the linear one only past `backtrack::budget()`. To compare
+  the linear way too, build a second harness with `budget()` answering 0.
 - The library keeps the frame memory of the last search, so under a small `(*LIMIT_HEAP)` use new match data for
   each call, or the answer depends on what ran before.
 - `scripts/regex/ucd.py DIR` rewrites `regex/ucd.rs`: where the library's Unicode tables differ from those of

@@ -432,6 +432,45 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// Where PCRE2 has no match because of a limit, or of where `\C` left it.
+    /// Pattern, subject and whether there is a match.
+    #[test]
+    fn frames_and_characters_as_pcre2_counts_them() {
+        let thousand = [b"a".repeat(1000).as_slice(), b"b"].concat();
+        let marks = format!("a*a*{}c|b", "(*MARK:m)".repeat(25));
+        let cases: [(&str, &[u8], bool); 9] = [
+            (&marks, &thousand, false),
+            ("(*LIMIT_DEPTH=2)c*(?m:$)", b"c", false),
+            ("(*LIMIT_DEPTH=2)c*$", b"c", true),
+            ("(*UTF)(*LIMIT_DEPTH=2)(*UCP)\\p{Xuc}*#", b"@#", false),
+            ("(*UTF)(*LIMIT_DEPTH=2)a*\\p{bc:L}", b"a@", false),
+            ("(x|\\A){0}./", b"\nb/", false),
+            ("(*UTF)\\C\\p{Any}$", "\u{2028}".as_bytes(), true),
+            ("(*UTF)\\C+?\\x80", "\u{2028}".as_bytes(), false),
+            ("(*UTF)\\C??_", "$\u{2028}_".as_bytes(), true),
+        ];
+        for (pattern, text, matches) in cases {
+            let r = Regex::new(pattern.as_bytes(), false).expect("C takes it");
+            assert_eq!(r.is_match(text), matches, "{pattern}");
+            assert_eq!(r.captures(text).is_some(), matches, "{pattern}");
+        }
+    }
+
+    /// Both ways to the answer: the matcher which goes back, and past its bound
+    /// the linear one.
+    #[test]
+    fn long_searches_answer_as_short_ones() {
+        let r = Regex::new(b"(a|b)*?c([0-9]+)$", false).expect("regex");
+        for length in [0, 1, 100, 10_000] {
+            let text = [b"a".repeat(length).as_slice(), b"c42"].concat();
+            let found = r.captures(&text).expect("match");
+            assert_eq!(found[0], Some((0, length + 3)));
+            assert_eq!(found[2], Some((length + 1, length + 3)));
+            assert!(r.is_match(&text));
+            assert!(!r.is_match(&text[..length + 1]));
+        }
+    }
+
     /// A subject comes from the network: its depth is on the heap, and the
     /// limits of PCRE2 end what would not end soon.
     #[test]
