@@ -130,6 +130,22 @@ python3 -I $s/bulk.py OURS_RELEASE REFERENCE           # CPU per GB of bulk TLS 
 
 ## Speed, and keys made by hand
 
+```sh
+s=.claude/skills/compare-tls-handshakes/scripts
+python3 -I $s/hscost.py REF OURS --count ir --out DIR ec-X25519   # instructions per handshake, full and resumed
+.claude/skills/catch-up/quiet.sh python3 -I $s/hscost.py REF OURS -n 1000   # CPU time per handshake, release builds
+python3 -I $s/idlemem.py REF OURS                                 # memory of an idle connection, clear and TLS
+CLIENT=tls python3 .claude/skills/compare-http-exchanges/scripts/icount.py BIN keep ir 2000   # and CLIENT=plain
+```
+
+- Under valgrind graviola refuses to start (valgrind hides ADX): build with `VALGRIND_BUG_494162=1 cargo build
+  --profile quick`. haproxy under callgrind needs `chroot /` in `global`, or `callgrind_control` never returns.
+- callgrind hides AVX-512 from both, so RSA and AES-GCM count the same there and differ in CPU time: OpenSSL signs RSA
+  with AVX-512 IFMA, graviola does not.
+- What was large and ours in a handshake or a read, all found by `icount.py sum DUMP N calls`: a cipher list parsed per
+  ClientHello, secrets formatted that nobody asked for, and a caller's buffer of 16 kB zeroed by every read
+  (`ReadBuf::initialize_unfilled`; rustls' `fill_buf` needs none), which was 100k instructions of every TLS request.
+
 - A handshake of a release build costs less CPU than the reference's here; bulk transfer more (records and the AES-GCM of
   the two libraries). `rsa` takes 2.4 ms for an RSA-2048 decryption and 0.25 ms to build the key, OpenSSL 0.6 ms for
   both: microbenchmarks in a temporary `#[test]` with `cargo test --release -p hap-tls` tell them apart in seconds.
