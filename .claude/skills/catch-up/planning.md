@@ -120,3 +120,6 @@ the merge queue prints them. End those which are of this session's tests and old
 instructions. What paid was comparing two of our own cases which should cost alike (a request in the clear and over TLS: 60k and 162k), what waits and who sleeps, and what an idle thing holds; counting
 functions of one case brought 5% a round. Give a performance item its suspects as such pairs. "Known to fail by chance" hid a cause twice (port 1514, the byte of an end in HTTP/3): a test or area on that
 list which fails twice in a day is looked at.
+28 December, after request-cost-last, h2-servers-tail, release-pgo and log-last: the largest gain in CPU came from how the binary is built, not from its code, and was found last. Ask of each cost first which layer it lies in.
+Ask for the cost of a change in its first round: filters-last came back with a sleep of a millisecond in each filtered request and without one figure. An area which was compared a hundred times still hid tunnels
+ended by the server, as no script had one: list the ways an exchange can end and tick off which of them a script has.
