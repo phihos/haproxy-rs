@@ -68,6 +68,8 @@ enum Kind {
     Raw,
     Head,
     Body,
+    /// Of a body whose frames have their length in eight bytes.
+    Forwarded,
 }
 
 /// The types of the HTTP/3 frames which the buffers know of.
@@ -368,6 +370,12 @@ impl Mux {
         self.write_as(id, data, fin, Kind::Body)
     }
 
+    /// [`Mux::write_body`] with the longest form of the frames' lengths, as C
+    /// writes what it fast-forwards.
+    pub fn write_forwarded(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
+        self.write_as(id, data, fin, Kind::Forwarded)
+    }
+
     fn write_as(&mut self, id: u64, data: &[u8], fin: bool, kind: Kind) -> usize {
         if self.error.is_some() {
             return 0;
@@ -470,11 +478,8 @@ impl Mux {
             let mut room = free.saturating_sub(buffer.gap as usize);
             // A frame of the body needs room for the longest header and one
             // byte; what the gap holds is had by moving the data (C realigns).
-            let least = if kind == Kind::Body {
-                DATA_HEADER_ROOM + 1
-            } else {
-                1
-            };
+            let framed = matches!(kind, Kind::Body | Kind::Forwarded);
+            let least = if framed { DATA_HEADER_ROOM + 1 } else { 1 };
             if room < least && buffer.gap != 0 {
                 buffer.gap = 0;
                 room = free;
@@ -492,11 +497,16 @@ impl Mux {
                 continue;
             }
             let fresh = buffer.data.is_empty();
-            let take = if kind == Kind::Body {
+            let take = if framed {
                 let take = (room - DATA_HEADER_ROOM).min(data.len() - taken);
                 let mut header = Vec::with_capacity(DATA_HEADER_ROOM);
                 header.push(DATA_FRAME);
-                varint::put(&mut header, take as u64);
+                if kind == Kind::Forwarded {
+                    // A varint of eight bytes.
+                    header.extend((0xc << 60 | take as u64).to_be_bytes());
+                } else {
+                    varint::put(&mut header, take as u64);
+                }
                 wire += header.len();
                 buffer.data.extend(header);
                 take

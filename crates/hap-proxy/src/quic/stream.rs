@@ -47,6 +47,10 @@ struct Sent {
     tunnel: bool,
     /// Its length is told by its end (`HTX_SL_F_XFER_LEN` unset).
     unknown_length: bool,
+    /// The server's mux hands the body on by itself.
+    fast_forwards: bool,
+    /// Its length is in its head (`Content-Length`).
+    sized: bool,
 }
 
 struct H3Client {
@@ -338,6 +342,8 @@ enum Part {
     Head,
     /// Bytes of the body, which the mux frames.
     Body,
+    /// The same, of a body which C fast-forwards.
+    Forwarded,
 }
 
 async fn write_part(
@@ -362,6 +368,7 @@ async fn write_part(
             let taken = match part {
                 Part::Head if at == 0 => streams.write_head(id, data, fin),
                 Part::Body => streams.write_body(id, &data[at..], fin),
+                Part::Forwarded => streams.write_forwarded(id, &data[at..], fin),
                 Part::Head | Part::Raw => streams.write(id, &data[at..], fin),
             };
             at += taken;
@@ -405,6 +412,7 @@ impl H3Response<'_> {
         let status = line.status;
         let interim = (100..200).contains(&status);
         let unknown_length = !line.flags.has(LineFlags::XFER_LEN);
+        let sized = line.flags.has(LineFlags::CLEN) && !line.flags.has(LineFlags::CHNK);
         let ended = message.eom();
         let last = message
             .blocks()
@@ -449,6 +457,7 @@ impl H3Response<'_> {
         if !interim {
             self.sent.head = true;
             self.sent.unknown_length = unknown_length;
+            self.sent.sized = sized;
             self.sent.tunnel = tunnel;
             self.sent.done = end;
         }
@@ -476,6 +485,10 @@ impl H3Response<'_> {
 }
 
 impl Response for H3Response<'_> {
+    fn fast_forwards(&mut self) {
+        self.sent.fast_forwards = true;
+    }
+
     async fn send(
         &mut self,
         message: &mut Message,
@@ -489,6 +502,9 @@ impl Response for H3Response<'_> {
             h3trace::sending(&shared, &about, false);
         }
         let told = !message.is_empty();
+        // What comes after the head is fast-forwarded by C, which writes the
+        // length of such a `DATA` frame in eight bytes (`h3_done_ff()`).
+        let forwarded = self.sent.head && self.sent.sized && self.sent.fast_forwards;
         enum Next {
             Head,
             Data,
@@ -522,10 +538,12 @@ impl Response for H3Response<'_> {
                         // gets none.
                         let part = if self.hq() || body.is_empty() {
                             Part::Raw
+                        } else if forwarded {
+                            Part::Forwarded
                         } else {
                             Part::Body
                         };
-                        if matches!(part, Part::Body)
+                        if matches!(part, Part::Body | Part::Forwarded)
                             && let Some((shared, about)) = self.traced()
                         {
                             h3trace::data(&shared, &about, end);

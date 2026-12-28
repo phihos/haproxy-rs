@@ -175,6 +175,10 @@ pub trait Response {
     /// once.
     fn more_follows(&mut self) {}
 
+    /// The server's mux hands a body on without HTX where its length is told
+    /// (C's zero-copy forwarding), which HTTP/3 shows on the wire.
+    fn fast_forwards(&mut self) {}
+
     /// Where the body goes and how many bytes of it may be written there past
     /// this writer, which has none left to send. Only HTTP/1 has any.
     fn splice_to(&self) -> Option<(SpliceHandle, u64)> {

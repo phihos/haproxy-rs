@@ -266,6 +266,22 @@ fn a_body_is_framed_per_buffer() {
     assert_eq!(data[73..75], [0, taken as u8]);
 }
 
+#[test]
+fn a_forwarded_body_has_lengths_of_eight_bytes() {
+    let limits = parameters(100_000, 100_000, 4);
+    let mut client = mux(Side::Client, &limits, &limits, settings());
+    let mut server = mux(Side::Server, &limits, &limits, settings());
+    let id = client.open(true).expect("a stream");
+    assert_eq!(client.write_forwarded(id, &[9; 100], true), 100);
+    let (bytes, _) = fill(&mut client, 1000);
+    for frame in frames(&bytes) {
+        server.receive(&frame).expect("taken");
+    }
+    let (data, _) = server.read(id).expect("data");
+    assert_eq!(data[..9], [0, 0xc0, 0, 0, 0, 0, 0, 0, 100]);
+    assert_eq!(data.len(), 109);
+}
+
 /// A server which asks for no more of a request is told of only while the
 /// end of it is not sent: what `aborts_request()` of the proxy rests on.
 #[test]

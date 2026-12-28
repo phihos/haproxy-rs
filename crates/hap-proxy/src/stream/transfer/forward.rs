@@ -178,8 +178,15 @@ pub(super) async fn forward<C: Client>(
         // Data goes straight from one connection of HTTP/1 to another.
         request_writer.fast_forward = fast_forward && !client_response.multiplexed();
     }
+    let global = &shared.global;
     if !fast_forward {
         client_response.no_fast_forward();
+    } else if matches!(server, Server::H1 { .. })
+        && global.tune.zero_copy_forwarding
+        && global.no_effect.h1_zero_copy_recv
+        && global.no_effect.quic_zero_copy_send
+    {
+        client_response.fast_forwards();
     }
     if backend.options.on.contains(Flags::HTTP_NO_DELAY) {
         client_response.no_delay();
