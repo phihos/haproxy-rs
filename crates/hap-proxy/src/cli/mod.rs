@@ -417,6 +417,29 @@ async fn flush<W: AsyncWrite + Unpin>(
     write_all(writer, &out, limit).await
 }
 
+/// Where the sockets of a protocol come among C's descriptors: those of its
+/// list of protocols, which has the ones of one file the last first.
+fn protocol_rank(protocol: &str) -> u8 {
+    const ORDER: [&str; 14] = [
+        "quic6",
+        "quic4",
+        "mptcpv6",
+        "mptcpv4",
+        "tcpv6",
+        "tcpv4",
+        "abnsz_stream",
+        "abns_stream",
+        "unix_stream",
+        "udp6",
+        "udp4",
+        "abnsz_dgram",
+        "abns_dgram",
+        "uxdg",
+    ];
+    let at = ORDER.iter().position(|&known| known == protocol);
+    at.map_or(ORDER.len() as u8, |at| at as u8)
+}
+
 /// `_getsocks()`: the sockets a successor can take over. The thread waits for
 /// it, as C's does.
 fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
@@ -424,17 +447,24 @@ fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
     let mut sockets: Vec<_> = shared
         .listeners
         .iter()
-        .filter_map(|listener| {
+        .enumerate()
+        .filter_map(|(at, listener)| {
             let socket = listener.socket.lock();
             // What the parent handed down is passed on by the parent.
             let receiver = socket.as_ref().filter(|r| r.is_exported())?;
             // C knows the names of pure stream listeners only.
             let options = (!listener.endpoint.datagram).then(|| receiver.options());
-            Some((receiver.as_raw_fd(), receiver.try_clone().ok()?, options))
+            // C adds the further shards of a line behind all of the lines.
+            let copy = shared.listeners.iter().take(at).any(|earlier| {
+                earlier.owner == listener.owner
+                    && earlier.endpoint.address == listener.endpoint.address
+            });
+            let place = (protocol_rank(listener.protocol()), copy, receiver.as_raw_fd());
+            Some((place, receiver.try_clone().ok()?, options))
         })
         .collect();
-    // In the order of the descriptors, as C walks its table.
-    sockets.sort_by_key(|&(fd, ..)| fd);
+    // In the order of C's descriptors, which it binds protocol by protocol.
+    sockets.sort_by_key(|&(place, ..)| place);
     let warn = |message: &str| {
         crate::usermsgs::say("WARNING", b"", message.as_bytes(), shared.quiet);
     };
