@@ -1,5 +1,5 @@
 title = "Global keywords whose subsystem comes later"
-status = "active"
+status = "done"
 priority = 40
 depends_on = ["logging-core", "stats-page", "socket-takeover"]
 touches = ["crates/hap-config/src/global/"]
