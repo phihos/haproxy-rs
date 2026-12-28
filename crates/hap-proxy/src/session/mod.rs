@@ -454,10 +454,10 @@ async fn read_request(
         let own = deadline.into_iter().chain(after(inactivity)).min();
         let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
         let read = tokio::select! {
-            () = sleep_until(give_up.unwrap_or_else(Instant::now)), if give_up.is_some() => {
+            () = at(give_up), if give_up.is_some() => {
                 return Request::Gone;
             }
-            () = sleep_until(leave_by.unwrap_or_else(Instant::now)), if leave_by.is_some() => {
+            () = at(leave_by), if leave_by.is_some() => {
                 return Request::Gone;
             }
             read = front.reader.fill_before(inactivity, deadline) => read,
@@ -496,6 +496,15 @@ async fn read_request(
                 };
             }
         }
+    }
+}
+
+/// Sleeps until `deadline`, for ever without one. Nothing is made or asked
+/// for where there is none: `select!` evaluates a disabled branch too.
+async fn at(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => sleep_until(deadline).await,
+        None => std::future::pending().await,
     }
 }
 
