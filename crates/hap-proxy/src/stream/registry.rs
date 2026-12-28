@@ -378,6 +378,16 @@ mod tests {
     }
 
     #[test]
+    fn a_time_of_a_stream_is_kept_to_the_millisecond() {
+        let begun = Instant::now();
+        let later = begun + std::time::Duration::from_millis(1500);
+        assert_eq!(Stamp::new(begun, later).at(begun), later);
+        // Nothing is before the stream began.
+        let at = Stamp::new(later, begun).at(later);
+        assert_eq!(at, later + std::time::Duration::from_millis(1));
+    }
+
+    #[test]
     fn lists_by_thread_what_was_there() {
         let registry = Registry::new(2);
         let second = add(&registry, 1);
