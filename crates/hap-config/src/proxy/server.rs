@@ -15,6 +15,7 @@ mod tests;
 mod validate;
 
 pub(crate) use options::listed as listed_options;
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 pub use change::{STATIC_WEIGHTS, max_conn_request, weight_request};
@@ -325,12 +326,32 @@ fn find_named(proxy: &Proxy, name: &[u8]) -> Option<usize> {
     proxy.named_defaults.iter().position(|d| d.name == name)
 }
 
+/// The first server of each name, of those looked at so far. A section may
+/// have thousands of servers, and each asks for its name.
+#[derive(Debug, Default, Clone)]
+pub(super) struct NameIndex {
+    seen: usize,
+    first: HashMap<Vec<u8>, usize>,
+}
+
+impl NameIndex {
+    /// The server called `name`.
+    fn find(&mut self, servers: &Slots<Server>, name: &[u8]) -> Option<usize> {
+        for at in self.seen..servers.len() {
+            let server = &servers[at];
+            self.first.entry(server.name.to_vec()).or_insert(at);
+        }
+        self.seen = servers.len();
+        self.first.get(name).copied()
+    }
+}
+
 /// The line of the server or named `default-server` called `name`
 /// (`server_find_by_name2()`).
-fn defined_at(proxy: &Proxy, name: &[u8]) -> Option<u32> {
-    let server = proxy.servers.iter().find(|s| s.name == name);
+fn defined_at(proxy: &mut Proxy, name: &[u8]) -> Option<u32> {
+    let server = proxy.server_names.find(&proxy.servers, name);
     server
-        .map(|s| s.line)
+        .map(|at| proxy.servers[at].line)
         .or_else(|| find_named(proxy, name).map(|at| proxy.named_defaults[at].line))
 }
 

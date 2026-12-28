@@ -20,7 +20,7 @@ use super::Stream;
 use crate::balance;
 use crate::runtime::{ProxyState, Shared};
 use crate::server::queue::{Grant, Key, Queues};
-use crate::server::shutdown::Kill;
+use crate::server::shutdown::{Holder, Kill};
 use crate::server::state::Operational;
 use crate::server::{Failure, millis};
 
@@ -30,18 +30,28 @@ pub(crate) struct Slot {
     backend: usize,
     server: usize,
     /// The stream's place among those which may be ended for holding it.
-    holder: u64,
+    holder: Holder,
+    /// The thread group of the stream, which gives it back.
+    group: usize,
 }
 
 impl Slot {
     /// The slot of `server`, which has been counted already.
-    fn new(shared: &Arc<Shared>, backend: usize, server: usize, kill: &Arc<Kill>) -> Slot {
-        let holder = shared.states[backend].servers[server].holders.add(kill);
+    fn new(
+        shared: &Arc<Shared>,
+        backend: usize,
+        server: usize,
+        (thread, group): (usize, usize),
+        kill: &Arc<Kill>,
+    ) -> Slot {
+        let holders = &shared.states[backend].servers[server].holders;
+        let holder = holders.add(thread, kill);
         Slot {
             shared: shared.clone(),
             backend,
             server,
             holder,
+            group,
         }
     }
 }
@@ -50,16 +60,24 @@ impl Drop for Slot {
     fn drop(&mut self) {
         let state = &self.shared.states[self.backend];
         state.servers[self.server].holders.remove(self.holder);
-        let mut queues = state.queues.lock();
-        state.balancer.give_back(self.server);
-        dequeue_after(state, &mut queues, self.server);
+        let load = state.balancer.load();
+        if load.unlimited() && load.total_queued() == 0 {
+            state.balancer.give_back(self.server);
+            if load.waits_after_release() {
+                dequeue_after(state, &mut state.queues.lock(), self.server, self.group);
+            }
+        } else {
+            let mut queues = state.queues.lock();
+            state.balancer.give_back(self.server);
+            dequeue_after(state, &mut queues, self.server, self.group);
+        }
     }
 }
 
 /// [`dequeue`] for a stream which has come or gone, which C only does with a
 /// stream waiting for the server while it has fewer connections than it may
 /// have (`may_dequeue_tasks`). The server may then be found idle.
-fn dequeue_after(state: &ProxyState, queues: &mut Queues, server: usize) {
+fn dequeue_after(state: &ProxyState, queues: &mut Queues, server: usize, group: usize) {
     let load = state.balancer.load();
     let run = &state.servers[server];
     let waits = load.queued(server) != 0 || load.backend_queued() != 0 && run.settings().usable();
@@ -67,24 +85,23 @@ fn dequeue_after(state: &ProxyState, queues: &mut Queues, server: usize) {
         && (load.max_conn(server) == 0
             || u64::from(run.current.load(Ordering::Relaxed)) < u64::from(load.dynamic_max(server)))
     {
-        dequeue(state, queues, server);
+        dequeue(state, queues, server, group);
         queues.is_idle(load, server);
     }
 }
 
 /// Gives the free slots of `server` to those who wait, and returns how many
 /// it took (`process_srv_queue`). The backend's own queue is only served by a
-/// server which new streams may reach.
-pub(crate) fn dequeue(state: &ProxyState, queues: &mut Queues, server: usize) -> u32 {
+/// server which new streams may reach. `group` is that of the thread which
+/// looks; C's commands and checks run on any thread, ours count as of the
+/// first.
+pub(crate) fn dequeue(state: &ProxyState, queues: &mut Queues, server: usize, group: usize) -> u32 {
     let load = state.balancer.load();
     if load.total_queued() == 0 {
         return 0;
     }
     let any = state.servers[server].settings().usable() && !state.balancer.is_spare(server);
-    let mut served = 0;
-    while load.has_slot(server) && queues.serve_next(load, server, any) {
-        served += 1;
-    }
+    let served = queues.process(load, server, group, any);
     if served != 0 {
         state.balancer.load_changed(server);
     }
@@ -101,6 +118,8 @@ pub(crate) struct Ticket {
     key: Key,
     granted: oneshot::Receiver<Grant>,
     kill: Arc<Kill>,
+    /// The stream's thread and its group.
+    thread: (usize, usize),
     /// It is out of the queue and what it was given has been taken over.
     done: bool,
 }
@@ -136,7 +155,11 @@ impl Ticket {
         }
         let state = &self.shared.states[self.backend];
         let mut queues = state.queues.lock();
-        match queues.leave(state.balancer.load(), self.server, self.key) {
+        match queues.leave(
+            state.balancer.load(),
+            (self.thread.1, self.server),
+            self.key,
+        ) {
             Some(passed) => {
                 if let Some(server) = self.server {
                     state.balancer.load_changed(server);
@@ -148,7 +171,7 @@ impl Ticket {
     }
 
     fn slot(&self, server: usize) -> Slot {
-        Slot::new(&self.shared, self.backend, server, &self.kill)
+        Slot::new(&self.shared, self.backend, server, self.thread, &self.kill)
     }
 
     /// Waits for a slot at most `limit`, unless `abort` completes first.
@@ -428,7 +451,9 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     // A stream holds no slot while it chooses.
     stream.slot = None;
     let group = stream.session.thread.group;
-    let mut queues = state.queues.lock();
+    // Limits are looked at and slots taken under one lock. Without limits
+    // only a stream which waits needs it.
+    let queues = (!balancer.load().unlimited()).then(|| state.queues.lock());
     // A server which the request names is not chosen.
     let named = std::mem::take(&mut stream.persist.assigned);
     let previous = stream.server.filter(|_| !named);
@@ -445,8 +470,10 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     stream.server = chosen;
     let load = balancer.load();
     let kill = stream.kill.clone();
+    let thread = (stream.session.thread.index, group);
     let ticket = |server: Option<usize>, key, granted| Ticket {
         kill: kill.clone(),
+        thread,
         shared: shared.clone(),
         backend,
         server,
@@ -460,20 +487,21 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         if balancer.weightless() {
             return Assign::Refused(Refusal::NoServer);
         }
+        let mut queues = queues.unwrap_or_else(|| state.queues.lock());
         if let Some(server) = queues.take_ready(load) {
             stream.server = Some(server);
             balancer.take(server);
-            stream.slot = Some(Slot::new(&shared, backend, server, &stream.kill));
+            stream.slot = Some(Slot::new(&shared, backend, server, thread, &stream.kill));
             return Assign::Ready(server);
         }
-        let (key, granted) = queues.join(load, None, priority, now, stream.persist.force);
+        let (key, granted) = queues.join(load, (group, None), priority, now, stream.persist.force);
         let waiting = ticket(None, key, granted);
         stream.count_queued(None, load.backend_queued());
         // Nobody is at work whose end would wake it (`ready_srv`).
         if load.total_served() == 0 {
             // Only one whose count is 0 says that it is ready.
             for (server, _) in proxy.servers.live().filter(|&(s, _)| load.served(s) == 0) {
-                dequeue(state, &mut queues, server);
+                dequeue(state, &mut queues, server, group);
             }
         }
         return Assign::Wait(waiting);
@@ -482,16 +510,17 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
     // A server which only redirects is not waited for, however full it is.
     if redirects(stream, proxy, server) {
         balancer.take_uncounted(server);
-        stream.slot = Some(Slot::new(&shared, backend, server, &stream.kill));
+        stream.slot = Some(Slot::new(&shared, backend, server, thread, &stream.kill));
         return Assign::Ready(server);
     }
     if load.max_conn(server) == 0
         || load.queued(server) == 0 && load.served(server) < load.dynamic_max(server)
     {
         balancer.take(server);
-        stream.slot = Some(Slot::new(&shared, backend, server, &stream.kill));
+        stream.slot = Some(Slot::new(&shared, backend, server, thread, &stream.kill));
         return Assign::Ready(server);
     }
+    let mut queues = queues.unwrap_or_else(|| state.queues.lock());
     let max_queue = load.max_queue(server);
     if max_queue > 0 && load.queued(server) >= max_queue {
         // One sent by its cookie may be sent elsewhere.
@@ -505,11 +534,17 @@ pub(crate) fn assign(stream: &mut Stream<'_>, preferred: Option<usize>) -> Assig
         }
         return Assign::Refused(Refusal::QueueFull);
     }
-    let (key, granted) = queues.join(load, Some(server), priority, now, stream.persist.force);
+    let (key, granted) = queues.join(
+        load,
+        (group, Some(server)),
+        priority,
+        now,
+        stream.persist.force,
+    );
     let waiting = ticket(Some(server), key, granted);
     balancer.load_changed(server);
     stream.count_queued(Some(server), load.queued(server));
-    dequeue_after(state, &mut queues, server);
+    dequeue_after(state, &mut queues, server, group);
     Assign::Wait(waiting)
 }
 
@@ -591,7 +626,10 @@ impl Stream<'_> {
             // move all the same (`stream_free`).
             if let Some(server) = self.server {
                 let state = &self.shared.states[self.backend];
-                dequeue_after(state, &mut state.queues.lock(), server);
+                if state.balancer.load().waits_after_release() {
+                    let group = self.session.thread.group;
+                    dequeue_after(state, &mut state.queues.lock(), server, group);
+                }
             }
         } else if !strict {
             self.slot = None;
@@ -637,7 +675,10 @@ mod tests {
         let kill = Arc::new(Kill::default());
         let join = || {
             let load = state.balancer.load();
-            let (key, granted) = state.queues.lock().join(load, Some(0), (0, 0), 0, false);
+            let (key, granted) = state
+                .queues
+                .lock()
+                .join(load, (0, Some(0)), (0, 0), 0, false);
             Ticket {
                 shared: shared.clone(),
                 backend: 0,
@@ -645,11 +686,12 @@ mod tests {
                 key,
                 granted,
                 kill: kill.clone(),
+                thread: (0, 0),
                 done: false,
             }
         };
         state.balancer.take(0);
-        let held = Slot::new(shared, 0, 0, &kill);
+        let held = Slot::new(shared, 0, 0, (0, 0), &kill);
         let first = join();
         let mut second = join();
         drop(held);

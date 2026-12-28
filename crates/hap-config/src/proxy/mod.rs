@@ -248,6 +248,8 @@ pub struct Proxy {
     pub server_defaults: ServerSettings,
     /// `default-server name`
     named_defaults: Vec<server::NamedDefaults>,
+    /// Finds a server of the section by its name.
+    server_names: server::NameIndex,
     /// A `default-server` line without a name, here or in `defaults`
     /// (C: `defsrv`).
     unnamed_defaults: bool,
@@ -418,6 +420,7 @@ impl Proxy {
             server_defaults: ServerSettings::default(),
             guid: None,
             named_defaults: Vec::new(),
+            server_names: Default::default(),
             unnamed_defaults: false,
             default_backend: None,
             switching_rules: Vec::new(),

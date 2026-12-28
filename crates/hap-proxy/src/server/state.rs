@@ -134,7 +134,7 @@ pub struct ServerState {
 }
 
 impl ServerState {
-    pub fn new(server: &Server) -> ServerState {
+    pub fn new(server: &Server, threads: usize) -> ServerState {
         let address = match server.resolved {
             Some(std::net::IpAddr::V4(ip)) => Address::V4(ip),
             Some(std::net::IpAddr::V6(ip)) => Address::V6(ip),
@@ -181,7 +181,7 @@ impl ServerState {
             dynamic: AtomicBool::new(false),
             revision: AtomicU32::new(0),
             idle: idle::Pool::default(),
-            holders: shutdown::Holders::default(),
+            holders: shutdown::Holders::new(threads),
             health: Health::new(server),
             agent: Health::new_agent(server),
             trackers: Mutex::default(),
@@ -501,7 +501,7 @@ fn requeue(
         if ended { 0 } else { requeued }
     } else if !after.maint && before.operational != after.operational {
         // Neither leaving drain nor a new weight serves the queue at once.
-        let requeued = queue::dequeue(state, &mut queues, at);
+        let requeued = queue::dequeue(state, &mut queues, at, 0);
         // Only here does C look at a queue without knowing that one waits:
         // a server which comes back says that it is idle.
         if running {
@@ -525,7 +525,7 @@ fn dequeue_to_backups(proxy: &Proxy, state: &ProxyState, queues: &mut Queues) {
     }
     for (server, configured) in proxy.servers.live() {
         if configured.settings.backup && state.balancer.backup_takes_queue(server) {
-            queue::dequeue(state, queues, server);
+            queue::dequeue(state, queues, server, 0);
             queues.is_idle(load, server);
         }
     }
@@ -1008,7 +1008,7 @@ pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &[u8]) -> (bool, 
         let mut queues = state.queues.lock();
         // `server_recalc_eweight` goes through `srv_update_status` first.
         dequeue_to_backups(proxy, state, &mut queues);
-        let requeued = queue::dequeue(state, &mut queues, at);
+        let requeued = queue::dequeue(state, &mut queues, at, 0);
         // Every step looks at the queue, also with none waiting, and so says
         // that the server is idle.
         queues.is_idle(state.balancer.load(), at);

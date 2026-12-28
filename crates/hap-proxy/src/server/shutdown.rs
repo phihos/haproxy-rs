@@ -3,7 +3,6 @@
 //! shutdown-backup-sessions` and the statistics page.
 //! C: server.c: srv_shutdown_streams
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -73,36 +72,68 @@ impl Kill {
     }
 }
 
-/// The streams of a server which a command or a change of state may end, in
-/// the order they came.
-#[derive(Debug, Default)]
-pub struct Holders(Mutex<Held>);
+/// The streams of a server which a command or a change of state may end, in a
+/// list for each thread, so that streams of several threads do not take the
+/// same lock. C: `srv->per_thr[].streams`
+#[derive(Debug)]
+pub struct Holders(Box<[Shard]>);
 
+/// On a cache line of its own.
+#[derive(Debug, Default)]
+#[repr(align(64))]
+struct Shard(Mutex<Held>);
+
+/// Each stream in a place which the next one may take.
 #[derive(Debug, Default)]
 struct Held {
-    next: u64,
-    streams: BTreeMap<u64, Weak<Kill>>,
+    streams: Vec<Option<Weak<Kill>>>,
+    free: Vec<usize>,
 }
 
 impl Holders {
-    /// Takes the stream in; `remove` is given what comes back.
-    pub fn add(&self, stream: &Arc<Kill>) -> u64 {
-        let mut held = self.0.lock();
-        held.next += 1;
-        let key = held.next;
-        held.streams.insert(key, Arc::downgrade(stream));
-        key
+    pub fn new(threads: usize) -> Holders {
+        Holders((0..threads.max(1)).map(|_| Shard::default()).collect())
     }
 
-    pub fn remove(&self, key: u64) {
-        self.0.lock().streams.remove(&key);
+    /// Takes the stream in; `remove` is given what comes back.
+    pub fn add(&self, thread: usize, stream: &Arc<Kill>) -> Holder {
+        let list = thread % self.0.len();
+        let mut held = self.0[list].0.lock();
+        let stream = Some(Arc::downgrade(stream));
+        let place = match held.free.pop() {
+            Some(place) => {
+                held.streams[place] = stream;
+                place
+            }
+            None => {
+                held.streams.push(stream);
+                held.streams.len() - 1
+            }
+        };
+        Holder { list, place }
+    }
+
+    pub fn remove(&self, holder: Holder) {
+        let mut held = self.0[holder.list].0.lock();
+        held.streams[holder.place] = None;
+        held.free.push(holder.place);
     }
 
     pub fn end_all(&self, cause: u8) {
-        for stream in self.0.lock().streams.values().filter_map(Weak::upgrade) {
-            stream.end(cause);
+        for shard in &self.0 {
+            let held = shard.0.lock();
+            for stream in held.streams.iter().flatten().filter_map(Weak::upgrade) {
+                stream.end(cause);
+            }
         }
     }
+}
+
+/// The place of a stream in [`Holders`].
+#[derive(Debug, Clone, Copy)]
+pub struct Holder {
+    list: usize,
+    place: usize,
 }
 
 #[cfg(test)]
@@ -111,10 +142,10 @@ mod tests {
 
     #[tokio::test]
     async fn only_those_still_held_are_told() {
-        let holders = Holders::default();
+        let holders = Holders::new(2);
         let (gone, held) = (Arc::new(Kill::default()), Arc::new(Kill::default()));
-        let key = holders.add(&gone);
-        holders.add(&held);
+        let key = holders.add(0, &gone);
+        holders.add(1, &held);
         holders.remove(key);
         holders.end_all(b'K');
         assert_eq!(held.told().await, b'K');

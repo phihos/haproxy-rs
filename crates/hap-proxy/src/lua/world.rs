@@ -126,7 +126,11 @@ struct Configured {
 
 pub fn config_world(proxies: &[Proxy], mailers: Mailers) -> Arc<dyn World> {
     let of = |proxy: &Proxy| {
-        let states: Vec<ServerState> = proxy.servers.iter().map(ServerState::new).collect();
+        let states: Vec<ServerState> = proxy
+            .servers
+            .iter()
+            .map(|server| ServerState::new(server, 1))
+            .collect();
         let usable = |backup: bool| {
             let pairs = proxy.servers.iter().zip(&states);
             let pairs = pairs.filter(|(server, _)| server.settings.backup == backup);
@@ -138,7 +142,10 @@ pub fn config_world(proxies: &[Proxy], mailers: Mailers) -> Arc<dyn World> {
         (info, servers.collect())
     };
     let declared = |proxy: &Proxy| {
-        let servers = proxy.servers.iter().map(ServerState::new);
+        let servers = proxy
+            .servers
+            .iter()
+            .map(|server| ServerState::new(server, 1));
         let table = proxy.table.as_ref();
         Declared {
             addresses: servers.map(|run| address_of(run.settings())).collect(),

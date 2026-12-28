@@ -46,15 +46,33 @@ impl Refusal {
 /// The server of `backend` called `name`, or numbered `#<id>`
 /// (`server_find`).
 pub fn find_server(shared: &Shared, backend: usize, name: &[u8]) -> Option<usize> {
+    let Some(number) = name.strip_prefix(b"#") else {
+        return server_named(shared, backend, name);
+    };
+    let number = u32::try_from(atol(number)).ok()?;
     let mut servers = shared.proxies[backend].servers.live();
-    match name.strip_prefix(b"#") {
-        Some(number) => {
-            let number = u32::try_from(atol(number)).ok()?;
-            servers.find(|(_, s)| s.id == number)
-        }
-        None => servers.find(|(_, s)| s.name == name),
+    servers.find(|(_, s)| s.id == number).map(|(at, _)| at)
+}
+
+/// The server of `backend` called `name`. A backend may have thousands, so
+/// where each name was last found is kept, and looked at again: names change
+/// and servers go. No two servers of a backend have the same name.
+pub fn server_named(shared: &Shared, backend: usize, name: &[u8]) -> Option<usize> {
+    let servers = &shared.proxies[backend].servers;
+    let mut known = shared.states[backend].names.lock();
+    if let Some(&at) = known.get(name)
+        && !servers.is_removed(at)
+        && servers[at].name == name
+    {
+        return Some(at);
     }
-    .map(|(at, _)| at)
+    if known.is_empty() {
+        known.extend(servers.live().map(|(at, s)| (s.name.to_vec(), at)));
+        return known.get(name).copied();
+    }
+    let (at, _) = servers.live().find(|(_, s)| s.name == name)?;
+    known.insert(name.to_vec(), at);
+    Some(at)
 }
 
 const REFERRED_SERVER: &str = "This server cannot be removed at runtime due to other configuration \
@@ -79,7 +97,7 @@ pub fn free_id(proxy: &Proxy) -> u32 {
 pub fn add(shared: &Shared, backend: usize, server: Server) -> usize {
     let proxy = &shared.proxies[backend];
     let state = &shared.states[backend];
-    let run = ServerState::new(&server);
+    let run = ServerState::new(&server, shared.threads as usize);
     run.health.lock().enabled = false;
     run.agent.lock().enabled = false;
     run.mark_dynamic();

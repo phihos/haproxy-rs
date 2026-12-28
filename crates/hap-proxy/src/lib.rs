@@ -346,7 +346,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
     let groups = threads.iter().map(|t| t.group + 1).max().unwrap_or(1);
     let mut states: Slots<ProxyState> = proxies
         .iter()
-        .map(|proxy| ProxyState::new(proxy, groups))
+        .map(|proxy| ProxyState::new(proxy, groups, threads.len()))
         .collect();
     shm_stats::attach(&proxies, &states);
     set_full_conn(&proxies, &mut states, setup.max_conn);

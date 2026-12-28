@@ -61,7 +61,11 @@ pub(crate) fn add(
         }
         proxy.uuid = number;
         shared.next_backend.store(number, Ordering::Relaxed);
-        let state = ProxyState::new(&proxy, shared.thread_groups as usize);
+        let state = ProxyState::new(
+            &proxy,
+            shared.thread_groups as usize,
+            shared.threads as usize,
+        );
         state.unpublished.store(true, Ordering::Relaxed);
         let no_dynamic_servers = (!state.balancer.takes_any_weight()).then(|| {
             let kind = proxy.type_name();

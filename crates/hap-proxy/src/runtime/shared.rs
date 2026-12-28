@@ -2,6 +2,7 @@
 //! what does is in atomics and short locks.
 
 use hap_core::netns::Netns;
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -70,6 +71,8 @@ pub struct ProxyState {
     pub h1_back: Arc<counters::H1>,
     /// One per server, in order.
     pub servers: Slots<ServerState>,
+    /// Where servers were last found by name.
+    pub(crate) names: Mutex<HashMap<Vec<u8>, usize>>,
     /// Seconds the backend has had no server, without the current time.
     pub down_time: Mutex<u64>,
     /// The streams which wait for a server.
@@ -105,7 +108,7 @@ impl ProxyState {
         self.to_purge.load(Ordering::Relaxed)
     }
 
-    pub fn new(proxy: &Proxy, groups: usize) -> ProxyState {
+    pub fn new(proxy: &Proxy, groups: usize, threads: usize) -> ProxyState {
         let balancer = Balancer::new(proxy, groups);
         let current = balancer.load().streams.clone();
         ProxyState {
@@ -122,9 +125,14 @@ impl ProxyState {
                 last_change: counters::epoch_seconds(),
                 ..counters::Backend::default()
             }),
-            servers: proxy.servers.iter().map(ServerState::new).collect(),
+            servers: proxy
+                .servers
+                .iter()
+                .map(|server| ServerState::new(server, threads))
+                .collect(),
+            names: Mutex::default(),
             down_time: Mutex::new(0),
-            queues: Mutex::new(Queues::new(proxy.servers.len())),
+            queues: Mutex::new(Queues::new(proxy.servers.len(), groups)),
             full_conn: proxy.connections.full_conn,
             max_conn: AtomicU32::new(proxy.max_conn),
             status: AtomicU8::new(0),

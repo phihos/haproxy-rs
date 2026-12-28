@@ -255,7 +255,7 @@ pub(super) fn reply(ctx: &mut CheckContext<'_>, last: bool) -> Eval {
                 run.change(|settings| settings.max_conn = value);
                 load.set_max_conn(ctx.server, value);
                 // More may be waiting than the server could take.
-                crate::stream::queue::dequeue(state, &mut state.queues.lock(), ctx.server);
+                crate::stream::queue::dequeue(state, &mut state.queues.lock(), ctx.server, 0);
             }
             Err(why) => warning = warning.or(Some(why)),
         }

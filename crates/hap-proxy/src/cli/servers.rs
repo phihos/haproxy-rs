@@ -21,7 +21,7 @@ use crate::checks;
 use crate::resolvers;
 use crate::runtime::counters::epoch_seconds;
 use crate::runtime::{Shared, Status};
-use crate::server::dynamic;
+use crate::server::dynamic::{self, server_named};
 use crate::server::state::{self, Change, Operational};
 use crate::stream::queue;
 
@@ -122,11 +122,12 @@ fn lookup(client: &Client, text: &[u8]) -> Result<Target, &'static str> {
     let server = match server.strip_prefix(b"#") {
         Some(number) => {
             let number = u32::try_from(atol(number)).ok();
-            servers.live().find(|(_, s)| Some(s.id) == number)
+            let found = servers.live().find(|(_, s)| Some(s.id) == number);
+            found.map(|(at, _)| at)
         }
-        None => servers.live().find(|(_, s)| s.name == server),
+        None => server_named(shared, proxy, server),
     };
-    let (server, _) = server.ok_or("No such server.\n")?;
+    let server = server.ok_or("No such server.\n")?;
     Ok(Target { proxy, server })
 }
 
@@ -540,7 +541,7 @@ pub(crate) fn new_max_conn(
     state.servers[server].change(|settings| settings.max_conn = value);
     load.set_max_conn(server, value);
     // More may be waiting than the server could take.
-    queue::dequeue(state, &mut state.queues.lock(), server);
+    queue::dequeue(state, &mut state.queues.lock(), server, 0);
     Ok(())
 }
 

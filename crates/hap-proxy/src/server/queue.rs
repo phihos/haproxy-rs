@@ -1,12 +1,12 @@
 //! How loaded the servers of a backend are, their limits, and the streams which
-//! wait for a slot: one queue for each server and one for the backend, in the
-//! order of their priority class and then of their arrival, moved by the
-//! priority offset.
+//! wait for a slot: for each thread group one queue for each server and one for
+//! the backend, in the order of their priority class and then of their arrival,
+//! moved by the priority offset.
 //! C: queue.c, stream.c: sess_change_server
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 
 use hap_config::proxy::Server;
 use hap_core::slots::Slots;
@@ -43,6 +43,8 @@ pub struct Load {
     /// Streams waiting in the backend's own queue, and in all of them.
     backend_queued: AtomicU32,
     total_queued: AtomicU32,
+    /// A server of the backend has had a `maxconn`.
+    limited: AtomicBool,
     /// `fullconn`
     full_conn: AtomicU32,
     /// Streams the backend has now (`beconn`).
@@ -66,6 +68,7 @@ impl Load {
             served: AtomicU32::new(0),
             backend_queued: AtomicU32::new(0),
             total_queued: AtomicU32::new(0),
+            limited: AtomicBool::new(servers.iter().any(|s| s.settings.max_conn != 0)),
             full_conn: AtomicU32::new(full_conn),
             streams: Arc::default(),
         }
@@ -73,7 +76,29 @@ impl Load {
 
     /// The limits of a server added at run time.
     pub fn add(&self, server: &Server) {
+        self.note_limit(server.settings.max_conn);
         self.servers.add(limits(server));
+    }
+
+    fn note_limit(&self, max_conn: u32) {
+        if max_conn != 0 {
+            self.limited.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// No server has ever had a `maxconn`: a stream takes and gives back a
+    /// slot without the lock of [`Queues`], as C's does, and waits only when
+    /// no server can be chosen.
+    pub fn unlimited(&self) -> bool {
+        !self.limited.load(Ordering::SeqCst)
+    }
+
+    /// Whether any stream waits, for one which has just given something back
+    /// without the lock. Either this sees who has joined a queue, or who has
+    /// joined sees what was given back (see [`Queues::join`]).
+    pub fn waits_after_release(&self) -> bool {
+        fence(Ordering::SeqCst);
+        self.total_queued() != 0
     }
 
     pub fn served(&self, server: usize) -> u32 {
@@ -132,6 +157,7 @@ impl Load {
     /// `set maxconn server`: a server without `minconn` of its own keeps the
     /// two alike (`server_parse_maxconn_change_request`).
     pub fn set_max_conn(&self, server: usize, value: u32) {
+        self.note_limit(value);
         let limits = &self.servers[server];
         let old = limits.max_conn.swap(value, Ordering::Relaxed);
         if limits.min_conn.load(Ordering::Relaxed) == old {
@@ -247,11 +273,31 @@ impl Queue {
     }
 }
 
+/// `MAX_SELF_USE_QUEUE`: how many of its own group's streams a server takes
+/// for one of another group.
+const OWN_FIRST: u32 = 9;
+
+/// The queue of a server for one thread group, and whose turn that group is.
+#[derive(Debug, Default)]
+struct ServerQueue {
+    queue: Queue,
+    /// Streams the group has been given out of its own queues (`self_served`).
+    own: u32,
+    /// The other group it served last (`last_other_tgrp_served`).
+    other: usize,
+}
+
+/// The queues of the streams of one thread group.
+#[derive(Debug, Default)]
+struct Group {
+    backend: Queue,
+    servers: Vec<ServerQueue>,
+}
+
 /// The queues of one backend. `None` names the backend's own.
 #[derive(Debug)]
 pub struct Queues {
-    backend: Queue,
-    servers: Vec<Queue>,
+    groups: Box<[Group]>,
     next: u64,
     /// A server which had nothing to do when last looked at and the backend
     /// neither (`ready_srv`). A stream for which no server is chosen takes it,
@@ -280,22 +326,28 @@ impl Queues {
 
     /// The queue of a server added at run time.
     pub fn add_server(&mut self) {
-        self.servers.push(Queue::default());
+        for group in &mut self.groups {
+            group.servers.push(ServerQueue::default());
+        }
     }
 
-    pub fn new(servers: usize) -> Queues {
-        Queues {
+    pub fn new(servers: usize, groups: usize) -> Queues {
+        let group = || Group {
             backend: Queue::default(),
-            servers: (0..servers).map(|_| Queue::default()).collect(),
+            servers: (0..servers).map(|_| ServerQueue::default()).collect(),
+        };
+        Queues {
+            groups: (0..groups.max(1)).map(|_| group()).collect(),
             next: 0,
             ready: None,
         }
     }
 
-    fn queue(&mut self, server: Option<usize>) -> &mut Queue {
+    fn queue(&mut self, group: usize, server: Option<usize>) -> &mut Queue {
+        let group = &mut self.groups[group];
         match server {
-            Some(server) => &mut self.servers[server],
-            None => &mut self.backend,
+            Some(server) => &mut group.servers[server].queue,
+            None => &mut group.backend,
         }
     }
 
@@ -314,11 +366,11 @@ impl Queues {
         one(&load.total_queued);
     }
 
-    /// Queues a stream which arrives at `now` milliseconds.
+    /// Queues a stream of `group` which arrives at `now` milliseconds.
     pub fn join(
         &mut self,
         load: &Load,
-        server: Option<usize>,
+        (group, server): (usize, Option<usize>),
         (class, offset): (i32, i32),
         now: i64,
         force: bool,
@@ -330,7 +382,7 @@ impl Queues {
             seq: self.next,
         };
         let (grant, granted) = oneshot::channel();
-        let queue = self.queue(server);
+        let queue = self.queue(group, server);
         let since = queue.passed;
         let entry = Entry {
             grant,
@@ -339,25 +391,77 @@ impl Queues {
         };
         queue.waiting.insert(key, entry);
         Queues::count(load, server, true);
+        fence(Ordering::SeqCst);
         (key, granted)
     }
 
     /// Takes a stream which gives up out of its queue: its position, or `None`
     /// if it is there no more.
-    pub fn leave(&mut self, load: &Load, server: Option<usize>, key: Key) -> Option<u64> {
-        let queue = self.queue(server);
+    pub fn leave(
+        &mut self,
+        load: &Load,
+        (group, server): (usize, Option<usize>),
+        key: Key,
+    ) -> Option<u64> {
+        let queue = self.queue(group, server);
         let entry = queue.waiting.remove(&key)?;
         let passed = queue.passed - entry.since + 1;
         Queues::count(load, server, false);
         Some(passed)
     }
 
-    /// Gives a free slot of `server` to the first of those waiting for it, or
-    /// for any server if `any`. False if there is none. C:
+    /// Gives the free slots of `server` to those who wait, for a thread of
+    /// `group`, choosing between its own group and the others by C's counts.
+    /// Returns how many. C: process_srv_queue
+    pub fn process(&mut self, load: &Load, server: usize, group: usize, any: bool) -> u32 {
+        let groups = self.groups.len();
+        let mut empty = vec![false; groups];
+        let mut left = groups;
+        let mut served = 0;
+        while left != 0 && load.has_slot(server) {
+            let turn = &mut self.groups[group].servers[server];
+            let mut own = turn.own % (OWN_FIRST + 1);
+            let (from, mut count) =
+                if own == OWN_FIRST && (left > 1 || empty[group]) || empty[group] {
+                    let mut next = turn.other;
+                    loop {
+                        next = (next + 1) % groups;
+                        if next != group && !empty[next] {
+                            break;
+                        }
+                    }
+                    turn.other = next;
+                    (next, 1)
+                } else {
+                    if own == OWN_FIRST {
+                        own = 0;
+                    }
+                    (group, OWN_FIRST - own)
+                };
+            while count > 0 && load.has_slot(server) {
+                if !self.serve_next(load, from, server, any) {
+                    empty[from] = true;
+                    left -= 1;
+                    break;
+                }
+                count -= 1;
+                served += 1;
+                if from == group {
+                    let turn = &mut self.groups[group].servers[server];
+                    turn.own = turn.own.wrapping_add(1);
+                }
+            }
+        }
+        served
+    }
+
+    /// Gives a free slot of `server` to the first of those of `group` waiting
+    /// for it, or for any server if `any`. False if there is none. C:
     /// pendconn_process_next_strm, of which the caller has checked the slot.
-    pub fn serve_next(&mut self, load: &Load, server: usize, any: bool) -> bool {
-        let own = self.servers[server].first();
-        let shared = if any { self.backend.first() } else { None };
+    fn serve_next(&mut self, load: &Load, group: usize, server: usize, any: bool) -> bool {
+        let queues = &self.groups[group];
+        let own = queues.servers[server].queue.first();
+        let shared = if any { queues.backend.first() } else { None };
         let from = match (own, shared) {
             // Among equals the server's own queue goes first.
             (Some(own), Some(shared)) if (shared.class, shared.at) < (own.class, own.at) => None,
@@ -365,7 +469,7 @@ impl Queues {
             (None, Some(_)) => None,
             (None, None) => return false,
         };
-        let queue = self.queue(from);
+        let queue = self.queue(group, from);
         let Some((_, entry)) = queue.waiting.pop_first() else {
             return false;
         };
@@ -383,20 +487,23 @@ impl Queues {
     /// Wakes all who wait in a queue, in order, and returns how many
     /// (`pendconn_redistribute`).
     pub fn flush(&mut self, load: &Load, server: Option<usize>, keep: Option<usize>) -> u32 {
-        let queue = self.queue(server);
-        let mut waiting = std::mem::take(&mut queue.waiting);
-        // Those of `force-persist` stay with their server.
-        if server.is_some() {
-            let (stay, go): (BTreeMap<_, _>, BTreeMap<_, _>) =
-                waiting.into_iter().partition(|(_, entry)| entry.force);
-            (queue.waiting, waiting) = (stay, go);
-        }
-        let passed = queue.passed;
-        let count = waiting.len() as u32;
-        for entry in waiting.into_values() {
-            Queues::count(load, server, false);
-            let passed = passed - entry.since + 1;
-            let _ = entry.grant.send(Grant::Again { keep, passed });
+        let mut count = 0;
+        for group in 0..self.groups.len() {
+            let queue = self.queue(group, server);
+            let mut waiting = std::mem::take(&mut queue.waiting);
+            // Those of `force-persist` stay with their server.
+            if server.is_some() {
+                let (stay, go): (BTreeMap<_, _>, BTreeMap<_, _>) =
+                    waiting.into_iter().partition(|(_, entry)| entry.force);
+                (queue.waiting, waiting) = (stay, go);
+            }
+            let passed = queue.passed;
+            count += waiting.len() as u32;
+            for entry in waiting.into_values() {
+                Queues::count(load, server, false);
+                let passed = passed - entry.since + 1;
+                let _ = entry.grant.send(Grant::Again { keep, passed });
+            }
         }
         count
     }
@@ -412,6 +519,7 @@ mod tests {
             served: AtomicU32::new(0),
             backend_queued: AtomicU32::new(0),
             total_queued: AtomicU32::new(0),
+            limited: AtomicBool::new(false),
             full_conn: AtomicU32::new(10),
             streams: Arc::default(),
         }
@@ -427,54 +535,83 @@ mod tests {
     #[test]
     fn the_class_goes_first_and_then_the_time_and_offset() {
         let load = load(1);
-        let mut queues = Queues::new(1);
+        let mut queues = Queues::new(1, 1);
         let mut waiting: Vec<_> = [(0, 0, 100), (0, 0, 110), (0, -50, 120), (-1, 0, 130)]
             .into_iter()
-            .map(|(class, offset, now)| queues.join(&load, None, (class, offset), now, false).1)
+            .map(|(class, offset, now)| {
+                queues.join(&load, (0, None), (class, offset), now, false).1
+            })
             .collect();
         for expected in [3, 2, 0, 1] {
-            assert!(queues.serve_next(&load, 0, true));
+            assert!(queues.serve_next(&load, 0, 0, true));
             assert_eq!(server_of(&mut waiting[expected]), Some(0), "{expected}");
         }
-        assert!(!queues.serve_next(&load, 0, true));
+        assert!(!queues.serve_next(&load, 0, 0, true));
         assert_eq!((load.served(0), load.total_queued()), (4, 0));
     }
 
     #[test]
     fn the_server_queue_goes_first_among_equals_only() {
         let load = load(1);
-        let mut queues = Queues::new(1);
-        let mut any = queues.join(&load, None, (0, 0), 5, false).1;
-        let mut own = queues.join(&load, Some(0), (0, 0), 5, false).1;
-        let mut urgent = queues.join(&load, None, (-1, 0), 9, false).1;
-        assert!(queues.serve_next(&load, 0, false));
+        let mut queues = Queues::new(1, 1);
+        let mut any = queues.join(&load, (0, None), (0, 0), 5, false).1;
+        let mut own = queues.join(&load, (0, Some(0)), (0, 0), 5, false).1;
+        let mut urgent = queues.join(&load, (0, None), (-1, 0), 9, false).1;
+        assert!(queues.serve_next(&load, 0, 0, false));
         assert_eq!(server_of(&mut own), Some(0));
-        assert!(!queues.serve_next(&load, 0, false));
-        let mut own = queues.join(&load, Some(0), (0, 0), 9, false).1;
+        assert!(!queues.serve_next(&load, 0, 0, false));
+        let mut own = queues.join(&load, (0, Some(0)), (0, 0), 9, false).1;
         for waiting in [&mut urgent, &mut any, &mut own] {
-            assert!(queues.serve_next(&load, 0, true));
+            assert!(queues.serve_next(&load, 0, 0, true));
             assert_eq!(server_of(waiting), Some(0));
         }
+    }
+
+    /// After nine of its own group comes one of another.
+    #[test]
+    fn another_group_has_its_turn_after_nine_of_the_own() {
+        let load = load(1);
+        load.set_max_conn(0, 1);
+        let mut queues = Queues::new(1, 2);
+        let mut waiting = Vec::new();
+        for (group, number) in [(0, 12), (1, 1)] {
+            for _ in 0..number {
+                let joined = queues.join(&load, (group, None), (0, 0), 1, false);
+                waiting.push((group, joined.1));
+            }
+        }
+        let mut served = Vec::new();
+        while queues.process(&load, 0, 0, true) != 0 {
+            for (group, granted) in &mut waiting {
+                if server_of(granted).is_some() {
+                    served.push(*group);
+                }
+            }
+            load.give_back(0);
+        }
+        let mut expected = vec![0; 9];
+        expected.extend([1, 0, 0, 0]);
+        assert_eq!(served, expected);
     }
 
     #[test]
     fn who_leaves_learns_how_many_went_before() {
         let load = load(1);
-        let mut queues = Queues::new(1);
-        let (_, _first) = queues.join(&load, None, (0, 0), 1, false);
-        let (key, _second) = queues.join(&load, None, (0, 0), 2, false);
-        assert!(queues.serve_next(&load, 0, true));
-        assert_eq!(queues.leave(&load, None, key), Some(2));
-        assert_eq!(queues.leave(&load, None, key), None);
+        let mut queues = Queues::new(1, 1);
+        let (_, _first) = queues.join(&load, (0, None), (0, 0), 1, false);
+        let (key, _second) = queues.join(&load, (0, None), (0, 0), 2, false);
+        assert!(queues.serve_next(&load, 0, 0, true));
+        assert_eq!(queues.leave(&load, (0, None), key), Some(2));
+        assert_eq!(queues.leave(&load, (0, None), key), None);
         assert_eq!(load.total_queued(), 0);
     }
 
     #[test]
     fn a_flush_wakes_all() {
         let load = load(2);
-        let mut queues = Queues::new(2);
-        let (_, mut one) = queues.join(&load, Some(1), (0, 0), 1, false);
-        let (_, mut two) = queues.join(&load, Some(1), (0, 0), 1, false);
+        let mut queues = Queues::new(2, 1);
+        let (_, mut one) = queues.join(&load, (0, Some(1)), (0, 0), 1, false);
+        let (_, mut two) = queues.join(&load, (0, Some(1)), (0, 0), 1, false);
         assert_eq!(queues.flush(&load, Some(1), None), 2);
         for waiting in [&mut one, &mut two] {
             assert!(matches!(

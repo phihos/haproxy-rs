@@ -337,6 +337,17 @@ A scripted server must serve further requests on a connection or close it: one w
 looks like a proxy which hangs on its next request, in the reference too (idle connections are reused across clients
 and across `core.httpclient` calls). A script's local variable which still refers to a socket keeps it open.
 
+## What the threads share
+
+- With several thread groups, `bind ... thread 1/1` and `thread 2/1` put a request into a group of your choice, so that
+  order between groups is comparable: `scripts/group_queues.py BINARY SEED`.
+- Contended locks, without perf: an `LD_PRELOAD` shim (written in your scratch directory, never in the tree) which
+  hooks `syscall` (futex waits) and `sched_yield` (parking_lot spinning), keeps a histogram of `backtrace()` and is
+  symbolised with `addr2line -i` on a build with `CARGO_PROFILE_RELEASE_DEBUG=1`. haproxy blocks signals and, as root,
+  chroots: dump from a thread of the shim's own, read its environment in the constructor, and configure `chroot /`.
+  The same `chroot /` is needed for `valgrind --tool=callgrind` to write its file.
+- Python clients are too slow to make threads contend: a small epoll load generator with pipelining is.
+
 ## What a request costs
 
 `scripts/reqcost.py <haproxy> keep|close` prints processor time per request, which holds still on a shared machine
