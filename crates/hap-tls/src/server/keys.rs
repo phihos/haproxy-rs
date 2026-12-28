@@ -11,8 +11,20 @@ struct Found {
     master: Option<Vec<u8>>,
     /// The handshake traffic secrets of TLS 1.3, of the client and the server.
     handshake: [Vec<u8>; 2],
-    secrets: Secrets,
+    /// The secrets of TLS 1.3 by their place in [`LABELS`], which are written
+    /// out in hex only where they are asked for.
+    traffic: [Option<Vec<u8>>; 7],
 }
+
+const LABELS: [&str; 7] = [
+    "CLIENT_EARLY_TRAFFIC_SECRET",
+    "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
+    "SERVER_HANDSHAKE_TRAFFIC_SECRET",
+    "CLIENT_TRAFFIC_SECRET_0",
+    "SERVER_TRAFFIC_SECRET_0",
+    "EXPORTER_SECRET",
+    "EARLY_EXPORTER_SECRET",
+];
 
 #[derive(Debug, Default)]
 pub struct Keys(Mutex<Found>);
@@ -28,7 +40,28 @@ impl Keys {
     }
 
     pub fn secrets(&self) -> Secrets {
-        self.lock().secrets.clone()
+        let found = self.lock();
+        let [
+            client_early_traffic,
+            client_handshake_traffic,
+            server_handshake_traffic,
+            client_traffic,
+            server_traffic,
+            exporter,
+            early_exporter,
+        ] = found.traffic.each_ref().map(|secret| {
+            let secret = secret.as_ref()?;
+            Some(secret.iter().map(|b| format!("{b:02x}")).collect())
+        });
+        Secrets {
+            client_early_traffic,
+            client_handshake_traffic,
+            server_handshake_traffic,
+            client_traffic,
+            server_traffic,
+            exporter,
+            early_exporter,
+        }
     }
 
     /// The Finished which `ssl_fc_unique_id` and `ssl_bc_unique_id` answer
@@ -60,17 +93,8 @@ impl rustls::KeyLog for Keys {
             "SERVER_HANDSHAKE_TRAFFIC_SECRET" => found.handshake[1] = secret.to_vec(),
             _ => {}
         }
-        let secrets = &mut found.secrets;
-        let into = match label {
-            "CLIENT_EARLY_TRAFFIC_SECRET" => &mut secrets.client_early_traffic,
-            "CLIENT_HANDSHAKE_TRAFFIC_SECRET" => &mut secrets.client_handshake_traffic,
-            "SERVER_HANDSHAKE_TRAFFIC_SECRET" => &mut secrets.server_handshake_traffic,
-            "CLIENT_TRAFFIC_SECRET_0" => &mut secrets.client_traffic,
-            "SERVER_TRAFFIC_SECRET_0" => &mut secrets.server_traffic,
-            "EXPORTER_SECRET" => &mut secrets.exporter,
-            "EARLY_EXPORTER_SECRET" => &mut secrets.early_exporter,
-            _ => return,
-        };
-        *into = Some(secret.iter().map(|b| format!("{b:02x}")).collect());
+        if let Some(at) = LABELS.iter().position(|&known| known == label) {
+            found.traffic[at] = Some(secret.to_vec());
+        }
     }
 }

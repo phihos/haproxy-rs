@@ -9,7 +9,7 @@
 
 use std::any::Any;
 use std::collections::VecDeque;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker, ready};
@@ -346,14 +346,21 @@ impl Tls {
         Poll::Ready(Ok(()))
     }
 
-    /// What can be read without the socket: data, or the end.
-    fn buffered(&mut self, buf: &mut [u8]) -> Option<io::Result<usize>> {
+    /// Puts into `buf` what can be read without the socket; `Some` once there
+    /// is data or the end. Nothing of `buf` is written otherwise: it is large,
+    /// and most calls find nothing.
+    fn buffered(&mut self, buf: &mut ReadBuf<'_>) -> Option<io::Result<()>> {
         if !self.early.is_empty() {
-            let read = self.early.read(buf);
+            while buf.remaining() > 0 && !self.early.is_empty() {
+                let (first, _) = self.early.as_slices();
+                let n = first.len().min(buf.remaining());
+                buf.put_slice(&first[..n]);
+                self.early.drain(..n);
+            }
             if self.early.is_empty() {
                 self.early = VecDeque::new();
             }
-            return Some(read);
+            return Some(Ok(()));
         }
         if self.refused {
             return Some(Err(refusal()));
@@ -366,22 +373,42 @@ impl Tls {
             }
             return Some(Err(io::ErrorKind::ConnectionReset.into()));
         }
-        match self.conn.reader().read(buf) {
-            Ok(n) => {
-                self.eof |= n == 0;
-                if n > 0
-                    && let Some(kernel) = &mut self.kernel
-                {
-                    kernel.read = true;
+        let before = buf.filled().len();
+        // rustls gives a record at a time.
+        while buf.remaining() > 0 {
+            let mut reader = self.conn.reader();
+            let failed = match reader.fill_buf() {
+                Ok([]) => None,
+                Ok(chunk) => {
+                    let n = chunk.len().min(buf.remaining());
+                    buf.put_slice(&chunk[..n]);
+                    reader.consume(n);
+                    continue;
                 }
-                Some(Ok(n))
+                Err(e) => Some(e),
+            };
+            // What came first is given now, the end or the error next time.
+            if buf.filled().len() > before {
+                break;
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.eof.then_some(Ok(0)),
-            // The peer closed without `close_notify`, which C takes as the
-            // end all the same.
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Some(Ok(0)),
-            Err(e) => Some(Err(e)),
+            match failed {
+                None => self.eof = true,
+                Some(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    return self.eof.then_some(Ok(()));
+                }
+                // The peer closed without `close_notify`, which C takes as
+                // the end all the same.
+                Some(e) if e.kind() == io::ErrorKind::UnexpectedEof => {}
+                Some(e) => return Some(Err(e)),
+            }
+            return Some(Ok(()));
         }
+        if buf.filled().len() > before
+            && let Some(kernel) = &mut self.kernel
+        {
+            kernel.read = true;
+        }
+        Some(Ok(()))
     }
 
     /// Handles the records `read_tls` has taken.
@@ -566,9 +593,8 @@ impl Tls {
                 // What followed a handshake with early data.
                 let _ = self.poll_flush(cx, io, false);
             }
-            if let Some(read) = self.buffered(buf.initialize_unfilled()) {
-                buf.advance(read?);
-                return Poll::Ready(Ok(()));
+            if let Some(read) = self.buffered(buf) {
+                return Poll::Ready(read);
             }
             if let Some(pending) = &mut self.pending {
                 pending.read = Some(cx.waker().clone());
@@ -623,8 +649,9 @@ impl Tls {
             if self.deaf {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
-            if let Some(read) = self.buffered(buf) {
-                return read;
+            let mut into = ReadBuf::new(buf);
+            if let Some(read) = self.buffered(&mut into) {
+                return read.map(|()| into.filled().len());
             }
             if self.unsent() {
                 return Err(io::ErrorKind::WouldBlock.into());

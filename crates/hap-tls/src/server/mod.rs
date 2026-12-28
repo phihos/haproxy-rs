@@ -60,6 +60,19 @@ const DEFAULT_SIGNATURES: [u16; 22] = [
 ];
 const CHACHA: [u16; 3] = [0x1303, 0xcca8, 0xcca9];
 
+/// The suites of TLS 1.2 which take an ECDSA signature. Parsing the list is
+/// more work than the rest of a handshake's own, so it is done once.
+fn ecdsa_suites() -> &'static [u16] {
+    static SUITES: OnceLock<Vec<u16>> = OnceLock::new();
+    SUITES.get_or_init(|| {
+        let all = algorithms::ciphers(b"ALL");
+        let all = all.iter().flatten();
+        all.filter(|c| c.std.contains("_ECDSA_"))
+            .map(|c| c.id)
+            .collect()
+    })
+}
+
 /// `verify`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Verify {
@@ -1066,10 +1079,7 @@ impl Server {
             let id = u16::from(suite);
             self.line_suites.contains(&id)
                 && (self.line_tls13 && (0x1301..=0x1305).contains(&id)
-                    || algorithms::ciphers(b"ALL")
-                        .iter()
-                        .flatten()
-                        .any(|c| c.id == id && c.std.contains("_ECDSA_")))
+                    || ecdsa_suites().contains(&id))
         });
         client
     }
