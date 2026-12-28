@@ -433,11 +433,12 @@ impl Mux {
         (id & 1 != 0) == self.server()
     }
 
-    /// `qcs_idle_open()`
     /// Tells of the stream `id` if it is about to be opened; the caller opens
     /// it (`qcs_idle_open()`), with the lookup it makes anyway.
+    #[cold]
+    #[inline(never)]
     fn opening(&self, id: u64) {
-        if self.watch.is_some() && self.streams.get(&id).is_some_and(Stream::idle) {
+        if self.streams.get(&id).is_some_and(Stream::idle) {
             self.tell(Step::Opening, Some(id));
         }
     }

@@ -146,8 +146,11 @@ impl Handle {
                 };
                 let writable = stream.writable.clone();
                 let mux = conn.quic.streams();
-                if fin && at == 0 {
-                    conn.tracing.say(mux, qcm::FIN, Some(self.id));
+                if fin
+                    && at == 0
+                    && let Some(tracing) = &conn.tracing
+                {
+                    tracing.say(mux, qcm::FIN, Some(self.id));
                 }
                 let taken = match kind {
                     Kind::Head if at == 0 => mux.write_head(self.id, data, fin),
@@ -531,7 +534,9 @@ impl Drop for Handle {
                 h3trace::entered(shared, &about, h3trace::DETACH);
                 h3trace::left(shared, &about, h3trace::DETACH);
             });
-            conn.tracing.detached(self.id);
+            if let Some(tracing) = &conn.tracing {
+                tracing.detached(self.id);
+            }
             let mux = conn.quic.streams();
             mux.detach(self.id);
             mux.process();

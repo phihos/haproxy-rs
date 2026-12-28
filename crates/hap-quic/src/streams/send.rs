@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use super::Mux;
 use super::Step;
+use super::watch::tell_holding;
 use crate::frame::{Frame, Stream as StreamFrame};
 
 /// How many frames of flow control may wait before a newer one replaces an
@@ -297,7 +298,7 @@ impl Mux {
                 }
             }
             if flags.to_reset {
-                let Some(stream) = self.streams.get_mut(&id) else {
+                let Some(mut stream) = self.streams.get_mut(&id) else {
                     continue;
                 };
                 let frame = Control::Reset {
@@ -309,10 +310,9 @@ impl Mux {
                     return true;
                 }
                 records.push(Record::new(What::Control(frame)));
-                self.tell(Step::ClosingLocal, Some(id));
-                let Some(stream) = self.streams.get_mut(&id) else {
-                    return true;
-                };
+                tell_holding!(self, stream, id, return true, {
+                    self.tell(Step::ClosingLocal, Some(id))
+                });
                 Self::close_local(stream, id);
                 stream.flags.to_reset = false;
                 self.sending.remove(&mut stream.send_at);
@@ -432,17 +432,14 @@ impl Mux {
 
     /// New data of `id` from `offset` is on its way (`qcm_ctrl_send()`).
     fn sent_data(&mut self, id: u64, offset: u64, length: u64) {
-        let Some(stream) = self.streams.get_mut(&id) else {
+        let Some(mut stream) = self.streams.get_mut(&id) else {
             return;
         };
         let end = offset + length;
         if length != 0 && end <= stream.credit.real {
             return;
         }
-        self.opening(id);
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return;
-        };
+        tell_holding!(self, stream, id, return, self.opening(id));
         stream.open();
         let more = end - stream.credit.real;
         if more != 0 {
@@ -473,23 +470,25 @@ impl Mux {
         if active && self.unsent(id) != 0 {
             return;
         }
-        let Some(stream) = self.streams.get_mut(&id) else {
+        let Some(mut stream) = self.streams.get_mut(&id) else {
             return;
         };
         self.sending.remove(&mut stream.send_at);
-        self.tell(Step::SentDone, Some(id));
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return;
-        };
+        tell_holding!(
+            self,
+            stream,
+            id,
+            return,
+            self.tell(Step::SentDone, Some(id))
+        );
         // All is sent: the stream closes if nothing can follow.
         if stream.flags.fin
             || stream.flags.detached
             || (!stream.attached && stream.flags.received_reset)
         {
-            self.tell(Step::ClosingLocal, Some(id));
-            let Some(stream) = self.streams.get_mut(&id) else {
-                return;
-            };
+            tell_holding!(self, stream, id, return, {
+                self.tell(Step::ClosingLocal, Some(id))
+            });
             Self::close_local(stream, id);
             if stream.flags.fin {
                 stream.flags.fin = false;

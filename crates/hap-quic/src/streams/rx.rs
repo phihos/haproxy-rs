@@ -2,6 +2,7 @@
 
 use super::buffer::{AddError, RxBuf};
 use super::send::Control;
+use super::watch::tell_holding;
 use super::{Mux, Step, Stream};
 use crate::connection::Refused;
 use crate::error::{
@@ -124,7 +125,7 @@ impl Mux {
         if !self.lookup(id, About::Receiving)? {
             return Ok(());
         }
-        let Some(stream) = self.streams.get_mut(&id) else {
+        let Some(mut stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
         let length = frame.data.len() as u64;
@@ -143,11 +144,10 @@ impl Mux {
         {
             return Ok(());
         }
-        self.tell(Step::Receiving, Some(id));
-        self.opening(id);
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return Ok(());
-        };
+        tell_holding!(self, stream, id, return Ok(()), {
+            self.tell(Step::Receiving, Some(id));
+            self.opening(id);
+        });
         stream.open();
         if last > stream.offset_max {
             let more = last - stream.offset_max;
@@ -171,9 +171,6 @@ impl Mux {
 
         let size = stream_rx_bufsize(self.settings.bufsize).max(1);
         while !data.is_empty() {
-            let Some(stream) = self.streams.get_mut(&id) else {
-                return Ok(());
-            };
             let found = stream
                 .buffers
                 .range(..=offset)
@@ -211,9 +208,7 @@ impl Mux {
             data = &data[fits..];
         }
 
-        if frame.fin
-            && let Some(stream) = self.streams.get_mut(&id)
-        {
+        if frame.fin {
             stream.flags.size_known = true;
         }
         self.close_if_complete(id);
@@ -387,16 +382,13 @@ impl Mux {
             return Ok(());
         }
         self.tell(Step::ReceiveReset, Some(id));
-        let Some(stream) = self.streams.get_mut(&id) else {
+        let Some(mut stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
         if stream.closed_remote() {
             return Ok(());
         }
-        self.opening(id);
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return Ok(());
-        };
+        tell_holding!(self, stream, id, return Ok(()), self.opening(id));
         stream.open();
         if let Some(code) = stream.critical {
             self.tell(Step::ResetRejected, Some(id));
@@ -433,11 +425,11 @@ impl Mux {
         let gone = !stream.attached && stream.send_at.is_none() && stream.purge_at.is_none();
         self.account_connection(unread);
         // Nothing more in either direction.
-        if gone {
-            self.tell(Step::ClosingLocal, Some(id));
-            if let Some(stream) = self.streams.get_mut(&id) {
-                Self::close_local(stream, id);
-            }
+        if gone && let Some(mut stream) = self.streams.get_mut(&id) {
+            tell_holding!(self, stream, id, return Ok(()), {
+                self.tell(Step::ClosingLocal, Some(id))
+            });
+            Self::close_local(stream, id);
             self.queue_purge(id, Step::PurgeReset);
         }
         self.event(id, |e| e.reset = Some(code));
@@ -449,17 +441,14 @@ impl Mux {
             return Ok(());
         }
         self.tell(Step::ReceiveStopSending, Some(id));
-        let Some(stream) = self.streams.get_mut(&id) else {
+        let Some(mut stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
         if stream.closed_local() {
             self.tell(Step::IgnoreStopSending, Some(id));
             return Ok(());
         }
-        self.opening(id);
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return Ok(());
-        };
+        tell_holding!(self, stream, id, return Ok(()), self.opening(id));
         stream.open();
         if let Some(code) = stream.critical {
             self.tell(Step::StopRejected, Some(id));

@@ -4,6 +4,7 @@
 
 use super::Step;
 use super::send::Control;
+use super::watch::tell_holding;
 use super::{Mux, State};
 use crate::error::ConnectionError;
 use crate::varint;
@@ -535,25 +536,23 @@ impl Mux {
     pub(super) fn reset_stream(&mut self, id: u64, code: u64) {
         let unsent = self.unsent(id);
         let server = self.server();
-        let Some(stream) = self.streams.get_mut(&id) else {
+        let Some(mut stream) = self.streams.get_mut(&id) else {
             return;
         };
         if stream.flags.to_reset || stream.closed_local() {
             return;
         }
-        self.tell(Step::ResetStream, Some(id));
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return;
-        };
+        tell_holding!(
+            self,
+            stream,
+            id,
+            return,
+            self.tell(Step::ResetStream, Some(id))
+        );
         stream.flags.to_reset = true;
         stream.reset_code = code;
         if !server {
-            self.opening(id);
-        }
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return;
-        };
-        if !server {
+            tell_holding!(self, stream, id, return, self.opening(id));
             stream.open();
         }
         // What is not sent goes, and no longer counts for the connection.
@@ -591,16 +590,19 @@ impl Mux {
         if id & 2 != 0 && self.is_local(id) {
             return;
         }
-        let Some(stream) = self.streams.get_mut(&id) else {
+        let Some(mut stream) = self.streams.get_mut(&id) else {
             return;
         };
         if stream.flags.read_aborted || stream.closed_remote() {
             return;
         }
-        self.tell(Step::AbortRead, Some(id));
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return;
-        };
+        tell_holding!(
+            self,
+            stream,
+            id,
+            return,
+            self.tell(Step::AbortRead, Some(id))
+        );
         stream.flags.to_stop_sending = true;
         stream.flags.read_aborted = true;
         stream.stop_code = code;

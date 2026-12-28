@@ -346,9 +346,9 @@ impl Listener {
             |initial| {
                 let verdict = rules::run(&self.shared, &arrival);
                 if verdict == accept::Verdict::Drop && transport::on(&self.shared) {
-                    let tracing =
-                        conn::Tracing::new(&self.shared, self.proxy, self.socket.place(), true);
-                    transport::dropped_by_rules(&self.shared, tracing.ids(), initial.version);
+                    let origin = conn::Origin::client(self.proxy, self.socket.place(), true);
+                    let ids = origin.tracing(&self.shared).ids();
+                    transport::dropped_by_rules(&self.shared, ids, initial.version);
                 }
                 verdict
             },
@@ -461,7 +461,7 @@ impl Listener {
                 peer: from,
                 destination,
                 inbox,
-                tracing: conn::Tracing::new(&self.shared, self.proxy, self.socket.place(), true),
+                origin: conn::Origin::client(self.proxy, self.socket.place(), true),
             },
             process,
             tls,

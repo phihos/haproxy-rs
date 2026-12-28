@@ -60,3 +60,10 @@ impl Ids {
         }
     }
 }
+
+/// Whether any of `h3`, `quic` and `qcm` is on.
+#[inline]
+pub(crate) fn wanted(shared: &crate::runtime::Shared) -> bool {
+    const MASK: u32 = 1 << h3::SOURCE | 1 << transport::SOURCE | 1 << qcm::SOURCE;
+    shared.logs.trace.any(MASK)
+}

@@ -10,7 +10,7 @@ mod host;
 mod qmux;
 mod stream;
 
-use super::conn::Tracing;
+use super::conn::{Origin, Traced};
 use super::show::{self, List, Membership, MuxView, View};
 use super::stats::{Account, Totals};
 use crate::session::MuxFacts;
@@ -125,8 +125,12 @@ impl Exchange {
 
 /// A connection to a server as its task and the streams which use it share it.
 pub(crate) struct Conn {
-    /// What the traces need of it.
-    tracing: Tracing,
+    /// What the traces need of it, and what they would be made from.
+    tracing: Traced,
+    origin: Origin,
+    shared: Arc<Shared>,
+    /// How far HTTP has come (`qcm::APP_*`).
+    app_state: u8,
     /// What carries the streams.
     quic: Wire<host::Host>,
     /// To ask the system about a TCP connection (`bc_rtt`).
@@ -181,13 +185,14 @@ impl Drop for Conn {
     /// The lines of `qcc_release()`.
     fn drop(&mut self) {
         // A connection which HTTP was never started on has no mux in C.
-        if self.tracing.facts.state.get() == qcm::APP_NULL {
-            return;
+        if let Some(tracing) = &self.tracing
+            && self.app_state != qcm::APP_NULL
+        {
+            let mux = self.quic.streams();
+            mux.tell_release();
+            tracing.say(mux, qcm::APP_RELEASED, None);
+            tracing.say(mux, qcm::RELEASE, None);
         }
-        let mux = self.quic.streams();
-        mux.tell_release();
-        self.tracing.say(mux, qcm::APP_RELEASED, None);
-        self.tracing.say(mux, qcm::RELEASE, None);
     }
 }
 
@@ -216,27 +221,60 @@ impl Conn {
         free
     }
 
-    /// Has `h3` and `mux` tell what they do while their sources are on.
+    /// Has `quic`, `h3` and `mux` tell what they do while their sources are
+    /// on, and keeps what that needs only so long.
+    #[cold]
+    #[inline(never)]
     fn watch(&mut self) {
-        self.tracing.watch(self.quic.streams());
-        let on = h3trace::on(&self.tracing.shared);
+        if !crate::trace::quic::wanted(&self.shared) {
+            self.tracing = None;
+            self.quic.streams().watch(None);
+            self.h3.watch(None);
+            if let Some(quic) = self.quic.quic() {
+                quic.watch(None);
+            }
+            return;
+        }
+        if self.tracing.is_none() {
+            let tracing = self.origin.tracing(&self.shared);
+            let facts = &tracing.facts;
+            facts.state.set(if self.shutting {
+                qcm::APP_SHUT
+            } else {
+                self.app_state
+            });
+            facts.attached.set(self.attached as u32);
+            let held = self.streams.iter().filter(|(_, s)| s.held);
+            facts.sessions.borrow_mut().extend(held.map(|(&id, _)| id));
+            self.tracing = Some(tracing);
+        }
+        let Some(tracing) = &self.tracing else {
+            return;
+        };
+        tracing.watch(self.quic.streams());
+        let on = h3trace::on(&self.shared);
         if on != self.h3.watched() {
-            let watch = on.then(|| h3trace::watch(&self.tracing.shared, self.tracing.ids));
+            let watch = on.then(|| h3trace::watch(&self.shared, tracing.ids));
             self.h3.watch(watch);
+        }
+        if let Some(quic) = self.quic.quic() {
+            tracing.watch_transport(quic);
         }
     }
 
     /// Writes what `line` says of the stream `id` while `h3` is on.
+    #[inline]
     pub(super) fn trace_h3(&self, id: u64, line: impl FnOnce(&Shared, h3trace::About)) {
-        let shared = &self.tracing.shared;
-        if h3trace::on(shared) {
-            line(shared, h3trace::About::of(self.tracing.ids, Some(id)));
+        if let Some(tracing) = &self.tracing {
+            tracing.h3(line, Some(id));
         }
     }
 
     /// Acts on what the transport has to tell of the streams.
     fn process(&mut self) -> Result<(), Code> {
-        self.watch();
+        if self.tracing.is_some() || crate::trace::quic::wanted(&self.shared) {
+            self.watch();
+        }
         while let Some(event) = self.quic.streams().poll_event() {
             self.active = Instant::now();
             match event {
@@ -368,8 +406,11 @@ impl Conn {
             }
         }
         // The end of a response which a task reads.
-        if !before && stream.ended {
-            self.tracing.say(mux, qcm::REPORT_EOI, Some(id));
+        if !before
+            && stream.ended
+            && let Some(tracing) = &self.tracing
+        {
+            tracing.say(mux, qcm::REPORT_EOI, Some(id));
         }
         if let Some(code) = given_up {
             mux.stop_sending(id, code.0);
@@ -395,7 +436,9 @@ impl Conn {
         if std::mem::replace(&mut self.shutting, true) {
             return;
         }
-        self.tracing.say(self.quic.streams(), qcm::GRACEFUL, None);
+        if let Some(tracing) = &self.tracing {
+            tracing.say(self.quic.streams(), qcm::GRACEFUL, None);
+        }
         if let Some(goaway) = self.h3.goaway() {
             self.quic.streams().write(control, &goaway, false);
         }
@@ -518,7 +561,9 @@ pub(crate) fn attach(server: &Rc<Server>, link: &Link, thread: ThreadInfo) -> Op
     mux.set_time(now(server.shared()).ms);
     let id = mux.open(true).ok()?;
     mux.attach(id);
-    conn.tracing.attached(id);
+    if let Some(tracing) = &conn.tracing {
+        tracing.attached(id);
+    }
     conn.trace_h3(id, |shared, about| {
         h3trace::entered(shared, &about, h3trace::ATTACH);
         h3trace::left(shared, &about, h3trace::ATTACH);
@@ -789,10 +834,11 @@ const NO_CONTROL: u64 = u64::MAX;
 /// open `peer_uni` unidirectional streams (`h3_finalize()`).
 fn start_h3(conn: &mut Conn, peer_uni: u64) -> Option<u64> {
     let settings = conn.h3.start(peer_uni).ok()?;
-    let about = h3trace::About::of(conn.tracing.ids, None);
-    let shared = conn.tracing.shared.clone();
-    if h3trace::on(&shared) {
-        h3trace::entered(&shared, &about, h3trace::FINALIZE);
+    if let Some(tracing) = &conn.tracing {
+        tracing.h3(
+            |shared, about| h3trace::entered(shared, &about, h3trace::FINALIZE),
+            None,
+        );
     }
     let mux = conn.quic.streams();
     let id = mux.open(false).ok()?;
@@ -805,10 +851,14 @@ fn start_h3(conn: &mut Conn, peer_uni: u64) -> Option<u64> {
         }
     });
     conn.quic.streams().write(id, &settings, false);
-    if h3trace::on(&shared) {
-        h3trace::left(&shared, &about, h3trace::FINALIZE);
+    conn.app_state = qcm::APP_INIT;
+    if let Some(tracing) = &conn.tracing {
+        tracing.h3(
+            |shared, about| h3trace::left(shared, &about, h3trace::FINALIZE),
+            None,
+        );
+        tracing.facts.state.set(qcm::APP_INIT);
     }
-    conn.tracing.facts.state.set(qcm::APP_INIT);
     Some(id)
 }
 
@@ -1073,13 +1123,19 @@ fn new_conn(shared: &Arc<Shared>, place: Place, mut wire: Wire<host::Host>) -> C
     let totals = shared.quic.totals(place.backend, true);
     let account = matches!(wire, Wire::Quic(_)).then(|| Account::new(totals.clone()));
     let quic = matches!(wire, Wire::Quic(_));
-    let tracing = Tracing::to_server(shared, place.backend, place.server, quic);
-    tracing.watch(wire.streams());
-    if let Some(quic) = wire.quic() {
-        tracing.watch_transport(quic);
+    let origin = Origin::server(place.backend, place.server, quic);
+    let tracing = crate::trace::quic::wanted(shared).then(|| origin.tracing(shared));
+    if let Some(tracing) = &tracing {
+        tracing.watch(wire.streams());
+        if let Some(quic) = wire.quic() {
+            tracing.watch_transport(quic);
+        }
     }
     let mut conn = Conn {
         tracing,
+        origin,
+        shared: shared.clone(),
+        app_state: qcm::APP_NULL,
         account,
         totals,
         quic: wire,
@@ -1107,11 +1163,17 @@ fn new_conn(shared: &Arc<Shared>, place: Place, mut wire: Wire<host::Host>) -> C
         freed: 0,
         active: Instant::now(),
     };
-    conn.watch();
-    let about = h3trace::About::of(conn.tracing.ids, None);
-    if h3trace::on(shared) {
-        h3trace::entered(shared, &about, h3trace::INIT);
-        h3trace::left(shared, &about, h3trace::INIT);
+    if conn.tracing.is_some() {
+        conn.watch();
+    }
+    if let Some(tracing) = &conn.tracing {
+        tracing.h3(
+            |shared, about| {
+                h3trace::entered(shared, &about, h3trace::INIT);
+                h3trace::left(shared, &about, h3trace::INIT);
+            },
+            None,
+        );
     }
     conn
 }

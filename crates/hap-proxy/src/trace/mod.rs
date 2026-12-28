@@ -143,6 +143,12 @@ impl Tracer {
         self.on.load(Ordering::Relaxed) & 1 << source != 0
     }
 
+    /// Whether any of the sources whose bits are in `mask` may.
+    #[inline]
+    pub fn any(&self, mask: u32) -> bool {
+        self.on.load(Ordering::Relaxed) & mask != 0
+    }
+
     /// Reads or changes the settings.
     pub fn change<R>(&self, change: impl FnOnce(&mut Traces) -> R) -> R {
         let mut traces = self.traces.lock();

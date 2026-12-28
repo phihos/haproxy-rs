@@ -55,6 +55,22 @@ pub enum Step {
     StopRejected,
 }
 
+/// Tells a watcher while one is there. `$stream`, whose borrow of the mux has
+/// to end for that, is then looked up again: only then, so that a mux nobody
+/// watches makes no lookup more.
+macro_rules! tell_holding {
+    ($mux:expr, $stream:ident, $id:expr, $gone:expr, $told:expr) => {
+        if $mux.watch.is_some() {
+            $told;
+            let Some(again) = $mux.streams.get_mut(&$id) else {
+                $gone
+            };
+            $stream = again;
+        }
+    };
+}
+pub(super) use tell_holding;
+
 impl Mux {
     /// Has `watch` told what happens from now.
     pub fn watch(&mut self, watch: Option<Watch>) {
@@ -78,6 +94,14 @@ impl Mux {
 
     #[inline]
     pub(super) fn tell(&self, step: Step, id: Option<u64>) {
+        if self.watch.is_some() {
+            self.tell_watcher(step, id);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn tell_watcher(&self, step: Step, id: Option<u64>) {
         if let Some(watch) = &self.watch {
             watch(self, step, id);
         }

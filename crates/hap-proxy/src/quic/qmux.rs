@@ -301,6 +301,10 @@ impl Task {
             turn.end = Some(End::Abort);
             return turn;
         };
+        if app.tracing.is_some() || crate::trace::quic::wanted(&shared) {
+            let origin = conn::Origin::client(self.proxy, app.session.socket, false);
+            app.watch(&shared, origin, mux, conn.gone);
+        }
         let mut failed = false;
         let mut at = 0;
         while !self.broken && !failed {
@@ -418,15 +422,19 @@ pub(crate) async fn serve(
     let local = qmux::local_parameters(bufsize, client_streams(&shared));
     let settings = conn::mux_settings(global, conn::elasticity(&shared, session.thread));
     let mut mux = Box::new(Mux::new(hap_quic::Side::Server, &local, settings));
-    let tracing = conn::Tracing::new(&shared, proxy, session.socket, false);
-    tracing.watch(&mut mux);
+    let origin = conn::Origin::client(proxy, session.socket, false);
+    let tracing = crate::trace::quic::wanted(&shared).then(|| origin.tracing(&shared));
+    if let Some(tracing) = &tracing {
+        tracing.watch(&mut mux);
+    }
     mux.peer_parameters(&opened.peer);
     // There is no congestion control: a buffer for each stream is the bound.
     mux.set_reliable();
     let peer_uni = opened.peer.initial_max_streams_uni;
     let frontend = shared.quic.totals(proxy, false);
     // Without our control stream there is no HTTP/3.
-    let Ok(mut app) = conn::http3(&shared, session, frontend, peer_uni, false, tracing) else {
+    let Ok(mut app) = conn::http3(&shared, session, frontend, peer_uni, false, origin, tracing)
+    else {
         return;
     };
     if app.open_control(&mut mux).is_err() {
@@ -435,6 +443,7 @@ pub(crate) async fn serve(
     let wake: Rc<Notify> = Rc::default();
     let link: Link = Rc::new(RefCell::new(Conn {
         quic: Wire::Qmux(mux),
+        tracing: None,
         app: Some(app),
         wake: wake.clone(),
         gone: false,

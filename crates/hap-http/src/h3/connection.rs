@@ -297,6 +297,14 @@ impl Connection {
 
     #[inline]
     fn tell(&self, stream: &Stream, step: Told<'_>) {
+        if self.watch.is_some() {
+            self.tell_watcher(stream, step);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn tell_watcher(&self, stream: &Stream, step: Told<'_>) {
         if let Some(watch) = &self.watch {
             watch(step, stream);
         }

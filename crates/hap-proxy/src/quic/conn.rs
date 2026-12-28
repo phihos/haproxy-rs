@@ -71,7 +71,7 @@ pub(super) struct New {
     /// The address the client sent to.
     pub(super) destination: Option<SocketAddr>,
     pub(super) inbox: mpsc::Sender<Datagram>,
-    pub(super) tracing: Tracing,
+    pub(super) origin: Origin,
 }
 
 /// A connection as its task and those of its requests share it.
@@ -104,11 +104,19 @@ pub(crate) struct Conn {
     pub(super) paced: usize,
     /// What it adds to the statistics, over QUIC only.
     pub(super) account: Option<Account>,
+    /// What the traces need of the connection until `app` has it.
+    pub(super) tracing: Traced,
 }
 
 pub(crate) type Link = Rc<RefCell<Conn>>;
 
 impl Conn {
+    /// What the traces need of the connection, wherever it is.
+    fn traced(&self) -> Option<&Tracing> {
+        let of_app = self.app.as_ref().and_then(|app| app.tracing.as_deref());
+        of_app.or(self.tracing.as_deref())
+    }
+
     /// Gathers what is to be sent now, as the pacer allows.
     pub(super) fn flush(&mut self, time: Time) {
         // Records leave as the socket takes them (`super::qmux`), in the
@@ -277,7 +285,7 @@ pub(super) fn mux_settings(global: &Global, elasticity: Option<Elasticity>) -> M
 }
 
 /// The transport of a new connection (`qc_new_conn()`).
-fn connection(new: &New) -> Connection<Mux, Host> {
+fn connection(new: &New, tracing: &Traced) -> Connection<Mux, Host> {
     let shared = &new.shared;
     let global = &shared.global;
     let tune = &global.quic.fe;
@@ -312,7 +320,9 @@ fn connection(new: &New) -> Connection<Mux, Host> {
         elasticity.cap(&mut local);
     }
     let mut streams = Mux::new(Side::Server, &local, mux_settings(global, elasticity));
-    new.tracing.watch(&mut streams);
+    if let Some(tracing) = tracing {
+        tracing.watch(&mut streams);
+    }
     let host = Host {
         shared: shared.clone(),
         inbox: new.inbox.clone(),
@@ -334,7 +344,9 @@ fn connection(new: &New) -> Connection<Mux, Host> {
     };
     let mut quic = Connection::accept(&config, &local, accept, host, streams, now(shared));
     quic.hold_early();
-    new.tracing.watch_transport(&mut quic);
+    if let Some(tracing) = tracing {
+        tracing.watch_transport(&mut quic);
+    }
     if new.initial.refuse {
         quic.close(ConnectionError::transport(CONNECTION_REFUSED));
     }
@@ -423,8 +435,17 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         .tls()
         .and_then(|tls| tls.alpn_protocol())
         .is_some_and(super::hq::is_alpn);
-    let tracing = new.tracing.clone();
-    match http3(shared, session, new.frontend.clone(), peer_uni, hq, tracing) {
+    let tracing = link.tracing.take();
+    let origin = new.origin;
+    match http3(
+        shared,
+        session,
+        new.frontend.clone(),
+        peer_uni,
+        hq,
+        origin,
+        tracing,
+    ) {
         Ok(app) => Taken::Accepted(Box::new(app), (slot, None)),
         Err(code) => {
             link.closing = Some(code);
@@ -447,8 +468,71 @@ fn serve_early(session: &mut Session) {
     session.early = Some(early);
 }
 
+/// Where a connection is, for what the traces need of it should they be
+/// switched on.
+#[derive(Clone, Copy)]
+pub(super) struct Origin {
+    proxy: usize,
+    /// The bind line's socket, or the server's place in its backend.
+    at: usize,
+    /// Over QUIC, not QMux.
+    quic: bool,
+    /// To a server.
+    back: bool,
+}
+
+impl Origin {
+    /// Of a connection of a client, accepted on the socket `listener` of the
+    /// frontend `proxy`.
+    pub(super) fn client(proxy: usize, listener: usize, quic: bool) -> Origin {
+        Origin {
+            proxy,
+            at: listener,
+            quic,
+            back: false,
+        }
+    }
+
+    /// Of a connection to the server `server` of the backend `proxy`.
+    pub(super) fn server(proxy: usize, server: usize, quic: bool) -> Origin {
+        Origin {
+            proxy,
+            at: server,
+            quic,
+            back: true,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn tracing(self, shared: &Arc<Shared>) -> Box<Tracing> {
+        let mut ids = Ids::new();
+        if self.back {
+            ids.backend = self.proxy + 1;
+            ids.server = self.at + 1;
+        } else {
+            ids.frontend = self.proxy + 1;
+            ids.listener = self.at + 1;
+        }
+        let tracing = Box::new(Tracing {
+            shared: shared.clone(),
+            ids,
+            facts: Rc::default(),
+            quic: self.quic,
+            back: self.back,
+            released: false,
+        });
+        // A connection to a server is the proxy's from the start.
+        tracing.facts.accepted.set(self.back);
+        tracing
+    }
+}
+
+/// What only the traces need of a connection: `None` while none of their
+/// sources has been seen on.
+pub(super) type Traced = Option<Box<Tracing>>;
+
 /// What the traces need of a connection.
-#[derive(Clone)]
 pub(super) struct Tracing {
     pub(super) shared: Arc<Shared>,
     pub(super) ids: Ids,
@@ -457,48 +541,13 @@ pub(super) struct Tracing {
     pub(super) quic: bool,
     /// To a server.
     back: bool,
+    /// The traces have been told that the connection is gone.
+    pub(super) released: bool,
 }
 
 impl Tracing {
-    /// Of a connection of a client, accepted on the socket `listener` of the
-    /// frontend `proxy`.
-    pub(super) fn new(shared: &Arc<Shared>, proxy: usize, listener: usize, quic: bool) -> Tracing {
-        let mut ids = Ids::new();
-        ids.frontend = proxy + 1;
-        ids.listener = listener + 1;
-        Tracing {
-            shared: shared.clone(),
-            ids,
-            facts: Rc::default(),
-            quic,
-            back: false,
-        }
-    }
-
     pub(super) fn ids(&self) -> Ids {
         self.ids
-    }
-
-    /// Of a connection to the server `server` of the backend `proxy`.
-    pub(super) fn to_server(
-        shared: &Arc<Shared>,
-        proxy: usize,
-        server: usize,
-        quic: bool,
-    ) -> Tracing {
-        let mut ids = Ids::new();
-        ids.backend = proxy + 1;
-        ids.server = server + 1;
-        let tracing = Tracing {
-            shared: shared.clone(),
-            ids,
-            facts: Rc::default(),
-            quic,
-            back: true,
-        };
-        // The connection is the proxy's from the start.
-        tracing.facts.accepted.set(true);
-        tracing
     }
 
     fn qcm(&self) -> qcm::Conn {
@@ -540,7 +589,6 @@ impl Tracing {
     }
 
     /// A task has the request stream `id` now.
-    #[inline]
     pub(super) fn attached(&self, id: u64) {
         // Only the lines tell the streams apart, and their mux forgets them.
         if qcm::on(&self.shared) {
@@ -550,7 +598,6 @@ impl Tracing {
     }
 
     /// ... no more.
-    #[inline]
     pub(super) fn detached(&self, id: u64) {
         if !qcm::on(&self.shared) {
             self.facts.sessions.borrow_mut().remove(&id);
@@ -561,7 +608,8 @@ impl Tracing {
     }
 
     /// The beginning and the end of a function of the source `qcm`.
-    #[inline]
+    #[cold]
+    #[inline(never)]
     pub(super) fn step(&self, mux: &Mux, fun: qcm::Fun, begins: bool, id: Option<u64>) {
         if !qcm::on(&self.shared) {
             return;
@@ -574,10 +622,20 @@ impl Tracing {
     }
 
     /// A line of the source `qcm` about `mux` and, with `id`, a stream of it.
-    #[inline]
+    #[cold]
+    #[inline(never)]
     pub(super) fn say(&self, mux: &Mux, line: qcm::Line, id: Option<u64>) {
         if qcm::on(&self.shared) {
             qcm::line(&self.shared, &self.qcm(), mux, line, id);
+        }
+    }
+
+    /// Writes what `line` says of the stream `id` while `h3` is on.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn h3(&self, line: impl FnOnce(&Shared, h3trace::About), id: Option<u64>) {
+        if h3trace::on(&self.shared) {
+            line(&self.shared, h3trace::About::of(self.ids, id));
         }
     }
 
@@ -593,6 +651,40 @@ impl Tracing {
     }
 }
 
+/// Puts in place or takes away what the traces need of a connection over
+/// QUIC, as their sources are now.
+#[cold]
+#[inline(never)]
+fn retrace(
+    shared: &Arc<Shared>,
+    origin: Origin,
+    quic: &mut Connection<Mux, Host>,
+    app: &mut Option<App>,
+    tracing: &mut Traced,
+    gone: bool,
+) {
+    let slot = match app {
+        Some(app) => {
+            app.watch(shared, origin, quic.streams(), gone);
+            &app.tracing
+        }
+        None => {
+            if !crate::trace::quic::wanted(shared) {
+                *tracing = None;
+                quic.streams().watch(None);
+            } else {
+                let tracing = tracing.get_or_insert_with(|| origin.tracing(shared));
+                tracing.watch(quic.streams());
+            }
+            &*tracing
+        }
+    };
+    match slot {
+        Some(tracing) => tracing.watch_transport(quic),
+        None => quic.watch(None),
+    }
+}
+
 /// Starts HTTP/3 on a client's connection, whose peer lets us open `peer_uni` unidirectional ones.
 pub(super) fn http3(
     shared: &Arc<Shared>,
@@ -600,7 +692,8 @@ pub(super) fn http3(
     frontend: Arc<Totals>,
     peer_uni: u64,
     hq: bool,
-    tracing: Tracing,
+    origin: Origin,
+    mut tracing: Traced,
 ) -> Result<App, Code> {
     let proxy = &shared.proxies[session.frontend];
     let mut options = shared.client_parser;
@@ -617,12 +710,17 @@ pub(super) fn http3(
         },
     );
     let capacity = shared.message_capacity();
-    tracing.facts.accepted.set(true);
-    let mut app = App::start(h3, session, frontend, capacity, peer_uni, hq)?;
-    if !hq {
-        tracing.h3_started();
+    if tracing.is_none() && crate::trace::quic::wanted(shared) {
+        tracing = Some(origin.tracing(shared));
     }
-    app.tracing = Some(tracing);
+    let mut app = App::start(h3, session, frontend, capacity, peer_uni, hq)?;
+    if let Some(tracing) = &tracing {
+        tracing.facts.accepted.set(true);
+        if !hq {
+            tracing.h3_started();
+        }
+    }
+    app.tracing = tracing;
     app.hardening = Some(profile);
     Ok(app)
 }
@@ -759,7 +857,20 @@ impl Task {
         let Wire::Quic(quic) = &mut conn.quic else {
             return None;
         };
-        self.new.tracing.watch_transport(quic);
+        // Asked once a wakeup: everything else looks at what this leaves.
+        if conn.tracing.is_some()
+            || conn.app.as_ref().is_some_and(|app| app.tracing.is_some())
+            || crate::trace::quic::wanted(&shared)
+        {
+            retrace(
+                &shared,
+                self.new.origin,
+                quic,
+                &mut conn.app,
+                &mut conn.tracing,
+                conn.gone,
+            );
+        }
         if quic
             .timeout()
             .is_some_and(|at| tick::is_expired(at, time.ms))
@@ -1034,9 +1145,10 @@ impl Task {
         let wanted = global.quic.sock_per_conn && line.quic.socket == QuicSocket::Connection;
         if first
             && transport::on(&self.new.shared)
-            && let Wire::Quic(quic) = &self.link.borrow().quic
+            && let conn = self.link.borrow()
+            && let Some(tracing) = conn.traced()
+            && let Wire::Quic(quic) = &conn.quic
         {
-            let tracing = &self.new.tracing;
             let (shared, facts) = (&tracing.shared, &tracing.facts);
             if wanted {
                 transport::own_socket(shared, tracing.ids, facts, quic.connection_ids());
@@ -1147,7 +1259,9 @@ impl Task {
                 conn.held = self.slot.take().zip(self.tls.take());
             }
         }
-        self.new.tracing.freed();
+        if let Some(tracing) = conn.traced() {
+            tracing.freed();
+        }
         let mut table = self.new.shared.quic.table.lock();
         table.remove(&self.new.cid);
         if let Wire::Quic(quic) = &conn.quic {
@@ -1167,8 +1281,10 @@ pub(super) async fn run(
 ) {
     let shared = new.shared.clone();
     let wake: Rc<Notify> = Rc::default();
+    let tracing = crate::trace::quic::wanted(&new.shared).then(|| new.origin.tracing(&new.shared));
     let link: Link = Rc::new(RefCell::new(Conn {
-        quic: Wire::Quic(Box::new(connection(&new))),
+        quic: Wire::Quic(Box::new(connection(&new, &tracing))),
+        tracing,
         app: None,
         wake: wake.clone(),
         gone: false,

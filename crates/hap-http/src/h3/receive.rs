@@ -74,11 +74,16 @@ fn check_field(name: &[u8], value: &[u8], checks: &mut Checks<'_>) -> Result<(),
         return malformed(Point::PseudoLate);
     }
     for &c in name {
-        if c.is_ascii_uppercase() || !is_token(c) {
-            return malformed(Point::FieldName);
-        }
-        if c == b'_' && checks.harden(Hardening::REJ_USCORE_HDR_NAM) {
-            return malformed(Point::Underscore);
+        if c.is_ascii_uppercase()
+            || !is_token(c)
+            || (c == b'_' && checks.harden(Hardening::REJ_USCORE_HDR_NAM))
+        {
+            // An underscore is a token in lower case: only hardening takes it.
+            return malformed(if c == b'_' {
+                Point::Underscore
+            } else {
+                Point::FieldName
+            });
         }
     }
     if checks.value_is_forbidden(value) {
@@ -87,6 +92,7 @@ fn check_field(name: &[u8], value: &[u8], checks: &mut Checks<'_>) -> Result<(),
     Ok(())
 }
 
+#[cold]
 fn malformed<T>(why: Point) -> Result<T, Refusal> {
     Err(Refusal::Malformed(Some(why)))
 }

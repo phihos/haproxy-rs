@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::Totals;
-use super::conn::Tracing;
+use super::conn::{Origin, Traced};
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::trace::quic::{h3 as traced, qcm};
@@ -107,9 +107,7 @@ pub(super) struct App {
     /// The `http-hardening` profile, whose checks may change.
     pub(super) hardening: Option<LiveHardening>,
     /// What the traces need of the connection.
-    pub(super) tracing: Option<Tracing>,
-    /// The traces have been told that it is gone.
-    released: bool,
+    pub(super) tracing: Traced,
 }
 
 impl App {
@@ -141,7 +139,6 @@ impl App {
             freed: 0,
             hardening: None,
             tracing: None,
-            released: false,
         };
         if hq {
             return Ok(app);
@@ -152,17 +149,23 @@ impl App {
 
     /// Opens our control stream and sends SETTINGS (`h3_finalize()`). C does
     /// so once it has read what came with the handshake, before it sends.
+    #[inline]
     pub(super) fn open_control(&mut self, mux: &mut Mux) -> Result<(), Code> {
+        if self.settings.is_none() {
+            return Ok(());
+        }
+        self.open_control_now(mux)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn open_control_now(&mut self, mux: &mut Mux) -> Result<(), Code> {
         let Some(settings) = self.settings.take() else {
             return Ok(());
         };
-        if let Some(tracing) = &self.tracing {
-            tracing.step(mux, qcm::F_APP_INIT, true, None);
+        if self.tracing.is_some() {
+            self.trace_opening(mux);
         }
-        self.trace(
-            |shared, about| traced::entered(shared, &about, traced::FINALIZE),
-            None,
-        );
         let id = mux.open(false).map_err(|_| Code::H3_INTERNAL_ERROR)?;
         mux.set_unrestricted(id);
         mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
@@ -170,6 +173,27 @@ impl App {
         self.traced(traced::CONTROL_SEND, Some(id));
         mux.write(id, &settings, false);
         self.control = Some(id);
+        if self.tracing.is_some() {
+            self.trace_opened(mux);
+        }
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn trace_opening(&self, mux: &Mux) {
+        if let Some(tracing) = &self.tracing {
+            tracing.step(mux, qcm::F_APP_INIT, true, None);
+        }
+        self.trace(
+            |shared, about| traced::entered(shared, &about, traced::FINALIZE),
+            None,
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn trace_opened(&self, mux: &Mux) {
         self.trace(
             |shared, about| traced::left(shared, &about, traced::FINALIZE),
             None,
@@ -178,14 +202,12 @@ impl App {
             tracing.facts.state.set(qcm::APP_INIT);
             tracing.step(mux, qcm::F_APP_INIT, false, None);
         }
-        Ok(())
     }
 
     /// Acts on what the mux has to tell. An error closes the connection.
     /// True if there was something, which renews `timeout client`.
     pub(super) fn process(&mut self, mux: &mut Mux) -> Result<bool, Code> {
         let mut any = false;
-        self.watch(mux);
         while let Some(event) = mux.poll_event() {
             any = true;
             match event {
@@ -222,8 +244,45 @@ impl App {
         Ok(any)
     }
 
-    /// Has `h3` and `mux` tell what they do while their sources are on.
-    pub(super) fn watch(&mut self, mux: &mut Mux) {
+    /// Has `h3` and `mux` tell what they do while their sources are on, and
+    /// keeps what that needs only so long. `gone`: the connection is.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn watch(
+        &mut self,
+        shared: &Arc<Shared>,
+        origin: Origin,
+        mux: &mut Mux,
+        gone: bool,
+    ) {
+        if !crate::trace::quic::wanted(shared) {
+            self.tracing = None;
+            mux.watch(None);
+            self.h3.watch(None);
+            return;
+        }
+        if self.tracing.is_none() {
+            let mut tracing = origin.tracing(shared);
+            tracing.released = gone;
+            let facts = &tracing.facts;
+            facts.accepted.set(true);
+            facts.state.set(if gone {
+                qcm::APP_NULL
+            } else if self.shutting {
+                qcm::APP_SHUT
+            } else if self.control.is_some() {
+                qcm::APP_INIT
+            } else {
+                qcm::APP_NULL
+            });
+            facts.attached.set(self.attached as u32);
+            let served = self.streams.iter().filter(|(_, s)| s.served);
+            facts
+                .sessions
+                .borrow_mut()
+                .extend(served.map(|(&id, _)| id));
+            self.tracing = Some(tracing);
+        }
         let Some(tracing) = &self.tracing else {
             return;
         };
@@ -235,20 +294,20 @@ impl App {
         }
     }
 
-    /// Writes what `line` says of the stream `id` while the source is on.
+    /// Writes what `line` says of the stream `id` while `h3` is on.
+    #[inline]
     fn trace(&self, line: impl FnOnce(&Shared, traced::About), id: Option<u64>) {
-        if let Some(tracing) = &self.tracing
-            && traced::on(&tracing.shared)
-        {
-            line(&tracing.shared, traced::About::of(tracing.ids, id));
+        if let Some(tracing) = &self.tracing {
+            tracing.h3(line, id);
         }
     }
 
     /// The `h3_attach()`, `h3_detach()` or `h3_send_goaway()` of a stream or,
     /// without one, of the connection.
+    #[inline]
     fn traced(&self, fun: traced::Fun, id: Option<u64>) {
         self.trace(
-            |shared, about| {
+            move |shared, about| {
                 traced::entered(shared, &about, fun);
                 traced::left(shared, &about, fun);
             },
@@ -468,6 +527,22 @@ impl App {
         }
         // A connection which cannot have it is closed already.
         let _ = self.open_control(mux);
+        if self.tracing.is_some() {
+            self.trace_shutting(mux);
+        }
+        if let Some(goaway) = self.h3.goaway()
+            && let Some(control) = self.control
+        {
+            mux.write(control, &goaway, false);
+        }
+        if self.tracing.is_some() {
+            self.trace_shut(mux);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn trace_shutting(&self, mux: &Mux) {
         if let Some(tracing) = &self.tracing {
             tracing.step(mux, qcm::F_APP_SHUTDOWN, true, None);
             tracing.say(mux, qcm::GRACEFUL, None);
@@ -477,11 +552,11 @@ impl App {
             None,
         );
         self.traced(traced::GOAWAY_SEND, None);
-        if let Some(goaway) = self.h3.goaway()
-            && let Some(control) = self.control
-        {
-            mux.write(control, &goaway, false);
-        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn trace_shut(&self, mux: &Mux) {
         self.trace(
             |shared, about| traced::left(shared, &about, traced::SHUTDOWN),
             None,
@@ -494,14 +569,8 @@ impl App {
 
     /// The task of `id` has left.
     pub(super) fn detach(&mut self, mux: &mut Mux, id: u64) {
-        self.traced(traced::DETACH, Some(id));
-        if let Some(tracing) = &self.tracing {
-            tracing.step(mux, qcm::F_DETACH, true, Some(id));
-            tracing.detached(id);
-            let unsent = matches!(mux.state(id), Some(State::Open | State::HalfClosedRemote));
-            if unsent {
-                tracing.say(mux, qcm::DETACHING, Some(id));
-            }
+        if self.tracing.is_some() {
+            self.trace_detaching(mux, id);
         }
         mux.detach(id);
         if let Some(tracing) = &self.tracing {
@@ -513,14 +582,30 @@ impl App {
         self.idle_start = Instant::now();
     }
 
-    /// The connection is gone: the tasks are told.
-    pub(super) fn abandon(&mut self, mux: &Mux) {
-        let released = std::mem::replace(&mut self.released, true);
-        if !released && let Some(tracing) = &self.tracing {
+    #[cold]
+    #[inline(never)]
+    fn trace_detaching(&self, mux: &Mux, id: u64) {
+        self.traced(traced::DETACH, Some(id));
+        if let Some(tracing) = &self.tracing {
+            tracing.step(mux, qcm::F_DETACH, true, Some(id));
+            tracing.detached(id);
+            if matches!(mux.state(id), Some(State::Open | State::HalfClosedRemote)) {
+                tracing.say(mux, qcm::DETACHING, Some(id));
+            }
+        }
+    }
+
+    /// The lines of `qcc_release()`, once.
+    #[cold]
+    #[inline(never)]
+    fn trace_release(&mut self, mux: &Mux) {
+        let Some(tracing) = &mut self.tracing else {
+            return;
+        };
+        let released = std::mem::replace(&mut tracing.released, true);
+        if !released {
             tracing.say(mux, qcm::DEAD, None);
             tracing.step(mux, qcm::F_RELEASE, true, None);
-        }
-        if !released && self.tracing.is_some() {
             mux.tell_release();
         }
         if !self.hq {
@@ -536,6 +621,13 @@ impl App {
             tracing.say(mux, qcm::APP_RELEASED, None);
             tracing.say(mux, qcm::RELEASE, None);
             tracing.step(mux, qcm::F_RELEASE, false, None);
+        }
+    }
+
+    /// The connection is gone: the tasks are told.
+    pub(super) fn abandon(&mut self, mux: &Mux) {
+        if self.tracing.is_some() {
+            self.trace_release(mux);
         }
         for stream in self.streams.values_mut() {
             stream.reset = true;
