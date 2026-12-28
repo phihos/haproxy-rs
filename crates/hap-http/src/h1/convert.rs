@@ -9,7 +9,7 @@ use super::scan::Context;
 use super::state::{MsgFlags, State};
 use crate::chars::is_token;
 use crate::header::remove_value;
-use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
+use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine, Text};
 use crate::method::Method;
 use hap_core::number::str2ui_unchecked;
 
@@ -119,7 +119,7 @@ fn is_empty_body(ctx: &Context) -> bool {
 fn add_headers(out: &mut Message, fields: &[super::head::RawField]) -> Result<(), Refused> {
     for f in fields {
         let field = Field {
-            name: f.name.to_ascii_lowercase(),
+            name: Text::lowercased(&f.name),
             value: f.value.clone(),
         };
         out.push(Block::Header(field)).map_err(|_| Refused(400))?;
@@ -219,9 +219,9 @@ pub(super) fn request(
     out.push(Block::Request(RequestLine {
         flags,
         method,
-        name: name.to_vec(),
-        uri: uri.to_vec(),
-        version: version.to_vec(),
+        name: name.into(),
+        uri: uri.into(),
+        version: version.into(),
     }))
     .map_err(|_| Refused(400))?;
     add_headers(out, &head.fields)?;
@@ -297,9 +297,9 @@ pub(super) fn response(
     out.push(Block::Response(StatusLine {
         flags,
         status,
-        version: version.to_vec(),
-        code: code_text.to_vec(),
-        reason: reason.to_vec(),
+        version: version.into(),
+        code: code_text.into(),
+        reason: reason.into(),
     }))
     .map_err(|_| Refused(400))?;
     add_headers(out, &head.fields)?;
@@ -394,9 +394,9 @@ pub(super) fn fcgi_response(
     out.push(Block::Response(StatusLine {
         flags,
         status,
-        version: version.to_vec(),
-        code: code_text,
-        reason,
+        version: version.into(),
+        code: code_text.into(),
+        reason: reason.into(),
     }))
     .map_err(|_| Refused(400))?;
     add_headers(out, &head.fields)?;

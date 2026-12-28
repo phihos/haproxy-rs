@@ -108,21 +108,21 @@ fn message(words: &[&str]) -> Message {
             "Q" => Block::Request(RequestLine {
                 flags: LineFlags(number(parts[3])),
                 method: Method::from_bytes(&unhex(parts[1])),
-                name: unhex(parts[1]),
-                uri: unhex(parts[2]),
-                version: b"HTTP/1.1".to_vec(),
+                name: unhex(parts[1]).into(),
+                uri: unhex(parts[2]).into(),
+                version: b"HTTP/1.1".into(),
             }),
             "S" => Block::Response(StatusLine {
                 flags: LineFlags(number(parts[2])),
                 status: parts[1].parse().expect("status"),
-                version: b"HTTP/1.1".to_vec(),
-                code: b"200".to_vec(),
-                reason: Vec::new(),
+                version: b"HTTP/1.1".into(),
+                code: b"200".into(),
+                reason: Vec::new().into(),
             }),
             "h" | "t" => {
                 let field = Field {
-                    name: unhex(parts[1]).to_ascii_lowercase(),
-                    value: unhex(parts[2]),
+                    name: unhex(parts[1]).to_ascii_lowercase().into(),
+                    value: unhex(parts[2]).into(),
                 };
                 if parts[0] == "h" {
                     Block::Header(field)

@@ -68,9 +68,9 @@ pub(super) fn response(data: &[u8], fin: bool, began: &mut bool, out: &mut Messa
         let line = Block::Response(StatusLine {
             flags: LineFlags(flags),
             status: 200,
-            version: b"HTTP/1.0".to_vec(),
-            code: b"200".to_vec(),
-            reason: Vec::new(),
+            version: b"HTTP/1.0".into(),
+            code: b"200".into(),
+            reason: Vec::new().into(),
         });
         // A head which has no room waits until the message is taken.
         if out.push(line).is_err() || out.push(Block::EndOfHeaders).is_err() {
@@ -90,9 +90,9 @@ pub(super) fn head(path: &[u8], fin: bool, out: &mut Message) -> bool {
     let line = Block::Request(RequestLine {
         flags: LineFlags(LineFlags::BODYLESS),
         method: Method::Get,
-        name: b"GET".to_vec(),
-        uri: path.to_vec(),
-        version: b"HTTP/1.0".to_vec(),
+        name: b"GET".into(),
+        uri: path.into(),
+        version: b"HTTP/1.0".into(),
     });
     let written = out.push(line).is_ok() && out.push(Block::EndOfHeaders).is_ok();
     if fin {

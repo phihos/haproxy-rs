@@ -937,9 +937,9 @@ impl Exporter {
         let line = StatusLine {
             flags: LineFlags(flags),
             status: 200,
-            version: b"HTTP/1.1".to_vec(),
-            code: b"200".to_vec(),
-            reason: b"OK".to_vec(),
+            version: b"HTTP/1.1".into(),
+            code: b"200".into(),
+            reason: b"OK".into(),
         };
         // What does not fit leaves the response without its end, which the stream answers for.
         let _ = io.response.push(Block::Response(line));

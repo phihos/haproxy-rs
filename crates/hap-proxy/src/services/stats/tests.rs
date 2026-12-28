@@ -9,9 +9,9 @@ fn request(method: Method, target: &str, headers: &[(&str, &str)]) -> Message {
         .push(Block::Request(RequestLine {
             flags: LineFlags(LineFlags::VER_11),
             method,
-            name: Vec::new(),
-            uri: target.as_bytes().to_vec(),
-            version: b"HTTP/1.1".to_vec(),
+            name: Vec::new().into(),
+            uri: target.as_bytes().into(),
+            version: b"HTTP/1.1".into(),
         }))
         .expect("room");
     for (name, value) in headers {

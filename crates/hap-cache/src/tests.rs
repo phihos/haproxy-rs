@@ -28,9 +28,9 @@ fn stored() -> Stored {
     Stored::new(StatusLine {
         flags: LineFlags(LineFlags::IS_RESP),
         status: 200,
-        version: b"HTTP/1.1".to_vec(),
-        code: b"200".to_vec(),
-        reason: b"OK".to_vec(),
+        version: b"HTTP/1.1".into(),
+        code: b"200".into(),
+        reason: b"OK".into(),
     })
 }
 

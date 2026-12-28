@@ -407,7 +407,7 @@ fn late_unique_id(stream: &mut Stream<'_>) {
     let mut method = Message::new(stream.shared.message_capacity());
     if let Some(line) = stream.request.request_line() {
         let line = RequestLine {
-            uri: Vec::new(),
+            uri: Vec::new().into(),
             ..line.clone()
         };
         // An empty message has room for a start line.

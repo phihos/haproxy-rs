@@ -7,6 +7,7 @@ use super::options::Hardening;
 use super::scan::{Context, Cursor, Scanned, scan};
 use super::state::{MsgFlags, State};
 use crate::chars::{is_token, trim_lws};
+use crate::message::Text;
 use crate::message::{Block, Field, Message};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +97,7 @@ fn add(ctx: &mut Context, fields: &[RawField], out: &mut Message) -> Option<()> 
     ];
     for field in fields {
         let name = &field.name;
-        for &c in name {
+        for &c in name.iter() {
             if !is_token(c) || (c == b'_' && ctx.harden(Hardening::REJ_USCORE_TLR_NAM)) {
                 return None;
             }
@@ -104,7 +105,7 @@ fn add(ctx: &mut Context, fields: &[RawField], out: &mut Message) -> Option<()> 
         if FORBIDDEN.iter().any(|f| name.eq_ignore_ascii_case(f)) {
             return None;
         }
-        for &c in &field.value {
+        for &c in field.value.iter() {
             let control = (c < 0x20 && c != b'\t') || c == 0x7f;
             // C does not even note a control character when the check is off
             let refused = control
@@ -130,8 +131,8 @@ fn add(ctx: &mut Context, fields: &[RawField], out: &mut Message) -> Option<()> 
             continue;
         }
         out.push(Block::Trailer(Field {
-            name: name.to_ascii_lowercase(),
-            value: trim_lws(&field.value).to_vec(),
+            name: Text::lowercased(name),
+            value: trim_lws(&field.value).into(),
         }))
         .ok()?;
     }

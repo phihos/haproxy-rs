@@ -841,9 +841,9 @@ fn interim(status: u16, reason: &[u8], capacity: usize) -> Result<Box<Message>, 
         .push(Block::Response(StatusLine {
             flags: LineFlags(flags),
             status,
-            version: b"HTTP/1.1".to_vec(),
-            code: status.to_string().into_bytes(),
-            reason: reason.to_vec(),
+            version: b"HTTP/1.1".into(),
+            code: status.to_string().into_bytes().into(),
+            reason: reason.into(),
         }))
         .map_err(|_| Error::Internal)?;
     Ok(message)

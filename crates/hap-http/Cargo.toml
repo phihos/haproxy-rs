@@ -10,3 +10,5 @@ workspace = true
 [dependencies]
 hap-core = { path = "../hap-core" }
 sha1 = "0.11"
+# Short names, values and start line parts need no allocation of their own.
+smallvec = { version = "1", features = ["union"] }

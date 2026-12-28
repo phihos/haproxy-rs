@@ -243,9 +243,9 @@ mod tests {
         let line = RequestLine {
             flags: LineFlags(LineFlags::VER_11),
             method: Method::Get,
-            name: b"GET".to_vec(),
+            name: b"GET".into(),
             uri: uri.into(),
-            version: b"HTTP/1.1".to_vec(),
+            version: b"HTTP/1.1".into(),
         };
         message.push(Block::Request(line)).expect("room");
         for &(name, value) in headers {

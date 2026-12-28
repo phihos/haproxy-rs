@@ -8,6 +8,7 @@ use super::scan::{Context, Invalid, StartLine};
 use super::state::{MsgFlags, State};
 use crate::chars::{is_lws, is_token, trim_lws};
 use crate::header::{LengthCheck, parse_content_length};
+use crate::message::Text;
 use crate::method::Method;
 use crate::uri::{self, Form};
 use std::ops::Range;
@@ -15,8 +16,8 @@ use std::ops::Range;
 /// A header as received, after cleaning. `at` is where its value starts.
 #[derive(Debug, Clone)]
 pub(super) struct RawField {
-    pub name: Vec<u8>,
-    pub value: Vec<u8>,
+    pub name: Text,
+    pub value: Text,
     pub at: usize,
 }
 
@@ -151,8 +152,8 @@ impl Head {
         }
 
         self.fields.push(RawField {
-            name: buf[name].to_vec(),
-            value: buf[value.clone()].to_vec(),
+            name: Text::from(&buf[name]),
+            value: Text::from(&buf[value.clone()]),
             at: value.start,
         });
         Ok(())
@@ -340,8 +341,8 @@ impl Head {
             };
             self.host = Some(self.fields.len());
             self.fields.push(RawField {
-                name: b"host".to_vec(),
-                value: value.to_vec(),
+                name: Text::from(b"host"),
+                value: Text::from(value),
                 at,
             });
         }

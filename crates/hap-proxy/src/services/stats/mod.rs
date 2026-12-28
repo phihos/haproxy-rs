@@ -377,9 +377,9 @@ fn push_head(
     let line = StatusLine {
         flags: LineFlags(flags),
         status,
-        version: b"HTTP/1.1".to_vec(),
-        code: status.to_string().into_bytes(),
-        reason: reason.to_vec(),
+        version: b"HTTP/1.1".into(),
+        code: status.to_string().into_bytes().into(),
+        reason: reason.into(),
     };
     // What does not fit leaves the response without its end, which the
     // stream answers for.

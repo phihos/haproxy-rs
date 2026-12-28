@@ -9,6 +9,7 @@ use hap_config::sections::http_errors::HttpErrors;
 use hap_http::error_file::Limits;
 use hap_http::h1::parse_raw_response;
 use hap_http::h1::serialize::{self, CaseMap};
+use hap_http::message::Text;
 use hap_http::message::{Block, Field, LineFlags, Message, StatusLine};
 use hap_http::status;
 use hap_sample::logformat::LogContext;
@@ -114,15 +115,15 @@ fn build(
         Block::Response(StatusLine {
             flags: LineFlags(flags),
             status: reply.status,
-            version: b"HTTP/1.1".to_vec(),
-            code,
-            reason: status::reason(reply.status).as_bytes().to_vec(),
+            version: b"HTTP/1.1".into(),
+            code: code.into(),
+            reason: status::reason(reply.status).as_bytes().into(),
         }),
     )?;
     let header = |message: &mut Message, name: &[u8], value: Vec<u8>| {
         let field = Field {
-            name: name.to_ascii_lowercase(),
-            value,
+            name: Text::lowercased(name),
+            value: value.into(),
         };
         message.push(Block::Header(field)).map_err(|_| TooLarge)
     };

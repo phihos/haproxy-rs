@@ -412,16 +412,16 @@ fn status_line(version: &[u8], status: u16, code: &[u8], reason: &[u8], flags: u
     Block::Response(StatusLine {
         flags: LineFlags(LineFlags::IS_RESP | flags),
         status,
-        version: version.to_vec(),
-        code: code.to_vec(),
-        reason: reason.to_vec(),
+        version: version.into(),
+        code: code.into(),
+        reason: reason.into(),
     })
 }
 
 fn header(name: &str, value: impl Into<Vec<u8>>) -> Block {
     Block::Header(Field {
         name: name.into(),
-        value: value.into(),
+        value: value.into().into(),
     })
 }
 

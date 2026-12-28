@@ -377,13 +377,15 @@ impl client::Response for CallerResponse<'_> {
                     *self.interim = line.status < 200;
                     *self.head = Head {
                         status: if *self.failed { 0 } else { line.status },
-                        version: line.version,
-                        reason: line.reason,
+                        version: line.version.into(),
+                        reason: line.reason.into(),
                         headers: Vec::new(),
                     };
                 }
                 Block::Header(field) if !*self.interim => {
-                    self.head.headers.push((field.name, field.value));
+                    self.head
+                        .headers
+                        .push((field.name.into(), field.value.into()));
                 }
                 Block::EndOfHeaders if !*self.interim => {
                     let head = std::mem::take(self.head);

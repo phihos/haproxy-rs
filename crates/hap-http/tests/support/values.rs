@@ -202,9 +202,9 @@ pub fn run(case: &str) -> String {
                 msg.push(Block::Request(RequestLine {
                     flags: LineFlags(u32::from_str_radix(text(&a[0]), 16).expect("flags")),
                     method: Method::from_bytes(&a[1]),
-                    name: a[1].clone(),
-                    uri: a[2].clone(),
-                    version: a[3].clone(),
+                    name: a[1].clone().into(),
+                    uri: a[2].clone().into(),
+                    version: a[3].clone().into(),
                 }))
                 .is_ok()
             }
@@ -213,9 +213,9 @@ pub fn run(case: &str) -> String {
                 msg.push(Block::Response(StatusLine {
                     flags: LineFlags(u32::from_str_radix(text(&a[0]), 16).expect("flags")),
                     status: text(&a[2]).parse().unwrap_or(0),
-                    version: a[1].clone(),
-                    code: a[2].clone(),
-                    reason: a[3].clone(),
+                    version: a[1].clone().into(),
+                    code: a[2].clone().into(),
+                    reason: a[3].clone().into(),
                 }))
                 .is_ok()
             }

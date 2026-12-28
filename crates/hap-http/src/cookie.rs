@@ -14,8 +14,8 @@ pub fn merge(values: &[&[u8]], out: &mut Message) -> Result<(), Full> {
         return Ok(());
     }
     out.push(Block::Header(Field {
-        name: b"cookie".to_vec(),
-        value: values.join(&b"; "[..]),
+        name: b"cookie".into(),
+        value: values.join(&b"; "[..]).into(),
     }))
 }
 

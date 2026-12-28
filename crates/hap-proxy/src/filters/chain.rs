@@ -54,8 +54,8 @@ pub(crate) type Filters = Rc<Chain>;
 pub(crate) fn torn_trailers() -> Block {
     Block::Trailer(Field {
         // A name no trailer field can have.
-        name: b":".to_vec(),
-        value: Vec::new(),
+        name: b":".into(),
+        value: Vec::new().into(),
     })
 }
 

@@ -221,15 +221,15 @@ fn early_hints(links: Vec<Vec<u8>>, capacity: usize) -> Option<Box<Message>> {
     let line = StatusLine {
         flags: LineFlags(flags),
         status: 103,
-        version: b"HTTP/1.1".to_vec(),
-        code: b"103".to_vec(),
-        reason: b"Early Hints".to_vec(),
+        version: b"HTTP/1.1".into(),
+        code: b"103".into(),
+        reason: b"Early Hints".into(),
     };
     message.push(Block::Response(line)).ok()?;
     for link in links {
         let field = Field {
-            name: b"link".to_vec(),
-            value: link,
+            name: b"link".into(),
+            value: link.into(),
         };
         message.push(Block::Header(field)).ok()?;
     }
@@ -471,14 +471,14 @@ impl Delivery {
         response.push(Block::Response(stored.status.clone())).ok()?;
         for (name, value) in stored.headers() {
             let field = Field {
-                name: name.to_vec(),
-                value: value.to_vec(),
+                name: name.into(),
+                value: value.into(),
             };
             response.push(Block::Header(field)).ok()?;
         }
         let age = Field {
-            name: b"age".to_vec(),
-            value: self.hit.age(now()).to_string().into_bytes(),
+            name: b"age".into(),
+            value: self.hit.age(now()).to_string().into_bytes().into(),
         };
         response.push(Block::Header(age)).ok()?;
         response.push(Block::EndOfHeaders).ok()?;
@@ -528,8 +528,8 @@ impl Service for Delivery {
         }
         for (name, value) in self.hit.stored.trailers() {
             let field = Field {
-                name: name.to_vec(),
-                value: value.to_vec(),
+                name: name.into(),
+                value: value.into(),
             };
             if io.response.push(Block::Trailer(field)).is_err() {
                 return Step::Failed;

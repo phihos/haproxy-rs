@@ -455,9 +455,9 @@ mod tests {
         let line = StatusLine {
             flags,
             status: 200,
-            code: b"200".to_vec(),
-            version: b"HTTP/1.1".to_vec(),
-            reason: b"OK".to_vec(),
+            code: b"200".into(),
+            version: b"HTTP/1.1".into(),
+            reason: b"OK".into(),
         };
         message.push(Block::Response(line)).expect("fits");
         for (name, value) in [

@@ -7,8 +7,10 @@
 mod headers;
 mod start_line;
 mod store;
+mod text;
 
 pub use headers::{HeaderPos, NameMatch};
+pub use text::Text;
 
 use crate::method::Method;
 use crate::uri;
@@ -69,9 +71,9 @@ impl LineFlags {
 pub struct RequestLine {
     pub flags: LineFlags,
     pub method: Method,
-    pub name: Vec<u8>,
-    pub uri: Vec<u8>,
-    pub version: Vec<u8>,
+    pub name: Text,
+    pub uri: Text,
+    pub version: Text,
 }
 
 impl RequestLine {
@@ -93,16 +95,16 @@ impl RequestLine {
 pub struct StatusLine {
     pub flags: LineFlags,
     pub status: u16,
-    pub version: Vec<u8>,
-    pub code: Vec<u8>,
-    pub reason: Vec<u8>,
+    pub version: Text,
+    pub code: Text,
+    pub reason: Text,
 }
 
 /// A header or trailer field. Names are lower case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
-    pub name: Vec<u8>,
-    pub value: Vec<u8>,
+    pub name: Text,
+    pub value: Text,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

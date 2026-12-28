@@ -230,9 +230,9 @@ impl Parts {
         let line = RequestLine {
             flags: LineFlags(version | bodyless | LineFlags::XFER_LEN),
             method: Method::from_bytes(&self.method),
-            name: self.method.clone(),
-            uri,
-            version: self.version.clone(),
+            name: self.method.clone().into(),
+            uri: uri.into(),
+            version: self.version.clone().into(),
         };
         message.push(Block::Request(line)).ok()?;
         // The fields between the request line and the empty line.
@@ -241,8 +241,8 @@ impl Parts {
             let line = line.strip_suffix(b"\r").unwrap_or(line);
             if let Some(colon) = line.iter().position(|&c| c == b':') {
                 let field = Field {
-                    name: line[..colon].to_ascii_lowercase(),
-                    value: line[colon + 1..].trim_ascii().to_vec(),
+                    name: hap_http::message::Text::lowercased(&line[..colon]),
+                    value: line[colon + 1..].trim_ascii().into(),
                 };
                 message.push(Block::Header(field)).ok()?;
             }
@@ -268,7 +268,12 @@ impl Parts {
         let mut field = |name: &[u8], value: &[u8]| {
             let name = name.to_ascii_lowercase();
             let value = value.to_vec();
-            given.push(Block::Header(Field { name, value })).ok()
+            given
+                .push(Block::Header(Field {
+                    name: name.into(),
+                    value: value.into(),
+                }))
+                .ok()
         };
         for (name, value) in &self.headers {
             if name.eq_ignore_ascii_case(b"content-length")

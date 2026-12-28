@@ -7,6 +7,7 @@ use crate::stream::client::{Client, Request, Response};
 use crate::stream::phases;
 use crate::stream::{Outcome, Stream};
 use hap_config::proxy::http_rules::Reply;
+use hap_http::message::Text;
 use hap_http::message::{Block, Message};
 use hap_sample::Context;
 use hap_stick::Event;
@@ -145,7 +146,7 @@ pub(in crate::stream) async fn answer<C: Client>(
         return Outcome::Close;
     }
     // C: `http_forward_proxy_resp()`: nothing of the payload goes to a `HEAD`.
-    if stream.request_method.as_deref() == Some(b"HEAD") {
+    if stream.request_method.as_ref().map(Text::as_slice) == Some(b"HEAD") {
         skip_payload(&mut message);
     }
     client.notice_early().await;

@@ -147,8 +147,8 @@ mod tests {
         let mut body = Body::default();
         body.push_data(b"hello".to_vec());
         body.push_trailer(Block::Trailer(Field {
-            name: b"x".to_vec(),
-            value: b"1".to_vec(),
+            name: b"x".into(),
+            value: b"1".into(),
         }));
         body.push_trailer(Block::EndOfTrailers);
         body

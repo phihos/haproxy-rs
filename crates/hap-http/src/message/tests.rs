@@ -7,9 +7,9 @@ fn request(uri: &[u8], headers: &[(&str, &str)]) -> Message {
     msg.push(Block::Request(RequestLine {
         flags,
         method: Method::Get,
-        name: b"GET".to_vec(),
-        uri: uri.to_vec(),
-        version: b"HTTP/1.1".to_vec(),
+        name: b"GET".into(),
+        uri: uri.into(),
+        version: b"HTTP/1.1".into(),
     }))
     .expect("fits");
     for (n, v) in headers {

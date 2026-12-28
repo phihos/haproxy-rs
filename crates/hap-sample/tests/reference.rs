@@ -157,16 +157,16 @@ fn request(uri: &str, headers: &[&str]) -> Ctx {
     let line = RequestLine {
         flags,
         method: Method::Get,
-        name: b"GET".to_vec(),
-        uri: uri.as_bytes().to_vec(),
-        version: b"HTTP/1.1".to_vec(),
+        name: b"GET".into(),
+        uri: uri.as_bytes().into(),
+        version: b"HTTP/1.1".into(),
     };
     msg.push(Block::Request(line)).expect("room");
     for header in headers {
         let (name, value) = header.split_once(':').expect("header");
         let field = Field {
-            name: name.to_ascii_lowercase().into_bytes(),
-            value: value.trim().as_bytes().to_vec(),
+            name: name.to_ascii_lowercase().into_bytes().into(),
+            value: value.trim().as_bytes().into(),
         };
         msg.push(Block::Header(field)).expect("room");
     }

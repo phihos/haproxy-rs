@@ -230,7 +230,7 @@ pub(crate) fn request_cookies(stream: &mut Stream<'_>) {
         let Some(field) = stream.request.header(&at) else {
             break;
         };
-        let mut text = field.value.clone();
+        let mut text = field.value.to_vec();
         let (start, length) = trimmed(&text);
         match rules.header(&mut seen, &mut text, start, length) {
             Some(0) => {
@@ -288,7 +288,7 @@ fn set_cookies(stream: &mut Stream<'_>) -> bool {
         let Some(field) = stream.response.header(&at) else {
             break;
         };
-        let mut text = field.value.clone();
+        let mut text = field.value.to_vec();
         let (start, length) = trimmed(&text);
         let scanned = rules.header(&mut stream.captured.server_cookie, &mut text, start, length);
         if let Some(left) = scanned.shortened {

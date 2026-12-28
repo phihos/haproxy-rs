@@ -136,9 +136,9 @@ mod tests {
             &RequestLine {
                 flags,
                 method: Method::Options,
-                name: b"OPTIONS".to_vec(),
-                uri: b"http://a".to_vec(),
-                version: b"HTTP/1.0".to_vec(),
+                name: b"OPTIONS".into(),
+                uri: b"http://a".into(),
+                version: b"HTTP/1.0".into(),
             },
             &mut out,
         );
@@ -147,9 +147,9 @@ mod tests {
             &StatusLine {
                 flags,
                 status: 503,
-                version: b"HTTP/2.0".to_vec(),
-                code: b"503".to_vec(),
-                reason: Vec::new(),
+                version: b"HTTP/2.0".into(),
+                code: b"503".into(),
+                reason: Vec::new().into(),
             },
             &mut out,
         );

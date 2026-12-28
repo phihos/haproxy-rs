@@ -7,6 +7,7 @@ use crate::cookie;
 use crate::h1::{Hardening, Violations};
 use crate::header::{LengthCheck, parse_content_length};
 use crate::header_list::{Checks, Header, TrailerError, trailers_to_message};
+use crate::message::Text;
 use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
 use crate::method::Method;
 use crate::uri;
@@ -142,8 +143,8 @@ fn push(out: &mut Message, block: Block) -> Result<(), Refusal> {
 
 fn add_header(out: &mut Message, name: &[u8], value: &[u8]) -> Result<(), Refusal> {
     let field = Field {
-        name: name.to_ascii_lowercase(),
-        value: value.to_vec(),
+        name: Text::lowercased(name),
+        value: value.into(),
     };
     push(out, Block::Header(field))
 }
@@ -298,9 +299,9 @@ pub(super) fn request(
         Block::Request(RequestLine {
             flags: LineFlags(flags),
             method: kind,
-            name: method_name.to_vec(),
-            uri: target,
-            version: b"HTTP/3.0".to_vec(),
+            name: method_name.into(),
+            uri: target.into(),
+            version: b"HTTP/3.0".into(),
         }),
     )?;
 
@@ -419,9 +420,9 @@ pub(super) fn response(
         Block::Response(StatusLine {
             flags: LineFlags(flags),
             status,
-            version: b"HTTP/3.0".to_vec(),
-            code: code.to_vec(),
-            reason: Vec::new(),
+            version: b"HTTP/3.0".into(),
+            code: code.into(),
+            reason: Vec::new().into(),
         }),
     )?;
     if status == 204 || status == 304 {

@@ -7,6 +7,7 @@ use crate::cookie;
 use crate::h1::{Hardening, Violations};
 use crate::header::{LengthCheck, parse_content_length};
 use crate::header_list::{Checks, Header, Name, Pseudo};
+use crate::message::Text;
 use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
 use crate::method::Method;
 use crate::uri;
@@ -165,8 +166,8 @@ fn content_length<'a>(
 
 fn add_header(out: &mut Message, name: &[u8], value: &[u8]) -> Result<(), Refused> {
     out.push(Block::Header(Field {
-        name: name.to_ascii_lowercase(),
-        value: value.to_vec(),
+        name: Text::lowercased(name),
+        value: value.into(),
     }))
     .map_err(|_| Refused)
 }
@@ -295,9 +296,9 @@ fn request_line(
     out.push(Block::Request(RequestLine {
         flags: LineFlags(flags),
         method,
-        name: method_name.to_vec(),
-        uri: target,
-        version: b"HTTP/2.0".to_vec(),
+        name: method_name.into(),
+        uri: target.into(),
+        version: b"HTTP/2.0".into(),
     }))
     .map_err(|_| Refused)
 }
@@ -473,9 +474,9 @@ fn status_line(phdr: &Pseudos<'_>, out: &mut Message, msg: &mut MsgFlags) -> Res
     out.push(Block::Response(StatusLine {
         flags: LineFlags(flags),
         status,
-        version: b"HTTP/2.0".to_vec(),
-        code: code.to_vec(),
-        reason: Vec::new(),
+        version: b"HTTP/2.0".into(),
+        code: code.into(),
+        reason: Vec::new().into(),
     }))
     .map_err(|_| Refused)?;
     Ok(status)

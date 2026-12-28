@@ -100,9 +100,9 @@ fn response(status: u16, headers: &[(&[u8], &[u8])], capacity: usize) -> Result<
         .push(Block::Response(StatusLine {
             flags: LineFlags(flags),
             status,
-            version: b"HTTP/1.1".to_vec(),
-            code: status.to_string().into_bytes(),
-            reason: status::reason(status).as_bytes().to_vec(),
+            version: b"HTTP/1.1".into(),
+            code: status.to_string().into_bytes().into(),
+            reason: status::reason(status).as_bytes().into(),
         }))
         .map_err(|_| ())?;
     for (name, value) in headers {

@@ -1,6 +1,7 @@
 //! What expressions and log-formats ask the stream.
 
 use hap_core::term_events::TermLog;
+use hap_http::message::Text;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -273,7 +274,7 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn request_version(&self) -> Option<&[u8]> {
-        self.client_version.as_deref()
+        self.client_version.as_ref().map(Text::as_slice)
     }
 
     fn response_version(&self) -> Option<&[u8]> {
@@ -282,7 +283,8 @@ impl hap_sample::Context for Stream<'_> {
 
     fn captured_version(&self) -> Option<&[u8]> {
         self.client_version
-            .as_deref()
+            .as_ref()
+            .map(Text::as_slice)
             .filter(|_| self.analysed.get())
     }
 
@@ -500,7 +502,7 @@ impl hap_sample::Context for Stream<'_> {
 
     fn transaction_method(&self) -> Option<Option<&[u8]>> {
         let transaction = !self.session_rules && (self.pipe.is_none() || self.http_seen.get());
-        transaction.then_some(self.request_method.as_deref())
+        transaction.then_some(self.request_method.as_ref().map(Text::as_slice))
     }
 
     fn last_entity(&self) -> Option<Entity> {

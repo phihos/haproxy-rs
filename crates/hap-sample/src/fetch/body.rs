@@ -240,17 +240,17 @@ mod tests {
         let line = RequestLine {
             flags: LineFlags::default(),
             method: Method::Post,
-            name: b"POST".to_vec(),
-            uri: b"/".to_vec(),
-            version: b"HTTP/1.1".to_vec(),
+            name: b"POST".into(),
+            uri: b"/".into(),
+            version: b"HTTP/1.1".into(),
         };
         msg.push(Block::Request(line)).expect("room");
         msg.push(Block::EndOfHeaders).expect("room");
         msg.push(Block::Data(b"p=1&p".to_vec())).expect("room");
         msg.push(Block::Data(b"=2&q=3".to_vec())).expect("room");
         let trailer = Field {
-            name: b"x".to_vec(),
-            value: b"y".to_vec(),
+            name: b"x".into(),
+            value: b"y".into(),
         };
         msg.push(Block::Trailer(trailer)).expect("room");
         let mut ctx = Ctx(msg);

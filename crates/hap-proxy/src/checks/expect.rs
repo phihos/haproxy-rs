@@ -379,7 +379,7 @@ fn http_with(
     // The reason of the response says what is wrong, unless the rule does.
     let reason = || match expect.on_error {
         Some(_) => Vec::new(),
-        None => line.reason.clone(),
+        None => line.reason.to_vec(),
     };
     let (matched, status, info) = match &expect.matcher {
         Matcher::Status(codes) => {

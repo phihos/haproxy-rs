@@ -6,6 +6,7 @@
 use super::{Block, Field, Full, MAX_HEADER_HISTORY, MAX_NAME_LEN, MAX_VALUE_LEN, Message};
 use crate::chars::{is_lws, trim_lws_end};
 use crate::header::value_end;
+use crate::message::Text;
 use std::ops::Range;
 
 /// Which header names a search looks at. Comparisons ignore case, and an empty
@@ -192,8 +193,8 @@ impl Message {
             return Err(Full);
         }
         let mut at = self.store.append(Block::Header(Field {
-            name: name.to_ascii_lowercase(),
-            value: value.to_vec(),
+            name: Text::lowercased(name),
+            value: value.into(),
         }))?;
         // the new block moves up before anything that must follow the headers
         let rank = Block::EndOfHeaders.rank();
@@ -224,7 +225,7 @@ impl Message {
         }
         let block = self.store.resize(block, name_len + len)?;
         if let Some(Block::Header(f)) = self.store.get_mut(block) {
-            f.value.splice(old, new.iter().copied());
+            f.value.splice(old, new);
         }
         Ok(block)
     }
@@ -278,8 +279,8 @@ impl Message {
         }
         let mut block = self.store.resize(pos.block, name.len() + value.len())?;
         if let Some(Block::Header(f)) = self.store.get_mut(block) {
-            f.name = name.to_ascii_lowercase();
-            f.value = value.to_vec();
+            f.name = Text::lowercased(name);
+            f.value = value.into();
         }
         if update_authority && self.has_authority() && name.eq_ignore_ascii_case(b"host") {
             self.update_authority(value)?;

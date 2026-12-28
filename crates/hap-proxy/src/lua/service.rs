@@ -58,13 +58,13 @@ pub(crate) fn service(target: &mut dyn Target, name: &[u8]) -> Option<Box<dyn Se
 fn request_head(head: &Message) -> RequestHead {
     let mut request = RequestHead::default();
     let headers = head.blocks().filter_map(|block| match block {
-        Block::Header(field) => Some((field.name.to_ascii_lowercase(), field.value.clone())),
+        Block::Header(field) => Some((field.name.to_ascii_lowercase(), field.value.to_vec())),
         _ => None,
     });
     request.headers = headers.collect();
     if let Some(line) = head.request_line() {
-        request.method = line.name.clone();
-        request.version = line.version.clone();
+        request.method = line.name.clone().into();
+        request.version = line.version.clone().into();
         if let Some(path) = hap_http::uri::path(&line.uri) {
             let query = path.iter().position(|&c| c == b'?');
             let (path, query) = match query {
@@ -109,9 +109,9 @@ fn response_message(head: &ResponseHead, version_11: bool, room: usize) -> Optio
         .push(Block::Response(StatusLine {
             flags: LineFlags(flags),
             status: head.status,
-            version: version.to_vec(),
-            code: head.status.to_string().into_bytes(),
-            reason,
+            version: version.into(),
+            code: head.status.to_string().into_bytes().into(),
+            reason: reason.into(),
         }))
         .ok()?;
     for (name, value) in &head.headers {

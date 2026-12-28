@@ -103,8 +103,8 @@ fn message(start: Block, headers: &str, body: &[u8]) -> Message {
     for header in headers.split('\x1f').chain([length.as_str()]) {
         let (name, value) = header.split_once(':').expect("header");
         let field = Field {
-            name: name.to_ascii_lowercase().into_bytes(),
-            value: value.trim().as_bytes().to_vec(),
+            name: name.to_ascii_lowercase().into_bytes().into(),
+            value: value.trim().as_bytes().into(),
         };
         msg.push(Block::Header(field)).expect("room");
     }
@@ -122,9 +122,9 @@ fn request(headers: &str, body: &[u8]) -> Message {
     let line = RequestLine {
         flags,
         method: Method::Post,
-        name: b"POST".to_vec(),
-        uri: b"/p/a?x=1".to_vec(),
-        version: b"HTTP/1.1".to_vec(),
+        name: b"POST".into(),
+        uri: b"/p/a?x=1".into(),
+        version: b"HTTP/1.1".into(),
     };
     message(Block::Request(line), headers, body)
 }
@@ -135,9 +135,9 @@ fn response(headers: &str, body: &[u8]) -> Message {
     let line = StatusLine {
         flags,
         status: 200,
-        version: b"HTTP/1.1".to_vec(),
-        code: b"200".to_vec(),
-        reason: b"OK".to_vec(),
+        version: b"HTTP/1.1".into(),
+        code: b"200".into(),
+        reason: b"OK".into(),
     };
     message(Block::Response(line), headers, body)
 }

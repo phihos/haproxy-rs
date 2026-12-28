@@ -11,9 +11,9 @@ pub(super) fn fits(url: &[u8], body: &[u8], capacity: usize) -> bool {
     let line = RequestLine {
         flags: LineFlags(LineFlags::VER_11),
         method: Method::Post,
-        name: b"POST".to_vec(),
-        uri: url.to_vec(),
-        version: b"HTTP/1.1".to_vec(),
+        name: b"POST".into(),
+        uri: url.into(),
+        version: b"HTTP/1.1".into(),
     };
     let length = body.len().to_string();
     let fields: [(&[u8], &[u8]); 5] = [
@@ -26,8 +26,8 @@ pub(super) fn fits(url: &[u8], body: &[u8], capacity: usize) -> bool {
     let mut head = vec![Block::Request(line)];
     head.extend(fields.map(|(name, value)| {
         let field = Field {
-            name: name.to_vec(),
-            value: value.to_vec(),
+            name: name.into(),
+            value: value.into(),
         };
         Block::Header(field)
     }));

@@ -496,7 +496,7 @@ impl Writer {
                 {
                     return Ok(());
                 }
-                value = b"chunked".to_vec();
+                value = b"chunked".into();
                 self.have_chunked = true;
             }
             b"content-length" => {
@@ -509,7 +509,7 @@ impl Writer {
                 if !has(self.flags, MsgFlags::CLEN) || self.have_length {
                     return Ok(());
                 }
-                value = value[keep].to_vec();
+                value = value[keep].into();
                 self.have_length = true;
                 self.remaining = length;
                 self.body_len = length;
@@ -539,7 +539,7 @@ impl Writer {
                     .position(|w| w.eq_ignore_ascii_case(b"trailers"));
                 match found {
                     Some(at) if value.len() == at + 8 || value[at + 8] == b',' => {
-                        value = b"trailers".to_vec();
+                        value = b"trailers".into();
                     }
                     _ => return Ok(()),
                 }

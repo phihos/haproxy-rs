@@ -4,6 +4,7 @@
 //! of process_stream; http_ana.c; backend.c: connect_server
 
 use crate::session::ClientMux;
+use hap_http::message::Text;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -333,7 +334,8 @@ impl Stream<'_> {
             http: self.shared.proxies[self.backend].mode == Mode::Http,
             method: self
                 .request_method
-                .as_deref()
+                .as_ref()
+                .map(Text::as_slice)
                 .map_or(8, super::method_number),
             uri: self.uri.clone(),
             ..Doing::default()

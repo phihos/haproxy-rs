@@ -486,10 +486,18 @@ impl Txn for StreamHost<'_> {
         let message = self.target.message_mut(direction(response));
         if response {
             let line = message.status_line()?;
-            Some([line.version.clone(), line.code.clone(), line.reason.clone()])
+            Some([
+                line.version.clone().into(),
+                line.code.clone().into(),
+                line.reason.clone().into(),
+            ])
         } else {
             let line = message.request_line()?;
-            Some([line.name.clone(), line.uri.clone(), line.version.clone()])
+            Some([
+                line.name.clone().into(),
+                line.uri.clone().into(),
+                line.version.clone().into(),
+            ])
         }
     }
 
@@ -552,7 +560,7 @@ impl Txn for StreamHost<'_> {
         headers
             .filter_map(|block| match block {
                 Block::Header(field) => {
-                    Some((field.name.to_ascii_lowercase(), field.value.clone()))
+                    Some((field.name.to_ascii_lowercase(), field.value.to_vec()))
                 }
                 _ => None,
             })
@@ -698,9 +706,9 @@ impl StreamHost<'_> {
             .push(Block::Response(StatusLine {
                 flags: LineFlags(flags),
                 status: reply.status,
-                version: version.to_vec(),
-                code: reply.status.to_string().into_bytes(),
-                reason: reply.reason.clone(),
+                version: version.into(),
+                code: reply.status.to_string().into_bytes().into(),
+                reason: reply.reason.clone().into(),
             }))
             .ok()?;
         for (name, value) in &reply.headers {

@@ -135,7 +135,7 @@ fn start_line(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
             Some(Block::Response(line)) => [&line.version, &line.code, &line.reason],
             _ => return Data::Str(Vec::new()),
         };
-        Data::Str(line.map(Vec::as_slice).join(&b' '))
+        Data::Str(line.map(|part| part.as_slice()).join(&b' '))
     });
     smp.flags = flag::VOLATILE | flag::MAY_CHANGE;
     found
@@ -143,14 +143,14 @@ fn start_line(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 
 fn header_name(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     part(args, smp, ctx, |b| match b {
-        Some(Block::Header(f) | Block::Trailer(f)) => Data::Str(f.name.clone()),
+        Some(Block::Header(f) | Block::Trailer(f)) => Data::Str(f.name.to_vec()),
         _ => Data::Str(Vec::new()),
     })
 }
 
 fn header_value(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     part(args, smp, ctx, |b| match b {
-        Some(Block::Header(f) | Block::Trailer(f)) => Data::Str(f.value.clone()),
+        Some(Block::Header(f) | Block::Trailer(f)) => Data::Str(f.value.to_vec()),
         _ => Data::Str(Vec::new()),
     })
 }
@@ -220,14 +220,14 @@ mod tests {
         let line = RequestLine {
             flags: LineFlags::default(),
             method: Method::Get,
-            name: b"GET".to_vec(),
-            uri: b"/a".to_vec(),
-            version: b"HTTP/1.1".to_vec(),
+            name: b"GET".into(),
+            uri: b"/a".into(),
+            version: b"HTTP/1.1".into(),
         };
         message.push(Block::Request(line)).expect("room");
         let field = Field {
-            name: b"host".to_vec(),
-            value: b"x".to_vec(),
+            name: b"host".into(),
+            value: b"x".into(),
         };
         message.push(Block::Header(field)).expect("room");
         message.push(Block::EndOfHeaders).expect("room");

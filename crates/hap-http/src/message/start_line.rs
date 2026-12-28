@@ -4,7 +4,7 @@
 //! http_replace_res_reason, http_update_authority, http_update_host,
 //! http_scheme_based_normalize
 
-use super::{Block, Full, LineFlags, Message, RequestLine, START_LINE_SIZE, StatusLine};
+use super::{Block, Full, LineFlags, Message, RequestLine, START_LINE_SIZE, StatusLine, Text};
 use crate::method::Method;
 use crate::uri::{self, Form};
 
@@ -48,8 +48,8 @@ impl Message {
 
     /// Replaces the three strings of the start line at the head of the message:
     /// method, target and version, or version, code and reason.
-    fn replace_line(&mut self, parts: [Vec<u8>; 3]) -> Result<(), Full> {
-        let len = START_LINE_SIZE + parts.iter().map(Vec::len).sum::<usize>();
+    fn replace_line(&mut self, parts: [Text; 3]) -> Result<(), Full> {
+        let len = START_LINE_SIZE + parts.iter().map(|p| p.len()).sum::<usize>();
         if !matches!(
             self.store.get(0),
             Some(Block::Request(_) | Block::Response(_))
@@ -68,7 +68,7 @@ impl Message {
 
     fn replace_target(&mut self, target: Vec<u8>) -> Result<(), Full> {
         let line = self.first_request().ok_or(Full)?;
-        let parts = [line.name.clone(), target, line.version.clone()];
+        let parts = [line.name.clone(), target.into(), line.version.clone()];
         self.replace_line(parts)
     }
 
@@ -77,7 +77,7 @@ impl Message {
     pub fn replace_request_method(&mut self, name: &[u8]) -> Result<(), Full> {
         let line = self.first_request_mut().ok_or(Full)?;
         line.method = Method::from_bytes(name);
-        let parts = [name.to_vec(), line.uri.clone(), line.version.clone()];
+        let parts = [name.into(), line.uri.clone(), line.version.clone()];
         self.replace_line(parts)
     }
 
@@ -127,14 +127,14 @@ impl Message {
         };
         // C keeps the number in 16 bits
         line.status = crate::line::unchecked_number(code) as u16;
-        let reason = reason.unwrap_or(&line.reason).to_vec();
-        let parts = [line.version.clone(), code.to_vec(), reason];
+        let reason = Text::from(reason.unwrap_or(&line.reason));
+        let parts = [line.version.clone(), code.into(), reason];
         self.replace_line(parts)
     }
 
     pub fn replace_response_reason(&mut self, reason: &[u8]) -> Result<(), Full> {
         let line = self.first_status().ok_or(Full)?;
-        let parts = [line.version.clone(), line.code.clone(), reason.to_vec()];
+        let parts = [line.version.clone(), line.code.clone(), reason.into()];
         self.replace_line(parts)
     }
 

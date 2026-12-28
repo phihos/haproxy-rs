@@ -2,6 +2,7 @@
 //! settings make of its fields, and the conversion of a trailer list.
 //! C: http-hdr-t.h, http.h, http_htx.c: http_trailers_to_htx
 
+use crate::message::Text;
 use std::borrow::Cow;
 
 use crate::chars::{is_token, trim_lws};
@@ -210,8 +211,8 @@ fn add_trailers(
             continue;
         }
         out.push(Block::Trailer(Field {
-            name: name.to_ascii_lowercase(),
-            value: trim_lws(&header.value).to_vec(),
+            name: Text::lowercased(name),
+            value: trim_lws(&header.value).into(),
         }))
         .map_err(|_| TrailerError::TooMany)?;
     }

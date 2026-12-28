@@ -188,10 +188,10 @@ mod tests {
         let mut message = Message::new(16384);
         let line = RequestLine {
             flags: LineFlags(0),
-            name: b"GET".to_vec(),
+            name: b"GET".into(),
             method: hap_http::method::Method::Get,
-            uri: b"/".to_vec(),
-            version: b"HTTP/1.1".to_vec(),
+            uri: b"/".into(),
+            version: b"HTTP/1.1".into(),
         };
         message.push(Block::Request(line)).expect("room");
         let mut request = Request(message, false);

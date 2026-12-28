@@ -3,6 +3,7 @@
 //! C: http_client.c: httpclient_req_gen, httpclient_spliturl
 
 use hap_core::number::atol;
+use hap_http::message::Text;
 use hap_http::message::{Block, Field, LineFlags, Message, RequestLine};
 use hap_http::method::Method;
 use hap_http::uri::{self, Form};
@@ -70,15 +71,15 @@ pub(super) fn head(request: &Request, capacity: usize) -> Option<Message> {
     let line = RequestLine {
         flags: LineFlags(flags),
         method,
-        name: name.to_vec(),
-        uri: url.to_vec(),
-        version: b"HTTP/1.1".to_vec(),
+        name: name.into(),
+        uri: url.into(),
+        version: b"HTTP/1.1".into(),
     };
     message.push(Block::Request(line)).ok()?;
     for (name, value) in fields {
         let field = Field {
-            name: name.to_ascii_lowercase(),
-            value: value.to_vec(),
+            name: Text::lowercased(name),
+            value: value.into(),
         };
         message.push(Block::Header(field)).ok()?;
     }

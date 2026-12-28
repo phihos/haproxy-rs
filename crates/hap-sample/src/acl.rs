@@ -883,15 +883,15 @@ mod tests {
         let line = RequestLine {
             flags: LineFlags::default(),
             method: Method::Get,
-            name: b"GET".to_vec(),
-            uri: b"/".to_vec(),
-            version: b"HTTP/1.1".to_vec(),
+            name: b"GET".into(),
+            uri: b"/".into(),
+            version: b"HTTP/1.1".into(),
         };
         request.push(Block::Request(line)).expect("room");
         let credentials = Field {
-            name: b"authorization".to_vec(),
+            name: b"authorization".into(),
             // user:pass
-            value: b"Basic dXNlcjpwYXNz".to_vec(),
+            value: b"Basic dXNlcjpwYXNz".into(),
         };
         request.push(Block::Header(credentials)).expect("room");
         request.push(Block::EndOfHeaders).expect("room");

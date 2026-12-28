@@ -194,7 +194,8 @@ fn method(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         let Some(line) = line.filter(|_| Direction::of(smp.opt) == Q) else {
             return false;
         };
-        meth.other.clone_from(&line.name);
+        meth.other.clear();
+        meth.other.extend_from_slice(&line.name);
         smp.flags |= flag::CONST;
     }
     smp.data = Data::Meth(meth);
@@ -268,7 +269,7 @@ fn url(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         return false;
     };
     let value = line.uri.clone();
-    set_const(smp, value, flag::VOL_1ST)
+    set_const(smp, value.to_vec(), flag::VOL_1ST)
 }
 
 /// The path of a request target, up to its `?` unless the query is wanted.

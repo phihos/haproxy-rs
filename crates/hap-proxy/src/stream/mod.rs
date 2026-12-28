@@ -60,7 +60,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hap_http::h1::Hardening;
-use hap_http::message::{LineFlags, Message};
+use hap_http::message::{LineFlags, Message, Text};
 use hap_sample::Addresses;
 use hap_sample::vars::Vars;
 
@@ -118,7 +118,7 @@ pub struct Stream<'a> {
     /// back to the pool.
     pub(crate) server_conn: Option<ServerConn>,
     /// The method the request came with (`txn->meth`).
-    pub(crate) request_method: Option<Vec<u8>>,
+    pub(crate) request_method: Option<Text>,
     /// The last rule or filter which interrupted the processing, and the one
     /// which waits to go on (`last_entity`, `waiting_entity`).
     pub(crate) entities: Rc<context::Entities>,
@@ -200,7 +200,7 @@ pub struct Stream<'a> {
     /// Whether the client spoke HTTP/1.1, which the request no longer says once it is forwarded.
     client_is_11: bool,
     /// The version it spoke, for `req.ver` after that.
-    client_version: Option<Vec<u8>>,
+    client_version: Option<Text>,
     /// The response's, for `res.ver` once it has been sent: the server's, or
     /// the request's for an answer of the proxy's own.
     pub(crate) response_version: Option<[u8; 8]>,
@@ -595,7 +595,11 @@ impl<'a> Stream<'a> {
         doing.server_fd = self.server_fd;
         doing.retries = self.record.retries;
         doing.http = self.shared.proxies[self.backend].mode == hap_config::proxy::Mode::Http;
-        doing.method = self.request_method.as_deref().map_or(8, method_number);
+        doing.method = self
+            .request_method
+            .as_ref()
+            .map(Text::as_slice)
+            .map_or(8, method_number);
         doing.status = (self.status != 0).then_some(self.status);
         // Of a response which is all there nobody sees anything: it is gone
         // before one can ask, and requests are not to pay for it.
