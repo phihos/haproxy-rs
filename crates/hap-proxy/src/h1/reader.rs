@@ -235,6 +235,7 @@ pub(crate) async fn read_lent<R: AsyncRead + Unpin>(
 }
 
 /// Gives an empty buffer to the next who reads.
+#[inline]
 fn release(buffer: &mut Vec<u8>) {
     if buffer.is_empty() && buffer.capacity() != 0 {
         spare::give(spare::Use::Read, std::mem::take(buffer));
