@@ -341,7 +341,10 @@ impl Handle {
         let ends = message.eom();
         let keep = conn.keep_conn;
         let first = conn.max_id < 0 && conn.phase == Phase::Open;
-        let line = conn.tracing.as_ref().and_then(|_| message.blocks().next().cloned());
+        let line = conn
+            .tracing
+            .as_ref()
+            .and_then(|_| message.blocks().next().cloned());
         while let Some(block) = message.pop_front() {
             if block == Block::EndOfHeaders {
                 break;
@@ -730,8 +733,7 @@ impl Drop for Handle {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
             let usable = conn.phase != Phase::Closed && !conn.failed_write && !conn.ended;
-            if let Some((closed, sent_end)) =
-                conn.streams.get(&id).map(|s| (s.closed, s.sent_end))
+            if let Some((closed, sent_end)) = conn.streams.get(&id).map(|s| (s.closed, s.sent_end))
                 && !closed
             {
                 conn.trace(&ft::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT, Some(id));

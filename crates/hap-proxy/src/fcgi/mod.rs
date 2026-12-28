@@ -25,10 +25,10 @@ use hap_sample::regex::Regex;
 use tokio::sync::Notify;
 
 use crate::runtime::{Shared, ThreadInfo};
-use crate::trace::fcgi::{self as ft, Tracing};
 use crate::server::idle::{Lease, Place};
 use crate::server::mux::{Listing, Multiplexed, Server};
 use crate::session::MuxFacts;
+use crate::trace::fcgi::{self as ft, Tracing};
 
 pub(crate) use filter::attach as attach_filter;
 pub(crate) use handle::probe;
@@ -413,7 +413,12 @@ pub fn attach(server: &Rc<Server>, link: &Link, thread: ThreadInfo) -> Option<Ha
 }
 
 /// What a connection of `place` starts from.
-fn connection(shared: &Arc<Shared>, place: Place, lease: Option<Lease>, max_reuse: i32) -> Option<Conn> {
+fn connection(
+    shared: &Arc<Shared>,
+    place: Place,
+    lease: Option<Lease>,
+    max_reuse: i32,
+) -> Option<Conn> {
     let app = shared.fcgi.get(place.backend)?.clone()?;
     let bufsize = shared.global.tune.bufsize as usize;
     let listing = Listing::new(place, lease);

@@ -18,13 +18,13 @@ use super::super::conn::{Config, Conn, ErrorCode, Link, Phase};
 use super::super::demux::{Demux, Events, Parsing};
 use super::super::ping::{Expiry, Ping};
 use super::State;
-use crate::trace::h2 as h2t;
 use crate::h1::back_of_queue;
 use crate::runtime::counters::h2;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
 use crate::server::mux::{self, Server};
+use crate::trace::h2 as h2t;
 
 /// A connection without streams on its way to the stream which takes it.
 pub struct Parked {

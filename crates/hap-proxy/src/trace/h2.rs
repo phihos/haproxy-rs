@@ -212,19 +212,18 @@ fn context(t: &Tracing, conn: &Conn, sid: Option<u32>) -> Context {
 }
 
 #[cold]
-fn emit(
-    t: &Tracing,
-    conn: &Conn,
-    site: &'static Site,
-    sid: Option<u32>,
-    head: Option<&Block>,
-) {
-    write(&t.shared, &place(site), &context(t, conn, sid), |shown, line| {
-        line.extend_from_slice(site.message.as_bytes());
-        if shown.verbosity != 0 {
-            decorate(t, conn, site, sid, head, shown, line);
-        }
-    });
+fn emit(t: &Tracing, conn: &Conn, site: &'static Site, sid: Option<u32>, head: Option<&Block>) {
+    write(
+        &t.shared,
+        &place(site),
+        &context(t, conn, sid),
+        |shown, line| {
+            line.extend_from_slice(site.message.as_bytes());
+            if shown.verbosity != 0 {
+                decorate(t, conn, site, sid, head, shown, line);
+            }
+        },
+    );
 }
 
 /// A `TRACE_ENTER` or `TRACE_LEAVE` which C gives no arguments.
@@ -253,11 +252,15 @@ fn reset_line(t: &Tracing, conn: &Conn, sid: u32, code: u32) {
         } else {
             0
         };
-        let _ = write!(line, ",{},0x0) h2s={id:#x}({sid})", match conn.phase {
+        let _ = write!(
+            line,
+            ",{},0x0) h2s={id:#x}({sid})",
+            match conn.phase {
                 // The frame is still being taken.
                 Phase::Open => "FRP",
                 phase => state_name(phase),
-            });
+            }
+        );
     });
 }
 
@@ -307,11 +310,8 @@ pub(crate) const DISABLED_ON_FRONTENDS: Site = Site::error(
     event::H2C_NEW | event::H2C_END | event::H2C_ERR,
     "H2 disabled on frontends",
 );
-pub(crate) const NEW_CONNECTION: Site = Site::user(
-    "src/mux_h2.c:1595",
-    event::H2C_NEW,
-    "new H2 connection",
-);
+pub(crate) const NEW_CONNECTION: Site =
+    Site::user("src/mux_h2.c:1595", event::H2C_NEW, "new H2 connection");
 pub(crate) const COUNTING_STREAM_AS_RECEIVING_DATA: Site = Site::state(
     "src/mux_h2.c:2064",
     event::H2S_RECV,
@@ -322,11 +322,8 @@ pub(crate) const COUNTING_STREAM_AS_NOT_RECEIVING_DATA: Site = Site::state(
     event::H2S_RECV,
     "counting H2 stream as not receiving data",
 );
-pub(crate) const RELEASING_STREAM: Site = Site::state(
-    "src/mux_h2.c:2092",
-    event::H2S_NEW,
-    "releasing H2 stream",
-);
+pub(crate) const RELEASING_STREAM: Site =
+    Site::state("src/mux_h2.c:2092", event::H2S_NEW, "releasing H2 stream");
 pub(crate) const HEADERS_FRAME_CAUSING_MAX_CONCURRENT_STREAMS_TO_BE_EXCEEDED: Site = Site::error(
     "src/mux_h2.c:2282",
     event::H2S_NEW | event::RX_FRAME | event::RX_HDR,
@@ -502,21 +499,15 @@ pub(crate) const INVALID_FRAME_TYPE_FOR_HREM_STATE: Site = Site::error(
     event::RX_FRAME | event::RX_FHDR,
     "invalid frame type for HREM state",
 );
-pub(crate) const EXPECTING_PREFACE: Site = Site::state(
-    "src/mux_h2.c:4522",
-    event::RX_PREFACE,
-    "expecting preface",
-);
+pub(crate) const EXPECTING_PREFACE: Site =
+    Site::state("src/mux_h2.c:4522", event::RX_PREFACE, "expecting preface");
 pub(crate) const FAILED_TO_RECEIVE_PREFACE: Site = Site::proto(
     "src/mux_h2.c:4536",
     event::RX_PREFACE | event::PROTO_ERR,
     "failed to receive preface",
 );
-pub(crate) const RECEIVED_PREFACE: Site = Site::proto(
-    "src/mux_h2.c:4544",
-    event::RX_PREFACE,
-    "received preface",
-);
+pub(crate) const RECEIVED_PREFACE: Site =
+    Site::proto("src/mux_h2.c:4544", event::RX_PREFACE, "received preface");
 pub(crate) const SWITCHING_TO_SETTINGS1: Site = Site::state(
     "src/mux_h2.c:4547",
     event::RX_PREFACE,
@@ -672,21 +663,14 @@ pub(crate) const NOTIFYING_STREAMS_ABOUT_SFCTL_INCREASE: Site = Site::state(
     event::RX_FRAME | event::H2S_WAKE,
     "notifying streams about SFCTL increase",
 );
-pub(crate) const SENT_PING: Site = Site::user(
-    "src/mux_h2.c:5095",
-    event::H2C_WAKE,
-    "sent ping",
-);
+pub(crate) const SENT_PING: Site = Site::user("src/mux_h2.c:5095", event::H2C_WAKE, "sent ping");
 pub(crate) const PROXY_STOPPED_SENDING_GOAWAY: Site = Site::state(
     "src/mux_h2.c:5543",
     event::H2C_WAKE | event::TX_FRAME,
     "proxy stopped, sending GOAWAY",
 );
-pub(crate) const EXPIRED_ON_IDLE_PING: Site = Site::state(
-    "src/mux_h2.c:5720",
-    event::H2C_WAKE,
-    "expired on idle ping",
-);
+pub(crate) const EXPIRED_ON_IDLE_PING: Site =
+    Site::state("src/mux_h2.c:5720", event::H2C_WAKE, "expired on idle ping");
 pub(crate) const STREAM_WANTS_TO_KILL_THE_CONNECTION: Site = Site::state(
     "src/mux_h2.c:6245",
     event::STRM_SHUT,
@@ -709,17 +693,32 @@ pub(crate) const EH_MISSING_EXPECTING_CONTINUATION_FRAME: Site = Site::state(
 );
 pub(crate) const NOT_A_CONTINUATION_FRAME: Site = Site::state(
     "src/mux_h2.c:6470",
-    event::RX_FRAME | event::RX_FHDR | event::RX_HDR | event::RX_CONT | event::H2C_ERR | event::PROTO_ERR,
+    event::RX_FRAME
+        | event::RX_FHDR
+        | event::RX_HDR
+        | event::RX_CONT
+        | event::H2C_ERR
+        | event::PROTO_ERR,
     "not a CONTINUATION frame",
 );
 pub(crate) const CONTINUATION_ON_DIFFERENT_STREAM_ID: Site = Site::state(
     "src/mux_h2.c:6479",
-    event::RX_FRAME | event::RX_FHDR | event::RX_HDR | event::RX_CONT | event::H2C_ERR | event::PROTO_ERR,
+    event::RX_FRAME
+        | event::RX_FHDR
+        | event::RX_HDR
+        | event::RX_CONT
+        | event::H2C_ERR
+        | event::PROTO_ERR,
     "CONTINUATION on different stream ID",
 );
 pub(crate) const TOO_LARGE_CONTINUATION_FRAME: Site = Site::state(
     "src/mux_h2.c:6488",
-    event::RX_FRAME | event::RX_FHDR | event::RX_HDR | event::RX_CONT | event::H2C_ERR | event::PROTO_ERR,
+    event::RX_FRAME
+        | event::RX_FHDR
+        | event::RX_HDR
+        | event::RX_CONT
+        | event::H2C_ERR
+        | event::PROTO_ERR,
     "too large CONTINUATION frame",
 );
 pub(crate) const WAITING_FOR_NEXT_CONTINUATION_FRAME: Site = Site::state(
@@ -848,42 +847,18 @@ pub(crate) const CONNECTION_WINDOW_0_STREAM_FLOW_CONTROLLED_8804: Site = Site::s
     "connection window <=0, stream flow-controlled",
 );
 
-pub(crate) const IN_INIT: Site = Site::devel(
-    "src/mux_h2.c:1449",
-    "h2_init",
-    event::H2C_NEW,
-    "entering",
-);
-pub(crate) const OUT_INIT: Site = Site::devel(
-    "src/mux_h2.c:1624",
-    "h2_init",
-    event::H2C_NEW,
-    "leaving",
-);
-pub(crate) const IN_CLOSE: Site = Site::devel(
-    "src/mux_h2.c:2091",
-    "h2s_close",
-    event::H2S_END,
-    "entering",
-);
-pub(crate) const OUT_CLOSE: Site = Site::devel(
-    "src/mux_h2.c:2103",
-    "h2s_close",
-    event::H2S_END,
-    "leaving",
-);
-pub(crate) const IN_NEW: Site = Site::devel(
-    "src/mux_h2.c:2204",
-    "h2s_new",
-    event::H2S_NEW,
-    "entering",
-);
-pub(crate) const OUT_NEW: Site = Site::devel(
-    "src/mux_h2.c:2257",
-    "h2s_new",
-    event::H2S_NEW,
-    "leaving",
-);
+pub(crate) const IN_INIT: Site =
+    Site::devel("src/mux_h2.c:1449", "h2_init", event::H2C_NEW, "entering");
+pub(crate) const OUT_INIT: Site =
+    Site::devel("src/mux_h2.c:1624", "h2_init", event::H2C_NEW, "leaving");
+pub(crate) const IN_CLOSE: Site =
+    Site::devel("src/mux_h2.c:2091", "h2s_close", event::H2S_END, "entering");
+pub(crate) const OUT_CLOSE: Site =
+    Site::devel("src/mux_h2.c:2103", "h2s_close", event::H2S_END, "leaving");
+pub(crate) const IN_NEW: Site =
+    Site::devel("src/mux_h2.c:2204", "h2s_new", event::H2S_NEW, "entering");
+pub(crate) const OUT_NEW: Site =
+    Site::devel("src/mux_h2.c:2257", "h2s_new", event::H2S_NEW, "leaving");
 pub(crate) const IN_FRT_STREAM_NEW: Site = Site::devel(
     "src/mux_h2.c:2275",
     "h2c_frt_stream_new",
@@ -1118,18 +1093,10 @@ pub(crate) const NO_MORE_RX_DATA: Site = Site::devel(
     event::RX_FRAME,
     "no more Rx data",
 );
-pub(crate) const IN_H2C_ERROR: Site = Site::devel(
-    "src/mux_h2.c:1783",
-    "h2c_error",
-    event::H2C_ERR,
-    "in",
-);
-pub(crate) const IN_H2S_ERROR: Site = Site::devel(
-    "src/mux_h2.c:1796",
-    "h2s_error",
-    event::H2S_ERR,
-    "in",
-);
+pub(crate) const IN_H2C_ERROR: Site =
+    Site::devel("src/mux_h2.c:1783", "h2c_error", event::H2C_ERR, "in");
+pub(crate) const IN_H2S_ERROR: Site =
+    Site::devel("src/mux_h2.c:1796", "h2s_error", event::H2S_ERR, "in");
 const RECEIVED_RST_STREAM: Site = Site {
     function: Some("h2c_handle_rst_stream"),
     ..Site::state("src/mux_h2.c:3648", u64::MAX, "")

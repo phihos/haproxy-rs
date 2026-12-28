@@ -19,11 +19,11 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::conn::{ErrorCode, Link, Phase, State};
 use super::demux::{Head, stream_error};
-use crate::trace::h2 as h2t;
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 use crate::stream::{Outcome, Stream};
+use crate::trace::h2 as h2t;
 
 /// What the response of a stream takes from the proxies.
 #[derive(Debug, Clone, Copy)]
@@ -532,7 +532,10 @@ pub(super) async fn send_data(
                 if i64::from(conn.peer_window) + stream.window <= 0 {
                     conn.trace(&h2t::STREAM_WINDOW_0_FLOW_CONTROLLED_8798, Some(sid));
                 } else if conn.window <= 0 {
-                    conn.trace(&h2t::CONNECTION_WINDOW_0_STREAM_FLOW_CONTROLLED_8804, Some(sid));
+                    conn.trace(
+                        &h2t::CONNECTION_WINDOW_0_STREAM_FLOW_CONTROLLED_8804,
+                        Some(sid),
+                    );
                 }
             }
         }
@@ -743,7 +746,10 @@ impl H2Response<'_> {
             self.room(end),
         ) else {
             let conn = self.link.borrow();
-            conn.trace(&h2t::HEADERS_TOO_LARGE_TO_FIT_IN_AN_EMPTY_BUFFER, Some(self.sid));
+            conn.trace(
+                &h2t::HEADERS_TOO_LARGE_TO_FIT_IN_AN_EMPTY_BUFFER,
+                Some(self.sid),
+            );
             drop(conn);
             return Err(self.unwritable());
         };

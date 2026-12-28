@@ -12,11 +12,11 @@ use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep_until};
 
 use super::{Conn, Link, connection};
-use crate::trace::fcgi as ft;
 use crate::runtime::Shared;
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
 use crate::server::mux::{self, Server};
+use crate::trace::fcgi as ft;
 
 /// `LOG_ERR`
 const LOG_ERR: u8 = 3;

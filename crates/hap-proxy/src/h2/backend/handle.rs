@@ -23,13 +23,13 @@ use super::super::conn::{
     Conn, ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,
 };
 use super::super::stream::{send_data, turn};
-use crate::trace::h2 as h2t;
 use super::task;
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
 use crate::server::ServerMux;
 use crate::server::mux::Server;
 use crate::stream::client::SendError;
+use crate::trace::h2 as h2t;
 
 impl Handle {
     /// The glitches of the connection.

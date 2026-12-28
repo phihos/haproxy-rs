@@ -598,7 +598,12 @@ impl State {
         let frame = frame::disconnect(self.code);
         let length = Some(frame.len());
         self.queue(frame);
-        self.trace_in(&st::HAPROXY_DISCONNECT_FRAME_XFERRED, self.name(), None, length);
+        self.trace_in(
+            &st::HAPROXY_DISCONNECT_FRAME_XFERRED,
+            self.name(),
+            None,
+            length,
+        );
         self.phase = Phase::Closing;
     }
 
@@ -642,7 +647,10 @@ impl State {
                             &st::SWITCHING_TO_CLOSED_2083,
                         )
                     } else {
-                        (&st::UNEXPECTED_FRAME_META_DATA, &st::SWITCHING_TO_CLOSED_2090)
+                        (
+                            &st::UNEXPECTED_FRAME_META_DATA,
+                            &st::SWITCHING_TO_CLOSED_2090,
+                        )
                     };
                     self.trace_error(error, then);
                     break;

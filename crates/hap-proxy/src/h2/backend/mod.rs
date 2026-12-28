@@ -19,11 +19,11 @@ use hap_net::Transport;
 use tokio::sync::Notify;
 
 use super::conn::{Config, Conn, Phase, State as StreamState};
-use crate::trace::h2 as h2t;
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
 use crate::server::idle::{Lease, Place};
 use crate::server::mux::{Listing, Multiplexed, Server};
+use crate::trace::h2 as h2t;
 
 pub use super::conn::Link;
 pub use handle::{Handle, Taken};

@@ -184,8 +184,10 @@ impl Demux {
                 conn.trace(&h2t::IN_RECV_PREFACE, None);
                 conn.glitch(1);
                 conn.fail(ErrorCode::ProtocolError);
-                conn.trace(&h2t::I_O_ERROR_OR_SHORT_READ_ON_PREFACE, None);
-                conn.trace(&h2t::OUT_RECV_PREFACE, None);
+                if conn.traced() {
+                    conn.trace(&h2t::I_O_ERROR_OR_SHORT_READ_ON_PREFACE, None);
+                    conn.trace(&h2t::OUT_RECV_PREFACE, None);
+                }
                 conn.phase = Phase::Failed;
                 conn.trace(&h2t::FAILED_TO_RECEIVE_PREFACE, None);
                 events.bad_preface = Some(!self.buffer.is_empty());
@@ -198,15 +200,19 @@ impl Demux {
                 }
                 return;
             }
-            conn.trace(&h2t::IN_RECV_PREFACE, None);
-            conn.trace(&h2t::IN_SEND_SETTINGS, None);
+            if conn.traced() {
+                conn.trace(&h2t::IN_RECV_PREFACE, None);
+                conn.trace(&h2t::IN_SEND_SETTINGS, None);
+            }
             let settings = conn.config.settings();
             conn.out.extend_from_slice(&settings);
             conn.preface_seen = true;
-            conn.trace(&h2t::OUT_SEND_SETTINGS, None);
-            conn.trace(&h2t::OUT_RECV_PREFACE, None);
-            conn.trace(&h2t::RECEIVED_PREFACE, None);
-            conn.trace(&h2t::SWITCHING_TO_SETTINGS1, None);
+            if conn.traced() {
+                conn.trace(&h2t::OUT_SEND_SETTINGS, None);
+                conn.trace(&h2t::OUT_RECV_PREFACE, None);
+                conn.trace(&h2t::RECEIVED_PREFACE, None);
+                conn.trace(&h2t::SWITCHING_TO_SETTINGS1, None);
+            }
             conn.phase = Phase::Settings;
             at = PREFACE.len();
         }
@@ -268,20 +274,28 @@ impl Demux {
         // The updates which are due go out ahead of a GOAWAY.
         if conn.phase < Phase::Failed {
             if conn.update_stream_window() {
-                conn.trace(&h2t::SENDING_STREAM_WINDOW_UPDATE_FRAME, None);
-                conn.trace(&h2t::IN_STRM_WU, None);
-                conn.trace(&h2t::IN_WINDOW_UPDATE, None);
+                if conn.traced() {
+                    conn.trace(&h2t::SENDING_STREAM_WINDOW_UPDATE_FRAME, None);
+                    conn.trace(&h2t::IN_STRM_WU, None);
+                    conn.trace(&h2t::IN_WINDOW_UPDATE, None);
+                }
                 conn.send_stream_window();
-                conn.trace(&h2t::OUT_WINDOW_UPDATE, None);
-                conn.trace(&h2t::OUT_STRM_WU, None);
+                if conn.traced() {
+                    conn.trace(&h2t::OUT_WINDOW_UPDATE, None);
+                    conn.trace(&h2t::OUT_STRM_WU, None);
+                }
             }
             if conn.unacked != 0 {
-                conn.trace(&h2t::SENDING_WINDOW_UPDATE_FRAME, None);
-                conn.trace(&h2t::IN_CONN_WU, None);
-                conn.trace(&h2t::IN_WINDOW_UPDATE, None);
+                if conn.traced() {
+                    conn.trace(&h2t::SENDING_WINDOW_UPDATE_FRAME, None);
+                    conn.trace(&h2t::IN_CONN_WU, None);
+                    conn.trace(&h2t::IN_WINDOW_UPDATE, None);
+                }
                 conn.send_connection_window();
-                conn.trace(&h2t::OUT_WINDOW_UPDATE, None);
-                conn.trace(&h2t::OUT_CONN_WU, None);
+                if conn.traced() {
+                    conn.trace(&h2t::OUT_WINDOW_UPDATE, None);
+                    conn.trace(&h2t::OUT_CONN_WU, None);
+                }
             }
         }
         if old_window != conn.peer_window {
@@ -350,7 +364,10 @@ impl Demux {
                 return Step::Stop;
             }
             if conn.update_stream_window() && conn.current != header.sid {
-                conn.trace(&h2t::SENDING_STREAM_WINDOW_UPDATE_FRAME_ON_STREAM_SWITCH, None);
+                conn.trace(
+                    &h2t::SENDING_STREAM_WINDOW_UPDATE_FRAME_ON_STREAM_SWITCH,
+                    None,
+                );
                 conn.send_stream_window();
             }
         }
@@ -605,8 +622,10 @@ impl Demux {
             frame_type::HEADERS => self.headers(conn, parsing, at, current, events),
             frame_type::DATA => {
                 let step = self.data(conn, at, current);
-                conn.trace(&h2t::OUT_TRANSFER, Some(sid));
-                conn.trace(&h2t::OUT_DATA, Some(sid));
+                if conn.traced() {
+                    conn.trace(&h2t::OUT_TRANSFER, Some(sid));
+                    conn.trace(&h2t::OUT_DATA, Some(sid));
+                }
                 step
             }
             frame_type::PRIORITY => {
@@ -662,7 +681,7 @@ impl Demux {
             match current.ft {
                 frame_type::SETTINGS => {
                     conn.trace(&h2t::OUT_SETTINGS, None);
-                    if current.flags & flag::ACK == 0 {
+                    if current.flags & flag::ACK == 0 && conn.traced() {
                         conn.trace(&h2t::IN_ACK_SETTINGS, None);
                         conn.trace(&h2t::OUT_ACK_SETTINGS, None);
                     }
@@ -835,7 +854,10 @@ impl Demux {
             }
             Some(s) if back && !s.flags.headers_received => {
                 conn.glitch(1);
-                conn.trace(&h2t::UNEXPECTED_DATA_FRAME_BEFORE_THE_MESSAGE_HEADERS, Some(sid));
+                conn.trace(
+                    &h2t::UNEXPECTED_DATA_FRAME_BEFORE_THE_MESSAGE_HEADERS,
+                    Some(sid),
+                );
                 Some(ErrorCode::ProtocolError)
             }
             Some(s) if s.flags.content_length && length as u64 > s.body_len => {
@@ -1220,8 +1242,10 @@ impl Demux {
             } else {
                 &h2t::DECOMPRESSED_HEADERS_TOO_LARGE_OR_INVALID
             };
-            conn.trace(why, None);
-            conn.trace(&h2t::RCVD_UNPARSABLE_REQUEST, Some(sid));
+            if conn.traced() {
+                conn.trace(why, None);
+                conn.trace(&h2t::RCVD_UNPARSABLE_REQUEST, Some(sid));
+            }
             if conn.phase < Phase::Error {
                 reject(conn, sid, ErrorCode::ProtocolError);
             }
@@ -1229,12 +1253,17 @@ impl Demux {
         }
         if conn.traced() {
             let head = message.blocks().next();
-            conn.trace_head(&h2t::RCVD_REQUEST, Some(sid), head);
-            conn.trace(&h2t::IN_FRT_STREAM_NEW, None);
+            if conn.traced() {
+                conn.trace_head(&h2t::RCVD_REQUEST, Some(sid), head);
+                conn.trace(&h2t::IN_FRT_STREAM_NEW, None);
+            }
         }
         if conn.open >= conn.config.streams {
             conn.glitch(1);
-            conn.trace(&h2t::HEADERS_FRAME_CAUSING_MAX_CONCURRENT_STREAMS_TO_BE_EXCEEDED, None);
+            conn.trace(
+                &h2t::HEADERS_FRAME_CAUSING_MAX_CONCURRENT_STREAMS_TO_BE_EXCEEDED,
+                None,
+            );
             events.stream_logs += 1;
             events.refused += 1;
             conn.trace(&h2t::REFUSED_REQ, Some(sid));
@@ -1282,10 +1311,12 @@ impl Demux {
         conn.count(h2::OPEN_STREAMS);
         conn.count(h2::STREAMS);
         conn.attached += 1;
-        conn.trace(&h2t::IN_NEW, Some(sid));
-        conn.trace(&h2t::OUT_NEW, Some(sid));
-        conn.trace(&h2t::CREATED_NEW_FRONT_STREAM, Some(sid));
-        conn.trace(&h2t::OUT_FRT_STREAM_NEW, Some(sid));
+        if conn.traced() {
+            conn.trace(&h2t::IN_NEW, Some(sid));
+            conn.trace(&h2t::OUT_NEW, Some(sid));
+            conn.trace(&h2t::CREATED_NEW_FRONT_STREAM, Some(sid));
+            conn.trace(&h2t::OUT_FRT_STREAM_NEW, Some(sid));
+        }
         if end {
             conn.end_received(sid);
         } else {
@@ -1333,8 +1364,10 @@ fn trailer_block(
     }
     if !end {
         conn.glitch(1);
-        conn.trace(&h2t::MISSING_EH_ON_TRAILERS_FRAME, None);
-        conn.trace(&h2t::UNRECOVERABLE_ERROR_DECODING_TRAILERS, None);
+        if conn.traced() {
+            conn.trace(&h2t::MISSING_EH_ON_TRAILERS_FRAME, None);
+            conn.trace(&h2t::UNRECOVERABLE_ERROR_DECODING_TRAILERS, None);
+        }
         events.logs += 1;
         conn.count(h2::CONNECTION_ERRORS);
         conn.fail(ErrorCode::ProtocolError);
@@ -1377,8 +1410,10 @@ fn refuse_trailers(conn: &mut Conn, sid: u32, events: &mut Events) {
     events.stream_logs += 1;
     events.errors += 1;
     stream_error(conn, sid, ErrorCode::ProtocolError);
-    conn.trace(&h2t::STREAM_ERROR_DECODING_TRAILERS, None);
-    conn.trace(&h2t::STREAM_ERROR_SWITCHING_TO_FRAME_E, Some(sid));
+    if conn.traced() {
+        conn.trace(&h2t::STREAM_ERROR_DECODING_TRAILERS, None);
+        conn.trace(&h2t::STREAM_ERROR_SWITCHING_TO_FRAME_E, Some(sid));
+    }
     reject(conn, sid, ErrorCode::ProtocolError);
 }
 
@@ -1402,7 +1437,12 @@ fn trace_undecoded(conn: &Conn, sid: u32, exists: bool) {
 
 /// Marks the stream as broken; the first error stays (`h2s_error`).
 pub fn stream_error(conn: &mut Conn, sid: u32, code: ErrorCode) {
-    if conn.traced() && conn.streams.get(&sid).is_some_and(|s| s.state < State::Error) {
+    if conn.traced()
+        && conn
+            .streams
+            .get(&sid)
+            .is_some_and(|s| s.state < State::Error)
+    {
         conn.trace(&h2t::IN_H2S_ERROR, Some(sid));
     }
     if let Some(stream) = conn.streams.get_mut(&sid)

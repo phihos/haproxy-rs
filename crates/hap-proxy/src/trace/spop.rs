@@ -301,7 +301,8 @@ pub(crate) const HAPROXY_NOTIFY_FRAME_TOO_LARGE: Site = Site::error(
     "src/mux_spop.c:3317",
     event::TX_FRAME | event::TX_NOTIFY | event::SPOP_STRM_ERR,
     "SPOP HAPROXY NOTIFY frame too large",
-);pub(crate) const MORE_DATA_TO_SEND_SUBSCRIBING: Site = Site::state(
+);
+pub(crate) const MORE_DATA_TO_SEND_SUBSCRIBING: Site = Site::state(
     "src/mux_spop.c:2516",
     event::SPOP_CONN_SEND,
     "more data to send, subscribing",

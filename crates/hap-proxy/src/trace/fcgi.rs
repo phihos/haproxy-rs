@@ -189,11 +189,8 @@ mod event {
     pub const STRM_SHUT: u64 = 1 << 35;
 }
 
-pub(crate) const SWITCHING_TO_ERROR: Site = Site::state(
-    "src/mux_fcgi.c:916",
-    event::FSTRM_ERR,
-    "switching to ERROR",
-);
+pub(crate) const SWITCHING_TO_ERROR: Site =
+    Site::state("src/mux_fcgi.c:916", event::FSTRM_ERR, "switching to ERROR");
 pub(crate) const SWITCHING_TO_CLOSED: Site = Site::state(
     "src/mux_fcgi.c:1010",
     event::FSTRM_END,
