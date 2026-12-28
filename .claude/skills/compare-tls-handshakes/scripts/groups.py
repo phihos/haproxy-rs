@@ -27,15 +27,21 @@ def cleanup():
 atexit.register(cleanup)
 
 
+TAKEN = set()
+
+
 def free_port():
+    """One that is free and was not given out: two listeners of a port would share its connections."""
     while True:
         port = random.SystemRandom().randrange(12000, 32000)
         with socket.socket() as probe:
             try:
                 probe.bind(("127.0.0.1", port))
-                return port
             except OSError:
-                pass
+                continue
+        if port not in TAKEN:
+            TAKEN.add(port)
+            return port
 
 
 subprocess.run([OPENSSL, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "30",
@@ -70,13 +76,14 @@ class Haproxy:
         for line in self.child.stdout:
             self.lines.append(line.decode("latin-1").rstrip())
 
-    def take(self, wait=True):
-        end = time.time() + (1.0 if wait else 0)
-        while not self.lines and time.time() < end:
+    def take(self, wait=True, front=""):
+        """The lines since the last call; with `front`, waits for one of that frontend and gives only those."""
+        end = time.time() + (2.0 if wait else 0)
+        while not any(re.search(rf"(^|\] ){front}[~/ ]", l) if front else l for l in self.lines) and time.time() < end:
             time.sleep(0.01)
         time.sleep(0.02)
         taken, self.lines = self.lines, []
-        return taken
+        return [l for l in taken if not front or re.search(rf"(^|\] ){front}[~/ ]", l)]
 
 
 def tidy(lines):
@@ -138,7 +145,7 @@ def server():
         for args in lists:
             proxy.take(wait=False)
             answer = s_client(ports[front], args)
-            print(front, " ".join(args), "=>", answer, "|| log", tidy(proxy.take()))
+            print(front, " ".join(args), "=>", answer, "|| log", tidy(proxy.take(front=front)))
 
 
 def rand():
@@ -179,7 +186,7 @@ def rand():
             args.append(rng.choice(["-tls1_2", "-tls1_3"]))
         proxy.take(wait=False)
         answer = s_client(ports[front], args)
-        print(at, fronts[front], "|", " ".join(args), "=>", answer, "|| log", tidy(proxy.take()))
+        print(at, fronts[front], "|", " ".join(args), "=>", answer, "|| log", tidy(proxy.take(front=front)))
 
 
 def records(connection):
@@ -384,21 +391,27 @@ KEMS = ["MLKEM512", "MLKEM768", "MLKEM1024", "SecP256r1MLKEM768", "SecP384r1MLKE
 
 
 def answer_of(connection):
-    """What comes back first: the alert, or what kind of record."""
+    """What comes back first: the alert, or what kind of record. An alert after the peer's keys changed is encrypted."""
     connection.settimeout(3)
-    try:
-        data = connection.recv(65536)
-    except socket.timeout:
-        return "nothing"
-    except OSError as error:
-        return type(error).__name__
-    if not data:
-        return "closed"
+    data = b""
+    while True:
+        if len(data) >= 6 and data[0] == 20:
+            data = data[6:]
+            continue
+        if len(data) >= 7:
+            break
+        try:
+            more = connection.recv(65536)
+        except socket.timeout:
+            return "nothing"
+        except OSError as error:
+            return type(error).__name__
+        if not more:
+            return "closed"
+        data += more
     if data[0] == 21:
         return f"alert {data[6]}"
-    if data[0] == 20:
-        data = data[6:]
-    return "ServerHello" if data[:1] == b"\x16" else f"record {data[:1].hex()}"
+    return {22: "ServerHello", 23: "encrypted"}.get(data[0], f"record {data[0]}")
 
 
 def bad():
@@ -451,6 +464,10 @@ def bad():
             got = answer_of(down)
             down.close()
             up.close()
+            try:
+                front.recv(100)
+            except OSError:
+                pass
             front.close()
             middle.close()
             print("to client", group, name, got, tidy(proxy.take())[:1])
