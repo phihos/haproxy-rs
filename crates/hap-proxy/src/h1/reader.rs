@@ -52,6 +52,8 @@ pub struct Reader<R> {
     pub glitched: Glitched,
     /// When bytes last came, or the request now awaited was turned to.
     pub heard: Instant,
+    /// The buffer is another's from before, and the next one's after.
+    recycles: bool,
 }
 
 impl<R: AsyncRead + Unpin> Reader<R> {
@@ -67,7 +69,16 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             ended: false,
             glitched: Glitched::Tolerated,
             heard: Instant::now(),
+            recycles: false,
         }
+    }
+
+    /// For a reader which lasts one message, as that of a server's connection.
+    /// Not for one which may wait idle: what it would get has all been written
+    /// once, so that all of its pages are in memory.
+    pub fn recycled(mut self) -> Reader<R> {
+        self.recycles = true;
+        self
     }
 
     /// Limits what one read takes: while a head is awaited C leaves
@@ -87,7 +98,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 
     /// The source of the bytes, dropping what is not parsed yet.
     pub fn into_inner(self) -> R {
-        spare::give(spare::Use::Read, self.buffer);
+        if self.recycles {
+            spare::give(spare::Use::Read, self.buffer);
+        }
         self.io
     }
 
@@ -163,7 +176,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             std::future::pending::<()>().await;
         }
         let rest = self.buffer.len();
-        if self.buffer.capacity() == 0 {
+        if self.recycles && self.buffer.capacity() == 0 {
             self.buffer = spare::take(spare::Use::Read);
         }
         self.buffer.reserve(room.min(self.capacity));

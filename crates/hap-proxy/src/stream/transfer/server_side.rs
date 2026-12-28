@@ -74,7 +74,7 @@ impl Server {
                     .map(Into::into);
                 Server::H1 {
                     _counted: H1Stream::new(&shared.states[stream.backend].h1_back),
-                    reader: Reader::new(read, shared.global.tune.bufsize as usize),
+                    reader: Reader::new(read, shared.global.tune.bufsize as usize).recycled(),
                     writer,
                     splice,
                     request_writer: Box::new(request_writer),
