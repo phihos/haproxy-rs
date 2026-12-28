@@ -978,23 +978,42 @@ fn serve_request(
             true => None,
             false => front.left_already().await,
         };
-        let mut stream = Stream::numbered(shared.clone(), session, message, first, numbers);
-        if let Some(switch) = upgrade.take() {
-            let (pending, _, _, backend, vars, message_vars, record, captured, counters, listing) =
-                *switch;
-            pending.taken_over();
-            // The same stream, which `show sess` knows already.
-            stream.listing = listing;
-            stream.upgraded(backend, vars, message_vars, record, captured, counters);
-        }
-        // A connection in error gives its stream up before anything is
-        // looked at.
-        if broken {
-            stream.broken_by_client(front.holds_request());
-        } else if let Some(complete) = left {
-            stream.abandoned_by_client(complete);
-        }
-        let outcome = stream.run(front).await;
+        // The stream is made in the future which runs it: it is large.
+        let make = {
+            let (shared, front) = (&*shared, &*front);
+            let session = &mut *session;
+            let (broken_holds, left) = (broken.then(|| front.holds_request()), left);
+            move || {
+                let mut stream = Stream::numbered(shared.clone(), session, message, first, numbers);
+                if let Some(switch) = upgrade.take() {
+                    let (
+                        pending,
+                        _,
+                        _,
+                        backend,
+                        vars,
+                        message_vars,
+                        record,
+                        captured,
+                        counters,
+                        listing,
+                    ) = *switch;
+                    pending.taken_over();
+                    // The same stream, which `show sess` knows already.
+                    stream.listing = listing;
+                    stream.upgraded(backend, vars, message_vars, record, captured, counters);
+                }
+                // A connection in error gives its stream up before anything is
+                // looked at.
+                if let Some(holds) = broken_holds {
+                    stream.broken_by_client(holds);
+                } else if let Some(complete) = left {
+                    stream.abandoned_by_client(complete);
+                }
+                stream
+            }
+        };
+        let outcome = Stream::run_made(make, front).await;
         front.counted = None;
         // `h1_report_glitch`
         if let Some(refused) = front.refused_body.take() {

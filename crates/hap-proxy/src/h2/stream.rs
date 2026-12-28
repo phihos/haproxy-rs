@@ -922,21 +922,25 @@ pub async fn serve(
     } else {
         head.message
     };
-    let mut stream = Stream::new(shared, &mut session, message, false);
-    if malformed {
-        stream.refuse_head();
-        // What was read of it counts all the same.
-        stream.record.bytes_in = had;
-    }
-    // The client has given up before the request was looked at: the rules run
-    // but nothing is sent.
-    if gone && !malformed {
-        stream.abandoned_by_client(complete);
-    }
     // `mode haterm` never shuts a request's side, which the others do once
     // the response is complete.
-    let haterm = stream.shared.proxies[stream.session.frontend].haterm;
-    let outcome = stream.run(&mut client).await;
+    let haterm = shared.proxies[session.frontend].haterm;
+    let session = &mut session;
+    let make = move || {
+        let mut stream = Stream::new(shared, session, message, false);
+        if malformed {
+            stream.refuse_head();
+            // What was read of it counts all the same.
+            stream.record.bytes_in = had;
+        }
+        // The client has given up before the request was looked at: the rules
+        // run but nothing is sent.
+        if gone && !malformed {
+            stream.abandoned_by_client(complete);
+        }
+        stream
+    };
+    let outcome = Stream::run_made(make, &mut client).await;
     detach(&link, sid, client.kill, outcome, haterm);
 }
 
