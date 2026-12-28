@@ -123,6 +123,18 @@ def plain(port):
     c.h3_setup()
     d, fin = c.request(0, wait=1.5)
     return ok, d.hex()[:40], fin, watch(c, 1)
+def bad_request(port):
+    # Two :method; with a glitches threshold the connection closes, and what stream frames precede it (the
+    # reference sometimes has its SETTINGS out already).
+    c, ok = connect(port); got = []
+    old = c.on_frames
+    def seen(space, fr):
+        got.extend(hex(t) for t, _ in fr if t >= 8 or t in (4, 5))
+        old(space, fr)
+    c.on_frames = seen
+    c.h3_setup()
+    c.send_1rtt(c.stream_frame(0, c.h3_frame(1, b"\0\0\xd1\xd1")))
+    return ok, [x for x in watch(c, 2) if x[1] == "close"], got[-6:]
 def alpn(name):
     def f(port):
         c = QClient(("127.0.0.1", port)); c.t0 = time.time()
@@ -155,6 +167,7 @@ if __name__ == "__main__":
                       ("http deny", dict(front="  http-request deny")),
                       ("force-retry", dict(bind="quic-force-retry"))]:
         both(label, plain, **kw)
+    both("glitches", bad_request, extra="  tune.quic.fe.sec.glitches-threshold 1")
     for a in (b"hq-interop", b"h2", b""):
         both("alpn %r" % a, alpn(a))
     for label, kw in [("global maxconn", dict(extra="  maxconn 2")), ("frontend maxconn", dict(front="  maxconn 1")),

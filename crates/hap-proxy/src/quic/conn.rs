@@ -652,6 +652,7 @@ impl Task {
         let Wire::Quic(quic) = &mut conn.quic else {
             return None;
         };
+        let mut glitched = false;
         if let Some(app) = conn.app.as_mut() {
             if quic.phase() == Phase::Open {
                 match app.process(quic.streams()) {
@@ -702,13 +703,16 @@ impl Task {
             }
             if let Some(code) = glitches(&shared, app, &mut self.glitches) {
                 conn.closing.get_or_insert(code);
+                glitched = true;
             }
         }
         if conn.silent {
             return None;
         }
-        // What the streams have said leaves before the connection closes.
-        if !conn.killed {
+        // What the streams have said leaves before the connection closes,
+        // unless the peer's glitches close it: C's mux sends nothing more then
+        // (`QC_CF_ERRL`).
+        if !conn.killed && !glitched {
             conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
         }
         if let Some(code) = conn.closing.take() {
