@@ -1221,6 +1221,10 @@ impl Tls {
 
 /// The TLS of a connection: its records are done here, or by the kernel.
 #[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it is held in a box, which a second one would only lengthen"
+)]
 pub(crate) enum Layer {
     User(Tls),
     Kernel(Box<Kept>),
