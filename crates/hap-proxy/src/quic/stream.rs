@@ -321,17 +321,27 @@ async fn write(
     fin: bool,
     inactivity: Option<Duration>,
 ) -> Result<(), SendError> {
-    write_part(link, id, data, fin, inactivity, false).await
+    write_part(link, id, data, fin, inactivity, Part::Raw).await
 }
 
 /// [`write`]; `head` says that `data` is the head of the response.
+/// What [`write_part`] is given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Raw,
+    /// The `HEADERS` frame of the response.
+    Head,
+    /// Bytes of the body, which the mux frames.
+    Body,
+}
+
 async fn write_part(
     link: &Link,
     id: u64,
     data: &[u8],
     fin: bool,
     inactivity: Option<Duration>,
-    head: bool,
+    part: Part,
 ) -> Result<(), SendError> {
     let mut at = 0;
     loop {
@@ -344,10 +354,10 @@ async fn write_part(
             };
             let writable = stream.writable.clone();
             let streams = conn.quic.streams();
-            let taken = if head && at == 0 {
-                streams.write_head(id, data, fin)
-            } else {
-                streams.write(id, &data[at..], fin)
+            let taken = match part {
+                Part::Head if at == 0 => streams.write_head(id, data, fin),
+                Part::Body => streams.write_body(id, &data[at..], fin),
+                Part::Head | Part::Raw => streams.write(id, &data[at..], fin),
             };
             at += taken;
             conn.wake.notify_one();
@@ -422,7 +432,7 @@ impl H3Response<'_> {
         // An interim head which has the end of the message ends the stream.
         let end = ended && last && !tunnel;
         if !frame.is_empty() || end {
-            write_part(&self.link, self.id, &frame, end, inactivity, true).await?;
+            write_part(&self.link, self.id, &frame, end, inactivity, Part::Head).await?;
         }
         self.sent.any = true;
         if !interim {
@@ -484,16 +494,16 @@ impl Response for H3Response<'_> {
                         break;
                     };
                     let end = ended && message.is_empty() && !self.sent.tunnel;
-                    let mut frame = Vec::new();
-                    if !self.bodyless() && !data.is_empty() {
-                        frame.reserve(data.len() + 16);
-                        if !self.hq() {
-                            h3::data_header(&mut frame, data.len() as u64, false);
-                        }
-                        frame.extend_from_slice(&data);
-                    }
-                    if !frame.is_empty() || end {
-                        write(&self.link, self.id, &frame, end, inactivity).await?;
+                    let body: &[u8] = if self.bodyless() { &[] } else { &data };
+                    if !body.is_empty() || end {
+                        // HTTP/0.9 has no frames, and an end without bytes
+                        // gets none.
+                        let part = if self.hq() || body.is_empty() {
+                            Part::Raw
+                        } else {
+                            Part::Body
+                        };
+                        write_part(&self.link, self.id, body, end, inactivity, part).await?;
                         self.sent.any = true;
                     }
                     self.sent.done |= end;
