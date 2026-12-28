@@ -2,6 +2,7 @@
 //! outside: the provider all connections are made with.
 
 pub(crate) mod ccm;
+mod compressed;
 mod curves;
 pub(crate) mod dhe;
 mod dsa;
@@ -104,9 +105,14 @@ static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
     let legacy = legacy::mapping();
     mapping.retain(|(scheme, _)| !legacy.iter().any(|(own, _)| own == scheme));
     mapping.extend(legacy::mapping().map(|(scheme, list)| (scheme, list.to_vec())));
+    // OpenSSL takes a point however it is written.
+    let all: Vec<_> = all.into_iter().map(compressed::any_point).collect();
     let mapping: Vec<_> = mapping
         .into_iter()
-        .map(|(scheme, list)| (scheme, &*list.leak()))
+        .map(|(scheme, list)| {
+            let list: Vec<_> = list.into_iter().map(compressed::any_point).collect();
+            (scheme, &*list.leak())
+        })
         .collect();
     WebPkiSupportedAlgorithms {
         all: all.leak(),

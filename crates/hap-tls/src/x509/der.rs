@@ -144,6 +144,76 @@ pub fn definite(der: &[u8]) -> Cow<'_, [u8]> {
     Cow::Owned(out)
 }
 
+/// What a refusal for an indefinite length further in is to say: OpenSSL reads
+/// those, so it complains of the first thing wrong with what they hold, which
+/// `read` finds in a copy written with its lengths. Nothing that was refused is
+/// taken on account of the copy.
+pub fn relaxed(
+    der: &[u8],
+    error: DerError,
+    read: impl Fn(&[u8]) -> Result<(), DerError>,
+) -> DerError {
+    if error != DerError::MissingEoc {
+        return error;
+    }
+    let mut copy = Vec::new();
+    with_lengths(der, 0, &mut copy);
+    match read(&copy) {
+        Err(found) => found,
+        Ok(()) => error,
+    }
+}
+
+/// Appends the values of `der` with definite lengths, up to the end marker of
+/// the one they are in, and returns how much of `der` that took. One whose end
+/// is missing has what there is. What cannot be read is copied as it stands.
+fn with_lengths(der: &[u8], depth: u8, out: &mut Vec<u8>) -> usize {
+    let mut at = 0;
+    while let Some(rest) = der.get(at..).filter(|r| !r.is_empty()) {
+        if depth > 0 && rest.starts_with(&[0, 0]) {
+            return at + 2;
+        }
+        if let [tag, 0x80, content @ ..] = rest
+            && tag & CONSTRUCTED != 0
+            && tag & 0x1f != 0x1f
+            && depth < 30
+        {
+            let mut inner = Vec::new();
+            at += 2 + with_lengths(content, depth + 1, &mut inner);
+            header(*tag, inner.len(), out);
+            out.extend_from_slice(&inner);
+            continue;
+        }
+        let Ok(value) = Der::new(rest).any() else {
+            out.extend_from_slice(rest);
+            return der.len();
+        };
+        at += value.whole.len();
+        if value.tag & CONSTRUCTED != 0 && value.tag & 0x1f != 0x1f && depth < 30 {
+            let mut inner = Vec::new();
+            with_lengths(value.content, depth + 1, &mut inner);
+            header(value.tag, inner.len(), out);
+            out.extend_from_slice(&inner);
+        } else {
+            out.extend_from_slice(value.whole);
+        }
+    }
+    der.len()
+}
+
+/// The identifier and length octets of a value.
+fn header(tag: u8, length: usize, out: &mut Vec<u8>) {
+    out.push(tag);
+    if length < 0x80 {
+        out.push(length as u8);
+    } else {
+        let digits = length.to_be_bytes();
+        let digits = &digits[digits.iter().take_while(|&&d| d == 0).count()..];
+        out.push(0x80 | digits.len() as u8);
+        out.extend_from_slice(digits);
+    }
+}
+
 /// An outer SEQUENCE of indefinite length that has run out of data lacks its
 /// end marker, not a field.
 pub fn more(rest: &Der, indefinite: bool) -> Result<(), DerError> {

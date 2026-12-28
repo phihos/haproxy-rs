@@ -120,3 +120,12 @@ fn an_outer_sequence_of_indefinite_length_is_written_with_its_length() {
         assert_eq!(&*der::definite(left), left);
     }
 }
+
+/// OpenSSL reads an indefinite length, so it complains of what is in it.
+#[test]
+fn an_inner_sequence_of_indefinite_length_is_looked_into() {
+    // A BOOLEAN where the serial number is.
+    let broken = [0x30, 0x07, 0x30, 0x80, 0x01, 0x01, 0xff, 0, 0];
+    let parsed = Certificate::parse(&broken).map(drop);
+    assert_eq!(parsed, Err(der::DerError::WrongTag));
+}

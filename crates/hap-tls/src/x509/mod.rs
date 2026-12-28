@@ -397,6 +397,12 @@ impl Certificate {
     /// fields are read and checked in the order OpenSSL does it, so that the
     /// first complaint is the same.
     pub fn parse(der: &[u8]) -> Result<Self, DerError> {
+        Self::parse_as_written(der).map_err(|error| {
+            der::relaxed(der, error, |copy| Self::parse_as_written(copy).map(drop))
+        })
+    }
+
+    fn parse_as_written(der: &[u8]) -> Result<Self, DerError> {
         let der = &*der::definite(der);
         let (content, indefinite) = der::outer(der)?;
         let mut certificate = Der::new(content);
@@ -647,6 +653,10 @@ fn time(from: &mut Der) -> Result<Time, DerError> {
 
 /// Checks that `der` is a revocation list, `d2i_X509_CRL()`.
 pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
+    crl_as_written(der).map_err(|error| der::relaxed(der, error, crl_as_written))
+}
+
+fn crl_as_written(der: &[u8]) -> Result<(), DerError> {
     let der = &*der::definite(der);
     let (content, indefinite) = der::outer(der)?;
     let mut list = Der::new(content);
