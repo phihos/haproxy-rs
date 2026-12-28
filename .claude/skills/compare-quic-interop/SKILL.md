@@ -241,3 +241,9 @@ To compare with `main` by `runtime/icount.py`, build it from `git archive main` 
 Built into yours it overwrites the artifacts of the same crates, which cargo then takes as fresh because your sources
 are older: the "after" binary is `main` again (`touch` them all). Run cargo from inside the tree, or another
 toolchain builds everything. Single runs of `icount.py` differ by 0.5%, and one now and then is far off: repeat.
+
+To provoke the error lines of a QUIC connection, put a UDP relay between the reference client and the process under test and
+flip the last byte of one datagram: of the client's first for a failed Initial decryption, of a later short header one for
+1-RTT. A client with another `alpn` gets the alert. The sources do not share their verbosities (`qcm` has no `simple`):
+a level line the process refuses shows as 0 lines on both sides, so read `srv.log` before the comparison. `icount.py` now and
+then gives a figure far off (50k or 214k for 133k): run it three times and leave those out.

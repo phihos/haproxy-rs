@@ -491,7 +491,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                     .map(|&s| self.recovery.bytes_in_flight(s))
                     .sum(),
                 space_in_flight: self.recovery.bytes_in_flight(space),
-                probing: self.recovery.probes(space) as u32,
+                probing: self.recovery.probes(space),
             });
         }
         let told = self.watch.as_ref().map(|_| payload.bytes.clone());
