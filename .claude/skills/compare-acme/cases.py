@@ -209,6 +209,12 @@ CASES = [
                       ("rsa-1024", ("RSA", "rsa_keygen_bits:1024")),
                       ("rsa-513", ("RSA", "rsa_keygen_bits:513")))
 ] + [
+    # A certificate key on a curve which no account key can be on.
+    {"name": name, "setup": account_key("EC", "ec_paramgen_curve:P-256"),
+     "section": "account-key own.key\n  curves " + curve}
+    for name, curve in (("k256", "secp256k1"), ("bp256", "brainpoolP256r1"),
+                        ("bp384", "brainpoolP384r1"))
+] + [
     {"name": "reuse-key", "section": "reuse-key on", "script": twice},
     {"name": "ips", "store": 'domains "a.example.com" ips "127.0.0.1,::1"'},
     {"name": "only-ips", "store": 'ips "127.0.0.1"'},

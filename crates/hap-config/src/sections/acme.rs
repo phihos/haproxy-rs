@@ -726,7 +726,7 @@ fn key_supported(key: KeySettings) -> bool {
     if key.rsa {
         !matches!(key.bits, 512..2048 | 8193..=16384)
     } else {
-        !matches!(key.curve, 1..=22 | 26..=28)
+        !matches!(key.curve, 1..=21 | 28)
     }
 }
 
