@@ -1,5 +1,5 @@
 title = "What TLS costs: bulk data, handshakes, memory"
-status = "active"
+status = "done"
 priority = 2
 depends_on = ["ktls", "request-cost"]
 touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/", "crates/hap-tls/src/client/"]
