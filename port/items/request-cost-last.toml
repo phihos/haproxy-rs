@@ -1,5 +1,5 @@
 title = "CPU and latency per request, last part: from 1.36 times C to 1.2"
-status = "active"
+status = "done"
 priority = 2
 depends_on = ["request-cost-rest", "slow-reader-memory"]
 touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-net/src/transport.rs", "crates/hap-proxy/src/server/mod.rs", "crates/hap-http/src/message/", "crates/hap-sample/src/", "crates/hap-tls/src/finished.rs", "crates/hap-tls/src/connection.rs", "crates/hap-proxy/src/tls/handshake.rs"]
