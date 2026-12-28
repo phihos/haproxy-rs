@@ -1,5 +1,5 @@
 title = "Lua: commands on servers while the configuration is read"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["lua-rest-more"]
 touches = ["crates/hap-proxy/src/lua/world.rs", "crates/haproxy/src/startup.rs"]
