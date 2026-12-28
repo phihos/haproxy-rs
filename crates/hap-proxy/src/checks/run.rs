@@ -1069,12 +1069,22 @@ impl<'a, R: Recorder> Run<'a, R> {
         self.ctx.local = connecting.local_address().ok().and_then(|p| p.inet());
         self.ctx.peer = inet(&address, port);
         let mut connecting = connecting;
-        for (at, what) in [
-            ("src/tcpcheck.c:1943", "try to install mux now"),
-            ("src/tcpcheck.c:2007", "not connected yet"),
-        ] {
-            self.devel(event::CONNECT, at, "tcpcheck_eval_connect", what);
+        // Where ALPN chooses the multiplexer it is installed with the
+        // handshake's end.
+        if !offered {
+            self.devel(
+                event::CONNECT,
+                "src/tcpcheck.c:1943",
+                "tcpcheck_eval_connect",
+                "try to install mux now",
+            );
         }
+        self.devel(
+            event::CONNECT,
+            "src/tcpcheck.c:2007",
+            "tcpcheck_eval_connect",
+            "not connected yet",
+        );
         self.connected_lines();
         self.pause();
         let reached = match timeout_at(self.deadline, connecting.reached()).await {
@@ -1187,12 +1197,20 @@ impl<'a, R: Recorder> Run<'a, R> {
             };
             let mut transcript = Transcript::default();
             with.offer();
+            // With ALPN the multiplexer which would wake for this is not
+            // there yet.
+            if !offered {
+                self.awaits_handshake(at);
+            }
             let handshake = connection.connect_tls(config, with.name.clone(), &mut transcript);
             match timeout_at(self.deadline, handshake).await {
                 Ok(Ok(())) => {
                     self.count_handshake(true);
                     connection.set_tls_guard(Box::new(permit));
                     self.secure = true;
+                    if !offered {
+                        self.handshake_ended();
+                    }
                     // For the expressions of the rules which follow.
                     self.ctx.server_tls = Some(with.data(Handshake {
                         sent: &transcript.sent,
@@ -1859,6 +1877,8 @@ impl<'a, R: Recorder> Run<'a, R> {
                 });
                 matches!(talking.next(), Some(step) if matches!(step.action, Action::Connect(_)))
             });
+            // With TLS the handshake has been that.
+            let subscribed = subscribed && !self.secure;
             let waiting = if subscribed {
                 "src/tcpcheck.c:2283"
             } else {

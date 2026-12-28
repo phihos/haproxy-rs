@@ -220,6 +220,55 @@ impl<R: Recorder> Run<'_, R> {
         self.phase = Phase::Starting;
     }
 
+    /// The connect rule at `at` has its connection, and runs once more while
+    /// the handshake goes on.
+    pub(super) fn awaits_handshake(&mut self, at: usize) {
+        if !self.tracing() {
+            return;
+        }
+        let next = self.rules.steps[at + 1..]
+            .iter()
+            .find(|s| !matches!(s.action, Action::Variable(_) | Action::Comment(_)));
+        if matches!(next.map(|s| &s.action), Some(Action::Send(_))) {
+            self.devel(
+                event::CONNECT,
+                "src/tcpcheck.c:1692",
+                "tcpcheck_eval_connect",
+                "not connected yet",
+            );
+        } else {
+            for (line, message) in [
+                ("src/tcpcheck.c:2280", "entering"),
+                ("src/tcpcheck.c:2283", "waiting for response"),
+                ("src/tcpcheck.c:2340", "leaving"),
+            ] {
+                self.devel(event::RX_DATA, line, "tcpcheck_eval_recv", message);
+            }
+        }
+        self.connected_lines();
+        self.pause();
+    }
+
+    /// The handshake the rule waited for is over, which wakes it.
+    pub(super) fn handshake_ended(&mut self) {
+        if !self.tracing() {
+            return;
+        }
+        self.resume();
+        self.proto(event::EVAL, "src/tcpcheck.c:2882", "resume rule evaluation");
+        self.proto(
+            event::EVAL | event::CONNECT,
+            "src/tcpcheck.c:2934",
+            "eval connect rule",
+        );
+        self.devel(
+            event::CONNECT,
+            "src/tcpcheck.c:1673",
+            "tcpcheck_eval_connect",
+            "entering",
+        );
+    }
+
     /// The run waits.
     pub(super) fn pause(&mut self) {
         if self.tracing() {
