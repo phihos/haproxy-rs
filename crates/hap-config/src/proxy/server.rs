@@ -24,7 +24,7 @@ pub use change::{
 pub use name::Name;
 
 use crate::proxy::checks::{AgentCheck, Protocol, RulesetId, ServerCheck};
-use crate::proxy::persistence::Reuse;
+use crate::proxy::persistence::{Reuse, check_looked_up_cookie};
 
 use hap_core::addr::valid_hostname;
 use hap_core::addr::{AddrOpts, AddrRequest, Address, ParsedAddr, SockType, parse_address};
@@ -1180,8 +1180,10 @@ impl Proxies {
         let mut resolved_all = true;
         let proxies = self.list.iter_mut();
         for proxy in proxies.filter(|p| p.caps.contains(Caps::BE) && !p.disabled) {
-            for server in &mut proxy.servers {
+            for at in 0..proxy.servers.len() {
+                let server = &mut proxy.servers[at];
                 resolved_all &= server.init_address(&proxy.name, system, gai, dontfail, diag);
+                check_looked_up_cookie(diag, proxy, at);
             }
         }
         if !resolved_all {
@@ -1195,7 +1197,7 @@ impl Server {
     /// `[file:line] : 'server backend/name' : `, which goes in front of
     /// messages about it. The first server of a template goes by the
     /// template's keyword and prefix.
-    fn label(&self, proxy: &[u8]) -> Vec<u8> {
+    pub(in crate::proxy) fn label(&self, proxy: &[u8]) -> Vec<u8> {
         let (keyword, name) = match &self.template {
             Some(prefix) => ("server-template", prefix),
             None => ("server", &*self.name),

@@ -479,22 +479,81 @@ pub(super) fn check_dynamic_cookies(diag: &mut Diagnostics, proxy: &Proxy) {
                 continue;
             }
             if cookies[other].as_deref() == Some(&cookie[..]) {
-                let (kind, name) = (proxy.type_name(), &proxy.name);
-                diag.warning(msg!(
-                    "We generated two equal cookies for two different servers in {} '{}' \
-                     ('{}/{}' and '{}/{}').\nPlease change the secret key for {} '{}'.",
-                    kind,
-                    name,
-                    name,
-                    &server.name,
-                    name,
-                    &peer.name,
-                    kind,
-                    name
-                ));
+                equal_cookies(diag, proxy, server, peer);
             }
         }
     }
+}
+
+/// Says which servers have the cookie of the one at `at`, whose host name
+/// has just been looked up. Those with names before it have theirs by now,
+/// those after it not yet.
+/// C: server.c: srv_iterate_initaddr, srv_check_for_dup_dyncookie()
+pub(super) fn check_looked_up_cookie(diag: &mut Diagnostics, proxy: &Proxy, at: usize) {
+    let persistence = &proxy.persistence;
+    if !persistence.cookie.flags.contains(CookieFlags::DYNAMIC) {
+        return;
+    }
+    let Some(secret) = &persistence.dynamic_cookie_key else {
+        return;
+    };
+    let server = &proxy.servers[at];
+    if server.address.fqdn.is_none() || server.settings.cookie.is_some() || server.settings.disabled
+    {
+        return;
+    }
+    let Some(address) = ip_of(server).filter(|ip| !ip.is_unspecified()) else {
+        return;
+    };
+    let cookie = dynamic_cookie(secret, address, server.address.port as u32);
+    let mut label = Some(server.label(&proxy.name));
+    for (other, peer) in proxy.servers.iter().enumerate() {
+        if other == at || peer.settings.disabled {
+            continue;
+        }
+        let Some(their) = ip_of(peer) else {
+            continue;
+        };
+        if their.is_unspecified() {
+            break;
+        }
+        // The port an address carries beside the one in use tells two apart:
+        // a host name has none (`ipcpy`).
+        let named = peer.address.fqdn.is_some();
+        let carried = if named { 0 } else { peer.address.port };
+        if their == address && carried == 0 {
+            continue;
+        }
+        let same = match &peer.settings.cookie {
+            Some(given) => given[..] == cookie,
+            None => {
+                (!named || other < at)
+                    && dynamic_cookie(secret, their, peer.address.port as u32) == cookie
+            }
+        };
+        if same {
+            if let Some(label) = label.take() {
+                diag.set_context(label);
+            }
+            equal_cookies(diag, proxy, server, peer);
+        }
+    }
+}
+
+fn equal_cookies(diag: &mut Diagnostics, proxy: &Proxy, server: &Server, peer: &Server) {
+    let (kind, name) = (proxy.type_name(), &proxy.name);
+    diag.warning(msg!(
+        "We generated two equal cookies for two different servers in {} '{}' \
+         ('{}/{}' and '{}/{}').\nPlease change the secret key for {} '{}'.",
+        kind,
+        name,
+        name,
+        &server.name,
+        name,
+        &peer.name,
+        kind,
+        name
+    ));
 }
 
 /// C: proxy.c: proxy_cfg_ensure_no_http()
