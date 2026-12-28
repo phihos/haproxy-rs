@@ -224,3 +224,15 @@ second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT s
   request which succeeds first (`http-reuse always`), then the one which fails.
 - `DATA` frames of six bytes more from the reference are its fast-forward path, which writes the length in eight
   bytes; `tune.disable-fast-forward` there takes them away.
+
+## Traces of quic, qcm and h3
+
+`runtime/traces.py OURS LEVEL VERBOSITY SOURCES [SCENARIO [fe|other]]` runs one connection through the reference and
+ours side by side and prints the lines only one of them writes; the whole lines are in the directory it names. Look at
+`ref.txt` itself once: a source writes lines of steps ours does not have, and the multi-line ones (connection IDs,
+transport parameters) are not in the files, only in `srv.log` or `cli.log`.
+
+- `quic` knows the verbosities `quiet` and `clean` only, `qcm` also `minimal`; `h3` has `simple` and `advanced`.
+- What a peer sends alone is enough for some lines: one UDP datagram of 1200 bytes with an Initial header and random
+  bytes gives "drop datagram on quic-initial rules" (with such a rule) or "packet decryption failed".
+
