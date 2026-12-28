@@ -179,7 +179,13 @@ fn set_timer(
     listed: [bool; 3],
     [before, now]: [u32; 2],
 ) {
-    let left = |at: u32| at.wrapping_sub(now) as i32;
+    // A timer which is not set is the tick 0, and `now_ms` of C starts 20 s
+    // before its ticks wrap.
+    let unset = 20_000u32.wrapping_sub(shared.started.elapsed().as_millis() as u32) as i32;
+    let left = |at: u32| match at {
+        0 => unset,
+        at => at.wrapping_sub(now) as i32,
+    };
     let proto = |events, at, what: &str, fields: String| {
         let text = format!("{what}{start}{fields}");
         write(shared, ids, level::PROTO, events, at, &text);
