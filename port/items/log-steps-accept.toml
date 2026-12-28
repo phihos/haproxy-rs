@@ -1,5 +1,5 @@
 title = "What a log line says before there is a request, and of reversed connections"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["log-last", "rhttp-details"]
 touches = ["crates/hap-proxy/src/log/", "crates/hap-sample/src/", "crates/hap-proxy/src/rhttp/", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/session/", "crates/hap-net/src/"]

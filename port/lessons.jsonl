@@ -251,3 +251,4 @@
 {"item": "quic-download", "refusals": {}, "lesson": "The second round moved the figure, not the first: name the largest cause in the agent's own files and ask for that one."}
 {"item": "tls-more-groups", "refusals": {}, "lesson": "What a gate leaves out hides gaps: the 14 tests upstream does not run by default showed five missing TLS groups."}
 {"item": "body-cuts", "refusals": {}, "lesson": "Scripted cases passed with a spinning stream and a stall: whatever holds data back needs a load run that checks every body. A jump in callgrind's memcpy was rep movsb counted per byte."}
+{"item": "log-steps-accept", "refusals": {}, "lesson": "A line built before its stream exists shows which fetches make state as a side effect: compare every registered fetch, not a few."}
