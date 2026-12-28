@@ -858,13 +858,13 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                     let mut verdict = Glitched::Tolerated;
                     if refused_by_parser {
                         let total = session.glitches.fetch_add(1, Ordering::Relaxed) + 1;
-                        verdict = glitch_limit(&shared).judge(total);
+                        verdict = glitch_limit(shared).judge(total);
                     }
                     let timeout = millis(shared.proxies[session.frontend].timeouts.client);
                     if verdict != Glitched::Fails {
                         let _ = write_all(&mut front.writer, &reply, timeout).await;
                     }
-                    count_refused(&shared, &session, status);
+                    count_refused(shared, session, status);
                     // `session_inc_http_req_ctr` and, for what the client got
                     // wrong, `session_inc_http_err_ctr`.
                     session.counters.count(Event::HttpReq, shared.clock);
@@ -1018,7 +1018,7 @@ fn serve_request(
         // `h1_report_glitch`
         if let Some(refused) = front.refused_body.take() {
             let backend = front.backend;
-            capture_body(&shared, session, (first, backend), *refused);
+            capture_body(shared, session, (first, backend), *refused);
             // The connection has counted it as it was refused.
             session.counters.count(Event::Glitches(1), shared.clock);
         }

@@ -680,6 +680,10 @@ impl<'a> Stream<'a> {
 
     /// [`Stream::run`] of the stream `make` returns. The future which is made
     /// with the stream holds it twice.
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "an `async fn` would hold the stream twice"
+    )]
     pub fn run_made<C: Client>(
         make: impl FnOnce() -> Stream<'a>,
         client: &mut C,
