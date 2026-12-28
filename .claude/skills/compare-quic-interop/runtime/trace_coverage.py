@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Which TRACE_ calls of the QUIC, mux and HTTP/3 sources have no line in our trace modules, by level and function.
 
-    trace_coverage.py REFERENCE_DIR
+    trace_coverage.py REFERENCE_DIR [--calls]
 
 It reads the line numbers which crates/hap-proxy/src/trace/quic/ names, so it errs on the side of "covered"."""
 import re,glob,collections,sys,os
@@ -35,9 +35,22 @@ for src,files in (('qcm',['mux_quic.c']),('h3',['h3.c']),('quic',sorted(x.split(
             tot[c]+=1
             if i in cited[f] : got[c]+=1
             else: miss[c][fn]+=1; calls.append((c,f,i,fn,l.strip()))
+    if '--calls' in sys.argv: continue
     print('==',src,'total',dict(tot),'covered',dict(got))
     for c in ('eu','ps','dev'):
         print(' ',c,sum(miss[c].values()),' '.join(f'{k}:{v}' for k,v in sorted(miss[c].items())))
+# The calls of level error and user which can happen in ours and have no line, and those which nobody has
+# decided about. trace_settled.txt says of the others why they cannot.
 if '--calls' in sys.argv:
+    settled={}
+    for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'trace_settled.txt')):
+        if l.startswith('#'): continue
+        at,fn,verdict,why=l.rstrip('\n').split(' ',3)
+        f,line=at.split(':'); settled[f,int(line)]=(fn,verdict,why)
     for c,f,i,fn,text in calls:
-        if c=='eu': print(f'{f}:{i} {fn} | {text[:150]}')
+        if c!='eu': continue
+        # A moved line of the reference shows as unsettled, by its function.
+        known=settled.get((f,i))
+        if known and known[0]!=fn: known=None
+        if not known: print(f'{f}:{i} {fn} UNSETTLED | {text[:150]}')
+        elif known[1]=='left': print(f'{f}:{i} {fn} left: {known[2]}')

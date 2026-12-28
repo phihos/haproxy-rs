@@ -249,3 +249,12 @@ a level line the process refuses shows as 0 lines on both sides, so read `srv.lo
 then gives a figure far off (50k or 214k for 133k): run it three times and leave those out.
 `runtime/trace_coverage.py <reference dir>` lists the C trace calls without a line of ours, by function: run it before
 and after work on a trace source, and take the report's counts from it.
+
+With `--calls` it prints only the error and user calls which can happen in ours and have no line, or which
+`runtime/trace_settled.txt` does not name yet: add a line there with the reason for each which cannot happen.
+
+To see the lines of loss, probes and congestion control, put a UDP relay between the reference as client and the
+server under test and drop the server's datagrams for a quarter of a second after one request (PTO fires, packets are
+declared lost, newreno and cubic enter recovery); to see migration, forward the client's later datagrams from a second
+socket. Run each side twice: C's `min_rtt` of 0 ms on loopback keeps it from persistent congestion, and ours may
+measure 1 ms and enter it.

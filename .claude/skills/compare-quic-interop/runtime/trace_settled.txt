@@ -1,0 +1,168 @@
+# TRACE_ calls of level error and user without a line of ours, each settled: `cannot` happen here,
+# or `left` although it can. trace_coverage.py prints those which are left or not named here.
+# file:line function verdict reason
+mux_quic.c:152 qcs_new cannot allocation
+mux_quic.c:224 qcs_new cannot allocation
+mux_quic.c:247 qcs_new cannot allocation
+mux_quic.c:1023 qcc_init_stream_remote cannot allocation
+mux_quic.c:1246 qcc_get_qcs cannot allocation
+mux_quic.c:1657 qcc_get_stream_txbuf cannot allocation
+mux_quic.c:1668 qcc_get_stream_txbuf cannot allocation
+mux_quic.c:1704 qcc_realloc_stream_txbuf cannot allocation
+mux_quic.c:1714 qcc_realloc_stream_txbuf cannot allocation
+mux_quic.c:1960 qcc_install_app_ops cannot the application layer of ours cannot fail to start
+mux_quic.c:2003 qcs_get_rxbuf cannot allocation
+mux_quic.c:2016 qcs_get_rxbuf cannot allocation
+mux_quic.c:2151 qcc_recv cannot allocation
+mux_quic.c:2828 qcs_build_stream_frm cannot allocation
+mux_quic.c:4121 qcm_init cannot allocation
+mux_quic.c:4215 qcm_init cannot allocation
+mux_quic.c:4226 qcm_init cannot allocation
+mux_quic.c:4259 qcm_init cannot allocation
+mux_quic.c:4334 qcm_init cannot allocation
+h3.c:808 h3_req_headers_to_htx cannot allocation
+h3.c:1383 h3_resp_headers_to_htx cannot allocation
+h3.c:1493 h3_resp_headers_to_htx cannot allocation
+h3.c:1681 h3_trailers_to_htx cannot allocation
+h3.c:1709 h3_trailers_to_htx cannot there is no HTX buffer of fixed size which could not take the end of the message
+h3.c:1715 h3_trailers_to_htx cannot there is no HTX buffer of fixed size which could not take the end of the message
+h3.c:1836 h3_data_to_htx cannot allocation
+h3.c:1845 h3_data_to_htx cannot there is no HTX buffer of fixed size which could not take the end of the message
+h3.c:2158 h3_rcv_buf cannot there is no HTX buffer of fixed size which could not take the end of the message
+h3.c:2278 h3_rcv_buf cannot allocation
+h3.c:2453 h3_rcv_buf cannot there is no HTX buffer of fixed size which could not take the end of the message
+h3.c:2559 h3_control_send cannot allocation
+h3.c:2676 h3_req_headers_send cannot allocation
+h3.c:2895 h3_resp_headers_send cannot rules accept a status from 100 to 999 only
+h3.c:2955 h3_resp_headers_send cannot allocation
+h3.c:2981 h3_resp_headers_send cannot encoding a status into a growing buffer cannot fail
+h3.c:3142 h3_resp_trailers_send cannot trailers are a typed list, which holds nothing else
+h3.c:3161 h3_resp_trailers_send cannot allocation
+h3.c:3313 h3_resp_data_send cannot allocation
+h3.c:3764 h3_attach cannot allocation
+h3.c:3859 h3_send_goaway cannot the GOAWAY is queued without a buffer of its own
+h3.c:3874 h3_send_goaway cannot the GOAWAY is queued without a buffer of its own
+h3.c:3909 h3_init cannot allocation
+h3.c:3990 h3_finalize cannot allocation
+h3.c:4174 h3_reject cannot allocation
+h3.c:4183 h3_reject cannot allocation
+quic_ack.c:95 quic_insert_new_range cannot allocation
+quic_cid.c:137 quic_cid_alloc cannot allocation and random numbers cannot fail
+quic_cid.c:168 quic_cid_generate_random cannot allocation and random numbers cannot fail
+quic_cid.c:173 quic_cid_generate_random cannot allocation and random numbers cannot fail
+quic_cid.c:202 quic_cid_generate_from_hash cannot allocation and random numbers cannot fail
+quic_cid.c:236 quic_cid_derive_from_odcid cannot the length of the DCID is checked before
+quic_cid.c:245 quic_cid_derive_from_odcid cannot allocation and random numbers cannot fail
+quic_cid.c:489 qc_build_new_connection_id_frm cannot allocation and random numbers cannot fail
+quic_conn.c:456 quic_build_post_handshake_frames cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:464 quic_build_post_handshake_frames cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:474 quic_build_post_handshake_frames cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:496 quic_build_post_handshake_frames cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:503 quic_build_post_handshake_frames cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:513 quic_build_post_handshake_frames cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:1156 qc_new_conn cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:1295 qc_new_conn cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:1304 qc_new_conn cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:1323 qc_new_conn cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:1357 qc_new_conn cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:1390 qc_new_conn cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:1715 quic_conn_init_timer cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:1890 quic_conn_init_idle_timer_task cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_conn.c:2022 qc_notify_err cannot allocation, and making keys, tokens and connection IDs cannot fail
+quic_frame.c:1322 qc_build_frm cannot our builder of frames cannot fail
+quic_frame.c:1350 qc_build_frm_pkt cannot our builder of frames cannot fail
+quic_retransmit.c:95 qc_dup_pkt_frms cannot allocation
+quic_retry.c:120 quic_generate_retry_token cannot random numbers, key derivation and encryption cannot fail
+quic_retry.c:126 quic_generate_retry_token cannot random numbers, key derivation and encryption cannot fail
+quic_retry.c:131 quic_generate_retry_token cannot random numbers, key derivation and encryption cannot fail
+quic_retry.c:146 quic_generate_retry_token cannot random numbers, key derivation and encryption cannot fail
+quic_retry.c:184 parse_retry_token cannot the token is sealed with a key of ours, so its content is ours
+quic_retry.c:195 parse_retry_token cannot the token is sealed with a key of ours, so its content is ours
+quic_retry.c:200 parse_retry_token cannot the token is sealed with a key of ours, so its content is ours
+quic_retry.c:272 quic_retry_token_check cannot random numbers, key derivation and encryption cannot fail
+quic_retry.c:291 quic_retry_token_check cannot random numbers, key derivation and encryption cannot fail
+quic_retry.c:296 quic_retry_token_check cannot random numbers, key derivation and encryption cannot fail
+quic_rx.c:154 qc_pkt_decrypt left a packet of the old key phase is not told apart from any other which does not decrypt
+quic_rx.c:171 qc_pkt_decrypt cannot the key update of rustls cannot fail
+quic_rx.c:218 qc_pkt_decrypt cannot the key update of rustls cannot fail
+quic_rx.c:755 qc_handle_crypto_frm cannot allocation
+quic_rx.c:789 qc_handle_crypto_frm cannot no ring buffer for CRYPTO data which could wrap
+quic_rx.c:949 qc_parse_pkt_frms cannot allocation
+quic_rx.c:1049 qc_parse_pkt_frms cannot there is no second state of a closed connection which takes frames
+quic_rx.c:1089 qc_parse_pkt_frms left frames which arrive after the mux has gone are not told apart
+quic_rx.c:1094 qc_parse_pkt_frms left frames which arrive after the mux has gone are not told apart
+quic_rx.c:1107 qc_parse_pkt_frms left frames which arrive after the mux has gone are not told apart
+quic_rx.c:1194 qc_parse_pkt_frms cannot connection IDs are made when needed, there is no pool
+quic_rx.c:1206 qc_parse_pkt_frms cannot connection IDs are made when needed, there is no pool
+quic_rx.c:1222 qc_parse_pkt_frms cannot connection IDs are made when needed, there is no pool
+quic_rx.c:1530 qc_treat_rx_pkts cannot allocation
+quic_rx.c:1960 quic_rx_pkt_retrieve_conn cannot a Retry and a first connection ID cannot fail to be made
+quic_rx.c:2006 quic_rx_pkt_retrieve_conn cannot a Retry and a first connection ID cannot fail to be made
+quic_rx.c:2012 quic_rx_pkt_retrieve_conn cannot a Retry and a first connection ID cannot fail to be made
+quic_rx.c:2230 quic_rx_pkt_parse cannot allocation
+quic_rx.c:2623 quic_dgram_parse cannot allocation
+quic_sock.c:803 qc_snd_buf left transient send errors are retried inside hap-net
+quic_ssl.c:44 qc_ssl_set_quic_transport_params cannot allocation, or a step of OpenSSL which rustls does not have
+quic_ssl.c:49 qc_ssl_set_quic_transport_params cannot allocation, or a step of OpenSSL which rustls does not have
+quic_ssl.c:106 qc_ssl_crypto_data_cpy cannot allocation, or a step of OpenSSL which rustls does not have
+quic_ssl.c:144 qc_ssl_crypto_data_cpy cannot allocation, or a step of OpenSSL which rustls does not have
+quic_ssl.c:228 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:235 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:240 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:245 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:280 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:287 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:292 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:297 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:335 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:345 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:355 ha_quic_set_encryption_secrets cannot steps of the secret callback of OpenSSL; rustls hands the keys over whole
+quic_ssl.c:414 ha_quic_add_handshake_data cannot allocation, or a step of OpenSSL which rustls does not have
+quic_ssl.c:851 qc_ssl_do_hanshake left an immediate close without a failure of TLS (refused transport parameters); not provoked
+quic_ssl.c:914 qc_ssl_do_hanshake left a handshake without ALPN and data TLS refuses to take are not told apart from other TLS failures
+quic_ssl.c:921 qc_ssl_do_hanshake cannot allocation, or a step of OpenSSL which rustls does not have
+quic_ssl.c:968 qc_ssl_do_hanshake cannot the key update of rustls cannot fail
+quic_ssl.c:1031 qc_ssl_provide_quic_data left a handshake without ALPN and data TLS refuses to take are not told apart from other TLS failures
+quic_ssl.c:1181 qc_set_quic_early_data_enabled cannot allocation, or a step of OpenSSL which rustls does not have
+quic_ssl.c:1187 qc_set_quic_early_data_enabled cannot allocation, or a step of OpenSSL which rustls does not have
+quic_ssl.c:1218 qc_alloc_ssl_sock_ctx cannot allocation, or a step of OpenSSL which rustls does not have
+quic_tls.c:147 quic_cstream_new cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:155 quic_cstream_new cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:1086 quic_tls_key_update cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:1094 quic_tls_key_update cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:1102 quic_tls_key_update cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:1110 quic_tls_key_update cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:1121 quic_tls_key_update cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:1131 quic_tls_key_update cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:1213 quic_tls_initiate_key_update cannot allocation, and steps of a key update which rustls makes itself
+quic_tls.c:1229 quic_tls_initiate_key_update cannot allocation, and steps of a key update which rustls makes itself
+quic_token.c:42 quic_generate_token cannot making a token and its keys cannot fail
+quic_token.c:51 quic_generate_token cannot making a token and its keys cannot fail
+quic_token.c:56 quic_generate_token cannot making a token and its keys cannot fail
+quic_token.c:67 quic_generate_token cannot making a token and its keys cannot fail
+quic_token.c:126 quic_token_check cannot the length is checked before
+quic_token.c:140 quic_token_check cannot making a token and its keys cannot fail
+quic_token.c:145 quic_token_check cannot making a token and its keys cannot fail
+quic_tp.c:789 quic_transport_params_store left the parser does not say which check has refused
+quic_tp.c:799 quic_transport_params_store left the parser does not say which check has refused
+quic_tp.c:819 quic_transport_params_store left the parser does not say which check has refused
+quic_tx.c:65 quic_packet_encrypt cannot encryption with keys of rustls cannot fail, and every suite has a limit
+quic_tx.c:375 qc_send_ppkts left the GSO fallback and transient send errors are absorbed by hap-net
+quic_tx.c:380 qc_send_ppkts left the GSO fallback and transient send errors are absorbed by hap-net
+quic_tx.c:399 qc_send_ppkts left the GSO fallback and transient send errors are absorbed by hap-net
+quic_tx.c:405 qc_send_ppkts left the GSO fallback and transient send errors are absorbed by hap-net
+quic_tx.c:975 qc_check_aead_confidentiality_limit cannot encryption with keys of rustls cannot fail, and every suite has a limit
+quic_tx.c:1013 qc_check_aead_confidentiality_limit left takes 2^23 packets on one key, no note for it
+quic_tx.c:1053 qc_send cannot allocation
+quic_tx.c:1059 qc_send left the GSO fallback and transient send errors are absorbed by hap-net
+quic_tx.c:1310 send_version_negotiation cannot random numbers, tokens and integrity tags cannot fail
+quic_tx.c:1414 send_stateless_reset cannot random numbers, tokens and integrity tags cannot fail
+quic_tx.c:1492 send_retry cannot random numbers, tokens and integrity tags cannot fail
+quic_tx.c:1503 send_retry cannot random numbers, tokens and integrity tags cannot fail
+quic_tx.c:1513 send_retry cannot random numbers, tokens and integrity tags cannot fail
+quic_tx.c:1706 quic_apply_header_protection cannot encryption with keys of rustls cannot fail, and every suite has a limit
+quic_tx.c:1783 qc_build_frms cannot allocation
+quic_tx.c:1827 qc_build_frms cannot allocation
+xprt_quic.c:147 qc_conn_init cannot connection IDs are made when needed and cannot fail
+xprt_quic.c:153 qc_conn_init cannot connection IDs are made when needed and cannot fail
+xprt_quic.c:163 qc_conn_init cannot connection IDs are made when needed and cannot fail
