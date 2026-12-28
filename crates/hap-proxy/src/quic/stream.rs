@@ -247,6 +247,10 @@ impl H3Request<'_> {
 }
 
 impl Request for H3Request<'_> {
+    fn counts_bare_end(&self) -> bool {
+        true
+    }
+
     async fn receive(
         &mut self,
         message: &mut Message,

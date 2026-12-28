@@ -55,6 +55,13 @@ pub trait Request {
     /// may need (`tune.maxrewrite`). HTTP/1 always does.
     fn keep_free(&mut self, _bytes: usize) {}
 
+    /// Whether an end which comes by itself, after all else was taken from the
+    /// message, takes a byte of it and is counted (C: htx_set_eom() adds a
+    /// block to an empty message). The streams of HTTP/2 and HTTP/3 do.
+    fn counts_bare_end(&self) -> bool {
+        false
+    }
+
     /// The request's body is filtered and `held` bytes of it are kept back, which take up the buffer C has
     /// for it: [`Request::receive`] gives that much less, and reads on behind a rest before it parses it.
     /// Only HTTP/1 does.

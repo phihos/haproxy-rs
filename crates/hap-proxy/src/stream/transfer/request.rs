@@ -448,7 +448,8 @@ pub(super) async fn send_request(
             forward_to(server, &out, progress, &mut server_reads).await?;
         }
         received?;
-        let got = log::payload(&message).saturating_sub(held);
+        let bare_end = message.is_empty() && message.eom() && client.counts_bare_end();
+        let got = log::payload(&message).saturating_sub(held) + u64::from(bare_end);
         progress.received.set(progress.received.get() + got);
         let read = client.take_read();
         let ended_data = client.take_ended_data();
