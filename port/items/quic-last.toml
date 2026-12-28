@@ -1,5 +1,5 @@
 title = "QUIC: uploads to servers, the first look at a request, records of QMux"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["quic-shards"]
 touches = ["crates/hap-proxy/src/quic/", "crates/hap-quic/", "crates/haproxy/src/threads.rs"]
