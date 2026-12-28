@@ -72,6 +72,8 @@ LOADS = {
     "tcp": (proxy(mode="tcp"), H1, 100000, "0"),
     "log": (proxy(extra="  log 127.0.0.1:9 local0\n  option httplog\n"), H1, 100000, "0"),
     "untrained-rules": (proxy(extra=UNTRAINED), h2load("http", "--h1", "-H", "cache-control: max-age=5"), 100000, "0"),
+    # A whole service the training never calls: all of its code is cold to the profile.
+    "untrained-service": (proxy(extra="  http-request use-service prometheus-exporter\n"), h2load("http", "--h1"), 4000, "0"),
 }
 only = [name for name in args.only.split(",") if name]
 assert all(name in LOADS for name in only), "loads: " + " ".join(LOADS)
