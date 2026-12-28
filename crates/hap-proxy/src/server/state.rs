@@ -672,7 +672,7 @@ pub fn apply(
         let now = epoch_seconds();
         let over = before.operational == Operational::Stopping
             && now >= last.saturating_add(length.into());
-        after.warming = (length != 0 && !over).then(|| Warming { since: now, length });
+        after.warming = (length != 0 && !over).then_some(Warming { since: now, length });
         early = after.warming.map(|_| Warming {
             since: last,
             length,
