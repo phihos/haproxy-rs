@@ -383,6 +383,10 @@ says which functions and which callers the instructions are (`sum`). What it has
   build with symbols and splits it into tokio and mio by part, our crates, memcpy and the allocator, counting inlined
   code for the file it was written in; with calls per request of epoll_wait, task polls, wakes, spawns, timers, malloc,
   memcpy and `clock_gettime`, and who makes them.
+- To compare two builds function by function: keep both unstripped, `sum DUMP N self 2000` (the default list is cut at
+  40), and add up by name. A function of tokio's which one build inlines and the other does not costs some 30
+  instructions a call: after 8 changed lines of ours, `Take::poll_read` once came out of line, +340 per kept request
+  with the same calls (`sum DUMP N calls PATTERN`). Set such a part aside before looking for the rest.
 - performance.py's CPU per request moves with how many requests the proxy finds at each wake-up: where h2load and not
   the proxy is the limit, the cheaper proxy sleeps more often and can show more CPU per request. `scripts/cpusplit.py
   ROUNDS NAME=BINARY...` saturates each and splits user from system time. Its latency at a fixed rate comes in bursts
