@@ -636,14 +636,13 @@ impl AsyncRead for Transport {
         // The reference reads a connection once before it asks the poller, so
         // that a close which came with the first bytes is not seen yet.
         if std::mem::take(&mut this.fresh) {
-            match this.io.get_ref().read(buf.initialize_unfilled()) {
+            match receive(this.io.get_ref(), buf) {
                 Ok(n) => {
                     if n == 0 {
                         this.linger_risk = false;
                         this.read_all = true;
                         this.note(event::SHUTR);
                     }
-                    buf.advance(n);
                     this.count_received(n);
                     return Poll::Ready(Ok(()));
                 }
@@ -657,9 +656,8 @@ impl AsyncRead for Transport {
         }
         let read = loop {
             let mut guard = ready!(self.io.poll_read_ready(cx))?;
-            let space = buf.initialize_unfilled();
-            let asked = space.len();
-            match guard.try_io(|io| io.get_ref().read(space)) {
+            let asked = buf.remaining();
+            match guard.try_io(|io| receive(io.get_ref(), buf)) {
                 Ok(result) => {
                     // A short read has taken all there was. Whether the peer
                     // has closed since is for the next event to say, as in
@@ -682,10 +680,21 @@ impl AsyncRead for Transport {
             self.read_all = true;
             self.note(event::SHUTR);
         }
-        buf.advance(read);
         self.count_received(read);
         Poll::Ready(Ok(()))
     }
+}
+
+/// Reads into the unfilled room of `buf` without zeroing it first, and
+/// counts what came as filled.
+fn receive(socket: &Socket, buf: &mut ReadBuf<'_>) -> io::Result<usize> {
+    // SAFETY: `recv` writes to the slice and never de-initialises a byte of
+    // it.
+    let n = socket.recv(unsafe { buf.unfilled_mut() })?;
+    // SAFETY: the system has written the first `n` bytes.
+    unsafe { buf.assume_init(n) };
+    buf.advance(n);
+    Ok(n)
 }
 
 impl AsyncWrite for Transport {

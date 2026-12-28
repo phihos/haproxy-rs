@@ -141,6 +141,9 @@ pub enum WriteError {
     Short,
 }
 
+/// What most heads fit, so that one is not allocated piece by piece.
+const HEAD_ROOM: usize = 256;
+
 /// The writer of one message (C's output `struct h1m`).
 #[derive(Debug)]
 pub struct Writer {
@@ -336,8 +339,14 @@ impl Writer {
         while let Some(block) = message.pop_front() {
             let last = ended && message.is_empty();
             match block {
-                Block::Request(line) => self.request_line(ex, &line, out),
-                Block::Response(line) => self.status_line(ex, &line, out),
+                Block::Request(line) => {
+                    out.reserve(HEAD_ROOM);
+                    self.request_line(ex, &line, out);
+                }
+                Block::Response(line) => {
+                    out.reserve(HEAD_ROOM);
+                    self.status_line(ex, &line, out);
+                }
                 Block::Header(field) => {
                     let start = *headers_at.get_or_insert(out.len());
                     self.header(ex, field, out)

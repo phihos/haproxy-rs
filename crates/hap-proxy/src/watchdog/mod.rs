@@ -292,6 +292,10 @@ pub(crate) struct Moving<F> {
 }
 
 /// Counts the polls of `task`, which stays on the calling thread.
+///
+/// Inlined so that a task is built where it is going to stay: the future of a
+/// connection is large and was copied twice on its way there.
+#[inline(always)]
 pub(crate) fn watched<F: Future>(task: F) -> Moving<F> {
     Moving {
         slot: OWN.with(|own| own.get().cloned()),

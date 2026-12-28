@@ -524,14 +524,14 @@ fn server_socket(
     options: &ConnectOptions,
 ) -> Result<Socket, ConnectErrorKind> {
     let socket = netns::within(options.netns.as_deref(), || {
-        Socket::new_raw(domain, Type::STREAM, mptcp_protocol(mptcp))
+        // Non-blocking from the start, which saves the two calls of `fcntl`.
+        Socket::new_raw(domain, Type::STREAM.nonblocking(), mptcp_protocol(mptcp))
     })
     .map_err(|e| ConnectErrorKind::Socket(errno(&e)))?;
     if options.max_fd.is_some_and(|max| socket.as_raw_fd() >= max) {
         return Err(ConnectErrorKind::MaxSock);
     }
     let setup = |_| ConnectErrorKind::Setup;
-    socket.set_nonblocking(true).map_err(setup)?;
     if domain != Domain::UNIX {
         socket.set_tcp_nodelay(true).map_err(setup)?;
     }

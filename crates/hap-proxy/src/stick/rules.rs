@@ -181,6 +181,10 @@ pub(crate) fn response(stream: &mut Stream<'_>) {
     let Some(server) = server.filter(|&s| !backend.servers[s].settings.non_stick) else {
         return;
     };
+    // Formatting the server's address is not worth it for nothing to store.
+    if stores.0.is_empty() {
+        return;
+    }
     let id = backend.servers[server].id;
     let by_name = backend.servers[server].name.to_vec();
     let by_address = address_key(stream, server);
