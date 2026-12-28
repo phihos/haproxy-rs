@@ -29,7 +29,7 @@ use hap_sample::args::Arg;
 use hap_sample::{Data, Sample, flag, opt};
 use parking_lot::{Mutex, MutexGuard};
 
-pub(crate) use action::{Pending, Step, run_action};
+pub(crate) use action::{Pending, Step, run_action, running_action};
 pub(crate) use events::Waker;
 pub use hap_lua::api::Wake;
 use host::StreamHost;

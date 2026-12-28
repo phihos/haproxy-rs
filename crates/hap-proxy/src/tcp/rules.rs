@@ -181,7 +181,8 @@ pub fn run(
                         Direction::Response => RuleKind::TcpResponse,
                     };
                     let refusal = finality.actions.then_some(Refusal::Unable);
-                    let action = (name.as_slice(), args.as_slice());
+                    let place = (rule.file.as_slice(), rule.line);
+                    let action = (name.as_slice(), args.as_slice(), place);
                     at.ran_script = true;
                     match run_action(kind, action, proxy, stream, &mut at.lua, refusal) {
                         None => {}

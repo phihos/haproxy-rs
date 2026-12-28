@@ -144,6 +144,15 @@ fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Opti
         u8::from(parked),
         now.saturating_sub(since),
     );
+    let action = (lua == Lua::Stream as u8)
+        .then(|| crate::lua::running_action(index))
+        .flatten();
+    if let Some((name, ..)) = &action {
+        let _ = writeln!(
+            out,
+            "             exec_ctx: act kwl starting with 'lua.{name}'"
+        );
+    }
     if slot.command.load(Ordering::Relaxed) {
         out.push_str("             exec_ctx: applet '<CLI>'\n");
     }
@@ -168,6 +177,12 @@ fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Opti
     }
     if let Some((_, stream)) = &stream {
         out.push_str(stream);
+        if let Some((name, file, line)) = &action {
+            let _ = writeln!(
+                out,
+                "               current_rule=\"lua.{name}\" [{file}:{line}] (RUNNING)"
+            );
+        }
     }
     let script = match lua {
         lua if lua == Lua::Stream as u8 => Some("Current executing Lua from a stream analyser"),

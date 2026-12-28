@@ -268,7 +268,7 @@ pub fn run<'a>(
             }
             let next = rules.get(at.rule);
             target.entities().resume();
-            let verdict = match apply(&rule.action, proxy, phase, target, at, next) {
+            let verdict = match apply(rule, proxy, phase, target, at, next) {
                 // Nothing of C's waits for what is only sent along.
                 Ok(Some(verdict @ Verdict::Wait(Wait::Interim(_)))) => return verdict,
                 Ok(Some(verdict)) => verdict,
@@ -326,7 +326,7 @@ impl Position {
 
 /// Applies one rule whose condition holds; `next` is the one written after it.
 fn apply<'a>(
-    action: &'a Action,
+    rule: &'a HttpRule,
     proxy: &[u8],
     phase: Phase,
     target: &mut dyn Target,
@@ -335,6 +335,7 @@ fn apply<'a>(
 ) -> Result<Option<Verdict<'a>>, Error> {
     let direction = phase.direction();
     let size = target.shared().global.tune.bufsize as usize;
+    let action = &rule.action;
     match action {
         Action::Lua { name, args } => {
             let kind = match phase {
@@ -343,8 +344,9 @@ fn apply<'a>(
                 Phase::AfterResponse => RuleKind::HttpAfterResponse,
             };
             let refusal = at.refusal;
-            let step =
-                crate::lua::run_action(kind, (name, args), proxy, target, &mut at.lua, refusal);
+            let place = (rule.file.as_slice(), rule.line);
+            let action = (name.as_slice(), args.as_slice(), place);
+            let step = crate::lua::run_action(kind, action, proxy, target, &mut at.lua, refusal);
             if at.lua.is_some() {
                 at.stay();
             }

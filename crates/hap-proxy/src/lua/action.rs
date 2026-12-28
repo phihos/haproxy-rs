@@ -1,5 +1,6 @@
 //! `lua.<name>` rules of the HTTP and TCP rule sets (`hlua_action`).
 
+use parking_lot::Mutex;
 use std::sync::Arc;
 
 use hap_http::message::Message;
@@ -35,6 +36,61 @@ impl Drop for Pending {
     }
 }
 
+/// The action a thread is in, for the dumps of the threads.
+#[derive(Default)]
+pub(crate) struct Running {
+    thread: usize,
+    /// Empty when none is.
+    pub(crate) name: Vec<u8>,
+    pub(crate) file: Vec<u8>,
+    pub(crate) line: u32,
+}
+
+/// Threads which are a multiple of this apart share a place.
+const PLACES: usize = 64;
+
+static RUNNING: [Mutex<Running>; PLACES] = [const {
+    Mutex::new(Running {
+        thread: 0,
+        name: Vec::new(),
+        file: Vec::new(),
+        line: 0,
+    })
+}; PLACES];
+
+/// Notes the action `thread` is in until this is dropped.
+struct Entered(usize);
+
+impl Entered {
+    fn new(thread: usize, name: &[u8], (file, line): (&[u8], u32)) -> Entered {
+        let mut running = RUNNING[thread % PLACES].lock();
+        running.thread = thread;
+        running.line = line;
+        running.name.clear();
+        running.name.extend_from_slice(name);
+        running.file.clear();
+        running.file.extend_from_slice(file);
+        Entered(thread)
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        let mut running = RUNNING[self.0 % PLACES].lock();
+        if running.thread == self.0 {
+            running.name.clear();
+        }
+    }
+}
+
+/// The name, file and line of the action `thread` is in.
+pub(crate) fn running_action(thread: usize) -> Option<(String, String, u32)> {
+    let running = RUNNING[thread % PLACES].lock();
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (running.thread == thread && !running.name.is_empty())
+        .then(|| (text(&running.name), text(&running.file), running.line))
+}
+
 /// What an action makes the rules do, other than going on.
 #[derive(Debug)]
 pub(crate) enum Step {
@@ -62,7 +118,7 @@ pub(crate) enum Step {
 /// to be resumed. `proxy` is the name of the proxy of the rules.
 pub(crate) fn run_action(
     kind: RuleKind,
-    (name, args): (&[u8], &[Vec<u8>]),
+    (name, args, place): (&[u8], &[Vec<u8>], (&[u8], u32)),
     proxy: &[u8],
     target: &mut dyn Target,
     pending: &mut Option<Box<Pending>>,
@@ -110,6 +166,7 @@ pub(crate) fn run_action(
         service: None,
     };
     let may_yield = refusal.is_none();
+    let entered = Entered::new(thread, name, place);
     let outcome = resume(
         &shared,
         &mut call,
@@ -119,6 +176,7 @@ pub(crate) fn run_action(
         &mut host,
         may_yield,
     );
+    drop(entered);
     let done = host.done.take();
     target.lua_contexts()[at] = context;
     let Some(outcome) = outcome else {
