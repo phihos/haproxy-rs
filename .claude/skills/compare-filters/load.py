@@ -433,7 +433,7 @@ async def main():
                         if line.startswith("0x") and "fe=GLOBAL" not in line]
             sizes.append(rss(proxy.pid))
             print(f"round {number}: {took:.1f}s cpu={spent:.2f}s idle_cpu={idle:.2f}s streams={len(sessions)} "
-                  f"rss={sizes[-1]}kB {seen}", flush=True)
+                  f"rss={sizes[-1]}kB fds={len(os.listdir(f'/proc/{proxy.pid}/fd'))} {seen}", flush=True)
             for line in sessions[:3]:
                 print("  ", line)
             if idle > 0.2:
