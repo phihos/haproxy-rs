@@ -111,6 +111,11 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
 - A handshake of a release build costs less CPU than the reference's here; bulk transfer more (records and the AES-GCM of
   the two libraries). `rsa` takes 2.4 ms for an RSA-2048 decryption and 0.25 ms to build the key, OpenSSL 0.6 ms for
   both: microbenchmarks in a temporary `#[test]` with `cargo test --release -p hap-tls` tell them apart in seconds.
+- Where bulk CPU goes: there is no `perf`, and `valgrind` runs no AVX-512, which both AES-GCMs use. A preloaded object
+  (written outside the tree) with `setitimer(ITIMER_PROF)` whose handler `write()`s the RIP and the word at RSP to a high
+  descriptor, symbolised with `nm` on the unstripped release binary, is enough: in `memmove` (shown as
+  `__nss_database_lookup` in the stripped libc) that word is the caller. haproxy blocks or resets other signals, so
+  write as you sample; and curl speaks h2 to a `bind` line unless told not to.
 - Crafted RSA JSON web keys: send the key in a request header (`req.fhdr`), as `str()` cannot take its commas. Which
   keys OpenSSL still decrypts with follows from `rsa_ossl_mod_exp()`: its result by the theorem, else with `d`.
 - `valgrind` cannot write its file under haproxy's lowered descriptor limit.
