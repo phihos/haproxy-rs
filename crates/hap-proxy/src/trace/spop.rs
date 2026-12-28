@@ -68,6 +68,7 @@ impl Site {
 
 /// Its events, numbered as the source lists them.
 mod event {
+    pub const SPOP_CONN_SEND: u64 = 1 << 2;
     pub const SPOP_CONN_ERR: u64 = 1 << 6;
     pub const RX_FHDR: u64 = 1 << 7;
     pub const RX_FRAME: u64 = 1 << 8;
@@ -300,7 +301,12 @@ pub(crate) const HAPROXY_NOTIFY_FRAME_TOO_LARGE: Site = Site::error(
     "src/mux_spop.c:3317",
     event::TX_FRAME | event::TX_NOTIFY | event::SPOP_STRM_ERR,
     "SPOP HAPROXY NOTIFY frame too large",
+);pub(crate) const MORE_DATA_TO_SEND_SUBSCRIBING: Site = Site::state(
+    "src/mux_spop.c:2516",
+    event::SPOP_CONN_SEND,
+    "more data to send, subscribing",
 );
+
 /// Writes the line of `site`, if the source is on.
 #[inline]
 pub(crate) fn trace(tracing: Option<&Tracing>, site: &'static Site, seen: Seen) {

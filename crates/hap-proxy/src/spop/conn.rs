@@ -274,6 +274,8 @@ fn spawn(
         }
         if input.is_none() {
             let length = state.out.front().map(Vec::len);
+            // C tries to send before the connection is ready.
+            state.trace_in(&st::MORE_DATA_TO_SEND_SUBSCRIBING, "HHL", None, None);
             state.trace_in(&st::SENDING_HAPROXY_HELLO_FRAAME, "HHL", None, None);
             state.trace_in(&st::HAPROXY_HELLO_FRAME_XFERRED, "HHL", None, length);
             state.trace(&st::WAITING_FOR_AGENT_HELLO_REPLY);
