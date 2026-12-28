@@ -50,4 +50,8 @@ support QUIC there through a compatibility layer, and 2.6 without it, so those b
 Needs Rust, Python 3.11+, git, socat, a C compiler and the PCRE2, OpenSSL and Lua 5.4 headers. The C parts only build the
 reference. `python3 .claude/skills/catch-up/scripts/test_loop.py` tests the loop itself without calling a model.
 
+`cargo build --release` gives a complete binary. For about 10 to 20% less CPU per request, build a release with a profile:
+`rustup component add llvm-tools`, then `scripts/release/build.sh`. It builds, runs a training load on the loopback interface
+and builds again, which takes about two to three release builds' time; the result is `target/release-pgo/haproxy`.
+
 Licensed under GPL-2.0-or-later, like HAProxy.

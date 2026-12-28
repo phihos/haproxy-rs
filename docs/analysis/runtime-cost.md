@@ -50,3 +50,8 @@ Not measured: several threads, TLS, HTTP/2 and QUIC in the prototypes.
 QUIC, one request on a warm connection: the datagrams, system calls and turns are C's. What is left, about 1.5 times its instructions, is spread over packet handling, the stream engine and allocations, not wake-ups. The task of a connection must not enrol for its waits anew each turn, and its timer is moved only to an earlier time.
 
 A stream lets the other connections which are ready read before it sends a head (stream/turns.rs), so the origin sleeps as seldom as with C (0.04 a request, before 0.41). CPU at saturation with 40 connections, C and ours: 16.1 and 23.8 us with one thread, 18.2 and 28.2 with four. System time is C's; what is left is user time, 7.2 and 14.4 us, more than the instructions say (36.4k and 49.5k): ours misses the instruction cache twice as often. A build with a profile takes a third of that user time away.
+
+A build with a profile (`scripts/release/build.sh`) takes a kept request from 49.4k to 40.5k instructions (C 35.0k) and the CPU per request to
+0.80 to 0.92 of the plain build's; TLS and mode tcp then cost what they do in C. No setting of the plain build gained as much. `panic = "abort"`
+gained a few per cent, but a panic in one connection would then end the process. No profile is kept in the tree: a stale one matches nothing and
+says nothing, and training takes a minute.
