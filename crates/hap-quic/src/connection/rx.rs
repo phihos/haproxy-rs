@@ -5,6 +5,7 @@ use super::Note;
 use super::watch::Failure;
 use super::watch::{self, MigrationRefused};
 use crate::error::PROTOCOL_VIOLATION;
+use std::cell::Cell;
 use std::net::SocketAddr;
 
 use super::space::{Control, Sent};
@@ -31,7 +32,7 @@ pub(super) struct Pending {
 impl Pending {
     fn new(header: &Header<'_>, received: u32) -> Self {
         Self {
-            bytes: header.bytes.to_vec(),
+            bytes: copy(header.bytes),
             packet_type: header.packet_type,
             version: header.version,
             dcid: header.dcid,
@@ -39,6 +40,27 @@ impl Pending {
             pn_offset: header.pn_offset,
             spin: header.spin,
             received,
+        }
+    }
+}
+
+thread_local! {
+    // The buffer of the last packet which was opened, for the next one.
+    static SPARE: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+}
+
+fn copy(bytes: &[u8]) -> Vec<u8> {
+    let mut spare = SPARE.take();
+    spare.clear();
+    spare.extend_from_slice(bytes);
+    spare
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        // No larger than a datagram which is read at most.
+        if self.bytes.capacity() <= 4096 {
+            SPARE.set(std::mem::take(&mut self.bytes));
         }
     }
 }

@@ -40,14 +40,19 @@ pub struct Section {
 impl Section {
     /// An empty section without even the prefix.
     pub fn new(capacity: usize) -> Section {
+        // Room for the head of most messages at once.
         Section {
-            out: Vec::new(),
+            out: Vec::with_capacity(128),
             capacity,
         }
     }
 
     pub fn bytes(&self) -> &[u8] {
         &self.out
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.out
     }
 
     fn room(&self) -> usize {

@@ -3,6 +3,7 @@
 //! `qc_send_ppkts()`).
 
 use super::Note;
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 use super::space::{Carried, Control, Frm, Sent};
@@ -68,10 +69,14 @@ enum Outcome<R> {
     Stop,
 }
 
-/// What one packet has room for and what goes in it.
+thread_local! {
+    // The frames of the packet being built: one for the thread, which builds
+    // one at a time.
+    static PAYLOAD: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+}
+
 /// What building a datagram needs and the next one can use again.
 pub(super) struct Scratch<R> {
-    payload: Vec<u8>,
     records: Vec<R>,
     packets: Vec<Built<R>>,
 }
@@ -79,13 +84,13 @@ pub(super) struct Scratch<R> {
 impl<R> Default for Scratch<R> {
     fn default() -> Self {
         Self {
-            payload: Vec::new(),
             records: Vec::new(),
             packets: Vec::new(),
         }
     }
 }
 
+/// What one packet has room for and what goes in it.
 struct Payload<R> {
     room: usize,
     bytes: Vec<u8>,
@@ -129,18 +134,24 @@ impl<S: Streams, H: Host> Connection<S, H> {
     /// it.
     pub fn transmit(&mut self, now: Time, limit: usize) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
+        self.transmit_into(now, limit, &mut out);
+        out
+    }
+
+    /// [`Self::transmit`] behind what `out` holds already.
+    pub fn transmit_into(&mut self, now: Time, limit: usize, out: &mut Vec<Vec<u8>>) {
         if self.phase == Phase::Dead {
-            return out;
+            return;
         }
         self.check_key_limit();
         self.streams.congestion_window(self.recovery.cwnd());
         if self.phase != Phase::Open {
             if !self.immediate_close {
-                return out;
+                return;
             }
             if self.phase == Phase::Closing {
-                self.repeat_close(&mut out);
-                return out;
+                self.repeat_close(out);
+                return;
             }
         }
         // RFC 9001 4.9.2: Handshake keys go when the handshake is confirmed,
@@ -154,11 +165,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
             self.discard(Space::Handshake, now);
         }
         if std::mem::take(&mut self.retransmit) && !self.immediate_close {
-            self.retransmit_probes(now, &mut out);
+            self.retransmit_probes(now, out);
         }
         let levels = self.levels();
-        self.send_up_to(levels, now, &mut out, Some(limit));
-        out
+        self.send_up_to(levels, now, out, Some(limit));
     }
 
     /// A client whose data goes in 0-RTT packets.
@@ -432,7 +442,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             return Outcome::Nothing;
         }
         let room = outgoing.frame_room(available);
-        let mut bytes = std::mem::take(&mut self.scratch.payload);
+        let mut bytes = PAYLOAD.take();
         bytes.clear();
         bytes.reserve(room);
         let mut payload = Payload {
@@ -554,7 +564,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             let number = outgoing.packet_number;
             super::watch::built(watch, &bytes, kind, reader, space, number);
         }
-        self.scratch.payload = payload.bytes;
+        PAYLOAD.set(payload.bytes);
         let carried = Carried {
             frames: payload.frames,
             probe: level.probe,

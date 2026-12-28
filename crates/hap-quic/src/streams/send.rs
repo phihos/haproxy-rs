@@ -6,7 +6,7 @@
 //! STOP_SENDING in a packet of its own, before any stream data; a call of
 //! `fill` gives at most one of them.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use super::Mux;
@@ -72,6 +72,30 @@ pub(super) struct Planned {
     fin: bool,
 }
 
+/// Whether a frame has been acknowledged, shared with the copies made of it for
+/// probes. Most frames get none, so nothing is made for them.
+#[derive(Debug, Default)]
+struct Acked(OnceCell<Rc<Cell<bool>>>);
+
+impl Acked {
+    fn get(&self) -> bool {
+        self.0.get().is_some_and(|flag| flag.get())
+    }
+
+    /// Tells the copies, if there are any: the frame itself is dropped here.
+    fn set(&self) {
+        if let Some(flag) = self.0.get() {
+            flag.set(true);
+        }
+    }
+}
+
+impl Clone for Acked {
+    fn clone(&self) -> Self {
+        Self(OnceCell::from(self.0.get_or_init(Rc::default).clone()))
+    }
+}
+
 /// What a sent packet carried of the streams.
 #[derive(Clone, Debug)]
 pub struct Record {
@@ -79,7 +103,7 @@ pub struct Record {
     /// How often it was lost.
     losses: u32,
     /// Shared with the copies made for probes.
-    acked: Rc<Cell<bool>>,
+    acked: Acked,
 }
 
 impl Record {
@@ -87,7 +111,7 @@ impl Record {
         Self {
             what,
             losses: 0,
-            acked: Rc::default(),
+            acked: Acked::default(),
         }
     }
 }
@@ -528,7 +552,7 @@ impl Mux {
     }
 
     pub(super) fn acknowledge(&mut self, record: Record) {
-        record.acked.set(true);
+        record.acked.set();
         if let What::Data {
             id,
             offset,
@@ -602,12 +626,12 @@ impl Mux {
                 records.push(Record {
                     what: what(from, take, false),
                     losses: record.losses,
-                    acked: Rc::default(),
+                    acked: Acked::default(),
                 });
                 Some(Record {
                     what: what(from + take, length - take, fin),
                     losses: record.losses,
-                    acked: Rc::default(),
+                    acked: Acked::default(),
                 })
             }
         }

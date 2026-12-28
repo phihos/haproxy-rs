@@ -47,15 +47,18 @@ pub fn data_header(out: &mut Vec<u8>, length: u64, long: bool) {
 }
 
 fn frame(section: Section, length_size: Option<usize>) -> Vec<u8> {
-    let block = section.bytes();
-    let mut out = Vec::with_capacity(block.len() + TRAILER_RESERVE);
-    varint::put(&mut out, frame_type::HEADERS);
+    let mut block = section.into_bytes();
+    let length = block.len();
+    // The type and the length are written behind the block and turned to
+    // its front.
+    varint::put(&mut block, frame_type::HEADERS);
     match length_size {
-        Some(size) => put_long(&mut out, block.len() as u64, size),
-        None => varint::put(&mut out, block.len() as u64),
+        Some(size) => put_long(&mut block, length as u64, size),
+        None => varint::put(&mut block, length as u64),
     }
-    out.extend_from_slice(block);
-    out
+    let head = block.len() - length;
+    block.rotate_right(head);
+    block
 }
 
 fn fit(fitted: bool) -> Result<(), Unsendable> {
