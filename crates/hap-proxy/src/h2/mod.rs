@@ -327,11 +327,13 @@ async fn serve(
     let mut written = 0;
     link.borrow_mut().writing = output.len();
     let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
-    // C looks at a soft stop when it wakes the connection for it, and at each
-    // event of the connection. It wakes once, as the process begins to stop:
-    // with `grace` no proxy is stopped yet then.
+    // C looks at a stopped frontend when it is at work on the connection, and
+    // wakes it for that once, as the process begins to stop: with `grace` no
+    // proxy is stopped yet then. `shutdown frontend` wakes none.
     let mut looks = true;
     let mut woken_for_stop = shared.stopping();
+    // A GOAWAY for a stopped frontend is on its way out.
+    let mut farewell = false;
     if mute {
         flush_counts(&shared, session.frontend, &link);
         let _ = reader.read(&mut [0; 1]).await;
@@ -378,6 +380,11 @@ async fn serve(
                 {
                     conn.last_sid.get_or_insert((1 << 31) - 1);
                     conn.goaway();
+                    farewell = true;
+                    pinged = false;
+                    // C sets its timer with this still to be written, which
+                    // then stands until something else happens.
+                    timers.blocked = true;
                 }
                 if conn.phase == Phase::Error {
                     conn.goaway();
@@ -539,12 +546,20 @@ async fn serve(
                     reads.read(n, config.bufsize);
                 }
                 Event::Turn => reads = ReadTurn::default(),
-                Event::Woken => {}
+                // A stream has something to say, which C's connection is at
+                // work on too.
+                Event::Woken => looks |= timers.stopped,
                 // The channel goes with the process.
                 Event::Stopping(open) => {
                     watching = open;
-                    looks |= !(woken_for_stop && shared.stopping());
-                    woken_for_stop = shared.stopping();
+                    let stopping = shared.stopping();
+                    if stopping && !woken_for_stop {
+                        looks = true;
+                    } else if !stopping {
+                        // Not for this connection: its timer stays as it is.
+                        pinged = true;
+                    }
+                    woken_for_stop = stopping;
                 }
                 // What has arrived is still read and dealt with.
                 Event::Wrote(0) => {
@@ -564,6 +579,12 @@ async fn serve(
                     if written == output.len() {
                         output.clear();
                         written = 0;
+                        // Nothing is left to look at the timer again for.
+                        if std::mem::take(&mut farewell) && conn.attached == 0 {
+                            timers.settled = timers.deadline;
+                            timers.blocked = false;
+                            pinged = true;
+                        }
                         // Only what the streams send counts as activity.
                         if conn.out.is_empty()
                             && conn.attached == 0
@@ -585,6 +606,7 @@ async fn serve(
                             timers.deadline = conn.ping.interval.map(|i| Instant::now() + i);
                             // Not to be set anew before something happens.
                             pinged = true;
+                            looks |= timers.stopped;
                         }
                         Expiry::Unanswered => {
                             // One GOAWAY, unless output is stuck, and the end.

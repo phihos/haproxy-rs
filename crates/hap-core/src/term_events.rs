@@ -111,7 +111,7 @@ impl TermLog {
             } else {
                 letter
             });
-            let _ = write!(out, "{:x}", event & 0xf);
+            let _ = write!(out, "{:X}", event & 0xf);
         }
     }
 }

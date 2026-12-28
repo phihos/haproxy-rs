@@ -784,6 +784,9 @@ counts apart what differs only through `id` words.
 
 ## HTTP/2 timers against scripted peers (`idle-ping`)
 
+`idle_ping.py cases_h2_shutdown.py` is also the way to see when the GOAWAYs of `shutdown frontend` and of a stop go out: a step
+`("cli", "shutdown frontend li")` or `"USR1"` on the time line.
+
 `idle_ping.py CASES` runs a scripted client, server or reversal gateway on a time line against both proxies and diffs
 frames with their times, the log, `term_events` and the counters (`cases_idle_ping.py`); `random_idle_ping.py` generates
 cases for it, `idle_ping_load.py BINARY` is the load run and `rhttp_elasticity.py BINARY` shows what reversed

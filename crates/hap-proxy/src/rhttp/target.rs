@@ -1,13 +1,12 @@
 //! The server a `bind rhttp@<backend>/<server>` connects to.
 //! C: proto_rhttp.c: rhttp_bind_listener
 
+use hap_config::proxy::server::UseSource;
 use hap_config::proxy::{Caps, Proxy};
 use hap_core::addr::Address;
 use hap_core::number::atol;
 
-/// The backend and server of `name`, or why a listener cannot use it. A
-/// server with a source address which changes per client is refused before,
-/// as `source` is.
+/// The backend and server of `name`, or why a listener cannot use it.
 pub fn target(proxies: &[Proxy], name: &[u8]) -> Result<(usize, usize), Vec<u8>> {
     let slash = name.iter().position(|&c| c == b'/');
     let (backend, server) = match slash {
@@ -65,6 +64,18 @@ pub fn target(proxies: &[Proxy], name: &[u8]) -> Result<(usize, usize), Vec<u8>>
             b"Cannot reverse connect with server '",
             &both,
             b"' unless HTTP/2 is activated on it with either proto or alpn keyword.",
+        ]);
+    }
+    let per_client = |usesrc: &Option<UseSource>| {
+        usesrc
+            .as_ref()
+            .is_some_and(|u| !matches!(u, UseSource::Address(_)))
+    };
+    if per_client(&settings.source.usesrc) || per_client(&proxy.connections.source.usesrc) {
+        return refuse(&[
+            b"Cannot reverse connect with server '",
+            &both,
+            b"' which uses dynamic source address setting.",
         ]);
     }
     Ok((found, at))

@@ -17,6 +17,7 @@ use tokio::time::{Duration, Instant, sleep_until, timeout_at};
 
 use crate::h2::{Config, Conn, Demux, Events, Expiry, Parsing, Phase, Ping, Turn};
 use crate::runtime::Shared;
+use crate::runtime::counters::h2;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::millis;
 use crate::session::Session;
@@ -103,6 +104,7 @@ pub(super) async fn dial(
     session: &mut Session,
     place: Place,
 ) -> Result<Turned, Failed> {
+    let frontend = session.frontend;
     let backend = &shared.proxies[place.backend];
     let server = &backend.servers[place.server];
     let state = &shared.states[place.backend].servers[place.server];
@@ -126,7 +128,7 @@ pub(super) async fn dial(
         tos: None,
     };
     let _used = Lease::new(shared, place, key, false);
-    // A source which comes from requests is refused at the start.
+    // A source which comes from requests has been refused ([`super::target`]).
     let options = crate::server::connect::of_server(shared, backend, server, state);
     let limit = millis(backend.timeouts.connect).unwrap_or(DEFAULT_LIMIT);
     let deadline = Instant::now() + limit;
@@ -159,6 +161,7 @@ pub(super) async fn dial(
         return Err(Failed::Connection);
     }
     let mut transport = connecting.into_transport();
+    let ends = (place, frontend);
     let turned = timeout_at(deadline, async {
         if let Some(mut tls) = tls {
             tls.run(&mut transport, None)
@@ -177,7 +180,7 @@ pub(super) async fn dial(
                 .await
                 .map_err(|_| Failed::Connection)?;
         }
-        exchange(shared, &mut transport, place).await
+        exchange(shared, &mut transport, ends).await
     })
     .await;
     match turned {
@@ -207,7 +210,7 @@ pub(super) async fn dial(
 async fn exchange(
     shared: &Arc<Shared>,
     transport: &mut Transport,
-    place: Place,
+    (place, frontend): (Place, usize),
 ) -> Result<(Conn, Demux, Vec<u8>), Failed> {
     let config = Config::backend(shared);
     let mut conn = Conn::new(config);
@@ -254,22 +257,39 @@ async fn exchange(
         };
         let closed = !matches!(read, Ok(n) if n > 0);
         demux.run(&mut conn, &parsing, closed, &mut Events::default());
-        flush_counts(shared, place.backend, &mut conn);
+        add_counts(&mut shared.states[place.backend].back.lock().h2, &mut conn);
         if conn.turn == Turn::Now {
             break;
         }
         if conn.phase >= Phase::Error {
-            // One whose SETTINGS never came says no goodbye.
-            if conn.phase == Phase::Error {
-                conn.goaway();
-            }
-            let last = std::mem::take(&mut conn.out);
-            drop(transport.write_all(&last).await);
-            return Err(Failed::Connection);
+            return Err(give_up(transport, &mut conn).await);
         }
         if closed {
             return Err(Failed::Connection);
         }
+    }
+    let front = Config::new(shared);
+    // The streams it may have at once stay what they were as a client.
+    conn.config = Config {
+        streams: config.streams,
+        rx_buffers: config.rx_buffers,
+        ..front
+    };
+    conn.max_id = 0;
+    conn.turn = Turn::No;
+    // What came with the SETTINGS is looked at as the frontend's, up to a
+    // request, which waits for the accept. One which ends the connection has
+    // made a failed preconnect of it.
+    let waits = demux.buffer.split_off(before_headers(&demux.buffer));
+    demux.run(&mut conn, &parsing, false, &mut Events::default());
+    // C counts a request which it holds back, and again as it takes it up.
+    if FrameHeader::parse(&waits).is_some() {
+        conn.count(h2::HEADERS_RECEIVED);
+    }
+    demux.buffer.extend_from_slice(&waits);
+    add_counts(&mut shared.states[frontend].front.lock().h2, &mut conn);
+    if conn.phase >= Phase::Error || conn.reached_last_stream() {
+        return Err(give_up(transport, &mut conn).await);
     }
     // One whose server has closed by the time it is accepted is one which
     // failed: what has arrived is looked at.
@@ -285,69 +305,57 @@ async fn exchange(
         }
         () = std::future::ready(()) => {}
     }
-    if told_to_go(&demux.buffer) {
-        return Err(Failed::Connection);
-    }
-    flush_counts(shared, place.backend, &mut conn);
     let output = std::mem::take(&mut conn.out);
-    let frontend = Config::new(shared);
-    // The streams it may have at once stay what they were as a client.
-    conn.config = Config {
-        streams: config.streams,
-        rx_buffers: config.rx_buffers,
-        ..frontend
-    };
-    conn.max_id = 0;
-    conn.turn = Turn::No;
     Ok((conn, demux, output))
 }
 
-/// Whether what has arrived after the SETTINGS has a GOAWAY which lets no
-/// stream through: C gives such a connection up before it is accepted.
-fn told_to_go(mut received: &[u8]) -> bool {
-    while let Some(header) = FrameHeader::parse(received) {
-        let payload = &received[FRAME_HEADER_SIZE..];
-        let Some(payload) = payload.get(..header.len as usize) else {
-            break;
-        };
-        match header.ft {
-            frame_type::HEADERS => break,
-            frame_type::GOAWAY => {
-                return payload.get(..4).is_some_and(|last| {
-                    u32::from_be_bytes([last[0], last[1], last[2], last[3]]) & 0x7fff_ffff == 0
-                });
-            }
-            _ => received = &received[FRAME_HEADER_SIZE + payload.len()..],
-        }
+/// A GOAWAY if it is due one, and the end.
+async fn give_up(transport: &mut Transport, conn: &mut Conn) -> Failed {
+    // One whose SETTINGS never came says no goodbye.
+    if conn.phase == Phase::Error {
+        conn.goaway();
     }
-    false
+    let last = std::mem::take(&mut conn.out);
+    drop(transport.write_all(&last).await);
+    Failed::Connection
 }
 
-/// What the connection counts before it changes sides is the backend's.
-fn flush_counts(shared: &Shared, backend: usize, conn: &mut Conn) {
-    let counts = std::mem::take(&mut conn.counts);
-    let mut counters = shared.states[backend].back.lock();
-    for (total, n) in counters.h2.iter_mut().zip(counts) {
-        *total = total.saturating_add_signed(n);
+/// How many of the bytes received come before the first request.
+fn before_headers(received: &[u8]) -> usize {
+    let mut at = 0;
+    while let Some(header) = FrameHeader::parse(&received[at..]) {
+        let next = at + FRAME_HEADER_SIZE + header.len as usize;
+        if header.ft == frame_type::HEADERS {
+            return at;
+        }
+        if next > received.len() {
+            break;
+        }
+        at = next;
+    }
+    received.len()
+}
+
+/// Adds what the connection has counted to a proxy's statistics.
+fn add_counts(totals: &mut [u64], conn: &mut Conn) {
+    for (total, n) in totals.iter_mut().zip(std::mem::take(&mut conn.counts)) {
+        *total = total.wrapping_add_signed(n);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::told_to_go;
+    use super::before_headers;
 
     #[test]
-    fn a_goaway_without_streams_is_the_end() {
+    fn a_request_is_what_waits() {
         let ack = b"\0\0\0\x04\x01\0\0\0\0";
-        let goaway = |last: u8| {
-            let mut frame = b"\0\0\x08\x07\0\0\0\0\0\0\0\0".to_vec();
-            frame.extend_from_slice(&[last, 0, 0, 0, 0]);
-            [&ack[..], &frame].concat()
-        };
-        assert!(told_to_go(&goaway(0)));
-        assert!(!told_to_go(&goaway(1)));
-        assert!(!told_to_go(ack));
+        let ping = b"\0\0\x08\x06\0\0\0\0\0abcdefgh";
+        let headers = b"\0\0\x01\x01\x05\0\0\0\x01\x82";
+        let all = [&ack[..], ping, headers].concat();
+        assert_eq!(before_headers(&all), ack.len() + ping.len());
+        assert_eq!(before_headers(ack), ack.len());
         // One which is not all there yet is left to the frontend.
-        assert!(!told_to_go(&goaway(0)[..20]));
+        assert_eq!(before_headers(&ping[..12]), 12);
     }
 }
