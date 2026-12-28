@@ -20,9 +20,7 @@ fn main() {
         if flags.contains('a') {
             let r = re.unwrap();
             let mut out = Vec::new();
-            if r.unrunnable() {
-                println!("unrunnable");
-            } else {
+            {
                 let utf = pattern.starts_with(b"(*UTF)");
                 for c in 0..if utf { 0x110000 } else { 256 } {
                     let text = if utf {
@@ -44,7 +42,6 @@ fn main() {
         }
         let answer = match re {
             Err(_) => "invalid".to_string(),
-            Ok(r) if r.unrunnable() => "unrunnable".to_string(),
             Ok(r) => w
                 .map(|s| {
                     let (inside, s) = match s.strip_prefix('^') {

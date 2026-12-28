@@ -194,18 +194,23 @@ impl Compiler<'_> {
     fn literal(&mut self, c: u32, caseless: bool, branch: &mut Branch) {
         let wide = self.mode.utf || self.mode.ucp;
         let chars = if caseless { self.cases(c) } else { vec![c] };
-        let mut set = set::empty();
-        for &o in &chars {
-            set.union(&set::one(o));
-        }
         let many = chars.len() > 2;
-        self.one(
-            &set,
-            Atom::Char {
-                cases: chars.into(),
-                caseless,
-            },
-        );
+        if let Some(kept) = Single::kept(&chars, caseless) {
+            self.singles.push(kept);
+            self.ops.push(Op::One(length(self.singles.len() - 1)));
+        } else {
+            let mut set = set::empty();
+            for &o in &chars {
+                set.union(&set::one(o));
+            }
+            self.one(
+                &set,
+                Atom::Char {
+                    cases: chars.into(),
+                    caseless,
+                },
+            );
+        }
         if many && wide {
             // `OP_PROP` with `PT_CLIST`.
             if branch.first.flags == UNSET {

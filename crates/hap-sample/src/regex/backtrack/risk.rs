@@ -5,18 +5,19 @@
 use super::{Greed, KetKind, NONE, Op, Program};
 
 /// Estimated frames from which on a limit of ten million counts, with a margin.
-const MANY: u64 = 1 << 21;
+const MANY: u64 = 1 << 22;
 
-/// With choices inside a repeated group the frames grow with a power of the
-/// length. Below this they stay far from the limits.
-const SHORT: usize = 20;
-
-/// The places of a program where more than one way can be taken.
+/// The places of a program where more than one way can be taken, and where a
+/// frame is made.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Choices {
+    /// A repeated group with choices inside, or a call: no bound is tried.
     nested: bool,
     /// How many ways each has; [`NONE`] for as many as the subject is long.
     ways: Vec<u32>,
+    /// The most frames one way through the pattern makes: a group and a verb
+    /// make one each, whether there is a choice or not.
+    frames: u32,
 }
 
 impl Choices {
@@ -26,7 +27,10 @@ impl Choices {
         let mut open = Vec::new();
         for op in ops {
             match *op {
-                Op::Open(_) => open.push(found.ways.len()),
+                Op::Open(_) => {
+                    open.push(found.ways.len());
+                    found.frames += 1;
+                }
                 Op::Alt { .. } | Op::BraZero { .. } | Op::PossessiveZero => found.ways.push(2),
                 Op::Ket { kind, .. } => {
                     let start = open.pop().unwrap_or_default();
@@ -46,22 +50,29 @@ impl Choices {
                     });
                 }
                 Op::Recurse(_) => found.nested = true,
+                Op::Mark(_) | Op::Commit(_) | Op::Prune(_) | Op::Skip(_) | Op::Then(_) => {
+                    found.frames += 1;
+                }
                 _ => {}
             }
         }
+        found.frames = found
+            .frames
+            .saturating_add(u32::try_from(found.ways.len()).unwrap_or(NONE));
         found
     }
 
     fn reach(&self, length: usize) -> bool {
         if self.nested {
-            return length >= SHORT;
+            return true;
         }
         let length = u64::try_from(length).unwrap_or(u64::MAX).saturating_add(1);
-        let mut frames = 1u64;
-        self.ways.iter().any(|&ways| {
-            frames = frames.saturating_mul(u64::from(ways).min(length));
-            frames >= MANY
-        })
+        let mut frames = u64::from(self.frames);
+        frames >= MANY
+            || self.ways.iter().any(|&ways| {
+                frames = frames.saturating_mul(u64::from(ways).min(length));
+                frames >= MANY
+            })
     }
 }
 

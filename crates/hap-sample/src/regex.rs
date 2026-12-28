@@ -283,7 +283,7 @@ impl Regex {
         let Some(program) = &self.backtracking else {
             return self.linear(false).is_some_and(|l| l.is_match(text));
         };
-        if let Some(found) = program.try_find(text, false, backtrack::BUDGET) {
+        if let Some(found) = program.try_find(text, false, backtrack::budget(text.len())) {
             return found.is_some();
         }
         match self.linear(false) {
@@ -312,7 +312,7 @@ impl Regex {
         let Some(program) = &self.backtracking else {
             return self.linear(not_bol)?.captures(text);
         };
-        if let Some(found) = program.try_find(text, not_bol, backtrack::BUDGET) {
+        if let Some(found) = program.try_find(text, not_bol, backtrack::budget(text.len())) {
             return found.map(|found| captured(&found));
         }
         if self.own_captures {

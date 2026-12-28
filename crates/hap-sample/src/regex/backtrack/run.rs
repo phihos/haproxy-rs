@@ -36,9 +36,12 @@ impl Matched {
     }
 }
 
-/// What a [`Program::try_find`] takes at most: the places a match is tried at,
-/// the frames made and an eighth of what repeats take.
-pub(in super::super) const BUDGET: u64 = 128;
+/// The work a [`Program::try_find`] may do on `length` bytes: the places a
+/// match is tried at, the frames made and an eighth of what repeats take. A
+/// search which goes through the subject once or so stays below.
+pub(in super::super) fn budget(length: usize) -> u64 {
+    128 + length as u64
+}
 
 /// A limit was hit, or a call which would never end: the whole match fails.
 struct Abort;

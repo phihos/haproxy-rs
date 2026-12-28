@@ -23,7 +23,7 @@ use regex_syntax::hir::ClassUnicode;
 use super::parse::Newline;
 
 pub(super) use compile::compile;
-pub(super) use run::{BUDGET, Matched};
+pub(super) use run::{Matched, budget};
 
 /// No group, list or name.
 const NONE: u32 = u32::MAX;
@@ -153,17 +153,29 @@ struct Single {
 static CHARACTERS: [OnceLock<Arc<Single>>; 512] = [const { OnceLock::new() }; 512];
 
 impl Single {
+    /// Where the character of `cases` is kept, if it is.
+    fn place(cases: &[u32], caseless: bool) -> Option<&'static OnceLock<Arc<Single>>> {
+        let &first @ 0..=255 = cases.first()? else {
+            return None;
+        };
+        CHARACTERS.get(first as usize * 2 + usize::from(caseless))
+    }
+
+    /// The character of `cases` as an earlier pattern made it.
+    fn kept(cases: &[u32], caseless: bool) -> Option<Arc<Single>> {
+        let kept = Single::place(cases, caseless)?.get()?;
+        matches!(&kept.atom, Atom::Char { cases: other, .. } if **other == *cases)
+            .then(|| Arc::clone(kept))
+    }
+
     fn shared(self) -> Arc<Single> {
         if let Atom::Char { cases, caseless } = &self.atom
             && self.set.high.is_empty()
-            && let Some(&first @ 0..=255) = cases.first()
-            && let Some(place) = CHARACTERS.get(first as usize * 2 + usize::from(*caseless))
+            && let Some(place) = Single::place(cases, *caseless)
         {
-            let kept = place.get_or_init(|| Arc::new(self.clone()));
-            if kept.set.low == self.set.low
-                && matches!(&kept.atom, Atom::Char { cases: other, .. } if other == cases)
-            {
-                return Arc::clone(kept);
+            place.get_or_init(|| Arc::new(self.clone()));
+            if let Some(kept) = Single::kept(cases, *caseless) {
+                return kept;
             }
         }
         Arc::new(self)

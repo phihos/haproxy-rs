@@ -2,9 +2,8 @@
 """Random regular expressions and subjects: what pcre2_match() of the system's
 libpcre2 answers (the reference links the same) against hap-sample's Regex.
 
-diff.py SEED SECONDS DIR [show]    DIR is a directory of your own for the build.
-Prints counts and the smallest case of each way of differing; `show` adds some
-patterns which are valid and cannot run."""
+diff.py SEED SECONDS DIR    DIR is a directory of your own for the build.
+Prints counts and the smallest case of each way of differing."""
 import os
 import resource
 import shutil
@@ -212,7 +211,6 @@ def main():
     seed, seconds = int(sys.argv[1]), float(sys.argv[2])
     D = os.path.abspath(sys.argv[3])
     exe = build(D)
-    show = len(sys.argv) > 4
     r = random.Random(seed)
     p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     stats = collections.Counter()
@@ -255,10 +253,6 @@ def main():
         stats['patterns'] += 1
         if line == 'invalid':
             stats['ours invalid'] += 1
-        elif line == 'unrunnable':
-            stats['unrunnable'] += 1
-            if show and len(pat) < 24:
-                found.setdefault(('unrunnable', len(found)), (len(pat), pat, flags))
         else:
             began = time.time()
             for (t, nb), mine in zip(subjects, line.split(' ')):
