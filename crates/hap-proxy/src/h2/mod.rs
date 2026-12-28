@@ -312,8 +312,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     link.borrow_mut().writing = output.len();
     let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
     // C looks at a soft stop when it wakes the connection for it, and at each
-    // event of the connection.
+    // event of the connection. It wakes once, as the process begins to stop:
+    // with `grace` no proxy is stopped yet then.
     let mut looks = true;
+    let mut woken_for_stop = shared.stopping();
     if mute {
         flush_counts(&shared, session.frontend, &link);
         let _ = reader.read(&mut [0; 1]).await;
@@ -511,7 +513,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 // The channel goes with the process.
                 Event::Stopping(open) => {
                     watching = open;
-                    looks = true;
+                    looks |= !(woken_for_stop && shared.stopping());
+                    woken_for_stop = shared.stopping();
                 }
                 // What has arrived is still read and dealt with.
                 Event::Wrote(0) => {

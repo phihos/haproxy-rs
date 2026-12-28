@@ -113,6 +113,9 @@ pub struct Receiver {
     /// The socket was handed down by the parent (`fd@`, `sockpair@`), which
     /// may still use it: it is never suspended (`RX_F_INHERITED_SOCK`).
     pub(crate) inherited: bool,
+    /// The parent handed it down, or a copy of such a one: the parent passes
+    /// it on itself (`FD_EXPORTED` is not set).
+    from_parent: bool,
 }
 
 /// What suspending a receiver came to.
@@ -132,6 +135,7 @@ impl Receiver {
             endpoint: endpoint.clone(),
             options: Arc::default(),
             inherited,
+            from_parent: inherited,
         }
     }
 
@@ -139,20 +143,21 @@ impl Receiver {
     /// process's own, to be suspended and passed on like one it bound.
     pub fn transferred(mut self) -> Receiver {
         self.inherited = false;
+        self.from_parent = false;
         self
     }
 
     /// Another listener on the same socket, for another thread group, which
-    /// leaves suspending it and passing it on to this one (`RX_F_MUST_DUP`).
+    /// leaves suspending it to this one (`RX_F_MUST_DUP`). Both are passed on.
     pub fn duplicate(&self) -> std::io::Result<Receiver> {
         let mut other = self.try_clone()?;
         other.inherited = true;
         Ok(other)
     }
 
-    /// Whether the parent handed its socket down.
-    pub fn is_inherited(&self) -> bool {
-        self.inherited
+    /// Whether `_getsocks` passes its socket on.
+    pub fn is_exported(&self) -> bool {
+        !self.from_parent
     }
 
     /// Where it listens.
@@ -210,6 +215,7 @@ impl Receiver {
             endpoint: self.endpoint.clone(),
             options: self.options.clone(),
             inherited: self.inherited,
+            from_parent: self.from_parent,
         })
     }
 }

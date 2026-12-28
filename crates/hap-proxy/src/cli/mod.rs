@@ -419,18 +419,20 @@ async fn flush<W: AsyncWrite + Unpin>(
 /// it, as C's does.
 fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
     static SENT: AtomicBool = AtomicBool::new(false);
-    let sockets: Vec<_> = shared
+    let mut sockets: Vec<_> = shared
         .listeners
         .iter()
         .filter_map(|listener| {
             let socket = listener.socket.lock();
             // What the parent handed down is passed on by the parent.
-            let receiver = socket.as_ref().filter(|r| !r.is_inherited())?;
+            let receiver = socket.as_ref().filter(|r| r.is_exported())?;
             // C knows the names of pure stream listeners only.
             let options = (!listener.endpoint.datagram).then(|| receiver.options());
-            Some((receiver.try_clone().ok()?, options))
+            Some((receiver.as_raw_fd(), receiver.try_clone().ok()?, options))
         })
         .collect();
+    // In the order of the descriptors, as C walks its table.
+    sockets.sort_by_key(|&(fd, ..)| fd);
     let warn = |message: &str| {
         crate::usermsgs::say("WARNING", b"", message.as_bytes(), shared.quiet);
     };
@@ -445,7 +447,7 @@ fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
     }
     let borrowed: Vec<_> = sockets
         .iter()
-        .map(|(receiver, options)| {
+        .map(|(_, receiver, options)| {
             let options = options.as_deref();
             let netns = options.and_then(|o| o.netns.as_deref());
             let interface = options.and_then(|o| o.interface.as_deref());

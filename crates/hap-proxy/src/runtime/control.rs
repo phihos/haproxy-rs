@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use hap_config::proxy::{Caps, Mode};
 use hap_net::{ErrorFlags, Suspended};
 
+use super::counters::LIMITED_BY_ROOM;
 use super::{Shared, State, Status};
 use crate::{Owner, log, usermsgs};
 
@@ -422,6 +423,8 @@ pub(crate) fn resume_listener(shared: &Shared, at: usize) -> bool {
         return false;
     }
     listener.suspended.store(false, Ordering::Release);
+    // It is ready or full, no longer `LI_LIMITED`, until it is asked again.
+    listener.counters.lock().limited &= !LIMITED_BY_ROOM;
     let member = member_of(listener.owner);
     let none = listeners_of(shared, member).all(|at| !is_suspended(shared, at));
     if none && is_paused(shared, member) {
@@ -434,7 +437,7 @@ pub(crate) fn resume_listener(shared: &Shared, at: usize) -> bool {
 /// The listeners as C's protocols hold them: one protocol after another, in the
 /// order it registers them.
 fn by_protocol(shared: &Shared) -> Vec<usize> {
-    const ORDER: [&str; 11] = [
+    const ORDER: [&str; 16] = [
         "quic6",
         "quic4",
         "rev",
@@ -446,6 +449,11 @@ fn by_protocol(shared: &Shared) -> Vec<usize> {
         "abns_stream",
         "unix_stream",
         "sockpair",
+        "udp6",
+        "udp4",
+        "abnsz_dgram",
+        "abns_dgram",
+        "uxdg",
     ];
     let mut all: Vec<usize> = (0..shared.listeners.len()).collect();
     all.sort_by_key(|&at| {
@@ -523,11 +531,14 @@ pub(crate) fn stop_now(shared: &Shared) {
     let forwards = (0..shared.logs.forward_sections.len()).map(Member::Forward);
     let mut members = members(shared);
     members.extend(forwards.filter(|&m| listeners_of(shared, m).next().is_some()));
+    let bound = by_protocol(shared);
     let mut order: Vec<(usize, Member)> = members
         .iter()
         .map(|&member| {
-            let last = listeners_of(shared, member).last();
-            (last.unwrap_or(shared.listeners.len()), member)
+            let last = bound
+                .iter()
+                .rposition(|&at| member_of(shared.listeners[at].owner) == member);
+            (last.unwrap_or(bound.len()), member)
         })
         .collect();
     order.sort_by_key(|&(last, _)| last);

@@ -193,8 +193,15 @@ impl ListenerState {
     /// The name of its protocol.
     pub fn protocol(&self) -> &'static str {
         let datagram = self.endpoint.datagram;
+        // Those of `dgram-bind`; the other datagrams are QUIC's.
+        let plain = matches!(self.owner, Owner::Forward { .. });
         let mptcp = self.endpoint.mptcp;
         match self.endpoint.address {
+            Address::V4(_) if datagram && plain => "udp4",
+            Address::V6(_) if datagram && plain => "udp6",
+            Address::Abns(_) if datagram => "abns_dgram",
+            Address::Abnsz(_) if datagram => "abnsz_dgram",
+            Address::Unix(_) if datagram => "uxdg",
             Address::V4(_) if datagram => "quic4",
             Address::V6(_) if datagram => "quic6",
             Address::V4(_) if mptcp => "mptcpv4",

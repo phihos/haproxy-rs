@@ -510,8 +510,10 @@ fn algorithm(balance: &Balance) -> &'static str {
     }
 }
 
-fn frontend_status(state: &ProxyState) -> &'static str {
+/// The soft stop flags every proxy as stopped (`PR_FL_STOPPED`).
+fn frontend_status(shared: &Shared, state: &ProxyState) -> &'static str {
     match state.status() {
+        _ if shared.stops_proxies() => "STOP",
         Status::Open => "OPEN",
         Status::Paused => "PAUSED",
         Status::Stopped => "STOP",
@@ -538,7 +540,10 @@ fn frontend_line(shared: &Shared, at: usize, now: u64, only: Option<usize>) -> L
         px::SLIM,
         Field::u32(LIMIT, shared.frontend_limit(at).into()),
     );
-    line.set(px::STATUS, Field::str(STATUS, frontend_status(state)));
+    line.set(
+        px::STATUS,
+        Field::str(STATUS, frontend_status(shared, state)),
+    );
     let limit = proxy.connections.session_rate_limit;
     line.set(px::RATE_LIM, Field::u32(LIMIT, limit.into()));
     line.set(px::RATE_MAX, Field::u32(MAXIMUM, c.session_rate.max));

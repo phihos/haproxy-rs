@@ -55,8 +55,8 @@ struct Listener {
     shares: Option<usize>,
     /// Its address has a listener before this one.
     further: bool,
-    /// C makes this many more listeners of a `udp@` or `rhttp@` address,
-    /// for its shards and thread groups. Here one socket serves them.
+    /// C makes this many more listeners of a `rhttp@` address, for its shards
+    /// and thread groups. Here one serves them.
     clones: usize,
     /// What `bind rhttp@` finds of its server.
     reverse: Option<Status>,
@@ -170,9 +170,7 @@ fn add(
                 ),
             };
             let mut members: Vec<Option<Member>> = Vec::new();
-            // Datagram listeners other than QUIC's are one to an address here.
-            let quic = matches!(protocol, Protocol::Quic4 | Protocol::Quic6);
-            if (!endpoint.datagram || quic) && protocol != Protocol::Rhttp {
+            if protocol != Protocol::Rhttp {
                 let made = line_listeners(line, protocol, global);
                 members = made.into_iter().map(Some).collect();
             }
@@ -314,8 +312,11 @@ fn rank(protocol: Protocol) -> (u8, &'static str) {
         Protocol::AbnsStream => (8, "abns_stream"),
         Protocol::UnixStream => (9, "unix_stream"),
         Protocol::Sockpair => (10, "sockpair"),
-        // Stats sockets are streams.
-        _ => (11, "stream"),
+        Protocol::Udp6 => (11, "udp6"),
+        Protocol::Udp4 => (12, "udp4"),
+        Protocol::AbnszDgram => (13, "abnsz_dgram"),
+        Protocol::AbnsDgram => (14, "abns_dgram"),
+        Protocol::UnixDgram => (15, "uxdg"),
     }
 }
 

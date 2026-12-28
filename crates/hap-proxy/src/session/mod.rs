@@ -355,7 +355,7 @@ async fn read_request(
     // been decided. C wakes once those which are idle as it stops: one which
     // becomes idle later is kept as any other (`h1_process`).
     let mut leave_by = None;
-    let mut looked = shared.stops_proxies();
+    let mut looked = shared.stopping();
     loop {
         // The preface of HTTP/2 may come where a request would.
         let preface = if message.is_empty() {
@@ -428,13 +428,15 @@ async fn read_request(
         // `option idle-close-on-response` leaves that to the next response.
         // With `close-spread-time` it takes them one by one.
         state.borrow_and_update();
-        if waiting && closes_idle && !looked && shared.stops_proxies() {
+        if waiting && closes_idle && !looked && shared.stopping() {
             looked = true;
-            if shared.closes_now() {
+            // With `grace` no proxy is stopped as C looks, so nothing goes.
+            if !shared.stops_proxies() {
+            } else if shared.closes_now() {
                 return Request::Gone;
             }
             let end = shared.close_spread_end.lock().map(Instant::from_std);
-            leave_by = end.map(|end| {
+            leave_by = end.filter(|_| shared.stops_proxies()).map(|end| {
                 let now = Instant::now();
                 now + h2::within(end.saturating_duration_since(now))
             });

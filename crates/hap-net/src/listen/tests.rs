@@ -196,3 +196,16 @@ fn a_socket_which_cannot_be_had_twice_is_named() {
         "cannot dup() receiving socket (Too many open files) for [127.0.0.1:19006]"
     );
 }
+
+#[test]
+fn copies_for_thread_groups_are_passed_on_unless_the_parent_does() {
+    let (_, bound) = bind_receiver(&inet(0), None, &options());
+    let bound = bound.expect("bound");
+    assert!(bound.duplicate().expect("copy").is_exported());
+    let parent = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = parent.local_addr().expect("address").port();
+    let (_, handed) = bind_receiver(&inet(port), Some(parent.into()), &options());
+    let handed = handed.expect("taken");
+    assert!(!handed.duplicate().expect("copy").is_exported());
+    assert!(handed.transferred().is_exported());
+}

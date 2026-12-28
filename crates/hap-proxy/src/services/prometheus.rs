@@ -18,7 +18,7 @@ use crate::cli::stats::columns::{BE, FE, LI, PROXY, SV, inf, px};
 use crate::cli::stats::proxy::{self, EXTRA, Side};
 use crate::cli::stats::{self, Field, Value};
 use crate::http_rules::Target;
-use crate::runtime::{Shared, Status};
+use crate::runtime::Shared;
 use crate::server::state::{self, Operational};
 use crate::service::{Io, Service, Step};
 use query::{BadRequest, Module, Query};
@@ -753,7 +753,7 @@ impl Line<'_> {
                 Values::states(&LISTENER_STATES, if full { 2 } else { 1 })
             }
             Side::Frontend if self.column == px::STATUS => {
-                let stopped = self.shared.states[self.at].status() == Status::Stopped;
+                let stopped = self.shared.closing(self.at);
                 Values::states(&UP_DOWN, usize::from(!stopped))
             }
             Side::Frontend | Side::Listener(_) => self.raw(),
