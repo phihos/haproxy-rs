@@ -1,6 +1,7 @@
 # Peers which never read, while others come and go: the server's VmRSS over time. never.py [SECONDS [CONNS]]
 # CONNS connections each ask for 20 bodies of 1 MB and then goes silent (`mute`: nothing is
 # acknowledged) or acknowledges and gives no more credit (`credit`).
+# EXTRA=lines of `global`, WARM=seconds to wait after the start.
 import os, sys, time, resource, subprocess
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,7 +45,8 @@ try:
     for kind in os.environ.get("KINDS", "mute,credit").split(","):
         for i, name in enumerate(os.environ.get("NAMES", "ref,ours").split(",")):
             port = B + 1 + i
-            cfg = common.server_cfg(port, B, "  nbthread 1", "", "").replace("timeout client 5s", "timeout client 60s")
+            extra = "  nbthread 1\n" + os.environ.get("EXTRA", "")
+            cfg = common.server_cfg(port, B, extra, "", "").replace("timeout client 5s", "timeout client 60s")
             srv = common.start(probe.BINS[name], cfg.replace("log stdout format raw local0", "no log"), f"{name}-never")
             try:
                 time.sleep(float(os.environ.get("WARM", "0.5")))

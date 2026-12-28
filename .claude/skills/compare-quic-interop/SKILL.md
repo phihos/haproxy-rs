@@ -163,7 +163,11 @@ Reading `early_back.py` differences:
   change is seen in the tree it moved. `callgrind_annotate --tree=both PREFIX.high` names callers, memcpy's and
   realloc's above all. A quick build for it takes 3 minutes after an edit of hap-quic or `quic/`.
 - `runtime/loss.py BIN SEED [retry]`: the runtime's listener under loss (the driver above tests hap-quic only).
-- massif and dhat give no output under haproxy here ("can not open xtree output file"), also not by way of vgdb.
+- Heap by place: massif needs `chroot /` in `global` (else "can not open xtree output file") and symbols. A wrapper
+  script as `OURS` which execs `valgrind --tool=massif --massif-out-file=F binary "$@"`, then `EXTRA='  chroot /
+  warn-blocked-traffic-after 1000ms' WARM=20 NAMES=ours STREAMS=1|20 never.py 2 20` and `runtime/heap.py F`.
+- `-Zprint-type-sizes` (what a task's future holds): `RUSTC_BOOTSTRAP=1 cargo rustc --profile quick -p hap-proxy
+  --lib -- -Zprint-type-sizes`. It builds every dependency anew, in 6 minutes.
 - `runtime/qmux_pairs.py` with our proxy as the client of the reference hangs in one run of five (not from your
   change): run it several times before reading a timeout.
 
