@@ -304,7 +304,7 @@ fn namespaces() {
 fn trace_statements() {
     let parser = accepted(
         "traces\n trace all sink mine\n trace h1 level data verbosity quiet lock h1s\n \
-         trace qmux event -any\n trace h2 start rx_data\n",
+         trace qmux event -any\n trace h1 start rx_data\n",
     );
     let traces = &parser.sections.traces;
     let mine = traces.settings[0].sink.expect("a sink");
