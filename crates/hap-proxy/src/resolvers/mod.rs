@@ -515,7 +515,12 @@ const WARNING: u8 = 4;
 /// What the line of the name server `at` asks of its connections. A line with
 /// `ssl` whose client the start has not made is not connected to at all, and
 /// neither is one whose `source` takes its address from a client.
-fn dialed(shared: &Arc<Shared>, at: (usize, usize), server: &Server) -> Option<Secured> {
+fn dialed(
+    shared: &Arc<Shared>,
+    at: (usize, usize),
+    server: &Server,
+    timeout: u32,
+) -> Option<Secured> {
     let settings = &server.settings;
     let tls = match settings.ssl.enabled {
         1 => Some(shared.tls.resolvers.of_traffic(at.0, at.1)?),
@@ -551,8 +556,8 @@ fn dialed(shared: &Arc<Shared>, at: (usize, usize), server: &Server) -> Option<S
         let server = server.clone();
         move |local, peer| {
             Some(Told {
-                header: context::proxy_header(&shared, &server, local, peer)?,
-                name: context::server_name(&shared, &server, local, peer),
+                header: context::proxy_header(&shared, &server, timeout, local, peer)?,
+                name: context::server_name(&shared, &server, timeout, local, peer),
             })
         }
     };
@@ -589,7 +594,7 @@ async fn run(shared: Arc<Shared>, section: usize) {
         .filter(|(_, endpoints)| endpoints.stream.is_some())
         .map(|(number, endpoints)| {
             let server = endpoints.asked.as_deref()?;
-            Some(dialed(&shared, (section, number), server))
+            Some(dialed(&shared, (section, number), server, connect))
         });
     let net = Rc::new(Net::new(
         &this.endpoints,

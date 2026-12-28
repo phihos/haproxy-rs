@@ -6,10 +6,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use hap_config::proxy::server::{ProxyProtocol, Server};
+use hap_core::term_events::TermLog;
 use hap_net::{ProxyV2, SslTlv, make_proxy_v1, make_proxy_v2};
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, Timing};
 use hap_sample::vars::{VarLimits, VarScopes};
-use hap_sample::{Context, LocalTime, Names, SmpType, opt};
+use hap_sample::{Buffer, Context, Direction, LocalTime, Measure, Names, ProxyValue, SmpType, opt};
 use hap_stick::Table;
 
 use crate::runtime::{Shared, current_thread};
@@ -20,6 +21,8 @@ const PROXY_ID: i64 = -1;
 struct Alone<'a> {
     shared: &'a Shared,
     server: &'a Server,
+    /// `timeout resolve`, which the proxy of the section connects within.
+    timeout: u32,
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
 }
@@ -96,6 +99,84 @@ impl Context for Alone<'_> {
         f(&mut scopes, &self.shared.var_limits);
     }
 
+    /// Of the task and of the connection nothing has passed yet.
+    fn measure(&self, what: Measure) -> Option<i64> {
+        match what {
+            Measure::CpuCalls => Some(1),
+            Measure::CpuTime
+            | Measure::Latency
+            | Measure::RequestBytesIn
+            | Measure::RequestBytesOut
+            | Measure::ResponseBytesIn
+            | Measure::ResponseBytesOut => Some(0),
+            _ => self.shared.measure(what),
+        }
+    }
+
+    /// The section's proxy has a `timeout resolve`, one retry and no other
+    /// timeout.
+    fn proxy_value(&self, name: &[u8], what: ProxyValue) -> Option<i64> {
+        let value = match what {
+            _ if !name.is_empty() => return None,
+            ProxyValue::ConnectTimeout => self.timeout.into(),
+            ProxyValue::MaxRetries => 1,
+            ProxyValue::QueueTimeout
+            | ProxyValue::ServerTimeout
+            | ProxyValue::BackendTarpitTimeout
+            | ProxyValue::TunnelTimeout
+            | ProxyValue::ClientTimeout
+            | ProxyValue::FrontendTarpitTimeout => 0,
+            _ => return None,
+        };
+        Some(value)
+    }
+
+    /// Those of the stream, which has set none.
+    fn current_timeout(&self, _what: ProxyValue) -> Option<i64> {
+        Some(0)
+    }
+
+    fn retries(&self) -> Option<(i64, i64)> {
+        Some((1, 0))
+    }
+
+    fn priority(&self) -> Option<(i64, i64)> {
+        Some((0, 0))
+    }
+
+    fn buffer(&self, _direction: Direction) -> Option<Buffer<'_>> {
+        Some(Buffer::Raw {
+            data: &[],
+            size: self.bufsize(),
+            limit: self.bufsize(),
+            open: true,
+        })
+    }
+
+    fn htx_stream(&self) -> Option<bool> {
+        Some(false)
+    }
+
+    fn stream_abort(&self, _server: bool) -> Option<Option<u64>> {
+        Some(None)
+    }
+
+    fn process_uuid(&self, master: bool) -> Option<&[u8]> {
+        if master {
+            return self.shared.master_id.as_deref();
+        }
+        Some(&self.shared.worker_id[..])
+    }
+
+    fn term_events(&self) -> Option<[Option<TermLog>; 7]> {
+        let empty = Some(TermLog::default());
+        Some([None, None, empty, empty, empty, empty, empty])
+    }
+
+    fn termination_state(&self) -> Option<[u8; 2]> {
+        Some(*b"--")
+    }
+
     fn as_log(&mut self) -> Option<&mut dyn LogContext> {
         Some(self)
     }
@@ -136,6 +217,7 @@ impl LogContext for Alone<'_> {
 pub(super) fn server_name(
     shared: &Shared,
     server: &Server,
+    timeout: u32,
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
 ) -> Option<Vec<u8>> {
@@ -143,6 +225,7 @@ pub(super) fn server_name(
     let mut context = Alone {
         shared,
         server,
+        timeout,
         local,
         peer,
     };
@@ -155,6 +238,7 @@ pub(super) fn server_name(
 pub(super) fn proxy_header(
     shared: &Shared,
     server: &Server,
+    timeout: u32,
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
 ) -> Option<Vec<u8>> {
@@ -169,6 +253,7 @@ pub(super) fn proxy_header(
     let mut context = Alone {
         shared,
         server,
+        timeout,
         local,
         peer,
     };

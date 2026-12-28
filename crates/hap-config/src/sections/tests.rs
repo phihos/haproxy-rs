@@ -455,8 +455,8 @@ fn what_a_nameserver_line_asks_of_its_connections() {
         ("proto h2", "server proto h2 on a nameserver"),
         ("ssl verify none sni so_name", "sni so_name on a nameserver"),
         (
-            "send-proxy-v2 set-proxy-v2-tlv-fmt(0xe1) %[act_conn]",
-            "set-proxy-v2-tlv-fmt act_conn on a nameserver",
+            "send-proxy-v2 set-proxy-v2-tlv-fmt(0xe1) %[bc_rtt]",
+            "set-proxy-v2-tlv-fmt bc_rtt on a nameserver",
         ),
     ] {
         let settings = line(words);
