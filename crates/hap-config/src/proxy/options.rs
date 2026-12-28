@@ -173,7 +173,8 @@ const OPTIONS3: &[Entry] = &[
 ];
 
 /// Options without an effect that could be told apart here: tuning of the
-/// kernel's sockets and buffers.
+/// kernel's sockets and buffers, and those which only a `log-forward` section
+/// reads.
 const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::SPLICE_RESPONSE)
     .union(Flags::SPLICE_AUTO)
@@ -213,7 +214,10 @@ const NOTHING_TO_SERVE: Flags = Flags::SPLICE_REQUEST
     .union(Flags::DONTLOGNULL)
     .union(Flags::DONTLOG_NORMAL)
     .union(Flags::LOG_SEPARATE_ERRORS)
-    .union(Flags::LOGASAP);
+    .union(Flags::LOGASAP)
+    // of `log-forward`, which reads its own lines
+    .union(Flags::ASSUME_RFC6587_NTF)
+    .union(Flags::DONT_PARSE_LOG);
 
 /// The options `-dK` lists: those of the tables which something serves, and the removed one.
 pub(crate) fn listed() -> impl Iterator<Item = (&'static str, Caps, bool)> {
@@ -602,8 +606,8 @@ fn small_buffers(line: &mut Line, state: Line2) -> Outcome {
     match line.statement.modifier {
         Modifier::Plain => {
             line.proxy.options.on.remove(all);
+            // C saves memory with them and nothing shows it.
             line.proxy.options.on.insert(flags);
-            served_not(line, "use-small-buffers");
         }
         Modifier::No => line.proxy.options.on.remove(flags),
         Modifier::Default => {}
