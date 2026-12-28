@@ -6,7 +6,10 @@
 mod content;
 mod params;
 
+use std::future::{Future, poll_fn};
+use std::pin::pin;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use hap_http::message::{Block, Field, LineFlags, Message, StatusLine};
@@ -21,6 +24,7 @@ use crate::server::millis;
 use crate::session::ClientMux;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 use crate::stream::{Outcome, Stream, class};
+use crate::trace::haterm::{Hs, Received, flag};
 
 use content::Content;
 use params::Params;
@@ -82,6 +86,13 @@ struct Exchange {
     /// The client's side had ended when the stream was made, which C's mux
     /// reports before a delayed response is due.
     left: bool,
+    /// C's stream would now wait to be told of more of the request, which
+    /// only its trace lines show.
+    subscribed: bool,
+    /// The client has reset the connection while more was read.
+    reset: bool,
+    /// More of the request was waited for before the response.
+    drained: bool,
 }
 
 impl Exchange {
@@ -110,10 +121,16 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
         lost: false,
         watches: !matches!(stream.session.mux, ClientMux::H1(before) if before > 0),
         left: stream.has_been_abandoned(),
+        subscribed: false,
+        reset: false,
+        drained: false,
     };
     let Some(line) = stream.request.request_line() else {
         return Outcome::Close;
     };
+    let mut hs = Hs::default();
+    hs.new_stream(&shared);
+    hs.enter(&shared);
     let version = match line.version.as_slice() {
         [_, _, _, _, _, major @ b'1'..=b'3', _, _] => usize::from(major - b'0'),
         _ => 0,
@@ -126,6 +143,8 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
         &mut random,
     );
     let expects = stream.request.find_header(b"expect", None, true).is_some();
+    hs.flags = flags(&params) | if expects { flag::EXPECT } else { 0 };
+    (hs.req_size, hs.to_write) = (params.size, params.to_write);
     stream.front(|counters| counters.requests[version] += 1);
     let now = shared.clock.now();
     stream.frontend(|counters| counters.request_rate.count(now));
@@ -139,6 +158,7 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
             &params,
             &mut exchange,
             (&mut request_message, expects),
+            &mut hs,
             &mut request,
             &mut response,
         )
@@ -146,18 +166,31 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
     };
     drop(request_message);
     match end {
-        End::Done => {}
+        End::Done => hs.over(&shared),
         End::Close => return Outcome::Close,
         End::Abort(connection) => {
+            hs.over(&shared);
             if connection {
                 client.kill();
             }
             return Outcome::Close;
         }
         End::Fail(status) => {
+            if status == 408 {
+                if exchange.subscribed {
+                    hs.enter(&shared);
+                }
+                hs.timed_out(&shared);
+                hs.flags |= flag::CONN_ERROR;
+            }
             if !exchange.started {
+                hs.sent(&shared);
                 respond_error(&stream, client, status, exchange.timeout).await;
             }
+            if status != 408 {
+                hs.waiting(&shared);
+            }
+            hs.over(&shared);
             // C's HTTP/1 mux reads what a request which is too slow still sends, for
             // the client's time, before it closes.
             if status == 408 {
@@ -179,6 +212,83 @@ pub(crate) async fn serve<C: Client>(mut stream: Stream<'_>, client: &mut C) -> 
     } else {
         Outcome::Close
     }
+}
+
+/// The options of the request as `HS_ST_*` has them.
+fn flags(params: &Params) -> u32 {
+    let set = |on, bit| if on { bit } else { 0 };
+    flag::GOT_HDRS
+        | set(params.help, flag::HELP)
+        | set(params.chunked, flag::CHUNKED)
+        | set(params.drain_after, flag::REQ_AFTER_RES)
+        | set(params.random, flag::RANDOM)
+        | set(params.no_cache, flag::NO_CACHE)
+        | set(params.no_splicing, flag::NO_SPLICING)
+        | set(params.etag.is_some(), flag::ETAG)
+        | set(params.quiet, flag::QUIET)
+        | set(params.abort, flag::ABORT)
+        | set(params.abort_connection, flag::ABORT_CONN)
+}
+
+/// Reads more of the request in what would be a turn of C's stream, whose
+/// lines it writes.
+async fn turn<Q: Request>(
+    stream: &Stream<'_>,
+    request: &mut Q,
+    exchange: &mut Exchange,
+    hs: &mut Hs,
+) -> Result<(), End> {
+    let shared = &stream.shared;
+    if !shared.logs.trace.on(crate::trace::haterm::SOURCE) {
+        return read(stream, request, exchange).await;
+    }
+    let subscribed = exchange.subscribed;
+    if !subscribed {
+        hs.receiving(shared);
+    }
+    let before = exchange.body;
+    let result = {
+        let mut reading = pin!(read(stream, request, exchange));
+        let now = poll_fn(|cx| Poll::Ready(reading.as_mut().poll(cx))).await;
+        let (waited, result) = match now {
+            Poll::Ready(result) => (false, result),
+            Poll::Pending => {
+                if !subscribed {
+                    hs.received(shared, 0, Received::More);
+                    hs.leave(shared);
+                }
+                (true, reading.await)
+            }
+        };
+        (waited || subscribed, result)
+    };
+    let (woken, result) = result;
+    if exchange.reset {
+        hs.reset(shared);
+        return result;
+    }
+    if woken && !matches!(result, Err(End::Fail(408))) {
+        hs.io_cb(shared);
+        hs.enter(shared);
+        hs.must_drain(shared);
+        hs.receiving(shared);
+    }
+    let more = exchange.body - before;
+    match &result {
+        Ok(()) if exchange.ended.is_some() => {
+            hs.received(shared, more, Received::All);
+            exchange.subscribed = false;
+        }
+        Ok(()) => {
+            hs.received(shared, more, Received::More);
+            hs.leave(shared);
+            exchange.subscribed = true;
+        }
+        // The timer wakes the stream, not the multiplexer.
+        Err(End::Fail(408)) => exchange.subscribed = true,
+        Err(_) => hs.received(shared, more, Received::Failed),
+    }
+    result
 }
 
 /// Request bytes, which count as received from the client and sent to the
@@ -267,7 +377,12 @@ async fn read<Q: Request>(
             }
             Ok(())
         }
-        Err(RequestError::Closed | RequestError::Reset) => Err(End::Fail(400)),
+        Err(RequestError::Closed) => Err(End::Fail(400)),
+        // No answer to who has reset.
+        Err(RequestError::Reset) => {
+            exchange.reset = true;
+            Err(End::Close)
+        }
         Err(RequestError::TimedOut) => Err(End::Fail(408)),
         // C's mux keeps such a request open and the stream goes on without
         // the rest of it.
@@ -309,6 +424,7 @@ async fn run<Q: Request, R: Response>(
     params: &Params,
     exchange: &mut Exchange,
     (head, expects): (&mut Message, bool),
+    hs: &mut Hs,
     request: &mut Q,
     response: &mut R,
 ) -> End {
@@ -324,12 +440,16 @@ async fn run<Q: Request, R: Response>(
         {
             return End::Close;
         }
+        hs.continued(&stream.shared);
         // C's mux sends it before the stream runs again, which may reset.
         yield_now().await;
     }
+    let shared = stream.shared.clone();
     if head.eom() {
         // Within one turn of C's loop its clock stands, and `X-req` says 0.
         exchange.ended = Some(exchange.begun);
+        hs.no_more_data(&shared);
+        hs.flags |= flag::EOM_RCVD;
     } else {
         exchange.body = data_length(head);
     }
@@ -344,10 +464,27 @@ async fn run<Q: Request, R: Response>(
     if exchange.left && !exchange.watches && exchange.ended.is_none() {
         return End::Close;
     }
+    if exchange.ended.is_none() && enough(exchange) {
+        hs.flags |= flag::REQ_AFTER_RES;
+    }
+    hs.must_drain(&shared);
+    let drains = exchange.ended.is_none() && !exchange.lost && !enough(exchange);
+    exchange.drained = drains;
+    if drains {
+        hs.wake_to_drain(&shared);
+        hs.leave(&shared);
+        hs.enter(&shared);
+        hs.must_drain(&shared);
+    }
     while exchange.ended.is_none() && !exchange.lost && !enough(exchange) {
         later = true;
-        if let Err(end) = read(stream, request, exchange).await {
+        if let Err(end) = turn(stream, request, exchange, hs).await {
             return end;
+        }
+        if exchange.ended.is_some() {
+            hs.flags |= flag::EOM_RCVD;
+        } else if enough(exchange) {
+            hs.flags |= flag::REQ_AFTER_RES;
         }
     }
 
@@ -358,6 +495,8 @@ async fn run<Q: Request, R: Response>(
         if exchange.left {
             return End::Close;
         }
+        hs.scheduled(&shared, !drains);
+        hs.leave(&shared);
         // Only once the whole request is in is a client's leaving the end.
         if !exchange.watches || exchange.ended.is_none() {
             sleep(time).await;
@@ -372,8 +511,20 @@ async fn run<Q: Request, R: Response>(
             return End::Fail(408);
         }
         began_waiting = Some(began);
+        hs.enter(&shared);
+        hs.must_drain(&shared);
     }
-    let at_once = match respond(stream, params, exchange, began_waiting, request, response).await {
+    let at_once = match respond(
+        stream,
+        params,
+        exchange,
+        hs,
+        began_waiting,
+        request,
+        response,
+    )
+    .await
+    {
         Ok(at_once) => at_once,
         Err(end) => return end,
     };
@@ -388,9 +539,21 @@ async fn run<Q: Request, R: Response>(
     }
 
     // What is left of the request is read after the response.
+    if exchange.ended.is_none() && !exchange.lost {
+        if hs.flags & flag::REQ_AFTER_RES != 0 {
+            hs.wake_after_response(&shared);
+        }
+        hs.leave(&shared);
+        hs.enter(&shared);
+        hs.must_drain(&shared);
+        exchange.subscribed = false;
+    }
     while exchange.ended.is_none() && !exchange.lost {
-        if let Err(end) = read(stream, request, exchange).await {
+        if let Err(end) = turn(stream, request, exchange, hs).await {
             return end;
+        }
+        if exchange.ended.is_some() {
+            hs.flags |= flag::EOM_RCVD;
         }
     }
     if exchange.lost {
@@ -489,6 +652,7 @@ async fn respond<Q: Request, R: Response>(
     stream: &Stream<'_>,
     params: &Params,
     exchange: &mut Exchange,
+    hs: &mut Hs,
     waited: Option<Instant>,
     request: &mut Q,
     response: &mut R,
@@ -520,6 +684,7 @@ async fn respond<Q: Request, R: Response>(
         }
         message.set_eom();
         count_response(stream, 200);
+        hs.help(&stream.shared);
         return send(stream, response, &mut message, exchange)
             .await
             .map(|()| true)
@@ -544,6 +709,15 @@ async fn respond<Q: Request, R: Response>(
     let mut first = true;
     // A client which leaves ends the response where it stands.
     let watched = exchange.watches && exchange.ended.is_some() && !exchange.left;
+    let shared = &stream.shared;
+    // Whether C would hand the later pieces to the multiplexer.
+    // Whether the head is built in the stream's first turn, which sends
+    // nothing more.
+    let first_turn = waited.is_none() && !exchange.drained;
+    let fast = shared.global.tune.zero_copy_forwarding
+        && !params.chunked
+        && params.piece == 0
+        && params.announced != 0;
     loop {
         // `?p=`: no more than a piece at once.
         let most = match u64::from(params.piece) {
@@ -582,6 +756,19 @@ async fn respond<Q: Request, R: Response>(
                 return Err(End::Close);
             }
             return Err(stuck(request).await);
+        }
+        if first {
+            hs.head(shared, taken, ended);
+            if first_turn && left > 0 {
+                hs.leave(shared);
+            }
+        } else if fast {
+            hs.forwarded(shared, params.to_write, added, ended);
+        } else {
+            hs.piece(shared, taken, ended);
+            if !ended {
+                hs.leave(shared);
+            }
         }
         if watched && !first {
             tokio::select! {
@@ -627,6 +814,7 @@ async fn respond<Q: Request, R: Response>(
         };
         in_a_row += 1;
         if later != 0 {
+            hs.pausing(shared);
             sleep(Duration::from_millis(later.into())).await;
             in_a_row = 0;
         } else if in_a_row == PIECES_IN_A_ROW {

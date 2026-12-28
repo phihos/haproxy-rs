@@ -59,6 +59,8 @@ pub(super) struct Params {
     pub keep_alive: u8,
     pub chunked: bool,
     pub random: bool,
+    /// `?S=0`, which only the trace lines of C show.
+    pub no_splicing: bool,
     pub no_cache: bool,
     pub quiet: bool,
     pub etag: Option<u64>,
@@ -90,6 +92,7 @@ impl Params {
             keep_alive: if version_11 { 5 } else { 0 },
             chunked: false,
             random: false,
+            no_splicing: false,
             no_cache: false,
             quiet: false,
             etag: None,
@@ -246,8 +249,9 @@ pub(super) fn parse(
                     b'C' => p.keep_alive = (p.keep_alive & 4) | 2 | u8::from(result == 0),
                     b'K' => p.keep_alive = (p.keep_alive & 4) | 2 | u8::from(result != 0),
                     b'k' => p.chunked = result > 0,
-                    // `?S=` chooses whether C may splice, which cannot be
-                    // seen from outside.
+                    // `?S=` chooses whether C may splice, which only its
+                    // trace lines show.
+                    b'S' => p.no_splicing = result < 1,
                     b'R' => p.random = result > 0,
                     b'e' => {
                         etag_seed = shifted;

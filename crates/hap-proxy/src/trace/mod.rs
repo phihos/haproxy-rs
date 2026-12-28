@@ -10,6 +10,7 @@ pub(crate) mod applet;
 pub(crate) mod check;
 pub(crate) mod fcgi;
 pub(crate) mod h2;
+pub(crate) mod haterm;
 pub(crate) mod peers;
 pub(crate) mod quic;
 pub(crate) mod session;
@@ -50,6 +51,7 @@ pub(crate) mod source {
     pub const PEERS: usize = 10;
     pub const CHECK: usize = 11;
     pub const SESSION: usize = 15;
+    pub const HATERM: usize = 16;
 }
 
 /// The settings of a source which its description of an object depends on
@@ -376,6 +378,7 @@ mod tests {
             (source::CHECK, "check"),
             (source::APPLET, "applet"),
             (source::SESSION, "session"),
+            (source::HATERM, "haterm"),
         ] {
             assert_eq!(Traces::sources()[at].name, name);
         }
