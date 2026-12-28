@@ -111,6 +111,12 @@ fn existing(shared: &Shared) -> u64 {
         {
             // An HTTP/2 connection without a timeout has none.
             0
+        } else if listener.endpoint.datagram {
+            // A QUIC connection has one for its timers and one for when it
+            // is idle, its multiplexer one for `timeout client` and one which
+            // paces.
+            let pacing = shared.global.quic.fe.pacing;
+            connections * (3 + u64::from(pacing))
         } else {
             connections
         };
