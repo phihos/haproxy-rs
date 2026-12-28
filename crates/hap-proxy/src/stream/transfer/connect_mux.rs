@@ -1,5 +1,6 @@
 //! A request on a stream of a multiplexed server connection, new or shared.
 
+use std::cell::Cell;
 use crate::checks::Observed;
 use crate::server;
 use crate::server::handle::Handle;
@@ -28,9 +29,8 @@ pub(super) async fn opened_stream<C: Client>(
     handle: Handle,
 ) -> Connected {
     if let Handle::Fcgi(request) = &handle {
-        let limit = stream
-            .timeouts
-            .server(&stream.shared.proxies[stream.backend].timeouts);
+        // The values are part of making the connection for C.
+        let limit = stream.timeouts.connect();
         let wait = async {
             match limit {
                 Some(limit) => timeout(limit, request.answered()).await.ok(),
@@ -52,8 +52,7 @@ pub(super) async fn opened_stream<C: Client>(
             }
             None => {
                 drop(handle);
-                stream.end(b"sH");
-                return Connected::Ended(answer(stream, client, Local::Error(504)).await);
+                return connect_failed(stream, client, server::Failure::Timeout).await;
             }
         }
     }
@@ -87,6 +86,8 @@ pub(super) async fn connected_over_quic<C: Client>(
     };
     server::tls::quic_ahead(stream, place.server, &lease.key, &mut tls);
     let ahead = tls.ahead().is_some();
+    let (idle, used) = (Cell::new(false), stream.request.used());
+    let patience = stream.timeouts.client();
     let made = {
         let (mut request, _) = client.split();
         let dial = crate::quic::backend::Dial {
@@ -110,16 +111,19 @@ pub(super) async fn connected_over_quic<C: Client>(
             // abortonclose, which HTTP has unless told otherwise
             () = async {
                 if !expired {
-                    request.gone(None).await;
+                    idle.set(request.gone_or_idle(patience, used, false).await);
                 } else {
                     std::future::pending().await
                 }
             } => Err(server::Failure::Aborted.into()),
         }
     };
-    if expired && !matches!(&made, Err(e) if !matches!(e.failure, server::Failure::Aborted)) {
+    if (expired || idle.get())
+        && !matches!(&made, Err(e) if !matches!(e.failure, server::Failure::Aborted))
+    {
         stream.end(b"cC");
         stream.status = 400;
+        stream.both(|c| c.client_aborts += 1);
         return Connected::Ended(refuse(stream, client, 400).await);
     }
     let (made, error) = match made {
@@ -194,6 +198,8 @@ pub(super) async fn connected_over_qmux<C: Client>(
     let shared = stream.shared.clone();
     let thread = stream.session.thread;
     let probe = transport.probe();
+    let (idle, used) = (Cell::new(false), stream.request.used());
+    let patience = stream.timeouts.client();
     let made = {
         let (mut request, _) = client.split();
         let attempt = async {
@@ -209,9 +215,18 @@ pub(super) async fn connected_over_qmux<C: Client>(
             biased;
             made = attempt => made,
             // abortonclose, which HTTP has unless told otherwise
-            () = request.gone(None) => Err(server::Failure::Aborted),
+            idled = request.gone_or_idle(patience, used, false) => {
+                idle.set(idled);
+                Err(server::Failure::Aborted)
+            }
         }
     };
+    if idle.get() {
+        stream.end(b"cC");
+        stream.status = 400;
+        stream.both(|c| c.client_aborts += 1);
+        return Connected::Ended(refuse(stream, client, 400).await);
+    }
     let made = match made {
         Ok(made) => made,
         Err(failure) => {

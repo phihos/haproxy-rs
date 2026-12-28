@@ -464,8 +464,8 @@ pub(super) async fn connected<C: Client>(
     {
         stream.end(b"cC");
         stream.status = 400;
+        stream.both(|c| c.client_aborts += 1);
         if idle.get() {
-            stream.both(|c| c.client_aborts += 1);
             count_arrived(stream, client).await;
         }
         return Connected::Ended(refuse(stream, client, 400).await);
