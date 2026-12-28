@@ -157,6 +157,16 @@ Reading `early_back.py` differences:
 - `common.py` makes a directory in `/tmp` for each run unless `W` is set (make it first): set `W` to clear up without
   guessing whose a directory is.
 
+- `runtime/onereq.py BIN ret|proxy`: the system calls of one request on a warm connection, the reference's too. One
+  request is a datagram in, one out and the client's acknowledgement 20 ms later, for both.
+- `runtime/inclusive.py PREFIX [PREFIX2]`: inclusive instructions of the dumps `KEEP=PREFIX qcg.py` left, so that a
+  change is seen in the tree it moved. `callgrind_annotate --tree=both PREFIX.high` names callers, memcpy's and
+  realloc's above all. A quick build for it takes 3 minutes after an edit of hap-quic or `quic/`.
+- `runtime/loss.py BIN SEED [retry]`: the runtime's listener under loss (the driver above tests hap-quic only).
+- massif and dhat give no output under haproxy here ("can not open xtree output file"), also not by way of vgdb.
+- `runtime/qmux_pairs.py` with our proxy as the client of the reference hangs in one run of five (not from your
+  change): run it several times before reading a timeout.
+
 ## Speed: `runtime/speed.py`
 
 `speed.py listener|server|h1|ret BIN CONNS REQUESTS RATE SIZE` with release builds; `sample.py` is the profiler (there
