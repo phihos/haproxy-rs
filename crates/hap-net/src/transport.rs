@@ -571,18 +571,6 @@ impl Transport {
         Ok(read)
     }
 
-    /// [`Transport::try_read`] for what nobody looks at. Returns whether it
-    /// brought anything.
-    pub fn try_discard(&mut self) -> bool {
-        const ROOM: usize = 4096;
-        if self.tls.is_some() {
-            return matches!(self.try_read(&mut [0; ROOM]), Ok(1..));
-        }
-        // Not zeroed first: this is once for each connection.
-        let mut room = [std::mem::MaybeUninit::uninit(); ROOM];
-        matches!(self.try_receive(&mut room), Ok(1..))
-    }
-
     /// [`Transport::try_read`] without TLS into memory which need not be
     /// written before.
     fn try_receive(&mut self, room: &mut [std::mem::MaybeUninit<u8>]) -> io::Result<usize> {

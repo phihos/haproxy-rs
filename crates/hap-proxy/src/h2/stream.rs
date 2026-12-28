@@ -11,8 +11,8 @@ use hap_http::h1::Hardening;
 use hap_http::h2::{
     ResponseState, Room, flag, frame_type, response_frames, response_status, trailer_frames,
 };
-use hap_http::method::Method;
 use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
+use hap_http::method::Method;
 use tokio::sync::Notify;
 use tokio::task::yield_now;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -404,7 +404,12 @@ impl Request for H2Request<'_> {
 
     /// C times the client of a stream of HTTP/2 while its request is not
     /// whole and there is room for more of it, from when it was last heard.
-    async fn gone_or_idle(&mut self, limit: Option<Duration>, used: usize, _attached: bool) -> bool {
+    async fn gone_or_idle(
+        &mut self,
+        limit: Option<Duration>,
+        used: usize,
+        _attached: bool,
+    ) -> bool {
         let whole = *self.complete || self.connect || *self.tunnel;
         let Some(limit) = limit.filter(|_| !whole) else {
             self.gone(None).await;
@@ -437,10 +442,7 @@ impl Request for H2Request<'_> {
             }
             if !waits {
                 notify.notified().await;
-            } else if timeout_at(heard + limit, notify.notified())
-                .await
-                .is_err()
-            {
+            } else if timeout_at(heard + limit, notify.notified()).await.is_err() {
                 return true;
             }
         }

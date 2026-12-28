@@ -997,8 +997,7 @@ async fn hold_request<'a, C: Client>(
                 stream.body_sizes[0] = request.body_size();
                 stream.hardening[0] = Some(request.hardening());
                 if !matches!(received, Err(RequestError::Invalid(_))) {
-                    stream.record.bytes_in +=
-                        log::payload(&stream.request).saturating_sub(held);
+                    stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
                 }
                 match received {
                     Ok(()) => {}

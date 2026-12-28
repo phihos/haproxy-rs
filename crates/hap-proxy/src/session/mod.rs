@@ -897,4 +897,3 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     // (C: h1_shutw_conn, no `CO_FL_WANT_DRAIN`).
     let _ = front.writer.shutdown().await;
 }
-

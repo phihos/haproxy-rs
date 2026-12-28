@@ -22,7 +22,7 @@ use tokio::io::{AsyncWriteExt, WriteHalf};
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until};
 
-use super::{rest_of_chunk, Progress, UploadError};
+use super::{Progress, UploadError, rest_of_chunk};
 
 /// Takes what a stream of HTTP/2 has of its request, which the stream has
 /// received although nothing was done with it. Returns the bytes, as logs
@@ -444,7 +444,9 @@ pub(super) async fn send_request(
             } = &mut server
         {
             let mut rest = rest_of_chunk(&mut message, unparsed);
-            progress.received.set(progress.received.get() + log::payload(&rest));
+            progress
+                .received
+                .set(progress.received.get() + log::payload(&rest));
             out.clear();
             let _ = writer.write(exchange, &mut rest, 0, false, &mut out);
             forward_to(server, &out, progress, &mut server_reads).await?;

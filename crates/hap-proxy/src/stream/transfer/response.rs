@@ -33,7 +33,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::failure::retried_status;
-use super::{rest_of_chunk, Progress, ResponseError, Stage};
+use super::{Progress, ResponseError, Stage, rest_of_chunk};
 
 /// Waits for what a filter of the response may be asked again for: the server's bytes or end, the request
 /// being through, or its time. True if the server's time has run out.

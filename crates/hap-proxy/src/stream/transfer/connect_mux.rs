@@ -1,6 +1,5 @@
 //! A request on a stream of a multiplexed server connection, new or shared.
 
-use std::cell::Cell;
 use crate::checks::Observed;
 use crate::server;
 use crate::server::handle::Handle;
@@ -12,6 +11,7 @@ use hap_config::proxy::persistence::Reuse;
 use hap_core::addr::Address;
 use hap_net::{ConnectOptions, ErrorCode, Transport};
 use hap_sample::logformat::LogAddress;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
