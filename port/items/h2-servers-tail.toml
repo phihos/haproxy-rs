@@ -1,0 +1,18 @@
+title = "HTTP/2 to servers: what was never tried"
+status = "ready"
+priority = 11
+depends_on = ["h2-servers-rest", "request-cost"]
+touches = ["crates/hap-proxy/src/h2/backend/", "crates/hap-proxy/src/h2/demux.rs", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/mux_h2.c", "src/connection.c, src/backend.c, src/server.c: connections to servers, their reuse and their end"]
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Left by h2-servers-rest; recipes in compare-http-exchanges and term-events.
+1. Tunnels which the server ends with END_STREAM while the client stays (h2btunnels.py leaves that end out; the coordinator has the script and the note).
+2. Never tried: takeover during a ping (idle_ping.py with more threads); pool-low-conn (h2bconns.py with the setting); servers on unix sockets (the setup gave 503 from both: connect() ENOENT); leak.py for each way of ending; a certificate commit with a stream in flight.
+3. SYN_SENT leftovers after `timeout connect` with aborts (h2bload.py; 1 to 3 of 6,500, C none); the count of open connections after a killed stream which waited; `set-timeout server` during a write which waits; sizes of decompressed chunks; a waiting QUIC connection is closed, not moved, on claim.
+4. term_events and counters: short trailers (in one read e9 and s4 are missing, split C has S2S1s4s1 and counts `eresp`, ours SaS2s1); bad trailers, split: eresp 2 in C, 1 in ours; a request sent again lacks the S7S1 of its second attempt; a deny with body and head in one read S2S8 for ours S8S2; partpost, reqthenbig, reqthenpad; `empty-end` bytes_out 35 and 34 (idle_ping.py, ends.py).
+5. `observe_random 999 --only 110`: C sends RST_STREAM NO_ERROR behind GOAWAY PROTOCOL_ERROR for a private connection before the response (mux_h2.c h2_do_shutw 6214, h2s_send_rst_stream 2704; h2/backend/handle.rs Drop, usable). Allowing it whenever the phase is Error made 9 more cases differ: read the condition, do not guess it by runs.
+6. Request DATA frame sizes: upload-stall, upload-stall-head, upload-big of cases_h2b; `big`, `big-wu`; bwlim and wait-body of cases_h2b_tune.py; `send-proxy` of cases_h2b_more.
+Figures to start from: observe_random --proto h2, 120 cases, C with itself / ours: seed 3317 3 / 7, 9012 1 / 4.
+"""
