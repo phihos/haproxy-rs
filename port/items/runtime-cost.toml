@@ -1,5 +1,5 @@
 title = "What tokio costs, and whether a runtime of our own is worth it"
-status = "active"
+status = "done"
 priority = 2
 depends_on = ["stream-cpu"]
 touches = [".claude/skills/compare-http-exchanges/scripts/"]
