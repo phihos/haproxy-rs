@@ -8,10 +8,15 @@ around `http-request return`; uid: the same with the fetch in `unique-id-format`
 of one program which the other refuses in that place shows as a missing line. Values of the clock, of random numbers
 and of ports always differ; so may TCP_INFO figures such as fc_reordering.
 """
-import concurrent.futures, os, random, re, select, shutil, socket, subprocess, sys, tempfile, time
+import concurrent.futures, ctypes, os, random, re, select, shutil, signal, socket, subprocess, sys, tempfile, time
 
 ARGS = ["", "(x)", "(1)", "(x,1)", "(f)", "(req.x)", "(txn.x)"]
 NOISE = r"(date|pid|uuid|worker|src_port|fc_src_port|dst_port|fc_dst_port|cpu|rand|last_|lat_|master)"
+
+
+def tied():
+    """The proxy ends with the script, also where that is killed: a `timeout` leaves no `finally`."""
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
 
 
 def run(binary, kind, names):
@@ -32,7 +37,7 @@ def run(binary, kind, names):
         for args in ARGS:
             path = f"{d}/c{random.SystemRandom().randrange(1 << 40)}.cfg"
             open(path, "w").write(head + section(0, name + args, 1, 2))
-            if subprocess.run([binary, "-c", "-f", path], capture_output=True, timeout=10).returncode == 0:
+            if subprocess.run([binary, "-c", "-f", path], capture_output=True, timeout=10, preexec_fn=tied).returncode == 0:
                 return name, args
 
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
@@ -55,7 +60,7 @@ def run(binary, kind, names):
     sink.bind(("127.0.0.1", base - 1))
     path = d + "/all.cfg"
     open(path, "w").write(head + "".join(section(i, n + a, base + i, base - 1) for i, (n, a) in enumerate(found)))
-    proc = subprocess.Popen([binary, "-db", "-f", path], stdout=subprocess.DEVNULL, stderr=open(d + "/err", "w"))
+    proc = subprocess.Popen([binary, "-db", "-f", path], stdout=subprocess.DEVNULL, stderr=open(d + "/err", "w"), preexec_fn=tied)
     out = {}
     try:
         time.sleep(1.5)

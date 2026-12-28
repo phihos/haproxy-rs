@@ -8,7 +8,7 @@ A fetch of HTTP in the line of `log-steps accept` makes the transaction and the 
 fetch sees a request; a connection which never gets a stream answers no fetch of a stream. Ports are random: with
 fixed ones a proxy of somebody else's takes a share of the connections and the counters stay 0.
 """
-import concurrent.futures, csv, io, os, random, re, shutil, socket, subprocess, sys, tempfile, time
+import concurrent.futures, csv, ctypes, io, os, random, re, shutil, signal, socket, subprocess, sys, tempfile, time
 
 # Fetches of a response, of the stream, of the connection and of the session; a log format takes no other.
 FETCHES = """method capture.req.method capture.req.uri status server_status txn.status http_first_req
@@ -30,6 +30,11 @@ CLIENTS = {
     "partial": [b"GET / HT"],
 }
 H2 = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + b"\0\0\0\x04\0\0\0\0\0" + b"\0\0\x06\x01\x05\0\0\0\x01\x82\x86\x84\x41\x01a"
+
+
+def tied():
+    """The proxy ends with the script, also where that is killed: a `timeout` leaves no `finally`."""
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
 
 
 def free_port():
@@ -88,7 +93,7 @@ frontend f
     sink = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sink.bind(("127.0.0.1", log_port))
     out = []
-    proc = subprocess.Popen([binary, "-db", "-f", d + "/c.cfg"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    proc = subprocess.Popen([binary, "-db", "-f", d + "/c.cfg"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=tied)
     try:
         for _ in range(200):
             if proc.poll() is not None:
