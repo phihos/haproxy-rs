@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use hap_core::number::strtol;
 use hap_core::units::TimeError;
-use hap_lua::api::{Host, LoadError, PatternError, PatternOp, Settings, States};
+use hap_lua::api::{CertificateUpdate, Host, LoadError, PatternError, PatternOp, Settings, States};
 use hap_sample::SmpType;
 use hap_sample::pattern::{
     File, IndexKind, Map, Match, MatchFlags, Parser, PatternStore, Usage, lookup_name,
@@ -21,6 +21,7 @@ use super::tune::time;
 use super::{Global, KeywordError, KeywordResult, System, alert, too_many};
 use crate::diag::{Diagnostics, Held};
 use crate::parse::{Context, Statement};
+use hap_tls::store::Store;
 
 /// `tune.lua.log.stderr`
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +172,8 @@ pub struct Loader<'a> {
     buffer_size: usize,
     /// The pattern files loaded so far, which `Map.new` adds to.
     patterns: &'a mut PatternStore,
+    /// The certificates read so far, and those `server` lines name, while the configuration is read.
+    certificates: Option<(&'a Store, Vec<&'a [u8]>)>,
 }
 
 impl<'a> Loader<'a> {
@@ -181,6 +184,7 @@ impl<'a> Loader<'a> {
         patterns: &'a mut PatternStore,
     ) -> Loader<'a> {
         Loader {
+            certificates: None,
             patterns,
             diag,
             system,
@@ -209,6 +213,23 @@ impl Loader<'_> {
 }
 
 impl Host for Loader<'_> {
+    /// A file nothing refers to is refused as C refuses it; to replace one needs what is made of the
+    /// certificates only after everything is read.
+    fn set_certificate(&mut self, update: &CertificateUpdate) -> Result<(), Vec<u8>> {
+        if let Some((store, servers)) = &self.certificates {
+            let Some(name) = &update.filename else {
+                return Err(b"No filename specified!".to_vec());
+            };
+            if !store.knows_certificate(name) && !servers.contains(&name.as_slice()) {
+                return Err(
+                    b"Can't replace a certificate which is not referenced by the configuration!"
+                        .to_vec(),
+                );
+            }
+        }
+        Err(b"CertCache.set at this point is not served yet by this implementation".to_vec())
+    }
+
     fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
         lookup_name(self.patterns.files(), name).cloned()
     }
@@ -390,6 +411,10 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
         context.global,
         &mut context.proxies.sample.patterns,
     );
+    // Those of `server` lines are read later, with the other checks of the servers.
+    let servers = context.proxies.list.iter().flat_map(|proxy| &proxy.servers);
+    let servers = servers.filter_map(|server| server.settings.ssl.client_crt.as_deref());
+    loader.certificates = Some((&context.global.tls.store, servers.collect()));
     let loaded = if per_thread {
         states.load_per_thread(words, &mut loader)
     } else {
