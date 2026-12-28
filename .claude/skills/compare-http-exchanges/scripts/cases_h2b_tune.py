@@ -1,4 +1,6 @@
 """What `tune.h2.be.*`, filters and ALPN do in front of an HTTP/2 server: `h2backend.py cases_h2b_tune.py`."""
+import os
+
 from h2backend import *
 
 BIG = b"x" * 40000
@@ -66,3 +68,14 @@ for proto in ("h2", "h1"):
     c("upload-stalls-" + proto, listen=CONFIG if proto == "h2" else CONFIG.replace(" proto h2", ""),
       serve=[[REQ, both(r(), d())]] if proto == "h2" else [[b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"]],
       clients=[[b"POST /p HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\nabc", ("wait", 2.6)]])
+
+# Lua before the server.
+import atexit as _atexit
+import tempfile as _tempfile
+
+LUA = _tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False)
+LUA.write('core.register_action("tag", {"http-req", "http-res"}, function(txn) core.msleep(20) txn:set_var("txn.t", "1") end)\n')
+LUA.close()
+_atexit.register(os.unlink, LUA.name)
+for name, rules in (("lua-req", "    http-request lua.tag\n"), ("lua-res", "    http-response lua.tag\n")):
+    c(name, listen=tuned("lua-load %s" % LUA.name), config=rules, serve=[[REQ, both(r(), d())]])
