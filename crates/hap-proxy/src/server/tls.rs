@@ -6,7 +6,7 @@
 //! C: ssl_sock.c: ssl_sock_prepare_srv_ctx(), ssl_sock_init(),
 //! ssl_sock_handshake(); backend.c: connect_server()
 
-use crate::trace::ssl::{self, event};
+use crate::trace::ssl::{self, event, level};
 use hap_core::slots::Slots;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
@@ -728,6 +728,9 @@ impl Attempt {
         let Some(permit) = self.shared.tls.connections.take() else {
             self.refused = true;
             self.error = ErrorCode::SslTooMany;
+            if self.shared.logs.trace.on(ssl::SOURCE) {
+                self.trace_too_many(transport);
+            }
             return Err(Failure::Refused);
         };
         let mut config = match &self.keys {
@@ -780,7 +783,10 @@ impl Attempt {
             self.connect.failed();
             self.count(None);
             self.error = ErrorCode::SslHandshake;
-            let io = matches!(&error, HandshakeError::Io { .. } | HandshakeError::Closed { .. });
+            let io = matches!(
+                &error,
+                HandshakeError::Io { .. } | HandshakeError::Closed { .. }
+            );
             // What the socket said stands before what TLS would
             // (`conn_set_errno()`).
             if let HandshakeError::Io { error, .. } = &error
@@ -822,6 +828,19 @@ impl Attempt {
         }
     }
 
+    /// `ssl_sock_init()` with no connection left.
+    fn trace_too_many(&self, transport: &Transport) {
+        let function = Some("ssl_sock_init");
+        let conn = self.traced(transport, 0);
+        let at = (event::NEW, "src/ssl_sock.c:6443");
+        ssl::step(&self.shared, conn, at, function, "entering");
+        let events = event::NEW | event::ERR | event::END;
+        let failed = (level::ERROR, events, "src/ssl_sock.c:6486", None);
+        ssl::line(&self.shared, failed, conn, "Too many SSL connections");
+        let at = (events, "src/ssl_sock.c:6587");
+        ssl::step(&self.shared, conn, at, function, "leaving in error");
+    }
+
     /// `ssl_sock_init()` and the first turn of the handshake.
     fn trace_began(&self, transport: &Transport) {
         let function = Some("ssl_sock_init");
@@ -834,7 +853,13 @@ impl Attempt {
         }
         let conn = self.traced(transport, ssl::HANDSHAKING);
         let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
-        ssl::step(&self.shared, conn, at, Some("ssl_sock_handshake"), "entering");
+        ssl::step(
+            &self.shared,
+            conn,
+            at,
+            Some("ssl_sock_handshake"),
+            "entering",
+        );
     }
 
     /// The handshake has waited for the server's answer, after which C
@@ -894,12 +919,15 @@ impl Attempt {
     fn trace_failed(&self, transport: &Transport, io: bool) {
         // A server which has reset the connection without a word is found to
         // be gone before the handshake runs again.
-        let gone = io
-            && self.error != ErrorCode::SslHandshake
-            && self.transcript.received.is_empty();
+        let gone =
+            io && self.error != ErrorCode::SslHandshake && self.transcript.received.is_empty();
         self.trace_waited(transport, gone);
         // C does not look at what the socket said.
-        let code = if io { ErrorCode::SslHandshake } else { self.error };
+        let code = if io {
+            ErrorCode::SslHandshake
+        } else {
+            self.error
+        };
         self.trace_said(None, |detail, data| {
             let text = data.error_text.as_deref();
             let number = data.error;

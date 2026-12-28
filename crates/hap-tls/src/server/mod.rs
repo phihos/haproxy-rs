@@ -1099,7 +1099,11 @@ impl Server {
 
     /// The certificate a connection has before one is chosen for it.
     pub fn default_certificate(&self) -> Option<&Arc<crate::x509::Certificate>> {
-        self.instances.iter().flatten().next().map(|i| &i.certificate)
+        self.instances
+            .iter()
+            .flatten()
+            .next()
+            .map(|i| &i.certificate)
     }
 
     /// The configuration for this ClientHello.

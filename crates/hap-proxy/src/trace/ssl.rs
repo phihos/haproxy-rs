@@ -6,7 +6,8 @@ use std::io::Write as _;
 
 use hap_net::ErrorCode;
 
-use super::{Context, Place, level, source, write};
+pub(crate) use super::level;
+use super::{Context, Place, source, write};
 use crate::runtime::Shared;
 
 pub(crate) const SOURCE: usize = source::SSL;
@@ -14,6 +15,7 @@ pub(crate) const SOURCE: usize = source::SSL;
 /// `SSL_EV_CONN_*`
 pub(crate) mod event {
     pub const NEW: u64 = 1;
+    pub const END: u64 = 1 << 2;
     pub const ERR: u64 = 1 << 3;
     pub const VERIFY: u64 = 1 << 10;
     pub const HANDSHAKE: u64 = 1 << 9;

@@ -626,7 +626,10 @@ pub(crate) fn subject(certificate: Option<&Arc<Certificate>>) -> Option<Vec<u8>>
     Some(subject)
 }
 
-pub(crate) fn session_of<'a>(data: &'a ConnectionData, subject: Option<&'a [u8]>) -> trace::Session<'a> {
+pub(crate) fn session_of<'a>(
+    data: &'a ConnectionData,
+    subject: Option<&'a [u8]>,
+) -> trace::Session<'a> {
     trace::Session {
         server_name: data.server_name.as_deref(),
         alpn: data.alpn.as_deref().unwrap_or_default(),
@@ -656,12 +659,7 @@ fn extension(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
 
 /// A turn of `ssl_sock_choose_sni_ctx()`, which has `found` a certificate or
 /// none.
-fn searched(
-    shared: &Shared,
-    conn: trace::Conn<'_>,
-    name: &[u8],
-    found: Option<(Lookup, &[u8])>,
-) {
+fn searched(shared: &Shared, conn: trace::Conn<'_>, name: &[u8], found: Option<(Lookup, &[u8])>) {
     let name = name.to_ascii_lowercase();
     let with = |file| trace::Conn {
         detail: Detail::Search(&name, file),
@@ -678,17 +676,18 @@ fn searched(
         Some((Kind::Ecdsa, client)) if client.ecdsa => {
             ("src/ssl_clienthello.c:112", "ECDSA node picked")
         }
-        Some((Kind::Rsa, client)) if client.rsa => {
-            ("src/ssl_clienthello.c:115", "RSA node picked")
-        }
+        Some((Kind::Rsa, client)) if client.rsa => ("src/ssl_clienthello.c:115", "RSA node picked"),
         Some((Kind::Other, _)) => ("src/ssl_clienthello.c:118", "Anonymous node picked"),
-        Some((Kind::Ecdsa, _)) => (
-            "src/ssl_clienthello.c:121",
-            "ECDSA node picked (< TLSv1.2)",
-        ),
+        Some((Kind::Ecdsa, _)) => ("src/ssl_clienthello.c:121", "ECDSA node picked (< TLSv1.2)"),
         Some((Kind::Rsa, _)) => nothing,
     };
-    trace::step(shared, with(found.map(|(_, file)| file)), (events, at), None, message);
+    trace::step(
+        shared,
+        with(found.map(|(_, file)| file)),
+        (events, at),
+        None,
+        message,
+    );
     if found.is_some() {
         let leaving = (events, "src/ssl_clienthello.c:128");
         trace::step(shared, conn, leaving, function, "leaving");
@@ -726,7 +725,10 @@ fn refused(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
         let at = (events, "src/ssl_clienthello.c:275");
         trace::step(shared, conn, at, None, message);
     } else {
-        let plain = trace::Conn { error: None, ..conn };
+        let plain = trace::Conn {
+            error: None,
+            ..conn
+        };
         searched(shared, plain, name.unwrap_or_default(), None);
     }
     let at = (events, "src/ssl_clienthello.c:549");

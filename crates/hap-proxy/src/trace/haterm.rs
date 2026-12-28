@@ -119,7 +119,14 @@ impl Hs {
     }
 
     /// The line of `TRACE_PRINTF()`, which says nothing else.
-    fn printed(&self, shared: &Shared, events: u64, at: &'static str, function: &'static str, text: std::fmt::Arguments<'_>) {
+    fn printed(
+        &self,
+        shared: &Shared,
+        events: u64,
+        at: &'static str,
+        function: &'static str,
+        text: std::fmt::Arguments<'_>,
+    ) {
         let place = Place {
             source: SOURCE,
             level: level::PROTO,
@@ -142,10 +149,26 @@ impl Hs {
             return;
         }
         let name = "hstream_new";
-        self.line(shared, devel(NEW, "src/haterm.c:1852", name), false, "entering");
+        self.line(
+            shared,
+            devel(NEW, "src/haterm.c:1852", name),
+            false,
+            "entering",
+        );
         let id = std::ptr::from_ref(self).addr();
-        self.printed(shared, NEW, "src/haterm.c:1910", name, format_args!("stream initialized @{id:#x}"));
-        self.line(shared, devel(NEW, "src/haterm.c:1925", name), true, "leaving");
+        self.printed(
+            shared,
+            NEW,
+            "src/haterm.c:1910",
+            name,
+            format_args!("stream initialized @{id:#x}"),
+        );
+        self.line(
+            shared,
+            devel(NEW, "src/haterm.c:1925", name),
+            true,
+            "leaving",
+        );
     }
 
     /// A turn of `process_hstream()` begins.
@@ -165,8 +188,18 @@ impl Hs {
     /// `hstream_must_drain()`
     pub fn must_drain(&self, shared: &Shared) {
         let name = "hstream_must_drain";
-        self.line(shared, devel(PROCESS, "src/haterm.c:1580", name), true, "entering");
-        self.line(shared, devel(PROCESS, "src/haterm.c:1583", name), true, "leaving");
+        self.line(
+            shared,
+            devel(PROCESS, "src/haterm.c:1580", name),
+            true,
+            "entering",
+        );
+        self.line(
+            shared,
+            devel(PROCESS, "src/haterm.c:1583", name),
+            true,
+            "leaving",
+        );
     }
 
     pub fn no_more_data(&self, shared: &Shared) {
@@ -206,9 +239,19 @@ impl Hs {
     /// `sc_hstream_io_cb()`, which wakes the stream for what arrived.
     pub fn io_cb(&self, shared: &Shared) {
         let name = "sc_hstream_io_cb";
-        self.line(shared, devel(IO_CB, "src/haterm.c:422", name), true, "entering");
+        self.line(
+            shared,
+            devel(IO_CB, "src/haterm.c:422", name),
+            true,
+            "entering",
+        );
         self.wake(shared, "src/haterm.c:433");
-        self.line(shared, devel(IO_CB, "src/haterm.c:436", name), true, "leaving");
+        self.line(
+            shared,
+            devel(IO_CB, "src/haterm.c:436", name),
+            true,
+            "leaving",
+        );
     }
 
     /// `hstream_htx_buf_rcv()` begins.
@@ -257,9 +300,19 @@ impl Hs {
     /// `hstream_build_http_100_continue_resp()` and its sending.
     pub fn continued(&mut self, shared: &Shared) {
         let name = "hstream_build_http_100_continue_resp";
-        self.line(shared, devel(SEND, "src/haterm.c:778", name), true, "entering");
+        self.line(
+            shared,
+            devel(SEND, "src/haterm.c:778", name),
+            true,
+            "entering",
+        );
         self.res = true;
-        self.line(shared, devel(SEND, "src/haterm.c:804", name), true, "leaving");
+        self.line(
+            shared,
+            devel(SEND, "src/haterm.c:804", name),
+            true,
+            "leaving",
+        );
         self.sent(shared);
     }
 
@@ -267,14 +320,24 @@ impl Hs {
     pub fn sent(&mut self, shared: &Shared) {
         let name = "hstream_htx_buf_snd";
         self.res = true;
-        self.line(shared, devel(SEND, "src/haterm.c:660", name), true, "entering");
+        self.line(
+            shared,
+            devel(SEND, "src/haterm.c:660", name),
+            true,
+            "entering",
+        );
         self.res = false;
         if self.flags & flag::EOM_SENT == 0 {
             self.wake(shared, "src/haterm.c:694");
         }
         let at = devel(SEND, "src/haterm.c:702", name);
         self.line(shared, at, true, "releasing underlying buffer");
-        self.line(shared, devel(SEND, "src/haterm.c:706", name), true, "leaving");
+        self.line(
+            shared,
+            devel(SEND, "src/haterm.c:706", name),
+            true,
+            "leaving",
+        );
     }
 
     /// `hstream_add_htx_data()` of `taken` bytes.
@@ -291,7 +354,12 @@ impl Hs {
     /// The head of the response is built with its first piece and sent.
     pub fn head(&mut self, shared: &Shared, taken: u64, ended: bool) {
         let name = "hstream_build_http_resp";
-        self.line(shared, devel(RESP, "src/haterm.c:942", name), true, "entering");
+        self.line(
+            shared,
+            devel(RESP, "src/haterm.c:942", name),
+            true,
+            "entering",
+        );
         self.res = true;
         if self.to_write > 0 {
             self.added(shared, taken);
@@ -299,7 +367,12 @@ impl Hs {
         if ended {
             self.flags |= flag::EOM_SENT;
         }
-        self.line(shared, devel(RESP, "src/haterm.c:1139", name), true, "leaving");
+        self.line(
+            shared,
+            devel(RESP, "src/haterm.c:1139", name),
+            true,
+            "leaving",
+        );
         self.sent(shared);
         self.flags |= flag::SL_SENT;
     }
@@ -307,10 +380,20 @@ impl Hs {
     /// The help page instead.
     pub fn help(&mut self, shared: &Shared) {
         let name = "hstream_build_http_help_resp";
-        self.line(shared, devel(SEND, "src/haterm.c:721", name), true, "entering");
+        self.line(
+            shared,
+            devel(SEND, "src/haterm.c:721", name),
+            true,
+            "entering",
+        );
         self.res = true;
         self.flags |= flag::EOM_SENT;
-        self.line(shared, devel(SEND, "src/haterm.c:759", name), true, "leaving");
+        self.line(
+            shared,
+            devel(SEND, "src/haterm.c:759", name),
+            true,
+            "leaving",
+        );
         self.sent(shared);
         self.flags |= flag::SL_SENT;
     }
@@ -393,12 +476,22 @@ impl Hs {
     /// and the next turn finds.
     pub fn reset(&mut self, shared: &Shared) {
         let name = "sc_hstream_io_cb";
-        self.line(shared, devel(IO_CB, "src/haterm.c:422", name), true, "entering");
+        self.line(
+            shared,
+            devel(IO_CB, "src/haterm.c:422", name),
+            true,
+            "entering",
+        );
         let at = error(IO_CB, "src/haterm.c:426");
         self.line(shared, at, true, "connection error");
         self.flags |= flag::CONN_ERROR;
         self.wake(shared, "src/haterm.c:433");
-        self.line(shared, devel(IO_CB, "src/haterm.c:436", name), true, "leaving");
+        self.line(
+            shared,
+            devel(IO_CB, "src/haterm.c:436", name),
+            true,
+            "leaving",
+        );
         self.enter(shared);
         let at = error(PROCESS, "src/haterm.c:1634");
         self.line(shared, at, true, "connection error");
