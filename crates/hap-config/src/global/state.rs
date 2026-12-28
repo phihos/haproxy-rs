@@ -8,7 +8,7 @@ use std::net::IpAddr;
 use super::{Global, System};
 use crate::diag::Diagnostics;
 use crate::proxy::Proxy;
-use crate::proxy::server::InitState;
+use crate::proxy::server::{Forced, InitState};
 use crate::text::cat;
 
 const FMAINT: u8 = 0x01;
@@ -757,17 +757,29 @@ impl Node {
     fn new(proxy: &Proxy, server: &crate::proxy::Server) -> Node {
         let settings = &server.settings;
         let disabled = settings.disabled;
-        let operational = if disabled || settings.starts_down {
-            Operational::Stopped
-        } else {
-            Operational::Running
+        // What a script has done while it was loaded is there before the file is read.
+        let scripted = server.scripted;
+        let operational = match scripted.forced {
+            Some(Forced::Up) => Operational::Running,
+            Some(Forced::NoLb) => Operational::Stopping,
+            Some(Forced::Down) => Operational::Stopped,
+            None if disabled || settings.starts_down => Operational::Stopped,
+            None => Operational::Running,
         };
-        let admin = if disabled { CMAINT | FMAINT } else { 0 };
+        let mut admin = if disabled { CMAINT | FMAINT } else { 0 };
+        if scripted.drain {
+            admin |= FDRAIN;
+        }
+        let health = match scripted.forced {
+            Some(Forced::Down) => 0,
+            Some(Forced::Up | Forced::NoLb) => settings.check.rise + settings.check.fall - 1,
+            None => settings.added_health,
+        };
         let check = LoadedCheck {
             configured: server.check.is_some(),
             enabled: server.check.is_some(),
             paused: disabled,
-            health: settings.added_health,
+            health,
             rise: settings.check.rise,
             fall: settings.check.fall,
             result: None,
@@ -790,7 +802,7 @@ impl Node {
                 operational,
                 forced_maint: false,
                 inherited_maint: false,
-                forced_drain: false,
+                forced_drain: scripted.drain,
                 inherited_drain: false,
                 weight: settings.weight,
                 port: None,

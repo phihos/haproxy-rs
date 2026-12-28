@@ -72,11 +72,10 @@ fn server(run: &ServerState, loaded: &Loaded, slow_start: u32) {
         });
         s.forced_maint = loaded.forced_maint;
         s.inherited_maint = loaded.inherited_maint;
-        // A drain a script asked for stays.
-        s.forced_drain |= loaded.forced_drain;
+        s.forced_drain = loaded.forced_drain;
         s.inherited_drain = loaded.inherited_drain;
         s.maint = loaded.forced_maint || loaded.inherited_maint || s.resolve_maint;
-        s.drain = s.forced_drain || loaded.inherited_drain;
+        s.drain = loaded.forced_drain || loaded.inherited_drain;
         s.weight = loaded.weight;
         s.renamed = loaded.renamed;
         if let Some(port) = loaded.port {
