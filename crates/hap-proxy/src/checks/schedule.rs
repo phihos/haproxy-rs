@@ -403,6 +403,12 @@ async fn task(
 ) {
     let health = shared.states[server.0].servers[server.1].check(kind);
     let mut due = first;
+    // One which is due at once runs in C before anything is read, so one in
+    // maintenance for want of an address has had its turn when a resolver's
+    // answer arrives. A timer here fires a millisecond later.
+    if due <= Instant::now() && !health.lock().active() {
+        due += Duration::from_millis(health.lock().inter.max(1).into());
+    }
     // The check's turn, given back once it has run.
     let mut turn = None;
     loop {
