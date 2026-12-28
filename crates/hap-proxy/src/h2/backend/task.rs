@@ -188,6 +188,13 @@ pub fn start_connecting(
 
 async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, setup: Option<Setup>) {
     let wake = link.borrow().wake.clone();
+    let write_limit = link
+        .borrow()
+        .server
+        .as_ref()
+        .and_then(|s| millis(server.shared().proxies[s.place.backend].timeouts.server));
+    // Since when no stream has waited for what cannot go out yet.
+    let mut stalled: Option<Instant> = None;
     let transport = loop {
         let (unwanted, mut parked) = {
             let mut conn = link.borrow_mut();
@@ -196,11 +203,13 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, set
         if unwanted {
             break None;
         }
+        let deadline = left_alone(&link, &mut stalled, write_limit);
         let event = tokio::select! {
             biased;
             claimed = claimed(&mut parked) => Connect::Claimed(claimed),
             result = connecting.ready() => Connect::Done(result.map_err(|why| why.code())),
             () = wake.notified() => Connect::Woken,
+            () = expired(deadline) => Connect::TimedOut,
         };
         if let Some(state) = link.borrow_mut().server.as_mut() {
             // A stream of the thread has taken the connection back: what was
@@ -238,6 +247,7 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, set
                 break Some(established.map(|()| connecting.into_transport()));
             }
             Connect::Woken => {}
+            Connect::TimedOut => break None,
         }
     };
     if let Some(Err(why)) = &transport
@@ -252,10 +262,12 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, set
                 if unwanted(&link.borrow()) {
                     break None;
                 }
+                let deadline = left_alone(&link, &mut stalled, write_limit);
                 tokio::select! {
                     biased;
                     done = &mut setting => break done,
                     () = wake.notified() => {}
+                    () = expired(deadline) => break None,
                 }
             }
         }
@@ -300,6 +312,24 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, set
     );
 }
 
+/// By when a connection still being made is given up: without a stream, what
+/// waits to be written has `timeout server` to go (`h2c_update_timeout`).
+fn left_alone(link: &Link, since: &mut Option<Instant>, limit: Option<Duration>) -> Option<Instant> {
+    if link.borrow().attached == 0 {
+        since.get_or_insert_with(Instant::now).checked_add(limit?)
+    } else {
+        *since = None;
+        None
+    }
+}
+
+async fn expired(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Whether nobody is left for whom a connection is still being made.
 fn unwanted(conn: &Conn) -> bool {
     conn.attached == 0 && conn.server.as_ref().is_none_or(|s| s.closing)
@@ -309,6 +339,7 @@ enum Connect {
     Claimed(Option<Claim>),
     Done(Result<(), hap_net::ErrorCode>),
     Woken,
+    TimedOut,
 }
 
 /// What the task is to listen for while the connection waits.
@@ -642,12 +673,7 @@ async fn run(
                 }
                 Event::Read(read.unwrap_or(0))
             }
-            () = async {
-                match deadline {
-                    Some(at) => sleep_until(at).await,
-                    None => std::future::pending().await,
-                }
-            } => Event::TimedOut,
+            () = expired(deadline) => Event::TimedOut,
         };
         // A stream of the thread has taken the connection back: what was
         // listened with is stale.

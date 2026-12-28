@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How many connections a proxy opens to an HTTP/2 server under concurrent streams, and how they are shared.
 
-    python3 -B h2bconns.py HAPROXY [name-part]      ROUNDS=50 CONC=20 THREADS=1
+    python3 -B h2bconns.py HAPROXY [name-part]      ROUNDS=50 CONC=20 THREADS=1 SRV="words of the server line"
 
 The server counts its connections and the streams each had. Each case is one client behaviour (HTTP/2 with CONC streams
 on one connection, in batches or refilled one by one; HTTP/1 with CONC connections) and one `http-reuse` mode; the
@@ -164,8 +164,8 @@ def run(binary, case):
     cfg = d + "/c.cfg"
     with open(cfg, "w") as f:
         f.write("global\n nbthread %s\n %s\ndefaults\n mode http\n timeout client 30s\n timeout server 30s\n"
-                " timeout connect 5s\nlisten li\n bind 127.0.0.1:%d %s\n %s\n server s1 127.0.0.1:%d proto h2\n"
-                % (THREADS, os.environ.get("G", ""), fe, "" if client == "h1" else "proto h2", reuse, origin.port))
+                " timeout connect 5s\nlisten li\n bind 127.0.0.1:%d %s\n %s\n server s1 127.0.0.1:%d proto h2 %s\n"
+                % (THREADS, os.environ.get("G", ""), fe, "" if client == "h1" else "proto h2", reuse, origin.port, os.environ.get("SRV", "")))
     p = subprocess.Popen([binary, "-f", cfg, "-db"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     results = []
     try:
