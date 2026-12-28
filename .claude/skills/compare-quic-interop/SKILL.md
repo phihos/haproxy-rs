@@ -247,3 +247,5 @@ flip the last byte of one datagram: of the client's first for a failed Initial d
 1-RTT. A client with another `alpn` gets the alert. The sources do not share their verbosities (`qcm` has no `simple`):
 a level line the process refuses shows as 0 lines on both sides, so read `srv.log` before the comparison. `icount.py` now and
 then gives a figure far off (50k or 214k for 133k): run it three times and leave those out.
+`runtime/trace_coverage.py <reference dir>` lists the C trace calls without a line of ours, by function: run it before
+and after work on a trace source, and take the report's counts from it.
