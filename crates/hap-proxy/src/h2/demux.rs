@@ -166,7 +166,11 @@ impl Demux {
         }
         self.held_up = false;
         conn.untold = None;
-        conn.trace(&h2t::IN_DEMUX, None);
+        // C: h2_process runs the demultiplexer only with something to take.
+        let looks = !self.buffer.is_empty();
+        if looks {
+            conn.trace(&h2t::IN_DEMUX, None);
+        }
         let mut at = 0;
         if conn.phase == Phase::Preface {
             // C looks with something to look at, or an end of the input.
@@ -189,7 +193,9 @@ impl Demux {
                 return;
             }
             if have.len() < PREFACE.len() {
-                conn.trace(&h2t::OUT_DEMUX, None);
+                if looks {
+                    conn.trace(&h2t::OUT_DEMUX, None);
+                }
                 return;
             }
             conn.trace(&h2t::IN_RECV_PREFACE, None);
@@ -253,7 +259,12 @@ impl Demux {
                 }
             }
         }
+        // C's loop ends where it finds nothing left.
+        let out_of_input = at == self.buffer.len() && conn.phase < Phase::Error;
         self.buffer.drain(..at);
+        if looks && out_of_input {
+            conn.trace(&h2t::NO_MORE_RX_DATA, None);
+        }
         // The updates which are due go out ahead of a GOAWAY.
         if conn.phase < Phase::Failed {
             if conn.update_stream_window() {
@@ -279,7 +290,9 @@ impl Demux {
                 stream.writable.notify_one();
             }
         }
-        conn.trace(&h2t::OUT_DEMUX, None);
+        if looks {
+            conn.trace(&h2t::OUT_DEMUX, None);
+        }
     }
 
     fn header(&mut self, conn: &mut Conn, at: &mut usize, events: &mut Events) -> Step {
