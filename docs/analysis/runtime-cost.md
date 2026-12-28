@@ -42,5 +42,5 @@ Not measured: several threads, TLS, HTTP/2 and QUIC in the prototypes.
 - TLS: handshakes with ECDSA cost less than C's, full and resumed; full ones with RSA 8 to 17% more CPU (graviola against OpenSSL's
   AVX-512). A kept request over TLS adds 6k instructions, C 14k; before, 102k, as each look at a connection zeroed a buffer of 16 kB. Bulk data
   over HTTP/1 differs by the speed of AES-GCM.
-- QUIC: `return` of 100 bytes 69.5k instructions, C 41k; through an origin 103k and 60k; a download 13.2M a MB and 9.3M; handshakes less
+- QUIC: `return` of 100 bytes 68.0k instructions, C 41k; through an origin 102k and 60k; a download 13M a MB and 9.3M; handshakes less
   CPU than C's (`qcg.py` and `speed.py` of compare-quic-interop).
