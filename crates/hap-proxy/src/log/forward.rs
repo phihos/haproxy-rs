@@ -254,6 +254,9 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
     let mut processed: u64 = 0;
     loop {
         // What is left in the ring when the process stops stays there.
+        // C's applet of a connection has a session, of no listener.
+        let traced = || crate::trace::session::internal(peer, usize::MAX);
+        crate::trace::session::opened(shared, traced);
         let opened = tokio::select! {
             biased;
             () = stopping(&mut state) => return,
@@ -271,6 +274,7 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
             )
             .await;
         }
+        crate::trace::session::closed(shared, traced);
         tokio::select! {
             biased;
             () = stopping(&mut state) => return,

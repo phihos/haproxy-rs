@@ -177,6 +177,9 @@ pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr)
     let counted = Counted::new(&shared);
     spawn_local(async move {
         let entry = &counted.listing.entry;
+        // The session of C's applet, of the scripts' proxy.
+        let traced = || crate::trace::session::internal(&counted, usize::MAX);
+        crate::trace::session::opened(&shared, traced);
         let stream = async {
             if let Some(transport) = established(&shared, entry, &socket, &waker, to).await {
                 {
@@ -199,6 +202,7 @@ pub(super) fn connect(shared: &Arc<Shared>, socket: Arc<Socket>, to: SocketAddr)
         state.output_over = true;
         state.output = Default::default();
         drop(state);
+        crate::trace::session::closed(&shared, traced);
         // The script is woken first: the thread ends with its last job.
         socket.wake_script();
         drop(counted);

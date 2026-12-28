@@ -117,6 +117,9 @@ pub(crate) struct Slot {
     counts: Option<Counts>,
     /// The thread which has it, once it is there.
     held: Option<(Arc<Balance>, usize)>,
+    /// The session of a connection which [`admit`] counted, for the traces;
+    /// an accepted one is traced where it is served.
+    traced: Option<trace::Traced>,
 }
 
 impl Slot {
@@ -135,6 +138,9 @@ impl Drop for Slot {
         }
         self.shared.jobs.fetch_sub(1, Ordering::AcqRel);
         self.shared.released.notify_waiters();
+        if let Some(traced) = self.traced {
+            trace::closed(&self.shared, || traced);
+        }
     }
 }
 
@@ -219,6 +225,14 @@ pub(crate) fn admit(
     shared.states[proxy]
         .accepted
         .fetch_add(1, Ordering::Relaxed);
+    // QUIC and reverse connections have no descriptor of their own.
+    static ADMITTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    let traced = trace::Traced {
+        session: usize::MAX / 2 + ADMITTED.fetch_add(1, Ordering::Relaxed),
+        frontend: proxy + 1,
+        listener: socket.at + 1,
+    };
+    trace::opened(shared, || traced);
     let slot = Slot {
         shared: shared.clone(),
         counts: Some(Counts {
@@ -227,6 +241,7 @@ pub(crate) fn admit(
             _process: Some(process.0),
         }),
         held: None,
+        traced: Some(traced),
     };
     Ok((slot, Some(Arriving::new(shared, proxy))))
 }
@@ -290,6 +305,7 @@ fn accept(
                 shared: shared.clone(),
                 counts: Some(counts),
                 held: None,
+                traced: None,
             };
             Taken::Connection(connection, peer, slot, arriving)
         }
