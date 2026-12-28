@@ -5,6 +5,7 @@
 //! `regex-automata`, which takes linear time, where that means the same.
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 
 use hap_core::msg;
 
@@ -177,9 +178,18 @@ fn backtracked(program: &backtrack::Program, text: &[u8], not_bol: bool) -> Opti
     program.find(text, not_bol).map(|found| captured(&found))
 }
 
-/// A compiled pattern. The linear program costs some twenty kilobytes and a
-/// hundred times as long to build as the other, so it is only built for a
-/// pattern which a search shows to need it.
+/// The linear program costs some twenty kilobytes and a hundred times as long
+/// to build as the other. It is several times as quick on most searches, so it
+/// is built for the patterns which are searched first, up to this many.
+const MOST_WARM: usize = 512;
+
+/// The searches after which a pattern is one which is used.
+const WARM: u32 = 16;
+
+/// The linear programs which there are for being used.
+static WARMED: AtomicUsize = AtomicUsize::new(0);
+
+/// A compiled pattern.
 #[derive(Debug, Clone)]
 pub struct Regex {
     /// The pattern as it was read, to build the linear program from.
@@ -197,9 +207,35 @@ pub struct Regex {
     /// program.
     circumflex: bool,
     linear: OnceLock<Option<Box<Linear>>>,
+    /// The searches made while there was none.
+    searches: Searches,
     /// The linear program for searches inside a text, if the pattern has a
     /// `^`: few expressions ever search there.
     inside: OnceLock<Option<Box<Linear>>>,
+}
+
+/// How often a pattern was searched, and whether it counts among the warmed.
+#[derive(Debug, Default)]
+struct Searches {
+    made: AtomicU32,
+    counted: AtomicBool,
+}
+
+impl Clone for Searches {
+    fn clone(&self) -> Searches {
+        let counted = self.counted.load(Relaxed);
+        WARMED.fetch_add(usize::from(counted), Relaxed);
+        Searches {
+            made: AtomicU32::new(self.made.load(Relaxed)),
+            counted: AtomicBool::new(counted),
+        }
+    }
+}
+
+impl Drop for Searches {
+    fn drop(&mut self) {
+        WARMED.fetch_sub(usize::from(*self.counted.get_mut()), Relaxed);
+    }
 }
 
 impl Regex {
@@ -260,6 +296,7 @@ impl Regex {
             no_linear,
             circumflex,
             linear: built,
+            searches: Searches::default(),
             inside: OnceLock::new(),
         })
     }
@@ -279,17 +316,43 @@ impl Regex {
         .as_deref()
     }
 
+    /// The linear program if there is one, or if the pattern has now been
+    /// searched often enough to have one built.
+    fn warmed(&self, inside: bool) -> Option<&Linear> {
+        let inside = inside && self.circumflex;
+        let cell = if inside { &self.inside } else { &self.linear };
+        if let Some(built) = cell.get() {
+            return built.as_deref();
+        }
+        if self.no_linear
+            || WARMED.load(Relaxed) >= MOST_WARM
+            || self.searches.made.fetch_add(1, Relaxed) < WARM
+        {
+            return None;
+        }
+        if !self.searches.counted.swap(true, Relaxed) {
+            WARMED.fetch_add(1, Relaxed);
+        }
+        self.linear(inside)
+    }
+
     pub fn is_match(&self, text: &[u8]) -> bool {
         let Some(program) = &self.backtracking else {
             return self.linear(false).is_some_and(|l| l.is_match(text));
         };
+        // Where the match has to be verified, the linear program adds to the
+        // time of a short search.
+        let verified = program.may_give_up(text.len());
+        if !verified && let Some(linear) = self.warmed(false) {
+            return linear.is_match(text);
+        }
         if let Some(found) = program.try_find(text, false, backtrack::budget(text.len())) {
             return found.is_some();
         }
         match self.linear(false) {
             // The linear library never gives up, so a match it finds with
             // such a pattern is one only if the other finds it too.
-            Some(linear) if program.may_give_up(text.len()) => {
+            Some(linear) if verified => {
                 linear.is_match(text) && program.find(text, false).is_some()
             }
             Some(linear) => linear.is_match(text),
@@ -312,6 +375,13 @@ impl Regex {
         let Some(program) = &self.backtracking else {
             return self.linear(not_bol)?.captures(text);
         };
+        let verified = program.may_give_up(text.len());
+        if !verified
+            && !self.own_captures
+            && let Some(linear) = self.warmed(not_bol)
+        {
+            return linear.captures(text);
+        }
         if let Some(found) = program.try_find(text, not_bol, backtrack::budget(text.len())) {
             return found.map(|found| captured(&found));
         }
@@ -319,7 +389,7 @@ impl Regex {
             return backtracked(program, text, not_bol);
         }
         match self.linear(not_bol) {
-            Some(linear) if !program.may_give_up(text.len()) => linear.captures(text),
+            Some(linear) if !verified => linear.captures(text),
             Some(linear) if linear.is_match(text) => backtracked(program, text, not_bol),
             Some(_) => None,
             None => backtracked(program, text, not_bol),

@@ -611,18 +611,28 @@ impl Machine<'_> {
             return None;
         }
         let item = self.program.singles.get(single as usize)?;
-        if matches!(
-            item.atom,
-            Atom::Type(
-                Type::Any | Type::AllAny | Type::AnyByte | Type::Grapheme | Type::AnyNewline
-            )
-        ) {
-            return None;
-        }
         let rest = self.subject.get(self.state.pos..self.end)?;
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        match item.atom {
+            // All but a newline, which where it is one byte is looked for as
+            // one.
+            Atom::Type(Type::Any) => {
+                let newline = match self.program.newline {
+                    Newline::Cr => 13,
+                    Newline::Lf => 10,
+                    Newline::Nul => 0,
+                    Newline::CrLf | Newline::Any | Newline::AnyCrLf => return None,
+                };
+                let window = rest.get(..most.min(rest.len()))?;
+                return Some(memchr::memchr(newline, window).unwrap_or(window.len()));
+            }
+            Atom::Type(Type::AllAny | Type::AnyByte) => return Some(most.min(rest.len())),
+            Atom::Type(Type::Grapheme | Type::AnyNewline) => return None,
+            _ => {}
+        }
         let taken = rest
             .iter()
-            .take(usize::try_from(most).unwrap_or(usize::MAX))
+            .take(most)
             .take_while(|&&c| item.set.contains(u32::from(c)));
         Some(taken.count())
     }
