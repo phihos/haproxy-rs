@@ -13,6 +13,9 @@ use super::parse::{Listed, Parsed, Shape, Slot, Value};
 use super::{Entry, IndexKind, Match, Retired, Text};
 use crate::sample::Data;
 
+/// Up to this many keys are compared one by one.
+const FEW_KEYS: usize = 4;
+
 #[derive(Debug, Default)]
 pub(super) struct Tables {
     pub(super) entries: Ordered<Slot>,
@@ -124,6 +127,12 @@ impl Tables {
     }
 
     fn first_key(&self, key: &[u8]) -> Option<u64> {
+        // Comparing a few keys costs less than hashing the text once, and a
+        // condition of many rules asks each for its one or two.
+        if self.keys.len() <= FEW_KEYS {
+            let (_, ids) = self.keys.iter().find(|(k, _)| &k[..] == key)?;
+            return ids.first();
+        }
         self.keys.get(key)?.first()
     }
 

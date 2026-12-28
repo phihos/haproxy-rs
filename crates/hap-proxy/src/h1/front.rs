@@ -254,7 +254,7 @@ impl Client for Front {
             closing: self.closing.as_ref(),
             stopped: &mut self.stopped,
             broken: &self.broken,
-            buffer: spare::take(spare::Use::Head),
+            buffer: Vec::new(),
             more: self.more.as_deref(),
             follows: false,
             no_delay: &mut self.no_delay,
@@ -660,6 +660,10 @@ impl Response for H1Response<'_> {
         announced: u64,
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
+        // Taken here: most `split`s write nothing.
+        if self.buffer.capacity() == 0 {
+            self.buffer = spare::take(spare::Use::Head);
+        }
         self.buffer.clear();
         self.note_stop();
         let stopping = self

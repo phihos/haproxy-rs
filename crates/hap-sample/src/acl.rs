@@ -5,9 +5,10 @@ use crate::context::Context;
 use crate::expr::{Expr, ParseEnv, Words, keyword_len};
 use crate::pattern::{Index, IndexKind, Match, MatchFlags, Usage};
 use crate::registry;
-use crate::sample::{Sample, SmpType, flag, opt};
+use crate::sample::{Cast, Sample, SmpType, flag, opt};
 use hap_core::msg;
 use hap_core::number::parse_i64;
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -129,10 +130,16 @@ impl AclExpr {
         if self.method == Match::Found {
             return true;
         }
-        let mut data = smp.data.clone();
-        if !data.convert(self.expect) {
-            return false;
-        }
+        // A value which needs no conversion is matched where it is.
+        let data = if smp.data.kind().cast_to(self.expect) == Cast::Same {
+            Cow::Borrowed(&smp.data)
+        } else {
+            let mut data = smp.data.clone();
+            if !data.convert(self.expect) {
+                return false;
+            }
+            Cow::Owned(data)
+        };
         if self.method == Match::Bool {
             return data.sint() != 0;
         }
