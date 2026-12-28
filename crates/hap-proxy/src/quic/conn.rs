@@ -536,16 +536,32 @@ impl Tracing {
 
     /// A task has the request stream `id` now.
     pub(super) fn attached(&self, id: u64) {
-        self.facts.sessions.borrow_mut().insert(id);
+        // Only the lines tell the streams apart, and their mux forgets them.
+        if qcm::on(&self.shared) {
+            self.facts.sessions.borrow_mut().insert(id);
+        }
         self.facts.attached.set(self.facts.attached.get() + 1);
     }
 
     /// ... no more.
     pub(super) fn detached(&self, id: u64) {
-        if self.facts.sessions.borrow().contains(&id) {
-            self.facts
-                .attached
-                .set(self.facts.attached.get().saturating_sub(1));
+        if !qcm::on(&self.shared) {
+            self.facts.sessions.borrow_mut().remove(&id);
+        }
+        self.facts
+            .attached
+            .set(self.facts.attached.get().saturating_sub(1));
+    }
+
+    /// The beginning and the end of a function of the source `qcm`.
+    pub(super) fn step(&self, mux: &Mux, fun: qcm::Fun, begins: bool, id: Option<u64>) {
+        if !qcm::on(&self.shared) {
+            return;
+        }
+        if begins {
+            qcm::entered(&self.shared, &self.qcm(), mux, fun, id);
+        } else {
+            qcm::left(&self.shared, &self.qcm(), mux, fun, id);
         }
     }
 

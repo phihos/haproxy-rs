@@ -156,6 +156,9 @@ impl App {
         let Some(settings) = self.settings.take() else {
             return Ok(());
         };
+        if let Some(tracing) = &self.tracing {
+            tracing.step(mux, qcm::F_APP_INIT, true, None);
+        }
         self.trace(
             |shared, about| traced::entered(shared, &about, traced::FINALIZE),
             None,
@@ -173,6 +176,7 @@ impl App {
         );
         if let Some(tracing) = &self.tracing {
             tracing.facts.state.set(qcm::APP_INIT);
+            tracing.step(mux, qcm::F_APP_INIT, false, None);
         }
         Ok(())
     }
@@ -391,12 +395,16 @@ impl App {
             });
             self.opening.remove(&id);
             self.attached += 1;
+            if let Some(tracing) = &self.tracing {
+                tracing.step(mux, qcm::F_ATTACH, true, Some(id));
+            }
             let last = mux.attach(id);
             if let Some(tracing) = &self.tracing {
                 tracing.attached(id);
                 if stream.ended {
                     tracing.say(mux, qcm::END_OF_INPUT, Some(id));
                 }
+                tracing.step(mux, qcm::F_ATTACH, false, Some(id));
             }
             if last {
                 self.shut_down(mux);
@@ -461,6 +469,7 @@ impl App {
         // A connection which cannot have it is closed already.
         let _ = self.open_control(mux);
         if let Some(tracing) = &self.tracing {
+            tracing.step(mux, qcm::F_APP_SHUTDOWN, true, None);
             tracing.say(mux, qcm::GRACEFUL, None);
         }
         self.trace(
@@ -479,6 +488,7 @@ impl App {
         );
         if let Some(tracing) = &self.tracing {
             tracing.facts.state.set(qcm::APP_SHUT);
+            tracing.step(mux, qcm::F_APP_SHUTDOWN, false, None);
         }
     }
 
@@ -486,6 +496,7 @@ impl App {
     pub(super) fn detach(&mut self, mux: &mut Mux, id: u64) {
         self.traced(traced::DETACH, Some(id));
         if let Some(tracing) = &self.tracing {
+            tracing.step(mux, qcm::F_DETACH, true, Some(id));
             tracing.detached(id);
             let unsent = matches!(mux.state(id), Some(State::Open | State::HalfClosedRemote));
             if unsent {
@@ -493,6 +504,9 @@ impl App {
             }
         }
         mux.detach(id);
+        if let Some(tracing) = &self.tracing {
+            tracing.step(mux, qcm::F_DETACH, false, Some(id));
+        }
         mux.process();
         self.streams.remove(&id);
         self.attached = self.attached.saturating_sub(1);
@@ -504,6 +518,7 @@ impl App {
         let released = std::mem::replace(&mut self.released, true);
         if !released && let Some(tracing) = &self.tracing {
             tracing.say(mux, qcm::DEAD, None);
+            tracing.step(mux, qcm::F_RELEASE, true, None);
         }
         if !released && self.tracing.is_some() {
             mux.tell_release();
@@ -520,6 +535,7 @@ impl App {
         if !released && let Some(tracing) = &self.tracing {
             tracing.say(mux, qcm::APP_RELEASED, None);
             tracing.say(mux, qcm::RELEASE, None);
+            tracing.step(mux, qcm::F_RELEASE, false, None);
         }
         for stream in self.streams.values_mut() {
             stream.reset = true;

@@ -57,6 +57,69 @@ lines! {
     DEAD = STATE, QCC_WAKE, 4897, "releasing dead connection";
 }
 
+/// A function of C whose beginning and end ours has too.
+#[derive(Clone, Copy)]
+pub(crate) struct Fun {
+    name: &'static str,
+    events: u64,
+    enter: &'static str,
+    leave: &'static str,
+}
+
+macro_rules! functions {
+    ($($name:ident = $function:literal, $events:expr, $enter:literal, $leave:literal;)*) => {
+        $(pub(crate) const $name: Fun = Fun {
+            name: $function,
+            events: $events,
+            enter: concat!("src/mux_quic.c:", $enter),
+            leave: concat!("src/mux_quic.c:", $leave),
+        };)*
+    };
+}
+
+functions! {
+    F_STREAM_FREE = "qcs_free", QCS_END, 90, 140;
+    F_STREAM_NEW = "qcs_new", QCS_NEW, 148, 253;
+    F_APP_INIT = "qcc_app_init", QCC_NEW, 3717, 3735;
+    F_APP_SHUTDOWN = "qcc_app_shutdown", QCC_END, 3749, 3796;
+    F_RELEASE = "qcc_release", QCC_END, 3806, 3896;
+    F_INIT = "qcm_init", QCC_NEW, 4117, 4356;
+    F_ATTACH = "qcm_strm_attach", STRM_RECV, 4400, 4431;
+    F_DETACH = "qcm_strm_detach", STRM_END, 4442, 4466;
+}
+
+fn step_of(shared: &Shared, conn: &Conn, mux: &Mux, fun: Fun, at: &'static str, id: Option<u64>) {
+    let place = Place {
+        source: SOURCE,
+        level: level::DEVELOPER,
+        events: fun.events,
+        at,
+        function: Some(fun.name),
+    };
+    let text = if at == fun.enter {
+        "entering"
+    } else {
+        "leaving"
+    };
+    trace::write(shared, &place, &conn.ids.context(), |shown, line| {
+        let mut out = String::from(text);
+        if shown.verbosity >= 2 {
+            describe(&mut out, conn, mux, fun.events, id);
+        }
+        line.extend_from_slice(out.as_bytes());
+    });
+}
+
+/// The beginning of `fun`.
+pub(crate) fn entered(shared: &Shared, conn: &Conn, mux: &Mux, fun: Fun, id: Option<u64>) {
+    step_of(shared, conn, mux, fun, fun.enter, id);
+}
+
+/// ... and its end.
+pub(crate) fn left(shared: &Shared, conn: &Conn, mux: &Mux, fun: Fun, id: Option<u64>) {
+    step_of(shared, conn, mux, fun, fun.leave, id);
+}
+
 fn line_of(step: Step) -> Line {
     macro_rules! at {
         ($level:ident, $events:expr, $at:literal, $text:literal) => {
@@ -236,12 +299,18 @@ fn dump_stream(out: &mut String, conn: &Conn, mux: &Mux, id: u64) {
 
 /// Writes `line` about `conn` and, with `id`, one of its streams.
 pub(crate) fn line(shared: &Shared, conn: &Conn, mux: &Mux, line: Line, id: Option<u64>) {
-    // C says these before the mux has anything.
+    started(shared, conn, mux);
+    write(shared, conn, mux, line, id);
+}
+
+/// C says these before the mux has anything.
+fn started(shared: &Shared, conn: &Conn, mux: &Mux) {
     if !conn.facts.started.replace(true) {
+        entered(shared, conn, mux, F_INIT, None);
         write(shared, conn, mux, INSTALLED, None);
         write(shared, conn, mux, INIT, None);
+        left(shared, conn, mux, F_INIT, None);
     }
-    write(shared, conn, mux, line, id);
 }
 
 fn write(shared: &Shared, conn: &Conn, mux: &Mux, line: Line, id: Option<u64>) {
@@ -280,7 +349,19 @@ pub(crate) fn watch(shared: &std::sync::Arc<Shared>, conn: Conn) -> Watch {
     Rc::new(move |mux, step, id| {
         // These are given the connection only.
         let id = id.filter(|_| step != Step::ResettingFrames);
+        let around = match step {
+            Step::Created => Some(F_STREAM_NEW),
+            Step::Releasing => Some(F_STREAM_FREE),
+            _ => None,
+        };
+        if let Some(fun) = around {
+            started(&shared, &conn, mux);
+            entered(&shared, &conn, mux, fun, id);
+        }
         line(&shared, &conn, mux, line_of(step), id);
+        if let Some(fun) = around {
+            left(&shared, &conn, mux, fun, id);
+        }
         if step == Step::Releasing
             && let Some(id) = id
         {

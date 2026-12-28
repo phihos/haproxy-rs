@@ -180,6 +180,10 @@ pub(crate) struct Conn {
 impl Drop for Conn {
     /// The lines of `qcc_release()`.
     fn drop(&mut self) {
+        // A connection which HTTP was never started on has no mux in C.
+        if self.tracing.facts.state.get() == qcm::APP_NULL {
+            return;
+        }
         let mux = self.quic.streams();
         mux.tell_release();
         self.tracing.say(mux, qcm::APP_RELEASED, None);
