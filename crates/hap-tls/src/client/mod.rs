@@ -434,6 +434,7 @@ impl Client {
             ca_file: spec.ca_file,
             crl_file: spec.crl_file,
             sigalgs: spec.client_sigalgs.or(spec.sigalgs),
+            tls13: spec.tls13,
             ..ContextSpec::default()
         };
         let trust = if spec.verify {
