@@ -472,9 +472,11 @@ pub(super) async fn receive_response<'r>(
                 Err(_) => closed = true,
             }
         }
-        // Behind a frame's message the whole of one is there again.
+        // Behind a frame's message the whole of one is there again. One which only has the end
+        // left to say is kept: that is nowhere else.
         if reserved.is_none()
             && stream.response.is_empty()
+            && !stream.response.eom()
             && stream.response.free() < shared.message_capacity()
             && stream.response.status_line().is_none()
             && std::mem::take(&mut narrowed)
@@ -1163,7 +1165,10 @@ pub(super) async fn receive_response<'r>(
             }
             continue;
         }
+        // A message which was full of what the client had not taken has had no room for what the
+        // server's bytes hold: that is parsed before more is waited for.
         if parsed.consumed != 0 && source.has_more()
+            || narrowed && before != 0 && stream.response.is_empty() && source.buffered() > 0
             || held_back == 0 && stream.response.is_empty() && source.left_over()
         {
             continue;
