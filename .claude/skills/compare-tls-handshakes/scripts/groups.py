@@ -6,6 +6,7 @@
 MODE  server  s_client with many group lists against `bind` lines: group, number of ClientHellos, alert, log
       client  `server` lines: the groups and key shares of the ClientHello, then handshakes with s_server
       peer    handshakes with another haproxy (PEER=binary) as server: ssl_bc_curve
+      quic    the same over QUIC: PEER's `bind` lines, BINARY's `server` lines
       bad     wrong key shares in either direction, and the alert which answers them
       random  SEED COUNT: random `curves` lines against random s_client lists
 """
@@ -265,7 +266,7 @@ def client_config(address_of, lines=SERVER_LINES):
 
 def get(port):
     with socket.create_connection(("127.0.0.1", port), timeout=8) as c:
-        c.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        c.sendall(b"GET / HTTP/1.1\r\nHost: a.example\r\nConnection: close\r\n\r\n")
         data = b""
         while more := c.recv(65536):
             data += more
@@ -335,6 +336,34 @@ def peer():
         for at, line in enumerate(SERVER_LINES):
             proxy.take(wait=False)
             print(name, repr(line), get(mine[at]), tidy(proxy.take())[:1])
+        proxy.child.kill()
+
+
+def quic():
+    fronts = {f"f{n}": f"curves {n}" for n in NAMES[:10]}
+    fronts["default"] = ""
+    fronts["all"] = f"curves {ALL}"
+    ports, config = {}, DEFAULTS.replace("global\n", "global\n  expose-experimental-directives\n", 1)
+    for name, options in fronts.items():
+        ports[name] = free_port()
+        config += f"frontend {name}\n  bind quic4@127.0.0.1:{ports[name]} ssl crt {CERT} alpn h3 {options}\n" \
+                  f"  log-format \"%ft %[ssl_fc_curve]\"\n" \
+                  f"  http-request return status 200 hdr x-curve \"%[ssl_fc_curve]\"\n"
+    server_side = Haproxy(os.environ["PEER"], config, "peer")
+    lines = ["", "curves MLKEM512", "curves MLKEM768", "curves MLKEM1024", "curves SecP256r1MLKEM768",
+             "curves SecP384r1MLKEM1024", "curves X25519MLKEM768", "curves X25519:*MLKEM1024", "curves P-256:MLKEM768",
+             f"curves {ALL}"]
+    for name, port in ports.items():
+        mine, config = client_config(lambda at: port, [f"alpn h3 {l}" for l in lines])
+        config = config.replace("server s 127.", "server s quic4@127.").replace(
+            "global\n", "global\n  expose-experimental-directives\n", 1)
+        proxy = Haproxy(BINARY, config)
+        for at, line in enumerate(lines):
+            proxy.take(wait=False)
+            server_side.take(wait=False)
+            answer = get(mine[at])
+            served = tidy(server_side.take(wait="200" in answer, front=name)) if "200" in answer else []
+            print(name, repr(line), answer, tidy(proxy.take())[:1], served[:1])
         proxy.child.kill()
 
 
@@ -475,4 +504,4 @@ def bad():
         served.kill()
 
 
-{"server": server, "client": client, "peer": peer, "bad": bad, "random": rand}[MODE]()
+{"server": server, "client": client, "peer": peer, "bad": bad, "random": rand, "quic": quic}[MODE]()
