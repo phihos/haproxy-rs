@@ -1,5 +1,5 @@
 // Load and origin for speed.py, which builds it with `rustc -O`.
-// load PORT PATH CONNS REQUESTS RATE(0=closed): keep-alive HTTP/1 GETs, one line of JSON.
+// load PORT PATH CONNS REQUESTS RATE(0=closed): keep-alive HTTP/1 GETs (CLOSE=1: a connection each), one line of JSON.
 // serve PORT: GET /N (or an absolute URI ending in /N) answers N bytes.
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -24,7 +24,13 @@ fn main() {
                         let head = String::from_utf8_lossy(&buf[..end]).into_owned();
                         buf.drain(..end);
                         let mut n: usize = head.split_whitespace().nth(1).and_then(|p| p.rsplit('/').next().unwrap_or(p).parse().ok()).unwrap_or(100);
-                        if write!(c, "HTTP/1.1 200 OK\r\ncontent-length: {n}\r\n\r\n").is_err() { return; }
+                        // Head and first bytes at once: written apart, the body waits for the
+                        // proxy's delayed ACK and each response takes two reads.
+                        let mut head = format!("HTTP/1.1 200 OK\r\ncontent-length: {n}\r\n\r\n").into_bytes();
+                        let k = n.min(chunk.len());
+                        head.extend_from_slice(&chunk[..k]);
+                        if c.write_all(&head).is_err() { return; }
+                        n -= k;
                         while n > 0 {
                             let k = n.min(chunk.len());
                             if c.write_all(&chunk[..k]).is_err() { return; }
@@ -49,7 +55,8 @@ fn main() {
             let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
             c.set_nodelay(true).unwrap();
             c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-            let req = format!("GET {path} HTTP/1.1\r\nhost: a.example\r\n\r\n");
+            let close = std::env::var("CLOSE").is_ok();
+            let req = format!("GET {path} HTTP/1.1\r\nhost: a.example\r\n{}\r\n", if close { "connection: close\r\n" } else { "" });
             let n = total / conns;
             let mut lat = Vec::with_capacity(n);
             let mut buf = vec![0u8; 1 << 17];
@@ -61,6 +68,7 @@ fn main() {
                     if at > now { std::thread::sleep(at - now); }
                 }
                 let t = Instant::now();
+                if close && k > 0 { c = TcpStream::connect(("127.0.0.1", port)).unwrap(); c.set_nodelay(true).unwrap(); c.set_read_timeout(Some(Duration::from_secs(20))).unwrap(); }
                 if c.write_all(req.as_bytes()).is_err() { bad += 1; break; }
                 let mut got = 0;
                 let end = loop {
@@ -82,6 +90,7 @@ fn main() {
                         Ok(m) => rest -= m,
                     }
                 }
+                if close { while matches!(c.read(&mut buf), Ok(1..)) {} }
                 bytes += len as u64;
                 lat.push(t.elapsed().as_secs_f64() * 1000.0);
             }

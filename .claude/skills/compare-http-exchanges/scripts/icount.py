@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Instructions or system calls per request of one proxy (nbthread 1) in front of an origin of its own, and where the
+instructions go.
+
+    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close ret retclose log closelog h2 h2ret h2up
+    icount.py sum OUT N self [TOP]                the functions which execute most of them
+    icount.py sum OUT N calls PATTERN [TOP]       who calls what matches PATTERN, per request
+
+`ir` runs the proxy under callgrind, warms it up, zeroes the counts and dumps them after N requests (OUT keeps the
+dump): stable to 0.1% on a loaded machine. CONNS=1 (default) keeps one client connection, MAXC the `maxconn`
+(default 100; give 2000 with more than a few connections, or descriptors run short and idle server connections are
+closed), SIM=yes adds cache and branch misses. Compare with the reference by naming it as BINARY."""
+import sys, os, subprocess, time, socket, signal, tempfile, glob, re, collections, shutil, random
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from reqcost import h2_client
+import multiprocessing as mp
+REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy"
+D = tempfile.mkdtemp(prefix="icount-")
+LOAD = D + "/load"
+
+
+def port_low():
+    while True:
+        n = random.randrange(20000, 30000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", n))
+            except OSError:
+                continue
+        return n
+
+
+def configure(d, mode, fe, be):
+    h2 = mode in ("h2", "h2ret")
+    ret = mode in ("ret", "retclose", "h2ret")
+    log = mode in ("log", "closelog")
+    g = "global\n  nbthread 1\n  maxconn %s\n  chroot /\n" % os.environ.get("MAXC", "100")
+    dfl = "defaults\n  mode http\n  timeout client 300s\n  timeout server 300s\n  timeout connect 50s\n"
+    if log:
+        g += "  log %s/log.sock local0\n" % d
+        dfl += "  log global\n  option httplog\n"
+    body = "  http-request return status 200 content-type text/plain string " + "x"*100 + "\n" if ret else "  default_backend be\n"
+    fr = "frontend fe\n  bind 127.0.0.1:%d %s\n%s" % (fe, "proto h2" if h2 else "", body)
+    bk = "" if ret else "backend be\n  server s1 127.0.0.1:%d %s\n" % (be, "proto h2" if mode == "h2up" else "")
+    open(d + "/c.cfg", "w").write(g + dfl + fr + bk)
+    return d + "/c.cfg"
+
+def keep_client(fe, n, conns=1):
+    r = subprocess.run([LOAD, "load", str(fe), "/100", str(conns), str(n), "0"], capture_output=True, text=True, timeout=600)
+    assert '"bad": 0' in r.stdout, r.stdout + r.stderr
+def close_client(fe, n, conns=1):
+    req = b"GET /100 HTTP/1.1\r\nhost: a.example\r\nconnection: close\r\n\r\n"
+    for _ in range(n):
+        s = socket.create_connection(("127.0.0.1", fe)); s.sendall(req)
+        first = s.recv(65536); assert b" 200 " in first[:20], first
+        while s.recv(65536): pass
+        s.close()
+
+def drive(mode, fe, n, conns):
+    if mode in ("close", "retclose", "closelog"): close_client(fe, n)
+    elif mode.startswith("h2") and mode != "h2up": h2_client(fe, n, mp.Queue(), 1 if conns == 1 else 20)
+    else: keep_client(fe, n, conns)
+
+def main(binary, mode, what, n=4000, out=None, conns=1):
+    d = tempfile.mkdtemp(dir=D)
+    fe, be = port_low(), port_low()
+    procs = []
+    sink = None
+    try:
+        if mode in ("log", "closelog"):
+            sink = subprocess.Popen([sys.executable, "-c", "import socket,sys\ns=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);s.bind(sys.argv[1])\nwhile 1: s.recv(4096)", d + "/log.sock"]); procs.append(sink)
+        if mode == "h2up":
+            open(d + "/o.cfg", "w").write("global\n  nbthread 1\ndefaults\n  mode http\n  timeout client 300s\nfrontend o\n  bind 127.0.0.1:%d proto h2\n  http-request return status 200 content-type text/plain string %s\n" % (be, "x"*100))
+            procs.append(subprocess.Popen([REF, "-f", d + "/o.cfg", "-db"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        elif not mode.startswith("ret") and mode != "h2ret":
+            procs.append(subprocess.Popen([LOAD, "serve", str(be)]))
+        cfg = configure(d, mode, fe, be)
+        cmd = [binary, "-f", cfg, "-db"]
+        if what == "ir":
+            cmd = ["valgrind", "--tool=callgrind", "--cache-sim=%s" % os.environ.get("SIM","no"), "--branch-sim=%s" % os.environ.get("SIM","no"), "--callgrind-out-file=" + d + "/cg", "--vgdb-prefix=" + d + "/vgdb"] + cmd
+        err = open(d + "/err", "w")
+        p = subprocess.Popen(cmd, stdout=err, stderr=err); procs.append(p)
+        for _ in range(600):
+            time.sleep(0.1)
+            try: socket.create_connection(("127.0.0.1", fe), 1).close(); break
+            except OSError: pass
+        time.sleep(0.5)
+        drive(mode, fe, max(200, n // 10), conns)
+        time.sleep(0.3)
+        if what == "ir":
+            ctl = lambda *a: subprocess.run(["callgrind_control", "--vgdb-prefix=" + d + "/vgdb", *a, str(p.pid)], capture_output=True, text=True, timeout=60)
+            r = ctl("-z")
+            drive(mode, fe, n, conns)
+            time.sleep(0.3)
+            r = ctl("-d")
+            for _ in range(100):
+                fs = glob.glob(d + "/cg.*")
+                if fs: break
+                time.sleep(0.1)
+            time.sleep(0.5)
+            assert glob.glob(d + "/cg.*"), r.stdout + r.stderr + open(d + "/err").read()
+            f = sorted(glob.glob(d + "/cg.*"))[0]
+            txt = open(f).read()
+            sums = [int(x) for x in re.search(r"^summary: (.*)$", txt, re.M).group(1).split()]
+            if os.environ.get("SIM"):
+                names = re.search(r"^events: (.*)$", txt, re.M).group(1).split()
+                print("   ", "  ".join("%s=%d" % (a, b // n) for a, b in zip(names, sums)))
+            total = sums[0]
+            if out: os.replace(f, out)
+            print(os.path.basename(binary), mode, "conns=%d" % conns, "instr/req=%d" % (total // n))
+        else:
+            st = subprocess.Popen(["strace", "-f", "-c", "-p", str(p.pid), "-o", d + "/st"], stderr=subprocess.DEVNULL); time.sleep(0.5)
+            drive(mode, fe, n, conns)
+            st.send_signal(signal.SIGINT); st.wait()
+            print(os.path.basename(binary), mode, "conns=%d n=%d" % (conns, n))
+            for line in open(d + "/st"):
+                x = line.split()
+                if len(x) >= 5 and x[3].isdigit() and (int(x[3]) >= n // 20 or x[-1] == "total"):
+                    print("   %-18s %.2f/req" % (x[-1], int(x[3]) / n))
+    finally:
+        for q in procs:
+            q.kill(); q.wait()
+        import shutil; shutil.rmtree(d, ignore_errors=True)
+
+def parse(path):
+    names = {}; obs = {}
+    self_ = collections.Counter(); incl_edges = collections.Counter(); calls = collections.Counter(); obj = {}
+    fn = None; cfn = None; ob = None; pending = 0; ncalls = 0
+    def nm(tab, s):
+        m = re.match(r"\((\d+)\)\s*(.*)", s)
+        if not m: return s
+        if m.group(2): tab[m.group(1)] = m.group(2)
+        return tab[m.group(1)]
+    for line in open(path):
+        line = line.rstrip("\n")
+        if not line: continue
+        c = line[0]
+        if c.isdigit() or c in "+-*":
+            p = line.split()
+            v = int(p[1]) if len(p) > 1 else 0
+            if pending:
+                incl_edges[fn, cfn] += v; calls[fn, cfn] += ncalls; pending = 0
+            else: self_[fn] += v
+        elif line.startswith("ob="): ob = nm(obs, line[3:])
+        elif line.startswith("cob="): nm(obs, line[4:])
+        elif line.startswith("fn="): fn = nm(names, line[3:]); obj[fn] = ob
+        elif line.startswith("cfn="): cfn = nm(names, line[4:])
+        elif line.startswith("calls="): ncalls = int(line[6:].split()[0]); pending = 1
+        elif line.startswith("fl=") or line.startswith("fi=") or line.startswith("fe="): nm(names_f, line[3:])
+        elif line.startswith("cfi=") or line.startswith("cfl="): nm(names_f, line[4:])
+    return self_, incl_edges, calls, obj
+names_f = {}
+def short(f):
+    f = re.sub(r"'\d+$", "", f)
+    return f
+
+
+def summary(path, n, what, arguments):
+    own, edges, calls, _ = parse(path)
+    print("total/req", sum(own.values()) // n)
+    if what == "self":
+        together = collections.Counter()
+        for function, count in own.items():
+            together[re.sub(r"'\d+$", "", function)] += count
+        for function, count in together.most_common(int(arguments[0]) if arguments else 40):
+            print("%7d %s" % (count // n, function[:200]))
+    else:
+        pattern = re.compile(arguments[0])
+        found = collections.Counter()
+        for (caller, callee), count in edges.items():
+            if pattern.search(callee) and not pattern.search(caller):
+                found[caller, callee] += count
+        for (caller, callee), count in found.most_common(int(arguments[1]) if len(arguments) > 1 else 30):
+            print("%7d %6.2f  %s -> %s" % (count // n, calls[caller, callee] / n, caller[:120], callee[:100]))
+
+
+a = sys.argv
+if a[1] == "sum":
+    summary(a[2], int(a[3]), a[4], a[5:])
+else:
+    subprocess.run(["rustc", "-O", "--edition", "2021", "-o", LOAD, HERE + "/../../compare-quic-interop/runtime/load.rs"], check=True)
+    try:
+        main(a[1], a[2], a[3], int(a[4]) if len(a) > 4 else 4000, a[5] if len(a) > 5 else None, int(os.environ.get("CONNS", "1")))
+    finally:
+        shutil.rmtree(D, ignore_errors=True)

@@ -359,6 +359,19 @@ Where code stands counts too: cutting one module into several, with no other cha
 a request in `target/debug` (rustc splits its codegen units along modules, which changes what is inlined). A few per cent
 after a change of files is not yet the change's doing.
 
+`scripts/icount.py` counts the same with callgrind for one proxy before an origin of its own, without pipelining, and
+says which functions and which callers the instructions are (`sum`). What it has found:
+
+- Instructions are not time. Zeroing and copying count a byte each, and the CPU time of one binary still varies by a
+  fifth with the load: keep a change for its instruction count, then time the whole with the builds in turn.
+- A future is copied whole when it is made and moved, also the part of it nothing has written yet: 30 kB twice for each
+  connection. `watched_in_place` (`Box::write` of an `async` block, which only stores what it took along) does not copy;
+  the future of an `async fn` is materialised first wherever it is boxed. Box what is rare where it is called.
+  `RUSTC_BOOTSTRAP=1 cargo rustc -p hap-proxy --lib -- -Zprint-type-sizes` lists what every future holds.
+- `ReadBuf::initialize_unfilled` zeroes all the room of each read.
+- An origin which writes a response's head and body apart makes every response wait for a delayed ACK and take two
+  reads, so that the figures are those of the origin.
+
 ## The proxy's own HTTP client
 
 Drive it through `expert-mode on; httpclient GET URL` on an admin stats socket, or through a Lua task, action and
