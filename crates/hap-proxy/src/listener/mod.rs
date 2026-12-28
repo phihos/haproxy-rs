@@ -262,9 +262,38 @@ pub(crate) fn has_room(shared: &Shared, proxy: usize, quic: bool) -> bool {
     let process = shared.connections.load(Ordering::Relaxed);
     let limit = shared.max_connections.load(Ordering::Relaxed);
     let full = |held: u32, limit: u32| limit != 0 && held >= limit;
+    // `set maxconn frontend` 0 lets nothing in.
+    if shared.accept_limit(proxy) == NO_CONNECTION {
+        return false;
+    }
     // A QUIC connection has its place in the process before it is accepted, so
     // `maxconn` of `global` never holds its listener back.
     !full(frontend, shared.frontend_limit(proxy)) && (quic || !full(process, limit))
+}
+
+/// Whether the listener at `at` waits for a limit to let it go on
+/// (`LI_LIMITED`).
+pub(crate) fn waits(shared: &Shared, at: usize) -> bool {
+    let listener = &shared.listeners[at];
+    let limited = listener.counters.lock().limited;
+    let room = match listener.owner {
+        Owner::Frontend { proxy, .. } => has_room(shared, proxy, listener.endpoint.datagram),
+        _ => true,
+    };
+    limited & LIMITED_BY_RATE != 0 || (limited & LIMITED_BY_ROOM != 0 && !room)
+}
+
+/// To be called before a `maxconn` changes. C wakes the listeners which wait
+/// as soon as there is room, so one which has room now does not wait any more,
+/// whatever the new limit says.
+pub(crate) fn forget_room(shared: &Shared) {
+    for listener in shared.listeners.iter() {
+        if let Owner::Frontend { proxy, .. } = listener.owner
+            && has_room(shared, proxy, listener.endpoint.datagram)
+        {
+            listener.counters.lock().limited &= !LIMITED_BY_ROOM;
+        }
+    }
 }
 
 /// Notes in the listener's counters that it left no room, as C's does on
@@ -304,6 +333,10 @@ fn accept(
         return Taken::Limited(wait);
     }
     let Some(counts) = Counts::take(shared, socket) else {
+        // Nor limited when none waits.
+        if pending.is_spent() {
+            return Taken::Nothing;
+        }
         note_room(shared, socket);
         return Taken::Full;
     };

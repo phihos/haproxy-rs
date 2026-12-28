@@ -274,6 +274,8 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
                 && listener.connections.load(Ordering::Relaxed) >= listener.max_connections
             {
                 "FUL"
+            } else if crate::listener::waits(shared, at) {
+                "LIM"
             } else {
                 "RDY"
             };

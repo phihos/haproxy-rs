@@ -18,9 +18,7 @@ use super::{
 use crate::Owner;
 use crate::checks::health::CheckState;
 use crate::listener;
-use crate::runtime::counters::{
-    Backend, Frontend, H1, LIMITED_BY_RATE, LIMITED_BY_ROOM, epoch_seconds,
-};
+use crate::runtime::counters::{Backend, Frontend, H1, epoch_seconds};
 use crate::runtime::{ProxyState, Shared, Status};
 use crate::server::state::{self, Operational, Settings};
 
@@ -604,11 +602,7 @@ fn listener_line(
     line.set(px::SLIM, Field::u32(LIMIT, state.max_connections.into()));
     let limit = state.max_connections;
     // A listener which is paused or stopped still says it is open.
-    let room = match state.owner {
-        Owner::Frontend { proxy, .. } => listener::has_room(shared, proxy, state.endpoint.datagram),
-        _ => true,
-    };
-    let waits = c.limited & LIMITED_BY_RATE != 0 || (c.limited & LIMITED_BY_ROOM != 0 && !room);
+    let waits = listener::waits(shared, listener);
     let status = if limit != 0 && current >= limit {
         "FULL"
     } else if waits {

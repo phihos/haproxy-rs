@@ -9,6 +9,7 @@ use hap_config::proxy::{Caps, Proxy};
 use hap_core::number::atol;
 
 use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
+use crate::listener;
 use crate::log;
 use crate::runtime::control::Member;
 use crate::runtime::{NO_CONNECTION, Shared, Status, control};
@@ -403,6 +404,7 @@ fn set_maxconn_frontend(client: &mut Client, args: &Args<'_>) -> Answer {
         Frontend::Cli => &client.shared.cli_max_conn,
         Frontend::Forward(at) => &client.shared.logs.forward_sections[at].max_conn,
     };
+    listener::forget_room(&client.shared);
     limit.store(value, Ordering::Relaxed);
     control::wake(&client.shared);
     Ok(Reply::Silent)
@@ -422,6 +424,7 @@ fn set_maxconn_global(client: &mut Client, args: &Args<'_>) -> Answer {
         .ok()
         .filter(|&v| v != 0)
         .unwrap_or(hard);
+    listener::forget_room(&client.shared);
     client
         .shared
         .max_connections

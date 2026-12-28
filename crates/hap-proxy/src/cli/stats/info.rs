@@ -8,8 +8,8 @@ use hap_core::version;
 
 use super::columns::{INFO, inf};
 use super::{AVERAGE, COUNTER, DURATION, Field, Form, Format, GAUGE, RATE, Value};
-use crate::runtime::Shared;
 use crate::runtime::counters::{FreqCounter, Rate};
+use crate::runtime::{Shared, control};
 
 const PRODUCT: super::Tags = *b"POS";
 /// A setting of the process (`CGS`).
@@ -228,7 +228,8 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         set(inf::DESCRIPTION, Field::str(*b"COS", description.clone()));
     }
     set(inf::STOPPING, Field::u32(GAUGE, shared.stopping().into()));
-    let listeners = shared.listeners.len() as u64 + u64::from(shared.process.listeners);
+    let bound = (0..shared.listeners.len()).filter(|&at| !control::is_gone(shared, at));
+    let listeners = bound.count() as u64 + u64::from(shared.process.listeners);
     // C counts one job of its own besides (a subscription to events).
     let jobs = load(&shared.jobs) + listeners + 1 + load(&shared.peers.counts.outgoing);
     set(inf::JOBS, Field::u32(GAUGE, jobs));

@@ -151,7 +151,9 @@ impl OldSockets {
             Some((4, _)) => {}
             _ => return Err(number()),
         }
-        let count = usize::try_from(i32::from_ne_bytes(count)).map_err(|_| number())?;
+        // A negative one is a size nothing can be allocated for.
+        let count = usize::try_from(i32::from_ne_bytes(count))
+            .map_err(|_| failed("Failed to allocate memory while receiving sockets"))?;
         if count == 0 {
             return Ok(OldSockets::default());
         }

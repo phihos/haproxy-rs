@@ -144,6 +144,19 @@ fn is_deleted(shared: &Shared, at: usize) -> bool {
     }
 }
 
+/// Whether the listener at `at` has been given up for good, which `show info`
+/// no longer counts (`__delete_listener`).
+pub(crate) fn is_gone(shared: &Shared, at: usize) -> bool {
+    let stopped = match member_of(shared.listeners[at].owner) {
+        Member::Cli => shared.cli_stopped.load(Ordering::Acquire),
+        Member::Forward(f) => shared.logs.forward_sections[f]
+            .stopped
+            .load(Ordering::Acquire),
+        Member::Proxy(_) | Member::Peers(_) => false,
+    };
+    !is_unstoppable(shared, at) && (stopped || is_deleted(shared, at))
+}
+
 /// `PR_FL_PAUSED`
 fn is_paused(shared: &Shared, member: Member) -> bool {
     match member {

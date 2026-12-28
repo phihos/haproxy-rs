@@ -350,6 +350,16 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         .iter()
         .map(|proxy| ProxyState::new(proxy, groups, threads.len()))
         .collect();
+    // A proxy without `maxconn` has the one the process starts with, which
+    // `set maxconn global` does not change.
+    for state in states.iter() {
+        let _ = state.max_conn.compare_exchange(
+            0,
+            setup.max_conn,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+    }
     shm_stats::attach(&proxies, &states);
     set_full_conn(&proxies, &mut states, setup.max_conn);
     server::statefile::apply(&proxies, &mut states);

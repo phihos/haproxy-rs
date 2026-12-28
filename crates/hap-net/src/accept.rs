@@ -149,6 +149,10 @@ impl Pending<'_> {
         let mut fds = [PollFd::new(fd, PollFlags::POLLIN)];
         let spent = poll(&mut fds, PollTimeout::ZERO) == Ok(0);
         if spent {
+            // As after an accept which would block, see [`Listener::is_stale`].
+            if self.guard.ready().is_read_closed() {
+                self.listener.stale.store(true, Ordering::Relaxed);
+            }
             self.guard.clear_ready();
         }
         spent
