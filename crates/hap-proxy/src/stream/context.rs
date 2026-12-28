@@ -721,10 +721,16 @@ impl LogContext for Stream<'_> {
 
     fn status(&self) -> i64 {
         // Nothing is decided yet, which a `mode tcp` stream without a
-        // transaction says with a 0.
+        // transaction says with a 0. One whose frontend's formats or rules
+        // need HTTP has it from the start (`frontend_accept`).
+        let transaction = || {
+            self.pipe.is_none()
+                || self.http_seen.get()
+                || self.shared.logs.proxies[self.session.frontend].transaction
+        };
         if self.no_status {
             0
-        } else if self.status == 0 && (self.pipe.is_none() || self.http_seen.get()) {
+        } else if self.status == 0 && transaction() {
             -1
         } else {
             self.status.into()
