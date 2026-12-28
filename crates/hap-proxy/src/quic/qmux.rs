@@ -325,7 +325,12 @@ impl Task {
         self.input.drain(..at);
         // An error of a request's task, or too many glitches.
         failed |= conn.closing.take().is_some();
-        failed |= conn::glitches(&shared, app, &mut self.glitches).is_some();
+        if conn::glitches(&shared, app, &mut self.glitches).is_some() {
+            if let Some(tracing) = &app.tracing {
+                tracing.say(mux, crate::trace::quic::qcm::GLITCHED, None);
+            }
+            failed = true;
+        }
         take_heads(app, &mut turn);
         if failed && !self.broken {
             self.broken = true;

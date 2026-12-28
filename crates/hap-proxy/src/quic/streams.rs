@@ -166,7 +166,12 @@ impl App {
         if self.tracing.is_some() {
             self.trace_opening(mux);
         }
-        let id = mux.open(false).map_err(|_| Code::H3_INTERNAL_ERROR)?;
+        let Ok(id) = mux.open(false) else {
+            if let Some(tracing) = &self.tracing {
+                tracing.say(mux, qcm::FINALIZE_FAILED, None);
+            }
+            return Err(Code::H3_INTERNAL_ERROR);
+        };
         mux.set_unrestricted(id);
         mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
         self.traced(traced::ATTACH, Some(id));
@@ -418,7 +423,12 @@ impl App {
                     stream.failed = true;
                     break;
                 }
-                Outcome::Close(code) => return Err(code),
+                Outcome::Close(code) => {
+                    if let Some(tracing) = &self.tracing {
+                        tracing.say(mux, qcm::DECODE_FAILED, Some(id));
+                    }
+                    return Err(code);
+                }
             }
         }
         stream.readable.notify_one();

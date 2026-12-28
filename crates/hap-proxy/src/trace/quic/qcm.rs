@@ -55,6 +55,9 @@ lines! {
     APP_RELEASED = PROTO, QCC_END, 3866, "application layer released";
     RELEASE = USER, QCC_END, 3880, "release mux";
     DEAD = STATE, QCC_WAKE, 4897, "releasing dead connection";
+    GLITCHED = ERROR, QCS_RECV, 1525, "glitch level counter hit";
+    DECODE_FAILED = ERROR, QCS_RECV, 1532, "decoding error";
+    FINALIZE_FAILED = ERROR, QCC_NEW, 3722, "app ops finalize error";
 }
 
 /// A function of C whose beginning and end ours has too.

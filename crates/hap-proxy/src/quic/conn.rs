@@ -998,6 +998,9 @@ impl Task {
                 }
             }
             if let Some(code) = glitches(&shared, app, &mut self.glitches) {
+                if let Some(tracing) = &app.tracing {
+                    tracing.say(quic.streams(), qcm::GLITCHED, None);
+                }
                 conn.closing.get_or_insert(code);
             }
         }
