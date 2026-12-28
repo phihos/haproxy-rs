@@ -50,9 +50,11 @@ struct Slot {
     pieces: AtomicBool,
     /// A command of the command line keeps it.
     command: AtomicBool,
-    /// It waits for events, and since when it has not in processor time.
+    /// It waits for events.
     parked: AtomicBool,
-    woke: AtomicU64,
+    /// What it had run when it was last seen to wait or to have gone on: the
+    /// watching thread writes this, the thread itself would pay a system call.
+    seen: AtomicU64,
     /// Blocked for a second.
     stuck: AtomicBool,
     /// The task it is at.
@@ -85,15 +87,7 @@ pub(crate) fn unparked() {
     own(|slot| {
         slot.parked.store(false, Ordering::Relaxed);
         slot.stuck.store(false, Ordering::Relaxed);
-        let clock = ClockId::CLOCK_THREAD_CPUTIME_ID;
-        slot.woke.store(nanos(clock), Ordering::Relaxed);
     });
-}
-
-fn nanos(clock: ClockId) -> u64 {
-    clock_gettime(clock).map_or(0, |time| {
-        time.tv_sec().unsigned_abs() * 1_000_000_000 + time.tv_nsec().unsigned_abs()
-    })
 }
 
 thread_local! {
@@ -127,6 +121,8 @@ struct Watched {
     /// The number of polls at the last tick, and of the probe sent then.
     polls: u32,
     probe: u32,
+    /// The wake-ups and polls at the last look.
+    moved: (u32, u32),
 }
 
 /// The threads being watched.
@@ -147,7 +143,10 @@ impl Drop for Watching {
 /// How long the thread `tid` has run, in nanoseconds, from the clock Linux
 /// keeps for it (`CPUCLOCK_SCHED` of one thread), which needs no `/proc`.
 pub(crate) fn cpu_nanos(tid: i32) -> u64 {
-    nanos(ClockId::from_raw((!tid << 3) | 6))
+    let clock = ClockId::from_raw((!tid << 3) | 6);
+    clock_gettime(clock).map_or(0, |time| {
+        time.tv_sec().unsigned_abs() * 1_000_000_000 + time.tv_nsec().unsigned_abs()
+    })
 }
 
 /// Starts the thread which watches. To be called before the other threads are:
@@ -195,6 +194,7 @@ pub(crate) fn watch(shared: &Arc<Shared>, index: usize) -> Watching {
         ticks: Ticks::new(every, cpu_nanos(tid)),
         polls: 0,
         probe: 0,
+        moved: (0, 0),
     });
     Watching(shared.clone(), tid, registered)
 }
@@ -216,6 +216,7 @@ fn run(shared: &Weak<Shared>, every: u64) {
             let mut threads = shared.watch.threads.lock();
             for watched in threads.iter_mut() {
                 let ran = cpu_nanos(watched.tid);
+                seen(&shared, watched, ran);
                 if let Some(left) = watched.ticks.running(ran) {
                     pause = pause.min(left.max(SOONEST));
                 }
@@ -236,6 +237,21 @@ fn run(shared: &Weak<Shared>, every: u64) {
         }
         drop(shared);
         std::thread::sleep(Duration::from_nanos(pause));
+    }
+}
+
+/// Notes what a thread which waits, or has gone on since the last look, has
+/// run: `poll=` of a dump, late by one look at most.
+fn seen(shared: &Shared, watched: &mut Watched, ran: u64) {
+    let slot = &watched.slot;
+    let wakes = shared.activity.get(slot.index);
+    let moved = (
+        wakes.map_or(0, |a| a.loops.load(Ordering::Relaxed)),
+        slot.polls.load(Ordering::Relaxed),
+    );
+    if slot.parked.load(Ordering::Relaxed) || moved != watched.moved {
+        watched.moved = moved;
+        slot.seen.store(ran, Ordering::Relaxed);
     }
 }
 

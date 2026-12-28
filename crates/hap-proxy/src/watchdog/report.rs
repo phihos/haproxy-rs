@@ -89,13 +89,19 @@ fn trace(out: &mut String, addresses: &[u64]) {
 }
 
 /// The lines of one thread, marked if it is the one which asks or is blocked
-/// (`*`). It has run since `since` of its processor time, or else since it
-/// last woke up.
+/// (`*`). It has run since `since` of its processor time, or else since it was
+/// last seen to wait or go on.
 fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Option<u64>) {
     let watched = shared.watch.threads.lock();
     let thread = watched.iter().find(|w| w.slot.index == index);
     let slot = thread.map(|w| w.slot.clone()).unwrap_or_default();
     let stack = thread.map(|w| w.stack.clone());
+    // What others have queued for it, the watching thread's own question
+    // aside (C: `rqueue_shared`, which also makes a thread `act`ive).
+    let queued = u8::from(thread.is_some_and(|w| {
+        let asked = w.probe != 0 && slot.probed.load(Ordering::Relaxed) != w.probe;
+        w.runtime.metrics().global_queue_depth() > usize::from(asked)
+    }));
     drop(watched);
     let lua = slot.lua.load(Ordering::Relaxed);
     if lua == Lua::Stream as u8 {
@@ -119,12 +125,12 @@ fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Opti
         .count();
     let tid = activity.tid.load(Ordering::Relaxed);
     let now = cpu_nanos(tid);
-    let since = since.unwrap_or_else(|| slot.woke.load(Ordering::Relaxed));
+    let since = since.unwrap_or_else(|| slot.seen.load(Ordering::Relaxed));
     let parked = slot.parked.load(Ordering::Relaxed);
     let stuck = slot.stuck.load(Ordering::Relaxed);
     let _ = write!(
         out,
-        "{}{}Thread {:<2}: id=0x{tid:x} act=0 glob=0 wq=0 rq=0 tl=0 tlsz=0 rqsz=0\n     \
+        "{}{}Thread {:<2}: id=0x{tid:x} act={queued} glob={queued} wq=0 rq=0 tl=0 tlsz=0 rqsz=0\n     \
          {:2}/{local:<2}   loops={} ctxsw={} stuck={} prof={} harmless={} isolated=0 \
          locks=0\n             cpu_ns: poll={since} now={now} diff={}\n",
         if mine { '*' } else { ' ' },
