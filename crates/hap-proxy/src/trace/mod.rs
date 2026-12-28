@@ -13,6 +13,7 @@ pub(crate) mod h2;
 pub(crate) mod peers;
 pub(crate) mod quic;
 pub(crate) mod session;
+pub(crate) mod spop;
 pub(crate) mod ssl;
 
 use std::io::Write as _;
@@ -39,6 +40,7 @@ pub(crate) mod level {
 pub(crate) mod source {
     pub const H2: usize = 0;
     pub const FCGI: usize = 1;
+    pub const SPOP: usize = 2;
     pub const ACME: usize = 3;
     pub const APPLET: usize = 12;
     pub const SSL: usize = 4;
@@ -348,6 +350,7 @@ mod tests {
         for (at, name) in [
             (source::H2, "h2"),
             (source::FCGI, "fcgi"),
+            (source::SPOP, "spop"),
             (source::ACME, "acme"),
             (source::SSL, "ssl"),
             (source::H3, "h3"),

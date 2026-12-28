@@ -264,8 +264,6 @@ fn reset_line(t: &Tracing, conn: &Conn, sid: u32, code: u32) {
 /// Its events, numbered as the source lists them.
 mod event {
     pub const H2C_NEW: u64 = 1 << 0;
-    pub const H2C_RECV: u64 = 1 << 1;
-    pub const H2C_SEND: u64 = 1 << 2;
     pub const H2C_FCTL: u64 = 1 << 3;
     pub const H2C_BLK: u64 = 1 << 4;
     pub const H2C_WAKE: u64 = 1 << 5;
@@ -280,40 +278,27 @@ mod event {
     pub const RX_PRIO: u64 = 1 << 14;
     pub const RX_RST: u64 = 1 << 15;
     pub const RX_SETTINGS: u64 = 1 << 16;
-    pub const RX_PUSH: u64 = 1 << 17;
     pub const RX_PING: u64 = 1 << 18;
     pub const RX_GOAWAY: u64 = 1 << 19;
     pub const RX_WU: u64 = 1 << 20;
     pub const RX_CONT: u64 = 1 << 21;
     pub const TX_FRAME: u64 = 1 << 22;
     pub const TX_EOI: u64 = 1 << 23;
-    pub const TX_PREFACE: u64 = 1 << 24;
     pub const TX_DATA: u64 = 1 << 25;
     pub const TX_HDR: u64 = 1 << 26;
-    pub const TX_PRIO: u64 = 1 << 27;
     pub const TX_RST: u64 = 1 << 28;
     pub const TX_SETTINGS: u64 = 1 << 29;
-    pub const TX_PUSH: u64 = 1 << 30;
-    pub const TX_PING: u64 = 1 << 31;
-    pub const TX_GOAWAY: u64 = 1 << 32;
     pub const TX_WU: u64 = 1 << 33;
-    pub const TX_CONT: u64 = 1 << 34;
     pub const H2S_NEW: u64 = 1 << 35;
     pub const H2S_RECV: u64 = 1 << 36;
     pub const H2S_SEND: u64 = 1 << 37;
     pub const H2S_FCTL: u64 = 1 << 38;
-    pub const H2S_BLK: u64 = 1 << 39;
     pub const H2S_WAKE: u64 = 1 << 40;
     pub const H2S_END: u64 = 1 << 41;
     pub const H2S_ERR: u64 = 1 << 42;
     pub const STRM_NEW: u64 = 1 << 43;
-    pub const STRM_RECV: u64 = 1 << 44;
-    pub const STRM_SEND: u64 = 1 << 45;
-    pub const STRM_FULL: u64 = 1 << 46;
-    pub const STRM_WAKE: u64 = 1 << 47;
     pub const STRM_SHUT: u64 = 1 << 48;
     pub const STRM_END: u64 = 1 << 49;
-    pub const STRM_ERR: u64 = 1 << 50;
     pub const PROTO_ERR: u64 = 1 << 51;
 }
 
@@ -351,31 +336,6 @@ pub(crate) const CREATED_NEW_FRONT_STREAM: Site = Site::state(
     "src/mux_h2.c:2340",
     event::H2S_NEW,
     "created new H2 front stream",
-);
-pub(crate) const FAILED_TO_ALLOCATE_A_NEW_STREAM: Site = Site::error(
-    "src/mux_h2.c:2347",
-    event::H2S_NEW | event::RX_FRAME | event::RX_HDR,
-    "Failed to allocate a new stream",
-);
-pub(crate) const ABORTING_STREAM_SINCE_NEGOTIATED_LIMIT_IS_TOO_LOW: Site = Site::error(
-    "src/mux_h2.c:2368",
-    event::H2S_NEW,
-    "Aborting stream since negotiated limit is too low",
-);
-pub(crate) const ABORTING_STREAM_SINCE_NO_MORE_STREAMS_LEFT: Site = Site::error(
-    "src/mux_h2.c:2373",
-    event::H2S_NEW,
-    "Aborting stream since no more streams left",
-);
-pub(crate) const FAILED_TO_ALLOCATE_A_NEW_STREAM_2380: Site = Site::error(
-    "src/mux_h2.c:2380",
-    event::H2S_NEW,
-    "Failed to allocate a new stream",
-);
-pub(crate) const FAILED_TO_ALLOCATE_A_NEW_STREAM_2385: Site = Site::error(
-    "src/mux_h2.c:2385",
-    event::H2S_NEW,
-    "Failed to allocate a new stream",
 );
 pub(crate) const CREATED_NEW_BACK_STREAM: Site = Site::state(
     "src/mux_h2.c:2399",
@@ -442,11 +402,6 @@ pub(crate) const RECEIVED_EARLY_RST_STREAM: Site = Site::state(
     event::RX_FRAME | event::RX_RST,
     "received early RST_STREAM",
 );
-pub(crate) const NOT_ALLOWED_TO_GET_AN_EXTRA_BUFFER_FOR_REQUEST_TRAILERS: Site = Site::user(
-    "src/mux_h2.c:3720",
-    event::RX_FRAME | event::RX_HDR | event::STRM_NEW | event::STRM_END,
-    "Not allowed to get an extra buffer for H2 request trailers",
-);
 pub(crate) const UNRECOVERABLE_ERROR_DECODING_TRAILERS: Site = Site::user(
     "src/mux_h2.c:3735",
     event::RX_FRAME | event::RX_HDR | event::STRM_NEW | event::STRM_END,
@@ -492,30 +447,15 @@ pub(crate) const REFUSED_REQ: Site = Site::user(
     event::RX_FRAME | event::RX_HDR | event::STRM_NEW | event::STRM_END,
     "refused H2 req.  ",
 );
-pub(crate) const NOT_ALLOWED_TO_GET_AN_EXTRA_BUFFER_FOR_RESPONSE_HEADERS: Site = Site::user(
-    "src/mux_h2.c:4011",
-    event::RX_FRAME | event::RX_HDR | event::STRM_NEW | event::STRM_END,
-    "Not allowed to get an extra buffer for H2 response HEADERS",
-);
 pub(crate) const UNRECOVERABLE_ERROR_DECODING_HEADERS: Site = Site::user(
     "src/mux_h2.c:4026",
     event::RX_FRAME | event::RX_HDR,
     "Unrecoverable error decoding H2 HEADERS",
 );
-pub(crate) const RESPONSE_HEADERS_IN_INVALID_STATE: Site = Site::error(
-    "src/mux_h2.c:4033",
-    event::RX_FRAME | event::RX_HDR,
-    "response HEADERS in invalid state",
-);
 pub(crate) const COULDN_T_DECODE_RESPONSE_HEADERS: Site = Site::error(
     "src/mux_h2.c:4052",
     event::RX_FRAME | event::RX_HDR,
     "couldn't decode response HEADERS",
-);
-pub(crate) const UNBLOCK_H2S_BLOCKED_ON_TUNNEL_ESTABLISHMENT_ABORT: Site = Site::state(
-    "src/mux_h2.c:4080",
-    event::RX_FRAME | event::RX_DATA,
-    "Unblock h2s blocked on tunnel establishment/abort",
 );
 pub(crate) const RCVD_RESPONSE: Site = Site::user(
     "src/mux_h2.c:4084",
@@ -547,11 +487,6 @@ pub(crate) const ES_ON_DATA_FRAME_BEFORE_CONTENT_LENGTH: Site = Site::error(
     event::RX_FRAME | event::RX_DATA,
     "ES on DATA frame before content-length",
 );
-pub(crate) const UNBLOCK_H2S_BLOCKED_ON_TUNNEL_ABORT: Site = Site::state(
-    "src/mux_h2.c:4222",
-    event::RX_FRAME | event::RX_DATA,
-    "Unblock h2s blocked on tunnel abort",
-);
 pub(crate) const INVALID_FRAME_TYPE_FOR_IDLE_STATE: Site = Site::error(
     "src/mux_h2.c:4259",
     event::RX_FRAME | event::RX_FHDR,
@@ -566,16 +501,6 @@ pub(crate) const INVALID_FRAME_TYPE_FOR_HREM_STATE: Site = Site::error(
     "src/mux_h2.c:4289",
     event::RX_FRAME | event::RX_FHDR,
     "invalid frame type for HREM state",
-);
-pub(crate) const REVERSE_CONNECTION_FAILED: Site = Site::error(
-    "src/mux_h2.c:4413",
-    event::H2C_WAKE,
-    "reverse connection failed",
-);
-pub(crate) const REVERSE_CONNECTION: Site = Site::user(
-    "src/mux_h2.c:4417",
-    event::H2C_WAKE,
-    "reverse connection",
 );
 pub(crate) const EXPECTING_PREFACE: Site = Site::state(
     "src/mux_h2.c:4522",
@@ -601,11 +526,6 @@ pub(crate) const EXPECTING_SETTINGS: Site = Site::state(
     "src/mux_h2.c:4555",
     event::RX_FRAME | event::RX_FHDR | event::RX_SETTINGS,
     "expecting settings",
-);
-pub(crate) const FAILED_TO_RECEIVE_SETTINGS: Site = Site::error(
-    "src/mux_h2.c:4561",
-    event::RX_FRAME | event::RX_FHDR | event::RX_SETTINGS | event::PROTO_ERR,
-    "failed to receive settings",
 );
 pub(crate) const UNEXPECTED_FRAME_TYPE_OR_FLAGS: Site = Site::error(
     "src/mux_h2.c:4572",
@@ -757,16 +677,6 @@ pub(crate) const SENT_PING: Site = Site::user(
     event::H2C_WAKE,
     "sent ping",
 );
-pub(crate) const DEMUX_BUFFER_FULL: Site = Site::state(
-    "src/mux_h2.c:5199",
-    event::H2C_RECV | event::H2C_BLK,
-    "demux buffer full",
-);
-pub(crate) const MORE_DATA_TO_SEND_SUBSCRIBING: Site = Site::state(
-    "src/mux_h2.c:5343",
-    event::H2C_SEND,
-    "more data to send, subscribing",
-);
 pub(crate) const PROXY_STOPPED_SENDING_GOAWAY: Site = Site::state(
     "src/mux_h2.c:5543",
     event::H2C_WAKE | event::TX_FRAME,
@@ -781,26 +691,6 @@ pub(crate) const STREAM_WANTS_TO_KILL_THE_CONNECTION: Site = Site::state(
     "src/mux_h2.c:6156",
     event::STRM_SHUT,
     "stream wants to kill the connection",
-);
-pub(crate) const SHUTR_USING_OPPOSITE_ENDP_CODE: Site = Site::state(
-    "src/mux_h2.c:6161",
-    event::STRM_SHUT,
-    "shutr using opposite endp code",
-);
-pub(crate) const NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT: Site = Site::state(
-    "src/mux_h2.c:6169",
-    event::STRM_SHUT,
-    "no headers sent yet, trying a retryable abort",
-);
-pub(crate) const STREAM_WANTS_TO_KILL_THE_CONNECTION_6245: Site = Site::state(
-    "src/mux_h2.c:6245",
-    event::STRM_SHUT,
-    "stream wants to kill the connection",
-);
-pub(crate) const SHUTW_USING_OPPOSITE_ENDP_CODE: Site = Site::state(
-    "src/mux_h2.c:6250",
-    event::STRM_SHUT,
-    "shutw using opposite endp code",
 );
 pub(crate) const SHUTW_BEFORE_END_OF_DATA_SENDING_CANCEL: Site = Site::state(
     "src/mux_h2.c:6257",
@@ -847,11 +737,6 @@ pub(crate) const PRIORITY_FRAME_REFERENCING_ITSELF: Site = Site::state(
     event::RX_FRAME | event::RX_HDR | event::H2C_ERR | event::PROTO_ERR,
     "PRIORITY frame referencing itself",
 );
-pub(crate) const WAITING_FOR_H2C_RXBUF_ALLOCATION: Site = Site::state(
-    "src/mux_h2.c:6553",
-    event::RX_FRAME | event::RX_HDR | event::H2C_BLK,
-    "waiting for h2c rxbuf allocation",
-);
 pub(crate) const WAITING_FOR_ROOM_IN_H2C_RXBUF: Site = Site::state(
     "src/mux_h2.c:6565",
     event::RX_FRAME | event::RX_HDR | event::H2C_BLK,
@@ -867,20 +752,10 @@ pub(crate) const DECOMPRESSED_HEADERS_TOO_LARGE_OR_INVALID: Site = Site::state(
     event::RX_FRAME | event::RX_HDR | event::H2S_ERR | event::PROTO_ERR,
     "decompressed headers too large or invalid",
 );
-pub(crate) const INVALID_INTERIM_RESPONSE_WITH_ES_FLAG: Site = Site::state(
-    "src/mux_h2.c:6679",
-    event::RX_FRAME | event::RX_HDR | event::H2C_ERR | event::PROTO_ERR,
-    "invalid interim response with ES flag",
-);
 pub(crate) const ES_ON_HEADERS_BEFORE_END_OF_CONTENT_LENGTH: Site = Site::state(
     "src/mux_h2.c:6688",
     event::RX_FRAME | event::RX_HDR | event::H2C_ERR | event::PROTO_ERR,
     "ES on HEADERS before end of content-length",
-);
-pub(crate) const GLITCH_LIMIT_REACHED_ON_CONTINUATION_FRAME: Site = Site::state(
-    "src/mux_h2.c:6732",
-    event::RX_FRAME | event::RX_HDR | event::H2C_ERR | event::PROTO_ERR,
-    "glitch limit reached on CONTINUATION frame",
 );
 pub(crate) const RCVD_TRAILERS_ON_A_TUNNELED_STREAM: Site = Site::state(
     "src/mux_h2.c:6763",
@@ -912,61 +787,6 @@ pub(crate) const FORBIDDEN_TRAILER_NAME: Site = Site::state(
     event::RX_FRAME | event::RX_HDR | event::H2S_ERR,
     "forbidden trailer name",
 );
-pub(crate) const FAILED_TO_APPEND_HTX_TRAILERS_INTO_RXBUF: Site = Site::state(
-    "src/mux_h2.c:6799",
-    event::RX_FRAME | event::RX_HDR | event::H2S_ERR,
-    "failed to append HTX trailers into rxbuf",
-);
-pub(crate) const WAITING_FOR_AN_H2S_RXBUF_SLOT: Site = Site::state(
-    "src/mux_h2.c:6838",
-    event::RX_FRAME | event::RX_DATA | event::H2S_BLK,
-    "waiting for an h2s rxbuf slot",
-);
-pub(crate) const WAITING_FOR_AN_H2S_RXBUF: Site = Site::state(
-    "src/mux_h2.c:6847",
-    event::RX_FRAME | event::RX_DATA | event::H2S_BLK,
-    "waiting for an h2s rxbuf",
-);
-pub(crate) const H2S_RXBUF_IS_FULL: Site = Site::state(
-    "src/mux_h2.c:6869",
-    event::RX_FRAME | event::RX_DATA | event::H2S_BLK,
-    "h2s rxbuf is full",
-);
-pub(crate) const H2S_RXBUF_IS_FULL_6906: Site = Site::state(
-    "src/mux_h2.c:6906",
-    event::RX_FRAME | event::RX_DATA | event::H2S_BLK,
-    "h2s rxbuf is full",
-);
-pub(crate) const TOO_MANY_HEADERS: Site = Site::error(
-    "src/mux_h2.c:7010",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "too many headers",
-);
-pub(crate) const WILL_NOT_ENCODE_AN_INVALID_STATUS_CODE: Site = Site::error(
-    "src/mux_h2.c:7027",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "will not encode an invalid status code",
-);
-pub(crate) const WILL_NOT_ENCODE_AN_INVALID_STATUS_CODE_7038: Site = Site::error(
-    "src/mux_h2.c:7038",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "will not encode an invalid status code",
-);
-pub(crate) const UPGRADE_NOT_PERFORMED_BY_THE_SERVER_REJECT_THE_2XX_RESPONSE_TO_EXTENDED_CONNECT: Site = Site::error(
-    "src/mux_h2.c:7045",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "upgrade not performed by the server, reject the 2xx response to Extended CONNECT",
-);
-pub(crate) const WILL_NOT_ENCODE_UNEXPECTED_HTX_BLOCK: Site = Site::error(
-    "src/mux_h2.c:7055",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "will not encode unexpected htx block",
-);
-pub(crate) const WAITING_FOR_ROOM_IN_OUTPUT_BUFFER: Site = Site::state(
-    "src/mux_h2.c:7071",
-    event::TX_FRAME | event::TX_HDR | event::H2S_BLK,
-    "waiting for room in output buffer",
-);
 pub(crate) const SENT_RESPONSE: Site = Site::user(
     "src/mux_h2.c:7168",
     event::TX_FRAME | event::TX_HDR,
@@ -981,56 +801,6 @@ pub(crate) const HEADERS_TOO_LARGE_TO_FIT_IN_AN_EMPTY_BUFFER: Site = Site::error
     "src/mux_h2.c:7235",
     event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
     "headers too large to fit in an empty buffer",
-);
-pub(crate) const MUX_BUFFER_FULL: Site = Site::state(
-    "src/mux_h2.c:7243",
-    event::TX_FRAME | event::TX_HDR | event::H2S_BLK,
-    "mux buffer full",
-);
-pub(crate) const TOO_MANY_HEADERS_7293: Site = Site::error(
-    "src/mux_h2.c:7293",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "too many headers",
-);
-pub(crate) const CANNOT_CONVERT_UPGRADE_FOR_REQUEST_WITH_PAYLOAD: Site = Site::state(
-    "src/mux_h2.c:7319",
-    event::TX_FRAME | event::TX_HDR,
-    "cannot convert upgrade for request with payload",
-);
-pub(crate) const CANNOT_CONVERT_UPGRADE_FOR_NON_GET_REQUEST: Site = Site::state(
-    "src/mux_h2.c:7328",
-    event::TX_FRAME | event::TX_HDR,
-    "cannot convert upgrade for non-GET request",
-);
-pub(crate) const REJECT_UPGRADE_BECAUSE_OF_NO_RFC8441_SUPPORT: Site = Site::state(
-    "src/mux_h2.c:7336",
-    event::TX_FRAME | event::TX_HDR,
-    "reject upgrade because of no RFC8441 support",
-);
-pub(crate) const CONVERT_UPGRADE_TO_EXTENDED_CONNECT_METHOD: Site = Site::state(
-    "src/mux_h2.c:7340",
-    event::TX_FRAME | event::TX_HDR,
-    "convert upgrade to extended connect method",
-);
-pub(crate) const NO_URI_IN_HTX_REQUEST: Site = Site::error(
-    "src/mux_h2.c:7379",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "no URI in HTX request",
-);
-pub(crate) const WILL_NOT_ENCODE_UNEXPECTED_HTX_BLOCK_7384: Site = Site::error(
-    "src/mux_h2.c:7384",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "will not encode unexpected htx block",
-);
-pub(crate) const TOO_MANY_HEADERS_7398: Site = Site::error(
-    "src/mux_h2.c:7398",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "too many headers",
-);
-pub(crate) const WAITING_FOR_ROOM_IN_OUTPUT_BUFFER_7415: Site = Site::state(
-    "src/mux_h2.c:7415",
-    event::TX_FRAME | event::TX_HDR | event::H2S_BLK,
-    "waiting for room in output buffer",
 );
 pub(crate) const SENT_REQUEST: Site = Site::user(
     "src/mux_h2.c:7655",
@@ -1047,105 +817,25 @@ pub(crate) const HEADERS_TOO_LARGE_TO_FIT_IN_AN_EMPTY_BUFFER_7715: Site = Site::
     event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
     "headers too large to fit in an empty buffer",
 );
-pub(crate) const MUX_BUFFER_FULL_7723: Site = Site::state(
-    "src/mux_h2.c:7723",
-    event::TX_FRAME | event::TX_HDR | event::H2S_BLK,
-    "mux buffer full",
-);
-pub(crate) const REQUEST_DATA_FRAME_BLOCKED_WAITING_FOR_TUNNEL_ESTABLISHMENT: Site = Site::state(
-    "src/mux_h2.c:7770",
-    event::TX_FRAME | event::TX_DATA,
-    "Request DATA frame blocked waiting for tunnel establishment",
-);
-pub(crate) const REQUEST_DATA_FRAME_BLOCKED_WAITING_END_OF_ABORTED_TUNNEL: Site = Site::state(
-    "src/mux_h2.c:7780",
-    event::TX_FRAME | event::TX_DATA,
-    "Request DATA frame blocked waiting end of aborted tunnel",
-);
-pub(crate) const REQUEST_DATA_FRAME_FOR_ABORTED_TUNNEL_7784: Site = Site::error(
-    "src/mux_h2.c:7784",
-    event::TX_FRAME | event::TX_DATA,
-    "Request DATA frame for aborted tunnel",
-);
-pub(crate) const WAITING_FOR_ROOM_IN_OUTPUT_BUFFER_7805: Site = Site::state(
-    "src/mux_h2.c:7805",
-    event::TX_FRAME | event::TX_DATA | event::H2S_BLK,
-    "waiting for room in output buffer",
-);
-pub(crate) const WAITING_FOR_ROOM_IN_OUTPUT_BUFFER_7812: Site = Site::state(
-    "src/mux_h2.c:7812",
-    event::TX_FRAME | event::TX_DATA | event::H2S_BLK,
-    "waiting for room in output buffer",
-);
 pub(crate) const SMALL_DATA_PRESENT_IN_OUTPUT_BUFFER_APPENDING: Site = Site::state(
     "src/mux_h2.c:7848",
     event::TX_FRAME | event::TX_DATA,
     "small data present in output buffer, appending",
-);
-pub(crate) const TOO_LARGE_DATA_PRESENT_IN_OUTPUT_BUFFER_WAITING_FOR_EMPTINESS: Site = Site::state(
-    "src/mux_h2.c:7857",
-    event::TX_FRAME | event::TX_DATA,
-    "too large data present in output buffer, waiting for emptiness",
 );
 pub(crate) const SENT_DATA_FRAME_ZERO_COPY: Site = Site::proto(
     "src/mux_h2.c:7893",
     event::TX_FRAME | event::TX_DATA,
     "sent H2 DATA frame (zero-copy)",
 );
-pub(crate) const OUTPUT_BUFFER_FULL: Site = Site::state(
-    "src/mux_h2.c:7913",
-    event::TX_FRAME | event::TX_DATA,
-    "output buffer full",
-);
-pub(crate) const STREAM_WINDOW_0_FLOW_CONTROLLED: Site = Site::state(
-    "src/mux_h2.c:7939",
-    event::TX_FRAME | event::TX_DATA | event::H2S_FCTL,
-    "stream window <=0, flow-controlled",
-);
-pub(crate) const OUTPUT_BUFFER_FULL_7970: Site = Site::state(
-    "src/mux_h2.c:7970",
-    event::TX_FRAME | event::TX_DATA,
-    "output buffer full",
-);
-pub(crate) const CONNECTION_WINDOW_0_STREAM_FLOW_CONTROLLED: Site = Site::state(
-    "src/mux_h2.c:7977",
-    event::TX_FRAME | event::TX_DATA | event::H2C_FCTL,
-    "connection window <=0, stream flow-controlled",
-);
 pub(crate) const ES_FLAG_SET_ON_OUTGOING_FRAME: Site = Site::proto(
     "src/mux_h2.c:8027",
     event::TX_FRAME | event::TX_DATA | event::TX_EOI,
     "ES flag set on outgoing frame",
 );
-pub(crate) const TOO_MANY_HEADERS_8159: Site = Site::error(
-    "src/mux_h2.c:8159",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "too many headers",
-);
-pub(crate) const WILL_NOT_ENCODE_UNEXPECTED_HTX_BLOCK_8168: Site = Site::error(
-    "src/mux_h2.c:8168",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "will not encode unexpected htx block",
-);
-pub(crate) const WAITING_FOR_ROOM_IN_OUTPUT_BUFFER_8181: Site = Site::state(
-    "src/mux_h2.c:8181",
-    event::TX_FRAME | event::TX_HDR | event::H2S_BLK,
-    "waiting for room in output buffer",
-);
 pub(crate) const SENT_TRAILERS_HEADERS_FRAME: Site = Site::proto(
     "src/mux_h2.c:8272",
     event::TX_FRAME | event::TX_HDR | event::TX_EOI,
     "sent H2 trailers HEADERS frame",
-);
-pub(crate) const HEADERS_TOO_LARGE_TO_FIT_IN_AN_EMPTY_BUFFER_8309: Site = Site::error(
-    "src/mux_h2.c:8309",
-    event::TX_FRAME | event::TX_HDR | event::H2S_ERR,
-    "headers too large to fit in an empty buffer",
-);
-pub(crate) const MUX_BUFFER_FULL_8317: Site = Site::state(
-    "src/mux_h2.c:8317",
-    event::TX_FRAME | event::TX_HDR | event::H2S_BLK,
-    "mux buffer full",
 );
 pub(crate) const STREAM_WINDOW_0_FLOW_CONTROLLED_8798: Site = Site::state(
     "src/mux_h2.c:8798",
@@ -1156,31 +846,6 @@ pub(crate) const CONNECTION_WINDOW_0_STREAM_FLOW_CONTROLLED_8804: Site = Site::s
     "src/mux_h2.c:8804",
     event::H2S_SEND | event::H2C_FCTL,
     "connection window <=0, stream flow-controlled",
-);
-pub(crate) const WAITING_FOR_ROOM_IN_OUTPUT_BUFFER_8827: Site = Site::state(
-    "src/mux_h2.c:8827",
-    event::TX_FRAME | event::TX_DATA | event::H2S_BLK,
-    "waiting for room in output buffer",
-);
-pub(crate) const WAITING_FOR_ROOM_IN_OUTPUT_BUFFER_8835: Site = Site::state(
-    "src/mux_h2.c:8835",
-    event::H2S_SEND | event::H2S_BLK,
-    "waiting for room in output buffer",
-);
-pub(crate) const TOO_LARGE_DATA_PRESENT_IN_OUTPUT_BUFFER_WAITING_FOR_EMPTINESS_8845: Site = Site::state(
-    "src/mux_h2.c:8845",
-    event::H2S_SEND | event::H2S_BLK,
-    "too large data present in output buffer, waiting for emptiness",
-);
-pub(crate) const OUTPUT_BUFFER_FULL_8861: Site = Site::state(
-    "src/mux_h2.c:8861",
-    event::H2S_SEND | event::H2S_BLK,
-    "output buffer full",
-);
-pub(crate) const ES_FLAG_SET_ON_OUTGOING_FRAME_8957: Site = Site::proto(
-    "src/mux_h2.c:8957",
-    event::TX_FRAME | event::TX_DATA | event::TX_EOI,
-    "ES flag set on outgoing frame",
 );
 
 pub(crate) const IN_INIT: Site = Site::devel(
@@ -1253,18 +918,6 @@ pub(crate) const OUT_RECV_PREFACE: Site = Site::devel(
     "src/mux_h2.c:2550",
     "h2c_frt_recv_preface",
     event::RX_FRAME | event::RX_PREFACE,
-    "leaving",
-);
-pub(crate) const IN_RST_SEND: Site = Site::devel(
-    "src/mux_h2.c:2787",
-    "h2c_send_rst_stream",
-    event::TX_FRAME | event::TX_RST,
-    "entering",
-);
-pub(crate) const OUT_RST_SEND: Site = Site::devel(
-    "src/mux_h2.c:2855",
-    "h2c_send_rst_stream",
-    event::TX_FRAME | event::TX_RST,
     "leaving",
 );
 pub(crate) const IN_SETTINGS: Site = Site::devel(
@@ -1464,12 +1117,6 @@ pub(crate) const NO_MORE_RX_DATA: Site = Site::devel(
     "h2_process_demux",
     event::RX_FRAME,
     "no more Rx data",
-);
-pub(crate) const SKIPPING_PAYLOAD: Site = Site::devel(
-    "src/mux_h2.c:4902",
-    "h2_process_demux",
-    event::RX_FRAME,
-    "skipping remaining frame payload",
 );
 pub(crate) const IN_H2C_ERROR: Site = Site::devel(
     "src/mux_h2.c:1783",

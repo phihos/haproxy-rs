@@ -20,6 +20,7 @@ use tokio::time::Instant;
 use super::frame::{self, error};
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{self, Claim, Handed, Key, Lease, Place};
+use crate::trace::spop::{self as st, Seen, Site, Tracing};
 
 /// `SPOP_MAX_STREAMS` of a connection whose agent may pipeline.
 const MAX_STREAMS: u32 = 20;
@@ -83,6 +84,8 @@ struct Slot {
     messages: Vec<u8>,
     /// The actions which have come, and whether an `ACK` has.
     acked: Option<Vec<u8>>,
+    /// An `ACK` has come, which the traces tell from one not yet seen.
+    answered: bool,
     events: mpsc::UnboundedSender<Event>,
 }
 
@@ -122,6 +125,9 @@ struct State {
     done: bool,
     /// The agent has said `DISCONNECT` to a running connection.
     left: bool,
+    /// The agent has shut its side (`read0`).
+    read0: bool,
+    tracing: Option<Tracing>,
 }
 
 pub(crate) struct Conn {
@@ -257,6 +263,22 @@ fn spawn(
         wake: Notify::new(),
     });
     CONNS.with_borrow_mut(|list| list.push(conn.clone()));
+    {
+        let mut state = conn.state.borrow_mut();
+        if state.tracing.is_none() {
+            state.tracing = Some(Tracing {
+                shared: conn.shared.clone(),
+                proxy: conn.place.backend,
+                connection: Rc::as_ptr(&conn) as usize,
+            });
+        }
+        if input.is_none() {
+            let length = state.out.front().map(Vec::len);
+            state.trace_in(&st::SENDING_HAPROXY_HELLO_FRAAME, "HHL", None, None);
+            state.trace_in(&st::HAPROXY_HELLO_FRAME_XFERRED, "HHL", None, length);
+            state.trace(&st::WAITING_FOR_AGENT_HELLO_REPLY);
+        }
+    }
     spawn_local(run(conn.clone(), transport, input.unwrap_or_default()));
     conn
 }
@@ -332,6 +354,7 @@ impl Conn {
                 ready: false,
                 messages,
                 acked: None,
+                answered: false,
                 events: sender,
             });
             state.send();
@@ -350,6 +373,9 @@ impl Conn {
     fn detach(self: &Rc<Conn>, token: u64, abandoned: bool) {
         let room = {
             let mut state = self.state.borrow_mut();
+            if let Some(slot) = state.slots.iter().find(|s| s.token == token) {
+                state.trace_slot(&st::SWITCHING_TO_CLOSED, slot, None);
+            }
             state.slots.retain(|s| s.token != token);
             !state.slots.is_empty()
         };
@@ -434,6 +460,54 @@ fn has_room(out: &VecDeque<Vec<u8>>, bufsize: usize, length: usize) -> bool {
 }
 
 impl State {
+    /// The name of the connection's state (`spop_conn_st_to_str`).
+    fn name(&self) -> &'static str {
+        match self.phase {
+            Phase::Hello => "AHL",
+            Phase::Running => "RUN",
+            Phase::Error => "ERR",
+            Phase::Closing => "CLI",
+            Phase::Closed => "CLO",
+        }
+    }
+
+    #[inline]
+    fn trace(&self, site: &'static Site) {
+        self.trace_in(site, self.name(), None, None);
+    }
+
+    #[inline]
+    fn trace_slot(&self, site: &'static Site, slot: &Slot, value: Option<usize>) {
+        let state = match slot {
+            Slot { id: 0, .. } => "IDL",
+            Slot { answered: true, .. } => "CLO",
+            _ => "OPN",
+        };
+        self.trace_in(site, self.name(), Some((slot.id, state)), value);
+    }
+
+    #[inline]
+    fn trace_in(
+        &self,
+        site: &'static Site,
+        state: &'static str,
+        stream: Option<(u64, &'static str)>,
+        value: Option<usize>,
+    ) {
+        let seen = Seen {
+            state,
+            stream,
+            value,
+        };
+        st::trace(self.tracing.as_ref(), site, seen);
+    }
+
+    /// Writes `error` and then where the connection goes.
+    fn trace_error(&self, error: &'static Site, then: &'static Site) {
+        self.trace(error);
+        self.trace(then);
+    }
+
     /// Makes the `NOTIFY`s which are due (`spop_snd_buf`).
     fn send(&mut self) {
         if self.phase != Phase::Running {
@@ -458,13 +532,25 @@ impl State {
                 slot.id = self.last_id;
             }
             match frame::notify(slot.id, 1, &slot.messages, self.max_frame) {
-                Some(frame) if !has_room(&self.out, self.bufsize, frame.len()) => full = true,
+                Some(frame) if !has_room(&self.out, self.bufsize, frame.len()) => {
+                    full = true;
+                    let slot = &self.slots[at];
+                    self.trace_slot(&st::MBUF_RING_FULL_3312, slot, None);
+                }
                 Some(frame) => {
+                    let slot = &self.slots[at];
+                    let length = Some(frame.len());
+                    self.trace_slot(&st::HAPROXY_NOTIFY_FRAME_XFERRED, slot, length);
+                    let slot = &mut self.slots[at];
                     slot.messages = Vec::new();
                     let _ = slot.events.send(Event::Sent);
                     self.queue(frame);
                 }
                 None => {
+                    let slot = &self.slots[at];
+                    self.trace_slot(&st::HAPROXY_NOTIFY_FRAME_TOO_LARGE, slot, None);
+                    self.trace_slot(&st::SWITCHING_TO_ERROR, slot, None);
+                    let slot = &mut self.slots[at];
                     slot.messages = Vec::new();
                     let _ = slot.events.send(Event::Error(error::TOO_BIG));
                 }
@@ -501,7 +587,10 @@ impl State {
             return;
         }
         // There is one only, with or without room.
-        self.queue(frame::disconnect(self.code));
+        let frame = frame::disconnect(self.code);
+        let length = Some(frame.len());
+        self.queue(frame);
+        self.trace_in(&st::HAPROXY_DISCONNECT_FRAME_XFERRED, self.name(), None, length);
         self.phase = Phase::Closing;
     }
 
@@ -511,7 +600,20 @@ impl State {
         // What held the input up last time is looked at again: its stream may
         // have gone, and then it is skipped like any frame of a gone stream.
         self.jammed = false;
+        let greeting = matches!(self.phase, Phase::Hello | Phase::Closing);
+        if greeting && !input.is_empty() {
+            self.trace(&st::RECEIVING_AGENT_HELLO_DISCONNECT_FRAME_HEADER);
+        }
+        // The first frame of a connection in either phase has its header
+        // announced already.
+        let mut first = greeting;
         while self.phase != Phase::Closed && !self.jammed {
+            if at == input.len() {
+                break;
+            }
+            if !std::mem::take(&mut first) {
+                self.trace(&st::RECEIVING_FRAME_HEADER);
+            }
             let Some((head, used)) = frame::header(&input[at..]) else {
                 break;
             };
@@ -524,44 +626,74 @@ impl State {
                 let wrong = self.phase == Phase::Hello && head.kind != frame::AGENT_HELLO
                     || hello_or_bye && (head.stream != 0 || head.frame != 0 || !fin);
                 if wrong {
+                    let unexpected = self.phase == Phase::Hello && head.kind != frame::AGENT_HELLO;
                     self.fail(error::INVALID, Phase::Closed);
+                    let (error, then) = if unexpected {
+                        (
+                            &st::UNEXPECTED_FRAME_TYPE_AGENT_HELLO_EXPECTED,
+                            &st::SWITCHING_TO_CLOSED_2083,
+                        )
+                    } else {
+                        (&st::UNEXPECTED_FRAME_META_DATA, &st::SWITCHING_TO_CLOSED_2090)
+                    };
+                    self.trace_error(error, then);
                     break;
                 }
                 if too_long {
                     self.fail(error::BAD_FRAME_SIZE, Phase::Closed);
+                    self.trace_error(
+                        &st::INVALID_AGENT_HELLO_FRAME_LENGTH,
+                        &st::SWITCHING_TO_CLOSED_2098,
+                    );
                     break;
                 }
             }
             if too_long {
                 self.fail(error::BAD_FRAME_SIZE, Phase::Error);
+                self.trace_error(&st::INVALID_FRAME_LENGTH, &st::SWITCHING_TO_ERROR_2131);
                 break;
             }
+            self.trace(&st::FRAME_HEADER_RCVD);
             if !fin {
                 self.fail(error::FRAG_NOT_SUPPORTED, Phase::Error);
+                self.trace_error(
+                    &st::FRAME_FRAGMENTATION_NOT_SUPPORTED,
+                    &st::SWITCHING_TO_ERROR_2147,
+                );
                 break;
             }
-            if head.stream == 0 && head.kind == frame::AGENT_ACK
-                || head.stream != 0 && head.frame == 0
-            {
+            if head.stream == 0 && head.kind == frame::AGENT_ACK {
                 self.fail(error::INVALID, Phase::Error);
+                self.trace_error(&st::INVALID_FRAME_ACK_DSI_0, &st::SWITCHING_TO_ERROR_2153);
+                break;
+            }
+            if head.stream != 0 && head.frame == 0 {
+                self.fail(error::INVALID, Phase::Error);
+                self.trace_error(&st::INVALID_FRAME_DSI_0_DFI_0, &st::SWITCHING_TO_ERROR_2159);
                 break;
             }
             let slot = self.slots.iter().position(|s| s.id == head.stream);
             let ignored = if head.stream == 0 {
                 if !hello_or_bye {
                     self.fail(error::INVALID, Phase::Error);
+                    self.trace_error(&st::INVALID_FRAME_DSI_0, &st::SWITCHING_TO_CLOSED_2195);
                     break;
                 }
                 false
             } else if slot.is_none() {
                 if head.stream > self.last_id {
                     self.fail(error::FRAMEID_NOTFOUND, Phase::Error);
+                    self.trace_error(&st::INVALID_FRAME_DSI_MAX_ID, &st::SWITCHING_TO_CLOSED_2183);
                     break;
                 }
                 // Its stream has gone.
                 true
             } else if head.frame > 1 {
                 self.fail(error::FRAMEID_NOTFOUND, Phase::Error);
+                self.trace_error(
+                    &st::INVALID_FRAME_DFI_FRAME_ID,
+                    &st::SWITCHING_TO_CLOSED_2206,
+                );
                 break;
             } else {
                 false
@@ -579,11 +711,13 @@ impl State {
                 break;
             }
             at += used + payload.len();
+            let length = Some(payload.len());
             match head.kind {
-                _ if ignored => {}
+                _ if ignored => self.trace(&st::RECEIVING_IGNORED_FRAME),
                 frame::AGENT_HELLO if head.stream == 0 => {
                     match frame::agent_hello(payload, self.max_frame) {
                         Ok(hello) => {
+                            self.trace_in(&st::AGENT_HELLO_FRAME_RCVD, self.name(), None, length);
                             if !hello.pipelining {
                                 self.limit = 1;
                             }
@@ -592,12 +726,14 @@ impl State {
                         }
                         Err(code) => {
                             self.fail(code, Phase::Error);
+                            self.trace(&st::SENDING_HAPROXY_DISCONNECT_FRAME);
                             self.disconnect();
                         }
                     }
                 }
                 frame::AGENT_DISCONNECT if head.stream == 0 => {
                     let code = frame::agent_disconnect(payload);
+                    self.trace_in(&st::AGENT_DISCONNECT_FRAME_RCVD, self.name(), None, length);
                     // One which says so while it runs is left at once.
                     self.left = self.phase == Phase::Running;
                     self.fail(code.unwrap_or(error::INVALID), Phase::Closed);
@@ -610,8 +746,21 @@ impl State {
                             acked.extend_from_slice(payload);
                         }
                     }
+                    if let Some(at) = slot {
+                        if let Some(slot) = self.slots.get_mut(at) {
+                            slot.answered = true;
+                        }
+                        if let Some(slot) = self.slots.get(at) {
+                            let length = Some(payload.len().max(1));
+                            self.trace_slot(&st::AGENT_ACK_FRAME_RCVD, slot, length);
+                        }
+                    }
                 }
-                _ => {}
+                _ => self.trace(&st::RECEIVING_IGNORED_FRAME),
+            }
+            self.trace(&st::RESET_DSI);
+            if self.phase == Phase::Closed && at < input.len() {
+                self.trace(&st::END_OF_CONNECTION_REPORTED);
             }
         }
         if self.phase == Phase::Error {
@@ -633,6 +782,14 @@ impl State {
     /// The connection is over: what its streams are told.
     fn end(&mut self, broken: bool) {
         let event = broken || self.phase == Phase::Closed;
+        for slot in &self.slots {
+            if self.read0 && !slot.answered {
+                self.trace_slot(&st::SWITCHING_TO_HREM, slot, None);
+            }
+            if event && !slot.answered {
+                self.trace_slot(&st::SWITCHING_TO_ERROR_1316, slot, None);
+            }
+        }
         for slot in &mut self.slots {
             let _ = slot.events.send(if event {
                 Event::Error(self.code)
@@ -737,8 +894,10 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
             Woken::Told if !conn.state.borrow().jammed => {}
             Woken::Read(Ok(0)) => {
                 let mut state = conn.state.borrow_mut();
+                state.read0 = true;
                 if !input.is_empty() && state.phase < Phase::Error && !state.jammed {
                     state.fail(error::INVALID, Phase::Closed);
+                    state.trace_error(&st::TRUNCATED_DATA, &st::SWITCHING_TO_CLOSED_2274);
                 }
                 state.end(false);
                 break;
