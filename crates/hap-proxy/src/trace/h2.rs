@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 
 use hap_http::message::Block;
 
-use super::{Context, Place, Shown, level, source, write};
+use super::{Context, Place, Shown, armed, level, source, write};
 use crate::h2::{Conn, Phase, StreamState};
 use crate::runtime::Shared;
 
@@ -1141,6 +1141,9 @@ impl Conn {
     /// source which is off costs the load and no call.
     #[inline(always)]
     fn tracing(&self) -> Option<&Tracing> {
+        if !armed(SOURCE) {
+            return None;
+        }
         match &self.tracing {
             Some(t) if t.shared.logs.trace.on(SOURCE) => Some(t),
             _ => None,

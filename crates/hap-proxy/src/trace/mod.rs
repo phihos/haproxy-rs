@@ -120,6 +120,22 @@ struct Passed {
     shown: Shown,
 }
 
+/// One bit for each source which has been awake at any time in this process:
+/// what a multiplexer's many calls look at first, a load from a fixed place.
+static EVER_AWAKE: AtomicU32 = AtomicU32::new(0);
+
+/// Whether `source` may be on anywhere; [`Tracer::on`] says whether it is.
+#[inline(always)]
+pub(crate) fn armed(source: usize) -> bool {
+    EVER_AWAKE.load(Ordering::Relaxed) & 1 << source != 0
+}
+
+fn mask(traces: &Traces) -> u32 {
+    let mask = awake(traces);
+    EVER_AWAKE.fetch_or(mask, Ordering::Relaxed);
+    mask
+}
+
 /// The trace settings while the process runs.
 #[derive(Debug)]
 pub(crate) struct Tracer {
@@ -138,7 +154,7 @@ fn awake(traces: &Traces) -> u32 {
 impl Tracer {
     pub fn new(traces: Traces) -> Tracer {
         Tracer {
-            on: AtomicU32::new(awake(&traces)),
+            on: AtomicU32::new(mask(&traces)),
             traces: Mutex::new(traces),
         }
     }
@@ -159,7 +175,7 @@ impl Tracer {
     pub fn change<R>(&self, change: impl FnOnce(&mut Traces) -> R) -> R {
         let mut traces = self.traces.lock();
         let result = change(&mut traces);
-        self.on.store(awake(&traces), Ordering::Relaxed);
+        self.on.store(mask(&traces), Ordering::Relaxed);
         result
     }
 
@@ -182,7 +198,7 @@ impl Tracer {
                 return None;
             }
             traces.settings[place.source].run = Run::Running;
-            self.on.store(awake(&traces), Ordering::Relaxed);
+            self.on.store(mask(&traces), Ordering::Relaxed);
         }
         let settings = &traces.settings[place.source];
         let mut lock = None;
@@ -224,7 +240,7 @@ impl Tracer {
         if let Some(next) = next {
             settings.locked = 0;
             settings.run = next;
-            self.on.store(awake(&traces), Ordering::Relaxed);
+            self.on.store(mask(&traces), Ordering::Relaxed);
         }
         passed
     }
