@@ -16,6 +16,8 @@ mod run;
 mod script;
 mod study;
 
+use std::sync::{Arc, OnceLock};
+
 use regex_syntax::hir::ClassUnicode;
 
 use super::parse::Newline;
@@ -146,7 +148,27 @@ struct Single {
     atom: Atom,
 }
 
+/// One character, which patterns mostly consist of, is kept once for all of
+/// them: a place for each first case below 256, with and without caseless.
+static CHARACTERS: [OnceLock<Arc<Single>>; 512] = [const { OnceLock::new() }; 512];
+
 impl Single {
+    fn shared(self) -> Arc<Single> {
+        if let Atom::Char { cases, caseless } = &self.atom
+            && self.set.high.is_empty()
+            && let Some(&first @ 0..=255) = cases.first()
+            && let Some(place) = CHARACTERS.get(first as usize * 2 + usize::from(*caseless))
+        {
+            let kept = place.get_or_init(|| Arc::new(self.clone()));
+            if kept.set.low == self.set.low
+                && matches!(&kept.atom, Atom::Char { cases: other, .. } if other == cases)
+            {
+                return Arc::clone(kept);
+            }
+        }
+        Arc::new(self)
+    }
+
     fn is_class(&self) -> bool {
         matches!(self.atom, Atom::Class { .. } | Atom::XClass { .. })
     }
@@ -292,7 +314,7 @@ struct Start {
 #[derive(Debug, Clone)]
 pub(super) struct Program {
     ops: Vec<Op>,
-    singles: Vec<Single>,
+    singles: Vec<Arc<Single>>,
     /// The names of the verbs.
     names: Vec<Vec<u32>>,
     /// The groups of each name which several have.

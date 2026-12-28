@@ -149,7 +149,9 @@ struct Contents {
     /// The highest one `prepare` has given out.
     next: u32,
     /// Those that have been given an entry and not purged.
-    generations: BTreeMap<u32, Generation>,
+    /// Boxed: a node of the map holds room for eleven, and each ACL
+    /// expression written in place has a map of its own with one.
+    generations: BTreeMap<u32, Box<Generation>>,
     /// In the order they were made.
     indexes: Vec<Arc<Index>>,
     /// What the caches of lookups ask about, the count of entries included.

@@ -621,7 +621,7 @@ impl Machine<'_> {
             .program
             .singles
             .get(single as usize)
-            .is_some_and(super::Single::is_class);
+            .is_some_and(|single| single.is_class());
         // At the start of the run, what is not a class needs no frame.
         if !class && self.state.pos <= start {
             self.state.ip = after;

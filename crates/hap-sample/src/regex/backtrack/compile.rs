@@ -3,6 +3,8 @@
 //! its way of copying repeated groups and what it notes on the way for the
 //! checks before a match (the first and the required code unit).
 
+use std::sync::Arc;
+
 use super::super::parse::{
     CASELESS, Condition, DOTALL, Esc, Greed as Written, Item, Look as LookAt, MULTILINE, Name,
     Newline, Parsed, Property, UCP, UNGREEDY, UNLIMITED, UTF, Verb,
@@ -65,7 +67,7 @@ struct Compiler<'a> {
     mode: Mode,
     at: usize,
     ops: Vec<Op>,
-    singles: Vec<Single>,
+    singles: Vec<Arc<Single>>,
     names: Vec<Vec<u32>>,
     lists: Vec<Vec<u32>>,
     vary: u32,
@@ -124,7 +126,7 @@ impl Branch {
     }
 }
 
-fn atom_of(singles: &[Single], single: u32) -> Option<&Atom> {
+fn atom_of(singles: &[Arc<Single>], single: u32) -> Option<&Atom> {
     singles.get(single as usize).map(|s| &s.atom)
 }
 
@@ -135,7 +137,7 @@ fn length(of: usize) -> u32 {
 impl Compiler<'_> {
     fn single(&mut self, set: &Set, atom: Atom) -> u32 {
         let set = CharSet::new(set);
-        self.singles.push(Single { set, atom });
+        self.singles.push(Single { set, atom }.shared());
         length(self.singles.len() - 1)
     }
 
@@ -1432,6 +1434,9 @@ pub(crate) fn compile(pattern: &[u8], parsed: &Parsed) -> Option<Program> {
         duplicate_numbers: parsed.duplicated_numbers,
     };
     program.start = study::study(&program, &notes);
+    // Kept for as long as the rule which has the pattern.
+    program.ops.shrink_to_fit();
+    program.singles.shrink_to_fit();
     program.choices = risk::Choices::of(&program.ops);
     Some(program)
 }

@@ -90,10 +90,14 @@ impl<V> Ordered<V> {
                     self.chunks.push_back(Chunk { low: id, items });
                 }
                 // Small files are many: the first chunk grows as it fills.
-                None => self.chunks.push_back(Chunk {
-                    low: id,
-                    items: vec![(id, value)],
-                }),
+                // Nor is room for more chunks taken before there are more.
+                None => {
+                    self.chunks.reserve_exact(1);
+                    self.chunks.push_back(Chunk {
+                        low: id,
+                        items: vec![(id, value)],
+                    });
+                }
             }
             return;
         }
