@@ -85,7 +85,8 @@ def config(case, d, acme, http, https, srv, ns=0):
                      "  resolve_retries 2\n  hold valid 100ms\n")
     # ACME_TRACE=clean (or simple): `trace acme` beside the log.
     verbosity = os.environ.get("ACME_TRACE")
-    traces = f"traces\n  trace acme sink stdout level user verbosity {verbosity} start now\n" if verbosity else ""
+    level = os.environ.get("ACME_LEVEL", "user")
+    traces = f"traces\n  trace acme sink stdout level {level} verbosity {verbosity} start now\n" if verbosity else ""
     return f"""{traces}global
   expose-experimental-directives
   log stdout format raw local0

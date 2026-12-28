@@ -380,10 +380,50 @@ impl Task {
     }
 
     /// Signs `payload` for `url` and posts it. `None` if that cannot be done.
-    async fn post(&self, shared: &Arc<Shared>, url: &[u8], payload: &[u8]) -> Option<Response> {
+    /// `signed` names the trace line which shows the request signed.
+    async fn post(
+        &self,
+        shared: &Arc<Shared>,
+        url: &[u8],
+        payload: &[u8],
+        signed: Option<(&'static str, &'static str)>,
+    ) -> Option<Response> {
         let size = shared.global.tune.bufsize as usize;
         let message = self.signed(url, payload, size).ok()?;
+        if let Some((at, said)) = signed {
+            self.sends(shared, at, said, url, &message);
+        }
         self.exchange(shared, b"POST", url, Some(message)).await
+    }
+
+    /// `TRACE_DATA()` of a request.
+    fn sends(
+        &self,
+        shared: &Shared,
+        at: &'static str,
+        message: &'static str,
+        url: &[u8],
+        body: &[u8],
+    ) {
+        let data = trace::Data {
+            at,
+            message,
+            url: Some(url),
+            body,
+        };
+        trace::data(shared, self.traced(self.state, false), data);
+    }
+
+    /// `TRACE_DATA()` of an answer, which the function of C which reads it
+    /// names.
+    fn answers(&self, shared: &Shared, at: &'static str, function: &'static str, body: &[u8]) {
+        let data = trace::Data {
+            at,
+            message: function,
+            url: None,
+            body,
+        };
+        trace::data(shared, self.traced(self.state, true), data);
     }
 
     /// Asks for what is at `url` (POST-as-GET).
@@ -394,6 +434,7 @@ impl Task {
             Step::Retry(said.into_bytes())
         })?;
         trace::asked(shared, self.traced(self.state, false), url);
+        self.sends(shared, "src/acme.c:1982", "POST-as-GET enc", url, &message);
         let response = self.exchange(shared, b"POST", url, Some(message)).await;
         response.ok_or_else(|| Step::Retry(b"couldn't generate the http request".to_vec()))
     }
@@ -425,6 +466,7 @@ impl Task {
         let directory = self.section.config.directory.clone().unwrap_or_default();
         let response = self.exchange(shared, b"GET", &directory, None).await;
         let response = response.ok_or_else(|| Step::Retry(Vec::new()))?;
+        self.answers(shared, "src/acme.c:2647", "acme_directory", &response.body);
         let size = shared.global.tune.bufsize as usize;
         if response.status != 200 {
             let said = format!(
@@ -451,6 +493,7 @@ impl Task {
             .exchange(shared, b"HEAD", &self.new_nonce, None)
             .await
             .ok_or_else(|| Step::Retry(Vec::new()))?;
+        self.answers(shared, "src/acme.c:2607", "acme_nonce", &response.body);
         if !response.ok() {
             let said = format!(
                 "invalid HTTP status code {} when getting Nonce URL",
@@ -489,10 +532,24 @@ impl Task {
         } else {
             b"{ \"onlyReturnExisting\": true }".to_vec()
         };
-        let response = self.post(shared, &self.new_account, &payload).await;
+        let at = "src/acme.c:2506";
+        self.sends(
+            shared,
+            at,
+            "newAccount Decoded",
+            &self.new_account,
+            &payload,
+        );
+        let response = self.post(shared, &self.new_account, &payload, None).await;
         let response = response
             .ok_or_else(|| Step::Retry(b"couldn't generate the newAccount request".to_vec()))?;
         self.note(&response);
+        self.answers(
+            shared,
+            "src/acme.c:2559",
+            "acme_res_account",
+            &response.body,
+        );
         if let Some(account) = response.header(b"location") {
             self.kid = Some(account.to_vec());
         }
@@ -527,9 +584,18 @@ impl Task {
             payload.extend([b", \"profile\": \"", &profile[..], b"\""].concat());
         }
         payload.extend_from_slice(b" }");
-        let response = self.post(shared, &self.new_order, &payload).await;
+        let at = "src/acme.c:2324";
+        self.sends(shared, at, "NewOrder Decode", &self.new_order, &payload);
+        let signed = Some(("src/acme.c:2330", "NewOrder JWS    "));
+        let response = self.post(shared, &self.new_order, &payload, signed).await;
         let response = response.ok_or_else(cannot)?;
         self.note(&response);
+        self.answers(
+            shared,
+            "src/acme.c:2380",
+            "acme_res_neworder",
+            &response.body,
+        );
         if let Some(order) = response.header(b"location") {
             self.order = Some(order.to_vec());
         }
@@ -586,6 +652,7 @@ impl Task {
         let url = self.authorizations[self.at].url.clone();
         let response = self.fetch(shared, &url).await?;
         self.note(&response);
+        self.answers(shared, "src/acme.c:2041", "acme_res_auth", &response.body);
         let size = shared.global.tune.bufsize as usize;
         if !response.ok() {
             return Err(Step::Retry(refused(&response, "Authorization URL", size)));
@@ -637,7 +704,9 @@ impl Task {
             self.progress.wake.notified().await;
         }
         let url = self.authorizations[self.at].challenge.clone();
-        let response = self.post(shared, &url, b"{}").await;
+        self.sends(shared, "src/acme.c:1859", "REQ challenge dec", &url, b"{}");
+        let signed = Some(("src/acme.c:1864", "REQ challenge enc"));
+        let response = self.post(shared, &url, b"{}", signed).await;
         let response = response
             .ok_or_else(|| Step::Retry(b"couldn't generate the Challenge request".to_vec()))?;
         self.answered(shared, &response, false)?;
@@ -661,6 +730,12 @@ impl Task {
     /// What an answer says of its challenge, when it is asked for or `check`ed.
     fn answered(&mut self, shared: &Shared, response: &Response, check: bool) -> Result<(), Step> {
         self.note(response);
+        self.answers(
+            shared,
+            "src/acme.c:1901",
+            "acme_res_challenge",
+            &response.body,
+        );
         let size = shared.global.tune.bufsize as usize;
         let body = &response.body;
         let Some(status) = string(body, "$.status", size) else {
@@ -697,10 +772,16 @@ impl Task {
     async fn finalize(&mut self, shared: &Arc<Shared>) -> Result<Step, Step> {
         let request = encode_url(&self.request);
         let payload = [b"{ \"csr\": \"", &request[..], b"\" }"].concat();
-        let response = self.post(shared, &self.finalize, &payload).await;
+        let response = self.post(shared, &self.finalize, &payload, None).await;
         let response =
             response.ok_or_else(|| Step::Retry(b"couldn't request the finalize URL".to_vec()))?;
         self.note(&response);
+        self.answers(
+            shared,
+            "src/acme.c:1813",
+            "acme_res_finalize",
+            &response.body,
+        );
         if !response.ok() {
             let size = shared.global.tune.bufsize as usize;
             return Err(Step::Retry(refused(&response, "Finalize URL", size)));
@@ -715,6 +796,12 @@ impl Task {
         let order = self.order.clone().unwrap_or_default();
         let response = self.fetch(shared, &order).await?;
         self.note(&response);
+        self.answers(
+            shared,
+            "src/acme.c:1683",
+            "acme_res_chkorder",
+            &response.body,
+        );
         let size = shared.global.tune.bufsize as usize;
         if !response.ok() {
             return Err(Step::Retry(refused(&response, "Order URL", size)));
@@ -734,6 +821,12 @@ impl Task {
         let url = self.certificate.clone().unwrap_or_default();
         let response = self.fetch(shared, &url).await?;
         self.note(&response);
+        self.answers(
+            shared,
+            "src/acme.c:1600",
+            "acme_res_certificate",
+            &response.body,
+        );
         let size = shared.global.tune.bufsize as usize;
         if !response.ok() {
             // With C's spelling where the server says nothing of it.
