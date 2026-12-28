@@ -1,0 +1,16 @@
+title = "What TLS costs: bulk data, handshakes, memory"
+status = "ready"
+priority = 2
+depends_on = ["ktls", "request-cost"]
+touches = ["crates/hap-net/src/tls.rs", "crates/hap-net/src/transport.rs", "crates/hap-tls/src/server/", "crates/hap-tls/src/client/"]
+subsystems = []
+upstream = ["src/ssl_sock.c"]
+vtc = []
+details = """
+Performance is a requirement (rule 5 of docs/ARCHITECTURE.md): the aim is C's figure.
+1. Bulk data (bulk.py of compare-tls-handshakes; release build, rough): user CPU of HTTP/1 downloads 1.5 times C's, HTTP/2 downloads 1.7 to 1.85, HTTP/1 uploads 1.4 to 1.7; in all 1.0 to 1.3. AES-256-GCM at 16 kB: graviola 4.3 GB/s, aes-gcm 0.11.1 3.4, OpenSSL 11.1. rustls' buffered interface reads 4096 bytes a call and copies (8%): try its unbuffered one. Look at how graviola does GHASH and whether another released provider or a newer version is quicker; constant time is not to be given up.
+2. Handshakes: CPU of a full and of a resumed one against C for ECDSA P-256, RSA 2048, X25519 and X25519MLKEM768; not measured yet.
+3. Memory of an idle TLS connection against C; buffers and states of rustls which a waiting connection need not have.
+4. Latency over TLS (performance.py).
+rustls and all crates as released; no own cryptography.
+"""
