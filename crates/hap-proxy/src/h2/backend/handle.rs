@@ -750,7 +750,7 @@ impl Drop for Handle {
                         let site = if flags.more_data {
                             &h2t::SHUTW_BEFORE_END_OF_DATA_SENDING_CANCEL
                         } else {
-                            &h2t::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT
+                            &h2t::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT_6265
                         };
                         conn.trace(site, Some(sid));
                     }

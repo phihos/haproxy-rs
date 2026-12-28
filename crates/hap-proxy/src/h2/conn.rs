@@ -629,6 +629,7 @@ impl Conn {
 
     /// A connection error (`h2c_error`).
     pub fn fail(&mut self, error: ErrorCode) {
+        self.trace(&h2t::IN_H2C_ERROR, None);
         self.error = error;
         if self.phase < Phase::Settings {
             self.goaway_failed = true;
@@ -695,9 +696,13 @@ impl Conn {
             stream.writable.notify_one();
         }
         if releasing {
+            self.trace(&h2t::IN_CLOSE, Some(sid));
             self.trace(&h2t::RELEASING_STREAM, Some(sid));
         }
         self.done_receiving(sid);
+        if releasing {
+            self.trace(&h2t::OUT_CLOSE, Some(sid));
+        }
     }
 
     pub fn count_receiving(&mut self, sid: u32) {

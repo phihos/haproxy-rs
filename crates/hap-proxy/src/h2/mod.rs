@@ -259,7 +259,9 @@ async fn serve(
                 proxy: session.frontend,
                 listener: session.socket + 1,
             });
+            conn.trace(&h2t::IN_INIT, None);
             conn.trace(&h2t::NEW_CONNECTION, None);
+            conn.trace(&h2t::OUT_INIT, None);
             (conn, Demux::new(received), Vec::new())
         }
         Start::Turned(turned) => {

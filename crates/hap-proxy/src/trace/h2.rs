@@ -1183,6 +1183,306 @@ pub(crate) const ES_FLAG_SET_ON_OUTGOING_FRAME_8957: Site = Site::proto(
     "ES flag set on outgoing frame",
 );
 
+pub(crate) const IN_INIT: Site = Site::devel(
+    "src/mux_h2.c:1449",
+    "h2_init",
+    event::H2C_NEW,
+    "entering",
+);
+pub(crate) const OUT_INIT: Site = Site::devel(
+    "src/mux_h2.c:1624",
+    "h2_init",
+    event::H2C_NEW,
+    "leaving",
+);
+pub(crate) const IN_CLOSE: Site = Site::devel(
+    "src/mux_h2.c:2091",
+    "h2s_close",
+    event::H2S_END,
+    "entering",
+);
+pub(crate) const OUT_CLOSE: Site = Site::devel(
+    "src/mux_h2.c:2103",
+    "h2s_close",
+    event::H2S_END,
+    "leaving",
+);
+pub(crate) const IN_NEW: Site = Site::devel(
+    "src/mux_h2.c:2204",
+    "h2s_new",
+    event::H2S_NEW,
+    "entering",
+);
+pub(crate) const OUT_NEW: Site = Site::devel(
+    "src/mux_h2.c:2257",
+    "h2s_new",
+    event::H2S_NEW,
+    "leaving",
+);
+pub(crate) const IN_FRT_STREAM_NEW: Site = Site::devel(
+    "src/mux_h2.c:2275",
+    "h2c_frt_stream_new",
+    event::H2S_NEW,
+    "entering",
+);
+pub(crate) const OUT_FRT_STREAM_NEW: Site = Site::devel(
+    "src/mux_h2.c:2341",
+    "h2c_frt_stream_new",
+    event::H2S_NEW,
+    "leaving",
+);
+pub(crate) const IN_SEND_SETTINGS: Site = Site::devel(
+    "src/mux_h2.c:2423",
+    "h2c_send_settings",
+    event::TX_FRAME | event::TX_SETTINGS,
+    "entering",
+);
+pub(crate) const OUT_SEND_SETTINGS: Site = Site::devel(
+    "src/mux_h2.c:2514",
+    "h2c_send_settings",
+    event::TX_FRAME | event::TX_SETTINGS,
+    "leaving",
+);
+pub(crate) const IN_RECV_PREFACE: Site = Site::devel(
+    "src/mux_h2.c:2527",
+    "h2c_frt_recv_preface",
+    event::RX_FRAME | event::RX_PREFACE,
+    "entering",
+);
+pub(crate) const OUT_RECV_PREFACE: Site = Site::devel(
+    "src/mux_h2.c:2550",
+    "h2c_frt_recv_preface",
+    event::RX_FRAME | event::RX_PREFACE,
+    "leaving",
+);
+pub(crate) const IN_RST_SEND: Site = Site::devel(
+    "src/mux_h2.c:2787",
+    "h2c_send_rst_stream",
+    event::TX_FRAME | event::TX_RST,
+    "entering",
+);
+pub(crate) const OUT_RST_SEND: Site = Site::devel(
+    "src/mux_h2.c:2855",
+    "h2c_send_rst_stream",
+    event::TX_FRAME | event::TX_RST,
+    "leaving",
+);
+pub(crate) const IN_SETTINGS: Site = Site::devel(
+    "src/mux_h2.c:3024",
+    "h2c_handle_settings",
+    event::RX_FRAME | event::RX_SETTINGS,
+    "entering",
+);
+pub(crate) const OUT_SETTINGS: Site = Site::devel(
+    "src/mux_h2.c:3111",
+    "h2c_handle_settings",
+    event::RX_FRAME | event::RX_SETTINGS,
+    "leaving",
+);
+pub(crate) const IN_ACK_SETTINGS: Site = Site::devel(
+    "src/mux_h2.c:3131",
+    "h2c_ack_settings",
+    event::TX_FRAME | event::TX_SETTINGS,
+    "entering",
+);
+pub(crate) const OUT_ACK_SETTINGS: Site = Site::devel(
+    "src/mux_h2.c:3160",
+    "h2c_ack_settings",
+    event::TX_FRAME | event::TX_SETTINGS,
+    "leaving",
+);
+pub(crate) const IN_WINDOW_UPDATE: Site = Site::devel(
+    "src/mux_h2.c:3201",
+    "h2c_send_window_update",
+    event::TX_FRAME | event::TX_WU,
+    "entering",
+);
+pub(crate) const OUT_WINDOW_UPDATE: Site = Site::devel(
+    "src/mux_h2.c:3230",
+    "h2c_send_window_update",
+    event::TX_FRAME | event::TX_WU,
+    "leaving",
+);
+pub(crate) const IN_CONN_WU: Site = Site::devel(
+    "src/mux_h2.c:3242",
+    "h2c_send_conn_wu",
+    event::TX_FRAME | event::TX_WU,
+    "entering",
+);
+pub(crate) const OUT_CONN_WU: Site = Site::devel(
+    "src/mux_h2.c:3261",
+    "h2c_send_conn_wu",
+    event::TX_FRAME | event::TX_WU,
+    "leaving",
+);
+pub(crate) const IN_STRM_WU: Site = Site::devel(
+    "src/mux_h2.c:3383",
+    "h2c_send_strm_wu",
+    event::TX_FRAME | event::TX_WU,
+    "entering",
+);
+pub(crate) const OUT_STRM_WU: Site = Site::devel(
+    "src/mux_h2.c:3397",
+    "h2c_send_strm_wu",
+    event::TX_FRAME | event::TX_WU,
+    "leaving",
+);
+pub(crate) const IN_WU: Site = Site::devel(
+    "src/mux_h2.c:3474",
+    "h2c_handle_window_update",
+    event::RX_FRAME | event::RX_WU,
+    "entering",
+);
+pub(crate) const OUT_WU: Site = Site::devel(
+    "src/mux_h2.c:3544",
+    "h2c_handle_window_update",
+    event::RX_FRAME | event::RX_WU,
+    "leaving",
+);
+pub(crate) const IN_GOAWAY: Site = Site::devel(
+    "src/mux_h2.c:3569",
+    "h2c_handle_goaway",
+    event::RX_FRAME | event::RX_GOAWAY,
+    "entering",
+);
+pub(crate) const OUT_GOAWAY: Site = Site::devel(
+    "src/mux_h2.c:3592",
+    "h2c_handle_goaway",
+    event::RX_FRAME | event::RX_GOAWAY,
+    "leaving",
+);
+pub(crate) const IN_PRIORITY: Site = Site::devel(
+    "src/mux_h2.c:3603",
+    "h2c_handle_priority",
+    event::RX_FRAME | event::RX_PRIO,
+    "entering",
+);
+pub(crate) const OUT_PRIORITY: Site = Site::devel(
+    "src/mux_h2.c:3625",
+    "h2c_handle_priority",
+    event::RX_FRAME | event::RX_PRIO,
+    "leaving",
+);
+pub(crate) const IN_RST: Site = Site::devel(
+    "src/mux_h2.c:3638",
+    "h2c_handle_rst_stream",
+    event::RX_FRAME | event::RX_RST | event::RX_EOI,
+    "entering",
+);
+pub(crate) const OUT_RST: Site = Site::devel(
+    "src/mux_h2.c:3684",
+    "h2c_handle_rst_stream",
+    event::RX_FRAME | event::RX_RST | event::RX_EOI,
+    "leaving",
+);
+pub(crate) const IN_FRT_HEADERS: Site = Site::devel(
+    "src/mux_h2.c:3703",
+    "h2c_frt_handle_headers",
+    event::RX_FRAME | event::RX_HDR,
+    "entering",
+);
+pub(crate) const OUT_FRT_HEADERS: Site = Site::devel(
+    "src/mux_h2.c:3919",
+    "h2c_frt_handle_headers",
+    event::RX_FRAME | event::RX_HDR,
+    "leaving",
+);
+pub(crate) const IN_BCK_HEADERS: Site = Site::devel(
+    "src/mux_h2.c:3977",
+    "h2c_bck_handle_headers",
+    event::RX_FRAME | event::RX_HDR,
+    "entering",
+);
+pub(crate) const OUT_BCK_HEADERS: Site = Site::devel(
+    "src/mux_h2.c:4085",
+    "h2c_bck_handle_headers",
+    event::RX_FRAME | event::RX_HDR,
+    "leaving",
+);
+pub(crate) const IN_DEC_HDRS: Site = Site::devel(
+    "src/mux_h2.c:6441",
+    "h2c_dec_hdrs",
+    event::RX_FRAME | event::RX_HDR,
+    "entering",
+);
+pub(crate) const OUT_DEC_HDRS: Site = Site::devel(
+    "src/mux_h2.c:6722",
+    "h2c_dec_hdrs",
+    event::RX_FRAME | event::RX_HDR,
+    "leaving",
+);
+pub(crate) const IN_DATA: Site = Site::devel(
+    "src/mux_h2.c:4111",
+    "h2c_handle_data",
+    event::RX_FRAME | event::RX_DATA,
+    "entering",
+);
+pub(crate) const OUT_DATA: Site = Site::devel(
+    "src/mux_h2.c:4226",
+    "h2c_handle_data",
+    event::RX_FRAME | event::RX_DATA,
+    "leaving",
+);
+pub(crate) const IN_TRANSFER: Site = Site::devel(
+    "src/mux_h2.c:6827",
+    "h2_frt_transfer_data",
+    event::RX_FRAME | event::RX_DATA,
+    "entering",
+);
+pub(crate) const OUT_TRANSFER: Site = Site::devel(
+    "src/mux_h2.c:6964",
+    "h2_frt_transfer_data",
+    event::RX_FRAME | event::RX_DATA,
+    "leaving",
+);
+pub(crate) const IN_CHECK: Site = Site::devel(
+    "src/mux_h2.c:4251",
+    "h2_frame_check_vs_state",
+    event::RX_FRAME | event::RX_FHDR,
+    "entering",
+);
+pub(crate) const OUT_CHECK: Site = Site::devel(
+    "src/mux_h2.c:4390",
+    "h2_frame_check_vs_state",
+    event::RX_FRAME | event::RX_FHDR,
+    "leaving",
+);
+pub(crate) const IN_DEMUX: Site = Site::devel(
+    "src/mux_h2.c:4515",
+    "h2_process_demux",
+    event::H2C_WAKE,
+    "entering",
+);
+pub(crate) const OUT_DEMUX: Site = Site::devel(
+    "src/mux_h2.c:4986",
+    "h2_process_demux",
+    event::H2C_WAKE,
+    "leaving",
+);
+pub(crate) const NO_MORE_RX_DATA: Site = Site::devel(
+    "src/mux_h2.c:4619",
+    "h2_process_demux",
+    event::RX_FRAME,
+    "no more Rx data",
+);
+pub(crate) const SKIPPING_PAYLOAD: Site = Site::devel(
+    "src/mux_h2.c:4902",
+    "h2_process_demux",
+    event::RX_FRAME,
+    "skipping remaining frame payload",
+);
+pub(crate) const IN_H2C_ERROR: Site = Site::devel(
+    "src/mux_h2.c:1783",
+    "h2c_error",
+    event::H2C_ERR,
+    "in",
+);
+pub(crate) const IN_H2S_ERROR: Site = Site::devel(
+    "src/mux_h2.c:1796",
+    "h2s_error",
+    event::H2S_ERR,
+    "in",
+);
 const RECEIVED_RST_STREAM: Site = Site {
     function: Some("h2c_handle_rst_stream"),
     ..Site::state("src/mux_h2.c:3648", u64::MAX, "")
@@ -1203,6 +1503,23 @@ pub(crate) fn receiving(ft: u8) -> Option<&'static Site> {
         ft_::CONTINUATION => return None,
         _ => &RECEIVING_IGNORED_FRAME,
     })
+}
+
+/// What the functions which take a frame of type `ft` say as they are
+/// entered.
+pub(crate) fn entering(ft: u8, back: bool) -> &'static [&'static Site] {
+    use hap_http::h2::frame_type as ft_;
+    match ft {
+        ft_::SETTINGS => &[&IN_SETTINGS],
+        ft_::WINDOW_UPDATE => &[&IN_WU],
+        ft_::PRIORITY => &[&IN_PRIORITY],
+        ft_::RST_STREAM => &[&IN_RST],
+        ft_::GOAWAY => &[&IN_GOAWAY],
+        ft_::HEADERS if back => &[&IN_BCK_HEADERS, &IN_DEC_HDRS],
+        ft_::HEADERS => &[&IN_FRT_HEADERS, &IN_DEC_HDRS],
+        ft_::DATA => &[&IN_DATA, &IN_TRANSFER],
+        _ => &[],
+    }
 }
 
 impl Conn {
