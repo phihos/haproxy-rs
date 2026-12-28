@@ -426,6 +426,11 @@ says which functions and which callers the instructions are (`sum`). What it has
 - A task's size is the largest state of its future. A parameter of an `async fn` which is used after an `await` takes its
   room twice (the upvar and the local); `fn x(..) -> impl Future { async move { .. } }` holds it once. What only the
   start of a connection needs goes into a future of its own which is boxed and returns what serves the connection on.
+- A build of an older commit beside the work: `git archive REV | tar -x -C DIR`, then `find DIR -type f -exec touch {} +`
+  before `cargo build` with a `CARGO_TARGET_DIR` which has built another copy: the files carry the commit's time and
+  cargo takes the workspace's crates for fresh, so that "Finished in 0.2s" leaves the other binary there. Keep such a
+  binary unstripped (`strip -g` at most): `icount.py sum` names no function of a stripped one, and two builds are then
+  compared function by function.
 - A read buffer is held only while bytes are in it (`h1/reader.rs` `read_lent`): taken for each look at a socket, given
   back when that is `Pending` or the last byte is consumed. A new reader of a socket uses the same function.
 - A recycled buffer has been written all over, so its pages are resident, a fresh one's mostly not: handed to a
