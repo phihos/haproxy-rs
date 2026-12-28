@@ -30,9 +30,11 @@ pub enum Hook {
     /// Raise this message as an error.
     Abort(Vec<u8>),
     /// Let this look at the running thread, and go on.
-    Inspect(Box<dyn FnOnce(&Lua, ThreadRef) + Send>),
+    Inspect(Look),
 }
 
+/// What [`Hook::Inspect`] does with the running thread.
+pub type Look = Box<dyn FnOnce(&Lua, ThreadRef) + Send>;
 type HookFn = Box<dyn FnMut(bool) -> Hook + Send>;
 type PrintFn = Box<dyn FnMut(&[u8]) + Send>;
 

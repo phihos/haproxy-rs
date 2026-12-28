@@ -204,7 +204,7 @@ fn lua_note(out: &mut String, shared: &Shared) {
 }
 
 /// `ha_stuck_warning()`
-pub(super) fn warn(shared: &Shared, slot: &Slot, since: u64, now: u64, stuck: bool) {
+pub(super) fn warn(shared: &Shared, slot: &Slot, since: u64, now: u64) {
     shared.tainted.fetch_or(BLOCKED, Ordering::Relaxed);
     WARNINGS.fetch_add(1, Ordering::Relaxed);
     let thread = slot.index + 1;
@@ -223,7 +223,6 @@ pub(super) fn warn(shared: &Shared, slot: &Slot, since: u64, now: u64, stuck: bo
          \x20   'warn-blocked-traffic-after' directive. Please check the trace below for\n\
          \x20   any clues about configuration elements that need to be corrected:\n\n"
     );
-    slot.stuck.store(stuck, Ordering::Relaxed);
     dump(&mut out, shared, slot.index, true, Some(since));
     lua_note(&mut out, shared);
     let _ = writeln!(

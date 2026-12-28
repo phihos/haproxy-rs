@@ -54,6 +54,11 @@ impl Ticks {
         moved.then(|| (self.last + self.every).saturating_sub(ran))
     }
 
+    /// Blocked for a second.
+    pub fn stuck(&self) -> bool {
+        self.stuck
+    }
+
     pub fn due(&self, ran: u64) -> bool {
         ran >= self.last + self.every
     }

@@ -227,8 +227,8 @@ fn run(shared: &Weak<Shared>, every: u64) {
         // Written without the lock: who reads standard error may be slow.
         for (slot, tick) in due {
             match tick {
-                Tick::Warn { since, now, stuck } => {
-                    report::warn(&shared, &slot, since, now, stuck);
+                Tick::Warn { since, now, .. } => {
+                    report::warn(&shared, &slot, since, now);
                 }
                 Tick::Panic { since } => report::panic_now(&shared, slot.index, Some(since)),
                 Tick::Nothing => {}
@@ -260,19 +260,10 @@ fn look(watched: &mut Watched, ran: u64) -> Option<(Arc<Slot>, Tick)> {
     }
     let excused = slot.excused.swap(false, Ordering::Relaxed);
     let tick = watched.ticks.at(ran, alive, excused);
-    slot_stuck(&watched.slot, &tick);
+    slot.stuck.store(watched.ticks.stuck(), Ordering::Relaxed);
     match tick {
         Tick::Nothing => None,
         tick => Some((watched.slot.clone(), tick)),
-    }
-}
-
-/// Notes whether the thread counts as stuck, for the dumps.
-fn slot_stuck(slot: &Slot, tick: &Tick) {
-    match tick {
-        Tick::Warn { stuck, .. } => slot.stuck.store(*stuck, Ordering::Relaxed),
-        Tick::Panic { .. } => slot.stuck.store(true, Ordering::Relaxed),
-        Tick::Nothing => {}
     }
 }
 
