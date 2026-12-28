@@ -314,3 +314,11 @@ background. Instruction counts hide cache misses, so also time the run (`os.wait
 - A file of the wrong version is still added to, and `-c` without a `bind` line leaves its slot taken.
 - A second reference process starts its servers' round robin at random: make all but one `backup` before comparing per server.
 
+
+## Streams held in one state: `show sess`
+
+`scripts/sessions.py REF OURS [resp upload body slowread tcp inspect connect queue tarpit lf peers ring]` holds one
+stream per state in both, side by side, and diffs `show sess` and `show sess all` with pointers, ports and dates
+masked. A connect which hangs comes from a listener with a full backlog. `http-request lua` with
+`tune.lua.forced-yield` huge and `warn-blocked-traffic-after 100ms` gets a warning which dumps the stream of a
+thread; `dumps_load.py` needs a binary with symbols (not a stripped copy) or its panics count as bad.
