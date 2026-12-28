@@ -60,6 +60,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use hap_config::global::H2LogErrors;
 use hap_http::h1::Hardening;
 use hap_http::message::{LineFlags, Message, Text};
 use hap_sample::Addresses;
@@ -93,6 +94,9 @@ pub enum Outcome {
     /// Closed without telling the client (`silent-drop`), with the TTL of
     /// `rst-ttl`.
     Drop(u8),
+    /// An HTTP/1 connection's stream could not be made: the request is
+    /// answered with 500 and the connection closed (`h1_handle_internal_err`).
+    Unmade,
 }
 
 /// The server a stream of a client of the proxy's own goes to, whatever the
@@ -679,6 +683,30 @@ impl<'a> Stream<'a> {
         Stream::run_made(move || self, client)
     }
 
+    /// `stream_new` has failed behind the log of its accept (`out_fail_accept`): what each
+    /// multiplexer makes of that.
+    fn unmade<C: Client>(mut self, client: &mut C) -> Outcome {
+        // C takes it off the list of streams and leaves it in `CurrStreams`.
+        self.listing = None;
+        let (quic, multiplexed) = {
+            use crate::stream::client::Response as _;
+            let (_, response) = client.split();
+            (response.over_quic(), response.multiplexed())
+        };
+        if quic {
+            // The connection is closed for an internal error, without a line.
+            client.kill();
+        } else if multiplexed {
+            // The stream is refused (`h2c_frt_stream_new`), which `h2_sess_log_strm` tells of.
+            if self.shared.global.h2.log_errors == H2LogErrors::Stream {
+                log::session_error(&self.shared, self.session, 0, *b"PR", true);
+            }
+        } else {
+            return Outcome::Unmade;
+        }
+        Outcome::Close
+    }
+
     /// [`Stream::run`] of the stream `make` returns. The future which is made
     /// with the stream holds it twice.
     #[expect(
@@ -700,7 +728,9 @@ impl<'a> Stream<'a> {
             if !me.upgraded {
                 me.count_stream(true);
                 debug::accepted(&me);
-                log::accepted(&mut me);
+                if !log::accepted(&mut me) {
+                    return me.unmade(client);
+                }
             }
             let kill = me.kill.clone();
             me.timed();

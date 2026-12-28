@@ -956,6 +956,24 @@ fn refuse_upgrade(stream: &mut Stream<'_>, for_backend: bool) {
     }
 }
 
+/// The multiplexer could not make its stream: the connection is closed, and one
+/// which had a handshake to do is logged as a session which was killed
+/// (`session_kill_embryonic`).
+fn unmade(mut stream: Stream<'_>, handshaken: bool) {
+    // C takes it off the list of streams and leaves it in `CurrStreams`.
+    stream.listing = None;
+    let reset = stream
+        .pipe
+        .as_ref()
+        .is_some_and(|p| p.total(Side::Client) > 0)
+        .then(hap_net::ResetDropped::new);
+    if handshaken {
+        log::handshake_error(&stream.shared, stream.session, hap_net::ErrorCode::None, None, None);
+    }
+    drop(stream);
+    drop(reset);
+}
+
 /// Serves a connection of a `mode tcp` frontend, on which HTTP/2 was
 /// `negotiated` or not. Returns what goes on as HTTP.
 pub(crate) async fn run(
@@ -964,6 +982,7 @@ pub(crate) async fn run(
     client: Transport,
     negotiated: bool,
     fixed: bool,
+    handshaken: bool,
 ) -> Option<Upgrade> {
     let frontend = &shared.proxies[session.frontend];
     let bufsize = shared.global.tune.bufsize as usize;
@@ -983,7 +1002,10 @@ pub(crate) async fn run(
     stream.pipe = Some(Box::new(pipe));
     stream.count_stream(true);
     crate::stream::debug::accepted(&stream);
-    log::accepted(&mut stream);
+    if !log::accepted(&mut stream) {
+        unmade(stream, handshaken);
+        return None;
+    }
     let mut held = None;
     let kill = stream.kill.clone();
     stream.timed();

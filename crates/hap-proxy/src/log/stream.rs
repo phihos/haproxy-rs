@@ -78,26 +78,36 @@ fn say(shared: &Shared, at: usize, level: u8, message: &[u8]) {
 }
 
 /// A stream is there for a connection: without a `log-format` only that is
-/// said.
-pub(crate) fn accepted(stream: &mut Stream<'_>) {
+/// said. False if it cannot be made after all: a fetch of HTTP in the line of
+/// `log-steps accept` has made the transaction which `frontend_accept` is about
+/// to make.
+pub(crate) fn accepted(stream: &mut Stream<'_>) -> bool {
     let shared = stream.shared.clone();
     let at = stream.session.frontend;
     let proxy = &shared.proxies[at];
     if !matches!(proxy.mode, Mode::Tcp | Mode::Http) || !shared.logs.has_targets(at) {
-        return;
+        return true;
     }
     if shared.logs.proxies[at].steps.is_some() {
-        // There is no transaction yet to have a status, and no room for
-        // captured headers yet (C: frontend_accept).
+        if stepped(stream, Step::Accept) != Some(true) {
+            return true;
+        }
+        // There is no transaction yet to have a status or a request, and no
+        // room for captured headers yet (C: frontend_accept).
         let without = std::mem::replace(&mut stream.no_status, true);
         let captured = std::mem::take(&mut stream.captured);
+        let empty = Message::new(shared.message_capacity());
+        let request = std::mem::replace(&mut stream.request, empty);
+        stream.record.accepting = true;
         step(stream, Step::Accept, "txn_accept");
+        stream.record.accepting = false;
+        stream.request = request;
         stream.no_status = without;
         stream.captured = captured;
-        return;
+        return !(stream.record.prefetched.get() && shared.logs.proxies[at].transaction);
     }
     if compiled(&proxy.logging.format).is_some() {
-        return;
+        return true;
     }
     let mode = if proxy.mode == Mode::Http {
         "HTTP"
@@ -121,6 +131,7 @@ pub(crate) fn accepted(stream: &mut Stream<'_>) {
         }
     };
     say(&shared, at, INFO, &message);
+    true
 }
 
 /// The steps of `log-steps` which a transaction passes, by their place among
@@ -358,9 +369,9 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
     }
     let size = shared.logs.size;
     let structured = compiled(&proxy.logging.structured)
-        .map(|f| f.render(stream, size))
+        .map(|f| render(f, stream, size))
         .unwrap_or_default();
-    let line = format.map(|f| f.render(stream, size)).unwrap_or_default();
+    let line = format.map(|f| render(f, stream, size)).unwrap_or_default();
     shared.logs.proxies[at]
         .count
         .fetch_add(1, Ordering::Relaxed);
@@ -373,13 +384,21 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
     let mut event = Event {
         origin,
         profile: None,
-        render: &mut |format| format.render(stream, size),
+        render: &mut |format| render(format, stream, size),
     };
     let targets = &shared.logs.proxies[at].targets;
     shared
         .logs
         .send_to(targets, line, shared.local_time, Some(&mut event));
     stream.record.pending = false;
+}
+
+/// One line of `strm_log`, which looks for the transaction once, as it begins.
+fn render(format: &LogFormat, stream: &mut Stream<'_>, size: usize) -> Vec<u8> {
+    if stream.record.accepting {
+        stream.no_status = !stream.record.prefetched.get();
+    }
+    format.render(stream, size)
 }
 
 /// Makes the unique id of the stream from `unique-id-format`, if it was not

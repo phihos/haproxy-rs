@@ -187,6 +187,8 @@ pub(crate) struct ProxyLog {
     pub needs: Needs,
     /// [`Proxy::log_steps`], see [`needs::of`].
     pub steps: Option<u64>,
+    /// Its streams have an HTTP transaction (`px->http_needed`).
+    pub transaction: bool,
     /// `%lc`
     pub count: AtomicU32,
 }
@@ -204,11 +206,12 @@ impl ProxyLog {
     }
 
     fn resolved(proxy: &Proxy, named: Named<'_>) -> ProxyLog {
-        let (needs, steps) = needs::of(proxy, named.profiles);
+        let (needs, steps, transaction) = needs::of(proxy, named.profiles);
         ProxyLog {
             targets: named.targets(&proxy.logging.loggers),
             needs,
             steps,
+            transaction,
             count: AtomicU32::new(0),
         }
     }

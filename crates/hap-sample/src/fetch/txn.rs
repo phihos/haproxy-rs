@@ -82,8 +82,14 @@ fn message_status(smp: &mut Sample, ctx: &dyn Context) -> Option<u16> {
     u16::try_from(str2ui_unchecked(&line.code)).ok()
 }
 
+/// Whether C has a transaction to read a status from (`smp->strm->txn.http`): the line of
+/// `log-steps accept` is built before there is one.
+fn no_transaction(ctx: &dyn Context) -> bool {
+    ctx.message(Q).is_none() || ctx.transaction_method().is_none()
+}
+
 fn server_status(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    if ctx.message(Q).is_none() {
+    if no_transaction(ctx) {
         return false;
     }
     let Some(status) = ctx.server_status().or_else(|| message_status(smp, ctx)) else {
@@ -122,7 +128,7 @@ fn cache_name(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn txn_status(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    if ctx.message(Q).is_none() {
+    if no_transaction(ctx) {
         return false;
     }
     let Some(status) = ctx.txn_status().or_else(|| message_status(smp, ctx)) else {

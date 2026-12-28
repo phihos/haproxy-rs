@@ -612,6 +612,39 @@ fn count_refused(shared: &Shared, session: &Session, status: u16) {
     front.request_rate.count(now);
 }
 
+/// `h1_handle_internal_err` of a request whose stream could not be made: 500,
+/// its counters, and the line of a session which has failed.
+async fn refuse_unmade<W: tokio::io::AsyncWrite + Unpin>(
+    shared: &Shared,
+    session: &mut Session,
+    writer: &mut W,
+) {
+    let proxy = &shared.proxies[session.frontend];
+    let case = proxy
+        .options
+        .on
+        .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
+        .then_some(&*shared.case_map);
+    let reply = errors::raw(500, proxy, shared.limits, case);
+    let timeout = millis(proxy.timeouts.client);
+    let now = shared.clock.now();
+    {
+        let mut front = shared.states[session.frontend].front.lock();
+        front.requests[1] += 1;
+        front.responses[5] += 1;
+        front.internal_errors += 1;
+        front.request_rate.count(now);
+    }
+    {
+        let mut listener = shared.listeners[session.socket].counters.lock();
+        listener.requests[1] += 1;
+        listener.internal_errors += 1;
+    }
+    let _ = write_all(writer, &reply, timeout).await;
+    session.counters.count(Event::HttpReq, shared.clock);
+    log::session_error(shared, session, 500, *b"IR", true);
+}
+
 /// Serves a connection accepted on the `bind` line `bind` of the frontend of
 /// `session`.
 pub async fn run(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) {
@@ -680,7 +713,8 @@ async fn accept(
     if proxy || cip || line.tls.enabled {
         session.note(Stands::Shaking { proxy, cip });
     }
-    let (mut transport, opened) = handshake::accept(&shared, &mut session, bind, transport).await?;
+    let (mut transport, opened, handshaken) =
+        handshake::accept(&shared, &mut session, bind, transport).await?;
     let negotiated = transport
         .tls()
         .is_some_and(|c| c.alpn_protocol() == Some(b"h2"));
@@ -715,6 +749,7 @@ async fn accept(
             transport,
             negotiated,
             fixed,
+            handshaken,
         ))
         .await;
         let next = next?;
@@ -924,6 +959,10 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
             match outcome {
                 Outcome::KeepAlive => {}
                 Outcome::Close => break,
+                Outcome::Unmade => {
+                    refuse_unmade(&conn.shared, &mut conn.session, &mut conn.front.writer).await;
+                    break;
+                }
                 Outcome::Drop(ttl) => {
                     conn.front.into_transport().silent_drop(ttl);
                     return;

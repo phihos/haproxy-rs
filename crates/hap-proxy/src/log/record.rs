@@ -1,5 +1,6 @@
 //! What a stream records for its log line. C: stream.h: struct strm_logs
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use hap_http::message::{BLOCK_OVERHEAD, Message};
@@ -76,6 +77,10 @@ pub(crate) struct Record {
     pub server_address: Option<LogAddress>,
     /// `%bi`
     pub source_address: Option<LogAddress>,
+    /// The line of `log-steps accept` is being built, before the stream has its transaction.
+    pub accepting: bool,
+    /// A fetch of HTTP has made one since (`smp_prefetch_htx`).
+    pub prefetched: Cell<bool>,
 }
 
 impl Record {
@@ -104,6 +109,8 @@ impl Record {
             pending: true,
             answered: false,
             origin: "unspec",
+            accepting: false,
+            prefetched: Cell::new(false),
             unique_id: None,
             level: None,
             server_address: None,

@@ -274,7 +274,9 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn request_version(&self) -> Option<&[u8]> {
-        self.client_version.as_ref().map(Text::as_slice)
+        // At the accept the request has not been looked at.
+        let seen = self.client_version.as_ref().filter(|_| !self.record.accepting);
+        seen.map(Text::as_slice)
     }
 
     fn response_version(&self) -> Option<&[u8]> {
@@ -286,6 +288,12 @@ impl hap_sample::Context for Stream<'_> {
             .as_ref()
             .map(Text::as_slice)
             .filter(|_| self.analysed.get())
+    }
+
+    fn prefetches(&self) {
+        if self.record.accepting {
+            self.record.prefetched.set(true);
+        }
     }
 
     fn message(&self, direction: Direction) -> Option<&Message> {
@@ -502,6 +510,11 @@ impl hap_sample::Context for Stream<'_> {
 
     fn transaction_method(&self) -> Option<Option<&[u8]>> {
         let transaction = !self.session_rules && (self.pipe.is_none() || self.http_seen.get());
+        // The line of `log-steps accept` is built before there is one, and before
+        // anything of the request.
+        if self.record.accepting {
+            return self.record.prefetched.get().then_some(None);
+        }
         transaction.then_some(self.request_method.as_ref().map(Text::as_slice))
     }
 
@@ -723,7 +736,9 @@ impl LogContext for Stream<'_> {
                 | CookieFlags::INSERT
                 | CookieFlags::PREFIX,
         );
-        (handled && self.pipe.is_none()).then(|| self.persist.log_letters())
+        // Without a transaction there are no letters.
+        let none = self.record.accepting && self.no_status;
+        (handled && self.pipe.is_none() && !none).then(|| self.persist.log_letters())
     }
 
     fn client_cookie(&self) -> Option<&[u8]> {

@@ -174,6 +174,10 @@ pub trait Context {
         false
     }
 
+    /// A fetch of HTTP is about to look for a message of its direction. C makes the stream its
+    /// transaction there if it has none (`smp_prefetch_htx`).
+    fn prefetches(&self) {}
+
     /// The request or response as far as it has been parsed; `None` if this
     /// stream has no HTTP transaction.
     fn message(&self, _direction: Direction) -> Option<&Message> {

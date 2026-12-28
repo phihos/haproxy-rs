@@ -180,7 +180,7 @@ impl Evaluated {
 
 /// What a frontend waits for before it logs, and [`Proxy::log_steps`] with the
 /// formats taken into account.
-pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> (Needs, Option<u64>) {
+pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> (Needs, Option<u64>, bool) {
     let logging = &proxy.logging;
     let lines = [
         &logging.format,
@@ -271,5 +271,6 @@ pub(super) fn of(proxy: &Proxy, profiles: &[Arc<LogProfile>]) -> (Needs, Option<
     {
         needs -= Needs::BYTES;
     }
-    (needs, steps)
+    let transaction = proxy.mode == hap_config::proxy::Mode::Http || evaluated.http;
+    (needs, steps, transaction)
 }

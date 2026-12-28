@@ -47,6 +47,7 @@ fn check_block(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
 /// (`smp_prefetch_htx`).
 fn message<'a>(smp: &Sample, ctx: &'a dyn Context) -> Option<&'a Message> {
     ctx.htx_stream()?;
+    ctx.prefetches();
     let direction = Direction::of(smp.opt);
     ctx.message(direction).filter(|m| !m.is_empty())
 }

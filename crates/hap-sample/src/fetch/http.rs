@@ -157,6 +157,7 @@ pub(super) fn message<'c>(
     if Direction::of(smp.opt) != side && !ctx.one_sided() {
         return None;
     }
+    ctx.prefetches();
     let msg = ctx.message(side)?;
     if msg.is_empty() {
         smp.flags |= flag::MAY_CHANGE;
@@ -257,7 +258,7 @@ fn proto_http(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn first_req(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    if ctx.message(Q).is_none() {
+    if ctx.message(Q).is_none() || ctx.transaction_method().is_none() {
         return false;
     }
     smp.set_bool(ctx.first_request());
@@ -538,13 +539,14 @@ fn occurrence(
     side: Direction,
     full: bool,
 ) -> bool {
+    let Some(msg) = message(smp, ctx, side) else {
+        return false;
+    };
+    // C: smp_fetch_fhdr: the message is looked for also without a name.
     let Some(name) = args.str_at(0) else {
         return false;
     };
     let mut occ = args.sint_at(1).unwrap_or(0) as i32;
-    let Some(msg) = message(smp, ctx, side) else {
-        return false;
-    };
     let after = match &smp.cursor {
         Cursor::Header(pos) if smp.flags & flag::NOT_LAST != 0 => Some(pos.clone()),
         _ => None,

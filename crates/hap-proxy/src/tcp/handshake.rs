@@ -183,13 +183,14 @@ pub(crate) fn admit(
 }
 
 /// Takes a new connection of the frontend of `session` to the point where it
-/// is served. `None` if it was refused or gave up, and is gone.
+/// is served. `None` if it was refused or gave up, and is gone. The last of
+/// the values tells whether there was a handshake to do.
 pub async fn accept(
     shared: &Arc<Shared>,
     session: &mut Session,
     bind: usize,
     mut transport: Transport,
-) -> Option<(Transport, Option<qmux::Opened>)> {
+) -> Option<(Transport, Option<qmux::Opened>, bool)> {
     let frontend = &shared.proxies[session.frontend];
     let line = &frontend.binds[bind];
     // One limit for all that comes before the session.
@@ -312,5 +313,5 @@ pub async fn accept(
     if !handshakes {
         count_accepted(shared, false);
     }
-    Some((transport, opened))
+    Some((transport, opened, handshakes))
 }
