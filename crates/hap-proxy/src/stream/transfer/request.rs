@@ -2,6 +2,7 @@
 
 use crate::filters::{Filters, Step};
 use crate::h1::WriteError;
+use crate::h1::spare;
 use crate::log;
 use crate::runtime::Shared;
 use crate::server;
@@ -142,7 +143,7 @@ pub(super) async fn send_request(
             forward_to(server, head, progress, &mut server_reads).await?;
             progress.server_failed.set(!server_reads);
             progress.request_sent.set(writer.is_done());
-            *head = Vec::new();
+            spare::give(spare::Use::Head, std::mem::take(head));
         }
         Sink::H2 {
             stream,

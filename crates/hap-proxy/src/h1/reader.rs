@@ -1,7 +1,7 @@
 //! Bounded input and output of a connection. Nothing is read while the buffer
 //! is full, so a slow peer holds the other back.
 
-use crate::h1::Glitched;
+use crate::h1::{Glitched, spare};
 use std::future::poll_fn;
 use std::io;
 use std::task::Poll;
@@ -87,6 +87,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 
     /// The source of the bytes, dropping what is not parsed yet.
     pub fn into_inner(self) -> R {
+        spare::give(spare::Use::Read, self.buffer);
         self.io
     }
 
@@ -162,6 +163,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             std::future::pending::<()>().await;
         }
         let rest = self.buffer.len();
+        if self.buffer.capacity() == 0 {
+            self.buffer = spare::take(spare::Use::Read);
+        }
         self.buffer.reserve(room.min(self.capacity));
         let mut limited = (&mut self.io).take(room as u64);
         match limited.read_buf(&mut self.buffer).await {

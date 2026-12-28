@@ -394,35 +394,35 @@ impl Transport {
         )
     }
 
-    /// Waits until the peer of an idle connection closes it or sends data,
-    /// which is lost with it. Dropping the future loses nothing. A peer which
-    /// has closed is closed to and not reset, as one whose end has been read
-    /// (`conn_sock_read0`).
-    pub async fn disturbed(&mut self) {
-        if self.tls.is_none() {
-            if matches!(self.peek(&mut [0]).await, Ok(0)) {
-                self.linger_risk = false;
-            }
-            return;
-        }
-        if !self.is_quiet() {
-            return;
-        }
-        let Some(tls) = &mut self.tls else {
-            return;
-        };
+    /// Whether the peer of an idle connection over TLS has already closed it
+    /// or sent data: what [`Transport::poll_disturbed`] is not told of, as TLS
+    /// may hold it. False without TLS.
+    pub fn disturbed_already(&mut self) -> bool {
+        self.tls.is_some() && !self.is_quiet()
+    }
+
+    /// Ready once the peer of an idle connection closes it or sends data,
+    /// which is lost with it. A peer which has closed is closed to and not
+    /// reset, as one whose end has been read (`conn_sock_read0`). Ask
+    /// [`Transport::disturbed_already`] first.
+    pub fn poll_disturbed(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let fd = self.as_raw_fd();
         loop {
-            let Ok(mut guard) = self.io.readable().await else {
-                return;
+            let Ok(mut guard) = ready!(self.io.poll_read_ready(cx)) else {
+                return Poll::Ready(());
             };
-            match tls.try_read(guard.get_inner(), &mut [0]) {
+            let read = match &mut self.tls {
+                Some(tls) => tls.try_read(guard.get_inner(), &mut [0]),
+                None => recv(fd, &mut [0], MsgFlags::MSG_PEEK).map_err(io::Error::from),
+            };
+            match read {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => guard.clear_ready(),
                 Ok(0) => {
                     drop(guard);
                     self.linger_risk = false;
-                    return;
+                    return Poll::Ready(());
                 }
-                _ => return,
+                _ => return Poll::Ready(()),
             }
         }
     }

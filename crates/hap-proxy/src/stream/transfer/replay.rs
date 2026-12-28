@@ -1,6 +1,7 @@
 //! The request as it is to go out, and what is kept of it to send it again.
 
 use super::request::{max_rewrite, receive_all_arrived, receive_arrived};
+use crate::h1::spare;
 use crate::h1::{Exchange, Writer};
 use crate::log;
 use crate::stream::Stream;
@@ -101,7 +102,7 @@ pub(super) fn write_head(
     closes: bool,
     method: Method,
 ) -> Result<Written, Vec<u8>> {
-    let mut head = Vec::new();
+    let mut head = spare::take(spare::Use::Head);
     if request_writer
         .write(&mut exchange, message, announced, closes, &mut head)
         .is_err()

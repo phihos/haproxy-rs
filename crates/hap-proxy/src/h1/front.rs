@@ -15,7 +15,7 @@ use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time::{Instant, timeout_at};
 
 use super::{
-    Exchange, GlitchLimit, Glitched, ReadError, Reader, Want, WriteError, Writer, announced,
+    Exchange, GlitchLimit, Glitched, ReadError, Reader, Want, WriteError, Writer, announced, spare,
     write_all,
 };
 use crate::log::payload;
@@ -254,7 +254,7 @@ impl Client for Front {
             closing: self.closing.as_ref(),
             stopped: &mut self.stopped,
             broken: &self.broken,
-            buffer: Vec::new(),
+            buffer: spare::take(spare::Use::Head),
             more: self.more.as_deref(),
             follows: false,
             no_delay: &mut self.no_delay,
@@ -622,6 +622,12 @@ pub struct H1Response<'a> {
     sent_flags: &'a Cell<u32>,
     /// A body has been refused.
     refused: &'a Cell<bool>,
+}
+
+impl Drop for H1Response<'_> {
+    fn drop(&mut self) {
+        spare::give(spare::Use::Head, std::mem::take(&mut self.buffer));
+    }
 }
 
 impl H1Response<'_> {

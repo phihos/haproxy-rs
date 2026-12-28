@@ -1,12 +1,15 @@
 //! The connections of a server which wait for another request: those any
 //! session may take, safe and not, and those a session keeps to itself.
 //!
-//! A connection stays with the thread which made it, in a task that watches it.
-//! The server's [`Pool`] only names it; taking it asks the task to hand it
-//! over, to another thread too (`tune.idle-pool.shared`).
+//! A connection stays with the thread which made it: one of HTTP/1 in the
+//! thread's table ([`keeper`]), a multiplexed one in its own task. The server's
+//! [`Pool`] only names it; another thread taking it asks for it to be handed
+//! over (`tune.idle-pool.shared`).
 //! C: server.c: srv_add_to_idle_list, srv_cleanup_idle_conns,
 //! srv_cleanup_connections; backend.c: conn_backend_get,
 //! kill_random_idle_conn
+
+mod keeper;
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -28,6 +31,7 @@ use tokio::task::spawn_local;
 use tokio::time::sleep;
 
 use crate::runtime::{Shared, ThreadInfo};
+use crate::server::idle::keeper::Ticket;
 use crate::server::mux::{self, Parked, Server};
 
 /// What makes a connection fit a request (`be_calculate_conn_hash`).
@@ -207,8 +211,7 @@ pub(crate) struct Claim {
 
 /// What the task of an idle connection answers with.
 pub(crate) enum Handed {
-    Here(Transport, Lease),
-    Moved(Detached, Lease),
+    Moved(Box<(Detached, Lease)>),
     /// A multiplexed one, with all it knows.
     Multiplexed(Box<Parked>),
     /// One to an SPOE agent.
@@ -258,7 +261,15 @@ struct Entry {
     /// The count of its descriptor; `None` in the tests of the lists.
     open: Option<Arc<Open>>,
     /// Dropping it closes the connection.
-    claim: oneshot::Sender<Claim>,
+    claim: Claimer,
+}
+
+/// How the connection of an [`Entry`] is asked for.
+enum Claimer {
+    /// Of the task of a multiplexed one.
+    Task(oneshot::Sender<Claim>),
+    /// From the thread's table.
+    Kept(Ticket),
 }
 
 #[derive(Default)]
@@ -552,21 +563,36 @@ async fn claim(place: Place, entry: Entry, thread: usize) -> Option<Taken> {
     if let Some(server) = mux::reclaim(place, entry.id) {
         return server.map(Taken::Live);
     }
-    let claim = entry.claim;
-    let (reply, handed) = oneshot::channel();
-    claim.send(Claim { thread, reply }).ok()?;
-    let (mut transport, lease) = match handed.await.ok()? {
-        Handed::Here(transport, lease) => (transport, lease),
-        Handed::Moved(detached, lease) => (detached.attach().ok()?, lease),
-        Handed::Multiplexed(parked) => return Some(Taken::Multiplexed(parked)),
-        Handed::Offloaded(moving) => return Some(Taken::Offloaded(moving)),
+    let handed = match entry.claim {
+        Claimer::Task(claim) => {
+            let (reply, handed) = oneshot::channel();
+            claim.send(Claim { thread, reply }).ok()?;
+            handed
+        }
+        Claimer::Kept(ticket) => match ticket.take_here() {
+            Ok(held) => {
+                let (transport, lease) = held?;
+                return quiet(transport, lease);
+            }
+            Err(elsewhere) => elsewhere.claim(),
+        },
     };
-    // The server may have closed it before its task has seen that.
+    match handed.await.ok()? {
+        Handed::Moved(moved) => {
+            let (detached, lease) = *moved;
+            quiet(detached.attach().ok()?, lease)
+        }
+        Handed::Multiplexed(parked) => Some(Taken::Multiplexed(parked)),
+        Handed::Offloaded(moving) => Some(Taken::Offloaded(moving)),
+    }
+}
+
+/// The server may have closed it before that has been seen.
+fn quiet(mut transport: Transport, lease: Lease) -> Option<Taken> {
     transport
         .is_quiet()
         .then_some(Taken::Single(transport, Box::new(lease)))
 }
-
 /// A shared connection for `key`, if there is one to be had. `low` is the
 /// server's `pool-low-conn`.
 pub async fn take(
@@ -704,7 +730,9 @@ impl Private {
             return None;
         }
         let place = lease.place;
-        let waiting = add(shared, thread, Kind::Private, lease);
+        let (claim, waiting) = oneshot::channel();
+        let id = add(shared, thread, Kind::Private, lease, Claimer::Task(claim));
+        let waiting = (waiting, id);
         owned.list(Own {
             place,
             thread: thread.index,
@@ -792,8 +820,11 @@ impl Private {
         let place = lease.place;
         let mut lease = lease;
         let order = lease.order;
-        let (claim, id) = add(shared, thread, Kind::Private, &mut lease);
-        hold_task(shared, thread, id, transport, lease, claim);
+        let ticket = Ticket::reserve(thread.index);
+        let holding = ticket.place();
+        let claim = Claimer::Kept(ticket);
+        let id = add(shared, thread, Kind::Private, &mut lease, claim);
+        Ticket::hold(holding, transport, lease, id);
         owned.list(Own {
             place,
             thread: thread.index,
@@ -827,8 +858,11 @@ pub fn keep(shared: &Arc<Shared>, thread: ThreadInfo, transport: Transport, mut 
     // A connection which has carried an exchange before goes among the safe.
     let safe = lease.served;
     lease.served = true;
-    if let Some((claim, id)) = list(shared, thread, safe, &mut lease) {
-        hold_task(shared, thread, id, transport, lease, claim);
+    if let Some(kind) = wanted(shared, thread, safe, &lease) {
+        let ticket = Ticket::reserve(thread.index);
+        let holding = ticket.place();
+        let id = add(shared, thread, kind, &mut lease, Claimer::Kept(ticket));
+        Ticket::hold(holding, transport, lease, id);
     }
 }
 
@@ -836,7 +870,12 @@ pub fn keep(shared: &Arc<Shared>, thread: ThreadInfo, transport: Transport, mut 
 /// wants it: among the safe ones.
 pub(crate) fn park(shared: &Arc<Shared>, thread: ThreadInfo, lease: &mut Lease) -> Option<Waiting> {
     lease.served = true;
-    list(shared, thread, true, lease)
+    let kind = wanted(shared, thread, true, lease)?;
+    let (claim, waiting) = oneshot::channel();
+    Some((
+        waiting,
+        add(shared, thread, kind, lease, Claimer::Task(claim)),
+    ))
 }
 
 /// Takes the name of a parked connection which has ended off the lists.
@@ -862,30 +901,8 @@ pub(crate) fn resume(shared: &Arc<Shared>, lease: &mut Lease, id: u64) -> bool {
     true
 }
 
-fn hold_task(
-    shared: &Arc<Shared>,
-    thread: ThreadInfo,
-    id: u64,
-    transport: Transport,
-    lease: Lease,
-    claim: oneshot::Receiver<Claim>,
-) {
-    spawn_local(hold(
-        shared.clone(),
-        thread.index,
-        id,
-        transport,
-        lease,
-        claim,
-    ));
-}
-
-fn list(
-    shared: &Arc<Shared>,
-    thread: ThreadInfo,
-    safe: bool,
-    lease: &mut Lease,
-) -> Option<Waiting> {
+/// How a connection is to be listed, if its server wants it.
+fn wanted(shared: &Arc<Shared>, thread: ThreadInfo, safe: bool, lease: &Lease) -> Option<Kind> {
     use hap_config::proxy::persistence::Reuse;
 
     let place = lease.place;
@@ -920,15 +937,19 @@ fn list(
             return None;
         }
     }
-    let kind = if safe { Kind::Safe } else { Kind::Idle };
-    Some(add(shared, thread, kind, lease))
+    Some(if safe { Kind::Safe } else { Kind::Idle })
 }
 
-/// Puts a connection on the lists of `thread`, to be claimed through what is
-/// returned.
-fn add(shared: &Arc<Shared>, thread: ThreadInfo, kind: Kind, lease: &mut Lease) -> Waiting {
+/// Puts a connection on the lists of `thread`, to be claimed through `claim`,
+/// and returns the name it is listed under.
+fn add(
+    shared: &Arc<Shared>,
+    thread: ThreadInfo,
+    kind: Kind,
+    lease: &mut Lease,
+    claim: Claimer,
+) -> u64 {
     let place = lease.place;
-    let (sender, receiver) = oneshot::channel();
     let used = lease.used.take();
     let delay = shared.proxies[place.backend].servers[place.server]
         .settings
@@ -948,7 +969,7 @@ fn add(shared: &Arc<Shared>, thread: ThreadInfo, kind: Kind, lease: &mut Lease) 
             key: lease.key.clone(),
             bound: lease.bound,
             open: Some(lease.open.clone()),
-            claim: sender,
+            claim,
         };
         let slot = lists.thread(thread);
         slot.entries.push(entry);
@@ -962,44 +983,7 @@ fn add(shared: &Arc<Shared>, thread: ThreadInfo, kind: Kind, lease: &mut Lease) 
         let delay = Duration::from_millis(delay.into());
         spawn_local(purge_every(shared.clone(), place, thread.index, delay));
     }
-    (receiver, id)
-}
-
-/// Watches an idle connection until it is claimed, closed by either side or
-/// written to.
-async fn hold(
-    shared: Arc<Shared>,
-    thread: usize,
-    id: u64,
-    mut transport: Transport,
-    lease: Lease,
-    claimed: oneshot::Receiver<Claim>,
-) {
-    let claimed = tokio::select! {
-        biased;
-        claimed = claimed => Some(claimed),
-        () = transport.disturbed() => None,
-    };
-    match claimed {
-        Some(Ok(Claim { thread: to, reply })) => {
-            let handed = if to == thread {
-                Handed::Here(transport, lease)
-            } else {
-                Handed::Moved(transport.detach(), lease)
-            };
-            // Nobody waits any more: the connection goes with the reply.
-            let _ = reply.send(handed);
-        }
-        // Purged or cleared.
-        Some(Err(_)) => {}
-        None => {
-            let entry = pool(&shared, lease.place)
-                .lists
-                .lock()
-                .remove_id(thread, id);
-            drop(entry);
-        }
-    }
+    id
 }
 
 /// The purge task of one server's connections on one thread.
@@ -1079,7 +1063,7 @@ mod tests {
                     key: key(),
                     bound: false,
                     open: None,
-                    claim,
+                    claim: Claimer::Task(claim),
                 });
         }
         lists
