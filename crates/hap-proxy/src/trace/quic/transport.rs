@@ -477,6 +477,8 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
     let last = Last::default();
     let state = Cell::new(State::Initial);
     let closing = Cell::new(false);
+    // TLS has failed and the alert is not set yet.
+    let failed = Cell::new(false);
     // What `qc->timer` held when it was last told of.
     let expire = Cell::new(0);
     Rc::new(move |note| {
@@ -697,8 +699,22 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 let text = format!("Alert set{}", start());
                 let at = "src/quic_conn.c:265";
                 write(shared, ids, level::STATE, SSLALERT, at, &text);
+                // What `qc_ssl_do_hanshake()` then says of the failure.
+                if failed.take() {
+                    let (at, text) = if state.get() < State::Complete {
+                        let name = state_name(state.get(), back);
+                        let text =
+                            format!("SSL handshake error{} state={name}  ssl_err=1", start());
+                        ("src/quic_ssl.c:837", text)
+                    } else {
+                        let text = format!("SSL post handshake error{}", start());
+                        ("src/quic_ssl.c:983", text)
+                    };
+                    write(shared, ids, level::ERROR, IO_CB, at, &text);
+                }
             }
             Note::TlsAlert { alert, state } => {
+                failed.set(true);
                 let el = match state {
                     State::Initial => 'I',
                     State::Handshake => 'H',

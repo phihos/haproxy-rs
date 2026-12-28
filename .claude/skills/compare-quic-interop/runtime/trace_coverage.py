@@ -18,6 +18,7 @@ for f in glob.glob(H+'*.rs'):
             for n in re.findall(r'\b(\d{2,4})\b',m[1]): cited[default].add(int(n))
         for m in re.finditer(r'(?:STATE|PROTO|USER|ERROR|DEVELOPER|DATA), [^,]+, "?(\d{2,4})"?, ',s): cited[default].add(int(m[1]))
         for m in re.finditer(r'(?:=|,) "[a-z0-9_]+", [^,]+, "(\d+)", "(\d+)"',s): cited[default].update((int(m[1]),int(m[2])))
+calls=[]
 for src,files in (('qcm',['mux_quic.c']),('h3',['h3.c']),('quic',sorted(x.split('/')[-1] for x in glob.glob(R+'quic_*.c')+[R+'xprt_quic.c']))):
     miss=collections.defaultdict(collections.Counter); tot=collections.Counter(); got=collections.Counter()
     for f in files:
@@ -33,7 +34,10 @@ for src,files in (('qcm',['mux_quic.c']),('h3',['h3.c']),('quic',sorted(x.split(
             c='eu' if k in('ERROR','USER') else 'ps' if k in('PROTO','STATE') else 'dev'
             tot[c]+=1
             if i in cited[f] : got[c]+=1
-            else: miss[c][fn]+=1
+            else: miss[c][fn]+=1; calls.append((c,f,i,fn,l.strip()))
     print('==',src,'total',dict(tot),'covered',dict(got))
     for c in ('eu','ps','dev'):
         print(' ',c,sum(miss[c].values()),' '.join(f'{k}:{v}' for k,v in sorted(miss[c].items())))
+if '--calls' in sys.argv:
+    for c,f,i,fn,text in calls:
+        if c=='eu': print(f'{f}:{i} {fn} | {text[:150]}')
