@@ -12,5 +12,10 @@ Cut off from show-sess-rest; compare with `sessions.py` of compare-cli. A reques
 2. `sessions.py ... slowread`: `sub=3`, `wex`/`wto`, `out=`, `iobuf.flags=4`, CF_STREAMER in `res f=`, NEED_ROOM in `scb`.
 3. Full form: `in=`/`out=` are 0 for tcp, internal streams and applet answers; `req f=` in tcp mode (0x848101 in C, 0x848000); backend address and fd while connecting; `fd=-1` for a reused server connection; `.sc.evts=` empty where C has `s8`; `p_con=`; `age=` (C subtracts whole seconds, stream.c 3751 and 4434).
 4. After `shutdown sessions` a ring server's connection ends with a reset in C and a FIN in ours. Not run: cpu_calls order with -d; `timeout tunnel` with an HTTP/2 server and a slow client.
+Left by show-sess-rest (cli/engine/descriptors.rs, cli/master.rs, cli/stats/tasks.rs, watchdog/report.rs):
+5. `show fd` (cli.c show_fd_dump_group): a connection without a stream has no `mux=` and `ctx=` (C `mux=H1`, or `nomux` and cflg=0x08800300 during its handshake), idle connections to servers are not listed, their list bits (0x301, 0x302, 0x50000300) are missing, so are `h1c.flg=` and its like and `.subs=`; `st=`, `owner=` and `iocb=` are zeros. Ours has no table of connections without a stream: one is worth it only if it costs an idle connection next to no memory (idle_memory.py) and a request nothing; a walk over the threads' own lists when somebody asks costs neither.
+6. The master with `mcli-debug-mode`: pollers and socket pairs in `show fd`, `show sess <id>`.
+7. `Tasks`: a check with an open connection lacks one (tasks.py of compare-cli, `check-hang`, 86 and 85); not compared: Lua sockets, httpclient, `add server` and `add backend`, a QUIC connection which closes (4 while open, no case in tasks.py yet). `Run_queue` under load.
+8. Dumps: `lock_hist:`, `ctx registered at debug.c:3316` of the asking thread, `current_rule` of rules which are not Lua.
 Finish this area: no further item is planned for it.
 """
