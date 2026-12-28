@@ -94,7 +94,13 @@ pub(crate) fn attached(
     let address =
         |a: Option<std::net::SocketAddr>| Some(a.map_or(LogAddress::Unix, LogAddress::Ip));
     let ends = &session.connection;
-    lease.log_addresses = (address(ends.destination), address(ends.source));
+    // C has the address the client came to only if something asked for it
+    // before this (`conn_get_dst`), which a PROXY protocol header answers.
+    let local = session
+        .rcvd_proxy
+        .then(|| address(ends.destination))
+        .flatten();
+    lease.log_addresses = (local, address(ends.source));
     lease.tls = session.tls.as_deref().map(|data| Arc::new(data.clone()));
     lease.probe = Some(transport.probe());
     backend::reversed(

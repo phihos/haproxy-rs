@@ -137,8 +137,10 @@ pub(super) async fn dial(
             .map_err(|_| Failed::Allocation)?;
     let limit = millis(backend.timeouts.connect).unwrap_or(DEFAULT_LIMIT);
     let deadline = Instant::now() + limit;
-    let mut connecting =
-        hap_net::connect(&address, port, &options).map_err(|_| Failed::Allocation)?;
+    let mut connecting = hap_net::connect(&address, port, &options).map_err(|error| {
+        crate::server::connect::report(shared, backend, error);
+        Failed::Allocation
+    })?;
     let local = connecting.local_address().ok().and_then(|a| a.inet());
     let peer = match address {
         Address::V4(ip) => Some((ip, port).into()),
