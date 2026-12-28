@@ -236,3 +236,8 @@ transport parameters) are not in the files, only in `srv.log` or `cli.log`.
 - What a peer sends alone is enough for some lines: one UDP datagram of 1200 bytes with an Initial header and random
   bytes gives "drop datagram on quic-initial rules" (with such a rule) or "packet decryption failed".
 
+
+To compare with `main` by `runtime/icount.py`, build it from `git archive main` with a `CARGO_TARGET_DIR` of its own.
+Built into yours it overwrites the artifacts of the same crates, which cargo then takes as fresh because your sources
+are older: the "after" binary is `main` again (`touch` them all). Run cargo from inside the tree, or another
+toolchain builds everything. Single runs of `icount.py` differ by 0.5%, and one now and then is far off: repeat.
