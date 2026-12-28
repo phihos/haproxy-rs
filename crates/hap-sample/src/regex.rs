@@ -191,7 +191,7 @@ pub struct Regex {
     /// The captures of the linear program are not those of PCRE2.
     own_captures: bool,
     /// Where the tables of PCRE2 let a repeat keep what follows it could
-    /// take, only its own matcher gives the same.
+    /// take, or a group is skipped, only its own matcher gives the same.
     no_linear: bool,
     /// The pattern has a `^`, so a search inside a text takes another linear
     /// program.
@@ -228,7 +228,7 @@ impl Regex {
         let program = backtrack::compile(source, &parsed);
         let no_linear = program
             .as_ref()
-            .is_some_and(backtrack::Program::possessed_more);
+            .is_some_and(|p| p.possessed_more() || p.skips_a_group());
         // Where a repeated group may match nothing, the two libraries stop at
         // different places.
         let own_captures = program

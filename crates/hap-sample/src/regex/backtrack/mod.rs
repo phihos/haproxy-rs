@@ -363,6 +363,12 @@ impl Program {
         self.possessed_more
     }
 
+    /// Whether a group is there which `{0}` skips. PCRE2 may take what is in
+    /// it into account before a match is tried.
+    pub(super) fn skips_a_group(&self) -> bool {
+        self.ops.contains(&Op::SkipZero)
+    }
+
     /// Whether a group which may match nothing is repeated without bound.
     pub(super) fn repeats_nothing(&self) -> bool {
         self.ops

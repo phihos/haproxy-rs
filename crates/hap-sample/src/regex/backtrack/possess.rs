@@ -288,6 +288,11 @@ fn disjoint(base: &Single, next: Next, can_be_empty: bool, utf: bool) -> bool {
             Next::End => true,
             Next::LineEnd { multiline } => !multiline && !is_vspace(c),
             Next::Single(s) => match &s.atom {
+                // PCRE2 never finds `\p{Xuc}` apart from a character.
+                Atom::Prop {
+                    kind: PropKind::UniversalName,
+                    ..
+                } => false,
                 // These are not looked at.
                 Atom::Type(Type::Any | Type::AllAny | Type::Grapheme) => false,
                 // Any vertical space, whatever `\R` takes.
