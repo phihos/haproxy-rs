@@ -479,7 +479,8 @@ STAT=1 python3 -B $S/timeline.py $S/cases_timeline.py [name-part]    # OURS= a b
 ```
 
 `SEED=1 N=250 WORKERS=12 STAT=1 python3 -B $S/timeline.py $S/cases_timeline_random.py` does random ones in five minutes; run it on the build
-before the change too, which tells what is new. A length off by one in the statistics page is the process number.
+before the change too, which tells what is new. A length off by one in the statistics page is the process number or
+the number of tasks ("Running tasks"), which differ by nature.
 
 `timeline.py` prints, on a time line, what the client gets, when each log line comes and what it says, what the server
 reads and `show stat`; use it wherever the moment matters. What C does (`h1_detach`, `http_end_request`):
@@ -509,6 +510,19 @@ server connection is made; a listener with a full backlog makes the connect hang
 server), `_left_in_rules` (during `pause` and `do-resolve`), `_after_rules` (failing `http-after-response`, rules over
 the stats page), `_services` (`tcp-response content` over a Lua service and a slow server), `_statuses` (statuses set by
 rules; its `101` and filter cases still differ).
+
+For HTTP/2 clients, `SEED=1 N=100 WORKERS=4 STAT=1 BRIEF=1 python3 -B $S/timeline.py
+$S/cases_timeline_h2_random.py` (a case with `h2=True` shows one event for each frame). The reference differs from
+itself in about one case in ten: keep only what `ours` has and neither `cc` nor the old build has, then repeat those
+cases alone, `'48 hang'` style. Each seed found something; a run of 100 takes five minutes with three side by side.
+
+What C counts and when, found with it (`bin`, `bout`):
+
+- An empty DATA frame which ends an HTTP/2 or HTTP/3 request by itself is one byte of `bin` (`htx_set_eom` adds a
+  block to an empty message).
+- A rule which ends the stream counts what had come with the head: `reject` too, and the bytes behind the head of a
+  `101` or of a `CONNECT`'s 2xx in `bout`.
+- A read which brings a broken chunk behind good ones counts none of them while `wait-for-body` waits.
 
 - Read the whole block before calling two outputs different: the reference may give the head and the tunnel's first
   bytes in one read where ours gives two.
