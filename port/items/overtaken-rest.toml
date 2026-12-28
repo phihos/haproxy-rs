@@ -13,4 +13,5 @@ Smaller: hole.0.-.shut.same (ours `CC`, C `CR`); dead.20000 and 40000 with a res
 HTTP/1, a client which leaves during the connect: with more body than a buffer takes C does not see the close behind it and forwards after a pause, or meets `timeout connect` (`503 sC`); ours logs `CR` or `CC`. On resets with large bodies ours sends all of the body, C one buffer.
 The cases_h2b*.py files print no summary with h2frames.py: find how they are run, or drop them.
 Proof: both case files, two unused seeds of cases_h2_random.py, uploads.py of compare-filters, load.py at rest.
+From the runtime sample: h2frames.py cases_h2_random.py seed 39468000 case r005: a refused stream 3 and GOAWAY 6 in the same write as a request with a body; C still opens a connection to the server and sends nothing, ours opens none (like r072 above).
 """
