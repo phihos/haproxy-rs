@@ -186,3 +186,16 @@ to see with raw bytes from a socket; a `-curves` list without a group of TLS 1.3
 
 `traces.py <ref> <ours> <lo> <hi>` (or `show <seed>`) compares the lines of `trace ssl` over random handshakes of a bind
 line. An unmatched SNI differs: C then says three more lines about the fallback.
+
+## Which error OpenSSL names when several apply
+
+A `bind` line decides in this order, and a random case that hits two shows only the first. TLS 1.3: version
+(`supported_versions`, not the suites offered), suite (`no shared cipher`), group (`no suitable key share`), shared
+signature algorithms, a signature for the key. TLS 1.2: version, shared signature algorithms, then suite, group and key
+together as `no shared cipher`. A security level which removes every suite of a version keeps the version: test `bind`
+and `server` lines with `ciphersuites TLS_AES_128_CCM_8_SHA256` and `ciphers ECDHE-ECDSA-AES128-CCM8` alone.
+
+- `openssl s_server` refuses its own `-dhparam` below the level unless its `-cipher` ends in `:@SECLEVEL=0`.
+- rustls takes only the DHE groups it is given (RFC 7919 ones) from a server: random parameters differ by design.
+- The hash an ECDSA client key signs with shows only against `s_server -trace -client_sigalgs ...` without SHA-1 and
+  PKCS#1 entries; test it with TLS 1.2 alone, both versions, and TLS 1.3 alone.

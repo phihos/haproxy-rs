@@ -32,8 +32,11 @@ where
     Some(point.to_sec1_point(false).as_bytes().to_vec())
 }
 
+/// A point of one curve, written out.
+type WrittenOut = fn(&[u8]) -> Option<Vec<u8>>;
+
 /// The content of `AlgorithmIdentifier`s of EC keys ends in the curve's OID.
-const CURVES: [(&[u8], fn(&[u8]) -> Option<Vec<u8>>); 6] = [
+const CURVES: [(&[u8], WrittenOut); 6] = [
     (b"\x2a\x86\x48\xce\x3d\x03\x01\x07", written_out::<NistP256>),
     (b"\x2b\x81\x04\x00\x22", written_out::<NistP384>),
     (b"\x2b\x81\x04\x00\x23", written_out::<NistP521>),
