@@ -1,5 +1,5 @@
 title = "CPU per request of the stream engine, and what QUIC leaves"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["quic-speed", "filters-ends", "sample-requests-rest"]
 touches = ["crates/hap-proxy/src/checks/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/"]
