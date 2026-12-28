@@ -728,6 +728,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             }
         }
         self.tell(Note::Datagram);
+        let mut timed = false;
         for built in packets.drain(..) {
             self.counters.sent_packets += 1;
             closes |= built.closes;
@@ -759,8 +760,12 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 });
             }
             if built.record {
+                timed |= built.packet.in_flight_len() != 0;
                 self.recovery.on_packet_sent(built.space, built.packet, now);
             }
+        }
+        if timed {
+            self.tell_timer(now.ms);
         }
         if eliciting && self.idle.restarted_after_read {
             self.rearm_idle(now.ms, false, false);

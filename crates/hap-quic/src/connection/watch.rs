@@ -1,5 +1,6 @@
 //! What a connection does, told to the caller as it happens: its traces are made of this.
 
+use crate::recovery::TimerView;
 use std::rc::Rc;
 
 use super::State;
@@ -105,6 +106,13 @@ pub enum Note<'a> {
         probes: u32,
         window: u64,
         in_flight: u64,
+    },
+    /// The loss detection timer was set anew. `listed` are the spaces which
+    /// are not gone.
+    SetTimer {
+        view: TimerView,
+        listed: [bool; 3],
+        now: u32,
     },
     /// The connection is to be closed with a TLS alert.
     AlertSet,

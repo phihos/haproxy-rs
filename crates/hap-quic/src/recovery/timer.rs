@@ -17,6 +17,35 @@ pub struct Probing {
     pub handshake_keys: bool,
 }
 
+/// What `qc_set_timer()` looks at, for a trace.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TimerView {
+    pub ifae_packets: u64,
+    /// The tick the timer is set for, 0 for never.
+    pub timer: u32,
+    /// The anti-amplification limit keeps it from being set.
+    pub limited: bool,
+    /// Nothing that asks for an ACK is in flight, so it is cancelled.
+    pub cancelled: bool,
+    pub spaces: [SpaceTimer; 3],
+    /// The space whose loss time comes first.
+    pub loss: Option<Space>,
+    /// The spaces whose probe timeout was looked at.
+    pub weighed: [bool; 3],
+    /// The space to probe, and how long after what it sent last.
+    pub probe: Option<Space>,
+    pub duration: u32,
+}
+
+/// A packet number space as `qc_set_timer()` sees it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SpaceTimer {
+    pub probes: u32,
+    pub in_flight: u64,
+    pub loss_time: u32,
+    pub last_eliciting: u32,
+}
+
 /// What the expired timer asks for.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Timeout {
@@ -109,6 +138,52 @@ impl<F> Recovery<F> {
         {
             self.armed = self.timer;
         }
+    }
+
+    /// The state of the timer, which only a trace asks for.
+    pub fn timer_view(&self) -> TimerView {
+        let limited = !self.path.validated && self.path.amplification_reached;
+        let cancelled = self.window.eliciting_in_flight == 0 && self.path.validated;
+        let loss = self.loss_space().map(|(space, _)| space);
+        let mut view = TimerView {
+            ifae_packets: self.window.eliciting_in_flight,
+            timer: self.timer,
+            limited,
+            cancelled,
+            loss,
+            duration: self
+                .rtt
+                .smoothed
+                .wrapping_add(self.rtt.margin().wrapping_shl(self.pto_count)),
+            ..TimerView::default()
+        };
+        for space in Space::ALL {
+            let s = &self.spaces[space as usize];
+            view.spaces[space as usize] = SpaceTimer {
+                probes: s.probes,
+                in_flight: s.in_flight,
+                loss_time: s.loss_time,
+                last_eliciting: s.last_eliciting,
+            };
+        }
+        if loss.is_none() && !limited && !cancelled {
+            for space in Space::ALL {
+                if self.spaces[space as usize].in_flight == 0 {
+                    continue;
+                }
+                if space == Space::Application {
+                    if !self.path.confirmed {
+                        break;
+                    }
+                    view.duration = view
+                        .duration
+                        .wrapping_add(self.path.max_ack_delay.wrapping_shl(self.pto_count));
+                }
+                view.weighed[space as usize] = true;
+            }
+            view.probe = self.probe_space().map(|(space, _)| space);
+        }
+        view
     }
 
     /// The timer has expired (`qc_process_timer()`).

@@ -728,6 +728,20 @@ impl<S: Streams, H: Host> Connection<S, H> {
         }
     }
 
+    /// Tells a watcher that recovery has set its timer.
+    fn tell_timer(&self, now: u32) {
+        if self.watch.is_some() {
+            let initial = !self.discarded(recovery::Space::Initial);
+            let handshake = !self.discarded(recovery::Space::Handshake);
+            self.tell(watch::Note::SetTimer {
+                view: self.recovery.timer_view(),
+                // The Initial space is released with the Handshake one.
+                listed: [initial || handshake, handshake, true],
+                now,
+            });
+        }
+    }
+
     fn timers(&self, now: u32) -> watch::Timers {
         let left = |at| (at != ETERNITY).then(|| tick::remain(now, at).max(0) as u32);
         watch::Timers {
@@ -790,6 +804,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             ..PnSpace::default()
         };
         self.recovery.discard(space, now);
+        self.tell_timer(now.ms);
         match space {
             recovery::Space::Initial => {
                 self.initial = None;

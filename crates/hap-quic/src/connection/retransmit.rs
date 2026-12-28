@@ -100,7 +100,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
             watch: self.watch.clone(),
         };
         match self.recovery.on_ack(space, ranges, delay, now, &mut owner) {
-            Ok(()) => Some(()),
+            Ok(()) => {
+                self.tell_timer(now.ms);
+                Some(())
+            }
             Err(AckError::NotSent) => None,
             Err(AckError::Closing) => {
                 self.tell(super::watch::Note::Failed(
@@ -131,7 +134,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             max_loss: self.config.max_frame_loss,
             watch: self.watch.clone(),
         };
-        match self.recovery.on_timeout(now, probing, &mut owner) {
+        let outcome = self.recovery.on_timeout(now, probing, &mut owner);
+        self.tell_timer(now.ms);
+        match outcome {
             Ok(Timeout::Probe {
                 initial,
                 handshake,

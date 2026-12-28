@@ -65,7 +65,7 @@ use std::rc::Rc;
 pub use ack::{AckError, Closing};
 pub use controller::Algorithm;
 pub use rtt::Rtt;
-pub use timer::{Probing, Timeout};
+pub use timer::{Probing, SpaceTimer, Timeout, TimerView};
 pub use window::{TxMemory, Window};
 
 use controller::Controller;
@@ -203,7 +203,7 @@ impl<F> SentPacket<F> {
         self.time
     }
 
-    fn in_flight_len(&self) -> u64 {
+    pub(crate) fn in_flight_len(&self) -> u64 {
         if self.in_flight {
             u64::from(self.len)
         } else {

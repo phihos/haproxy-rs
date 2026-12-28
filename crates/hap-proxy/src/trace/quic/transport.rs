@@ -1,7 +1,6 @@
 //! The source `quic`, the connections below the streams (`quic_trace.c` and the calls of the `quic_*.c` files).
 
 use std::cell::{Cell, RefCell};
-use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -18,6 +17,8 @@ use super::Ids;
 use super::qcm::{self, Facts};
 use crate::runtime::Shared;
 use crate::trace::{self, Place, level, source};
+use hap_quic::recovery::TimerView;
+use std::fmt::Write as _;
 
 pub(crate) const SOURCE: usize = source::QUIC;
 
@@ -42,6 +43,8 @@ const PRSAFRM: u64 = 1 << 17;
 const TRMHP: u64 = 1 << 20;
 const SSLALERT: u64 = 1 << 27;
 const RCV: u64 = 1 << 48;
+const STIMER: u64 = 1 << 33;
+const SPTO: u64 = 1 << 35;
 
 /// The packet whose protection came off last, and what the path was like
 /// when the last one was built.
@@ -121,6 +124,78 @@ fn refusal(why: Failure) -> (u64, &'static str, &'static str) {
 #[inline]
 pub(crate) fn on(shared: &Shared) -> bool {
     shared.logs.trace.on(SOURCE)
+}
+
+/// What `qc_set_timer()`, `quic_loss_pktns()` and `quic_pto_pktns()` say.
+/// `before` is what the timer held until now.
+fn set_timer(
+    shared: &Shared,
+    ids: Ids,
+    start: &str,
+    view: &TimerView,
+    listed: [bool; 3],
+    [before, now]: [u32; 2],
+) {
+    let left = |at: u32| at.wrapping_sub(now) as i32;
+    let proto = |events, at, what: &str, fields: String| {
+        let text = format!("{what}{start}{fields}");
+        write(shared, ids, level::PROTO, events, at, &text);
+    };
+    // The fields of a packet number space, with what the two sources of the
+    // lines add to them.
+    let fields = |space: usize, pto: bool, duration: Option<u32>| {
+        let s = &view.spaces[space];
+        let mut out = format!(" pktns={} pp={}", ['I', 'H', 'A'][space], s.probes);
+        if s.in_flight != 0 {
+            let _ = write!(out, " if={}", s.in_flight);
+        }
+        if s.loss_time != 0 {
+            let _ = write!(out, " loss_time={}ms", left(s.loss_time));
+        }
+        if pto {
+            if s.last_eliciting != 0 {
+                let _ = write!(out, " tole={}ms", left(s.last_eliciting));
+            }
+            if let Some(duration) = duration {
+                let _ = write!(out, " dur={}ms", duration as i32);
+            }
+        }
+        out
+    };
+    let fields_of = |space: usize| fields(space, false, None);
+    let ifae = view.ifae_packets;
+    let text = format!(" ifae_pkts={ifae} expire={}ms", left(before));
+    proto(STIMER, "src/quic_conn.c:188", "set timer", text);
+    let first = listed.iter().position(|&l| l).unwrap_or(2);
+    for space in (0..3).filter(|&s| listed[s]) {
+        let at = "src/quic_loss.c:65";
+        proto(SPTO, at, "TX loss pktns", fields(space, true, None));
+    }
+    let expire = format!(" expire={}ms", left(view.timer));
+    let chosen = if let Some(space) = view.loss {
+        Some(space as usize)
+    } else if view.limited {
+        let at = "src/quic_conn.c:207";
+        proto(STIMER, at, "anti-amplification reached", expire.clone());
+        Some(first)
+    } else if view.cancelled {
+        let at = "src/quic_conn.c:213";
+        proto(STIMER, at, "timer cancellation", expire.clone());
+        Some(first)
+    } else {
+        for space in (0..3).filter(|&s| view.weighed[s]) {
+            let at = "src/quic_loss.c:138";
+            proto(SPTO, at, "TX PTO", fields(space, true, None));
+        }
+        let chosen = view.probe.map_or(first, |space| space as usize);
+        let at = "src/quic_loss.c:147";
+        let text = fields(chosen, true, Some(view.duration));
+        proto(SPTO, at, "TX PTO", text);
+        Some(chosen)
+    };
+    let fields = chosen.map(fields_of).unwrap_or_default();
+    let text = format!("{fields}{expire}");
+    proto(STIMER, "src/quic_conn.c:236", "set timer", text);
 }
 
 fn write(shared: &Shared, ids: Ids, level: usize, events: u64, at: &'static str, text: &str) {
@@ -378,6 +453,8 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
     let built: RefCell<Vec<(Space, u64, String)>> = RefCell::default();
     let last = Last::default();
     let state = Cell::new(State::Initial);
+    // What `qc->timer` held when it was last told of.
+    let expire = Cell::new(0);
     Rc::new(move |note| {
         let shared = &shared;
         let start = || about(ids, &facts, back);
@@ -506,6 +583,10 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 );
                 let at = "src/quic_tx.c:364";
                 write(shared, ids, level::PROTO, SPPKTS, at, &text);
+            }
+            Note::SetTimer { view, listed, now } => {
+                let before = expire.replace(view.timer);
+                set_timer(shared, ids, &start(), &view, listed, [before, now]);
             }
             Note::Arming { probe, after } => {
                 // `TRACE_PRINTF`, which says nothing of the connection.

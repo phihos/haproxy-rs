@@ -102,6 +102,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 if self.recovery.path.amplification_reached {
                     self.recovery.path.amplification_reached = false;
                     self.recovery.set_timer(now.ms);
+                    self.tell_timer(now.ms);
                 }
                 first = false;
             }
@@ -454,6 +455,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 self.state = State::Confirmed;
                 self.recovery.path.confirmed = true;
                 self.recovery.set_timer(now.ms);
+                self.tell_timer(now.ms);
             }
             // No packet may carry it.
             Frame::QxTransportParameters(_) => {}
@@ -548,6 +550,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         self.pump_tls();
         if before < State::Complete && self.state >= State::Complete {
             self.recovery.set_timer(now.ms);
+            self.tell_timer(now.ms);
         }
     }
 }
