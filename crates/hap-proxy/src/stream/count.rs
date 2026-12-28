@@ -323,6 +323,7 @@ impl Stream<'_> {
             frontend: session.frontend,
             client_fd: session.client_fd,
             front: self.front_side(),
+            internal: None,
             cli: false,
         };
         let doing = Doing {

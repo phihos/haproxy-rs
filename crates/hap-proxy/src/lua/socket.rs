@@ -148,6 +148,7 @@ impl Counted {
             frontend: STREAM_FRONTEND,
             client_fd: None,
             front: Default::default(),
+            internal: None,
             cli: false,
         };
         let kill = Arc::<Kill>::default();

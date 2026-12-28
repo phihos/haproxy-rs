@@ -5,6 +5,7 @@
 
 use std::io;
 use std::net::IpAddr;
+use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
@@ -22,7 +23,9 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::{Clock, Target, syslog};
+use crate::Owner;
 use crate::runtime::Shared;
+use crate::stream::registry::{Entry, Internal, Listing, Role};
 use crate::server::millis;
 
 /// One section at work.
@@ -311,17 +314,52 @@ pub(crate) async fn connection(
         return;
     }
     let _stream = Stream::new(&shared);
+    let listed = list(&shared, at, bind, &transport);
     // The hard stop ends every stream; what has none yet resists it.
     tokio::select! {
-        () = messages(&shared, section, transport, limit, source) => {}
+        () = messages(&shared, section, &listed.entry, transport, limit, source) => {}
         () = crate::runtime::hard_stopped() => {}
+        _ = listed.entry.kill.told() => {}
     }
+}
+
+/// Lists the stream C has for a connection, under the number [`Stream::new`]
+/// has just taken.
+fn list(shared: &Shared, at: usize, bind: usize, transport: &Transport) -> Listing {
+    let section = &shared.logs.forward_sections[at];
+    let socket = shared.listeners.iter().position(|listener| {
+        matches!(listener.owner, Owner::Forward { section, bind: line } if section == at && line == bind)
+    });
+    let number = socket.and_then(|at| shared.listeners.get(at));
+    let number = number.map_or(0, |listener| listener.number);
+    let name = section.proxy.binds[bind].name.clone();
+    let internal = Internal {
+        role: Role::Syslog,
+        frontend: section.proxy.name.clone(),
+        frontend_id: section.proxy.uuid,
+        mode: "syslog",
+        listener: Some((name.unwrap_or_else(|| b"?".to_vec()), number)),
+        server: None,
+        timeout: section.proxy.timeouts.client,
+        proxy: None,
+    };
+    let inet = |end: io::Result<hap_net::Peer>| end.ok().and_then(|end| end.inet());
+    shared.streams.add_internal(
+        internal,
+        shared.logs.requests.load(Ordering::Relaxed).wrapping_sub(1),
+        inet(transport.peer_address()),
+        inet(transport.destination_address()),
+        socket,
+        Some(transport.as_raw_fd()),
+        None,
+    )
 }
 
 /// Reads the messages of a connection.
 async fn messages(
     shared: &Shared,
     section: &Section,
+    entry: &Entry,
     mut transport: Transport,
     limit: Option<Duration>,
     source: Option<IpAddr>,
@@ -343,6 +381,7 @@ async fn messages(
         let Ok(read @ 1..) = read else {
             return;
         };
+        entry.doing.lock().bytes[0] += read as u64;
         buffer.extend_from_slice(&chunk[..read]);
         let mut used = 0;
         while used < buffer.len() {

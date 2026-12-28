@@ -3,6 +3,7 @@
 //! C: peers.c: peer_io_handler(), peer_session_init(), init_connected_peer()
 
 use std::future::{Future, poll_fn};
+use std::os::fd::AsRawFd;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -22,7 +23,9 @@ use super::turn::{Turn, place, turn};
 use super::wire;
 use super::{AppState, Peer, Section, SessionRef, flag};
 use crate::log::receive::Stream;
+use crate::Owner;
 use crate::runtime::Shared;
+use crate::stream::registry::{Entry, Internal, Listing, Role};
 use crate::server;
 use crate::trace::peers::{Applet, Of, St, event};
 
@@ -250,10 +253,66 @@ async fn hello(
 pub(crate) async fn accepted(
     shared: Arc<Shared>,
     section: Arc<Section>,
-    mut transport: Transport,
+    transport: Transport,
     tls: bool,
 ) {
     let _stream = Stream::new(&shared);
+    let listed = list(&shared, &section, None, Some(&transport));
+    serve(&shared, &section, &listed.entry, transport, tls).await;
+}
+
+/// Lists the stream C has for a connection with a peer: the one it has made,
+/// or ours to the peer at `to`.
+fn list(
+    shared: &Shared,
+    section: &Arc<Section>,
+    to: Option<usize>,
+    transport: Option<&Transport>,
+) -> Listing {
+    let socket = shared.listeners.iter().position(|listener| {
+        matches!(listener.owner, Owner::Peers { section: at, .. }
+            if Arc::ptr_eq(&shared.peers.sections[at], section))
+    });
+    let internal = Internal {
+        role: if to.is_some() {
+            Role::PeerOut
+        } else {
+            Role::PeerIn
+        },
+        // C names it after the local peer.
+        frontend: section.peers[section.local].name.clone(),
+        frontend_id: u32::MAX,
+        mode: "peers",
+        listener: None,
+        server: to.map(|at| (section.peers[at].name.clone(), 0)),
+        timeout: 5000,
+        proxy: None,
+    };
+    let inet = |end: std::io::Result<hap_net::Peer>| end.ok().and_then(|end| end.inet());
+    let accepted = transport.filter(|_| to.is_none());
+    shared.streams.add_internal(
+        internal,
+        match to {
+            Some(_) => 0,
+            None => shared.logs.requests.load(Ordering::Relaxed).wrapping_sub(1),
+        },
+        accepted.and_then(|t| inet(t.peer_address())),
+        accepted.and_then(|t| inet(t.destination_address())),
+        socket.filter(|_| to.is_none()),
+        accepted.map(AsRawFd::as_raw_fd),
+        None,
+    )
+}
+
+async fn serve(
+    shared: &Arc<Shared>,
+    section: &Arc<Section>,
+    entry: &Entry,
+    mut transport: Transport,
+    tls: bool,
+) {
+    let shared = shared.clone();
+    let section = section.clone();
     let mut input = Input::new(shared.global.tune.bufsize as usize);
     let id = section.next_id();
     let new = Of::connection(&shared, &section, Applet::new(id, true, St::GetVersion));
@@ -419,7 +478,11 @@ pub(crate) async fn accepted(
         end(&shared, &section, at, id, true, Left::Silent);
         return;
     }
-    messages(&shared, &section, at, id, &notify, transport, input).await;
+    tokio::select! {
+        () = messages(&shared, &section, at, id, &notify, transport, input) => {}
+        // `shutdown session`
+        _ = entry.kill.told() => end(&shared, &section, at, id, true, Left::Terminated),
+    }
 }
 
 /// What a stream which connects holds of the process (`jobs`).
@@ -497,12 +560,14 @@ pub(super) async fn outgoing(
     // written it into the buffer of the stream, which outlives its applet.
     // `hard-stop-after` does not cut this short either.
     let connecting = Connecting::new(&shared);
+    let listed = list(&shared, &section, Some(at), None);
     let opened = open(&shared, &section, at, id).await;
     drop(connecting);
     let Some(mut transport) = opened else {
         end(&shared, &section, at, id, false, Left::Silent);
         return;
     };
+    listed.entry.doing.lock().server_fd = Some(transport.as_raw_fd());
     transport.set_linger_risk(false);
     let mut input = Input::new(shared.global.tune.bufsize as usize);
     // The hello is under way before anything is asked.
@@ -522,7 +587,10 @@ pub(super) async fn outgoing(
         end(&shared, &section, at, id, false, left);
         return;
     }
-    messages(&shared, &section, at, id, &notify, transport, input).await;
+    tokio::select! {
+        () = messages(&shared, &section, at, id, &notify, transport, input) => {}
+        _ = listed.entry.kill.told() => end(&shared, &section, at, id, false, Left::Terminated),
+    }
 }
 
 /// Returns once the session has been ended from outside.

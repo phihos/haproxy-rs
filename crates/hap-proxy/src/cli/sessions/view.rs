@@ -10,7 +10,7 @@ use hap_config::proxy::{Mode, Proxy};
 use hap_core::time::human_time;
 use tokio::time::Instant;
 
-use crate::stream::registry::{Doing, Identity, Mux, ServerSide, Wait};
+use crate::stream::registry::{Doing, Identity, Internal, Mux, Role, ServerSide, Wait};
 
 /// `GET` and `HEAD` of `enum http_meth_t`.
 const SAFE: [u8; 2] = [1, 2];
@@ -30,6 +30,8 @@ pub(super) enum Stage {
     Answering,
     Tunnel,
     Service,
+    /// A stream of C's own: [`Role`].
+    Internal(Role),
     /// Nothing has been done for the server yet.
     Before,
 }
@@ -136,6 +138,9 @@ impl Source<'_> {
         if self.identity.cli {
             return Stage::Cli;
         }
+        if let Some(internal) = &self.identity.internal {
+            return Stage::Internal(internal.role);
+        }
         match (self.doing.wait, self.doing.server_side) {
             (Wait::Inspect, _) => Stage::Inspect,
             (Wait::Tarpit, _) => Stage::Tarpit,
@@ -170,7 +175,111 @@ impl Source<'_> {
         0x0140_0000 | if inspects { 0x0020_0000 } else { 0 } | if stores { 0x0080_0000 } else { 0 }
     }
 
+    /// The streams of `log-forward`, peers and sinks, whose two ends stay as
+    /// they are while they last.
+    fn internal(&self, internal: &Internal) -> View {
+        let role = internal.role;
+        let since = self.identity.begun;
+        let limit = internal.timeout;
+        let read = self.idle(limit, since);
+        let channel = |flags| Channel {
+            flags,
+            forward: -1,
+            ..Channel::default()
+        };
+        let (request, response) = match role {
+            Role::Syslog => (0x1084_8100, 0x8000_8000),
+            Role::PeerIn => (0x1084_8000, 0x8004_8101),
+            Role::PeerOut => (0x0084_8000, 0x8000_8000),
+            Role::Sink => (0x0080_8000, 0x8000_8000),
+        };
+        // The applet, on the side which C's peers and sinks do not connect.
+        let applet = End {
+            state: 8,
+            kind: Kind::Applet,
+            endpoint: 0x5000_0042,
+            ..End::default()
+        };
+        let connection = |flags, endpoint, rex| End {
+            state: 8,
+            flags,
+            endpoint,
+            kind: Kind::Connection(Mux::Pass),
+            sub: 1,
+            ioto: limit,
+            rex,
+            rto: rex,
+            ..End::default()
+        };
+        let (client, server) = match role {
+            Role::Syslog => (
+                End {
+                    input: self.doing.bytes[0],
+                    ..connection(0, 0x5064_0041, read)
+                },
+                End {
+                    flags: 0x1,
+                    output: self.doing.bytes[0],
+                    ..applet
+                },
+            ),
+            Role::PeerIn => (
+                connection(0x40, 0x5064_0041, read),
+                End {
+                    flags: 0x41,
+                    ..applet
+                },
+            ),
+            Role::PeerOut => (
+                End {
+                    flags: 0x40,
+                    ioto: limit,
+                    rex: read,
+                    rto: read,
+                    ..applet
+                },
+                connection(0x449, 0x5064_0041, read),
+            ),
+            Role::Sink => (
+                End {
+                    flags: 0x40,
+                    endpoint: 0x5010_0042,
+                    ..applet
+                },
+                End {
+                    rto: read,
+                    ..connection(0x441, 0x5064_0041, None)
+                },
+            ),
+        };
+        let flags = match role {
+            Role::Syslog => 0x8,
+            Role::PeerIn => 0,
+            Role::PeerOut | Role::Sink => 0x42,
+        };
+        View {
+            stage: Stage::Internal(role),
+            flags,
+            transaction_flags: 0,
+            request_state: "MSG_DONE",
+            response_state: "MSG_RPBEFORE",
+            status: -1,
+            request: channel(request),
+            response: channel(response),
+            client,
+            server,
+            connect_expiry: None,
+            task_expiry: match role {
+                Role::Sink => None,
+                _ => read,
+            },
+        }
+    }
+
     pub fn view(&self) -> View {
+        if let Some(internal) = &self.identity.internal {
+            return self.internal(internal);
+        }
         let stage = self.stage();
         let doing = self.doing;
         // A connection which is being made has its multiplexer already.
@@ -279,7 +388,7 @@ impl Source<'_> {
                 response.forward = -1;
                 request.forward = if complete { 0 } else { -1 };
             }
-            Stage::Service | Stage::Before => {}
+            Stage::Service | Stage::Before | Stage::Internal(_) => {}
         }
 
         let client_limit = match stage {
@@ -350,6 +459,7 @@ impl Source<'_> {
             }
             Stage::Queued => server.flags = 0x1811,
             Stage::Before | Stage::Inspect | Stage::Tarpit => server.state = 0,
+            Stage::Internal(_) => {}
             Stage::Awaiting | Stage::Answering | Stage::Tunnel => {
                 server.kind = Kind::Connection(server_mux);
                 server.sub = 1;

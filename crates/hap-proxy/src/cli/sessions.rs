@@ -29,7 +29,7 @@ use crate::Owner;
 use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
 use crate::server::dynamic::find_server;
-use crate::stream::registry::{Doing, Entry, Mux, ServerSide};
+use crate::stream::registry::{Doing, Entry, Internal, Mux, Role, ServerSide};
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -353,7 +353,14 @@ impl<'a> Described<'a> {
         self.entry.identity.frontend == STREAM_FRONTEND
     }
 
+    fn internal(&self) -> Option<&'a Internal> {
+        self.entry.identity.internal.as_deref()
+    }
+
     fn frontend(&self) -> &'a [u8] {
+        if let Some(internal) = self.internal() {
+            return &internal.frontend;
+        }
         match self.entry.identity.cli {
             true => b"GLOBAL",
             false if self.of_script() => b"LUA-SOCKET",
@@ -364,6 +371,9 @@ impl<'a> Described<'a> {
     /// The backend, if the proxy it uses can be one.
     fn backend(&self) -> Option<usize> {
         let identity = &self.entry.identity;
+        if let Some(internal) = self.internal() {
+            return internal.proxy;
+        }
         let at = self.doing.backend.unwrap_or(identity.frontend);
         (!identity.cli && !self.of_script() && self.shared.proxies[at].caps.contains(Caps::BE))
             .then_some(at)
@@ -387,7 +397,7 @@ impl<'a> Described<'a> {
 
     fn view(&self) -> View {
         let identity = &self.entry.identity;
-        let proxy = match identity.cli || self.of_script() {
+        let proxy = match identity.cli || self.of_script() || identity.internal.is_some() {
             true => 0,
             false => identity.frontend,
         };
@@ -427,6 +437,9 @@ impl<'a> Described<'a> {
             out.extend_from_slice(b" be=");
             match self.backend() {
                 Some(at) => self.hidden(out, &self.shared.proxies[at].name),
+                None if self.internal().is_some_and(|i| i.role == Role::PeerIn) => {
+                    self.hidden(out, self.frontend());
+                }
                 None => out.extend_from_slice(b"<NONE>"),
             }
             out.extend_from_slice(b" srv=");
@@ -504,6 +517,16 @@ impl<'a> Described<'a> {
             Kind::Applet => ("APPCTX", self.pointer(at + 1)),
         };
         let left = |at: Option<i64>| at.map_or_else(|| "<NEVER>".to_owned(), time);
+        // An applet which has never read has no time for it to count from.
+        let unread = matches!(
+            (view.stage, back),
+            (Stage::Internal(Role::Syslog | Role::PeerIn), true)
+                | (Stage::Internal(Role::Sink), false)
+        );
+        let read_by = match unread {
+            true => "?".to_owned(),
+            false => left(end.rto),
+        };
         let _ = write_to(
             out,
             format_args!(
@@ -520,7 +543,7 @@ impl<'a> Described<'a> {
                 end.output,
                 left(end.rex),
                 left(end.wex),
-                left(end.rto),
+                read_by,
                 left(end.wto),
             ),
         );
@@ -623,11 +646,15 @@ impl<'a> Described<'a> {
                     Some(Address::Unix(_) | Address::Abns(_) | Address::Abnsz(_)) => "unix_stream",
                     _ => "tcpv4",
                 };
+                if self.internal().is_some() {
+                    (control, false, format!("SERVER:{}", self.pointer(22)))
+                } else {
                 let target = self.backend().zip(self.doing.server);
                 let target = target.map_or(0, |(proxy, server)| {
                     std::ptr::from_ref(&self.shared.proxies[proxy].servers[server]) as usize
                 });
                 (control, self.doing.server_tls, format!("SERVER:{target:#x}"))
+                }
             }
         };
         let transport = match mux {
@@ -636,11 +663,15 @@ impl<'a> Described<'a> {
             _ => "RAW",
         };
         let thread = self.entry.identity.thread;
+        let flags = match view.stage {
+            Stage::Internal(Role::Sink) => 0x1000_0300,
+            _ => 0x300,
+        };
         let _ = write_to(
             out,
             format_args!(
                 "      co{}={} ctrl={control} xprt={transport} mux={} target={target}\n      \
-                 flags=0x00000300 fd=1/{fd} fd.state={} updt={} fd.tmask=0x{:x}\n",
+                 flags=0x{flags:08x} fd=1/{fd} fd.state={} updt={} fd.tmask=0x{:x}\n",
                 u8::from(back),
                 self.pointer(if back { 8 } else { 4 }),
                 mux_name(mux),
@@ -655,12 +686,21 @@ impl<'a> Described<'a> {
     fn applet(&self, out: &mut Vec<u8>, view: &View) {
         let (name, state) = match view.stage {
             Stage::Cli => ("<CLI>", "st0=12 st1=4"),
+            Stage::Internal(Role::Syslog) => ("<SYSLOG>", "st0=0 st1=0"),
+            Stage::Internal(Role::PeerIn) => ("<PEER>", "st0=7 st1=0"),
+            Stage::Internal(Role::PeerOut) => ("<PEER>", "st0=6 st1=0"),
+            Stage::Internal(Role::Sink) => ("<SINKFWD>", "st0=0 st1=0"),
             _ => ("<SERVICE>", "st0=0 st1=0"),
         };
+        // The applet is on the side which has no connection.
+        let app = u8::from(!matches!(
+            view.stage,
+            Stage::Internal(Role::PeerOut | Role::Sink)
+        ));
         let _ = write_to(
             out,
             format_args!(
-                "      app1={} {state} applet={name} tid={} nice={} calls=1 rate=0\n",
+                "      app{app}={} {state} applet={name} tid={} nice={} calls=1 rate=0\n",
                 self.pointer(6),
                 self.entry.identity.thread,
                 self.nice(),
@@ -742,6 +782,47 @@ impl<'a> Described<'a> {
         out.push(b'\n');
     }
 
+    /// `frontend=`, `backend=` and `server=` of a stream of C's own.
+    fn internal_ends(&self, out: &mut Vec<u8>, internal: &Internal) {
+        let identity = &self.entry.identity;
+        self.hidden(out, &internal.frontend);
+        let _ = write_to(
+            out,
+            format_args!(
+                " (id={} mode={}), listener=",
+                internal.frontend_id, internal.mode
+            ),
+        );
+        let listener = internal.listener.as_ref();
+        out.extend_from_slice(listener.map_or(b"?", |(name, _)| name));
+        let _ = write_to(out, format_args!(" (id={})", listener.map_or(0, |l| l.1)));
+        if let Some(destination) = self.address(identity.destination) {
+            let _ = write_to(out, format_args!(" addr={destination}"));
+        }
+        out.extend_from_slice(b"\n  backend=");
+        if internal.role == Role::Syslog {
+            out.extend_from_slice(b"<NONE> (id=-1 mode=-)\n  server=<NONE> (id=-1)\n");
+            return;
+        }
+        self.hidden(out, &internal.frontend);
+        let _ = write_to(
+            out,
+            format_args!(" (id={} mode={})", internal.frontend_id, internal.mode),
+        );
+        let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
+        self.end(out, ends.as_ref().map(|ends| &ends.local));
+        out.extend_from_slice(b"\n  server=");
+        match &internal.server {
+            Some((name, id)) => {
+                self.hidden(out, name);
+                let _ = write_to(out, format_args!(" (id={id})"));
+            }
+            None => out.extend_from_slice(b"<none> (id=0)"),
+        }
+        self.end(out, ends.as_ref().and_then(|ends| ends.peer.as_ref()));
+        out.push(b'\n');
+    }
+
     fn full(&self, out: &mut Vec<u8>) {
         let identity = &self.entry.identity;
         let view = self.view();
@@ -763,7 +844,8 @@ impl<'a> Described<'a> {
         }
         let epoch = self.entry.epoch();
         let queued = view.stage == Stage::Queued;
-        let assigned = self.doing.server.is_some() && !queued;
+        let to_server = self.internal().is_some_and(|i| i.server.is_some());
+        let assigned = to_server || self.doing.server.is_some() && !queued;
         let pointer = |shown, which| match shown {
             true => self.pointer(which),
             false => "(nil)".to_owned(),
@@ -785,6 +867,10 @@ impl<'a> Described<'a> {
                 }
             ),
         );
+        if let Some(internal) = self.internal() {
+            self.internal_ends(out, internal);
+            return self.rest(out, &view);
+        }
         self.hidden(out, self.frontend());
         let listener = self.listener();
         let (uuid, mode) = match identity.cli {
@@ -841,6 +927,12 @@ impl<'a> Described<'a> {
             None => out
                 .extend_from_slice(b"\n  backend=<NONE> (id=-1 mode=-)\n  server=<NONE> (id=-1)\n"),
         }
+        self.rest(out, &view);
+    }
+
+    /// What follows the server.
+    fn rest(&self, out: &mut Vec<u8>, view: &View) {
+        let identity = &self.entry.identity;
         let thread = identity.thread;
         let _ = write_to(
             out,
@@ -854,7 +946,7 @@ impl<'a> Described<'a> {
                 self.age(),
             ),
         );
-        if self.doing.http && !identity.cli {
+        if self.doing.http && !identity.cli && identity.internal.is_none() {
             let _ = write_to(
                 out,
                 format_args!(
@@ -875,10 +967,10 @@ impl<'a> Described<'a> {
             }
             out.push(b'\n');
         }
-        self.side(out, &view, false);
-        self.side(out, &view, true);
-        self.channel(out, &view, false);
-        self.channel(out, &view, true);
+        self.side(out, view, false);
+        self.side(out, view, true);
+        self.channel(out, view, false);
+        self.channel(out, view, true);
     }
 }
 

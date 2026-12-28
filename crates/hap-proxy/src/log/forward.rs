@@ -5,6 +5,7 @@
 //! C: sink.c: process_sink_forward(), sink_forward_io_handler()
 
 use std::io;
+use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -29,6 +30,7 @@ use crate::ring::{Reader, Took};
 use crate::runtime::{Shared, State};
 use crate::server::millis;
 use crate::server::state::ServerState;
+use crate::stream::registry::{Internal, Listing, Role};
 
 /// The time between a connection's end and the next one.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -56,6 +58,8 @@ struct Peer {
     no_address: bool,
     /// The name of the `ring` section, which messages give as the backend's.
     ring: Vec<u8>,
+    /// The server's name, of one which is no proxy's.
+    name: Vec<u8>,
     /// What its `server` line asks of a connection, but for the limit on
     /// descriptors.
     options: ConnectOptions,
@@ -114,6 +118,7 @@ fn peer(
         retries: proxy.retries.max(0) as u32,
         of: None,
         ring: proxy.name.clone(),
+        name: server.name.to_vec(),
         options: ConnectOptions {
             socks4: server.settings.socks4_proxy(),
             source: source.ok().flatten(),
@@ -204,6 +209,7 @@ pub(super) fn implicit(
         retries: 1,
         of: None,
         ring: Vec::new(),
+        name: name.to_vec(),
         options: ConnectOptions::default(),
         no_address: false,
     };
@@ -257,6 +263,8 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
         // C's applet of a connection has a session, of no listener.
         let traced = || crate::trace::session::internal(peer, usize::MAX);
         crate::trace::session::opened(shared, traced);
+        // C's stream, which `shutdown session` ends.
+        let listed = list(shared, peer);
         let opened = tokio::select! {
             biased;
             () = stopping(&mut state) => return,
@@ -264,16 +272,20 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
         };
         if let Some(transport) = opened {
             let _counted = peer.of.map(|of| Connected::count(shared, of));
-            send(
-                shared,
-                peer,
-                transport,
-                &mut reader,
-                &mut processed,
-                &mut state,
-            )
-            .await;
+            listed.entry.doing.lock().server_fd = Some(transport.as_raw_fd());
+            tokio::select! {
+                () = send(
+                    shared,
+                    peer,
+                    transport,
+                    &mut reader,
+                    &mut processed,
+                    &mut state,
+                ) => {}
+                _ = listed.entry.kill.told() => {}
+            }
         }
+        drop(listed);
         crate::trace::session::closed(shared, traced);
         tokio::select! {
             biased;
@@ -281,6 +293,36 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
             () = sleep(AGAIN) => {}
         }
     }
+}
+
+/// Lists the stream C has for a connection to `peer`.
+fn list(shared: &Shared, peer: &Peer) -> Listing {
+    let proxy = peer.of.and_then(|(at, _)| Some((at, shared.proxies.get(at)?)));
+    let server = peer.of.and_then(|(_, at)| proxy?.1.servers.get(at));
+    // The ring made for a `log` line has no section: its own name is the server's.
+    let ring = match peer.ring.is_empty() {
+        true => &peer.name,
+        false => &peer.ring,
+    };
+    let name = proxy.map_or(ring, |(_, proxy)| &proxy.name);
+    let internal = Internal {
+        role: Role::Sink,
+        frontend: name.clone(),
+        frontend_id: proxy.map_or(u32::MAX, |(_, proxy)| proxy.uuid),
+        mode: "syslog",
+        listener: None,
+        server: Some(match server {
+            Some(server) => (server.name.to_vec(), server.id),
+            None => (peer.name.clone(), 1),
+        }),
+        timeout: peer.server.map_or(0, |limit| {
+            u32::try_from(limit.as_millis()).unwrap_or(u32::MAX)
+        }),
+        proxy: proxy.map(|(at, _)| at),
+    };
+    shared
+        .streams
+        .add_internal(internal, 0, None, None, None, None, None)
 }
 
 /// The connection of a log backend's server, which the statistics count as a

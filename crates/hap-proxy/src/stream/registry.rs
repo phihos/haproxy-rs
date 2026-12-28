@@ -60,6 +60,37 @@ pub(crate) struct Front {
     pub unfinished: bool,
 }
 
+/// What C has a stream for, and ours a task of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// A connection of a `log-forward` section.
+    Syslog,
+    /// A connection a peer has made.
+    PeerIn,
+    /// One made to a peer.
+    PeerOut,
+    /// The connection of a ring or of a `mode log` server.
+    Sink,
+}
+
+/// The ends of such a stream, which are no proxies and servers of the
+/// configuration's.
+#[derive(Debug)]
+pub(crate) struct Internal {
+    pub role: Role,
+    pub frontend: Vec<u8>,
+    pub frontend_id: u32,
+    pub mode: &'static str,
+    /// The `bind` line's name and number.
+    pub listener: Option<(Vec<u8>, u32)>,
+    /// The name and number of the server, if there is one.
+    pub server: Option<(Vec<u8>, u32)>,
+    /// The `timeout` of the side which has a connection, in milliseconds.
+    pub timeout: u32,
+    /// The index of the backend, for `show sess backend`.
+    pub proxy: Option<usize>,
+}
+
 /// What says who a stream is, which does not change.
 #[derive(Debug)]
 pub(crate) struct Identity {
@@ -77,6 +108,7 @@ pub(crate) struct Identity {
     pub frontend: usize,
     pub client_fd: Option<i32>,
     pub front: Front,
+    pub internal: Option<Box<Internal>>,
     /// A connection of the command line, which has no proxy.
     pub cli: bool,
 }
@@ -215,6 +247,41 @@ impl Registry {
         }
     }
 
+    /// Lists a stream of C's which is none of a proxy's. `number` is its
+    /// `uniq_id`. What it returns ends with `shutdown session`.
+    pub fn add_internal(
+        self: &Arc<Self>,
+        internal: Internal,
+        number: u32,
+        source: Option<SocketAddr>,
+        destination: Option<SocketAddr>,
+        socket: Option<usize>,
+        client_fd: Option<i32>,
+        server_fd: Option<i32>,
+    ) -> Listing {
+        let identity = Identity {
+            number,
+            thread: crate::runtime::current_thread().index,
+            accepted: crate::session::now(),
+            begun: Instant::now(),
+            source,
+            destination,
+            socket: socket.unwrap_or(usize::MAX),
+            frontend: usize::MAX,
+            client_fd,
+            front: Front::default(),
+            internal: Some(Box::new(internal)),
+            cli: false,
+        };
+        let kill = Arc::<Kill>::default();
+        kill.ran();
+        let doing = Doing {
+            server_fd,
+            ..Doing::default()
+        };
+        self.add(identity, kill, doing)
+    }
+
     /// The streams which were there when `asking` asked, itself included.
     /// Those which end before they are reached are gone by then.
     pub fn snapshot(&self, asking: Option<&Entry>) -> Vec<Weak<Entry>> {
@@ -270,6 +337,7 @@ mod tests {
             frontend: 0,
             client_fd: None,
             front: Front::default(),
+            internal: None,
             cli: false,
         };
         registry.add(identity, Arc::default(), Doing::default())
