@@ -30,6 +30,8 @@ def start(binary, text, name):
 def cpu(pid):
     f = open(f"/proc/{pid}/stat").read().rsplit(")",1)[1].split()
     return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+def stime(pid):
+    return int(open(f"/proc/{pid}/stat").read().rsplit(")",1)[1].split()[12]) / os.sysconf("SC_CLK_TCK")
 def flt(pid):
     return int(open(f"/proc/{pid}/stat").read().rsplit(")",1)[1].split()[7])
 def main():
@@ -58,7 +60,7 @@ def main():
         path = "/%d" % size if size else "/a"
         lg = lambda n: json.loads(subprocess.run([LG,"load",str(FRONT),path,str(conns),str(n),str(rate)],capture_output=True,text=True,timeout=600).stdout)
         lg(max(conns, total//20))
-        a, o, mf = cpu(test.pid), cpu(other.pid), flt(test.pid)
+        a, o, mf, sy = cpu(test.pid), cpu(other.pid), flt(test.pid), stime(test.pid)
         prof = None
         if os.environ.get("PROF"):
             prof = subprocess.Popen([sys.executable, HERE+"/sample.py", str(test.pid), os.environ.get("PSEC","5"), os.environ.get("PTOP","30")])
@@ -66,13 +68,14 @@ def main():
             prof = subprocess.Popen(["strace","-c","-f","-p",str(test.pid),"-o",W+"/strace.txt"]); time.sleep(0.5)
         r = lg(total)
         used, ou, mf = cpu(test.pid)-a, cpu(other.pid)-o, flt(test.pid)-mf
+        sy_used = stime(test.pid)-sy
         if prof:
             if os.environ.get("STRACE"): prof.send_signal(signal.SIGINT)
             prof.wait()
         if os.environ.get("STRACE"): print(open(W+"/strace.txt").read())
         if size: r["cpu_s_per_GB"] = round(used / (r["bytes"]/1e9), 2)
         else: r["us_per_req"] = round(used / r["ok"] * 1e6, 1)
-        r["other_cpu"] = round(ou,2); r["minflt"] = mf
+        r["other_cpu"] = round(ou,2); r["minflt"] = mf; r["sys_share"] = round(sy_used / max(used, 0.01), 2)
         print(json.dumps(r))
     finally:
         for p in procs:
