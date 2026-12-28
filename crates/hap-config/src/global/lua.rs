@@ -394,7 +394,7 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
     } else {
         states.load(words, &mut loader)
     };
-    changes.apply(context.proxies, context.diag);
+    changes.apply(context.proxies);
     context.proxies.sample.keywords = Arc::new(states.keywords().clone());
     let names = states.filter_names();
     context.proxies.sample.lua_filters = names

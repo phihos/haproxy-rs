@@ -271,7 +271,7 @@ macro_rules! proxy_commands {
             if world.proxy(proxy.0).is_some() && !world.proxy_command(proxy.0, $command) {
                 return Err(lua.error_from_host(not_served($name)));
             }
-            nothing()
+            warned(data, nothing())
         })*
     };
 }

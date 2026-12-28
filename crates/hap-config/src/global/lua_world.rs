@@ -9,7 +9,6 @@ use hap_core::ip::format_ip;
 use hap_lua::api::{MailersInfo, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, World};
 use hap_stick::Table;
 
-use crate::diag::Diagnostics;
 use crate::proxy::server::{
     Forced, STATIC_WEIGHTS, address_changes, address_request, max_conn_request, weight_request,
 };
@@ -30,6 +29,8 @@ struct ParsedServer {
 
 struct ParsedProxy {
     info: ProxyInfo,
+    /// `disabled`
+    disabled: bool,
     servers: Vec<ParsedServer>,
     listeners: Vec<Vec<u8>>,
     table: Option<hap_stick::Settings>,
@@ -132,6 +133,7 @@ fn proxy(proxy: &Proxy, bufsize: u32) -> ParsedProxy {
     };
     ParsedProxy {
         info,
+        disabled: proxy.disabled,
         servers,
         listeners: listener_names(proxy),
         table: proxy.table.as_ref().map(|table| table.settings(bufsize)),
@@ -157,21 +159,15 @@ impl Parsed {
 pub(super) struct Changes(Arc<Mutex<Vec<Change>>>, Arc<Mutex<Vec<usize>>>);
 
 impl Changes {
-    pub(super) fn apply(&self, sections: &mut Proxies, diag: &mut Diagnostics) {
+    pub(super) fn apply(&self, sections: &mut Proxies) {
         let proxies = &mut sections.list;
-        // A proxy stopped before it listens is never checked; C says it for a frontend.
-        for &at in self.1.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+        // A proxy stopped before it listens is never checked.
+        for &at in lock(&self.1).iter() {
             let proxy = &mut proxies[at];
-            if proxy.disabled || sections.stopped.contains(&at) {
+            if sections.stopped.contains(&at) {
                 continue;
             }
             sections.stopped.push(at);
-            if proxy.caps.contains(Caps::FE) {
-                diag.warning(msg!(
-                    "Proxy {} stopped (cumulated conns: FE: 0, BE: 0).",
-                    proxy.name
-                ));
-            }
             for server in &mut proxy.servers {
                 server.settings.check.enabled = false;
                 server.settings.agent.enabled = false;
@@ -255,11 +251,19 @@ impl World for Parsed {
     }
 
     fn proxy_command(&self, at: usize, command: ProxyCommand) -> bool {
-        if command == ProxyCommand::Stop {
-            self.stopped
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(at);
+        if command == ProxyCommand::Stop
+            && let Some(proxy) = self.proxies.get(at)
+        {
+            let mut stopped = lock(&self.stopped);
+            if !proxy.disabled && !stopped.contains(&at) {
+                stopped.push(at);
+                if proxy.info.frontend {
+                    *lock(&self.warning) = Some(msg!(
+                        "Proxy {} stopped (cumulated conns: FE: 0, BE: 0).",
+                        proxy.info.name
+                    ));
+                }
+            }
         }
         true
     }
