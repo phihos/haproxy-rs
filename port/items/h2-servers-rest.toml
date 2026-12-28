@@ -1,5 +1,5 @@
 title = "HTTP/2 to servers: what ends a connection, and what was never tried"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["h2-servers"]
 touches = ["crates/hap-proxy/src/h2/backend/", "crates/hap-proxy/src/h2/demux.rs", "crates/hap-proxy/src/server/"]
