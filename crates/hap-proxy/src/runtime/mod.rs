@@ -284,6 +284,9 @@ pub(crate) fn start(
     let all: Arc<[ThreadInfo]> = places.into();
     let (queues, inboxes) = listener::queues(places.len());
     crate::watchdog::start(shared);
+    if !hap_sample::expr::tcp_info_asked() {
+        hap_net::leave_tcp_info_unasked();
+    }
     for (&place, inbox) in places.iter().zip(inboxes) {
         let mut own = Vec::new();
         for (socket, receiver) in sockets

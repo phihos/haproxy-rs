@@ -124,6 +124,20 @@ pub fn ask_unique_id() {
     UNIQUE_ID_ASKED.store(true, Ordering::Relaxed);
 }
 
+/// Whether anything of the configuration can ask what `TCP_INFO` said of a
+/// connection which is over, which would be asked of the system as each closes.
+static TCP_INFO_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// [`ask_unique_id`] for `fc_rtt` and its siblings.
+pub fn ask_tcp_info() {
+    TCP_INFO_ASKED.store(true, Ordering::Relaxed);
+}
+
+/// Whether [`ask_tcp_info`] was called.
+pub fn tcp_info_asked() -> bool {
+    TCP_INFO_ASKED.load(Ordering::Relaxed)
+}
+
 /// Whether [`ask_unique_id`] was called.
 pub fn unique_id_asked() -> bool {
     UNIQUE_ID_ASKED.load(Ordering::Relaxed)
@@ -245,8 +259,14 @@ impl<'a> ParseEnv<'a> {
 
     /// Records what using `keyword` asks of the runtime.
     pub(crate) fn note_use(&mut self, keyword: &str) {
-        if keyword == "ssl_fc_unique_id" {
-            ask_unique_id();
+        match keyword {
+            "ssl_fc_unique_id" => ask_unique_id(),
+            "bc_rtt" | "bc_rttvar" | "bc_unacked" | "bc_sacked" | "bc_lost" | "bc_retrans"
+            | "bc_fackets" | "bc_reordering" | "fc_rtt" | "fc_rttvar" | "fc_unacked"
+            | "fc_sacked" | "fc_lost" | "fc_retrans" | "fc_fackets" | "fc_reordering" => {
+                ask_tcp_info();
+            }
+            _ => {}
         }
         self.connection_secrets.extend(
             [

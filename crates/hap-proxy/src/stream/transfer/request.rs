@@ -142,9 +142,7 @@ pub(super) async fn send_request(
             ..
         } => {
             if client.takes_turns() {
-                progress.request_waits.set(true);
-                turns::after_the_others().await;
-                progress.request_waits.set(false);
+                turns::after_the_others(&progress.request_waits).await;
             }
             forward_to(server, head, progress, &mut server_reads).await?;
             progress.server_failed.set(!server_reads);

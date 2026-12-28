@@ -369,6 +369,7 @@ impl Parser {
         // A script names the fetches it wants while it runs.
         if self.lua.is_some() {
             hap_sample::expr::ask_unique_id();
+            hap_sample::expr::ask_tcp_info();
         }
         for (proxy, keyword, file, line) in std::mem::take(&mut self.proxies.sample.secret_uses) {
             if !answers_secrets(&self.proxies.list, &proxy, keyword) {

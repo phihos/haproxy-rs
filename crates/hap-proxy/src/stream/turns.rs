@@ -9,25 +9,38 @@
 //! run queue first, where others have work too.
 //! C: conn_fd_handler, run_tasks_from_lists
 
-use std::future::poll_fn;
-use std::task::Poll;
+use std::cell::Cell;
+
+use crate::h1::back_of_queue;
 
 /// Lets what is queued on the thread run before the caller goes on, if other
 /// connections' tasks have run since the calling one was last polled. A thread
 /// with one busy connection pays nothing.
-pub(super) async fn after_the_others() {
+///
+/// `waits` is set meanwhile, for the other side of the exchange; it is cleared
+/// however the wait ends, also where the caller is dropped in it.
+pub(super) async fn after_the_others(waits: &Cell<bool>) {
     if !crate::watchdog::among_others() {
         return;
     }
-    let mut queued = false;
-    poll_fn(|context| {
-        if std::mem::replace(&mut queued, true) {
-            return Poll::Ready(());
-        }
-        // To the back of the queue at once: `yield_now` would first have the
-        // driver polled.
-        context.waker().wake_by_ref();
-        Poll::Pending
-    })
-    .await;
+    let _waiting = Raised::new(waits);
+    // To the back of the queue at once: `yield_now` would first have the driver
+    // polled.
+    back_of_queue().await;
+}
+
+/// A flag which is set for as long as this lives.
+struct Raised<'a>(&'a Cell<bool>);
+
+impl<'a> Raised<'a> {
+    fn new(flag: &'a Cell<bool>) -> Raised<'a> {
+        flag.set(true);
+        Raised(flag)
+    }
+}
+
+impl Drop for Raised<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
 }

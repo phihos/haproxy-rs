@@ -1009,9 +1009,7 @@ pub(super) async fn receive_response<'r>(
                     let sent = parked!({
                         // The heads of the answers go out in a run, as the requests do.
                         if !head_before && !multiplexed {
-                            progress.head_waits.set(true);
-                            turns::after_the_others().await;
-                            progress.head_waits.set(false);
+                            turns::after_the_others(&progress.head_waits).await;
                         }
                         client.send(&mut message, more, client_timeout).await
                     });

@@ -28,6 +28,9 @@ def on_cpu(p):
     return sum(int((t / "schedstat").read_text().split()[0]) for t in Path(f"/proc/{p.pid}/task").iterdir()) / 1000
 def sleeps(p):
     return sum(int((t / "status").read_text().split("\nvoluntary_ctxt_switches:")[1].split()[0]) for t in Path(f"/proc/{p.pid}/task").iterdir())
+def ticks(p):
+    f = Path(f"/proc/{p.pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return int(f[11]) * 1e6 / os.sysconf("SC_CLK_TCK"), int(f[12]) * 1e6 / os.sysconf("SC_CLK_TCK")
 def load(conns, n, log=None):
     extra = ["--log-file", str(log)] if log else []
     out = subprocess.run(["taskset", "-c", "2,3", "h2load", "--h1", f"-c{conns}", f"-t{min(conns, 2)}", f"-n{n}", *extra,
@@ -45,17 +48,18 @@ try:
                 for c in CONNS:
                     n = 20000 if c == 1 else 100000
                     log = work / "log"
-                    b = on_cpu(p); z = sleeps(server); r = load(c, n, log)
+                    b = on_cpu(p); z = sleeps(server); own = sleeps(p); u, s = ticks(p); r = load(c, n, log)
                     cpu, woke = (on_cpu(p) - b) / n, (sleeps(server) - z) / n
+                    u2, s2 = ticks(p); own = (sleeps(p) - own) / n
                     t = sorted(int(l.split("\t")[2]) for l in log.read_text().splitlines()); log.unlink()
-                    res[name, c].append((cpu, r, t[len(t) // 2], t[len(t) * 99 // 100], woke))
+                    res[name, c].append((cpu, r, t[len(t) // 2], t[len(t) * 99 // 100], woke, (u2 - u) / n, (s2 - s) / n, own))
             finally:
                 p.kill(); p.wait()
 finally:
     server.kill(); server.wait(); shutil.rmtree(work)
 print(f"load {os.getloadavg()[0]:.1f}, {rounds} rounds, {THREADS} thread(s){', h2 origin' if H2 else ''}; medians")
-print(f"{'conns':>5} {'':6}{'cpu us':>8}{'req/s':>9}{'p50 us':>8}{'p99 us':>8}{'origin woken':>14}")
+print(f"{'conns':>5} {'':6}{'cpu us':>8}{'req/s':>9}{'p50 us':>8}{'p99 us':>8}{'origin woken':>14}{'user':>7}{'sys':>7}{'proxy slept':>13}")
 for c in CONNS:
     for name in bins:
         m = [statistics.median(x) for x in zip(*res[name, c])]
-        print(f"{c:5} {name:6}{m[0]:8.1f}{m[1]:9.0f}{m[2]:8.0f}{m[3]:8.0f}{m[4]:14.3f}")
+        print(f"{c:5} {name:6}{m[0]:8.1f}{m[1]:9.0f}{m[2]:8.0f}{m[3]:8.0f}{m[4]:14.3f}{m[5]:7.1f}{m[6]:7.1f}{m[7]:13.3f}")

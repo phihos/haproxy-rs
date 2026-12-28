@@ -819,6 +819,14 @@ impl AsyncWrite for Transport {
     }
 }
 
+/// Set where nothing can ask what `TCP_INFO` said of a connection which is over.
+static TCP_INFO_UNASKED: AtomicBool = AtomicBool::new(false);
+
+/// Spares each connection which closes the question to the system.
+pub fn leave_tcp_info_unasked() {
+    TCP_INFO_UNASKED.store(true, Ordering::Relaxed);
+}
+
 thread_local! {
     static RESET_DROPPED: Cell<bool> = const { Cell::new(false) };
 }
@@ -852,7 +860,8 @@ impl Drop for Transport {
         }
         // The descriptor is closed after this.
         if let Some(ending) = &self.alive {
-            ending.keep(self.options().tcp_info());
+            let asked = !TCP_INFO_UNASKED.load(Ordering::Relaxed);
+            ending.keep(asked.then(|| self.options().tcp_info()).flatten());
         }
     }
 }

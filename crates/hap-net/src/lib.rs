@@ -55,5 +55,5 @@ pub use tls::{
     Choice, Completion, EarlyData, Ended, HandshakeError, Outcome, Transcript, Without,
     limit_key_updates,
 };
-pub use transport::{ClientOptions, Detached, ResetDropped, Transport};
+pub use transport::{ClientOptions, Detached, ResetDropped, Transport, leave_tcp_info_unasked};
 pub use udp::{Datagrams, Received, segmented_bytes};
