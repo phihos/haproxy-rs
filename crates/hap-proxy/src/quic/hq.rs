@@ -2,7 +2,7 @@
 //! C: hq_interop.c
 
 use hap_http::h3::{Code, LocalAction, LocalClose};
-use hap_http::message::{Block, LineFlags, Message, RequestLine};
+use hap_http::message::{Block, LineFlags, Message, RequestLine, StatusLine};
 use hap_http::method::Method;
 
 /// What the bytes of a request stream amount to.
@@ -49,6 +49,42 @@ pub(super) fn request(data: &[u8]) -> Request<'_> {
     }
 }
 
+/// The request a proxy sends for `uri`: only `GET` there is.
+pub(super) fn request_line(uri: &[u8]) -> Vec<u8> {
+    let path = hap_http::uri::path(uri).unwrap_or_default();
+    [b"GET ", path, b"\r\n"].concat()
+}
+
+/// Puts what has arrived of a response into `out`, which is all body: the head
+/// is made up with the first of it, which `began` notes. `fin` says that
+/// nothing follows `data`. Returns the bytes taken, those `out` had room for.
+/// C: hq_interop_rcv_buf_res
+pub(super) fn response(data: &[u8], fin: bool, began: &mut bool, out: &mut Message) -> usize {
+    if !*began {
+        let mut flags = LineFlags::IS_RESP | LineFlags::VER_11 | LineFlags::XFER_LEN;
+        if fin && data.is_empty() {
+            flags |= LineFlags::BODYLESS;
+        }
+        let line = Block::Response(StatusLine {
+            flags: LineFlags(flags),
+            status: 200,
+            version: b"HTTP/1.0".to_vec(),
+            code: b"200".to_vec(),
+            reason: Vec::new(),
+        });
+        // A head which has no room waits until the message is taken.
+        if out.push(line).is_err() || out.push(Block::EndOfHeaders).is_err() {
+            return 0;
+        }
+        *began = true;
+    }
+    let taken = out.push_data(data, false);
+    if fin && taken == data.len() && !data.is_empty() {
+        out.set_eom();
+    }
+    taken
+}
+
 /// Puts the request for `path` into `out`. False if there is no room.
 pub(super) fn head(path: &[u8], fin: bool, out: &mut Message) -> bool {
     let line = Block::Request(RequestLine {
@@ -78,6 +114,19 @@ pub(super) fn local_close(why: LocalClose) -> LocalAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_response_is_all_body() {
+        let (mut out, mut began) = (Message::new(1024), false);
+        assert_eq!(response(b"HTTP/1.1 404", false, &mut began, &mut out), 12);
+        assert_eq!(response(b"", true, &mut began, &mut out), 0);
+        assert!(matches!(
+            out.blocks().next(),
+            Some(Block::Response(line)) if line.status == 200
+        ));
+        assert_eq!(out.data_len(), 12);
+        assert_eq!(request_line(b"http://a/b?c"), b"GET /b?c\r\n");
+    }
 
     #[test]
     fn request_lines() {

@@ -121,6 +121,11 @@ impl Handle {
             .map_or((None, None), |l| l.log_addresses)
     }
 
+    /// Whether the streams carry HTTP/0.9.
+    fn hq(&self) -> bool {
+        self.link.borrow().hq
+    }
+
     /// Gives `data` to the mux, and its end if `fin`, waiting for room.
     async fn write(
         &self,
@@ -179,7 +184,7 @@ impl Handle {
         max_headers: usize,
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
-        let (frame, fin) = {
+        let (frame, fin, kind) = 'head: {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
             let Some(stream) = conn.streams.get_mut(&self.id) else {
@@ -189,6 +194,16 @@ impl Handle {
                 return Err(SendError::Unwritable);
             };
             let connect = line.method == Method::Connect;
+            if conn.hq {
+                let request = super::super::hq::request_line(&line.uri);
+                let ends = head_ends_message(message);
+                while let Some(block) = message.pop_front() {
+                    if block == Block::EndOfHeaders {
+                        break;
+                    }
+                }
+                break 'head (request, ends, Kind::Raw);
+            }
             self.unknown_length
                 .set(!line.flags.has(LineFlags::XFER_LEN));
             let Ok(frame) = h3::request_head(message, max_headers, conn.capacity, &mut stream.rx)
@@ -203,9 +218,9 @@ impl Handle {
                     break;
                 }
             }
-            (frame, ends)
+            (frame, ends, Kind::Head)
         };
-        self.write(&frame, fin, inactivity, Kind::Head).await
+        self.write(&frame, fin, inactivity, kind).await
     }
 
     /// Sends what follows the head.
@@ -236,7 +251,15 @@ impl Handle {
                     };
                     let end = ended && message.is_empty();
                     if !data.is_empty() || end {
-                        self.write(&data, end, inactivity, Kind::Body).await?;
+                        let kind = if self.hq() { Kind::Raw } else { Kind::Body };
+                        self.write(&data, end, inactivity, kind).await?;
+                    }
+                }
+                // HTTP/0.9 has none.
+                Next::Trailers if self.hq() => {
+                    while message.pop_front().is_some() {}
+                    if ended {
+                        self.write(&[], true, inactivity, Kind::Raw).await?;
                     }
                 }
                 Next::Trailers => {
@@ -456,6 +479,11 @@ impl Drop for Handle {
             let ended = stream.is_none_or(|s| s.ended);
             let mux = conn.quic.streams();
             if !conn.gone {
+                let close = if conn.hq {
+                    super::super::hq::local_close
+                } else {
+                    h3::local_close
+                };
                 if !self.end_sent.get() {
                     let why = if self.unknown_length.get() {
                         LocalClose::Normal {
@@ -464,7 +492,7 @@ impl Drop for Handle {
                     } else {
                         LocalClose::Abort
                     };
-                    match h3::local_close(why) {
+                    match close(why) {
                         LocalAction::Finish => {
                             mux.write(self.id, &[], true);
                         }
@@ -476,8 +504,7 @@ impl Drop for Handle {
                         LocalAction::StopReading(code) => mux.stop_sending(self.id, code.0),
                     }
                 }
-                if !ended && let LocalAction::StopReading(code) = h3::local_close(LocalClose::Read)
-                {
+                if !ended && let LocalAction::StopReading(code) = close(LocalClose::Read) {
                     mux.stop_sending(self.id, code.0);
                 }
             }

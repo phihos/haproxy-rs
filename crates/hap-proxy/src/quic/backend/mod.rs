@@ -79,6 +79,8 @@ struct Exchange {
     left: Vec<u8>,
     /// A [`Handle`] has it.
     held: bool,
+    /// The head of an HTTP/0.9 response is made.
+    began: bool,
     /// The end of the response has been decoded.
     ended: bool,
     /// The response could not be decoded, and the stream was given up.
@@ -102,6 +104,7 @@ impl Exchange {
             message: Message::new(capacity),
             left: Vec::new(),
             held,
+            began: false,
             ended: false,
             failed: false,
             reset: false,
@@ -125,6 +128,8 @@ pub(crate) struct Conn {
     /// To ask the system about a TCP connection (`bc_rtt`).
     probe: Option<hap_net::Probe>,
     h3: h3::Connection,
+    /// The streams carry HTTP/0.9, and `h3` says nothing (`hq_interop_ops`).
+    hq: bool,
     /// By stream ID. A held one is removed by [`Handle`]'s drop, one of the
     /// server's own once the mux has forgotten it ([`Conn::forget_freed`]).
     streams: HashMap<u64, Exchange>,
@@ -257,6 +262,38 @@ impl Conn {
             }
             return Ok(());
         };
+        if self.hq {
+            // The server's own streams carry nothing.
+            if id & 2 != 0 {
+                while let Some(length) = mux.read(id).map(|(data, _)| data.len()) {
+                    if length == 0 {
+                        break;
+                    }
+                    mux.consume(id, length);
+                }
+            } else {
+                while !stream.ended {
+                    let Some((data, fin)) = mux.read(id) else {
+                        break;
+                    };
+                    if data.is_empty() && !fin {
+                        break;
+                    }
+                    let length = data.len();
+                    let consumed =
+                        super::hq::response(data, fin, &mut stream.began, &mut stream.message);
+                    mux.consume(id, consumed);
+                    if fin && consumed == length {
+                        stream.ended = true;
+                    } else if consumed == 0 {
+                        // Any byte is of use: there is no room.
+                        break;
+                    }
+                }
+            }
+            stream.readable.notify_one();
+            return Ok(());
+        }
         let totals = self.totals.clone();
         let mut given_up = None;
         while !stream.ended {
@@ -634,12 +671,10 @@ impl Shaken {
     ) -> Option<(Rc<Server>, Hangup)> {
         let quic = self.conn.quic.quic()?;
         let alpn = quic.tls().and_then(|t| t.alpn_protocol());
-        if alpn != Some(b"h3") {
-            return None;
-        }
+        let alpn = alpn.map(<[u8]>::to_vec);
         let peer_uni = quic.peer_parameters().initial_max_streams_uni;
         let peer = quic.peer_address();
-        let control = start_h3(&mut self.conn, peer_uni)?;
+        let control = start_app(&mut self.conn, alpn.as_deref(), peer_uni)?;
         self.conn.flush(now(shared));
         let out = std::mem::take(&mut self.conn.out);
         if !send(shared, &self.socket, peer, out).await {
@@ -678,6 +713,24 @@ impl Shaken {
         .await;
     }
 }
+
+/// Starts what speaks on the streams of a connection which agreed on
+/// `protocol`: the number of our control stream, or none with HTTP/0.9, which
+/// has none (`quic_alpn_to_app_ops()`).
+fn start_app(conn: &mut Conn, protocol: Option<&[u8]>, peer_uni: u64) -> Option<u64> {
+    match protocol {
+        Some(b"h3") => start_h3(conn, peer_uni),
+        Some(protocol) if super::hq::is_alpn(protocol) => {
+            conn.hq = true;
+            Some(NO_CONTROL)
+        }
+        _ => None,
+    }
+}
+
+/// The number [`start_app`] gives where there is no control stream; nothing is
+/// written to it, as no GOAWAY is made without SETTINGS.
+const NO_CONTROL: u64 = u64::MAX;
 
 /// Our control stream with SETTINGS, on a connection whose server lets us
 /// open `peer_uni` unidirectional streams (`h3_finalize()`).
@@ -734,13 +787,9 @@ pub(crate) async fn connect(dial: Dial<'_>, tls: &mut Attempt) -> Result<Made, R
         });
     }
     let alpn = quic.tls().and_then(|t| t.alpn_protocol());
-    // HTTP/3 is what there is for QUIC here.
-    let control = if alpn == Some(b"h3") {
-        let peer_uni = quic.peer_parameters().initial_max_streams_uni;
-        start_h3(&mut conn, peer_uni)
-    } else {
-        None
-    };
+    let alpn = alpn.map(<[u8]>::to_vec);
+    let peer_uni = quic.peer_parameters().initial_max_streams_uni;
+    let control = start_app(&mut conn, alpn.as_deref(), peer_uni);
     let Some(control) = control else {
         return Err(Failure::Refused.into());
     };
@@ -793,7 +842,7 @@ async fn connect_ahead(
             });
         }
     };
-    let Some(control) = start_h3(&mut conn, peer_uni) else {
+    let Some(control) = start_app(&mut conn, Some(&protocol), peer_uni) else {
         return Err(Failure::Refused.into());
     };
     let (mut membership, asks) = Membership::new(shared, crate::runtime::current_thread().index);
@@ -961,6 +1010,7 @@ fn new_conn(shared: &Shared, place: Place, wire: Wire<host::Host>) -> Conn {
         quic: wire,
         probe: None,
         h3,
+        hq: false,
         streams: HashMap::new(),
         listing: Listing::new(place, None),
         attached: 0,
@@ -1231,7 +1281,12 @@ async fn run(
                 if let Some(code) = conn.closing.take()
                     && let Some(quic) = conn.quic.quic()
                 {
-                    quic.close(ConnectionError::application(code.0));
+                    // HTTP/0.9 has no codes of its own.
+                    quic.close(if conn.hq && (code == Code::H3_NO_ERROR || code.0 == 0) {
+                        ConnectionError::transport(0)
+                    } else {
+                        ConnectionError::application(code.0)
+                    });
                     conn.flush(time);
                 }
             }
