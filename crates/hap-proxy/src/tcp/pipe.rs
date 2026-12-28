@@ -406,7 +406,13 @@ impl Pipe {
             Side::Server => self.response_held,
         };
         if held || self.reserved[side as usize] {
-            self.bufsize - self.reserve
+            // What filters have forwarded and is not yet written no longer needs room kept free for rewriting it
+            // (`channel_recv_limit`).
+            let passed = match self.filtered[side as usize] {
+                true => self.end(side).forwarded,
+                false => 0,
+            };
+            self.bufsize - self.reserve.saturating_sub(passed)
         } else {
             self.bufsize
         }

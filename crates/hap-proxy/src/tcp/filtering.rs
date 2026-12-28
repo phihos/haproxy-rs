@@ -190,9 +190,19 @@ pub(super) async fn request(stream: &mut Stream<'_>) -> bool {
         }
         pipe.filter(Side::Client);
     }
-    if let Err(error) = pass(stream, &chain, Direction::Request) {
-        failed(stream, &error, b'R');
-        return false;
+    let passed = match pass(stream, &chain, Direction::Request) {
+        Ok(passed) => passed,
+        Err(error) => {
+            failed(stream, &error, b'R');
+            return false;
+        }
+    };
+    // What has been passed on makes room, which C reads into while it connects: the filters see it with the
+    // next look, once the first part is written.
+    if passed > 0
+        && let Some(pipe) = &mut stream.pipe
+    {
+        pipe.sync_receive(Side::Client);
     }
     true
 }
@@ -209,12 +219,16 @@ pub(super) async fn response(stream: &mut Stream<'_>) -> bool {
         .pipe
         .as_ref()
         .is_some_and(|pipe| pipe.written(Side::Server) > 0);
-    if sent
-        && chain.filters_data(Direction::Request)
-        && let Err(error) = pass(stream, &chain, Direction::Request)
-    {
-        failed(stream, &error, b'D');
-        return false;
+    if sent && chain.filters_data(Direction::Request) {
+        match pass(stream, &chain, Direction::Request) {
+            Ok(0) => {}
+            // What this passes on is written too, after which they are asked once more.
+            Ok(_) => chain.looked_again(),
+            Err(error) => {
+                failed(stream, &error, b'D');
+                return false;
+            }
+        }
     }
     analyse(stream, Which::Response).await && pre_analyze(stream, ana::RES_INSPECT).await
 }
@@ -271,6 +285,8 @@ fn stuck(pipe: &Pipe) -> bool {
 /// From there to the end of the stream. The request goes first, as in C.
 pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
     let directions = [Direction::Request, Direction::Response];
+    // The request is looked at once more, at the wake after the response's first.
+    let mut later = chain.take_looked_again();
     let mut wakes = Wakes::new(stream.pipe.as_deref());
     if let Some(pipe) = &mut stream.pipe {
         if chain.filters_data(Direction::Response) {
@@ -317,6 +333,10 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
                 wakes.once = [true; 2];
                 again = true;
             }
+        }
+        if std::mem::take(&mut later) {
+            wakes.once[0] = true;
+            again = true;
         }
         let wake = directions
             .into_iter()
