@@ -202,6 +202,22 @@ of many HTTP/1 and HTTP/2 clients over few server connections while the server r
   where it matters, and read the others as noise. DATA cuts differ likewise.
 - `overlap-then-new-never` (one RST_STREAM more of ours) and, now and then, which of two connections a session takes next.
 
+`h2download_load.py BIN SECONDS` and `h2upload_load.py BIN SECONDS` check every body in each direction under odd
+windows, splits, resets and closes. Run one of them after any change to who reads how much of a body: the scripted
+cases passed with a download which lost its end and spun, and with one which stalled behind a window.
+
+A body in pieces, how large and by whose read:
+
+- C's producer asks the other side's multiplexer for room and reads that much: HTTP/1 sources fast-forward into
+  HTTP/2 (`h1_fastfwd`, `h2_nego_ff`: room is what the windows, the frame size and the last output buffer allow, the
+  frame goes out at once). HTTP/2 and FastCGI sources copy through the channel, and FastCGI has no fast-forward.
+- For 60 kB from an HTTP/1 server to HTTP/2 the frames are 15235, 16375, 16375, 12015: the first is what the
+  channel holds beside the head and `tune.maxrewrite`, each other one a read of its own.
+- `REF=` of `h2frames.py` and `h2backend.py` may be a script which runs a proxy under
+  `strace -f -o FILE -e trace=recvmsg,sendmsg,recvfrom,sendto`: that shows both sides' reads and writes for a case.
+  An `eprintln!` shows in their logs with `SHOW=1 REF=target/debug/haproxy`.
+- `bulk.py` downloads catch a write per frame which `icount.py` with small bodies does not.
+
 What the reference does, where guessing goes wrong:
 
 - `proto h2` without TLS takes the request before it is connected: a refused server is `502 SH` with no retry, a silent
