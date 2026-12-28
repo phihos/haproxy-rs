@@ -115,6 +115,11 @@ thread_local! {
     static BUFFER: RefCell<Vec<Option<stats::Named>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Empties [`BUFFER`], as that of a thread which has only started is.
+pub(super) fn forget_statistics() {
+    BUFFER.with_borrow_mut(Vec::clear);
+}
+
 /// `STATS_LEN`: the columns of `show info` and `show stat` are filled into one array.
 fn columns() -> usize {
     use crate::cli::stats::columns::INFO;

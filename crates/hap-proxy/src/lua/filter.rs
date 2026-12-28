@@ -130,6 +130,11 @@ impl Engine {
         let states = std::iter::once(None).chain((0..threads).map(Some));
         for thread in states {
             let state = thread.map_or(0, |thread| thread + 1);
+            // C's buffer of statistics is one for each thread, so what a thread finds there at its start is
+            // what it has put there; the first is the one the configuration was read on.
+            if thread.is_some_and(|thread| thread > 0) {
+                super::world::forget_statistics();
+            }
             let proxies = shared.proxies.iter().enumerate().skip(first);
             for (proxy, number, name, args) in
                 proxies.flat_map(|(at, proxy)| script_filters(at, proxy))
