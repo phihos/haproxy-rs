@@ -156,7 +156,14 @@ pub fn change_address(shared: &Arc<Shared>, server: ServerId, target: Target, re
     let (backend, at) = server;
     let state = &shared.states[backend];
     let run = &state.servers[at];
+    // The balancers which take a part of a weight look at the server again
+    // when its address changes, and `cur_admin` is copied with that
+    // (`update_server_eweight`): `sticky` and the maps do not.
+    let told = state.balancer.warms_in_parts();
     run.change(|settings| {
+        if told {
+            settings.renamed_told = settings.renamed;
+        }
         settings.address = address_of(target);
         settings.port = target.port;
         settings.map_ports = target.mapped;
