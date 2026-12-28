@@ -97,6 +97,9 @@ their time while the machine was half idle: calls over two minutes, most of them
 After side.py and the rule against long waits, the next four waited 73 to 77% of their time, and in calls over two minutes 0 to 29% instead of half; builds (20 to 35%, about 70 s each with four beside each other) are now the largest part.
 The next five (28 December) lost least to waiting and most to builds: 55 of 112 minutes for trace-services with one build per small edit, and its new script ran two cases at a time, 150 s a round. A new script gets a pool of
 twelve or so where its cases mostly wait, checked once against the reference with itself; say so in the prompt of an item that writes one.
+The five after those (28 December: tls-details to tls-algorithms-last) spent 27 to 40% of 85 to 154 minutes on builds, 82 s each where the change was in hap-tls, on which nearly every crate depends. Name in the prompt the
+crate to build or test alone while the work is inside it, and link the program only to compare. A second round of 30 to 75 minutes for the points left ("out of time" before the limit) closed most of them, cheaper than a new item with a new
+implementer; ask for figures of CPU then, too: one system call at each wake-up had passed because callgrind does not count it. Look at the disk at every retrospective: traces and 400 MB transfers in /tmp took 6 GB.
 
 Every ten merges, or after a refused merge whose test passes when repeated, run `race_sweep.py`: the gates repeat a failing test and so hide one which fails now and then. The first sweep (27 December, 8 rounds, 6 minutes) found four tests, all of which fail as often with C.
 A gate which refuses finished work for its time limit is to be profiled at the second refusal, not repeated: five hand-ins, 5 to 15 minutes each, went to strictness cases which waited for our joining of Lua strings.
