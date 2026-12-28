@@ -3,13 +3,14 @@
 
     .claude/skills/catch-up/quiet.sh python3 -B performance.py REF OURS [--out FILE.jsonl] [--rounds 3] [--rate 4000] [--threads 1]
 
-OURS is a release build. Needs h2load (package nghttp2-client). For each kind of request the two binaries take turns, `rounds` times, and the
+OURS is a release build, `cargo build --release` or one of scripts/release/build.sh; the result says which (`build`). Needs h2load (package nghttp2-client). For each kind of request the two binaries take turns, `rounds` times, and the
 median of the rounds counts. Latency is taken at a fixed rate over 40 connections, well below what either can do, so that it shows the time a
 request spends inside the proxy and not a queue; the line `server` is the same load without a proxy, to be subtracted in thought. Memory is
 VmRSS per connection with 2000 connections which have made one request and wait. New connections are not in it (icount.py has
 them, compare-tls-handshakes the handshakes). A figure of a loaded machine (the load is printed) is not one.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -66,6 +67,17 @@ frontend tls
 backend b
   server s 127.0.0.1:{SERVER}
 """)
+
+
+def build_of(binary):
+    """What kind of build: what build.sh wrote beside it, if that is still about this file, else by the directory."""
+    note = Path(binary + ".build")
+    if note.exists():
+        kind, _, digest = note.read_text().strip().rpartition(" sha256=")
+        if hashlib.sha256(Path(binary).read_bytes()).hexdigest() == digest:
+            return kind
+    parts = Path(binary).resolve().parts[:-1]
+    return next((p for p in reversed(parts) if p in ("release", "quick", "debug")), "unknown")
 
 
 def start(binary, cfg, port):
@@ -161,7 +173,11 @@ finally:
     stop(server)
 print(f"load {began:.1f} at the start, {os.getloadavg()[0]:.1f} at the end; {args.threads} thread(s), {args.rate} requests/s for the latency")
 print(f"{'server':17} p50 {at(base, 0.5)} us  p99 {at(base, 0.99)} us")
-result = {"time": time.strftime("%Y-%m-%dT%H:%M", time.gmtime()), "load": began, "threads": args.threads, "idle_kb": kept}
+kind_of_build = build_of(args.ours)
+print(f"ours is a build of kind: {kind_of_build}")
+if kind_of_build in ("debug", "quick", "unknown"):
+    print("  figures against the reference are those of a release build")
+result = {"time": time.strftime("%Y-%m-%dT%H:%M", time.gmtime()), "build": kind_of_build, "load": began, "threads": args.threads, "idle_kb": kept}
 for kind in KINDS:
     row = {name: {key: round(statistics.median(r[kind][key] for r in rounds[name]), 1) for key in rounds[name][0][kind]} for name in rounds}
     result[kind] = row
