@@ -23,4 +23,5 @@ e. cases_h2_services.py: `large` DATA sizes, `large-window-closed` 81632 against
 f. A stats POST over HTTP/2 with `option http-buffer-request` and DATA ending short of content-length: C `400 LR`, ours `303 LR` (cases_timeline_h2_random.py SEED=2 N=100, case 28; stream/service.rs near 600).
 g. Bad chunk without fast-forwarding: portions of 15368 against 15277 bytes (maxrewrite); a request chunk of 16000 bytes with the bad size behind it: C sends the server nothing, ours 16006.
 h. close_unread.py: the TLS cases after `post/big tls 20000 with` were not compared.
+i. Unused seed over HTTP/2: `WORKERS=8 SEED=88202 N=60 BRIEF=1 timeline.py cases_timeline_h2_random.py`, C with itself 3 cases, ours 10: 13 and 47 (CONNECT, client shuts or resets: C closes the server with FIN, ours resets it), 29 and 52 (87 bytes counted for 88, PUT body3), 41 (stats POST which stops: C answers after the client's timeout, ours at once), 54 (CONNECT, GOAWAY: cC in C, sC in ours), 50 (one RST_STREAM too few). Do these first. Over HTTP/1 seed 88101 has none in 60.
 """
