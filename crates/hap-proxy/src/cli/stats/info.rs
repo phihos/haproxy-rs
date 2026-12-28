@@ -210,7 +210,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
         inf::COMPRESS_BPS_RATE_LIM,
         Field::u32(LIMIT, load(&shared.compression_rate_limit)),
     );
-    set(inf::TASKS, Field::u32(GAUGE, 0));
+    set(inf::TASKS, Field::u32(GAUGE, super::tasks::count(shared)));
     set(inf::RUN_QUEUE, Field::u32(GAUGE, 0));
     let idle: u32 = shared
         .idle

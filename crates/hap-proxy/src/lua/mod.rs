@@ -20,7 +20,7 @@ mod world;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::CertificateUpdate;
@@ -152,6 +152,8 @@ pub(crate) struct Engine {
     checking: AtomicBool,
     /// The addresses a `register_init` function has given to servers, which the first thread applies.
     addresses: Mutex<Vec<((usize, usize), crate::resolvers::Target)>>,
+    /// The functions of `core.register_task` which have not ended.
+    pub(crate) tasks: AtomicU32,
 }
 
 /// The `new` of a filter line which has run at start: the proxy, the line's place among the proxy's
@@ -159,6 +161,11 @@ pub(crate) struct Engine {
 pub type StartedFilter = ((usize, usize), FilterConf);
 
 impl Engine {
+    /// How many functions of `core.register_task` have not ended.
+    pub(crate) fn running_tasks(&self) -> u32 {
+        self.tasks.load(Ordering::Relaxed)
+    }
+
     pub fn new(states: Vec<State>) -> Engine {
         let mut engine = Engine::default();
         engine.adopt(states, Vec::new());

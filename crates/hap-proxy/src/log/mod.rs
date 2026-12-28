@@ -267,6 +267,18 @@ fn program_name() -> Vec<u8> {
 }
 
 impl Logs {
+    /// How many rings have a server: C has one task for each.
+    pub(crate) fn forward_tasks(&self) -> u64 {
+        let mut rings: Vec<_> = self
+            .forwarders
+            .iter()
+            .map(forward::Forwarder::ring)
+            .collect();
+        rings.sort_unstable();
+        rings.dedup();
+        rings.len() as u64
+    }
+
     pub fn new(global: &Global, proxies: &Slots<Proxy>, sections: &mut LogSections) -> Logs {
         let mut sinks = Sinks::new(&sections.sinks, &sections.rings);
         let forwards = std::mem::take(&mut sections.forwards);

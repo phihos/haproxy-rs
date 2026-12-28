@@ -234,6 +234,13 @@ impl Resolvers {
     }
 
     /// `resolv_failed_resolutions`
+    /// How many tasks C would have for the sections: one each, three for each
+    /// name server and one for each server which follows an `SRV` record.
+    pub(crate) fn tasks(&self) -> u64 {
+        let nameservers: usize = self.sections.iter().map(|s| s.endpoints.len()).sum();
+        (self.sections.len() + 3 * nameservers + self.services.len()) as u64
+    }
+
     pub fn failed_resolutions(&self) -> u64 {
         self.failed.load(Ordering::Relaxed)
     }

@@ -69,6 +69,7 @@ struct Peer {
 #[derive(Debug)]
 pub(crate) struct Forwarder {
     peer: Peer,
+    ring: usize,
     /// Until the task which serves it takes it.
     reader: Mutex<Option<Reader>>,
 }
@@ -76,8 +77,14 @@ pub(crate) struct Forwarder {
 /// The messages a `server` line has read so far stay with it from one
 /// connection to the next.
 impl Forwarder {
+    /// Which ring it reads.
+    pub(crate) fn ring(&self) -> usize {
+        self.ring
+    }
+
     fn new(peer: Peer, reader: Reader) -> Forwarder {
         Forwarder {
+            ring: Arc::as_ptr(reader.ring()).addr(),
             peer,
             reader: Mutex::new(Some(reader)),
         }

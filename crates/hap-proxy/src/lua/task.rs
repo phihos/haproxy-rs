@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_lua::api::{
@@ -123,7 +124,11 @@ impl Host for TaskHost<'_> {
 
 /// Runs `task` on the calling thread until it ends.
 pub(super) fn spawn(shared: Arc<Shared>, task: Coroutine) {
-    spawn_local(run(shared, task));
+    shared.lua.tasks.fetch_add(1, Ordering::Relaxed);
+    spawn_local(async move {
+        run(shared.clone(), task).await;
+        shared.lua.tasks.fetch_sub(1, Ordering::Relaxed);
+    });
 }
 
 async fn run(shared: Arc<Shared>, mut task: Coroutine) {

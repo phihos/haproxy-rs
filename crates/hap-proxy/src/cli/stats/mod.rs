@@ -5,6 +5,7 @@
 pub(crate) mod columns;
 pub(crate) mod info;
 pub(crate) mod proxy;
+mod tasks;
 
 use hap_config::bind::AccessLevel;
 use hap_core::encode::{CsvLines, CsvQuote, csv_encode};

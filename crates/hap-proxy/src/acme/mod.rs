@@ -100,6 +100,11 @@ impl Acme {
         }
     }
 
+    /// Whether something renews the certificates on its own.
+    pub(crate) fn has_scheduler(&self) -> bool {
+        self.scheduler && !self.sections.is_empty()
+    }
+
     pub fn running(&self, certificate: &[u8]) -> bool {
         self.tasks.lock().contains_key(certificate)
     }

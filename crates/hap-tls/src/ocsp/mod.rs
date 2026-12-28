@@ -355,6 +355,11 @@ fn load(
     now: i64,
 ) -> Outcome {
     let update = update.unwrap_or(options.ocsp_update);
+    // The first `ocsp-update on` makes the task (`ocsp_update_init()`), also
+    // for a certificate which cannot be asked about.
+    if update && !options.ocsp_update_disabled {
+        table.enable();
+    }
     let certificate = &data.certificate;
     let response = data.ocsp.response();
     let mut held = data.ocsp.key();
@@ -410,10 +415,6 @@ fn load(
         data.ocsp.consumed();
     }
     if update {
-        // The first `ocsp-update on` makes the task (`ocsp_update_init()`).
-        if !options.ocsp_update_disabled {
-            table.enable();
-        }
         table.schedule(&key, new, now);
         out.scheduled = true;
     }
