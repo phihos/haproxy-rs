@@ -42,7 +42,7 @@ impl Matched {
 /// match is tried at, the frames made and an eighth of what repeats take. A
 /// search which goes through the subject once or so stays below.
 pub(in super::super) fn budget(length: usize) -> u64 {
-    128 + length as u64
+    128 + 4 * length as u64
 }
 
 /// A limit was hit, or a call which would never end: the whole match fails.
