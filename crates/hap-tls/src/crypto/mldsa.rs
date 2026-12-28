@@ -15,10 +15,8 @@ use rustls::{Error, SignatureAlgorithm, SignatureScheme};
 use shake::{ExtendableOutput, Update, XofReader};
 use zeroize::Zeroizing;
 
-use crate::x509::der::{self, Der, DerError};
 
-/// The content of the `privateKey` OCTET STRING: a seed, the expanded key or
-/// both, which then have to belong together.
+/// A private key with its public half.
 pub(crate) struct Secret {
     expanded: Expanded,
     public: Vec<u8>,
@@ -30,12 +28,11 @@ enum Expanded {
     L87(Box<ExpandedSigningKey<MlDsa87>>),
 }
 
-/// `[0]`, the seed alone.
-const SEED: u8 = 0x80;
-
-/// The key of the parameter set `set` (44, 65 or 87) in `inner`.
+/// The key of the parameter set `set` (44, 65 or 87) in `inner`, the content of
+/// the `privateKey` OCTET STRING.
 pub(crate) fn private_key(set: u8, inner: &[u8]) -> Option<Secret> {
-    let (seed, expanded) = choice(inner).ok()?;
+    let (sk, pk) = sizes(set)?;
+    let (seed, expanded) = formats(inner, sk, pk)?;
     let (public, expanded) = match set {
         44 => {
             let (key, public) = of_set::<MlDsa44>(seed, expanded, 4, 4, 2)?;
@@ -45,35 +42,85 @@ pub(crate) fn private_key(set: u8, inner: &[u8]) -> Option<Secret> {
             let (key, public) = of_set::<MlDsa65>(seed, expanded, 6, 5, 4)?;
             (public, Expanded::L65(key))
         }
-        87 => {
+        _ => {
             let (key, public) = of_set::<MlDsa87>(seed, expanded, 8, 7, 2)?;
             (public, Expanded::L87(key))
         }
-        _ => return None,
     };
     Some(Secret { expanded, public })
 }
 
-/// The seed and the expanded key, as far as they are written.
-#[allow(clippy::type_complexity)]
-fn choice(inner: &[u8]) -> Result<(Option<&[u8]>, Option<&[u8]>), DerError> {
-    let mut outer = Der::new(inner);
-    let value = outer.any()?;
-    outer.end()?;
-    let [tag, ..] = value.whole else {
-        return Err(DerError::WrongTag);
+/// The key as OpenSSL writes it again: with the seed where there is one, and
+/// never in the other forms.
+pub(crate) fn written(set: u8, inner: &[u8]) -> Option<Vec<u8>> {
+    let secret = private_key(set, inner)?;
+    #[allow(deprecated)]
+    let expanded = match &secret.expanded {
+        Expanded::L44(key) => Zeroizing::new(key.to_expanded().to_vec()),
+        Expanded::L65(key) => Zeroizing::new(key.to_expanded().to_vec()),
+        Expanded::L87(key) => Zeroizing::new(key.to_expanded().to_vec()),
     };
-    match *tag {
-        SEED => Ok((Some(value.content), None)),
-        der::OCTET_STRING => Ok((None, Some(value.content))),
-        der::SEQUENCE => {
-            let mut both = Der::new(value.content);
-            let seed = both.expect(der::OCTET_STRING)?.content;
-            let expanded = both.expect(der::OCTET_STRING)?.content;
-            both.end()?;
-            Ok((Some(seed), Some(expanded)))
-        }
-        _ => Err(DerError::WrongTag),
+    let header = |tag: [u8; 2], length: usize| {
+        let [high, low] = u16::try_from(length).unwrap_or(0).to_be_bytes();
+        [tag[0], tag[1], high, low]
+    };
+    let octets = header([0x04, 0x82], expanded.len());
+    let (sk, pk) = sizes(set)?;
+    let seed = formats(inner, sk, pk)?.0;
+    Some(match seed {
+        Some(seed) => [
+            &header([0x30, 0x82], expanded.len() + 38)[..],
+            &[0x04, 0x20],
+            seed,
+            &octets,
+            &expanded,
+        ]
+        .concat(),
+        None => [&octets[..], &expanded].concat(),
+    })
+}
+
+/// The lengths of the expanded and of the public key.
+fn sizes(set: u8) -> Option<(usize, usize)> {
+    match set {
+        44 => Some((2560, 1312)),
+        65 => Some((4032, 1952)),
+        87 => Some((4896, 2592)),
+        _ => None,
+    }
+}
+
+/// The seed and the expanded key, as far as they are written: the six forms
+/// OpenSSL knows, each of its own length, with its tags and lengths as they
+/// stand there and nothing else.
+/// C (OpenSSL 3.5): ml_common_codecs.c, ml_dsa_codecs.c: `ml_dsa_65_p8fmt`
+#[allow(clippy::type_complexity)]
+fn formats(inner: &[u8], sk: usize, pk: usize) -> Option<(Option<&[u8]>, Option<&[u8]>)> {
+    let tagged = |tag: [u8; 2], length: usize| {
+        let [high, low] = u16::try_from(length).unwrap_or(0).to_be_bytes();
+        [tag[0], tag[1], high, low]
+    };
+    let octets = |length| tagged([0x04, 0x82], length);
+    let length = inner.len();
+    if length == sk + 42 {
+        // Both: SEQUENCE { seed, expandedKey }.
+        let rest = inner.strip_prefix(&tagged([0x30, 0x82], sk + 38))?;
+        let (seed, rest) = rest.strip_prefix(&[0x04, 0x20])?.split_at(32);
+        Some((Some(seed), Some(rest.strip_prefix(&octets(sk))?)))
+    } else if length == sk + 4 {
+        Some((None, Some(inner.strip_prefix(&octets(sk))?)))
+    } else if length == sk + pk + 4 {
+        // liboqs writes the public key behind; it is not looked at.
+        let rest = inner.strip_prefix(&octets(sk + pk))?;
+        Some((None, rest.get(..sk)))
+    } else if length == 34 {
+        Some((Some(inner.strip_prefix(&[0x80, 0x20])?), None))
+    } else if length == sk {
+        Some((None, Some(inner)))
+    } else if length == 32 {
+        Some((Some(inner), None))
+    } else {
+        None
     }
 }
 
@@ -286,5 +333,32 @@ impl SignatureVerificationAlgorithm for Verify {
 
     fn signature_alg_id(&self) -> AlgorithmIdentifier {
         AlgorithmIdentifier::from_slice(self.identifier)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The seed alone, both and the expanded key alone make one key, which is
+    /// written with the seed where one is known; a seed and an expanded key
+    /// which do not belong together make none.
+    #[test]
+    fn forms() {
+        let seed = [7_u8; 32];
+        let alone = [&[0x80, 0x20][..], &seed].concat();
+        let public = private_key(65, &seed).map(|k| k.public);
+        assert!(public.is_some());
+        assert_eq!(private_key(65, &alone).map(|k| k.public), public);
+        let both = written(65, &seed).unwrap_or_default();
+        assert_eq!(both.len(), 4032 + 42);
+        assert_eq!(private_key(65, &both).map(|k| k.public), public);
+        let expanded = &both[38..];
+        assert_eq!(private_key(65, expanded).map(|k| k.public), public);
+        assert_eq!(written(65, expanded).as_deref(), Some(expanded));
+        let mut other = both.clone();
+        other[6] ^= 1;
+        assert!(private_key(65, &other).is_none());
+        assert!(private_key(44, &both).is_none());
     }
 }

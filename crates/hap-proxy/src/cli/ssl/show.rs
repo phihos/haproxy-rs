@@ -135,9 +135,8 @@ pub(super) fn certificate(state: &State, path: &[u8], parts: &Parts, uncommitted
     line(&mut out, "Status: ", status.as_bytes());
     if let Some(certificate) = &parts.certificate {
         let chain_file = parts.chain_file.as_deref();
-        if details(&mut out, certificate, &parts.chain, chain_file).is_none() {
-            return out;
-        }
+        // What cannot be named ends the description; the answer goes on.
+        details(&mut out, certificate, &parts.chain, chain_file);
     }
     out.extend_from_slice(b"OCSP Response Key: ");
     let table = &state.store.ocsp;

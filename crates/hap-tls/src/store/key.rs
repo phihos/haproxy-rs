@@ -591,6 +591,7 @@ fn pkcs8_parts(key: &PrivateKey) -> Result<(Vec<u8>, Vec<u8>), DerError> {
             let inner = fields.expect(der::OCTET_STRING)?.content;
             let inner = match key.algorithm {
                 Algorithm::Ec(_) => bare_sec1(inner, size)?,
+                Algorithm::MlDsa(set) => mldsa::written(set, inner).ok_or(DerError::WrongTag)?,
                 _ => inner.to_vec(),
             };
             (algorithm.to_vec(), inner)
@@ -812,6 +813,10 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
                     (algorithm, 456, None)
                 }
                 Algorithm::MlDsa(set) => {
+                    // The identifier has no parameters.
+                    if parameters.is_some() {
+                        return Err(DerError::WrongTag);
+                    }
                     let secret = mldsa::private_key(set, inner).ok_or(DerError::WrongTag)?;
                     let public = secret.public().to_vec();
                     let bits = u32::try_from(public.len() * 8).unwrap_or(0);
