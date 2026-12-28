@@ -52,7 +52,12 @@ pub enum Reason {
 impl Reason {
     /// `None` where OpenSSL queues nothing, or nothing that can be told.
     /// `received` is what the server has sent.
-    pub fn of(error: &Error, received: &[u8]) -> Option<Reason> {
+    pub fn of(error: &Error, received: &[u8], level: u8) -> Option<Reason> {
+        if let Error::PeerMisbehaved(rustls::PeerMisbehaved::SelectedUnofferedKxGroup) = error
+            && let Some((number, text)) = super::reasons::small_group(received, level)
+        {
+            return Some(Reason::Said(number, text));
+        }
         // A record starts with its type and a version of major 3.
         if received.len() >= 3 && received[1] != 3 {
             return Some(Reason::WrongVersionNumber);

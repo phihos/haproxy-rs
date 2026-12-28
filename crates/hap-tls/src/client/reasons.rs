@@ -5,7 +5,7 @@
 
 use rustls::{Error, InvalidMessage, PeerMisbehaved};
 
-use crate::algorithms;
+use crate::algorithms::{self, support::DHE_SUITES};
 
 /// `ERR_GET_REASON()` and its text.
 pub(super) type Said = (u32, &'static str);
@@ -45,6 +45,33 @@ fn take<'a>(rest: &mut &'a [u8], count: usize) -> Result<&'a [u8], Said> {
 
 fn number(bytes: &[u8]) -> usize {
     bytes.iter().fold(0, |n, &b| n << 8 | usize::from(b))
+}
+
+/// The reason when the group of a DHE suite is smaller than `level` takes
+/// (`tls_process_ske_dhe()`); rustls only says that it does not know it.
+pub(super) fn small_group(received: &[u8], level: u8) -> Option<Said> {
+    let messages = messages(received);
+    let mut rest = messages.as_slice();
+    let mut dhe = false;
+    while let [kind, a, b, c, tail @ ..] = rest {
+        let (body, next) = tail.split_at_checked(number(&[*a, *b, *c]))?;
+        rest = next;
+        if *kind == 2 {
+            let at = 35 + usize::from(*body.get(34)?);
+            let suite = u16::try_from(number(body.get(at..at + 2)?)).ok()?;
+            dhe = DHE_SUITES.contains(&suite);
+        } else if *kind == 12 && dhe {
+            let mut body = body;
+            let length = number(take(&mut body, 2).ok()?);
+            let prime = take(&mut body, length).ok()?;
+            let prime = &prime[prime.iter().position(|&b| b != 0)?..];
+            let bits = prime.len() * 8 - prime[0].leading_zeros() as usize;
+            let least = [0, 1024, 2048, 3072, 7680, 15360];
+            let small = bits < least[usize::from(level).min(5)];
+            return small.then_some((0x18a, "dh key too small"));
+        }
+    }
+    None
 }
 
 /// The first thing wrong with a ServerHello (`tls_process_server_hello()`).

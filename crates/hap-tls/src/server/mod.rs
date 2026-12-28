@@ -167,6 +167,8 @@ pub(crate) struct Preferred {
     key: Arc<dyn SigningKey>,
     order: Vec<SignatureScheme>,
     of_the_peer: bool,
+    /// The context speaks no TLS 1.3.
+    before_tls13: bool,
 }
 
 impl SigningKey for Preferred {
@@ -176,7 +178,8 @@ impl SigningKey for Preferred {
                 .iter()
                 .any(|&s| matches!(u16::from(s), 0x0201 | 0x0203 | 0x0401 | 0x0501 | 0x0601))
         };
-        if self.of_the_peer && (self.key.algorithm() != SignatureAlgorithm::ECDSA || older()) {
+        let any_order = self.key.algorithm() != SignatureAlgorithm::ECDSA || self.before_tls13;
+        if self.of_the_peer && (any_order || older()) {
             return offered
                 .iter()
                 .filter(|s| self.order.contains(s))
@@ -753,6 +756,7 @@ pub(crate) fn certified(
             key,
             order,
             of_the_peer: matches!(signs, Signs::Client { .. }),
+            before_tls13: !spec.tls13,
         }),
     );
     Ok(certified)
@@ -1172,6 +1176,7 @@ impl Server {
                 key: instance.signer[older].clone(),
                 order,
                 of_the_peer: false,
+                before_tls13: false,
             };
             Arc::new(CertifiedKey::new(chain, Arc::new(key)))
         });

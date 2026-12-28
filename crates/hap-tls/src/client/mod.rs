@@ -202,6 +202,7 @@ pub struct Client {
     stillborn: Option<Reason>,
     /// `ssl-max-ver` leaves no TLS 1.3.
     no_tls13: bool,
+    level: u8,
     /// For the server name of each thread's last connection.
     last: Mutex<BTreeMap<usize, Arc<Made>>>,
 }
@@ -227,6 +228,8 @@ pub struct Connect {
     /// leaves it nothing to write a ClientHello with.
     pub stillborn: Option<Reason>,
     no_tls13: bool,
+    /// The security level of the line.
+    pub level: u8,
     /// A suite which is offered without having been selected, for QUIC: a
     /// connection which ends up with it is not to be used. rustls makes no
     /// QUIC client without `TLS_AES_128_GCM_SHA256` among what it offers.
@@ -513,6 +516,7 @@ impl Client {
             check: spec.check,
             stillborn,
             no_tls13: !spec.tls13,
+            level,
             last: Mutex::default(),
         })
     }
@@ -617,6 +621,7 @@ impl Client {
             tickets: made.sessions.tickets(),
             stillborn: self.stillborn,
             no_tls13: self.no_tls13,
+            level: self.level,
             made,
             unwanted: self.unwanted,
         }

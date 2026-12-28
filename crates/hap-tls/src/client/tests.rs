@@ -261,7 +261,7 @@ fn seen(server: &Arc<ServerConfig>, client: &Client) -> (ConnectionData, Option<
             failed = near.process_new_packets().err();
         }
     }
-    let reason = failed.as_ref().and_then(|e| Reason::of(e, &received));
+    let reason = failed.as_ref().and_then(|e| Reason::of(e, &received, 2));
     let data = connect.data(Handshake {
         sent: &sent,
         received: &received,

@@ -1002,7 +1002,7 @@ impl Attempt {
         self.reason = self
             .connect
             .stillborn
-            .or_else(|| Reason::of(error, &self.transcript.received));
+            .or_else(|| Reason::of(error, &self.transcript.received, self.connect.level));
         match hap_tls::client::name_mismatch(error) {
             Some(true) => {
                 self.error = ErrorCode::SslMismatchSni;
