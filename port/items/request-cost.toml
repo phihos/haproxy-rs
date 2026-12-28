@@ -12,7 +12,7 @@ Finish this area: no further item is planned for it. Left by stream-cpu, whose g
 2. Allocations: 38 malloc and 10 realloc a request, C 22 from its pools: `split()` in h1/front.rs makes a buffer each time; `Notify` in server/shutdown.rs 2k instructions.
 3. Per connection: 3 getsockopt, 2 getsockname and one epoll_ctl more than C.
 4. Logging and HTTP/2: profile first; neither was looked at after the formatting changes and the size of the futures.
-5. HTTP/2 to HTTP/2 servers: at 20 concurrent streams 0.61 new server connections a request, C 0.06, measured once and not cleanly: find a figure which is stable in C, then the difference (when is a connection with free streams used?). This changes what servers see: first of all points if it is real.
+5. Moved to h2-servers-rest.
 6. Memory per connection, C / ours in kB: idle 1.3 / 28.7, active 5.1 / 35.9, idle HTTP/2 10.4 / 30.9.
 7. Pooled FastCGI checks 0.7 s against 0.3 of CPU (reuse_load.py); `500 IC` for want of a socket at a third of C's speed; `smax` one too high when connects which cannot be begun coincide (stream/count.rs count_unbegun); a head which does not fit is tried again with tune.bufsize.large in C.
 """
