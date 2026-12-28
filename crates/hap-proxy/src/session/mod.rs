@@ -892,20 +892,9 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             *before += 1;
         }
     }
+    // What the client has sent and nobody has read stays where it is, so that
+    // the close resets the connection, and what is still to be sent is lost
+    // (C: h1_shutw_conn, no `CO_FL_WANT_DRAIN`).
     let _ = front.writer.shutdown().await;
-    drain(&mut front.into_transport());
 }
 
-/// Reads away what of the client's has arrived and nobody takes, so that the
-/// close does not reset the connection.
-///
-/// It waits for nothing: the connection leaves the counts (`actconn`, `feconn`)
-/// in the same turn as its last stream logged, which streams woken from a queue
-/// by that one see (the order in [`crate::stream`]).
-fn drain(transport: &mut Transport) {
-    for _ in 0..16 {
-        if !transport.try_discard() {
-            break;
-        }
-    }
-}
