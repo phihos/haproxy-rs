@@ -278,6 +278,7 @@ port/configs/config-thread-set-relative-after-absolute.cfg
 port/configs/config-userlist-names.cfg
 port/configs/context-cut.cfg
 port/configs/conv-binary-protocol-args.cfg
+port/configs/cookie-equal-looked-up.cfg
 port/configs/crt-store-alias-slash.cfg
 port/configs/crt-store-base-empty.cfg
 port/configs/crt-store-base-late.cfg
