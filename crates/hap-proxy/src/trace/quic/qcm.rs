@@ -45,6 +45,7 @@ macro_rules! lines {
 }
 
 lines! {
+    NO_BIDI = ERROR, QCC_NEW, 4321, "peer does not allow any bidi stream, not yet supported";
     INSTALLED = PROTO, QCC_NEW, 1964, "application layer installed";
     INIT = USER, QCC_NEW, 4355, "init mux";
     END_OF_INPUT = STATE, STRM_RECV, 1127, "report end-of-input";
@@ -174,6 +175,12 @@ fn line_of(step: Step) -> Line {
         Step::IgnoreStopSending => at!(STATE, RECV, 2568, "ignoring STOP_SENDING"),
         Step::Sending => at!(PROTO, QCS_SEND, 2825, "sending STREAM frame"),
         Step::InvalidMaxStreams => at!(ERROR, QCC_RECV, 2362, "invalid MAX_STREAMS value"),
+        Step::ResetSendOnly => at!(
+            ERROR,
+            RECV,
+            2416,
+            "RESET_STREAM for send-only stream received"
+        ),
         Step::ReceiveOnly => at!(ERROR, ID, 1197, "receive-only stream not allowed"),
         Step::SendOnly => at!(ERROR, ID, 1204, "send-only stream not allowed"),
         Step::LocalNotCreated => {
@@ -208,6 +215,8 @@ pub(crate) struct Facts {
     /// The streams which a task has, and how many there are of them now.
     pub(crate) sessions: RefCell<BTreeSet<u64>>,
     pub(crate) attached: Cell<u32>,
+    /// The peer's control stream.
+    pub(crate) control: Cell<Option<u64>>,
 }
 
 /// A connection, as its lines need it.
@@ -361,6 +370,18 @@ pub(crate) fn watch(shared: &std::sync::Arc<Shared>, conn: Conn) -> Watch {
         if let Some(fun) = around {
             started(&shared, &conn, mux);
             entered(&shared, &conn, mux, fun, id);
+        }
+        if matches!(step, Step::ResetRejected | Step::StopRejected)
+            && let Some(id) = id
+        {
+            // Ours is a control stream: we open no other one.
+            let local = (id & 1 == 1) == (conn.ids.server == 0);
+            let about = super::h3::About {
+                ids: conn.ids,
+                stream: Some(id),
+                frame: None,
+            };
+            super::h3::critical(&shared, &about, local || conn.facts.control.get() == Some(id));
         }
         line(&shared, &conn, mux, line_of(step), id);
         if let Some(fun) = around {

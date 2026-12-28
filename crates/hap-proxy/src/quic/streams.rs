@@ -407,6 +407,11 @@ impl App {
             // `h3_close()`: the client may not reset what HTTP/3 runs on.
             if let Some(code) = stream.rx.critical() {
                 mux.set_critical(id, code.0);
+                if let Some(tracing) = &self.tracing
+                    && stream.rx.is_control()
+                {
+                    tracing.facts.control.set(Some(id));
+                }
             }
             match received.outcome {
                 Outcome::Head => {

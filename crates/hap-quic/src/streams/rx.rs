@@ -378,6 +378,10 @@ impl Mux {
     }
 
     fn receive_reset(&mut self, id: u64, code: u64, final_size: u64) -> Result<(), Refused> {
+        if id & 2 != 0 && self.is_local(id) {
+            self.tell(Step::ResetSendOnly, Some(id));
+            return Err(self.fail(STREAM_STATE_ERROR));
+        }
         if !self.lookup(id, About::Receiving)? {
             return Ok(());
         }

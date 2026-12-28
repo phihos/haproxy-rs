@@ -378,7 +378,7 @@ pub(super) fn request(
     }
 
     if authority.is_none() {
-        return malformed(Point::PseudoMissing);
+        return malformed(Point::AuthorityMissing);
     }
     cookie::merge(&cookies, out).map_err(|_| Refusal::Internal)?;
     ctx.end_headers(out)
@@ -398,8 +398,11 @@ pub(super) fn response(
     })?;
 
     let code: &[u8] = code.unwrap_or_default();
-    if code.len() != 3 || !code.iter().all(u8::is_ascii_digit) {
+    if code.len() != 3 {
         return malformed(Point::StatusInvalid);
+    }
+    if !code.iter().all(u8::is_ascii_digit) {
+        return malformed(Point::StatusDigits);
     }
     let status = code.iter().fold(0, |n, &d| n * 10 + u16::from(d - b'0'));
     let interim = (100..200).contains(&status);

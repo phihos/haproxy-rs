@@ -123,6 +123,11 @@ impl Stream {
         .then_some(Code::H3_CLOSED_CRITICAL_STREAM)
     }
 
+    /// The stream is the peer's control stream.
+    pub fn is_control(&self) -> bool {
+        matches!(self.kind, StreamKind::Control)
+    }
+
     /// To be told when the response to a HEAD is awaited, which has no content
     /// whatever length it declares.
     pub(super) fn expect_no_content(&mut self) {
@@ -474,6 +479,7 @@ impl Connection {
                         Instruction::Skip(n) => *data = &data[n..],
                         Instruction::More => return Ok(Outcome::More),
                         Instruction::Error(code) => {
+                            self.tell(stream, Told::At(Point::NonH3Uni));
                             return Err(Fault::Connection(code, false));
                         }
                     }
@@ -597,10 +603,20 @@ impl Connection {
         Ok(None)
     }
 
+    /// Why `h3_parse_push_frm()` refuses `payload`.
+    #[cold]
+    fn tell_identifier(&self, stream: &Stream, mut payload: &[u8]) {
+        let point = match varint::get(&mut payload) {
+            Some(_) => Point::PushMismatch,
+            None => Point::PushTruncated,
+        };
+        self.tell(stream, Told::At(point));
+    }
+
     /// The end of the stream came after all its data.
     fn end(&mut self, stream: &mut Stream, out: &mut Message) -> Result<Outcome, Fault> {
         if stream.frame_left != 0 {
-            self.tell(stream, Told::At(Point::TruncatedOnFin));
+            self.tell(stream, Told::At(Point::TruncatedAtEnd));
             return Err(Fault::Connection(Code::H3_FRAME_ERROR, true));
         }
         self.check_length(stream, true)?;
@@ -705,7 +721,10 @@ impl Connection {
         match kind {
             frame_type::CANCEL_PUSH => {
                 self.tell(stream, Told::At(Point::CancelPush));
-                identifier(payload).map_err(fail)?;
+                identifier(payload).map_err(|code| {
+                    self.tell_identifier(stream, payload);
+                    fail(code)
+                })?;
                 // we never push, nor promise to
                 Err(fail(Code::H3_ID_ERROR))
             }
@@ -731,7 +750,10 @@ impl Connection {
                 }
             }
             frame_type::MAX_PUSH_ID => {
-                identifier(payload).map_err(fail)?;
+                identifier(payload).map_err(|code| {
+                    self.tell_identifier(stream, payload);
+                    fail(code)
+                })?;
                 Ok(Step::taken(payload.len()))
             }
             _ => {
@@ -918,7 +940,7 @@ impl Connection {
             None
         } else {
             Some(decoded(payload).inspect_err(|_| {
-                self.tell(stream, Told::At(Point::Qpack));
+                self.tell(stream, Told::At(Point::TrailersQpack));
             })?)
         };
         stream.state = State::Trailers;

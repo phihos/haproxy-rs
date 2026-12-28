@@ -393,6 +393,15 @@ struct H3Response<'a> {
 }
 
 impl H3Response<'_> {
+    /// [`Self::unwritable`] with a line saying why.
+    #[cold]
+    fn unsendable(&self, what: h3trace::Encoding, why: h3::Unsendable) -> SendError {
+        if let Some((shared, about)) = self.traced() {
+            h3trace::unsendable(&shared, &about, what, why);
+        }
+        self.unwritable()
+    }
+
     /// The message cannot be put into HTTP/3, which closes the connection.
     fn unwritable(&self) -> SendError {
         let mut conn = self.link.borrow_mut();
@@ -436,7 +445,7 @@ impl H3Response<'_> {
                 pending,
             ) {
                 Ok(frame) => frame,
-                Err(_) => return Err(self.unwritable()),
+                Err(why) => return Err(self.unsendable(h3trace::Encoding::Response, why)),
             }
         };
         while let Some(block) = message.pop_front() {
@@ -568,15 +577,17 @@ impl Response for H3Response<'_> {
                     let frame = if self.hq() {
                         None
                     } else {
-                        let Ok(frame) = h3::trailers(
+                        match h3::trailers(
                             message,
                             self.sending.drop_trailers,
                             self.sending.max_headers,
                             self.sending.room,
-                        ) else {
-                            return Err(self.unwritable());
-                        };
-                        frame
+                        ) {
+                            Ok(frame) => frame,
+                            Err(why) => {
+                                return Err(self.unsendable(h3trace::Encoding::Trailers, why));
+                            }
+                        }
                     };
                     while message.pop_front().is_some() {}
                     if traced && let Some((shared, about)) = self.traced() {

@@ -27,6 +27,19 @@ pub enum Function {
 /// Something noteworthy on the way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
+    /// A CANCEL_PUSH or MAX_PUSH_ID without its identifier.
+    PushTruncated,
+    /// ... or with more than it.
+    PushMismatch,
+    /// A QPACK stream of the peer says what it may not.
+    NonH3Uni,
+    /// The stream ended, without data, inside a frame.
+    TruncatedAtEnd,
+    /// A request with neither `:authority` nor `Host`.
+    AuthorityMissing,
+    /// A status of three bytes which are not digits.
+    StatusDigits,
+    TrailersQpack,
     UniTypeIncomplete,
     ControlDuplicated,
     PushFromClient,

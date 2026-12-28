@@ -213,11 +213,17 @@ impl Handle {
             }
             self.unknown_length
                 .set(!line.flags.has(LineFlags::XFER_LEN));
-            let Ok(frame) = h3::request_head(message, max_headers, conn.capacity, &mut stream.rx)
-            else {
-                conn.closing = Some(Code::H3_INTERNAL_ERROR);
-                conn.wake.notify_one();
-                return Err(SendError::Unwritable);
+            let frame = h3::request_head(message, max_headers, conn.capacity, &mut stream.rx);
+            let frame = match frame {
+                Ok(frame) => frame,
+                Err(why) => {
+                    conn.trace_h3(self.id, |shared, about| {
+                        h3trace::unsendable(shared, &about, h3trace::Encoding::Request, why);
+                    });
+                    conn.closing = Some(Code::H3_INTERNAL_ERROR);
+                    conn.wake.notify_one();
+                    return Err(SendError::Unwritable);
+                }
             };
             let ends = head_ends_message(message) && !connect;
             conn.trace_h3(self.id, |shared, about| {
@@ -266,6 +272,12 @@ impl Handle {
                         break;
                     };
                     let end = ended && message.is_empty();
+                    if end && !self.hq() {
+                        let conn = self.link.borrow_mut();
+                        conn.trace_h3(self.id, |shared, about| {
+                            h3trace::upload_ends(shared, &about);
+                        });
+                    }
                     if !data.is_empty() || end {
                         let kind = if self.hq() { Kind::Raw } else { Kind::Body };
                         self.write(&data, end, inactivity, kind).await?;
@@ -280,11 +292,19 @@ impl Handle {
                 }
                 Next::Trailers => {
                     let room = self.link.borrow().capacity;
-                    let Ok(frame) = h3::trailers(message, drop_trailers, max_headers, room) else {
-                        let mut conn = self.link.borrow_mut();
-                        conn.closing = Some(Code::H3_INTERNAL_ERROR);
-                        conn.wake.notify_one();
-                        return Err(SendError::Unwritable);
+                    let frame = h3::trailers(message, drop_trailers, max_headers, room);
+                    let frame = match frame {
+                        Ok(frame) => frame,
+                        Err(why) => {
+                            let mut conn = self.link.borrow_mut();
+                            conn.trace_h3(self.id, |shared, about| {
+                                let what = h3trace::Encoding::Trailers;
+                                h3trace::unsendable(shared, &about, what, why);
+                            });
+                            conn.closing = Some(Code::H3_INTERNAL_ERROR);
+                            conn.wake.notify_one();
+                            return Err(SendError::Unwritable);
+                        }
                     };
                     while message.pop_front().is_some() {}
                     let frame = frame.unwrap_or_default();

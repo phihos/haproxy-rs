@@ -1,6 +1,7 @@
 //! The source `h3`.
 //! C: h3.c: h3_trace(), h3_trace_header()
 
+use hap_http::h3::Unsendable;
 use std::io::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -239,6 +240,43 @@ pub(crate) fn refused(shared: &Shared, about: &About, (at, text): (&'static str,
     line(shared, about, level::ERROR, H3C_NEW, at, text);
 }
 
+/// `h3_close()` of a stream which HTTP/3 runs on.
+pub(crate) fn critical(shared: &Shared, about: &About, control: bool) {
+    let (at, text) = if control {
+        ("src/h3.c:3674", "closure detected on control stream")
+    } else {
+        ("src/h3.c:3681", "closure detected on QPACK stream")
+    };
+    line(shared, about, level::ERROR, H3S_END, at, text);
+}
+
+/// Why a head or trailers cannot be encoded: `max_headers` are too many, or
+/// trailers have no room.
+#[derive(Clone, Copy)]
+pub(crate) enum Encoding {
+    Request,
+    Response,
+    Trailers,
+}
+
+pub(crate) fn unsendable(shared: &Shared, about: &About, what: Encoding, why: Unsendable) {
+    let (at, text) = match (what, why) {
+        (Encoding::Request, Unsendable::Invalid) => ("src/h3.c:2650", "too many headers"),
+        (Encoding::Response, Unsendable::Invalid) => ("src/h3.c:2919", "too many headers"),
+        (Encoding::Trailers, Unsendable::Invalid) => ("src/h3.c:3134", "too many headers"),
+        (Encoding::Trailers, Unsendable::NoRoom) => {
+            ("src/h3.c:3268", "trailers too large for encoding")
+        }
+        _ => return,
+    };
+    line(shared, about, level::ERROR, TX_FRAME | TX_HDR, at, text);
+}
+
+/// The end of a request's body leaves (`h3_resp_data_send()` without a copy).
+pub(crate) fn upload_ends(shared: &Shared, about: &About) {
+    last(shared, about, "src/h3.c:3349");
+}
+
 /// The level, events, line and text of what `hap-http` tells.
 fn point(point: Point) -> (usize, u64, &'static str, &'static str) {
     const ERR: usize = level::ERROR;
@@ -300,6 +338,18 @@ fn point(point: Point) -> (usize, u64, &'static str, &'static str) {
         Point::ValueControl => at!(ERR, HDR, 645, "control character present in header value"),
         Point::EmptyHeaders => at!(ERR, HDR, 780, "reject empty HEADERS frame"),
         Point::Qpack => at!(ERR, HDR, 792, "QPACK decoding error"),
+        Point::TrailersQpack => at!(ERR, HDR, 1672, "QPACK decoding error"),
+        Point::PushTruncated => at!(ERR, RX_FRAME, 2045, "truncated push frame"),
+        Point::PushMismatch => at!(ERR, RX_FRAME, 2052, "mismatch on push frame length"),
+        Point::NonH3Uni => at!(
+            ERR,
+            RX_FRAME,
+            2100,
+            "error when parsing non-HTTP3 uni stream"
+        ),
+        Point::TruncatedAtEnd => at!(ERR, RX_FRAME, 2133, "truncated frame on FIN"),
+        Point::AuthorityMissing => at!(ERR, HDR, 1246, "missing mandatory pseudo-header"),
+        Point::StatusDigits => at!(ERR, HDR, 1475, "invalid status code"),
         Point::MethodDuplicated => at!(ERR, HDR, 855, "duplicated method pseudo-header"),
         Point::MethodInvalid => at!(ERR, HDR, 863, "invalid method pseudo-header"),
         Point::PathDuplicated => at!(ERR, HDR, 874, "duplicated path pseudo-header"),

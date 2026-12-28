@@ -858,6 +858,10 @@ fn start_h3(conn: &mut Conn, peer_uni: u64) -> Option<u64> {
             None,
         );
         tracing.facts.state.set(qcm::APP_INIT);
+        // `qcm_init()` of a connection to a server which takes no request.
+        if conn.avail() < 1 {
+            tracing.say(conn.quic.streams(), qcm::NO_BIDI, None);
+        }
     }
     Some(id)
 }

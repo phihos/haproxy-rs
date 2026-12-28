@@ -44,6 +44,8 @@ pub enum Step {
     InvalidMaxStreams,
     ReceiveOnly,
     SendOnly,
+    /// A RESET_STREAM for one which only we send on.
+    ResetSendOnly,
     LocalNotCreated,
     StreamLimit,
     FinalSize,
