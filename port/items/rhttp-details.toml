@@ -1,5 +1,5 @@
 title = "Reverse HTTP and HTTP/2 connections: smaller differences"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = ["reverse-http"]
 touches = ["crates/hap-proxy/src/rhttp/", "crates/hap-proxy/src/h2/"]
