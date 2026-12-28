@@ -9,7 +9,7 @@ use hap_tls::store::{CliLine, Report, Stored, parse_cli_line};
 
 use super::build::{self, Change};
 use super::commit::{self, about_line};
-use super::state::{Instance, ListEntry, Lock, State};
+use super::state::{Instance, ListEntry, Lock, State, bind_line};
 use super::{lock, notice, refused};
 use crate::cli::command::{Answer, Args, Client, Dump, Reply};
 
@@ -363,7 +363,8 @@ fn remove(
     let mut defaults = Vec::new();
     for &(at, instance) in &instances {
         let bind = &state.binds[at];
-        let line = &client.shared.proxies[bind.proxy].binds[bind.bind];
+        let proxy = client.shared.proxies.get(bind.proxy);
+        let (_, line) = bind_line(&client.shared.global, proxy, bind.bind);
         let is_default = bind.instances[instance].as_ref().is_some_and(|i| i.default);
         if is_default && !line.tls.strict_sni {
             let place = format!(":{}\n", line.line);

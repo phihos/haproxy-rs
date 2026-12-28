@@ -218,7 +218,7 @@ fn delete(client: &mut Client, args: &Args<'_>, kind: &Kind) -> Answer {
     if kind.revocations() && entry.kind != CaKind::RevocationLists {
         return Err(cannot(b"'del ssl crl-file' does not work on CA files!\n"));
     }
-    if state.ca_used(&client.shared.proxies, name) {
+    if state.ca_used(&client.shared, name) {
         return Err(cannot(&quoted(&start, "' in use, can't be deleted!\n")));
     }
     state.ca_files.remove(name);
@@ -334,7 +334,7 @@ fn list(client: &mut Client, args: &Args<'_>, kind: &Kind) -> Answer {
             let name = literal(word);
             let entry = state.ca_files.get(&name).filter(|e| e.kind == kind.kind);
             let entry = entry.ok_or_else(not_found)?;
-            let status = if state.ca_used(&client.shared.proxies, &name) {
+            let status = if state.ca_used(&client.shared, &name) {
                 "Used"
             } else {
                 "Unused"

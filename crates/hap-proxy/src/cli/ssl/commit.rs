@@ -12,7 +12,7 @@ use hap_tls::server::Instance as Served;
 use hap_tls::store::{CertificateData, Parts};
 
 use super::build::{self, Change};
-use super::state::{Certificate, Lock, State};
+use super::state::{Certificate, Lock, State, bind_line};
 use crate::cli::command::{Dump, Reply};
 use crate::runtime::Shared;
 use crate::server::tls::Remade;
@@ -61,7 +61,7 @@ pub(super) fn warn(shared: &Shared, text: &[u8]) {
 
 /// What entering the names of an instance says, after the place of its line.
 pub(super) fn about_line(shared: &Shared, proxy: usize, bind: usize, warning: &[u8]) -> Vec<u8> {
-    let line = &shared.proxies[proxy].binds[bind];
+    let (_, line) = bind_line(&shared.global, shared.proxies.get(proxy), bind);
     let number = line.line.to_string();
     [
         b"parsing [",
@@ -274,14 +274,13 @@ impl Drop for Commit {
 fn prepared(lock: Lock, what: What) -> Commit {
     let tasks = {
         let state = lock.state();
-        let proxies = &lock.0.proxies;
         let (instances, servers) = match &what {
             What::Certificate { path, .. } => (
                 state.instances_of_certificate(path),
                 state.servers_of_certificate(path),
             ),
             What::Ca { path, .. } => (
-                state.instances_of_ca(proxies, path),
+                state.instances_of_ca(&lock.0, path),
                 state.servers_of_ca(path),
             ),
         };

@@ -12,7 +12,7 @@ use hap_tls::server::Instance as Served;
 use hap_tls::store::{CaFile, CertificateData, Parts, SniNames, check_certificate};
 
 use super::commit;
-use super::state::{Bind, Instance, State};
+use super::state::{Bind, Instance, State, bind_line};
 use crate::runtime::Shared;
 use crate::server::tls::{Material, Remade};
 use crate::tls::served_line;
@@ -91,8 +91,8 @@ pub(super) fn instance(
 ) -> Result<Option<Arc<Served>>, Vec<u8>> {
     let files = Files { state, change };
     let path = &instance.certificate[..];
-    let proxy = &shared.proxies[bind.proxy];
-    let line = &proxy.binds[bind.bind];
+    let proxy = shared.proxies.get(bind.proxy);
+    let (frontend, line) = bind_line(&shared.global, proxy, bind.bind);
     let Some(data) = files.data(path) else {
         let no_key = match change.certificate {
             Some((name, parts, _)) if name == path => parts.key.is_none(),
@@ -119,7 +119,7 @@ pub(super) fn instance(
         let place = hap_core::msg!("' at [{}:{}].\n", &line.file, line.line);
         return Err(message(&[
             b"Proxy '",
-            &proxy.name,
+            frontend,
             b"': verify is enabled but no CA file specified for bind '",
             &line.argument,
             &place,

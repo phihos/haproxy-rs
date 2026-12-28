@@ -137,9 +137,10 @@ impl Tls {
 }
 
 /// Where the lines of a `log-forward` section are among those of the
-/// frontends, which it is none of.
+/// frontends, which it is none of. `usize::MAX` stands for the command line's
+/// frontend.
 fn forward_key(section: usize) -> usize {
-    usize::MAX - section
+    usize::MAX - 1 - section
 }
 
 /// Whether the `bind` line of the session has TLS (`conn_is_ssl()` of its

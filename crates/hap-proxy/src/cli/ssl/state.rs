@@ -4,7 +4,6 @@
 //! replaces.
 //! C: the trees of ssl_ckch.c and ssl_crtlist.c, and `ckch_lock`
 
-use hap_core::slots::Slots;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
@@ -14,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hap_config::bind::{BindTls, ClientVerify};
+use hap_config::bind::{BindLine, BindTls, ClientVerify};
 use hap_config::global::{Global, ServerVerify};
 use hap_config::proxy::Proxy;
 use hap_config::proxy::server::Verify;
@@ -176,9 +175,10 @@ impl State {
     }
 
     /// The instances that verify against `path`, by bind and number.
-    pub fn instances_of_ca(&self, proxies: &Slots<Proxy>, path: &[u8]) -> Vec<(usize, usize)> {
+    pub fn instances_of_ca(&self, shared: &Shared, path: &[u8]) -> Vec<(usize, usize)> {
         let mut found = self.instances_where(|bind, instance| {
-            let line = &proxies[bind.proxy].binds[bind.bind].tls;
+            let proxy = shared.proxies.get(bind.proxy);
+            let line = &bind_line(&shared.global, proxy, bind.bind).1.tls;
             bind_files(line, instance.settings.as_deref()).contains(&path)
         });
         // An instance under no name is one C never prepares a context for,
@@ -227,8 +227,8 @@ impl State {
     }
 
     /// Whether `del ssl ca-file` and `crl-file` have to leave it.
-    pub fn ca_used(&self, proxies: &Slots<Proxy>, path: &[u8]) -> bool {
-        !self.instances_of_ca(proxies, path).is_empty() || !self.servers_of_ca(path).is_empty()
+    pub fn ca_used(&self, shared: &Shared, path: &[u8]) -> bool {
+        !self.instances_of_ca(shared, path).is_empty() || !self.servers_of_ca(path).is_empty()
     }
 
     pub fn certificate_used(&self, path: &[u8]) -> bool {
@@ -351,8 +351,16 @@ impl State {
             };
             state.lists.insert(name.clone(), list);
         }
-        for (at, proxy) in proxies.iter().enumerate() {
-            for (number, bind) in proxy.binds.iter().enumerate() {
+        // The command line's own lines are those of a frontend among the
+        // others, where it was declared.
+        let own = global.stats.declared_after.min(proxies.len());
+        let binds = |at: usize| match proxies.get(at) {
+            Some(proxy) => (at, &proxy.binds[..]),
+            None => (CLI, &global.stats.sockets[..]),
+        };
+        let order = (0..own).chain([usize::MAX]).chain(own..proxies.len());
+        for (at, lines) in order.map(binds) {
+            for (number, bind) in lines.iter().enumerate() {
                 if bind.tls.instances.is_empty() && bind.tls.lists.is_empty() {
                     continue;
                 }
@@ -382,6 +390,8 @@ impl State {
                     instances,
                 });
             }
+        }
+        for (at, proxy) in proxies.iter().enumerate() {
             for (number, server) in proxy.servers.iter().enumerate() {
                 state.add_server(global, at, number, server);
             }
@@ -400,6 +410,21 @@ impl State {
             state.ca_files.insert(b"@system-ca".to_vec(), entry);
         }
         state
+    }
+}
+
+/// [`Bind::proxy`] of a `stats socket` line.
+pub(super) const CLI: usize = usize::MAX;
+
+/// The line `number` of the frontend `proxy`, after the frontend's name.
+pub(super) fn bind_line<'a>(
+    global: &'a Global,
+    proxy: Option<&'a Proxy>,
+    number: usize,
+) -> (&'a [u8], &'a BindLine) {
+    match proxy {
+        Some(proxy) => (&proxy.name, &proxy.binds[number]),
+        None => (b"GLOBAL", &global.stats.sockets[number]),
     }
 }
 
