@@ -28,10 +28,10 @@ use hap_quic::qmux::{self, Invalid};
 use hap_quic::streams::Mux;
 use hap_quic::transport_params::TransportParameters;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Notify;
 use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
+use super::Wake;
 use super::conn::{self, Conn, Link};
 use super::stream;
 use super::streams::{App, Head};
@@ -445,7 +445,7 @@ pub(crate) async fn serve(
     if app.open_control(&mut mux).is_err() {
         return;
     }
-    let wake: Rc<Notify> = Rc::default();
+    let wake: Rc<Wake> = Rc::default();
     let link: Link = Rc::new(RefCell::new(Conn {
         quic: Wire::Qmux(mux),
         tracing: None,

@@ -47,14 +47,13 @@ pub(crate) use conn::Link;
 use crate::session::MuxFacts;
 use crate::watchdog::watched;
 use hap_sample::ConnInfo;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::time::Duration;
+use std::task::{Poll, Waker};
 
 use hap_config::global::Global;
 use hap_core::freq::FreqCtr;
@@ -65,7 +64,6 @@ use hap_quic::{Cid, ClusterSecret};
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, Sleep};
 
 use crate::Owner;
 use crate::listener::{self, Socket};
@@ -178,18 +176,43 @@ async fn next_change(mut state: watch::Receiver<State>) -> (watch::Receiver<Stat
     (state, alive)
 }
 
-/// Sets `alarm` to `deadline`; `false` if there is none. One which is set for
-/// the same millisecond is left alone: the timers count no finer. One which has
-/// rung is not, it would ring again at once.
-fn set_alarm(alarm: Pin<&mut Sleep>, deadline: Option<Instant>) -> bool {
-    let Some(at) = deadline else {
-        return false;
-    };
-    let set = alarm.deadline();
-    if at < set || at > set + Duration::from_millis(1) || alarm.is_elapsed() {
-        alarm.reset(at);
+/// What [`tokio::sync::Notify`] does, for the one task of a connection and
+/// those of its requests, which share its thread: telling it and waiting for it
+/// take no lock and no list of waiters.
+#[derive(Default)]
+pub(crate) struct Wake {
+    told: Cell<bool>,
+    waiter: Cell<Option<Waker>>,
+}
+
+impl Wake {
+    pub(crate) fn notify_one(&self) {
+        if !self.told.replace(true)
+            && let Some(waiter) = self.waiter.take()
+        {
+            waiter.wake();
+        }
     }
-    true
+
+    /// Forgets what was told: the caller is about to look.
+    pub(crate) fn clear(&self) {
+        self.told.set(false);
+    }
+
+    /// Waits until told; at once if that happened since the last wait.
+    pub(crate) fn notified(&self) -> impl Future<Output = ()> + '_ {
+        std::future::poll_fn(|cx| {
+            if self.told.replace(false) {
+                return Poll::Ready(());
+            }
+            let waiter = match self.waiter.take() {
+                Some(waiter) if waiter.will_wake(cx.waker()) => waiter,
+                _ => cx.waker().clone(),
+            };
+            self.waiter.set(Some(waiter));
+            Poll::Pending
+        })
+    }
 }
 
 /// The memory counter of the calling thread's congestion windows.

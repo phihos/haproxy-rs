@@ -29,7 +29,7 @@ use hap_quic::{Cid, ConnectionError, Side};
 use hap_stick::Event as Counted;
 use hap_tls::connection::Early;
 use rustls::HandshakeKind;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::mpsc;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until};
 
@@ -39,9 +39,7 @@ use super::show::{self, List, Membership, MuxView, View};
 use super::stats::{Account, Totals};
 use super::stream::{self, Sending};
 use super::streams::{App, Head, Timeouts};
-use super::{
-    BURST, DATAGRAM_LIMIT, Datagram, Listener, Listening, next_change, set_alarm, tx_memory,
-};
+use super::{BURST, DATAGRAM_LIMIT, Datagram, Listener, Listening, Wake, next_change, tx_memory};
 use crate::filters::load;
 use crate::h2::within;
 use crate::listener::{self, Admitted, Reserved, Socket};
@@ -81,7 +79,7 @@ pub(crate) struct Conn {
     /// The HTTP/3 side, once the connection is accepted.
     pub(super) app: Option<App>,
     /// Told when a request's task has something for the connection.
-    pub(super) wake: Rc<Notify>,
+    pub(super) wake: Rc<Wake>,
     /// Nothing more can be sent or received.
     pub(super) gone: bool,
     /// The connection is to be closed with this error of HTTP/3.
@@ -884,6 +882,8 @@ impl Task {
         let Wire::Quic(quic) = &mut conn.quic else {
             return None;
         };
+        // What requests have said until now is seen by this turn.
+        conn.wake.clear();
         // What has not finished its handshake says how it is left (`ssl status`).
         let shaking = quic.state() < hap_quic::connection::State::Complete;
         // Asked once a wakeup: everything else looks at what this leaves.
@@ -1312,6 +1312,27 @@ impl Task {
     }
 }
 
+/// Waits until the connection's own socket, if it has one, can be read.
+async fn receivable(socket: Option<Rc<Datagrams>>) -> std::io::Result<()> {
+    match socket {
+        Some(socket) => socket.readable().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// [`super::set_alarm`] for a timer which its caller looks at when it rings: it
+/// is moved only to ring earlier, as C's `task_queue()` does, and one which was
+/// left too early is set again then.
+fn arm(alarm: std::pin::Pin<&mut tokio::time::Sleep>, deadline: Option<Instant>) -> bool {
+    let Some(at) = deadline else {
+        return false;
+    };
+    if at < alarm.deadline() || alarm.is_elapsed() {
+        alarm.reset(at);
+    }
+    true
+}
+
 /// Drives the connection until it is over.
 pub(super) async fn run(
     new: New,
@@ -1320,7 +1341,7 @@ pub(super) async fn run(
     mut inbox: mpsc::Receiver<Datagram>,
 ) {
     let shared = new.shared.clone();
-    let wake: Rc<Notify> = Rc::default();
+    let wake: Rc<Wake> = Rc::default();
     let tracing = crate::trace::quic::wanted(&new.shared).then(|| new.origin.tracing(&new.shared));
     let link: Link = Rc::new(RefCell::new(Conn {
         quic: Wire::Quic(Box::new(connection(&new, &tracing))),
@@ -1382,7 +1403,12 @@ pub(super) async fn run(
     tokio::pin!(alarm);
     // Datagrams have just been given to the transport.
     let mut heard = false;
-    loop {
+    // The wait for the connection's own socket, enrolled once for as many
+    // turns as pass without a datagram on it.
+    let mut read_from = None;
+    let readable = receivable(None);
+    tokio::pin!(readable);
+    'connection: loop {
         // Registered before looking, so that no release is missed; only a
         // connection which is not accepted yet may wait for one.
         let released = shared.released.notified();
@@ -1459,27 +1485,31 @@ pub(super) async fn run(
         if std::mem::take(&mut heard) {
             yield_now().await;
         }
-        let armed = set_alarm(alarm.as_mut(), turn.deadline);
-        tokio::select! {
+        let armed = arm(alarm.as_mut(), turn.deadline);
+        if own.as_ref().map(Rc::as_ptr) != read_from {
+            read_from = own.as_ref().map(Rc::as_ptr);
+            readable.set(receivable(own.clone()));
+        }
+        // `false` for a timer which was set for an earlier time than is due
+        // now: there is nothing to look at.
+        while !tokio::select! {
             biased;
             datagram = inbox.recv() => {
                 if let Some(datagram) = datagram {
                     task.receive(datagram, &mut inbox);
                     heard = true;
                 }
+                true
             }
-            readable = async {
-                match &own {
-                    Some(socket) => socket.readable().await,
-                    None => std::future::pending().await,
-                }
-            } => {
-                if readable.is_ok() {
+            ready = &mut readable => {
+                readable.set(receivable(own.clone()));
+                if ready.is_ok() {
                     if !task.read_own() {
                         if let Wire::Quic(quic) = &task.link.borrow().quic {
                             quic.peer_refused();
                         }
-                        break;
+                        // No more is read or sent.
+                        break 'connection;
                     }
                     // What was for this connection is in its inbox now, and
                     // is taken at once (`qc_rcv_buf()`).
@@ -1488,16 +1518,27 @@ pub(super) async fn run(
                         heard = true;
                     }
                 }
+                true
             }
-            question = asks.next() => task.show(question),
-            () = wake.notified() => {}
-            () = &mut released, if task.full => {}
+            question = asks.next() => {
+                task.show(question);
+                true
+            }
+            () = wake.notified() => true,
+            () = &mut released, if task.full => true,
             (state, alive) = &mut changed, if watching => {
                 watching = alive;
                 changed.set(next_change(state));
+                true
             }
-            () = &mut alarm, if armed => {}
-        }
+            () = &mut alarm, if armed => {
+                let early = turn.deadline.filter(|&at| at > Instant::now());
+                if let Some(at) = early {
+                    alarm.as_mut().reset(at);
+                }
+                early.is_none()
+            }
+        } {}
     }
     task.forget();
 }
