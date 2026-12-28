@@ -17,4 +17,11 @@ Finish this area: no further item is planned for it.
 From log-last: `send_to` of log/mod.rs asks the kernel for the process id and makes a string of it for each line; C has it in a global. Keep it, set again after each fork (master, daemon, `-W` workers).
 Time 0 in the date converters (tools.c 3507-3560, get_localtime and get_gmtime: slots of the cache which are still zero count as hits for time 0): `int(0),http_date` gives "00 Jan 1900" in C and `utime(%s)` -2209075200, ours "01 Jan 1970" and 0, until real misses have taken the slots (hap-sample conv/time.rs). log_hash.py of compare-logs, seeds 910004, 910054, 800019, 800051.
 log_hash.py seeds 933000 for 80 s: one of 70 differs (`11:zz\\0` + `75200` in C, `1:zz\\0:5` in ours): what two converters leave of one chunk (log/trash.rs).
+From quic-download (figures there: 62.5k instructions for a returned HTTP/3 request, C 41.4k; 1 MB 11.56M, C 9.40M):
+- The copy from the read buffer into a block of a message: `Store::push_block(&mut self, data: &mut Vec<u8>, tunnel, ended) -> usize` could
+move the Vec where all of it fits, its capacity is at most twice its length and it holds 1024 bytes or more. If body-cuts did it, skip it.
+- memcpy of `Stream`, `H3Stream` and `SentPacket` when a btree shifts, and of the 384 bytes of a `Session` passed by value.
+- `recycled` looks at the last box only, so HTTP/1 and HTTP/3 on one thread take turns in missing it: look it up by type.
+- The clock read in `Session::for_stream`. An idle QUIC connection holds 38 kB, C 31.2.
+- Not run yet: a load of thousands of tiny pieces of a body (segments.rs of hap-quic).
 """
