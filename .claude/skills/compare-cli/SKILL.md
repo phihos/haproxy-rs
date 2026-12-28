@@ -234,6 +234,13 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
 - Without `log` settings which need it, C does not keep the request line, and `show-uri` prints no `uri=`.
 - A reference started through a wrapper such as `strace` survives killing the wrapper: end it by its process id.
 
+## `show fd` of connections
+
+`scripts/show_fd.py <reference haproxy> target/debug/haproxy [case...]` holds one sort of connection per case (client
+connections before, between and after requests, handshakes, PROXY headers, idle connections to HTTP/1, TLS, HTTP/2 and
+FastCGI servers) and diffs the lines of the connections. What differs for a reason: `h2c.`, `fconn.` and with a stream
+`h1c.`/`h1s.`/`.sc.`, which are the state of a multiplexer; a half-sent request's `.ibuf=`.
+
 ## The dumps of the engine
 
 `show fd`, `show activity`, `show threads`, `show tasks`, `show pools` and `show dev` differ in their contents by
