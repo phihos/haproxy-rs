@@ -19,6 +19,7 @@ use hap_net::Transport;
 use tokio::sync::Notify;
 
 use super::conn::{Config, Conn, Phase, State as StreamState};
+use crate::trace::h2 as h2t;
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
 use crate::server::idle::{Lease, Place};
@@ -218,6 +219,7 @@ pub fn attach(server: &Rc<Server>, link: &Link, thread: ThreadInfo) -> Option<Ha
         state.stream_count += 1;
         conn.count(h2::OPEN_STREAMS);
         conn.count(h2::STREAMS);
+        conn.trace(&h2t::CREATED_NEW_BACK_STREAM, None);
     }
     task::flush_counts(server.shared(), link);
     Some(Handle::new(server.clone(), link.clone(), thread))

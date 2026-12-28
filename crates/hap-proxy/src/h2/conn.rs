@@ -24,6 +24,7 @@ pub use hap_http::h2::ErrorCode;
 use crate::filters::load;
 use crate::runtime::Shared;
 use crate::runtime::counters::{H2_COUNTERS, h2};
+use crate::trace::h2 as h2t;
 
 /// The connection window is raised to `2^31-1` with the first update.
 const WINDOW_INCREMENT: u32 = (1 << 31) - 1 - 65535;
@@ -396,6 +397,8 @@ pub struct Conn {
     pub committed: Option<Committed>,
     /// `idle-ping`.
     pub ping: super::ping::Ping,
+    /// Whose connection it is, for the source `h2`.
+    pub tracing: Option<h2t::Tracing>,
 }
 
 /// Streams counted as committed until the connection is gone.
@@ -459,6 +462,7 @@ impl Conn {
             turn: Turn::No,
             committed: None,
             ping: Default::default(),
+            tracing: None,
             config,
         }
     }
@@ -672,7 +676,8 @@ impl Conn {
         let Some(stream) = self.streams.get_mut(&sid) else {
             return;
         };
-        if stream.state != State::Closed {
+        let releasing = stream.state != State::Closed;
+        if releasing {
             stream.state = State::Closed;
             // `h2s_propagate_term_flags` of a stream which is closed.
             if self.config.back {
@@ -689,6 +694,9 @@ impl Conn {
             stream.readable.notify_one();
             stream.writable.notify_one();
         }
+        if releasing {
+            self.trace(&h2t::RELEASING_STREAM, Some(sid));
+        }
         self.done_receiving(sid);
     }
 
@@ -698,6 +706,7 @@ impl Conn {
         {
             stream.flags.receiving = true;
             self.receiving += 1;
+            self.trace(&h2t::COUNTING_STREAM_AS_RECEIVING_DATA, Some(sid));
         }
     }
 
@@ -707,6 +716,7 @@ impl Conn {
         {
             stream.flags.receiving = false;
             self.receiving = self.receiving.saturating_sub(1);
+            self.trace(&h2t::COUNTING_STREAM_AS_NOT_RECEIVING_DATA, Some(sid));
         }
     }
 

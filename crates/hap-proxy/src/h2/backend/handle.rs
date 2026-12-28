@@ -23,6 +23,7 @@ use super::super::conn::{
     Conn, ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,
 };
 use super::super::stream::{send_data, turn};
+use crate::trace::h2 as h2t;
 use super::task;
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
@@ -307,6 +308,7 @@ impl Handle {
             max_frame_size: conn.peer_frame_size as usize,
         };
         let Ok(frames) = request_frames(&head, room) else {
+            conn.trace(&h2t::HEADERS_TOO_LARGE_TO_FIT_IN_AN_EMPTY_BUFFER_7715, None);
             return Err(SendError::Unwritable);
         };
         let mut stream = H2s::sent(conn.config.initial_window);
@@ -332,6 +334,10 @@ impl Handle {
         // C: h2_wake
         if state.closed {
             conn.abort_stream(id, false);
+        }
+        conn.trace_head(&h2t::SENT_REQUEST, Some(id), message.blocks().next());
+        if ends {
+            conn.trace(&h2t::SETTING_ES_ON_HEADERS_FRAME_7702, Some(id));
         }
         while let Some(block) = message.pop_front() {
             if block == Block::EndOfHeaders {
@@ -445,6 +451,9 @@ impl Handle {
                         conn.table_size_said = true;
                     }
                     conn.out.extend_from_slice(&frames);
+                    if frames.get(3) == Some(&frame_type::HEADERS) {
+                        conn.trace(&h2t::SENT_TRAILERS_HEADERS_FRAME, Some(sid));
+                    }
                     conn.end_sent(sid);
                     conn.wake.notify_one();
                 }
@@ -480,6 +489,7 @@ impl Handle {
         }) {
             conn.frame(frame_type::DATA, flag::END_STREAM, sid, &[]);
             conn.end_sent(sid);
+            conn.trace(&h2t::ES_FLAG_SET_ON_OUTGOING_FRAME, Some(sid));
             conn.wake.notify_one();
         }
     }
@@ -736,6 +746,14 @@ impl Drop for Handle {
                     } else {
                         Some(ErrorCode::Cancel)
                     };
+                    if !flags.end_sent && code.is_some() {
+                        let site = if flags.more_data {
+                            &h2t::SHUTW_BEFORE_END_OF_DATA_SENDING_CANCEL
+                        } else {
+                            &h2t::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT
+                        };
+                        conn.trace(site, Some(sid));
+                    }
                     match code {
                         Some(code) => {
                             conn.end_reset(sid, code);

@@ -18,6 +18,7 @@ use super::super::conn::{Config, Conn, ErrorCode, Link, Phase};
 use super::super::demux::{Demux, Events, Parsing};
 use super::super::ping::{Expiry, Ping};
 use super::State;
+use crate::trace::h2 as h2t;
 use crate::h1::back_of_queue;
 use crate::runtime::counters::h2;
 use crate::runtime::{Shared, ThreadInfo};
@@ -47,6 +48,17 @@ impl Parked {
     }
 }
 
+/// A new connection to a server of the backend `proxy` (`h2_init`).
+fn traced(conn: &mut Conn, shared: &Arc<Shared>, proxy: usize) {
+    conn.tracing = Some(h2t::Tracing {
+        shared: shared.clone(),
+        session: 0,
+        proxy,
+        listener: 0,
+    });
+    conn.trace(&h2t::NEW_CONNECTION, None);
+}
+
 /// A connection which is being made, and can be shared already: C puts HTTP/2
 /// on it before it is connected. Dropped without [`Pending::established`], it
 /// never comes to be.
@@ -62,6 +74,7 @@ impl Pending {
         state.connecting = Some(Arc::default());
         let mut conn = Conn::new(config);
         conn.server = Some(Box::new(state));
+        traced(&mut conn, shared, place.backend);
         let link: Link = Rc::new(RefCell::new(conn));
         Pending {
             server: Some((Server::h2(shared, link.clone()), link)),
@@ -163,6 +176,7 @@ pub fn start_connecting(
     state.unconnected = true;
     let mut conn = Conn::new(config);
     conn.server = Some(Box::new(state));
+    traced(&mut conn, shared, place.backend);
     greet(&mut conn);
     conn.out.splice(0..0, first);
     let link: Link = Rc::new(RefCell::new(conn));
@@ -361,6 +375,7 @@ pub fn start_check(
             .max_reuse
     });
     conn.server = Some(Box::new(State::new(&config, max_reuse, place, lease)));
+    traced(&mut conn, shared, place.backend);
     greet(&mut conn);
     spawn(shared, transport, conn, Demux::new(Vec::new()), Vec::new())
 }

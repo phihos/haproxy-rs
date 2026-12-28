@@ -9,6 +9,7 @@ use hap_http::message::Message;
 
 use super::super::conn::{Conn, ErrorCode, State};
 use super::super::demux::{Parsing, reset, stream_error};
+use crate::trace::h2 as h2t;
 use crate::runtime::counters::h2;
 
 /// The HEADERS frame of the stream `sid`, its fields decoded: an interim or the
@@ -73,7 +74,10 @@ pub(in super::super) fn headers(
         {
             stream.unheard = true;
         }
+        conn.trace(&h2t::REJECTED_RESPONSE, Some(sid));
+        conn.trace(&h2t::SENDING_RST_STREAM_FRAME, Some(sid));
         reset(conn, sid, frame_type::HEADERS, code);
+        conn.trace(&h2t::SWITCHING_TO_FRAME_H, None);
         return;
     }
     let seen = stream.flags;
@@ -111,6 +115,7 @@ pub(in super::super) fn headers(
             cut_off(conn, sid);
         } else {
             conn.end_received(sid);
+            conn.trace(&h2t::RCVD_RESPONSE, Some(sid));
         }
         return;
     }
@@ -143,6 +148,8 @@ pub(in super::super) fn headers(
     let interim = about.has(MsgFlags::RSP_1XX);
     let bodyless = seen.bodyless_response || about.has(MsgFlags::BODYLESS_RSP);
     if converted.is_err() || message.free() < parsing.max_rewrite {
+        conn.trace(&h2t::DECOMPRESSED_HEADERS_TOO_LARGE_OR_INVALID, None);
+        conn.trace(&h2t::COULDN_T_DECODE_RESPONSE_HEADERS, Some(sid));
         refuse(conn, sid);
         return;
     }
@@ -182,6 +189,11 @@ pub(in super::super) fn headers(
         conn.end_received(sid);
     } else {
         conn.count_receiving(sid);
+    }
+    if conn.traced() {
+        let stream = conn.streams.get(&sid);
+        let head = stream.and_then(|s| s.rx.heads.back()?.blocks().next());
+        conn.trace_head(&h2t::RCVD_RESPONSE, Some(sid), head);
     }
 }
 

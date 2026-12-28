@@ -19,6 +19,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::conn::{ErrorCode, Link, Phase, State};
 use super::demux::{Head, stream_error};
+use crate::trace::h2 as h2t;
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
@@ -523,6 +524,18 @@ pub(super) async fn send_data(
             }
             return Ok(());
         }
+        {
+            let conn = link.borrow();
+            if conn.traced()
+                && let Some(stream) = conn.streams.get(&sid)
+            {
+                if i64::from(conn.peer_window) + stream.window <= 0 {
+                    conn.trace(&h2t::STREAM_WINDOW_0_FLOW_CONTROLLED_8798, Some(sid));
+                } else if conn.window <= 0 {
+                    conn.trace(&h2t::CONNECTION_WINDOW_0_STREAM_FLOW_CONTROLLED_8804, Some(sid));
+                }
+            }
+        }
         turn(link, sid, true, inactivity).await?;
         let mut conn = link.borrow_mut();
         let Some(stream) = conn.streams.get(&sid) else {
@@ -537,6 +550,16 @@ pub(super) async fn send_data(
         if part.is_empty() {
             continue;
         }
+        // C gives away its buffer where one block is all there is to send,
+        // and says so.
+        if conn.traced() && at == 0 && part.len() == data.len() {
+            let site = if conn.pending() == 0 {
+                &h2t::SENT_DATA_FRAME_ZERO_COPY
+            } else {
+                &h2t::SMALL_DATA_PRESENT_IN_OUTPUT_BUFFER_APPENDING
+            };
+            conn.trace(site, Some(sid));
+        }
         at += part.len();
         let last = at == data.len();
         let flags = if last && end { flag::END_STREAM } else { 0 };
@@ -548,6 +571,7 @@ pub(super) async fn send_data(
         }
         if last && end {
             conn.end_sent(sid);
+            conn.trace(&h2t::ES_FLAG_SET_ON_OUTGOING_FRAME, Some(sid));
         }
         conn.wake.notify_one();
         conn.wake_sender();
@@ -568,6 +592,7 @@ fn end_frame(link: &Link, sid: u32) {
         conn.frame(frame_type::DATA, flag::END_STREAM, sid, &[]);
         conn.stream_output = true;
         conn.end_sent(sid);
+        conn.trace(&h2t::ES_FLAG_SET_ON_OUTGOING_FRAME, Some(sid));
         conn.wake.notify_one();
         conn.wake_sender();
     }
@@ -717,8 +742,14 @@ impl H2Response<'_> {
             self.sending.max_headers,
             self.room(end),
         ) else {
+            let conn = self.link.borrow();
+            conn.trace(&h2t::HEADERS_TOO_LARGE_TO_FIT_IN_AN_EMPTY_BUFFER, Some(self.sid));
+            drop(conn);
             return Err(self.unwritable());
         };
+        self.link
+            .borrow()
+            .trace_head(&h2t::SENT_RESPONSE, Some(self.sid), message.blocks().next());
         while let Some(block) = message.pop_front() {
             if block == Block::EndOfHeaders {
                 break;
@@ -740,6 +771,7 @@ impl H2Response<'_> {
             self.sent.tunnel = true;
         }
         if end {
+            conn.trace(&h2t::SETTING_ES_ON_HEADERS_FRAME, Some(self.sid));
             conn.end_sent(self.sid);
             self.sent.done = true;
         }
@@ -813,7 +845,13 @@ impl Response for H2Response<'_> {
                     if head {
                         self.said_table_size();
                     }
-                    self.link.borrow_mut().end_sent(self.sid);
+                    {
+                        let mut conn = self.link.borrow_mut();
+                        if head {
+                            conn.trace(&h2t::SENT_TRAILERS_HEADERS_FRAME, Some(self.sid));
+                        }
+                        conn.end_sent(self.sid);
+                    }
                     self.sent.done = true;
                 }
                 Next::Other => {
@@ -960,11 +998,18 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome, haterm: bool) {
     {
         let flags = stream.flags;
         if kill && !conn.goaway_sent && !conn.goaway_failed {
+            conn.trace(&h2t::STREAM_WANTS_TO_KILL_THE_CONNECTION, Some(sid));
             conn.fail(ErrorCode::EnhanceYourCalm);
             conn.end_reset(sid, ErrorCode::EnhanceYourCalm);
             conn.close(sid);
         } else if stream.state == State::Error {
             let code = stream.error;
+            let site = if flags.more_data {
+                &h2t::SHUTW_BEFORE_END_OF_DATA_SENDING_CANCEL
+            } else {
+                &h2t::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT
+            };
+            conn.trace(site, Some(sid));
             conn.end_reset(sid, code);
             conn.close(sid);
         } else if !flags.end_sent {
@@ -972,11 +1017,14 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome, haterm: bool) {
                 conn.frame(frame_type::DATA, flag::END_STREAM, sid, &[]);
                 conn.end_sent(sid);
             } else {
-                let code = if flags.more_data {
-                    ErrorCode::Cancel
+                let (code, site) = if flags.more_data {
+                    let site = &h2t::SHUTW_BEFORE_END_OF_DATA_SENDING_CANCEL;
+                    (ErrorCode::Cancel, site)
                 } else {
-                    ErrorCode::RefusedStream
+                    let site = &h2t::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT_6265;
+                    (ErrorCode::RefusedStream, site)
                 };
+                conn.trace(site, Some(sid));
                 conn.end_reset(sid, code);
                 conn.close(sid);
             }

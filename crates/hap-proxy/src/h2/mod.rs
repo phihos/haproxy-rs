@@ -12,6 +12,7 @@ mod stream;
 mod tests;
 
 use std::cell::RefCell;
+use std::os::fd::AsRawFd;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -35,9 +36,11 @@ use crate::runtime::counters::h2;
 use crate::runtime::{Shared, State};
 use crate::server::millis;
 use crate::session::{ClientMux, MuxFacts, Session};
+use crate::trace::h2 as h2t;
 use crate::watchdog::watched_in_place;
 
 use conn::ErrorCode;
+pub(crate) use conn::State as StreamState;
 pub(crate) use conn::{Config, Conn, Link, Phase, Seen, Turn};
 pub(crate) use demux::{Demux, Events, Parsing};
 pub(crate) use ping::{Expiry, Ping};
@@ -209,6 +212,8 @@ pub(crate) async fn run(
 ) {
     if shared.global.tune.h2_frontend {
         serve(shared, session, transport, Start::New(received)).await;
+    } else if shared.logs.trace.on(h2t::SOURCE) {
+        h2t::bare(&shared, &h2t::DISABLED_ON_FRONTENDS);
     }
 }
 
@@ -248,6 +253,13 @@ async fn serve(
             let mut conn = Conn::new(Config::new(&shared));
             let elasticity = crate::quic::elasticity(&shared, session.thread);
             conn.limit_concurrency(&shared, elasticity);
+            conn.tracing = Some(h2t::Tracing {
+                shared: shared.clone(),
+                session: usize::try_from(transport.as_raw_fd()).map_or(0, |fd| fd + 1),
+                proxy: session.frontend,
+                listener: session.socket + 1,
+            });
+            conn.trace(&h2t::NEW_CONNECTION, None);
             (conn, Demux::new(received), Vec::new())
         }
         Start::Turned(turned) => {
@@ -378,9 +390,10 @@ async fn serve(
                 if std::mem::take(&mut looks)
                     && shared.closing(session.frontend)
                     && timers.says_goodbye(&shared)
-                    && !conn.goaway_sent
-                    && !conn.goaway_failed
-                    && conn.phase < Phase::Error
+                    && {
+                        conn.trace(&h2t::PROXY_STOPPED_SENDING_GOAWAY, None);
+                        !conn.goaway_sent && !conn.goaway_failed && conn.phase < Phase::Error
+                    }
                 {
                     conn.last_sid.get_or_insert((1 << 31) - 1);
                     conn.goaway();
@@ -613,6 +626,7 @@ async fn serve(
                             looks |= timers.stopped;
                         }
                         Expiry::Unanswered => {
+                            link.borrow().trace(&h2t::EXPIRED_ON_IDLE_PING, None);
                             // One GOAWAY, unless output is stuck, and the end.
                             let last = {
                                 let mut conn = link.borrow_mut();

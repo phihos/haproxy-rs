@@ -115,6 +115,7 @@ impl Conn {
     pub fn send_ping(&mut self) {
         self.ping.due = false;
         self.frame(frame_type::PING, 0, 0, &PAYLOAD);
+        self.trace(&crate::trace::h2::SENT_PING, None);
     }
 }
 
