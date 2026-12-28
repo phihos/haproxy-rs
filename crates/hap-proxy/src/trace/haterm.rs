@@ -466,7 +466,7 @@ impl Hs {
                 length -= (before + length) % LINE;
             }
             self.to_write -= length;
-            if self.to_write == 0 && ended {
+            if self.to_write == 0 && self.flags & flag::ABORT == 0 {
                 self.flags |= flag::EOM_SENT;
             }
         }

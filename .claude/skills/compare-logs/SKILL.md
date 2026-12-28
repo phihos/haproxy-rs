@@ -86,6 +86,7 @@ another item), its syslog expectations fail, with the reference too. Run it alon
 - **Where to see them**: C's `TRACE_ENTER`, `TRACE_LEAVE` and `TRACE_POINT` are level `developer` and get the call's
   arguments only if it has them. `-dt <source>:developer` on the reference shows the order; a source without
   verbosities (`session`) refuses `verbosity clean`.
+- **`trace haterm`**: `scripts/haterm_traces.py <ref> <ours> <first> <end>` (`--ref-twice` first).
 - **Comparisons with traffic**: compare-checks, compare-peers and compare-tls-handshakes have a `traces.py`;
   `ACME_TRACE=clean` in front of compare-acme's `run.py`. For a multiplexer, no script of its own is needed: every
   comparison which takes two binaries takes two wrappers, `exec BINARY "$@" -dt h2:state:clean`, one of each side
@@ -93,6 +94,10 @@ another item), its syslog expectations fail, with the reference too. Run it alon
   Lines carry `[..|h2|N|x_h2.c:LINE]`: with many differing cases count the `-`/`+` lines of the diffs by `LINE`
   (`sort | uniq -c`) and read one short case in full. Run the reference against itself first: which of two lines comes
   first, and how often a pass of a loop says something, moves there too.
+- **Reading a random comparison**: `differ N` counts cases, and a batch run beside itself moves lines which a single
+  run does not. Before reading a difference, `show` the seed alone, twice.
+- **Under load**: a `ring` with a `server` which reads slowly or never, `global nbthread 4`, one source per ring, TLS and
+  haterm clients side by side for 20 s; compare `VmRSS` and that both live. `haterm` has no verbosity `complete`.
 - **The sites of a source** can be generated from the C file (name, level, events, line of each `TRACE_*`); unused
   constants are then deleted.
 
