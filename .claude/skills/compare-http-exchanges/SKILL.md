@@ -413,9 +413,17 @@ says which functions and which callers the instructions are (`sum`). What it has
 - Where user time goes beyond what instructions say: `SIM=yes VALGRIND=--LL=2097152,16,64 icount.py .. keep ir` with
   `CONNS=1`, `40` and `400`, then `EVENT=D1mr icount.py sum DUMP 4000 self` (also `D1mw`, `I1mr`, and `callers
   memcpy`). `saturate.py` prints user, system and the proxy's own sleeps: with 4 threads the gap is user time alone.
-- PGO shows what code layout would give: `rustup component add llvm-tools` (the system's llvm-profdata is older than
-  rustc's LLVM), `RUSTFLAGS=-Cprofile-generate=DIR` with `--target`, and `chroot /` in `global` of the training run,
-  as haproxy's default chroot leaves the profile empty; end it with `SIGUSR1`.
+- PGO: `scripts/release/build.sh` builds, trains (`scripts/release/train/main.rs`, which runs against either proxy:
+  `train HAPROXY EMPTYDIR --scale 10` takes 6 s and shows a broken case or configuration) and builds again;
+  `--skip h2,tls` says what a kind of load gains without being trained. To judge a way of building, `quiet.sh python3
+  -B scripts/release/measure.py 3 plain=A other=B C=...`: CPU per request under 11 loads. Callgrind's instructions say
+  nothing about layout; `SIM=yes icount.py` adds `I1mr`. A release build takes 7 to 12 minutes with others at work:
+  one `CARGO_TARGET_DIR` per kind, cleared after the binary is copied.
+- By hand: the toolchain's own llvm-profdata (`rustup component add llvm-tools`), `--target` so that build scripts
+  are not instrumented, `chroot /` in `global`, or the profile is not written, and end with `SIGUSR1`. Symbol names of
+  a `--target` build differ from those of a plain one in their `Cs…_` crate hashes. Cargo does not look into the file
+  `-Cprofile-use` names: a new profile needs a new name. A relative path to it fails in registry crates (their rustc
+  runs in their own directory), so no `.cargo/config.toml` can name a profile kept in the tree.
 - Which code reads the clock: `gdb -p` with `break clock_gettime` and `commands / silent / bt 8 / continue` around one
   request (`Instant::now` is `clock_gettime` here); `crate::clock::now()` reads once for a turn.
 - Instructions are not time. Zeroing and copying count a byte each, and the CPU time of one binary still varies by a
