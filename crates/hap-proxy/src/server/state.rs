@@ -253,6 +253,12 @@ impl ServerState {
         self.settings.lock().clone()
     }
 
+    /// Looks at the settings without a copy, for what goes through every
+    /// server of a backend.
+    pub fn peek<T>(&self, look: impl FnOnce(&Settings) -> T) -> T {
+        look(&self.settings.lock())
+    }
+
     /// Changes a setting which no state follows from: address, port, maxconn.
     /// Only the fields `change` writes are touched, here and in [`apply`], so
     /// that the two do not undo each other.

@@ -84,33 +84,42 @@ pub(crate) fn warn_of_equal_cookies(
 ) {
     let proxy = &shared.proxies[backend];
     let state = &shared.states[backend];
-    if skip_maint && state.servers[server].settings().forced_maint {
-        return;
-    }
-    if !state.cookies.is_dynamic(proxy, server) {
+    // Every change of an address comes here, so no list is made and nothing
+    // copied for the servers gone through.
+    let look = |at: usize| {
+        state.servers[at].peek(|settings| {
+            let ip = match settings.address {
+                Address::V4(ip) => Some(IpAddr::from(ip)),
+                Address::V6(ip) => Some(IpAddr::from(ip)),
+                _ => None,
+            };
+            // Two addresses are told apart with the ports they carry, not
+            // with those in use.
+            (ip, settings.address_port, settings.forced_maint)
+        })
+    };
+    let (address, port, forced_maint) = look(server);
+    if skip_maint && forced_maint || !state.cookies.is_dynamic(proxy, server) {
         return;
     }
     let Some(cookie) = state.cookies.of(server) else {
         return;
     };
-    let servers = addresses(shared, backend);
-    let Some(&(_, address, _)) = servers.iter().find(|s| s.0 == server) else {
+    let Some(address) = address.filter(|address| !address.is_unspecified()) else {
         return;
     };
-    if address.is_unspecified() {
-        return;
-    }
-    // Whether two addresses are one is asked with the ports the addresses
-    // carry, not with those in use.
-    let address_port = |at: usize| state.servers[at].settings().address_port;
-    for (other, their, _) in servers {
-        if other == server || state.servers[other].settings().forced_maint {
+    for (other, _) in proxy.servers.iter().enumerate() {
+        if other == server {
             continue;
         }
+        let (their, their_port, forced_maint) = look(other);
+        let Some(their) = their.filter(|_| !forced_maint) else {
+            continue;
+        };
         if their.is_unspecified() {
             return;
         }
-        if (their, address_port(other)) == (address, address_port(server))
+        if (their, their_port) == (address, port)
             || state.cookies.of(other).as_deref() != Some(&*cookie)
         {
             continue;
