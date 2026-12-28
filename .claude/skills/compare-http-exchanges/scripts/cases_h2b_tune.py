@@ -48,3 +48,21 @@ c("bwlim", config="    filter bwlim-out out default-limit 100k default-period 1s
 c("trace", config="    filter trace quiet\n", serve=[[REQ, both(r(), d())]])
 c("wait-body", config="    http-response wait-for-body time 1s\n    http-response set-header x-n %[res.body_len]\n", serve=[[REQ, r(), d(b"a", es=False), 0.2, d(b"b")]])
 c("alpn-none", listen=CONFIG.replace("proto h2", "alpn h2"), serve=[[REQ, both(r(), d())]])
+
+FMT = ('    log-format "%ST %tsc %B reused=%[bc_reused] nego=%[bc_nego_timeout] err=%[bc_err] strm=%[bs.id] '
+       'bsrst=%[bs.rst_code] bsdbg=%[bs.debug_str] glitch=%[bc_glitches] srv=%[bc_dst] bs=%[be_side] '
+       'nbs=%[bc_nb_streams] max=%[bc_setting_max_concurrent_streams] ws=%[bc_settings_streams_limit]"\n')
+FMT = '    log-format "%ST %tsc %B reused=%[bc_reused] err=%[bc_err] strm=%[bs.id] bsrst=%[bs.rst_code] glitch=%[bc_glitches] srv=%[bc_dst] nbs=%[bc_nb_streams] lim=%[bc_setting_streams_limit] dbg=%[bs.debug_str]"\n'
+for name, script in (("ok", [REQ, both(r(), d())]), ("rst", [REQ, rs(7)]), ("rst-head", [REQ, r(), 0.2, rs(8)]),
+                     ("goaway", [REQ, ga(0, 2)]), ("close", [REQ, "CLOSE"])):
+    for mode in ("never", "always"):
+        c("fetch-%s-%s" % (name, mode), config="    http-reuse %s\n" % mode + FMT, serve=[script + [REQ, both(r(), d())]], clients=[[GET, ("wait", 0.3), GET]], unordered=True)
+for name, extra in (("idle-ping", "idle-ping 200ms"), ("check-reuse", "check inter 300ms check-reuse-pool"), ("check-ping", "check inter 300ms idle-ping 500ms")):
+    c(name, listen=CONFIG.replace("proto h2", "proto h2 " + extra), config="    option httpchk\n" if "check" in name else "",
+      serve=[[REQ, both(r(), d()), REQ, both(r(), d()), REQ, both(r(), d())]], clients=[[GET]], after=0.45, unordered=True)
+
+# A response which is over while the upload stands.
+for proto in ("h2", "h1"):
+    c("upload-stalls-" + proto, listen=CONFIG if proto == "h2" else CONFIG.replace(" proto h2", ""),
+      serve=[[REQ, both(r(), d())]] if proto == "h2" else [[b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"]],
+      clients=[[b"POST /p HTTP/1.1\r\nHost: a\r\nContent-Length: 9\r\n\r\nabc", ("wait", 2.6)]])

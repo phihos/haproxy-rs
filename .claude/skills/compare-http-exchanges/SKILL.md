@@ -216,6 +216,12 @@ per client kind, `http-reuse` mode and server limit; `G="maxconn 30"` puts the p
 idle connections are killed and refused. The counts hold still in the reference (run it twice), the shares of the
 refilled (`h2-roll`) cases do not.
 
+`cases_h2b_tune.py` has `tune.h2.*`, filters, `bs.*`/`bc_*` and checks in front of an HTTP/2 server;
+`cases_h2b_split.py` sends what the server of cases_h2b.py says byte by byte (run it with OURS as the reference too;
+upload DATA frame sizes differ with or without the split). For TLS, PROXY v2 or unix servers, use the reference itself
+as the origin and log `%[ssl_fc_alpn]`, `%[fc_pp_authority]` there. `observe_random.py` differs from itself in a third
+of its cases at load average 10 or more: run `OURS=` the reference beside yours, and look at `uptime`.
+
 ## Load balancing
 
 `balance.py ROUNDS SEED [mode...]` has a mode per algorithm: random server lines, `hash-type`, `allbackups`, thread
