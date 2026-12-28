@@ -2,7 +2,7 @@ title = "Hot path of a request: rare code out of the way, waits kept"
 status = "ready"
 priority = 4
 depends_on = ["request-cost-last", "body-cuts"]
-touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/server/mod.rs", "crates/hap-sample/src/"]
+touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/server/mod.rs", "crates/hap-sample/src/"]
 subsystems = []
 upstream = ["src/stream.c: process_stream()", "src/task.c", "src/log.c: 4618"]
 vtc = []
@@ -14,4 +14,7 @@ Left by request-cost-last; figures there and in docs/analysis/runtime-cost.md. A
 4. `some_path` copies the path for each rule (`Data::Str` which borrows); an allocation for each header value over 16 bytes.
 Limits as in request-cost-last: memory per connection, order of events (timeline.py), sample of the areas.
 Finish this area: no further item is planned for it.
+From log-last: `send_to` of log/mod.rs asks the kernel for the process id and makes a string of it for each line; C has it in a global. Keep it, set again after each fork (master, daemon, `-W` workers).
+Time 0 in the date converters (tools.c 3507-3560, get_localtime and get_gmtime: slots of the cache which are still zero count as hits for time 0): `int(0),http_date` gives "00 Jan 1900" in C and `utime(%s)` -2209075200, ours "01 Jan 1970" and 0, until real misses have taken the slots (hap-sample conv/time.rs). log_hash.py of compare-logs, seeds 910004, 910054, 800019, 800051.
+log_hash.py seeds 933000 for 80 s: one of 70 differs (`11:zz\\0` + `75200` in C, `1:zz\\0:5` in ours): what two converters leave of one chunk (log/trash.rs).
 """
