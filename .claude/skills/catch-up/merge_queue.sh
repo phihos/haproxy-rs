@@ -8,6 +8,7 @@ while [ "$1" != - ] && pgrep -f "port.py merge $1" >/dev/null; do sleep 3; done
 log=/tmp/merge-$3.log
 for try in 1 2 3 4 5; do
   python3 .claude/skills/catch-up/free_slots.py
+  python3 .claude/skills/catch-up/leftovers.py
   .claude/skills/catch-up/quiet.sh nice -n -10 python3 .claude/skills/catch-up/scripts/port.py merge "$3" $(git -C "$4" rev-parse --short=10 HEAD) --lesson "$5" > $log 2>&1
   grep -q "^merged $3" $log && { echo "merged at attempt $try"; break; }
   bad=$(python3 - $log <<'P'

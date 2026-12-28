@@ -108,3 +108,6 @@ which a report names as not confirmed is worth sending back while the context is
 28 December, after early-answer-last, ktls, h2-servers-rest, runtime-cost and global-remaining: first rounds ended after a third to half of the time given, second rounds brought about as much again.
 What a gate leaves behind between runs belongs to its input: shared counters files filled up after 64 runs and refused everything. Whoever repairs such a thing runs the whole comparison before a merge, not the cases repaired:
 taking the files away broke 19 others. Half-hour waits have gone, but release builds of seven minutes are still waited for in loops: read, write the report or build the next step meanwhile.
+
+Tests which are cut off leave haproxy processes behind: 42 of them after three days, one holding the port of log_backend.vtc. `leftovers.py` lists them,
+the merge queue prints them. End those which are of this session's tests and older than any running agent, each by its number.

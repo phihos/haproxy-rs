@@ -25,4 +25,7 @@ g. Bad chunk without fast-forwarding: portions of 15368 against 15277 bytes (max
 h. close_unread.py: the TLS cases after `post/big tls 20000 with` were not compared.
 i. Unused seed over HTTP/2: `WORKERS=8 SEED=88202 N=60 BRIEF=1 timeline.py cases_timeline_h2_random.py`, C with itself 3 cases, ours 10: 13 and 47 (CONNECT, client shuts or resets: C closes the server with FIN, ours resets it), 29 and 52 (87 bytes counted for 88, PUT body3), 41 (stats POST which stops: C answers after the client's timeout, ours at once), 54 (CONNECT, GOAWAY: cC in C, sC in ours), 50 (one RST_STREAM too few). Do these first. Over HTTP/1 seed 88101 has none in 60.
 From the runtime sample of 28 December: h2frames.py cases_h2_random.py of compare-http-exchanges, SEED=25465000 N=16, case r010, every time: a response of 30,000 bytes after 1,000 sent and a stream window opened goes out as DATA of 14876 and 14124 bytes in C, of 4497, 16328 and 8175 in ours (three frames for two: more work for both ends).
+Moved here from retry-details (do_l7_retry, stream/transfer/replay.rs and request.rs):
+A request with a body and `retry-on` of a status takes in what has arrived of the body before it goes out (`receive_arrived` in stream/transfer.rs), but not when the stream has filters: compare with C, with compression, a bandwidth limit and a Lua filter.
+HTTP/3 clients with `retry-on` were not compared. An HTTP/1 client which sends its head and the body right behind it in two writes is retried by one side and not by the other, by chance: find what C goes by.
 """
