@@ -73,6 +73,37 @@ thread_local! {
     // The frames of the packet being built: one for the thread, which builds
     // one at a time.
     static PAYLOAD: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+    // Buffers of datagrams which have been sent, for those to come.
+    static DATAGRAMS: Cell<Vec<Vec<u8>>> = const { Cell::new(Vec::new()) };
+}
+
+/// The most buffers a thread keeps, and the largest one it keeps.
+const KEPT: usize = 64;
+const KEPT_BYTES: usize = 2048;
+
+/// An empty buffer for a datagram of `capacity` bytes.
+fn datagram_buffer(capacity: usize) -> Vec<u8> {
+    let mut kept = DATAGRAMS.take();
+    let mut buffer = kept.pop().unwrap_or_default();
+    DATAGRAMS.set(kept);
+    buffer.reserve_exact(capacity);
+    buffer
+}
+
+/// Keeps `buffer` for a datagram to come.
+fn keep(mut buffer: Vec<u8>) {
+    let mut kept = DATAGRAMS.take();
+    if kept.len() < KEPT && buffer.capacity() <= KEPT_BYTES {
+        buffer.clear();
+        kept.push(buffer);
+    }
+    DATAGRAMS.set(kept);
+}
+
+/// Takes the buffers of datagrams which have been sent, and leaves
+/// `datagrams` empty.
+pub fn recycle(datagrams: &mut Vec<Vec<u8>>) {
+    datagrams.drain(..).for_each(keep);
 }
 
 /// What building a datagram needs and the next one can use again.
@@ -279,7 +310,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 break;
             }
             let end = may.map_or(self.mtu, |may| may.min(self.mtu)) as usize;
-            let mut datagram = Vec::with_capacity(end);
+            let mut datagram = datagram_buffer(end);
             let mut packets = std::mem::take(&mut self.scratch.packets);
             let mut pad = false;
             let mut stop = false;
@@ -315,6 +346,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
             if !datagram.is_empty() {
                 self.sent(&mut packets, &datagram, now);
                 out.push(datagram);
+            } else {
+                keep(datagram);
             }
             packets.clear();
             self.scratch.packets = packets;

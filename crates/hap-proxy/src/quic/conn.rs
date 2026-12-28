@@ -1443,8 +1443,8 @@ pub(super) async fn run(
             }
         }
         let mut sent = turn.datagrams;
+        hap_quic::connection::recycle(&mut sent);
         if sent.capacity() <= 64 {
-            sent.clear();
             SPARE.set(sent);
         }
         if task

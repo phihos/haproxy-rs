@@ -3,6 +3,8 @@
 //! `deny`.
 //! C: http_ana.c: http_reply_to_htx, mux_h1.c: h1_send_error
 
+use std::borrow::Cow;
+
 use hap_config::proxy::Proxy;
 use hap_config::proxy::http_rules::{Body, Reply};
 use hap_config::sections::http_errors::HttpErrors;
@@ -87,8 +89,10 @@ impl Sources<'_> {
                 // A status the section does not have gets no payload.
                 None
             }
-            Body::Raw(body) => Some(body.clone()),
-            Body::Format(format) => Some(format.render(context, self.limits.buffer_size)),
+            Body::Raw(body) => Some(Cow::Borrowed(body.as_slice())),
+            Body::Format(format) => {
+                Some(Cow::Owned(format.render(context, self.limits.buffer_size)))
+            }
             _ => None,
         };
         build(reply, body, context, self.capacity, self.limits)
@@ -97,7 +101,7 @@ impl Sources<'_> {
 
 fn build(
     reply: &Reply,
-    body: Option<Vec<u8>>,
+    body: Option<Cow<'_, [u8]>>,
     context: &mut dyn LogContext,
     capacity: usize,
     limits: Limits,
@@ -133,7 +137,7 @@ fn build(
             header(&mut message, name, value)?;
         }
     }
-    let length = body.as_ref().map_or(0, Vec::len);
+    let length = body.as_ref().map_or(0, |b| b.len());
     header(
         &mut message,
         b"content-length",

@@ -34,6 +34,7 @@ mod tests;
 mod tx;
 mod watch;
 pub use snapshot::{Snapshot, SpaceSnapshot};
+pub use tx::recycle;
 pub use watch::{Failure, MigrationRefused, Note, Timers, Watch};
 
 use std::cell::Cell;

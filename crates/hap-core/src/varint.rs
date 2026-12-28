@@ -43,11 +43,12 @@ pub fn get_bytes<'a>(data: &mut &'a [u8]) -> Option<&'a [u8]> {
 /// one is cut to [`MAX`].
 pub fn put(out: &mut Vec<u8>, value: u64) {
     let value = value.min(MAX);
-    let length = size(value);
-    let start = out.len();
-    out.extend_from_slice(&value.to_be_bytes()[8 - length..]);
-    if let Some(first) = out.get_mut(start) {
-        *first |= (length.trailing_zeros() as u8) << 6;
+    // One arm a length: a copy of a known size needs no call of `memcpy`.
+    match size(value) {
+        1 => out.push(value as u8),
+        2 => out.extend_from_slice(&(value as u16 | 0x4000).to_be_bytes()),
+        4 => out.extend_from_slice(&(value as u32 | 0x8000_0000).to_be_bytes()),
+        _ => out.extend_from_slice(&(value | 0xc000_0000_0000_0000).to_be_bytes()),
     }
 }
 
@@ -100,6 +101,18 @@ mod tests {
             assert_eq!(get(&mut &bytes[..bytes.len() - 1]), None);
         }
         assert_eq!(get(&mut &[0x40, 0x25][..]), Some(37));
+    }
+
+    #[test]
+    fn each_length_comes_back() {
+        for value in [0, 63, 64, 16383, 16384, (1 << 30) - 1, 1 << 30, MAX] {
+            let mut out = vec![0xff];
+            put(&mut out, value);
+            assert_eq!(out.len(), 1 + size(value), "{value}");
+            let mut data = &out[1..];
+            assert_eq!(get(&mut data), Some(value));
+            assert!(data.is_empty());
+        }
     }
 
     #[test]

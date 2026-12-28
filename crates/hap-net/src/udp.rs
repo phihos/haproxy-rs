@@ -272,13 +272,33 @@ impl Datagrams {
         to: SocketAddr,
         from: Option<IpAddr>,
     ) -> io::Result<()> {
-        let iov: Vec<IoSlice<'_>> = datagrams.iter().map(|d| IoSlice::new(d.as_ref())).collect();
+        // Most calls have one datagram: no list is made for it.
+        let one;
+        let many: Vec<IoSlice<'_>>;
+        let iov: &[IoSlice<'_>] = match datagrams {
+            [datagram] => {
+                one = [IoSlice::new(datagram.as_ref())];
+                &one
+            }
+            _ => {
+                many = datagrams.iter().map(|d| IoSlice::new(d.as_ref())).collect();
+                &many
+            }
+        };
         let size = iov.first().map_or(0, |d| d.len());
         let segment = u16::try_from(size).unwrap_or(0);
         let cut = (datagrams.len() > 1).then_some(ControlMessage::UdpGsoSegments(&segment));
         let to = SockaddrStorage::from(to);
         let fd = self.socket.as_raw_fd();
-        let flags = MsgFlags::MSG_DONTWAIT;
+        let send = |source: Option<ControlMessage<'_>>| {
+            let flags = MsgFlags::MSG_DONTWAIT;
+            let to = Some(&to);
+            match (source, cut) {
+                (Some(source), Some(cut)) => sendmsg(fd, iov, &[source, cut], flags, to),
+                (Some(one), None) | (None, Some(one)) => sendmsg(fd, iov, &[one], flags, to),
+                (None, None) => sendmsg(fd, iov, &[], flags, to),
+            }
+        };
         match from {
             Some(IpAddr::V4(from)) => {
                 let info = libc::in_pktinfo {
@@ -288,9 +308,7 @@ impl Datagrams {
                     },
                     ipi_addr: libc::in_addr { s_addr: 0 },
                 };
-                let mut control = vec![ControlMessage::Ipv4PacketInfo(&info)];
-                control.extend(cut);
-                sendmsg(fd, &iov, &control, flags, Some(&to))?;
+                send(Some(ControlMessage::Ipv4PacketInfo(&info)))?;
             }
             Some(IpAddr::V6(from)) => {
                 let info = libc::in6_pktinfo {
@@ -299,13 +317,10 @@ impl Datagrams {
                     },
                     ipi6_ifindex: 0,
                 };
-                let mut control = vec![ControlMessage::Ipv6PacketInfo(&info)];
-                control.extend(cut);
-                sendmsg(fd, &iov, &control, flags, Some(&to))?;
+                send(Some(ControlMessage::Ipv6PacketInfo(&info)))?;
             }
             None => {
-                let control: Vec<ControlMessage<'_>> = cut.into_iter().collect();
-                sendmsg(fd, &iov, &control, flags, Some(&to))?;
+                send(None)?;
             }
         }
         Ok(())
