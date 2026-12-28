@@ -218,3 +218,5 @@ second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT s
 - A send which fails: run the pair under `unshare -n` (bring `lo` up with the `SIOCSIFFLAGS` ioctl, there is no `ip`)
   and, once the handshake is done, `iptables -A OUTPUT -p udp --sport PORT -j DROP`: `sendto` then says `EPERM`, and the
   rule stays in that namespace. Read `quic_*` of `show stat`.
+- What a proxy does about a server which fails depends on whether its connection was reused (`SF_SRV_REUSED`): send a
+  request which succeeds first (`http-reuse always`), then the one which fails.

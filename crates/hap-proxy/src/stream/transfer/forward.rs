@@ -508,14 +508,19 @@ pub(super) async fn forward<C: Client>(
                 }
             }
         }
-        // The server closed a kept connection as the request went out: the
+        // The server closed a kept connection as the request went out, or
+        // took none of it for `timeout server`, which shuts it here: the
         // client learns of it by losing its own (C: SF_SRV_REUSED).
         // Not where a retry was asked for and none is left.
-        (Some(Err(ResponseError::ServerClosed)), _)
+        (result @ Some(Err(ResponseError::ServerClosed)), _)
+        | (result @ None, Some(Err(UploadError::ServerStalled)))
             if reused
                 && !progress.head_sent.get()
                 && !retry_on.is_some_and(|on| on.contains(RetryOn::DISCONNECTED)) =>
         {
+            if result.is_none() {
+                server.close(true).await;
+            }
             stream.end(b"SH");
             stream.unlogged = true;
             // No status is left to count, and the connection is in error,
