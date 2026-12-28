@@ -34,6 +34,8 @@ All as root in a network namespace of their own, so copies of one can run side b
     python3 -B scripts/pause.py HAPROXY [CASE...]     # SIGTTOU/SIGTTIN, disable/enable, soft stop, maxconn
     python3 -B scripts/states.py HAPROXY [plain|groups|byshard]   # show stat/info/fd around limits and shutdowns
 
+    python3 -B scripts/takeover_udp.py REFERENCE OLD NEW   # datagrams and QUIC requests during eight takeovers
+
 Run `takeover.py` for all four pairings and compare each with C to C. With many threads which socket of a shard
 gets a connection is the kernel's choice, and `CurrStreams`/`Jobs` of ours may still count the CLI connection just
 before. A C process which is replaced stays about 2.5 s if its `peers` section names a peer which does not answer.
