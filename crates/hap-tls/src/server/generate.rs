@@ -40,7 +40,7 @@ impl Signer {
     fn new(data: &CertificateData) -> Option<Signer> {
         let key = data.key.der()?;
         Some(match data.key.algorithm {
-            Algorithm::Ed25519 => Signer::Without,
+            Algorithm::Ed25519 | Algorithm::MlDsa(_) => Signer::Without,
             Algorithm::Rsa => Signer::Rsa(Box::new(match &key {
                 PrivateKeyDer::Pkcs8(der) => {
                     rsa::SigningKey::from_pkcs8_der(der.secret_pkcs8_der()).ok()?
