@@ -38,11 +38,11 @@ fn no_random<E>(_: E) -> Error {
 impl Set {
     /// A private key, and the public one as it is sent.
     fn generate(self) -> Result<(Private, Vec<u8>), Error> {
-        let mut seed = Zeroizing::new([0; 64]);
+        let mut seed = Zeroizing::new(ml_kem::Seed::default());
         getrandom::fill(seed.as_mut_slice()).map_err(no_random)?;
         Ok(match self {
             Set::K512 => {
-                let (private, public) = MlKem512::from_seed(&(*seed).into());
+                let (private, public) = MlKem512::from_seed(&seed);
                 let public = public.to_bytes().as_slice().to_vec();
                 (Private::K512(Box::new(private)), public)
             }
@@ -52,7 +52,7 @@ impl Set {
                 (Private::K768(Box::new(private)), public)
             }
             Set::K1024 => {
-                let (private, public) = MlKem1024::from_seed(&(*seed).into());
+                let (private, public) = MlKem1024::from_seed(&seed);
                 let public = public.to_bytes().as_slice().to_vec();
                 (Private::K1024(Box::new(private)), public)
             }
@@ -284,7 +284,11 @@ mod tests {
         for group in GROUPS {
             let share = group.start().expect("start").pub_key().to_vec();
             assert!(group.start_and_complete(&share[1..]).is_err());
-            assert!(group.start_and_complete(&[&share[..], &[0]].concat()).is_err());
+            assert!(
+                group
+                    .start_and_complete(&[&share[..], &[0]].concat())
+                    .is_err()
+            );
             // A coefficient of the key which is not below the modulus.
             let mut bad = share.clone();
             let at = bad.len() - 32 - 384;
