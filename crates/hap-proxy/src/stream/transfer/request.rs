@@ -130,6 +130,9 @@ pub(super) async fn send_request(
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
     let mut first_chunk = progress.body_follows_head;
+    let filtered = filters
+        .as_ref()
+        .filter(|f| f.filters_data(Direction::Request));
     if matches!(&server, Sink::H2 { stream, .. } if matches!(**stream, server::handle::Handle::Fcgi(_)))
     {
         let _ = client.fill_for_application();
@@ -139,6 +142,7 @@ pub(super) async fn send_request(
             server,
             head,
             writer,
+            exchange,
             ..
         } => {
             if client.takes_turns() {
@@ -148,6 +152,19 @@ pub(super) async fn send_request(
             progress.server_failed.set(!server_reads);
             progress.request_sent.set(writer.is_done());
             spare::give(spare::Use::Head, std::mem::take(head));
+            // What the filters passed on before the server was there is one write in C, which may stop
+            // within the trailer fields before they are asked again.
+            if filtered.is_some_and(|f| f.torn(Direction::Request)) {
+                let mut rest = Message::new(shared.message_capacity());
+                // The room holds it: it is empty.
+                let _ = rest.push(crate::filters::torn_trailers());
+                let mut out = Vec::new();
+                // The writer writes the last chunk and fails on the field.
+                let _ = writer.write(exchange, &mut rest, 0, shared.closes(backend), &mut out);
+                progress.request_cut.set(true);
+                forward_to(server, &out, progress, &mut server_reads).await?;
+                return Err(UploadError::Unwritable { short: false });
+            }
         }
         Sink::H2 {
             stream,
@@ -187,11 +204,12 @@ pub(super) async fn send_request(
             }
         }
     }
+    // The head is out: what the second look met before there was a server counts now.
+    if let Some(failed) = filtered.and_then(|f| f.take_failed()) {
+        return Err(UploadError::Filter(failed));
+    }
     let mut message = Message::new(shared.message_capacity());
     let mut out = Vec::new();
-    let filtered = filters
-        .as_ref()
-        .filter(|f| f.filters_data(Direction::Request));
     // Of the body of an HTTP/1 client (C: h1_fastfwd).
     let mut forwarding = {
         let server = match &server {

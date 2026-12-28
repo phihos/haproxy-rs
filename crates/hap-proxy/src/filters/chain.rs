@@ -9,7 +9,7 @@
 //! A chain is never borrowed as a whole while a filter runs, so that what a script asks of its stream can look
 //! at the other filters.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -112,15 +112,17 @@ pub(crate) struct Chain {
     filters: RefCell<Vec<Slot>>,
     state: RefCell<State>,
     /// A script's filter is among them: its callbacks need the stream.
-    scripted: std::cell::Cell<bool>,
+    scripted: Cell<bool>,
     /// A `trace` filter is among them, which is to be told of the analysers.
-    traced: std::cell::Cell<bool>,
-    looked_again: std::cell::Cell<bool>,
+    traced: Cell<bool>,
+    looked_again: Cell<bool>,
+    /// A fault of the look which C has after it has written the request's head (see [`Chain::fail_later`]).
+    failed_later: Cell<Option<Failed>>,
     info: Rc<StreamInfo>,
     /// What the response's analysers are to be once a server is connected.
     response_analysers: std::cell::Cell<u32>,
     /// A filter has analysers of its own.
-    hooked: std::cell::Cell<bool>,
+    hooked: Cell<bool>,
     /// Told when what a filter waits for has come by itself.
     poke: Rc<Notify>,
 }
@@ -207,12 +209,13 @@ impl Chain {
             entities: target.entities().clone(),
             filters: RefCell::default(),
             state: RefCell::default(),
-            scripted: std::cell::Cell::new(false),
-            traced: std::cell::Cell::new(false),
-            looked_again: std::cell::Cell::new(false),
+            scripted: Cell::new(false),
+            traced: Cell::new(false),
+            looked_again: Cell::new(false),
+            failed_later: Cell::new(None),
             info: Rc::new(info),
             response_analysers: std::cell::Cell::new(0),
-            hooked: std::cell::Cell::new(false),
+            hooked: Cell::new(false),
             poke: Rc::default(),
         }
     }
@@ -662,6 +665,15 @@ impl Chain {
     /// Whether [`Chain::looked_again`] was said since this was last asked.
     pub fn take_looked_again(&self) -> bool {
         self.looked_again.take()
+    }
+
+    /// Keeps a fault of the request's second look, which C has once the server has what the first gave.
+    pub fn fail_later(&self, failed: Failed) {
+        self.failed_later.set(Some(failed));
+    }
+
+    pub fn take_failed(&self) -> Option<Failed> {
+        self.failed_later.take()
     }
 
     /// For a caller which calls [`Chain::payload`] again while it is [`Chain::moved`]: of what that has given,

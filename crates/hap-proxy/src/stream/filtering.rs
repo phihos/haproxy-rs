@@ -230,7 +230,11 @@ pub(super) async fn body<'a, C: Client>(
                     }
                     break;
                 }
-                Err(failed) => return Err(body_failure(stream, failed, b'R')),
+                // C has written what was passed on before this look (see `send_request`).
+                Err(failed) => {
+                    filters.fail_later(failed);
+                    return Ok(());
+                }
             }
         }
         // What this gave is written once the server is there, after which they are asked once more.
