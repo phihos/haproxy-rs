@@ -10,6 +10,7 @@ use super::teach::{Output, Stop, Teaching};
 use super::wire::{self, Framed};
 use super::{LearnState, Peer, Section, flag, learn};
 use crate::runtime::Shared;
+use crate::trace::level;
 use crate::trace::peers::{Of, St, event};
 
 /// What one turn over the session has come to.
@@ -55,6 +56,11 @@ pub(super) fn turn(
     later: &mut Vec<Later>,
 ) -> Turn {
     let outcome = exchange(shared, section, at, id, input, out, later);
+    // The run of one which ends the session is over once that is said.
+    if !matches!(outcome, Turn::End(_)) && shared.logs.trace.on(crate::trace::peers::SOURCE) {
+        let state = section.state.lock();
+        Of::peer(shared, section, at, &state.peers[at], state.flags).run_ends();
+    }
     let teaching =
         matches!(outcome, Turn::Wait | Turn::Again) && is_teaching(&section.state.lock().peers[at]);
     if !teaching || later.len() >= MOST_WAITING {
@@ -88,6 +94,7 @@ fn exchange(
     if let Some(session) = &mut peer.session {
         session.turns = session.turns.wrapping_add(1);
     }
+    Of::peer(shared, section, at, peer, flags).run_starts();
     let waiting = |peer: &Peer| {
         Of::peer(shared, section, at, peer, flags).state(
             event::IO,
@@ -147,7 +154,10 @@ fn exchange(
                 let body = &input.buffer[used + body.0..used + body.1];
                 used += total;
                 taken += 1;
-                of.devel(events, "peer_recv_msg", "src/peers.c:2671", "leaving");
+                // C says nothing of leaving with a message of two bytes.
+                if class == wire::STICKTABLE {
+                    of.devel(events, "peer_recv_msg", "src/peers.c:2660", "leaving");
+                }
                 of.devel(
                     events,
                     "peer_treat_awaited_msg",
@@ -285,6 +295,13 @@ fn exchange(
                             );
                         }
                         let outcome = learn::table_message(section, peer, kind, body, now, later);
+                        if kind == wire::ACK && peer.flags & flag::TEACH_PROCESS == 0 {
+                            acked(
+                                Of::peer(shared, section, at, peer, flags),
+                                section,
+                                body,
+                            );
+                        }
                         let table = peer.remote_table.map(|t| &peer.tables[t]);
                         let of = Of::peer(shared, section, at, peer, flags);
                         let of = table.map_or(of, |t| of.of_table(t));
@@ -390,6 +407,7 @@ fn exchange(
             "src/peers.c:1548",
             "send heartbeat message",
         );
+        Of::peer(shared, section, at, peer, flags).sent();
         peer.flags &= !flag::HEARTBEAT;
         peer.tx_heartbeats += 1;
     }
@@ -481,7 +499,33 @@ impl Treats {
             event::SWITCH => format!("table switch message successfully process (table={name})"),
             _ => format!("table definition message successfully process (table={name})"),
         };
-        of.devel(self.event, self.function, at_line, &message);
+        of.printf(level::DEVELOPER, self.event, at_line, &message);
+    }
+}
+
+/// Says which table an acknowledgement was for.
+fn acked(of: Of<'_>, section: &Section, body: &[u8]) {
+    // Nothing is decoded for a source which is off.
+    let Some((_, peer, _)) = of.peer.filter(|_| of.traced()) else {
+        return;
+    };
+    let Some((id, _)) = hap_core::number::decode_varint(body).filter(|&(_, n)| body.len() >= n + 4)
+    else {
+        return;
+    };
+    let table = peer.tables.iter().find(|t| t.local_id as u64 == id);
+    if let Some(table) = table {
+        let name = String::from_utf8_lossy(&section.tables[table.at].name);
+        let message = format!(
+            "Ack message successfully process (table={name}, updateid={})",
+            table.update
+        );
+        of.printf(
+            level::DEVELOPER,
+            event::IO | event::RX | event::ACK,
+            "src/peers.c:2337",
+            &message,
+        );
     }
 }
 

@@ -208,17 +208,41 @@ def lines(out):
         # Whether a period without a word is over goes by a random delay.
         line = re.sub(r"(?<=peer=\(\.fl=0x)[0-9a-f]{8}", lambda m: "%08x" % (int(m[0], 16) & ~0x20), line)
         line = re.sub(r"appctx=\(0x[0-9a-f]+", "appctx=(P", line)
-        # Developer lines of steps which ours does not have.
-        if re.search(r"\|5\|.*\] (peer_io_handler|peer_getline|peer_recv_msg|peer_send_teachmsgs|"
-                     r"peer_send_msgs|peer_send_msg)\(\)", line) or "message sent (table=" in line or re.search(r"peers\.c:(3819|3835)\]", line):
+        # Whether a period without a word is over goes by a random delay.
+        if re.search(r"peers\.c:(3819|3835|3850)\]", line):
             continue
         # What is sent goes out in turns of its own, and an outgoing session
         # waits without end.
         if not found or found[-1] != line:
             found.append(line)
+    found = busy_runs(found)
     # The lines of the session the traced process makes itself (side F) come in
     # between those of the other by timing.
-    return sorted(found, key=lambda line: " : [F," in line)
+    return sorted(found, key=lambda line: " : [F," in line or "peer_session_create" in line)
+
+
+# What a run of the applet says which has found nothing to do.
+IDLE = re.compile(r"(peer_io_handler|peer_getline|peer_recv_msg|peer_send_msgs|peer_send_teachmsgs)\(\): (entering|leaving)|"
+                  r"get (status|version line|host line|peer line)|is waiting for sync task")
+
+
+def busy_runs(found):
+    """Without the runs of the applet which only come and go: how often it is
+    woken is timing."""
+    kept, run = [], None
+    for line in found:
+        if "peer_io_handler(): entering" in line:
+            kept += run or []
+            run = []
+        if run is None:
+            kept.append(line)
+            continue
+        run.append(line)
+        if "peer_io_handler(): leaving" in line:
+            if not all(IDLE.search(x) for x in run):
+                kept += run
+            run = None
+    return kept + (run or [])
 
 
 def check(ref, ours, seed):

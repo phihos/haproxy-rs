@@ -197,6 +197,57 @@ impl<'a> Of<'a> {
         });
     }
 
+    /// A run of the applet starts (`peer_io_handler()`).
+    pub fn run_starts(&self) {
+        self.devel(
+            event::IO,
+            "peer_io_handler",
+            "src/peers.c:3140",
+            "entering",
+        );
+    }
+
+    /// And is over.
+    pub fn run_ends(&self) {
+        self.devel(event::IO, "peer_io_handler", "src/peers.c:3481", "leaving");
+    }
+
+    /// `peer_getline()` is asked for a line of the handshake.
+    pub fn line_asked(&self) {
+        let events = event::IO | event::RX;
+        self.devel(events, "peer_getline", "src/peers.c:1281", "entering");
+    }
+
+    /// And has one, or nothing yet.
+    pub fn line_taken(&self) {
+        let events = event::IO | event::RX;
+        self.devel(events, "peer_getline", "src/peers.c:1306", "leaving");
+    }
+
+    /// `peer_send_msg()` puts a message into the applet's buffer.
+    pub fn sent(&self) {
+        let events = event::IO | event::TX;
+        // Which table it is about is not passed to it.
+        let of = Of {
+            table: None,
+            ..*self
+        };
+        of.devel(events, "peer_send_msg", "src/peers.c:1323", "entering");
+        of.devel(events, "peer_send_msg", "src/peers.c:1341", "leaving");
+    }
+
+    /// `TRACE_PRINTF()`, of which nothing but the text is shown: C's
+    /// `trace_no_cb`.
+    pub fn printf(&self, level: usize, events: u64, at: &'static str, message: &str) {
+        let function = self::function_of(at);
+        let bare = Of {
+            peer: None,
+            table: None,
+            ..*self
+        };
+        bare.write(level, events, (function, at), message);
+    }
+
     /// Whether the source writes anything.
     pub fn traced(&self) -> bool {
         self.shared.logs.trace.on(SOURCE)
@@ -222,6 +273,19 @@ impl<'a> Of<'a> {
     pub fn devel(&self, events: u64, function: &'static str, at: &'static str, message: &str) {
         self.write(level::DEVELOPER, events, (Some(function), at), message);
     }
+}
+
+/// The function which writes the line at `at`, for those of `TRACE_PRINTF()`.
+fn function_of(at: &str) -> Option<&'static str> {
+    Some(match at {
+        "src/peers.c:1713" | "src/peers.c:1777" => "peer_send_teachmsgs",
+        "src/peers.c:2278" => "peer_treat_updatemsg",
+        "src/peers.c:2337" => "peer_treat_ackmsg",
+        "src/peers.c:2375" => "peer_treat_switchmsg",
+        "src/peers.c:2575" => "peer_treat_definemsg",
+        // That of an acknowledgement sent, at the level `proto`.
+        _ => return None,
+    })
 }
 
 fn describe(about: &Of<'_>, shown: Shown, line: &mut Vec<u8>) {

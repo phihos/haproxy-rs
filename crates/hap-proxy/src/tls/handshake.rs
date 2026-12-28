@@ -441,6 +441,34 @@ pub(crate) fn count_staple(shared: &Shared, frontend: usize, socket: usize, stap
     }
 }
 
+/// C has no room under `maxsslconn` for the connection `transport`, in
+/// `ssl_sock_init`.
+pub(crate) fn too_many(shared: &Shared, frontend: &[u8], transport: &Transport) {
+    if !shared.logs.trace.on(trace::SOURCE) {
+        return;
+    }
+    let conn = trace::Conn {
+        back: false,
+        frontend,
+        id: std::ptr::from_ref(transport).addr(),
+        flags: 0,
+        error: None,
+        detail: Detail::None,
+    };
+    let at = (event::NEW, "src/ssl_sock.c:6443");
+    trace::step(shared, conn, at, Some("ssl_sock_init"), "entering");
+    let events = event::NEW | event::ERR | event::END;
+    let refused = trace::Conn {
+        error: Some((ErrorCode::SslTooMany, None)),
+        ..conn
+    };
+    let at = (events, "src/ssl_sock.c:6486");
+    trace::step(shared, refused, at, None, "Too many SSL connections");
+    // Of which C is told no connection.
+    let at = (trace::level::DEVELOPER, events, "src/ssl_sock.c:6587");
+    trace::bare(shared, at, Some("ssl_sock_init"), "leaving in error");
+}
+
 /// The handshake of a connection of the `bind` line `bind` of the frontend of
 /// `session`, counted as C counts it.
 pub async fn accept(

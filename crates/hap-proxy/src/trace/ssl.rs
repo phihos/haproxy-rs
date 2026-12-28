@@ -111,6 +111,25 @@ pub(crate) fn line(
     });
 }
 
+/// A line which C passes no connection to.
+pub(crate) fn bare(
+    shared: &Shared,
+    (level, events, at): (usize, u64, &'static str),
+    function: Option<&'static str>,
+    message: &str,
+) {
+    let place = Place {
+        source: SOURCE,
+        level,
+        events,
+        at,
+        function,
+    };
+    write(shared, &place, &Context::default(), |_, line| {
+        line.extend_from_slice(message.as_bytes());
+    });
+}
+
 /// The developer and state lines of one handshake.
 pub(crate) fn step(
     shared: &Shared,

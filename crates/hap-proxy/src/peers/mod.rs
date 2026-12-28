@@ -157,6 +157,9 @@ pub(super) struct SessionRef {
     pub accepted: bool,
     /// The handshake is over (`PEER_SESS_ST_WAITMSG`).
     pub connected: bool,
+    /// Its applet has run: until then it cannot be shut down
+    /// (`PEER_SESS_ST_CONNECT`).
+    pub started: bool,
     /// What `show peers` says of its stream,
     pub stream_state: &'static str,
     /// how often it has run,
@@ -581,7 +584,11 @@ impl Section {
     /// Ends the session of a peer from outside
     /// (`peer_session_forceshutdown`).
     pub(super) fn shut_down(&self, shared: &Shared, at: usize, peer: &mut Peer, flags: u32) {
-        if let Some(session) = &peer.session {
+        // C: peer_session_forceshutdown: one still to connect goes on, and
+        // one which takes its place leaves it counted.
+        if let Some(session) = &peer.session
+            && session.started
+        {
             session.notify.notify_one();
             let of = Of::peer(shared, self, at, peer, flags);
             of.state(

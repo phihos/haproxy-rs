@@ -895,7 +895,16 @@ impl Attempt {
         let Some(data) = self.data_of(connection, false) else {
             return;
         };
-        let subject = crate::tls::subject(data.own.as_ref());
+        // `SSL_get_certificate()` has that of the line whether the server
+        // has asked for one or not.
+        let subject = crate::tls::subject(data.own.as_ref()).or_else(|| {
+            let line = &self.shared.proxies[self.backend].servers[self.server];
+            let path = line.settings.ssl.client_crt.as_deref()?;
+            let own = self.shared.global.tls.store.certificate(path)?;
+            let mut subject = Vec::new();
+            hap_tls::x509::oneline(&mut subject, &own.certificate.subject);
+            Some(subject)
+        });
         let session = crate::tls::session_of(&data, subject.as_deref());
         said(ssl::Detail::Session(&session), &data);
     }

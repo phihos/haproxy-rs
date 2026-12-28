@@ -11,6 +11,7 @@ use super::dict::ENTRIES;
 use super::wire;
 use super::{LearnState, Peer, PeerConfig, Section, SharedTable, flag, resync};
 use crate::runtime::Shared;
+use crate::trace::level;
 use crate::trace::peers::{Of, event};
 
 /// `SHTABLE_F_TEACH_STAGE*`
@@ -286,9 +287,26 @@ impl Teaching<'_> {
         let of = self.of(table);
         let tx = event::IO | event::TX;
         of.proto(tx | events, at, said);
-        of.devel(tx, "peer_send_msg", "src/peers.c:1323", "entering");
-        of.devel(tx, "peer_send_msg", "src/peers.c:1341", "leaving");
+        of.sent();
         self.out.put(message)
+    }
+
+    /// A developer line or one of the level `proto` which names the table at
+    /// `table` and is said once its message is in the buffer.
+    fn written(
+        &self,
+        table: usize,
+        level: usize,
+        (events, at): (u64, &'static str),
+        said: impl FnOnce(&str) -> String,
+    ) {
+        let of = self.of(Some(table));
+        if !of.traced() {
+            return;
+        }
+        let name = &self.section.tables[self.peer.tables[table].at].name;
+        let said = said(&String::from_utf8_lossy(name));
+        of.printf(level, events, at, &said);
     }
 
     /// Sends the updates of the table at `at` of the peer
@@ -311,6 +329,10 @@ impl Teaching<'_> {
             );
             self.send(&message, Some(at), what)?;
             self.peer.last_local_table = Some(at);
+            let place = (event::SWITCH, "src/peers.c:1713");
+            self.written(at, level::DEVELOPER, place, |name| {
+                format!("table switch message sent (table={name})")
+            });
         }
         let timed = lesson != Lesson::Changes && self.peer.flags & flag::DOWNGRADE == 0;
         // The first message says its number.
@@ -350,6 +372,10 @@ impl Teaching<'_> {
                 return Err(stop);
             }
             self.peer.tables[at].last_pushed = number;
+            let place = (event::UPDATE, "src/peers.c:1777");
+            self.written(at, level::DEVELOPER, place, |name| {
+                format!("update message sent (table={name}, updateid={number})")
+            });
             identified = false;
             sent += 1;
             if sent >= self.section.max_updates {
@@ -407,7 +433,12 @@ impl Teaching<'_> {
                     body.extend_from_slice(&state.last_get.to_be_bytes());
                     let what = (event::ACK, "src/peers.c:1422", "send ack message");
                     self.send(&wire::frame(wire::ACK, &body), Some(at), what)?;
-                    self.peer.tables[at].last_acked = self.peer.tables[at].last_get;
+                    let acked = self.peer.tables[at].last_get;
+                    self.peer.tables[at].last_acked = acked;
+                    let place = (event::ACK, "src/peers.c:2859");
+                    self.written(at, level::PROTO, place, |name| {
+                        format!("ack message sent (table={name}, updateid={acked})")
+                    });
                 }
                 if self.peer.flags & flag::TEACH_PROCESS == 0 {
                     // A process which replaces another pushes nothing before

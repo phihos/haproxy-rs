@@ -237,6 +237,7 @@ fn create(
         notify: notify.clone(),
         accepted: false,
         connected: false,
+        started: false,
         stream_state: "CON",
         turns: 0,
         addresses: None,
@@ -347,6 +348,12 @@ fn running(
                 } else if tick::is_expired(peer.heartbeat, now) {
                     peer.heartbeat = tick::add(now, HEARTBEAT);
                     peer.flags |= flag::HEARTBEAT;
+                    Of::peer(shared, section, at, peer, flags).devel(
+                        event::SHUT,
+                        "__process_running_peer_sync",
+                        "src/peers.c:3850",
+                        "wakeup peer session to send heartbeat message",
+                    );
                     wake(peer);
                 }
                 let peer = &state.peers[at];

@@ -203,7 +203,11 @@ pub async fn accept(
     // `maxsslconn` counts from the start; at the limit C closes without a
     // word.
     let permit = if line.tls.enabled {
-        Some(shared.tls.connections.take()?)
+        let permit = shared.tls.connections.take();
+        if permit.is_none() {
+            crate::tls::too_many(shared, &frontend.name, &transport);
+        }
+        Some(permit?)
     } else {
         None
     };
