@@ -1,5 +1,5 @@
 title = "Memory per connection: idle, active, and with clients which read slowly"
-status = "ready"
+status = "active"
 priority = 1
 depends_on = ["haterm-rest", "h2-servers", "counters-details"]
 touches = ["crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-net/src/transport.rs"]
