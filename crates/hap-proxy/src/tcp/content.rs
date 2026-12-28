@@ -93,7 +93,11 @@ pub async fn inspect_request<C: Client>(
             return failed;
         }
         if deadline.is_none() {
-            stream.publish_wait(crate::stream::registry::Wait::Inspect, delay, stream.record.bytes_in);
+            stream.publish_wait(
+                crate::stream::registry::Wait::Inspect,
+                delay,
+                stream.record.bytes_in,
+            );
             deadline = delay.map(|d| Instant::now() + d);
         }
         let (mut request, _) = client.split();

@@ -25,8 +25,8 @@ use tokio::time::{Instant, timeout, timeout_at};
 use super::{Clock, Target, syslog};
 use crate::Owner;
 use crate::runtime::Shared;
-use crate::stream::registry::{Entry, Internal, Listing, Role};
 use crate::server::millis;
+use crate::stream::registry::{Entry, Internal, Listing, Role};
 
 /// One section at work.
 pub(crate) struct Section {
@@ -351,7 +351,6 @@ fn list(shared: &Shared, at: usize, bind: usize, transport: &Transport) -> Listi
         inet(transport.destination_address()),
         socket,
         Some(transport.as_raw_fd()),
-        None,
     )
 }
 

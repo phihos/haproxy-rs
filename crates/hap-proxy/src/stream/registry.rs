@@ -281,7 +281,6 @@ impl Registry {
         destination: Option<SocketAddr>,
         socket: Option<usize>,
         client_fd: Option<i32>,
-        server_fd: Option<i32>,
     ) -> Listing {
         let identity = Identity {
             number,
@@ -300,7 +299,7 @@ impl Registry {
         let kill = Arc::<Kill>::default();
         kill.ran();
         let doing = Doing {
-            server_fd,
+            server_fd: None,
             ..Doing::default()
         };
         self.add(identity, kill, doing)

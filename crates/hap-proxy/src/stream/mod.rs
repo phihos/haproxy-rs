@@ -599,11 +599,12 @@ impl<'a> Stream<'a> {
         doing.status = (self.status != 0).then_some(self.status);
         // Of a response which is all there nobody sees anything: it is gone
         // before one can ask, and requests are not to pay for it.
-        if self.status != 0 && !self.response.eom() {
-            if let Some(line) = self.response.status_line() {
-                doing.response_flags = message_flags(line.flags);
-                doing.bytes[1] = log::payload(&self.response);
-            }
+        if self.status != 0
+            && !self.response.eom()
+            && let Some(line) = self.response.status_line()
+        {
+            doing.response_flags = message_flags(line.flags);
+            doing.bytes[1] = log::payload(&self.response);
         }
         if let Some(conn) = &self.server_conn {
             doing.server_tls = conn.tls.is_some();

@@ -21,7 +21,9 @@ use tokio::time::Instant;
 
 mod view;
 
-use view::{Channel, End, Kind, Source, Stage, View, mode_word as word, mux_name, state_word, time};
+use view::{
+    Channel, End, Kind, Source, Stage, View, mode_word as word, mux_name, state_word, time,
+};
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
 use super::proxies::find;
@@ -443,7 +445,10 @@ impl<'a> Described<'a> {
             false => identity.frontend,
         };
         let frontend = &self.shared.proxies[proxy];
-        let backend = self.doing.backend.map_or(frontend, |at| &self.shared.proxies[at]);
+        let backend = self
+            .doing
+            .backend
+            .map_or(frontend, |at| &self.shared.proxies[at]);
         Source {
             identity,
             doing: self.doing,
@@ -630,7 +635,9 @@ impl<'a> Described<'a> {
         };
         let method = match back && connecting {
             true => &"UNKNOWN",
-            false => METHODS.get(usize::from(self.doing.method)).unwrap_or(&"UNKNOWN"),
+            false => METHODS
+                .get(usize::from(self.doing.method))
+                .unwrap_or(&"UNKNOWN"),
         };
         let at = if back { 9 } else { 13 };
         let _ = write_to(
@@ -680,15 +687,11 @@ impl<'a> Described<'a> {
         let (client, server) = self.descriptors();
         let fd = if back { server } else { client };
         let (control, secure, target) = match back {
-            false => (
-                self.proto(),
-                self.entry.identity.front.tls,
-                {
-                    let listener = self.shared.listeners.get(self.entry.identity.socket);
-                    let at = listener.map_or(0, |l| std::ptr::from_ref(l) as usize);
-                    format!("LISTENER:{at:#x}")
-                },
-            ),
+            false => (self.proto(), self.entry.identity.front.tls, {
+                let listener = self.shared.listeners.get(self.entry.identity.socket);
+                let at = listener.map_or(0, |l| std::ptr::from_ref(l) as usize);
+                format!("LISTENER:{at:#x}")
+            }),
             true => {
                 let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
                 let control = match ends.map(|ends| ends.local.0) {
@@ -699,11 +702,15 @@ impl<'a> Described<'a> {
                 if self.internal().is_some() {
                     (control, false, format!("SERVER:{}", self.pointer(22)))
                 } else {
-                let target = self.backend().zip(self.doing.server);
-                let target = target.map_or(0, |(proxy, server)| {
-                    std::ptr::from_ref(&self.shared.proxies[proxy].servers[server]) as usize
-                });
-                (control, self.doing.server_tls, format!("SERVER:{target:#x}"))
+                    let target = self.backend().zip(self.doing.server);
+                    let target = target.map_or(0, |(proxy, server)| {
+                        std::ptr::from_ref(&self.shared.proxies[proxy].servers[server]) as usize
+                    });
+                    (
+                        control,
+                        self.doing.server_tls,
+                        format!("SERVER:{target:#x}"),
+                    )
                 }
             }
         };
@@ -788,9 +795,7 @@ impl<'a> Described<'a> {
                 channel.flags,
                 channel.analysers,
                 channel.forward,
-                channel
-                    .expiry
-                    .map_or_else(|| "<NEVER>".to_owned(), time),
+                channel.expiry.map_or_else(|| "<NEVER>".to_owned(), time),
                 self.pointer(16),
                 self.input(view, channel),
             ),
@@ -917,7 +922,8 @@ impl<'a> Described<'a> {
                  frontend=",
                 view.flags,
                 self.doing.retries,
-                view.connect_expiry.map_or_else(|| "<NEVER>".to_owned(), time),
+                view.connect_expiry
+                    .map_or_else(|| "<NEVER>".to_owned(), time),
                 pointer(assigned, 20),
                 pointer(queued, 21),
                 match epoch {

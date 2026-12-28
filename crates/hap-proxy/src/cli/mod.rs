@@ -107,7 +107,7 @@ pub async fn run(
         frontend: 0,
         client_fd: Some(transport.as_raw_fd()),
         front: Default::default(),
-            internal: None,
+        internal: None,
         cli: true,
     };
     let kill = Arc::<Kill>::default();
@@ -459,7 +459,11 @@ fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
                 earlier.owner == listener.owner
                     && earlier.endpoint.address == listener.endpoint.address
             });
-            let place = (protocol_rank(listener.protocol()), copy, receiver.as_raw_fd());
+            let place = (
+                protocol_rank(listener.protocol()),
+                copy,
+                receiver.as_raw_fd(),
+            );
             Some((place, receiver.try_clone().ok()?, options))
         })
         .collect();

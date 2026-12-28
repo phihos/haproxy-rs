@@ -22,11 +22,11 @@ use super::teach::Output;
 use super::turn::{Turn, place, turn};
 use super::wire;
 use super::{AppState, Peer, Section, SessionRef, flag};
-use crate::log::receive::Stream;
 use crate::Owner;
+use crate::log::receive::Stream;
 use crate::runtime::Shared;
-use crate::stream::registry::{Entry, Internal, Listing, Role};
 use crate::server;
+use crate::stream::registry::{Entry, Internal, Listing, Role};
 use crate::trace::peers::{Applet, Of, St, event};
 
 /// The timeouts C gives its frontend of peers.
@@ -300,7 +300,6 @@ fn list(
         accepted.and_then(|t| inet(t.destination_address())),
         socket.filter(|_| to.is_none()),
         accepted.map(AsRawFd::as_raw_fd),
-        None,
     )
 }
 

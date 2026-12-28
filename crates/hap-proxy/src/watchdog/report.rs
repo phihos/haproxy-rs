@@ -158,7 +158,10 @@ fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Opti
                 Some((calls, _)) => (*calls, slot.stream.load(Ordering::Relaxed)),
                 None => (1, task),
             };
-            let _ = writeln!(out, "             curr_task={task:#x} (task) calls={calls} last=0");
+            let _ = writeln!(
+                out,
+                "             curr_task={task:#x} (task) calls={calls} last=0"
+            );
             let _ = writeln!(out, "               fct={name} ctx={context:#x}");
         }
         None => out.push_str("             curr_task=0\n"),

@@ -297,7 +297,9 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
 
 /// Lists the stream C has for a connection to `peer`.
 fn list(shared: &Shared, peer: &Peer) -> Listing {
-    let proxy = peer.of.and_then(|(at, _)| Some((at, shared.proxies.get(at)?)));
+    let proxy = peer
+        .of
+        .and_then(|(at, _)| Some((at, shared.proxies.get(at)?)));
     let server = peer.of.and_then(|(_, at)| proxy?.1.servers.get(at));
     // The ring made for a `log` line has no section: its own name is the server's.
     let ring = match peer.ring.is_empty() {
@@ -322,7 +324,7 @@ fn list(shared: &Shared, peer: &Peer) -> Listing {
     };
     shared
         .streams
-        .add_internal(internal, 0, None, None, None, None, None)
+        .add_internal(internal, 0, None, None, None, None)
 }
 
 /// The connection of a log backend's server, which the statistics count as a

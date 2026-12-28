@@ -340,7 +340,8 @@ impl Source<'_> {
         if stage == Stage::Tarpit {
             transaction_flags |= 0x10;
         }
-        let tunnel = doing.status == Some(101) || (doing.method == 7 && doing.status.is_some_and(|s| s / 100 == 2));
+        let tunnel = doing.status == Some(101)
+            || (doing.method == 7 && doing.status.is_some_and(|s| s / 100 == 2));
         let (request_state, response_state) = match (stage, doing.status) {
             _ if tunnel => ("MSG_TUNNEL", "MSG_TUNNEL"),
             (Stage::Tarpit, _) => ("MSG_BODY", "MSG_RPBEFORE"),
@@ -373,12 +374,16 @@ impl Source<'_> {
             Stage::Inspect => {
                 // AN_REQ_INSPECT_FE and AN_REQ_SWITCHING_RULES
                 request.analysers = 0x22;
-                request.expiry = doing.wait_until.map(|by| left(by.at(self.identity.begun), self.now));
+                request.expiry = doing
+                    .wait_until
+                    .map(|by| left(by.at(self.identity.begun), self.now));
                 request.held = request_bytes;
             }
             Stage::Tarpit => {
                 request.analysers = 0x200;
-                request.expiry = doing.wait_until.map(|by| left(by.at(self.identity.begun), self.now));
+                request.expiry = doing
+                    .wait_until
+                    .map(|by| left(by.at(self.identity.begun), self.now));
             }
             Stage::Queued | Stage::Connecting => {
                 request.flags = 0x0080_0000;
@@ -407,7 +412,11 @@ impl Source<'_> {
             Stage::Before | Stage::Internal(_) => {}
         }
 
-        let own = |at: usize, proxy| Some(doing.limits[at]).filter(|&ms| ms != 0).unwrap_or(proxy);
+        let own = |at: usize, proxy| {
+            Some(doing.limits[at])
+                .filter(|&ms| ms != 0)
+                .unwrap_or(proxy)
+        };
         let client_limit = match stage {
             Stage::Cli => self.cli_timeout,
             _ => own(0, self.frontend.timeouts.client),
