@@ -308,10 +308,10 @@ def held():
     return int(status["VmRSS"].split()[0]) // 1024, len(os.listdir("/proc/%d/fd" % proxy.pid))
 
 
-def one(rng, counts):
+def one(rng, counts, hows):
     """One connection of the load: a good one, or one which stalls, leaves or half-closes somewhere."""
     port = rng.choice((7441, 7442, 7445))
-    how = rng.choice(("whole", "whole", "reset", "half", "leave", "split"))
+    how = rng.choice(hows)
     n = rng.choice((0, 1, 100, 17000, 200000))
     try:
         s = plain(port) if port == 7445 else client(port)
@@ -337,11 +337,11 @@ def one(rng, counts):
         counts.append((port, how, type(e).__name__))
 
 
-def load(total=360):
+def load(total=360, hows=("whole", "whole", "reset", "half", "leave", "split")):
     def run(seed, rounds, counts):
         rng = random.Random(seed)
         for _ in range(rounds):
-            one(rng, counts)
+            one(rng, counts, hows)
 
     def round_of(seed):
         counts = []
@@ -386,9 +386,10 @@ cases = {
     "shown": lambda: shown(7442),
     "aborts": lambda: aborts(7442),
     "load": load,
+    "load-whole": lambda: load(hows=("whole",)),
 }
 for name, case in cases.items():
-    if parts and not any(p in name for p in parts) or name == "load" and name not in parts:
+    if parts and not any(p in name for p in parts) or name.startswith("load") and name not in parts:
         continue
     print("==", name, flush=True)
     before = stat()
@@ -400,7 +401,7 @@ for name, case in cases.items():
     time.sleep(0.5)
     after = stat()
     log.seek(mark)
-    text = "" if name == "load" else log.read().decode(errors="replace")
+    text = "" if name.startswith("load") else log.read().decode(errors="replace")
     for line in sorted(text.splitlines()):
         line = re.sub(r"127\.0\.0\.1:\d+|\[[^]]*\]", "", line)
         line = re.sub(r"(?<=[ /])(\d+/){2,4}\d+(?= )", "T", line)
