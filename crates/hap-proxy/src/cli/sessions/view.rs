@@ -211,6 +211,12 @@ impl Source<'_> {
             rto: rex,
             ..End::default()
         };
+        // The streams of a `ring` section and of a `log` line have
+        // independent directions (`SC_FL_INDEP_STR`).
+        let independent = match internal.proxy {
+            Some(_) => 0,
+            None => 0x40,
+        };
         let (client, server) = match role {
             Role::Syslog => (
                 End {
@@ -242,13 +248,13 @@ impl Source<'_> {
             ),
             Role::Sink => (
                 End {
-                    flags: 0x40,
+                    flags: independent,
                     endpoint: 0x5010_0042,
                     ..applet
                 },
                 End {
                     rto: read,
-                    ..connection(0x441, 0x5064_0041, None)
+                    ..connection(0x401 | independent, 0x5064_0041, None)
                 },
             ),
         };
