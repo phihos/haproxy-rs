@@ -552,6 +552,27 @@ impl Transport {
         Ok(read)
     }
 
+    /// [`Transport::try_read`] for what nobody looks at. Returns whether it
+    /// brought anything.
+    pub fn try_discard(&mut self) -> bool {
+        const ROOM: usize = 4096;
+        if self.tls.is_some() {
+            return matches!(self.try_read(&mut [0; ROOM]), Ok(1..));
+        }
+        // Not zeroed first: this is once for each connection.
+        let mut room = [std::mem::MaybeUninit::uninit(); ROOM];
+        let result = self.socket().recv(&mut room);
+        self.note_read(&result, *result.as_ref().unwrap_or(&1));
+        let Ok(read) = result else {
+            return false;
+        };
+        if read == 0 {
+            self.linger_risk = false;
+        }
+        self.count_received(read);
+        read != 0
+    }
+
     /// Notes an event of the socket (`raw_sock.c`). The side is that of
     /// whoever reads the log, which [`Probe::events`] leaves to it.
     fn note(&self, event: u8) {
