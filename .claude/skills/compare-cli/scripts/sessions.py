@@ -18,11 +18,11 @@ def mask(text):
             continue
         line = re.sub(r"(?<![=x0-9a-f])0x[0-9a-f]{7,}", "PTR", line)
         line = re.sub(r"(=)0x[0-9a-f]{9,}", r"\1PTR", line)
-        line = re.sub(r":[23]\d{4}\b", ":PORT", line)
+        line = re.sub(r"(127\.0\.0\.1):\d+", r"\1:PORT", line)
         line = re.sub(r"\[\d+/\w+/\d+:[\d:.]+\]", "[DATE]", line)
         line = re.sub(r"(fd=1/)\d+", r"\1N", line)
         line = re.sub(r"\b(id=)\d+( proto| mode|\))", r"\1N\2", line)
-        out.append(re.sub(r"calls=\d+", "calls=N", line))
+        out.append(re.sub(r"calls=\d+|sd\.kop=\d+|age=\d+s", "", line))
     return out
 
 
