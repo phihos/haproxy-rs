@@ -128,3 +128,34 @@ pub fn max_conn_request(text: &[u8]) -> Result<u32, &'static str> {
     }
     Ok(value as u32)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_address_is_told_as_what_it_changes() {
+        let now = Address::V4([127, 0, 0, 1].into());
+        let current = (&now, 9, false);
+        let told = |address: &str, port: Option<&str>| {
+            let port = port.map(str::as_bytes);
+            address_request(current, address.as_bytes(), port)
+                .map(|new| address_changes(current, new))
+        };
+        assert_eq!(told("127.0.0.1", Some("9")), Ok(None));
+        assert_eq!(
+            told("127.0.0.5", Some("88")),
+            Ok(Some(
+                "IP changed from '127.0.0.1' to '127.0.0.5', port changed from '9' to '88'".into()
+            ))
+        );
+        assert_eq!(
+            told("127.0.0.1", Some("+9")),
+            Ok(Some("port changed from '9' to '+9'".into()))
+        );
+        assert_eq!(
+            told("127.0.0.1", Some("x")),
+            Err(b"problem converting port 'x' to an int".to_vec())
+        );
+    }
+}
