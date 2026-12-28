@@ -379,6 +379,9 @@ impl Conn {
                 state.trace_slot(&st::SWITCHING_TO_CLOSED, slot, None);
             }
             state.slots.retain(|s| s.token != token);
+            if state.read0 && state.phase == Phase::Closed && state.slots.is_empty() {
+                state.trace(&st::RECEIVING_AGENT_HELLO_DISCONNECT_FRAME_HEADER);
+            }
             !state.slots.is_empty()
         };
         // Whether `max-reuse` lets it carry another stream.
@@ -785,7 +788,7 @@ impl State {
     fn end(&mut self, broken: bool) {
         let event = broken || self.phase == Phase::Closed;
         for slot in &self.slots {
-            if self.read0 && !slot.answered {
+            if self.read0 && !slot.answered && slot.id != 0 {
                 self.trace_slot(&st::SWITCHING_TO_HREM, slot, None);
             }
             if event && !slot.answered {
@@ -900,6 +903,12 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
                 if !input.is_empty() && state.phase < Phase::Error && !state.jammed {
                     state.fail(error::INVALID, Phase::Closed);
                     state.trace_error(&st::TRUNCATED_DATA, &st::SWITCHING_TO_CLOSED_2274);
+                }
+                // C's demultiplexer looks for the greeting with every pass,
+                // also the two which see the end.
+                if state.phase == Phase::Hello {
+                    state.trace(&st::RECEIVING_AGENT_HELLO_DISCONNECT_FRAME_HEADER);
+                    state.trace(&st::RECEIVING_AGENT_HELLO_DISCONNECT_FRAME_HEADER);
                 }
                 state.end(false);
                 break;

@@ -68,7 +68,14 @@ another item), its syslog expectations fail, with the reference too. Run it alon
   arguments only if it has them. `-dt <source>:developer` on the reference shows the order; a source without
   verbosities (`session`) refuses `verbosity clean`.
 - **Comparisons with traffic**: compare-checks, compare-peers and compare-tls-handshakes have a `traces.py`;
-  `ACME_TRACE=clean` in front of compare-acme's `run.py`.
+  `ACME_TRACE=clean` in front of compare-acme's `run.py`. For a multiplexer, no script of its own is needed: every
+  comparison which takes two binaries takes two wrappers, `exec BINARY "$@" -dt h2:state:clean`, one of each side
+  (`REF=` and `OURS=` for `h2frames.py`, `h2backend.py` and compare-http-exchanges' scripts; arguments for compare-spoe).
+  Lines carry `[..|h2|N|x_h2.c:LINE]`: with many differing cases count the `-`/`+` lines of the diffs by `LINE`
+  (`sort | uniq -c`) and read one short case in full. Run the reference against itself first: which of two lines comes
+  first, and how often a pass of a loop says something, moves there too.
+- **The sites of a source** can be generated from the C file (name, level, events, line of each `TRACE_*`); unused
+  constants are then deleted.
 
 `scripts/traces.py` compares random `trace` commands, `traces` sections and `-dt` arguments, with their lines in
 rings and on standard error. About 150 cases in eight minutes a worker; give two workers two ports.
