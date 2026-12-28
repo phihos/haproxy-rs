@@ -330,3 +330,14 @@ stream per state in both, side by side, and diffs `show sess` and `show sess all
 masked. A connect which hangs comes from a listener with a full backlog. `http-request lua` with
 `tune.lua.forced-yield` huge and `warn-blocked-traffic-after 100ms` gets a warning which dumps the stream of a
 thread; `dumps_load.py` needs a binary with symbols (not a stripped copy) or its panics count as bad.
+
+## Recipes for dumps which only a moment shows
+
+- A thread dump with a stream in it: an `http-request lua.spin` whose function loops on `os.clock()` for 1.5 s, `nbthread 2`,
+  and `show threads` on the CLI half a second into it (the watchdog's own report on standard error has the same lines). A
+  burst timeout ends a longer loop.
+- `show sess all` and `show fd` of the master list its own clients behind `mcli-debug-mode on;`: hold one idle UNIX client
+  and one TCP client which has sent `prompt`, and ask with a third which shuts its side after the line (without that the
+  reference never closes).
+- A connection to a peer which the peer's own replaces: a script which accepts it, answers `200`, then connects with the
+  hello of that peer. The reference resets the one it made.
