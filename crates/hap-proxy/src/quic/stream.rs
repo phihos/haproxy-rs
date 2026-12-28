@@ -13,6 +13,7 @@ use hap_http::h3::{self, Code, LocalAction, LocalClose};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_http::method::Method;
 use tokio::sync::Notify;
+use tokio::task::yield_now;
 use tokio::time::timeout;
 
 use super::conn::Link;
@@ -201,6 +202,10 @@ impl H3Request<'_> {
                     break;
                 }
             }
+            // Trailers do not come together with what is before them.
+            if moved != 0 && trailers_next(self.early, &stream.message) {
+                break;
+            }
             let Some(block) = self
                 .early
                 .pop_front()
@@ -222,6 +227,7 @@ impl H3Request<'_> {
             }
         }
         *self.received += moved as u64;
+        stream.late_trailers = moved != 0 && trailers_next(self.early, &stream.message);
         let rest = !self.left.is_empty() || !self.early.is_empty() || !stream.message.is_empty();
         let ended = stream.message.eom() || stream.ended && !*self.tunnel;
         let reset = stream.reset || stream.stopped || stream.failed;
@@ -233,6 +239,9 @@ impl H3Request<'_> {
                 conn.closing = Some(code);
             }
             conn.wake.notify_one();
+            if !rest && let Some(stream) = app.streams.get_mut(&self.id) {
+                stream.late_trailers = trailers_next(self.early, &stream.message);
+            }
         }
         if !rest && ended && !*self.complete && !*self.tunnel {
             message.set_eom();
@@ -251,6 +260,21 @@ impl H3Request<'_> {
     }
 }
 
+/// Whether trailers are what is taken next.
+fn trailers_next(early: &Message, decoded: &Message) -> bool {
+    let next = early.blocks().next().or_else(|| decoded.blocks().next());
+    matches!(next, Some(Block::Trailer(_) | Block::EndOfTrailers))
+}
+
+impl H3Request<'_> {
+    /// [`H3Stream::late_trailers`], once.
+    fn late_trailers(&self) -> bool {
+        let mut link = self.link.borrow_mut();
+        let stream = link.app.as_mut().and_then(|a| a.streams.get_mut(&self.id));
+        stream.is_some_and(|s| std::mem::take(&mut s.late_trailers))
+    }
+}
+
 impl Request for H3Request<'_> {
     fn counts_bare_end(&self) -> bool {
         true
@@ -263,6 +287,11 @@ impl Request for H3Request<'_> {
     ) -> Result<(), RequestError> {
         if *self.complete && !*self.tunnel {
             return Ok(());
+        }
+        if self.late_trailers() {
+            // Twice: `arrived` gives up after one.
+            yield_now().await;
+            yield_now().await;
         }
         loop {
             match self.take(message) {

@@ -35,6 +35,10 @@ pub(super) struct H3Stream {
     pub(super) served: bool,
     /// The end of the stream has been decoded.
     pub(super) ended: bool,
+    /// Trailers are next and what was before them has just been taken. C only decodes them
+    /// into an empty buffer (`h3_trailers_to_htx()`), in the connection's next turn, so who
+    /// only looks for what is there already does not get them.
+    pub(super) late_trailers: bool,
     /// Reading was given up.
     pub(super) failed: bool,
     /// The peer's RESET_STREAM.
@@ -56,6 +60,7 @@ impl H3Stream {
             message: Message::new(capacity),
             head: false,
             served: false,
+            late_trailers: false,
             ended: false,
             failed: false,
             reset: false,
