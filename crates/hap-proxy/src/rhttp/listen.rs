@@ -8,10 +8,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use parking_lot::Mutex;
-use hap_config::global::Global;
 use hap_config::bind::{BindLine, Member, line_listeners};
+use hap_config::global::Global;
 use hap_core::addr::Protocol;
+use parking_lot::Mutex;
 use tokio::sync::mpsc;
 use tokio::task::spawn_local;
 use tokio::time::{Duration, Instant, sleep, sleep_until, timeout};
