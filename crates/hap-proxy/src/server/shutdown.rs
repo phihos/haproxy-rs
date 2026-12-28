@@ -158,6 +158,17 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn one_which_waits_is_woken() {
+        let stream = Kill::default();
+        let end = async {
+            tokio::task::yield_now().await;
+            stream.end(b'D');
+        };
+        let (cause, ()) = tokio::join!(stream.told(), end);
+        assert_eq!(cause, b'D');
+    }
+
+    #[tokio::test]
     async fn only_those_still_held_are_told() {
         let holders = Holders::new(2);
         let (gone, held) = (Arc::new(Kill::default()), Arc::new(Kill::default()));
