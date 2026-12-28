@@ -288,7 +288,7 @@ pub fn speaks_h2(
         return false;
     }
     let settings = &server.settings;
-    let tls = transport.tls().is_some();
+    let tls = transport.is_tls();
     if websocket {
         match settings.websocket {
             Websocket::H1 if !tls => return false,

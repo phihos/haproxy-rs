@@ -482,11 +482,13 @@ impl Pipe {
             return;
         }
         for (end, when) in [&mut self.client, &mut self.server].into_iter().zip(when) {
-            end.handle = end.io.as_ref().and_then(Transport::splice_handle);
+            end.handle = end.io.as_ref().and_then(Transport::pipe_handle);
             end.when = when;
         }
-        // Both ends have to be raw.
-        if self.client.handle.is_some() && self.server.handle.is_some() {
+        // Both ends have to be raw, or about to be: the kernel doing the
+        // records is as good.
+        let may = |end: &End| end.io.as_ref().is_some_and(Transport::may_splice);
+        if may(&self.client) && may(&self.server) {
             self.splicing = Some(splicing);
         }
     }
@@ -514,6 +516,13 @@ impl Pipe {
     /// to be copied instead.
     fn poll_splice(&mut self, side: Side, cx: &mut Context<'_>) -> Option<bool> {
         let splicing = self.splicing.clone()?;
+        // The kernel may only just have been handed the records of an end.
+        for end in [&mut self.client, &mut self.server] {
+            if end.handle.is_none() {
+                end.handle = end.io.as_ref().and_then(Transport::pipe_handle);
+            }
+        }
+        self.end(side.other()).handle.as_ref()?;
         let handle = self.end(side).handle.clone()?;
         let taken = match splicing.poll_take(cx, &handle, u64::MAX) {
             Poll::Pending => return Some(false),
@@ -528,6 +537,11 @@ impl Pipe {
                 end.streamer.received(pipe.len(), size, limit);
                 end.last_read = Some(Instant::now());
                 end.spliced = Some(pipe);
+            }
+            // A record which is not data stops a splice from the kernel's
+            // TLS: it is read, and splicing goes on.
+            Taken::Unsupported if end.io.as_ref().is_some_and(Transport::kernel_records) => {
+                return None;
             }
             // Neither is tried again for this direction.
             Taken::NoPipe | Taken::Unsupported => {

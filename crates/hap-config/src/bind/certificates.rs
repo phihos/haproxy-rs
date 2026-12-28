@@ -349,7 +349,6 @@ pub(super) fn bracket_keyword(word: &[u8]) -> Option<(usize, Parser)> {
 pub(super) fn listed() -> impl Iterator<Item = (&'static str, isize)> {
     BRACKETS
         .iter()
-        .filter(|(name, ..)| *name != "ktls")
         .map(|&(name, values, _)| (name, values.cast_signed()))
 }
 

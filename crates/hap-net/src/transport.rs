@@ -27,7 +27,7 @@ use crate::options::{Ending, Probe, SocketOptions};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
 use crate::splice::SpliceHandle;
 use crate::sys;
-use crate::tls::{self, HandshakeError, Tls};
+use crate::tls::{self, HandshakeError, Layer};
 
 /// The options a frontend sets on an accepted connection
 /// (`session_accept_fd()`).
@@ -53,7 +53,7 @@ pub struct Detached {
     inet: bool,
     linger_risk: bool,
     port: Option<PortLease>,
-    tls: Option<Box<Tls>>,
+    tls: Option<Box<Layer>>,
     alive: Option<Arc<Ending>>,
     meter: Option<Box<dyn Meter>>,
 }
@@ -98,7 +98,7 @@ pub struct Transport {
     more: Option<Arc<AtomicBool>>,
     /// The source port it was taken from, returned when dropped.
     _port: Option<PortLease>,
-    tls: Option<Box<Tls>>,
+    tls: Option<Box<Layer>>,
     /// What it shares with its [`Probe`]s, once there is one.
     alive: Option<Arc<Ending>>,
     meter: Option<Box<dyn Meter>>,
@@ -138,6 +138,36 @@ impl Transport {
 
     pub(crate) fn socket(&self) -> &Socket {
         self.io.get_ref()
+    }
+
+    /// What splices to or from the socket while the kernel does the records:
+    /// none before it has been handed the keys.
+    pub fn pipe_handle(&self) -> Option<SpliceHandle> {
+        self.tls
+            .as_ref()
+            .is_none_or(|tls| tls.kernel_has_it())
+            .then(|| SpliceHandle(Arc::downgrade(&self.io)))
+    }
+
+    /// Whether what it carries can be spliced, now or once the kernel does
+    /// the records.
+    pub fn may_splice(&self) -> bool {
+        self.tls.as_ref().is_none_or(|tls| tls.may_splice())
+    }
+
+    /// Whether the kernel does the records, of which a splice stops at one
+    /// that is not data.
+    pub fn kernel_records(&self) -> bool {
+        self.tls.as_ref().is_some_and(|tls| tls.kernel_has_it())
+    }
+
+    pub fn is_tls(&self) -> bool {
+        self.tls.is_some()
+    }
+
+    /// The protocol ALPN agreed on.
+    pub fn alpn_protocol(&self) -> Option<&[u8]> {
+        self.tls.as_ref().and_then(|tls| tls.alpn_protocol())
     }
 
     /// What splices to or from the socket, unless what it carries is not
@@ -196,7 +226,7 @@ impl Transport {
         choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<C, u8>,
     ) -> Result<(), HandshakeError> {
         let tls = tls::accept(&self.io, transcript, fixed_protocol, choose).await?;
-        self.tls = Some(Box::new(tls));
+        self.tls = Some(Box::new(Layer::User(tls)));
         Ok(())
     }
 
@@ -209,7 +239,7 @@ impl Transport {
         transcript: &mut tls::Transcript,
     ) -> Result<(), HandshakeError> {
         let tls = tls::connect(&self.io, config, name, transcript).await?;
-        self.tls = Some(Box::new(tls));
+        self.tls = Some(Box::new(Layer::User(tls)));
         Ok(())
     }
 
@@ -228,18 +258,18 @@ impl Transport {
     ) -> Result<Option<bool>, HandshakeError> {
         let (tls, early) =
             tls::connect_early(&self.io, config, name, transcript, without, done).await?;
-        self.tls = Some(Box::new(tls));
+        self.tls = Some(Box::new(Layer::User(tls)));
         Ok(early)
     }
 
     /// The TLS connection, if there is one.
     pub fn tls(&self) -> Option<&rustls::Connection> {
-        self.tls.as_deref().map(Tls::connection)
+        self.tls.as_deref().and_then(Layer::connection)
     }
 
     /// The handshake in which early data was taken, if it was.
     pub fn early_data(&self) -> Option<&Arc<tls::EarlyData>> {
-        self.tls.as_deref().and_then(Tls::early_data)
+        self.tls.as_deref().and_then(Layer::early_data)
     }
 
     /// Has `done` told how a handshake still going on ends; gives it back if
@@ -795,8 +825,7 @@ impl Drop for ResetDropped {
 impl Drop for Transport {
     fn drop(&mut self) {
         // A server is told of the close, however its connection ends.
-        let server = |tls: &Tls| matches!(tls.connection(), rustls::Connection::Client(_));
-        if self.tls.as_deref().is_some_and(server) {
+        if self.tls.as_deref().is_some_and(Layer::is_client) {
             self.close_notify();
         }
         if self.linger_risk || RESET_DROPPED.get() {

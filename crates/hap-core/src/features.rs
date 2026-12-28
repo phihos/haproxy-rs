@@ -21,7 +21,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("H2", true),
     ("HAVE_TCP_MD5SIG", true),
     ("KQUEUE", false),
-    ("KTLS", false),
+    ("KTLS", true),
     ("LIBATOMIC", false),
     ("LIBCRYPT", true),
     ("LINUX_CAP", true),

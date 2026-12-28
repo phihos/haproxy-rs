@@ -118,9 +118,6 @@ fn read(
         ]));
     }
     let settings = line.settings;
-    if settings.as_ref().is_some_and(|s| s.ktls) {
-        return Err(text(&[b"'ktls' is not served yet"]));
-    }
     let list = &state.lists[name];
     if directory {
         if list.entries.iter().any(|e| e.certificate == path) {

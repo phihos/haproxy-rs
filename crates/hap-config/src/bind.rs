@@ -418,9 +418,6 @@ const OTHER_KEYWORDS: &[Keyword] = &[
     Keyword("user", 1, options::user),
 ];
 
-/// Keywords which are read as C reads them, but with which nothing starts, so `-dK` does not list them.
-const UNSERVED: &[&str] = &["ktls"];
-
 fn keywords() -> impl Iterator<Item = &'static Keyword> {
     TLS_KEYWORDS.iter().chain(OTHER_KEYWORDS)
 }
@@ -430,7 +427,6 @@ pub(crate) fn listed(tls: bool) -> impl Iterator<Item = (&'static str, isize)> {
     let table = if tls { TLS_KEYWORDS } else { OTHER_KEYWORDS };
     table
         .iter()
-        .filter(|k| !UNSERVED.contains(&k.0))
         .map(|k| (k.0, k.1.cast_signed()))
 }
 

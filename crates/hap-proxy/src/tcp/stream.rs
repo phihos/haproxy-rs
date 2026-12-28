@@ -1058,9 +1058,7 @@ pub(crate) async fn run(
     let client = client?;
     let qmux = match forced.as_deref() {
         Some(mux) => mux == b"qmux",
-        None => client
-            .tls()
-            .is_some_and(|tls| tls.alpn_protocol() == Some(b"h3")),
+        None => client.alpn_protocol() == Some(b"h3"),
     };
     pending.ended = gone;
     if gone && !h2 && !qmux {

@@ -738,21 +738,9 @@ impl BindLine {
         (allowed(TLS12), allowed(TLS12 + 1))
     }
 
-    /// Whether the line has TLS and it, or one of its certificates, asks
-    /// for what `asks` looks for.
-    fn tls_asks(&self, asks: fn(&BindTls) -> bool) -> bool {
-        let entries = self.tls.instances.iter();
-        self.tls.enabled
-            && (asks(&self.tls)
-                || entries
-                    .filter_map(|i| i.entry.settings.as_deref())
-                    .any(asks))
-    }
-
     /// What of the line the runtime does not do yet, as a start names it.
     pub(crate) fn unserved(&self) -> Vec<&'static str> {
         let settings = [
-            (self.tls_asks(|t| t.ktls), "bind ktls"),
             (
                 self.tls.enabled
                     && self.tls.instances.iter().any(|i| {

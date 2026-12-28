@@ -125,6 +125,8 @@ pub struct LineSpec<'a> {
     pub default_dh_param: u32,
     /// `ssl-skip-self-issued-ca`
     pub skip_self_issued_ca: bool,
+    /// `ktls on`: the keys are let out, for the kernel to do the records.
+    pub kernel: bool,
     pub sessions: Arc<Sessions>,
     /// Of `tls-ticket-keys`, or those of the process.
     pub ticket_keys: Arc<TicketKeys>,
@@ -312,6 +314,7 @@ struct Common {
     ignore_crt: u128,
     security_level: u8,
     skip_self_issued_ca: bool,
+    kernel: bool,
 }
 
 /// The TLS of one `bind` line. What is replaced while it serves leaves its
@@ -991,6 +994,7 @@ impl Server {
             dh_parameters: spec.dh_parameters,
             default_dh_param: spec.default_dh_param,
             skip_self_issued_ca: spec.skip_self_issued_ca,
+            kernel: spec.kernel,
         };
         let instances = spec
             .instances
@@ -1409,6 +1413,7 @@ impl Server {
         config.ignore_client_order = !context.prefer_client_ciphers;
         // QUIC has no records.
         config.max_fragment_size = self.max_fragment.filter(|_| !quic);
+        config.enable_secret_extraction = self.common.kernel && !quic;
         // The server's order; without a common one there is none, where
         // rustls would refuse the handshake.
         // The context which C makes for a generated certificate does not

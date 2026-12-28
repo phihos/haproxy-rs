@@ -25,6 +25,8 @@ use tokio::io::unix::AsyncFd;
 use tokio::sync::Notify;
 
 use crate::meter;
+
+pub(crate) mod kernel;
 /// The most plaintext one write turns into records.
 const PIECE: usize = 32 * 1024;
 /// How much of a client's first bytes is kept to tell what it spoke.
@@ -49,11 +51,18 @@ fn keep(into: &mut Vec<u8>, bytes: &[u8]) {
 struct Recorded<'a> {
     wire: Wire<'a>,
     into: Option<&'a mut Vec<u8>>,
+    /// Keeps what is read to one record, where the kernel may take over.
+    frame: Option<&'a mut kernel::Frame>,
 }
 
 impl Read for Recorded<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let room = self.frame.as_ref().map_or(buf.len(), |f| f.want().min(buf.len()));
+        let buf = &mut buf[..room];
         let read = self.wire.read(buf)?;
+        if let Some(frame) = &mut self.frame {
+            frame.took(&buf[..read]);
+        }
         if let Some(into) = &mut self.into {
             keep(into, &buf[..read]);
         }
@@ -248,6 +257,8 @@ pub(crate) struct Tls {
     refused: bool,
     /// The handshake has failed and nobody is told ([`Without::Unheard`]).
     deaf: bool,
+    /// There while the connection is to be handed to the kernel.
+    kernel: Option<Box<kernel::Wanted>>,
     /// Held as long as the connection lives, for the caller's accounting.
     _guard: Option<Box<dyn Any + Send>>,
 }
@@ -267,6 +278,7 @@ impl Tls {
                     more: false,
                 },
                 into: Self::record(&mut self.pending).map(|t| &mut t.sent),
+                frame: None,
             };
             match self.conn.write_tls(&mut wire) {
                 Ok(0) => break,
@@ -316,6 +328,7 @@ impl Tls {
                         more,
                     },
                     into,
+                    frame: None,
                 })
             });
             match written {
@@ -352,6 +365,11 @@ impl Tls {
         match self.conn.reader().read(buf) {
             Ok(n) => {
                 self.eof |= n == 0;
+                if n > 0
+                    && let Some(kernel) = &mut self.kernel
+                {
+                    kernel.read = true;
+                }
                 Some(Ok(n))
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => self.eof.then_some(Ok(0)),
@@ -486,6 +504,7 @@ impl Tls {
                     more: false,
                 },
                 into: Self::record(&mut self.pending).map(|t| &mut t.received),
+                frame: self.kernel.as_mut().map(|k| &mut k.frame),
             });
             match read {
                 Ok(read) => {
@@ -564,6 +583,7 @@ impl Tls {
             let mut guard = ready!(io.poll_read_ready(cx))?;
             let conn = &mut self.conn;
             let into = Self::record(&mut self.pending).map(|t| &mut t.received);
+            let frame = self.kernel.as_mut().map(|k| &mut k.frame);
             let read = guard.try_io(|io| {
                 conn.read_tls(&mut Recorded {
                     wire: Wire {
@@ -571,6 +591,7 @@ impl Tls {
                         more: false,
                     },
                     into,
+                    frame,
                 })
             });
             match read {
@@ -610,6 +631,7 @@ impl Tls {
                     more: false,
                 },
                 into: Self::record(&mut self.pending).map(|t| &mut t.received),
+                frame: self.kernel.as_mut().map(|k| &mut k.frame),
             });
             if let Err(e) = &read
                 && e.kind() != io::ErrorKind::WouldBlock
@@ -882,6 +904,7 @@ pub(crate) async fn accept<C: Into<Choice>>(
                         more: false,
                     },
                     into: Some(received),
+                    frame: None,
                 })
             });
             match read {
@@ -943,7 +966,25 @@ pub(crate) async fn accept<C: Into<Choice>>(
             return Err(HandshakeError::Refused);
         }
     };
-    let Choice { config, abandon } = choice;
+    let Choice {
+        mut config,
+        abandon,
+    } = choice;
+    // `ktls on`, which the configuration says by having the keys let out.
+    let kernel = config.enable_secret_extraction.then(|| {
+        let mut with = (*config).clone();
+        let traffic = kernel::Traffic::new(with.key_log.clone());
+        with.key_log = traffic.clone();
+        config = Arc::new(with);
+        let mut frame = kernel::Frame::default();
+        frame.took(&transcript.received);
+        Box::new(kernel::Wanted {
+            frame,
+            traffic,
+            client: false,
+            read: false,
+        })
+    });
     let conn = match accepted.into_connection(config) {
         Ok(conn) => conn,
         Err((error, mut alert)) => {
@@ -955,6 +996,8 @@ pub(crate) async fn accept<C: Into<Choice>>(
         }
     };
     let mut tls = Tls::new(Connection::Server(conn));
+    // The transcript holds all that was read so far, unless it is full.
+    tls.kernel = kernel.filter(|_| transcript.received.len() < TRANSCRIPT);
     // What arrived with the ClientHello, early data above all.
     if let Err(error) = tls.conn.process_new_packets() {
         let _ = tls.try_flush(socket);
@@ -975,9 +1018,22 @@ fn client_side(
     io: &AsyncFd<Socket>,
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
-) -> Result<ClientConnection, HandshakeError> {
+) -> Result<(ClientConnection, Option<Box<kernel::Wanted>>), HandshakeError> {
     let stillborn = config.max_fragment_size == Some(1);
-    ClientConnection::new(config, name).map_err(|error| {
+    let mut config = config;
+    let kernel = config.enable_secret_extraction.then(|| {
+        let mut with = (*config).clone();
+        let traffic = kernel::Traffic::new(with.key_log.clone());
+        with.key_log = traffic.clone();
+        config = Arc::new(with);
+        Box::new(kernel::Wanted {
+            frame: kernel::Frame::default(),
+            traffic,
+            client: true,
+            read: false,
+        })
+    });
+    let conn = ClientConnection::new(config, name).map_err(|error| {
         if stillborn {
             // The record has the version of a first flight.
             let alert = [21, 3, 1, 0, 2, 2, 80];
@@ -987,7 +1043,8 @@ fn client_side(
             error,
             first: Vec::new(),
         }
-    })
+    })?;
+    Ok((conn, kernel))
 }
 
 /// The client side of a handshake on `io`, which calls the server `name`.
@@ -999,8 +1056,9 @@ pub(crate) async fn connect(
     name: ServerName<'static>,
     transcript: &mut Transcript,
 ) -> Result<Tls, HandshakeError> {
-    let conn = client_side(io, config, name)?;
+    let (conn, kernel) = client_side(io, config, name)?;
     let mut tls = Tls::new(Connection::Client(conn));
+    tls.kernel = kernel;
     finish(io, &mut tls, Vec::new(), transcript, None).await?;
     Ok(tls)
 }
@@ -1018,9 +1076,10 @@ pub(crate) async fn connect_early(
     without: Without,
     done: Completion,
 ) -> Result<(Tls, Option<bool>), HandshakeError> {
-    let mut conn = client_side(io, config, name)?;
+    let (mut conn, kernel) = client_side(io, config, name)?;
     let early = conn.early_data().is_some();
     let mut tls = Tls::new(Connection::Client(conn));
+    tls.kernel = kernel;
     if !early && without == Without::Wait {
         finish(io, &mut tls, Vec::new(), transcript, None).await?;
         return Ok((tls, None));
@@ -1070,7 +1129,7 @@ async fn finish(
         {
             // What has arrived already is read first: early data above the
             // limit, or an end behind it, leaves nothing to hand over.
-            match read_handshake(&mut tls.conn, io.get_ref(), transcript) {
+            match read_handshake(tls, io.get_ref(), transcript) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     tls.pending = Some(Box::default());
                     return Ok(());
@@ -1079,7 +1138,7 @@ async fn finish(
             }
         } else {
             let mut guard = io.readable().await.map_err(io_error)?;
-            guard.try_io(|io| read_handshake(&mut tls.conn, io.get_ref(), transcript))
+            guard.try_io(|io| read_handshake(tls, io.get_ref(), transcript))
         };
         match read {
             Ok(Ok(0)) => return Err(HandshakeError::Closed { hello: true }),
@@ -1103,16 +1162,17 @@ async fn finish(
 
 /// One read of a handshake, which `transcript` keeps.
 fn read_handshake(
-    conn: &mut Connection,
+    tls: &mut Tls,
     socket: &Socket,
     transcript: &mut Transcript,
 ) -> io::Result<usize> {
-    conn.read_tls(&mut Recorded {
+    tls.conn.read_tls(&mut Recorded {
         wire: Wire {
             socket,
             more: false,
         },
         into: Some(&mut transcript.received),
+        frame: tls.kernel.as_mut().map(|k| &mut k.frame),
     })
 }
 
@@ -1129,6 +1189,7 @@ impl Tls {
             pending: None,
             refused: false,
             deaf: false,
+            kernel: None,
             _guard: None,
         }
     }
@@ -1151,6 +1212,209 @@ impl Tls {
 
     pub(crate) fn set_guard(&mut self, guard: Box<dyn Any + Send>) {
         self._guard = Some(guard);
+    }
+}
+
+/// The TLS of a connection: its records are done here, or by the kernel.
+#[derive(Debug)]
+pub(crate) enum Layer {
+    User(Tls),
+    Kernel(Box<Kept>),
+}
+
+/// What is left of a connection whose records the kernel does.
+pub(crate) struct Kept {
+    records: kernel::Records,
+    client: bool,
+    alpn: Option<Vec<u8>>,
+    taken: Option<Arc<EarlyData>>,
+    _guard: Option<Box<dyn Any + Send>>,
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kept").finish_non_exhaustive()
+    }
+}
+
+impl Tls {
+    /// Whether nothing is left here of what has passed, and the kernel may go
+    /// on from where rustls is.
+    fn may_hand_over(&mut self) -> bool {
+        let Some(kernel) = &self.kernel else {
+            return false;
+        };
+        (!kernel.client || kernel.read)
+            && kernel.frame.at_boundary()
+            && !self.conn.is_handshaking()
+            && !self.conn.wants_write()
+            && self.pending.is_none()
+            && self.early.is_empty()
+            && self.unreported == 0
+            && !(self.closing || self.eof || self.deaf || self.refused)
+            && self.conn.process_new_packets().is_ok_and(|state| {
+                state.plaintext_bytes_to_read() == 0 && !state.peer_has_closed()
+            })
+    }
+
+    fn offer(&self) -> Option<kernel::Offer> {
+        let version = match self.conn.protocol_version()? {
+            ProtocolVersion::TLSv1_2 => 0x0303,
+            ProtocolVersion::TLSv1_3 => 0x0304,
+            _ => return None,
+        };
+        Some(kernel::Offer {
+            suite: self.conn.negotiated_cipher_suite()?,
+            version,
+        })
+    }
+}
+
+impl Layer {
+    /// Hands the connection to the kernel, if it is to be and can be now.
+    fn hand_over(&mut self, socket: &Socket) {
+        let Layer::User(tls) = self else {
+            return;
+        };
+        if !tls.may_hand_over() {
+            return;
+        }
+        let Some(offer) = tls.offer().filter(|offer| offer.attach(socket)) else {
+            // As C, which goes on in user space and says nothing.
+            tls.kernel = None;
+            return;
+        };
+        let Some(wanted) = tls.kernel.take() else {
+            return;
+        };
+        let records = kernel::Records::new(&offer, wanted.client, &wanted.traffic);
+        let gone = Layer::Kernel(Box::new(Kept {
+            records,
+            client: wanted.client,
+            alpn: tls.conn.alpn_protocol().map(<[u8]>::to_vec),
+            taken: tls.taken.take(),
+            _guard: tls._guard.take(),
+        }));
+        let Layer::User(tls) = std::mem::replace(self, gone) else {
+            return;
+        };
+        let Layer::Kernel(kept) = self else {
+            return;
+        };
+        let secrets = match tls.conn {
+            Connection::Client(c) => c.dangerous_extract_secrets(),
+            Connection::Server(c) => c.dangerous_extract_secrets(),
+        };
+        match secrets {
+            Ok(secrets) => kept.records.start(socket, secrets),
+            // Not reached: the conditions above are those of rustls.
+            Err(_) => kept.records.eof = true,
+        }
+    }
+
+    /// Whether the connection is to be, or has been, handed to the kernel.
+    pub(crate) fn may_splice(&self) -> bool {
+        match self {
+            Layer::User(tls) => tls.kernel.is_some(),
+            Layer::Kernel(_) => true,
+        }
+    }
+
+    pub(crate) fn kernel_has_it(&self) -> bool {
+        matches!(self, Layer::Kernel(_))
+    }
+
+    pub(crate) fn is_client(&self) -> bool {
+        match self {
+            Layer::User(tls) => matches!(tls.connection(), Connection::Client(_)),
+            Layer::Kernel(kept) => kept.client,
+        }
+    }
+
+    /// What rustls says of the connection, as long as it has it.
+    pub(crate) fn connection(&self) -> Option<&Connection> {
+        match self {
+            Layer::User(tls) => Some(tls.connection()),
+            Layer::Kernel(_) => None,
+        }
+    }
+
+    pub(crate) fn alpn_protocol(&self) -> Option<&[u8]> {
+        match self {
+            Layer::User(tls) => tls.connection().alpn_protocol(),
+            Layer::Kernel(kept) => kept.alpn.as_deref(),
+        }
+    }
+
+    pub(crate) fn early_data(&self) -> Option<&Arc<EarlyData>> {
+        match self {
+            Layer::User(tls) => tls.early_data(),
+            Layer::Kernel(kept) => kept.taken.as_ref(),
+        }
+    }
+
+    pub(crate) fn on_completion(&mut self, done: Completion) -> Result<(), Completion> {
+        match self {
+            Layer::User(tls) => tls.on_completion(done),
+            Layer::Kernel(_) => Err(done),
+        }
+    }
+
+    pub(crate) fn set_guard(&mut self, guard: Box<dyn Any + Send>) {
+        match self {
+            Layer::User(tls) => tls.set_guard(guard),
+            Layer::Kernel(kept) => kept._guard = Some(guard),
+        }
+    }
+
+    pub(crate) fn poll_read(
+        &mut self,
+        cx: &mut Context<'_>,
+        io: &AsyncFd<Socket>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.hand_over(io.get_ref());
+        match self {
+            Layer::User(tls) => tls.poll_read(cx, io, buf),
+            Layer::Kernel(kept) => kept.records.poll_read(cx, io, buf),
+        }
+    }
+
+    pub(crate) fn try_read(&mut self, socket: &Socket, buf: &mut [u8]) -> io::Result<usize> {
+        self.hand_over(socket);
+        match self {
+            Layer::User(tls) => tls.try_read(socket, buf),
+            Layer::Kernel(kept) => kept.records.try_read(socket, buf),
+        }
+    }
+
+    /// Whether a read would not need the socket.
+    pub(crate) fn readable_now(&mut self) -> bool {
+        match self {
+            Layer::User(tls) => tls.readable_now(),
+            Layer::Kernel(kept) => kept.records.eof,
+        }
+    }
+
+    pub(crate) fn poll_write(
+        &mut self,
+        cx: &mut Context<'_>,
+        io: &AsyncFd<Socket>,
+        data: &[u8],
+        more: bool,
+    ) -> Poll<io::Result<usize>> {
+        self.hand_over(io.get_ref());
+        match self {
+            Layer::User(tls) => tls.poll_write(cx, io, data, more),
+            Layer::Kernel(kept) => kept.records.poll_write(cx, io, data, more),
+        }
+    }
+
+    pub(crate) fn close_notify(&mut self, socket: &Socket) {
+        match self {
+            Layer::User(tls) => tls.close_notify(socket),
+            Layer::Kernel(kept) => kept.records.close_notify(socket),
+        }
     }
 }
 

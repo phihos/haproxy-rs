@@ -239,6 +239,7 @@ fn line(
         strict_sni: tls.strict_sni,
         ignore_ca: tls.ca_ignore_errors,
         ignore_crt: tls.crt_ignore_errors,
+        kernel: tls.ktls && global.tune.ktls,
         max_record,
         // `ssl_sock_init()`: what fits in a buffer with room to rewrite. It
         // goes by the line, never by a certificate's `allow-0rtt`.

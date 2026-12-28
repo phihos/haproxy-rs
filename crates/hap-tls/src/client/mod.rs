@@ -292,6 +292,13 @@ fn server_name(sample: &[u8]) -> Option<&[u8]> {
 }
 
 impl Client {
+    /// Has the keys of its connections let out, for the kernel to do the
+    /// records (`ktls on`).
+    pub fn hand_to_kernel(mut self) -> Client {
+        self.base.enable_secret_extraction = true;
+        self
+    }
+
     pub fn new(spec: ServerSpec) -> Result<Client, BuildError> {
         let mut provider = crate::crypto::provider();
         let level = security_level(spec.ciphers, spec.security_level);

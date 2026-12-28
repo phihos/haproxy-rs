@@ -238,6 +238,10 @@ fn client(
         tickets: !ssl.no_tickets,
         quic,
     })
+    .map(|client| match ssl.ktls && global.tune.ktls && !quic {
+        true => client.hand_to_kernel(),
+        false => client,
+    })
     .map_err(|why| why.to_string())
 }
 
