@@ -173,3 +173,6 @@ About one case in ten: `alert 116` where C has `alert 40` (a client certificate 
 handshake where C picks a CBC or static RSA suite (`-cipher AES128-SHA`, `ECDHE-RSA-AES128-SHA256`, or a client which
 offers nothing else). Sort these out first. What the server says to a first record which is no ClientHello is easiest
 to see with raw bytes from a socket; a `-curves` list without a group of TLS 1.3 makes `s_client` send only an alert.
+
+`traces.py <ref> <ours> <lo> <hi>` (or `show <seed>`) compares the lines of `trace ssl` over random handshakes of a bind
+line. An unmatched SNI differs: C then says three more lines about the fallback.

@@ -146,3 +146,5 @@ requests (run `compare-http-exchanges/scripts/queues.py` after any change to ser
 
 `scripts/admin_states.py` changes states, weights and health of tracked and tracking servers at random over the CLI and compares the answer and the
 warnings of every step: run a few seeds side by side, each with a directory of its own, after any change of server states.
+
+`scripts/traces.py <ref> <ours> <lo> <hi>` (or `show <seed>`) compares the lines of `trace check` over random checks.
