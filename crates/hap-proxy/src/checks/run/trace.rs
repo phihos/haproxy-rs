@@ -192,6 +192,34 @@ impl<R: Recorder> Run<'_, R> {
         self.enter_rules();
     }
 
+    /// The connection before is closed in a turn of its own before the next
+    /// one is made.
+    pub(super) fn closes_first(&mut self) {
+        if !self.tracing() {
+            return;
+        }
+        self.devel(
+            event::EVAL | event::CONNECT,
+            "src/tcpcheck.c:2929",
+            "tcpcheck_main",
+            "wait previous connection closure",
+        );
+        self.leave_rules();
+        if self.phase == Phase::Woken {
+            self.io("src/check.c:1099", "leaving");
+        }
+        self.process("src/check.c:1169", "entering");
+        self.devel(
+            event::TASK_WAKE | event::RUN,
+            "src/check.c:1346",
+            "process_chk_conn",
+            "closing current connection",
+        );
+        self.enter_rules();
+        self.proto(event::EVAL, "src/tcpcheck.c:2882", "resume rule evaluation");
+        self.phase = Phase::Starting;
+    }
+
     /// The run waits.
     pub(super) fn pause(&mut self) {
         if self.tracing() {

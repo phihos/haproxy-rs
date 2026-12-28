@@ -867,6 +867,9 @@ impl<'a, R: Recorder> Run<'a, R> {
     }
 
     async fn connect(&mut self, at: usize, connect: &'a Connect) -> Flow {
+        if self.connection.is_some() || self.h2.is_some() {
+            self.closes_first();
+        }
         self.proto(
             event::EVAL | event::CONNECT,
             "src/tcpcheck.c:2934",
