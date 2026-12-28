@@ -184,6 +184,9 @@ async fn inspect_request(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Prox
             &mut at,
         );
         let signal = stream.lua_signal.clone();
+        if matches!(verdict, Verdict::Wait) && deadline.is_none() {
+            stream.publish_wait(crate::stream::registry::Wait::Inspect, delay);
+        }
         let Some(client) = pipe(stream) else {
             return Next::End;
         };

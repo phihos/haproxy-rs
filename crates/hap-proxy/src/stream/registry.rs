@@ -24,6 +24,42 @@ pub(crate) enum ServerSide {
     Established = 8,
 }
 
+/// The multiplexer of a connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Mux {
+    /// A socket which only passes bytes on.
+    #[default]
+    Pass,
+    H1,
+    H2,
+    Quic,
+    Fcgi,
+}
+
+/// What a stream waits for in front of the server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Wait {
+    #[default]
+    Nothing,
+    /// `tcp-request inspect-delay`
+    Inspect,
+    /// `timeout tarpit`
+    Tarpit,
+    /// `use-service` answers: the server side is an applet.
+    Service,
+}
+
+/// What the client's connection and request are.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Front {
+    pub mux: Mux,
+    pub tls: bool,
+    /// `HTTP_MSGF_*` of the request.
+    pub flags: u8,
+    /// The request was not all there when the stream began.
+    pub unfinished: bool,
+}
+
 /// What says who a stream is, which does not change.
 #[derive(Debug)]
 pub(crate) struct Identity {
@@ -40,6 +76,7 @@ pub(crate) struct Identity {
     pub socket: usize,
     pub frontend: usize,
     pub client_fd: Option<i32>,
+    pub front: Front,
     /// A connection of the command line, which has no proxy.
     pub cli: bool,
 }
@@ -61,8 +98,23 @@ pub(crate) struct Doing {
     /// The status of the response, once there is one.
     pub status: Option<u16>,
     pub uri: Option<Vec<u8>>,
-    /// When the connection to the server has to be there.
+    /// When the connection to the server has to be there, or the place in a queue.
     pub connect_by: Option<Instant>,
+    /// The deadline of the connection, which C's task still has as its own
+    /// once the server is there.
+    pub connect_deadline: Option<Instant>,
+    pub wait: Wait,
+    /// When what it waits for is over.
+    pub wait_until: Option<Instant>,
+    /// Milliseconds after `begun` at which the server was there.
+    pub connected_at: u32,
+    /// Bytes of the request and of the response, as far as they are known.
+    pub bytes: [u64; 2],
+    pub server_mux: Mux,
+    pub server_tls: bool,
+    pub reused: bool,
+    /// `HTTP_MSGF_*` of the response.
+    pub response_flags: u8,
 }
 
 #[derive(Debug)]
@@ -217,6 +269,7 @@ mod tests {
             socket: 0,
             frontend: 0,
             client_fd: None,
+            front: Front::default(),
             cli: false,
         };
         registry.add(identity, Arc::default(), Doing::default())

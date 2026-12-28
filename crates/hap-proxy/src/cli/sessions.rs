@@ -3,8 +3,8 @@
 //! strm_dump_to_buffer, cli_parse_shutdown_session
 //!
 //! What only C's engine has (the flags and analysers of the two channels, the
-//! times of their reads and writes, buffers and multiplexer state) is zero or
-//! empty in the short form and left out of the full one.
+//! times of their reads and writes, the multiplexers' state) is derived from
+//! what a stream has said it is doing: [`view`].
 
 use std::fmt::Write as _;
 use std::net::SocketAddr;
@@ -19,13 +19,17 @@ use hap_core::time::{human_time, log_date_millis};
 use hap_core::units::{TimeUnit, parse_time};
 use tokio::time::Instant;
 
+mod view;
+
+use view::{Channel, End, Kind, Source, Stage, View, mode_word as word, mux_name, state_word, time};
+
 use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
 use super::proxies::find;
 use crate::Owner;
 use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
 use crate::server::dynamic::find_server;
-use crate::stream::registry::{Doing, Entry, ServerSide};
+use crate::stream::registry::{Doing, Entry, Mux};
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -221,6 +225,11 @@ fn show(client: &mut Client, args: &Args<'_>) -> Answer {
     })))
 }
 
+/// `enum http_meth_t`
+const METHODS: [&str; 8] = [
+    "OPTIONS", "GET", "HEAD", "POST", "PUT", "DELETE", "TRACE", "CONNECT",
+];
+
 /// Appends a stream which is still there and asked for.
 fn dump(shared: &Shared, request: &Request, listed: &Weak<Entry>, out: &mut Vec<u8>) -> bool {
     let Some(entry) = listed.upgrade() else {
@@ -365,25 +374,6 @@ impl<'a> Described<'a> {
         Some((&server.name, server.id))
     }
 
-    fn server_side(&self) -> ServerSide {
-        match self.entry.identity.cli {
-            true => ServerSide::Established,
-            false => self.doing.server_side,
-        }
-    }
-
-    /// Milliseconds left to connect, if there are any.
-    fn connecting_left(&self) -> String {
-        let left = self
-            .doing
-            .connect_by
-            .map(|by| by.saturating_duration_since(Instant::now()))
-            .filter(|left| !left.is_zero());
-        left.map_or_else(String::new, |left| {
-            human_time(i32::try_from(left.as_millis()).unwrap_or(i32::MAX), 1000)
-        })
-    }
-
     fn age(&self) -> String {
         let seconds = self.entry.identity.begun.elapsed().as_secs();
         human_time(i32::try_from(seconds).unwrap_or(i32::MAX), 1)
@@ -395,8 +385,38 @@ impl<'a> Described<'a> {
         (client, self.doing.server_fd.unwrap_or(-1))
     }
 
+    fn view(&self) -> View {
+        let identity = &self.entry.identity;
+        let proxy = match identity.cli || self.of_script() {
+            true => 0,
+            false => identity.frontend,
+        };
+        let frontend = &self.shared.proxies[proxy];
+        let backend = self.doing.backend.map_or(frontend, |at| &self.shared.proxies[at]);
+        Source {
+            identity,
+            doing: self.doing,
+            frontend,
+            backend,
+            cli_timeout: self.shared.global.stats.client_timeout_ms,
+            now: Instant::now(),
+        }
+        .view()
+    }
+
+    /// The bytes which wait in a channel, as `ci_data()` counts them: all of
+    /// the buffer but what is to be sent, of an HTX one.
+    fn input(&self, view: &View, channel: &Channel) -> u64 {
+        match channel.held {
+            0 => 0,
+            held if view.stage == Stage::Inspect => held,
+            held => u64::from(self.shared.global.tune.bufsize).saturating_sub(held),
+        }
+    }
+
     fn line(&self, out: &mut Vec<u8>) {
         let identity = &self.entry.identity;
+        let view = self.view();
         let _ = write_to(
             out,
             format_args!("{:#x}: proto={}", self.entry.id(), self.proto()),
@@ -419,29 +439,274 @@ impl<'a> Described<'a> {
             0 => "0".to_owned(),
             epoch => format!("{epoch:#x}"),
         };
-        let (client, server) = self.descriptors();
-        let connecting = self.connecting_left();
-        let c_exp = match self.doing.server_side {
-            ServerSide::Connecting | ServerSide::TurnAround => &connecting[..],
-            _ => "",
-        };
         let _ = write_to(
             out,
             format_args!(
-                " ts=00 epoch={epoch} age={} calls={} rate=0 cpu=0 lat=0 \
-                 rq[f=000000h,i=0,an=00h,ax=] rp[f=000000h,i=0,an=00h,ax=] \
-                 scf=[8,0h,fd=1/{client},rex=,wex=] scb=[{},1h,fd=1/{server},rex=,wex=] \
-                 exp={connecting} rc={} c_exp={c_exp}",
+                " ts=00 epoch={epoch} age={} calls={} rate=0 cpu=0 lat=0",
                 self.age(),
                 self.entry.kill.calls(),
-                self.server_side() as u8,
+            ),
+        );
+        let left = |at: Option<i64>| at.map_or_else(String::new, time);
+        for (name, channel) in [("rq", &view.request), ("rp", &view.response)] {
+            let _ = write_to(
+                out,
+                format_args!(
+                    " {name}[f={:06x}h,i={},an={:02x}h,ax={}]",
+                    channel.flags,
+                    self.input(&view, channel),
+                    channel.analysers,
+                    left(channel.expiry),
+                ),
+            );
+        }
+        let (client, server) = self.descriptors();
+        for (name, end, fd) in [("scf", &view.client, client), ("scb", &view.server, server)] {
+            let _ = write_to(
+                out,
+                format_args!(
+                    " {name}=[{},{:1x}h,fd=1/{fd},rex={},wex={}]",
+                    end.state,
+                    end.flags,
+                    left(end.rex),
+                    left(end.wex),
+                ),
+            );
+        }
+        let _ = write_to(
+            out,
+            format_args!(
+                " exp={} rc={} c_exp={}",
+                left(view.task_expiry),
                 self.doing.retries,
+                left(view.connect_expiry),
             ),
         );
         if self.uri && self.doing.http {
             self.quoted_uri(out);
         }
         out.push(b'\n');
+    }
+
+    /// Something of the stream which C shows the address of.
+    fn pointer(&self, which: usize) -> String {
+        format!("{:#x}", self.entry.id() + 0x40 * which)
+    }
+
+    /// One side of the stream, with its multiplexer and connection.
+    fn side(&self, out: &mut Vec<u8>, view: &View, back: bool) {
+        let end = if back { &view.server } else { &view.client };
+        let name = if back { "scb" } else { "scf" };
+        let at = if back { 5 } else { 1 };
+        let (endpoint, pointer) = match end.kind {
+            Kind::Nothing => ("NONE", "(nil)".to_owned()),
+            Kind::Connection(_) => ("CONN", self.pointer(at + 1)),
+            Kind::Applet => ("APPCTX", self.pointer(at + 1)),
+        };
+        let left = |at: Option<i64>| at.map_or_else(|| "<NEVER>".to_owned(), time);
+        let _ = write_to(
+            out,
+            format_args!(
+                "  {name}={} flags=0x{:08x} ioto={} state={} endp={endpoint},{pointer},0x{:08x} \
+                 sub={} in={} out={} rex={} wex={} rto={} wto={}\n    \
+                 iobuf.flags=0x00000000 .pipe=0 .buf=0@(nil)+0/0\n",
+                self.pointer(at),
+                end.flags,
+                time(end.ioto.into()),
+                state_word(end.state),
+                end.endpoint,
+                end.sub,
+                end.input,
+                end.output,
+                left(end.rex),
+                left(end.wex),
+                left(end.rto),
+                left(end.wto),
+            ),
+        );
+        match end.kind {
+            Kind::Nothing => {}
+            Kind::Applet => self.applet(out, view),
+            Kind::Connection(mux) => {
+                if mux == Mux::H1 {
+                    self.h1(out, view, end, back);
+                }
+                self.connection(out, view, mux, back);
+            }
+        }
+    }
+
+    /// C: h1_dump_h1s_info, h1_dump_h1c_info
+    fn h1(&self, out: &mut Vec<u8>, view: &View, end: &End, back: bool) {
+        let connecting = view.stage == Stage::Connecting;
+        let unfinished = view.request_state == "MSG_DATA";
+        let flags: u32 = match (back, view.stage) {
+            (false, Stage::Answering) => 0x0011_4010,
+            (false, _) if unfinished => 0x10,
+            (false, _) => 0x0010_0010,
+            (true, Stage::Connecting) => 0x0010_0010,
+            (true, _) if unfinished => 0x14010,
+            (true, _) => 0x14110,
+        };
+        let (request, response) = match back && connecting {
+            true => ("MSG_RQBEFORE", "MSG_RPBEFORE"),
+            false => (view.request_state, view.response_state),
+        };
+        let method = METHODS.get(usize::from(self.doing.method)).unwrap_or(&"-");
+        let at = if back { 9 } else { 13 };
+        let _ = write_to(
+            out,
+            format_args!(
+                "      h1s={} h1s.flg=0x{flags:x} .req.state={request} .res.state={response}\n       \
+                 .meth={method} status={} .sd.flg=0x{:08x} .sd.evts= .sd.kip=0 sd.kop=0 \
+                 .sc.flg=0x{:08x} .sc.app={:#x} .sc.evts=\n",
+                self.pointer(at),
+                view.status.max(0),
+                end.endpoint,
+                end.flags,
+                self.entry.id(),
+            ),
+        );
+        if end.sub != 0 {
+            let _ = write_to(
+                out,
+                format_args!(
+                    "       .subs={}(ev={} tl={} tl.calls=0 tl.ctx={} tl.fct=sc_conn_io_cb)\n",
+                    self.pointer(at + 1),
+                    end.sub,
+                    self.pointer(at + 2),
+                    self.pointer(if back { 5 } else { 1 }),
+                ),
+            );
+        }
+        let connection: u32 = match (back, view.stage) {
+            (true, _) => 0x8000_0000,
+            (false, Stage::Answering) => 0x20000,
+            (false, _) => 0,
+        };
+        let _ = write_to(
+            out,
+            format_args!(
+                "       h1c={} h1c.flg=0x{connection:x} .sub={} .ibuf=0@(nil)+0/0 \
+                 .obuf=0@(nil)+0/0 .evts= .glitches=0 .task={} .exp=<NEVER>\n",
+                self.pointer(at + 3),
+                end.sub,
+                self.pointer(at + 2),
+            ),
+        );
+    }
+
+    /// The `co0` and `co1` lines.
+    fn connection(&self, out: &mut Vec<u8>, view: &View, mux: Mux, back: bool) {
+        let (client, server) = self.descriptors();
+        let fd = if back { server } else { client };
+        let (control, secure, target) = match back {
+            false => (
+                self.proto(),
+                self.entry.identity.front.tls,
+                {
+                    let listener = self.shared.listeners.get(self.entry.identity.socket);
+                    let at = listener.map_or(0, |l| std::ptr::from_ref(l) as usize);
+                    format!("LISTENER:{at:#x}")
+                },
+            ),
+            true => {
+                let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
+                let control = match ends.map(|ends| ends.local.0) {
+                    Some(Address::V6(_)) => "tcpv6",
+                    Some(Address::Unix(_) | Address::Abns(_) | Address::Abnsz(_)) => "unix_stream",
+                    _ => "tcpv4",
+                };
+                let target = self.backend().zip(self.doing.server);
+                let target = target.map_or(0, |(proxy, server)| {
+                    std::ptr::from_ref(&self.shared.proxies[proxy].servers[server]) as usize
+                });
+                (control, self.doing.server_tls, format!("SERVER:{target:#x}"))
+            }
+        };
+        let transport = match mux {
+            Mux::Quic => "QUIC",
+            _ if secure => "SSL",
+            _ => "RAW",
+        };
+        let thread = self.entry.identity.thread;
+        let _ = write_to(
+            out,
+            format_args!(
+                "      co{}={} ctrl={control} xprt={transport} mux={} target={target}\n      \
+                 flags=0x00000300 fd=1/{fd} fd.state={} updt={} fd.tmask=0x{:x}\n",
+                u8::from(back),
+                self.pointer(if back { 8 } else { 4 }),
+                mux_name(mux),
+                if back { "10421" } else { "21" },
+                u8::from(view.stage == Stage::Cli),
+                1u64 << (thread % 64),
+            ),
+        );
+    }
+
+    /// The `app1` line.
+    fn applet(&self, out: &mut Vec<u8>, view: &View) {
+        let (name, state) = match view.stage {
+            Stage::Cli => ("<CLI>", "st0=12 st1=4"),
+            _ => ("<SERVICE>", "st0=0 st1=0"),
+        };
+        let _ = write_to(
+            out,
+            format_args!(
+                "      app1={} {state} applet={name} tid={} nice={} calls=1 rate=0\n",
+                self.pointer(6),
+                self.entry.identity.thread,
+                self.nice(),
+            ),
+        );
+    }
+
+    /// The `req` and `res` lines.
+    fn channel(&self, out: &mut Vec<u8>, view: &View, response: bool) {
+        let (name, channel) = match response {
+            false => ("req", &view.request),
+            true => ("res", &view.response),
+        };
+        let size = self.shared.global.tune.bufsize;
+        let held = channel.held;
+        let raw = view.stage == Stage::Inspect;
+        let sent = if raw { 0 } else { held };
+        // A buffer which holds nothing has been given back.
+        let used = view.stage == Stage::Cli && !response || held != 0;
+        let (data, size) = match used {
+            true => (self.pointer(17), size),
+            false => ("(nil)".to_owned(), 0),
+        };
+        let _ = write_to(
+            out,
+            format_args!(
+                "  {name}={} (f=0x{:06x} an=0x{:x} tofwd={})\n      \
+                 an_exp={} buf={} data={data} o={sent} p={sent} i={} size={size}\n",
+                self.pointer(15),
+                channel.flags,
+                channel.analysers,
+                channel.forward,
+                channel
+                    .expiry
+                    .map_or_else(|| "<NEVER>".to_owned(), time),
+                self.pointer(16),
+                self.input(view, channel),
+            ),
+        );
+        if self.doing.http && view.stage != Stage::Cli {
+            let (size, blocks) = match held {
+                0 => (0, 0),
+                _ => (size.saturating_sub(40), 3),
+            };
+            let _ = write_to(
+                out,
+                format_args!(
+                    "      htx={} flags=0x0 size={size} data={held} used={blocks} wrap=NO\n",
+                    self.pointer(17),
+                ),
+            );
+        }
     }
 
     fn quoted_uri(&self, out: &mut Vec<u8>) {
@@ -473,6 +738,7 @@ impl<'a> Described<'a> {
 
     fn full(&self, out: &mut Vec<u8>) {
         let identity = &self.entry.identity;
+        let view = self.view();
         let id = self.entry.id();
         let (seconds, micros) = identity.accepted;
         let local = (self.shared.local_time)(seconds);
@@ -490,11 +756,23 @@ impl<'a> Described<'a> {
             let _ = write_to(out, format_args!(" source={source}"));
         }
         let epoch = self.entry.epoch();
+        let queued = view.stage == Stage::Queued;
+        let assigned = self.doing.server.is_some() && !queued;
+        let pointer = |shown, which| match shown {
+            true => self.pointer(which),
+            false => "(nil)".to_owned(),
+        };
         let _ = write_to(
             out,
             format_args!(
-                "\n  conn_retries={} epoch={}\n  frontend=",
+                "\n  flags=0x{:x}, conn_retries={}, conn_exp={} conn_et=0x000 srv_conn={}, \
+                 pend_pos={} waiting=0 epoch={}\n  p_con=2 p_stc=2 p_req=3 p_res=3 p_prp=3\n  \
+                 frontend=",
+                view.flags,
                 self.doing.retries,
+                view.connect_expiry.map_or_else(|| "<NEVER>".to_owned(), time),
+                pointer(assigned, 20),
+                pointer(queued, 21),
                 match epoch {
                     0 => "0".to_owned(),
                     epoch => format!("{epoch:#x}"),
@@ -553,33 +831,29 @@ impl<'a> Described<'a> {
         let _ = write_to(
             out,
             format_args!(
-                "  task (nice={} calls={} exp={} tid={thread}(1/{thread}) age={})\n",
+                "  task={} (state=0x00 nice={} calls={} rate=0 exp={} tid={thread}(1/{thread}) \
+                 age={})\n",
+                self.pointer(18),
                 self.nice(),
                 self.entry.kill.calls(),
-                match self.connecting_left() {
-                    left if left.is_empty() => "<NEVER>".to_owned(),
-                    left => left,
-                },
+                view.task_expiry.map_or_else(|| "<NEVER>".to_owned(), time),
                 self.age(),
             ),
         );
-        if self.doing.http {
-            // The methods are numbered as in `enum http_meth_t`.
-            const CONNECT: u8 = 7;
-            let (request, response, status) = match self.doing.status {
-                Some(status)
-                    if status == 101 || (self.doing.method == CONNECT && status / 100 == 2) =>
-                {
-                    ("MSG_TUNNEL", "MSG_TUNNEL", i32::from(status))
-                }
-                Some(status) => ("MSG_DONE", "MSG_DATA", i32::from(status)),
-                None => ("MSG_DONE", "MSG_RPBEFORE", -1),
-            };
+        if self.doing.http && !identity.cli {
             let _ = write_to(
                 out,
                 format_args!(
-                    "  txn meth={} status={status} req.st={request} rsp.st={response}",
-                    self.doing.method
+                    "  txn={} flags=0x{:x} meth={} status={} req.st={} rsp.st={} \
+                     req.f=0x{:02x} rsp.f=0x{:02x}",
+                    self.pointer(19),
+                    view.transaction_flags,
+                    self.doing.method,
+                    view.status,
+                    view.request_state,
+                    view.response_state,
+                    identity.front.flags,
+                    self.doing.response_flags,
                 ),
             );
             if self.uri {
@@ -587,35 +861,10 @@ impl<'a> Described<'a> {
             }
             out.push(b'\n');
         }
-        let (client, server) = self.descriptors();
-        for (side, state, fd) in [
-            ("scf", ServerSide::Established, client),
-            ("scb", self.server_side(), server),
-        ] {
-            let _ = write_to(
-                out,
-                format_args!("  {side} state={} fd=1/{fd}\n", state_word(state)),
-            );
-        }
-    }
-}
-
-fn word(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Tcp => "tcp",
-        Mode::Http => "http",
-        Mode::Log | Mode::Spop => mode.name(),
-        Mode::Peers => "?",
-    }
-}
-
-fn state_word(state: ServerSide) -> &'static str {
-    match state {
-        ServerSide::Initial => "INI",
-        ServerSide::Queued => "QUE",
-        ServerSide::TurnAround => "TAR",
-        ServerSide::Connecting => "CON",
-        ServerSide::Established => "EST",
+        self.side(out, &view, false);
+        self.side(out, &view, true);
+        self.channel(out, &view, false);
+        self.channel(out, &view, true);
     }
 }
 

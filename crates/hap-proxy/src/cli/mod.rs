@@ -106,6 +106,7 @@ pub async fn run(
         socket,
         frontend: 0,
         client_fd: Some(transport.as_raw_fd()),
+        front: Default::default(),
         cli: true,
     };
     let kill = Arc::<Kill>::default();

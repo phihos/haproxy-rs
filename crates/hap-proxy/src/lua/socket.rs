@@ -147,6 +147,7 @@ impl Counted {
             socket: usize::MAX,
             frontend: STREAM_FRONTEND,
             client_fd: None,
+            front: Default::default(),
             cli: false,
         };
         let kill = Arc::<Kill>::default();

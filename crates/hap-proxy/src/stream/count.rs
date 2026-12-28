@@ -16,7 +16,7 @@ use hap_sample::Direction;
 use hap_stick::Event;
 
 use super::Stream;
-use super::registry::{Doing, Identity, Listing, ServerSide};
+use super::registry::{Doing, Front, Identity, Listing, Mux as Protocol, ServerSide};
 use crate::http_rules::{Phase, Verdict};
 use crate::persistence::ClientCookie;
 use crate::runtime::Shared;
@@ -286,6 +286,28 @@ impl Stream<'_> {
         self.both(|c| c.server_aborts += 1);
     }
 
+    /// The client's side, as the stream finds it.
+    fn front_side(&self) -> Front {
+        let line = self.request.request_line();
+        let flags = line.map_or(0, |line| super::message_flags(line.flags));
+        let version = line.map_or(&[][..], |line| &line.version);
+        let mux = if self.shared.proxies[self.session.frontend].mode != Mode::Http {
+            Protocol::Pass
+        } else if version.starts_with(b"HTTP/2") {
+            Protocol::H2
+        } else if version.starts_with(b"HTTP/3") {
+            Protocol::Quic
+        } else {
+            Protocol::H1
+        };
+        Front {
+            mux,
+            tls: self.session.tls.is_some(),
+            flags,
+            unfinished: flags & 0x40 == 0 && !self.request.eom(),
+        }
+    }
+
     /// Takes a place in the lists of streams.
     fn list(&self) -> Listing {
         let session = &*self.session;
@@ -300,6 +322,7 @@ impl Stream<'_> {
             socket: session.socket,
             frontend: session.frontend,
             client_fd: session.client_fd,
+            front: self.front_side(),
             cli: false,
         };
         let doing = Doing {

@@ -57,6 +57,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use hap_http::h1::Hardening;
 use hap_http::message::{LineFlags, Message};
@@ -596,6 +597,19 @@ impl<'a> Stream<'a> {
         doing.http = self.shared.proxies[self.backend].mode == hap_config::proxy::Mode::Http;
         doing.method = self.request_method.as_deref().map_or(8, method_number);
         doing.status = (self.status != 0).then_some(self.status);
+        doing.bytes[0] = self.record.bytes_in;
+        doing.reused = self.record.reused;
+        if self.status != 0 {
+            let line = self.response.status_line();
+            if let Some(line) = line {
+                doing.response_flags = message_flags(line.flags);
+                doing.bytes[1] = log::payload(&self.response);
+            }
+        }
+        if let Some(conn) = &self.server_conn {
+            doing.server_tls = conn.tls.is_some();
+            doing.server_mux = server_mux(&conn.mux);
+        }
         if doing.uri.as_deref() != self.uri.as_deref() {
             doing.uri.clone_from(&self.uri);
         }
@@ -604,10 +618,32 @@ impl<'a> Stream<'a> {
         };
         doing.server_side = side;
         doing.connect_by = None;
-        if side == registry::ServerSide::Connecting {
-            let limit = self.shared.proxies[self.backend].timeouts.connect;
-            doing.connect_by = millis(limit).map(|limit| tokio::time::Instant::now() + limit);
+        doing.wait = registry::Wait::Nothing;
+        let timeouts = &self.shared.proxies[self.backend].timeouts;
+        let by = |limit| millis(limit).map(|limit| tokio::time::Instant::now() + limit);
+        match side {
+            registry::ServerSide::Connecting => {
+                doing.connect_by = by(timeouts.connect);
+                doing.connect_deadline = doing.connect_by;
+            }
+            // Rare enough for a look at the clock.
+            registry::ServerSide::Queued => doing.connect_by = by(timeouts.queue),
+            registry::ServerSide::Established => {
+                doing.connected_at = u32::try_from(self.record.connect).unwrap_or_default();
+            }
+            _ => {}
         }
+    }
+
+    /// Says for `show sess` what the stream waits for, and how long at most.
+    pub(crate) fn publish_wait(&self, wait: registry::Wait, limit: Option<Duration>) {
+        let Some(listing) = &self.listing else {
+            return;
+        };
+        let mut doing = listing.entry.doing.lock();
+        doing.wait = wait;
+        doing.wait_until = limit.map(|limit| tokio::time::Instant::now() + limit);
+        doing.bytes[0] = self.record.bytes_in;
     }
 
     /// Runs the stream to its end.
@@ -707,6 +743,27 @@ impl<'a> Stream<'a> {
         } else {
             outcome
         }
+    }
+}
+
+/// `HTTP_MSGF_*` of a message whose start line has `flags`.
+pub(crate) fn message_flags(flags: LineFlags) -> u8 {
+    let bit = |flag, value| if flags.has(flag) { value } else { 0 };
+    bit(LineFlags::CLEN, 0x01)
+        | bit(LineFlags::CHNK, 0x02)
+        | bit(LineFlags::XFER_LEN, 0x04)
+        | bit(LineFlags::VER_11, 0x08)
+        | bit(LineFlags::BODYLESS, 0x40)
+}
+
+fn server_mux(mux: &crate::server::ServerMux) -> registry::Mux {
+    use crate::server::ServerMux;
+    match mux {
+        ServerMux::H1(_) => registry::Mux::H1,
+        ServerMux::H2(..) => registry::Mux::H2,
+        ServerMux::Quic(..) => registry::Mux::Quic,
+        ServerMux::Fcgi(..) => registry::Mux::Fcgi,
+        ServerMux::None | ServerMux::Raw | ServerMux::Unbegun => registry::Mux::Pass,
     }
 }
 
