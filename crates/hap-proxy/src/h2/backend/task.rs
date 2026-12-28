@@ -314,7 +314,11 @@ async fn connect(server: Rc<Server>, link: Link, mut connecting: Connecting, set
 
 /// By when a connection still being made is given up: without a stream, what
 /// waits to be written has `timeout server` to go (`h2c_update_timeout`).
-fn left_alone(link: &Link, since: &mut Option<Instant>, limit: Option<Duration>) -> Option<Instant> {
+fn left_alone(
+    link: &Link,
+    since: &mut Option<Instant>,
+    limit: Option<Duration>,
+) -> Option<Instant> {
     if link.borrow().attached == 0 {
         since.get_or_insert_with(Instant::now).checked_add(limit?)
     } else {
