@@ -74,14 +74,19 @@ pub enum Note<'a> {
         space_in_flight: u64,
         probing: u32,
     },
-    /// The idle timer is set anew: for `after` ms, three probe timeouts of
-    /// `probe` ms or more. `ack`: an acknowledgement waits, `armed`: its timer
-    /// was started just now.
-    Armed {
+    /// The idle timer is about to be set anew: for `after` ms, three probe
+    /// timeouts of `probe` ms or more.
+    Arming {
         probe: u32,
         after: u32,
+        timers: Timers,
+    },
+    /// ... and has been. `ack`: an acknowledgement waits, `armed`: its timer
+    /// was started just now.
+    Armed {
         ack: bool,
         armed: bool,
+        timers: Timers,
     },
     /// The first range of an ACK frame of the peer.
     AckRange {
@@ -104,6 +109,14 @@ pub enum Note<'a> {
     Discarded(Space),
     /// Nothing came for too long.
     TimedOut,
+}
+
+/// What is left of the timers of a connection which are set, in ms.
+#[derive(Debug, Clone, Copy)]
+pub struct Timers {
+    pub ack: Option<u32>,
+    pub idle: Option<u32>,
+    pub task: Option<u32>,
 }
 
 /// Why a packet, a frame or the connection is refused.

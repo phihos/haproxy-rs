@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use hap_quic::Cid;
 use hap_quic::Version;
-use hap_quic::connection::{Failure, Note, State, Watch};
+use hap_quic::connection::{Failure, Note, State, Timers, Watch};
 use hap_quic::frame::Frame;
 use hap_quic::packet::PacketType;
 use hap_quic::recovery::Space;
@@ -55,6 +55,16 @@ fn level_char(packet_type: PacketType) -> char {
         PacketType::ZeroRtt => 'e',
         PacketType::Handshake => 'H',
         _ => 'A',
+    }
+}
+
+/// What the lines of the idle timer end with.
+fn timer_values(out: &mut String, timers: Timers) {
+    let names = ["ack_expire", "idle_expire", "expire"];
+    for (name, left) in names.iter().zip([timers.ack, timers.idle, timers.task]) {
+        if let Some(left) = left {
+            let _ = write!(out, " {name}={left}ms");
+        }
     }
 }
 
@@ -494,24 +504,25 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 let at = "src/quic_tx.c:364";
                 write(shared, ids, level::PROTO, SPPKTS, at, &text);
             }
-            Note::Armed {
+            Note::Arming {
                 probe,
                 after,
-                ack,
-                armed,
+                timers,
             } => {
-                let text = format!("quic_pto={probe} expire={after}{}", start());
+                let mut text = format!("quic_pto={probe} expire={after}{}", start());
+                timer_values(&mut text, timers);
                 let at = "src/quic_conn.c:1770";
                 write(shared, ids, level::PROTO, IDLE_TIMER, at, &text);
+            }
+            Note::Armed { ack, armed, timers } => {
                 let line = match (ack, armed) {
-                    (true, true) => Some(("src/quic_conn.c:1783", "ack timer armed")),
-                    (true, false) => None,
-                    (false, _) => Some(("src/quic_conn.c:1791", "idle timer armed")),
+                    (true, true) => ("src/quic_conn.c:1783", "ack timer armed"),
+                    (true, false) => return,
+                    (false, _) => ("src/quic_conn.c:1791", "idle timer armed"),
                 };
-                if let Some((at, line)) = line {
-                    let text = format!("{line}{}", start());
-                    write(shared, ids, level::PROTO, IDLE_TIMER, at, &text);
-                }
+                let mut text = format!("{}{}", line.1, start());
+                timer_values(&mut text, timers);
+                write(shared, ids, level::PROTO, IDLE_TIMER, line.0, &text);
             }
             Note::AckRange { largest, smallest } => {
                 let text = format!("RX ack range{} {largest}..{smallest}", start());

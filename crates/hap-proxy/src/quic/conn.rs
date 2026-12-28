@@ -866,6 +866,8 @@ impl Task {
         let Wire::Quic(quic) = &mut conn.quic else {
             return None;
         };
+        // What has not finished its handshake says how it is left (`ssl status`).
+        let shaking = quic.state() < hap_quic::connection::State::Complete;
         // Asked once a wakeup: everything else looks at what this leaves.
         if conn.tracing.is_some()
             || conn.app.as_ref().is_some_and(|app| app.tracing.is_some())
@@ -1081,7 +1083,9 @@ impl Task {
             .flatten()
             .min();
         let of_app = conn.app.as_ref().and_then(|app| app.tracing.as_deref());
-        if let Some(tracing) = of_app.or(conn.tracing.as_deref()) {
+        if shaking
+            && let Some(tracing) = of_app.or(conn.tracing.as_deref())
+        {
             tracing.turned(quic.state());
         }
         Some(turn)

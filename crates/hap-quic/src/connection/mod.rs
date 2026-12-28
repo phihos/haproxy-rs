@@ -34,7 +34,7 @@ mod tests;
 mod tx;
 mod watch;
 pub use snapshot::{Snapshot, SpaceSnapshot};
-pub use watch::{Failure, Note, Watch};
+pub use watch::{Failure, Note, Timers, Watch};
 
 use std::cell::Cell;
 use std::net::SocketAddr;
@@ -713,6 +713,15 @@ impl<S: Streams, H: Host> Connection<S, H> {
         }
     }
 
+    fn timers(&self, now: u32) -> watch::Timers {
+        let left = |at| (at != ETERNITY).then(|| tick::remain(now, at).max(0) as u32);
+        watch::Timers {
+            ack: left(self.idle.ack),
+            idle: left(self.idle.expire),
+            task: left(self.idle.task),
+        }
+    }
+
     /// `3 * quic_pto()` for the idle and closing periods.
     fn rearm_idle(&mut self, now: u32, read: bool, arm_ack: bool) {
         self.idle.restarted_after_read = read;
@@ -723,6 +732,13 @@ impl<S: Streams, H: Host> Connection<S, H> {
         } else {
             probe.max(self.idle.max)
         };
+        if self.watch.is_some() {
+            self.tell(watch::Note::Arming {
+                probe: pto,
+                after,
+                timers: self.timers(now),
+            });
+        }
         self.idle.expire = tick::add(now, after);
         if arm_ack {
             let armed = self.idle.ack == ETERNITY;
@@ -730,20 +746,22 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 self.idle.ack = tick::add(now, ACK_DELAY);
                 self.idle.task = self.idle.ack;
             }
-            self.tell(watch::Note::Armed {
-                probe: pto,
-                after,
-                ack: true,
-                armed,
-            });
+            if self.watch.is_some() {
+                self.tell(watch::Note::Armed {
+                    ack: true,
+                    armed,
+                    timers: self.timers(now),
+                });
+            }
             return;
         }
-        self.tell(watch::Note::Armed {
-            probe: pto,
-            after,
-            ack: false,
-            armed: false,
-        });
+        if self.watch.is_some() {
+            self.tell(watch::Note::Armed {
+                ack: false,
+                armed: false,
+                timers: self.timers(now),
+            });
+        }
         self.idle.task = first(self.idle.ack, self.idle.expire);
         if self.state < State::Complete {
             self.idle.task = first(self.idle.handshake, self.idle.expire);
