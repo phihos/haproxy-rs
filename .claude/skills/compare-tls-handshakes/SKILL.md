@@ -40,6 +40,26 @@ captured ClientHello and reads the first answer alone, which is enough for what 
 takes its ports from the system one at a time and may give two frontends the same one; differences whose log names
 another frontend are that, run it again.
 
+## Groups, ML-KEM, and an `openssl` which has them
+
+```sh
+s=.claude/skills/compare-tls-handshakes/scripts
+$s/openssl35.sh /tmp/x/openssl35                                  # once, a minute: the system's 3.0 has no ML-KEM
+python3 -I $s/groups.py /tmp/x/openssl35 BINARY server            # also client, bad, random SEED COUNT
+PEER=BINARY2 python3 -I $s/groups.py /tmp/x/openssl35 BINARY quic # and peer (TCP); cost N (release, quiet.sh)
+```
+
+Run each mode for the reference and ours with `catch-up/side.py` and diff the files. `client` reads the bytes of our
+ClientHello (groups and key shares), `bad` cuts and changes the key shares of real handshakes in both directions.
+Expected: we offer no X448; to a server with a wrong share of a KEM C says `internal_error` where rustls says
+`illegal_parameter`; the alert of a client after a ServerHello which only fails to decrypt is encrypted with rustls.
+Python's `ssl` is the system's OpenSSL, so `hscost.py` cannot speak the new groups: use `cost`.
+
+- To run a reference VTC that the gates leave out for its `feature cmd` line, copy its directory, drop the line, and
+  link `certs` (a relative symlink) to the reference's `reg-tests/ssl/certs`: `testdir` is the copy's.
+- Two listeners of a comparison on one port share its connections and it looks like a random difference: keep the
+  ports a script has given out.
+
 ## What the fetches say
 
 ```sh

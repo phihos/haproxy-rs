@@ -7,6 +7,8 @@ MODE  server  s_client with many group lists against `bind` lines: group, number
       client  `server` lines: the groups and key shares of the ClientHello, then handshakes with s_server
       peer    handshakes with another haproxy (PEER=binary) as server: ssl_bc_curve
       quic    the same over QUIC: PEER's `bind` lines, BINARY's `server` lines
+      cost    [N] microseconds of processor per handshake of BINARY, as server and as client of PEER (release builds, under
+              quiet.sh); GROUPS=a,b chooses them
       bad     wrong key shares in either direction, and the alert which answers them
       random  SEED COUNT: random `curves` lines against random s_client lists
 """
@@ -367,6 +369,42 @@ def quic():
         proxy.child.kill()
 
 
+def busy(pid):
+    return sum(int(open(f"/proc/{pid}/task/{t}/schedstat").read().split()[0]) for t in os.listdir(f"/proc/{pid}/task"))
+
+
+def cost():
+    count = int(sys.argv[4]) if len(sys.argv) > 4 else 2000
+    for group in os.environ.get("GROUPS", "X25519,X25519MLKEM768,P-256,MLKEM768,SecP256r1MLKEM768").split(","):
+        for side in ("server", "client"):
+            server_binary, client_binary = (BINARY, os.environ["PEER"]) if side == "server" else (os.environ["PEER"], BINARY)
+            ports, config = server_config({"f": f"curves {group}"})
+            config = config.replace("global\n", "global\n  nbthread 1\n", 1).replace("log global", "no log")
+            server_side = Haproxy(server_binary, config, "s")
+            front = free_port()
+            config = DEFAULTS.replace("global\n", "global\n  nbthread 1\n", 1).replace("log global", "no log") + \
+                f"listen c\n  bind 127.0.0.1:{front}\n  option http-server-close\n" \
+                f"  server s 127.0.0.1:{ports['f']} ssl verify none no-ssl-reuse curves {group}\n"
+            client_side = Haproxy(client_binary, config, "c")
+            measured = (server_side if side == "server" else client_side).child.pid
+            with socket.create_connection(("127.0.0.1", front)) as connection:
+                def request():
+                    connection.sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+                    data = b""
+                    while b"\r\n\r\n" not in data:
+                        data += connection.recv(65536)
+                    assert b" 200 " in data, data
+                for _ in range(50):
+                    request()
+                began = busy(measured)
+                for _ in range(count):
+                    request()
+                print(f"{group:20} {side}: {(busy(measured) - began) / count / 1000:.0f} us")
+            for proxy in (server_side, client_side):
+                proxy.child.kill()
+                proxy.child.wait()
+
+
 def key_share(message, client, edit):
     """The hello with the content of the key shares replaced by `edit`(group, share)."""
     total_at, found = extensions(message, client)
@@ -504,4 +542,4 @@ def bad():
         served.kill()
 
 
-{"server": server, "client": client, "peer": peer, "bad": bad, "random": rand, "quic": quic}[MODE]()
+{"server": server, "client": client, "peer": peer, "bad": bad, "random": rand, "quic": quic, "cost": cost}[MODE]()
