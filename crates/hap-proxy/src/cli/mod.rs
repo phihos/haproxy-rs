@@ -289,7 +289,7 @@ async fn serve(
                         Reply::Dump(mut dump) => loop {
                             let mut part = Vec::new();
                             let more = {
-                                let _warned = crate::watchdog::Command::new();
+                                let _warned = crate::watchdog::Command::new(&[]);
                                 dump.next(&mut part)
                             };
                             if !more {

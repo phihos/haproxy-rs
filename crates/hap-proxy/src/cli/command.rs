@@ -350,7 +350,7 @@ impl Client {
             _ => {}
         }
         self.shared.tainted.fetch_or(mark, Ordering::Relaxed);
-        let _warned = crate::watchdog::Command::new();
+        let _warned = crate::watchdog::Command::new(command.words);
         let _pieces = made_in_pieces(command.words).then(crate::watchdog::InPieces::new);
         (command.run)(self, &args).unwrap_or_else(|stop| stop)
     }

@@ -153,8 +153,12 @@ fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Opti
             "             exec_ctx: act kwl starting with 'lua.{name}'"
         );
     }
-    if slot.command.load(Ordering::Relaxed) {
-        out.push_str("             exec_ctx: applet '<CLI>'\n");
+    // Where C's list of the command was registered, which is only known
+    // here of the list `debug.c` has.
+    match slot.command.load(Ordering::Relaxed) {
+        0 => {}
+        1 => out.push_str("             exec_ctx: applet '<CLI>'\n"),
+        _ => out.push_str("             exec_ctx: ctx registered at debug.c:3316\n"),
     }
     let stream = slot.stream.load(Ordering::Relaxed);
     let stream = (stream != 0)

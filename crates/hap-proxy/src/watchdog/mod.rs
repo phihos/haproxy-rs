@@ -53,8 +53,8 @@ struct Slot {
     lua_shared: AtomicBool,
     /// It is at what C does a buffer at a time, see [`InPieces`].
     pieces: AtomicBool,
-    /// A command of the command line keeps it.
-    command: AtomicBool,
+    /// A command of the command line keeps it: 2 for one of `debug.c`'s list.
+    command: AtomicU8,
     /// It waits for events.
     parked: AtomicBool,
     /// What it had run when it was last seen to wait or to have gone on: the
@@ -452,14 +452,17 @@ pub(crate) fn excuse() {
 pub(crate) struct Command(());
 
 impl Command {
-    pub(crate) fn new() -> Command {
-        own(|slot| slot.command.store(true, Ordering::Relaxed));
+    /// For the command of `words`.
+    pub(crate) fn new(words: &[&str]) -> Command {
+        // `debug.c`'s `cli_kws`.
+        let debug = matches!(words, ["debug", ..] | ["show", "dev" | "libs" | "threads"]);
+        own(|slot| slot.command.store(1 + u8::from(debug), Ordering::Relaxed));
         Command(())
     }
 }
 
 impl Drop for Command {
     fn drop(&mut self) {
-        own(|slot| slot.command.store(false, Ordering::Relaxed));
+        own(|slot| slot.command.store(0, Ordering::Relaxed));
     }
 }
