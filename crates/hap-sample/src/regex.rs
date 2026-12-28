@@ -376,11 +376,13 @@ impl Regex {
             return self.linear(not_bol)?.captures(text);
         };
         let verified = program.may_give_up(text.len());
+        // The linear program says quickest that there is no match. Where there
+        // is one the other finds its captures sooner.
         if !verified
-            && !self.own_captures
             && let Some(linear) = self.warmed(not_bol)
+            && !linear.is_match(text)
         {
-            return linear.captures(text);
+            return None;
         }
         if let Some(found) = program.try_find(text, not_bol, backtrack::budget(text.len())) {
             return found.map(|found| captured(&found));

@@ -2,6 +2,8 @@
 //! the state to come back to; frames are made where the library makes them,
 //! so that the limits end a match where they do there.
 
+use std::cell::Cell;
+
 use super::super::parse::Newline;
 use super::grapheme::{self, Break};
 use super::script;
@@ -181,6 +183,21 @@ enum Step {
     Go,
     Return(Rrc),
     Done,
+}
+
+/// What a search needs for going back, kept by each thread for the next one:
+/// most searches take the same little.
+#[derive(Default)]
+struct Scratch {
+    frames: Vec<Frame>,
+    trail: Vec<(u32, (usize, usize))>,
+}
+
+/// The longest lists which are kept.
+const MOST_KEPT: usize = 256;
+
+thread_local! {
+    static SCRATCH: Cell<Scratch> = Cell::default();
 }
 
 struct Machine<'a> {
@@ -1689,6 +1706,7 @@ impl Program {
         // As the library lays its frames out.
         let frame = 128 + 16 * u64::from(self.groups);
         let groups = vec![UNSET; self.groups as usize + 1];
+        let Scratch { frames, trail } = SCRATCH.take();
         let mut machine = Machine {
             program: self,
             subject,
@@ -1703,9 +1721,9 @@ impl Program {
                 top: 0,
                 depth: 0,
             },
-            frames: Vec::new(),
+            frames,
             groups,
-            trail: Vec::new(),
+            trail,
             accepted: Accepted {
                 groups: Vec::new(),
                 top: 0,
@@ -1723,7 +1741,14 @@ impl Program {
             ignore_skip_args: 0,
             end: subject.len(),
         };
-        match machine.search() {
+        let outcome = machine.search();
+        let (mut frames, mut trail) = (machine.frames, machine.trail);
+        if frames.capacity() <= MOST_KEPT && trail.capacity() <= MOST_KEPT {
+            frames.clear();
+            trail.clear();
+            SCRATCH.set(Scratch { frames, trail });
+        }
+        match outcome {
             Ok(Some(_)) => {}
             _ if machine.spent => return None,
             _ => return Some(None),
