@@ -12,8 +12,10 @@
 
 use std::io::{self, IoSlice, IoSliceMut};
 use std::os::fd::{AsRawFd, RawFd};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll, ready};
+use std::time::Instant;
 
 use nix::errno::Errno;
 use nix::sys::socket::sockopt::{TcpTlsRx, TcpTlsTx, TcpUlp, TlsCryptoInfo};
@@ -62,6 +64,39 @@ impl KeyLog for Traffic {
         if self.inner.will_log(label) {
             self.inner.log(label, client_random, secret);
         }
+    }
+}
+
+/// `tune.ssl.keyupdate-rate-limit`: the key updates a second which a peer may
+/// send; 0 is no limit.
+static KEY_UPDATES: AtomicU32 = AtomicU32::new(100);
+
+pub fn limit_key_updates(rate: u32) {
+    KEY_UPDATES.store(rate, Ordering::Relaxed);
+}
+
+/// What is left of a connection's allowance of key updates.
+/// C: ssl_sock_keyupdate_ratelimit()
+#[derive(Debug)]
+struct Allowance {
+    tokens: u32,
+    since: Instant,
+}
+
+impl Allowance {
+    fn take(&mut self, rate: u32, now: Instant) -> bool {
+        if rate == 0 {
+            return true;
+        }
+        let elapsed = now.saturating_duration_since(self.since).as_millis();
+        let refill = u32::try_from(elapsed * u128::from(rate) / 1000).unwrap_or(u32::MAX);
+        if refill > 0 {
+            self.tokens = self.tokens.saturating_add(refill).min(rate);
+            self.since = now;
+        }
+        let taken = self.tokens > 0;
+        self.tokens = self.tokens.saturating_sub(1);
+        taken
     }
 }
 
@@ -264,11 +299,13 @@ pub(super) struct Records {
     eof: bool,
     closing: bool,
     failed: bool,
-    /// The peer has asked for a key update, which goes before what is written
-    /// next.
-    update: bool,
+    /// The key updates the peer has asked for, which go before what is
+    /// written next: none while only a splice writes, as with C, whose
+    /// library sends them when it writes.
+    update: u32,
     /// What has arrived of a record which is not data.
     control: Vec<u8>,
+    allowance: Allowance,
 }
 
 /// An error of the TLS layer, as an I/O error.
@@ -286,8 +323,12 @@ impl Records {
             eof: false,
             closing: false,
             failed: false,
-            update: false,
+            update: 0,
             control: Vec::new(),
+            allowance: Allowance {
+                tokens: KEY_UPDATES.load(Ordering::Relaxed),
+                since: Instant::now(),
+            },
         }
     }
 
@@ -471,31 +512,35 @@ impl Records {
             let error = rustls::Error::General("bad key update".into());
             return Err(self.fail(socket, AlertDescription::IllegalParameter, error));
         };
+        let rate = KEY_UPDATES.load(Ordering::Relaxed);
+        if !self.allowance.take(rate, Instant::now()) {
+            // Killed, without a word to the peer.
+            self.failed = true;
+            return Err(broken(rustls::Error::General(
+                "too many key updates".into(),
+            )));
+        }
         if !self.update_keys(socket, false) {
             let error = rustls::Error::General("key update".into());
             return Err(self.fail(socket, AlertDescription::InternalError, error));
         }
-        if requested == 1 {
-            self.update = true;
-            self.send_update(socket)?;
-        }
+        self.update = self.update.saturating_add(u32::from(requested));
         Ok(())
     }
 
-    /// The key update the peer has asked for, if it goes out now.
+    /// The key updates the peer has asked for, as far as they go out now.
     fn send_update(&mut self, socket: &Socket) -> io::Result<()> {
-        if !self.update {
-            return Ok(());
-        }
-        match send_record(socket.as_raw_fd(), 22, &[24, 0, 0, 1, 0]) {
-            Ok(_) => {}
-            Err(Errno::EAGAIN) => return Ok(()),
-            Err(error) => return Err(io::Error::from(error)),
-        }
-        self.update = false;
-        if !self.update_keys(socket, true) {
-            self.failed = true;
-            return Err(broken(rustls::Error::General("key update".into())));
+        while self.update > 0 {
+            match send_record(socket.as_raw_fd(), 22, &[24, 0, 0, 1, 0]) {
+                Ok(_) => {}
+                Err(Errno::EAGAIN) => break,
+                Err(error) => return Err(io::Error::from(error)),
+            }
+            self.update -= 1;
+            if !self.update_keys(socket, true) {
+                self.failed = true;
+                return Err(broken(rustls::Error::General("key update".into())));
+            }
         }
         Ok(())
     }
@@ -561,7 +606,6 @@ impl Records {
         io: &AsyncFd<Socket>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        let _ = self.send_update(io.get_ref());
         loop {
             if self.failed {
                 return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
@@ -597,7 +641,7 @@ impl Records {
             let mut guard = ready!(io.poll_write_ready(cx))?;
             let sent = guard.try_io(|io| {
                 self.send_update(io.get_ref())?;
-                if self.update {
+                if self.update > 0 {
                     return Err(io::ErrorKind::WouldBlock.into());
                 }
                 io.get_ref().send_with_flags(data, flags)
@@ -657,7 +701,22 @@ fn send_record(socket: RawFd, kind: u8, data: &[u8]) -> Result<usize, Errno> {
 
 #[cfg(test)]
 mod tests {
-    use super::Frame;
+    use super::{Allowance, Frame};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn key_updates_refill_with_time() {
+        let start = Instant::now();
+        let mut allowance = Allowance {
+            tokens: 2,
+            since: start,
+        };
+        assert!(allowance.take(2, start) && allowance.take(2, start));
+        assert!(!allowance.take(2, start));
+        assert!(allowance.take(2, start + Duration::from_millis(600)));
+        assert!(!allowance.take(2, start + Duration::from_millis(600)));
+        assert!(allowance.take(0, start));
+    }
 
     #[test]
     fn frame_follows_records_split_anywhere() {

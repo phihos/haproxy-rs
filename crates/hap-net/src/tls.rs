@@ -27,6 +27,7 @@ use tokio::sync::Notify;
 use crate::meter;
 
 pub(crate) mod kernel;
+pub use kernel::limit_key_updates;
 /// The most plaintext one write turns into records.
 const PIECE: usize = 32 * 1024;
 /// How much of a client's first bytes is kept to tell what it spoke.

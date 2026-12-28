@@ -225,6 +225,7 @@ fn line(
         .filter(|&n| n > 0)
         .min()
         .unwrap_or(0);
+    hap_net::limit_key_updates(ssl.keyupdate_rate_limit);
     let spec = LineSpec {
         instances,
         names: &tls.sni,

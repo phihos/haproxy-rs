@@ -216,6 +216,7 @@ fn client(
         .filter(|&n| n > 0)
         .min()
         .unwrap_or(0);
+    hap_net::limit_key_updates(global.ssl.keyupdate_rate_limit);
     Client::new(ServerSpec {
         tls12,
         tls13,

@@ -51,6 +51,9 @@ pub use sys::{
     error_text, first_line_left_enotty, lines_written, md5sig_works, trim_heap, write_line,
 };
 pub use takeover::{OldSockets, send_sockets};
-pub use tls::{Choice, Completion, EarlyData, Ended, HandshakeError, Outcome, Transcript, Without};
+pub use tls::{
+    Choice, Completion, EarlyData, Ended, HandshakeError, Outcome, Transcript, Without,
+    limit_key_updates,
+};
 pub use transport::{ClientOptions, Detached, ResetDropped, Transport};
 pub use udp::{Datagrams, Received, segmented_bytes};
