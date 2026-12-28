@@ -13,6 +13,8 @@ struct Stream {
     unix: bool,
     /// The server's source was never filled in.
     unfilled: bool,
+    /// The line is a session's, which has no stream.
+    sessionless: bool,
     captures: Vec<Option<Vec<u8>>>,
 }
 
@@ -33,12 +35,21 @@ impl Default for Stream {
             early: false,
             unix: false,
             unfilled: false,
+            sessionless: false,
             captures: Vec::new(),
         }
     }
 }
 
 impl Context for Stream {
+    fn without_stream(&self) -> bool {
+        self.sessionless
+    }
+
+    fn as_log(&mut self) -> Option<&mut dyn LogContext> {
+        Some(self)
+    }
+
     fn client(&self) -> Addresses {
         Addresses {
             source: "10.0.0.1:4660".parse().ok(),
@@ -176,6 +187,19 @@ fn unfilled_addresses() {
         // a log line writes `-` for what a mandatory field leaves empty
         ":0 192.168.1.2:8080"
     );
+}
+
+#[test]
+fn a_line_without_a_stream() {
+    let text = "%[txn.timer.total] %[bc_be_queue] %[fc.timer.handshake]";
+    let mut session = Stream {
+        sessionless: true,
+        ..Stream::default()
+    };
+    // only the handshake is the session's to tell
+    let line = render(text, &mut session, 1024);
+    assert_eq!(line, "  2");
+    assert_ne!(render(text, &mut Stream::default(), 1024), line);
 }
 
 #[test]
