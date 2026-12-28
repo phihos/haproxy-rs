@@ -139,7 +139,7 @@ impl Server {
                     stream.session.thread,
                     most,
                     reader.into_inner().unsplit(writer),
-                    *lease,
+                    lease,
                 );
             }
             Server::H2(handle) => {

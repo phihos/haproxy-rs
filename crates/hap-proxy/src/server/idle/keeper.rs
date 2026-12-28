@@ -79,7 +79,9 @@ impl Wake for Bell {
 
 struct Held {
     transport: Transport,
-    lease: Lease,
+    /// Boxed from when the connection is made until it is closed, so that
+    /// putting it away and taking it does not copy it.
+    lease: Box<Lease>,
     /// Its name in the server's lists.
     id: u64,
 }
@@ -166,7 +168,7 @@ impl Ticket {
     }
 
     /// Puts the connection listed as `id` into the place, and listens to it.
-    pub(super) fn hold(place: Holding, transport: Transport, lease: Lease, id: u64) {
+    pub(super) fn hold(place: Holding, transport: Transport, lease: Box<Lease>, id: u64) {
         let gone = TABLE.with_borrow_mut(|table| {
             let table = table.as_mut()?;
             let slot = &mut table.slots[place.0.at];
@@ -194,7 +196,7 @@ impl Ticket {
 
     /// Takes the connection if it is of this thread: `Ok(None)` if it has
     /// ended. The ticket is given back where another thread has it.
-    pub(super) fn take_here(mut self) -> Result<Option<(Transport, Lease)>, Ticket> {
+    pub(super) fn take_here(mut self) -> Result<Option<(Transport, Box<Lease>)>, Ticket> {
         let held = TABLE.with_borrow_mut(|table| {
             let table = table
                 .as_mut()

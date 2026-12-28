@@ -4,6 +4,11 @@
 /// `value` in decimal at the end of `room`, with zeros in front up to `width`
 /// digits. Without `core::fmt`, for what every log line and address writes.
 pub fn decimal(room: &mut [u8; 20], value: u64, width: usize) -> &str {
+    std::str::from_utf8(digits(room, value, width)).expect("digits")
+}
+
+/// [`decimal`] for who only wants the bytes.
+pub fn digits(room: &mut [u8; 20], value: u64, width: usize) -> &[u8] {
     let mut rest = value;
     let mut at = room.len();
     while at > 0 {
@@ -14,7 +19,7 @@ pub fn decimal(room: &mut [u8; 20], value: u64, width: usize) -> &str {
             break;
         }
     }
-    std::str::from_utf8(&room[at..]).expect("digits")
+    &room[at..]
 }
 
 /// `isspace()` of the C locale.

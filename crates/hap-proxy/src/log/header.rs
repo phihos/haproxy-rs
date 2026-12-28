@@ -73,6 +73,26 @@ fn iso(out: &mut Vec<u8>, date: &Clock) {
     );
 }
 
+/// `value` in at least `width` digits, filled up with `fill`. Once or more for
+/// every line: without the formatter.
+fn number(out: &mut Vec<u8>, value: u32, width: usize, fill: u8) {
+    let mut room = [0; 10];
+    let mut at = room.len();
+    let mut rest = value;
+    loop {
+        at -= 1;
+        room[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    for _ in room.len() - at..width {
+        out.push(fill);
+    }
+    out.extend_from_slice(&room[at..]);
+}
+
 fn month_name(month: u32) -> &'static str {
     MONTHS.get(month as usize).copied().unwrap_or("Jan")
 }
@@ -100,15 +120,14 @@ fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
     }
     let local = (date.local)(date.seconds);
     let tm = &local.tm;
-    let _ = write!(
-        out,
-        "{} {:2} {:02}:{:02}:{:02} ",
-        month_name(tm.month),
-        tm.day,
-        tm.hour,
-        tm.minute,
-        tm.second
-    );
+    out.extend_from_slice(month_name(tm.month).as_bytes());
+    out.push(b' ');
+    number(out, tm.day, 2, b' ');
+    for (before, value) in [(b' ', tm.hour), (b':', tm.minute), (b':', tm.second)] {
+        out.push(before);
+        number(out, value, 2, b'0');
+    }
+    out.push(b' ');
 }
 
 /// The date of RFC 5424, from the date of the message if it has one.
@@ -163,10 +182,14 @@ pub(crate) fn build(
     let priority = u32::from(facility) * 8 + u32::from(level);
     match format {
         WireFormat::Local | WireFormat::Rfc3164 | WireFormat::Rfc5424 | WireFormat::Priority => {
-            let _ = write!(out, "<{priority}>");
+            out.push(b'<');
+            number(out, priority, 1, b'0');
+            out.push(b'>');
         }
         WireFormat::Timed | WireFormat::Short => {
-            let _ = write!(out, "<{level}>");
+            out.push(b'<');
+            number(out, level.into(), 1, b'0');
+            out.push(b'>');
         }
         WireFormat::Iso | WireFormat::Raw | WireFormat::Unset => {}
     }

@@ -159,7 +159,7 @@ pub fn release(
     thread: ThreadInfo,
     most: i32,
     transport: Transport,
-    lease: Lease,
+    lease: Box<Lease>,
 ) {
     if lease.private {
         private.keep(shared, thread, most, transport, lease);

@@ -618,7 +618,8 @@ impl Logs {
             }
             return;
         }
-        let mut line = Vec::new();
+        // Room for the header too, so that the line is allocated once.
+        let mut line = Vec::with_capacity(message.len() + 128);
         header::build(&mut line, logger.format, priority, meta, &clock);
         line.extend_from_slice(message);
         line.truncate((logger.max_len as usize).saturating_sub(1));

@@ -211,7 +211,7 @@ pub(crate) struct Claim {
 
 /// What the task of an idle connection answers with.
 pub(crate) enum Handed {
-    Moved(Box<(Detached, Lease)>),
+    Moved(Box<(Detached, Box<Lease>)>),
     /// A multiplexed one, with all it knows.
     Multiplexed(Box<Parked>),
     /// One to an SPOE agent.
@@ -588,10 +588,10 @@ async fn claim(place: Place, entry: Entry, thread: usize) -> Option<Taken> {
 }
 
 /// The server may have closed it before that has been seen.
-fn quiet(mut transport: Transport, lease: Lease) -> Option<Taken> {
+fn quiet(mut transport: Transport, lease: Box<Lease>) -> Option<Taken> {
     transport
         .is_quiet()
-        .then_some(Taken::Single(transport, Box::new(lease)))
+        .then_some(Taken::Single(transport, lease))
 }
 /// A shared connection for `key`, if there is one to be had. `low` is the
 /// server's `pool-low-conn`.
@@ -808,7 +808,7 @@ impl Private {
         thread: ThreadInfo,
         most: i32,
         transport: Transport,
-        lease: Lease,
+        mut lease: Box<Lease>,
     ) {
         let mut owned = self.0.borrow_mut();
         owned.shared = Some(shared.clone());
@@ -818,7 +818,6 @@ impl Private {
             return;
         }
         let place = lease.place;
-        let mut lease = lease;
         let order = lease.order;
         let ticket = Ticket::reserve(thread.index);
         let holding = ticket.place();
@@ -854,7 +853,13 @@ impl Drop for Owned {
 
 /// Keeps a connection whose exchange is over for any session, if its server
 /// wants it; else it is closed (`srv_add_to_idle_list`).
-pub fn keep(shared: &Arc<Shared>, thread: ThreadInfo, transport: Transport, mut lease: Lease) {
+pub fn keep(
+    shared: &Arc<Shared>,
+    thread: ThreadInfo,
+    transport: Transport,
+    lease: impl Into<Box<Lease>>,
+) {
+    let mut lease = lease.into();
     // A connection which has carried an exchange before goes among the safe.
     let safe = lease.served;
     lease.served = true;

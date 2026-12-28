@@ -56,7 +56,9 @@ pub(super) fn c_str(text: &[u8]) -> &[u8] {
 impl Line {
     pub fn new(size: usize, options: u32) -> Line {
         Line {
-            out: Vec::new(),
+            // What most lines and values stay under, so that they do not grow
+            // a few bytes at a time.
+            out: Vec::with_capacity(size.min(256)),
             size: size.max(1),
             options,
             typecast: Typecast::Same,
@@ -352,9 +354,9 @@ impl Line {
             return self.encoded_int(value);
         }
         let mut room = [0; 20];
-        let digits = number::decimal(&mut room, value.unsigned_abs(), 1);
+        let digits = number::digits(&mut room, value.unsigned_abs(), 1);
         let sign: &[u8] = if value < 0 { b"-" } else { b"" };
-        self.decimal(sign, digits.as_bytes())
+        self.decimal(sign, digits)
     }
 
     /// `lf_int` with the value padded to three digits (`utoa_pad`).
@@ -363,8 +365,8 @@ impl Line {
             return self.encoded_int(i64::from(value));
         }
         let mut room = [0; 20];
-        let digits = number::decimal(&mut room, value.into(), 3);
-        self.decimal(b"", digits.as_bytes())
+        let digits = number::digits(&mut room, value.into(), 3);
+        self.decimal(b"", digits)
     }
 
     /// A value C prints into a scratch buffer first and only if it fits.
