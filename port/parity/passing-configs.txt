@@ -728,6 +728,7 @@ port/configs/tcp-rules-inherit.cfg
 port/configs/tcp-rules-upgrade.cfg
 port/configs/tcp-rules-warnings.cfg
 port/configs/time-units-followed.cfg
+port/configs/tls-groups-mlkem.cfg
 port/configs/too-many-words.cfg
 port/configs/trace-dt-verbosity.cfg
 port/configs/tune-h2-errors.cfg
