@@ -253,7 +253,11 @@ fn reset_line(t: &Tracing, conn: &Conn, sid: u32, code: u32) {
         } else {
             0
         };
-        let _ = write!(line, ",{},0x0) h2s={id:#x}({sid})", state_name(conn.phase));
+        let _ = write!(line, ",{},0x0) h2s={id:#x}({sid})", match conn.phase {
+                // The frame is still being taken.
+                Phase::Open => "FRP",
+                phase => state_name(phase),
+            });
     });
 }
 
@@ -1179,7 +1183,10 @@ pub(crate) const ES_FLAG_SET_ON_OUTGOING_FRAME_8957: Site = Site::proto(
     "ES flag set on outgoing frame",
 );
 
-const RECEIVED_RST_STREAM: Site = Site::state("src/mux_h2.c:3649", u64::MAX, "");
+const RECEIVED_RST_STREAM: Site = Site {
+    function: Some("h2c_handle_rst_stream"),
+    ..Site::state("src/mux_h2.c:3648", u64::MAX, "")
+};
 
 /// The line of a frame of type `ft` which is about to be taken.
 pub(crate) fn receiving(ft: u8) -> Option<&'static Site> {

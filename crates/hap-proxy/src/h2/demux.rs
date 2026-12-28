@@ -956,7 +956,8 @@ impl Demux {
             s.unparsed =
                 s.state < State::Error && s.rx.length != 0 && (!s.settled || s.rx.length > room);
             if s.unparsed {
-                let left = s.rx.length;
+                conn.trace(&h2t::WAITING_FOR_ROOM_IN_H2C_RXBUF, None);
+                let left = conn.streams.get(&sid).map_or(0, |s| s.rx.length);
                 self.count_pass(conn, h2::HEADERS_RECEIVED, (arrived, left));
                 return Step::Wait;
             }
