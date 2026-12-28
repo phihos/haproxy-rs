@@ -126,6 +126,20 @@ There `get_stats` and `set_maint` crash C, so probe one expression per `-c` run.
 - Redirect a probe to a file: piped through `grep` while `timeout` ends the process, `core.Alert` lines can be lost.
 - `timeout N haproxy & p=$!` gives the pid of `timeout`: for `/proc/$p/status` start haproxy alone.
 
+## What a script sees before the threads run
+
+The same method does different things in the body of a `lua-load` file (nothing resolved or counted yet), in the
+parse function of `register_filter` (configuration checked, limits not yet computed) and in `register_init`. Probe
+all three, and `lua-load-per-thread`, whose parse function runs again as each thread starts:
+
+- Print each call with `io.stdout:write` and `flush` under `pcall`, so that the order against C's messages shows,
+  and end with `show servers state` after the start: several changes show only there.
+- `lua-load` must come after the proxies (a second `global` section), or `core.backends` is empty.
+- A method which ends C by a signal ends the run: take it out of the probe by name and go on.
+- Nothing reaches a `log` target while the configuration is checked, so compare a UDP logger too, and
+  `show startup-logs` for what was said.
+- A state file is applied after the scripts and before a filter's parse function: run the probe with one.
+
 ## Start-up, CLI streams and CPU
 
 - What `register_init` sees differs from what a load sees: give the configuration a listener or a stats socket, run
