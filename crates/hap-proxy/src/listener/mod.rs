@@ -24,7 +24,7 @@ use hap_net::{
 use tokio::sync::watch;
 use tokio::task::{spawn_local, yield_now};
 
-use crate::watchdog::watched;
+use crate::watchdog::{watched, watched_in_place};
 use tokio::time::{Instant, sleep};
 
 use crate::runtime::counters::{LIMITED_BY_RATE, LIMITED_BY_ROOM};
@@ -770,7 +770,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 rcvd_proxy: false,
                 attach: None,
             };
-            spawn_local(watched(async move {
+            spawn_local(watched_in_place(|| async move {
                 let mut run = pin!(session::run(shared, session, bind, transport));
                 // As far as it goes without waiting, which is past the
                 // rules and, without a handshake, past its counting.

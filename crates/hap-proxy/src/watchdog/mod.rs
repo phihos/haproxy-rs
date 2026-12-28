@@ -292,15 +292,21 @@ pub(crate) struct Moving<F> {
 }
 
 /// Counts the polls of `task`, which stays on the calling thread.
-///
-/// Inlined so that a task is built where it is going to stay: the future of a
-/// connection is large and was copied twice on its way there.
-#[inline(always)]
 pub(crate) fn watched<F: Future>(task: F) -> Moving<F> {
+    watched_in_place(|| task)
+}
+
+/// [`watched`] for a large future: what `make` returns is written where it is
+/// going to stay. That spares two copies of the whole of it where `make`
+/// returns an `async` block, which only stores what it has taken along: the
+/// future of an `async fn` is still made elsewhere and moved.
+#[inline(always)]
+pub(crate) fn watched_in_place<F: Future>(make: impl FnOnce() -> F) -> Moving<F> {
+    let slot = Box::new_uninit();
     Moving {
         slot: OWN.with(|own| own.get().cloned()),
         queue: crate::h2::load::runnable(),
-        task: Box::pin(task),
+        task: Box::into_pin(Box::write(slot, make())),
     }
 }
 

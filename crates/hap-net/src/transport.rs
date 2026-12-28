@@ -349,6 +349,13 @@ impl Transport {
             let read = tls.try_read(self.io.get_ref(), &mut [0]);
             return matches!(read, Err(e) if e.kind() == io::ErrorKind::WouldBlock);
         }
+        // Nothing to ask the system while the runtime has heard nothing of the
+        // socket since what was there has been read. The waker is one nobody
+        // waits on: whoever reads next leaves its own.
+        let mut unheard = Context::from_waker(std::task::Waker::noop());
+        if self.io.poll_read_ready(&mut unheard).is_pending() {
+            return true;
+        }
         let mut byte = [std::mem::MaybeUninit::uninit()];
         matches!(
             self.socket().peek(&mut byte),
