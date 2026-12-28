@@ -345,6 +345,11 @@ impl Mux {
         self.write_as(id, data, fin, Kind::Raw)
     }
 
+    /// Whether something of `id` was taken and has not left yet.
+    pub fn pending(&self, id: u64) -> bool {
+        self.unsent(id) != 0
+    }
+
     /// [`Self::write`] for the frame which holds the head of a message: a new
     /// buffer for it is a small one if it fits (`h3_resp_headers_send()`), so
     /// that many responses fit the congestion window.

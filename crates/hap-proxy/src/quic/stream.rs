@@ -400,7 +400,15 @@ impl H3Response<'_> {
         let frame = if hq {
             Vec::new()
         } else {
-            match h3::response_head(message, self.sending.max_headers, self.sending.room, false) {
+            // Behind an interim response which has not left, C writes the
+            // length of the frame as four bytes.
+            let pending = self.link.borrow_mut().quic.streams().pending(self.id);
+            match h3::response_head(
+                message,
+                self.sending.max_headers,
+                self.sending.room,
+                pending,
+            ) {
                 Ok(frame) => frame,
                 Err(_) => return Err(self.unwritable()),
             }
