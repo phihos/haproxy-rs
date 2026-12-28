@@ -6,15 +6,23 @@ A case is a dict: send (bytes, floats to sleep, "SHUT", "CLOSE", "RESET"), serve
 ("send", bytes), ("sleep", s), "drain", "close", "reset"), rules, tc and ts (timeout client and server), wait (seconds
 after the last step), base (a whole configuration), extra (more sections), second ((delay, bytes) of another client),
 cli ((delay, command) on the stats socket)."""
-import json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import itertools, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 REF = "/home/user/upstream/ref/haproxy"
 OURS = os.path.abspath(os.environ.get("OURS", "target/debug/haproxy"))
 
+# Ports below the ephemeral ones, handed out in turn: a port which the system chooses is free only until the next
+# socket asks, and with `SO_REUSEPORT` two proxies share it without a word.
+NEXT_PORT = itertools.count(10000 + os.getpid() * 131 % 20000)
+
 def port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
+    while True:
+        p = 10000 + (next(NEXT_PORT) - 10000) % 22000
+        with socket.socket() as s:
+            try: s.bind(("127.0.0.1", p))
+            except OSError: continue
+        return p
 
 class Server:
     """script: list of 'head' (read head), ('send',bytes), ('sleep',s), 'close', 'reset', 'drain'"""
@@ -92,7 +100,7 @@ def run(binary, case):
         t0[0] = server.t0 = time.monotonic()
         closed = []
         def reader():
-            got = b""
+            got = b""; frames = b""
             c.settimeout(0.05)
             while not stop and not closed:
                 try: d = c.recv(65536)
@@ -102,6 +110,17 @@ def run(binary, case):
                     return
                 if not d:
                     events.append((time.monotonic() - t0[0], "CLIENT eof")); return
+                if case.get("h2"):
+                    # One event for each frame which says something; how the bytes were read does not count.
+                    frames += d
+                    while len(frames) >= 9 and len(frames) >= 9 + int.from_bytes(frames[:3], "big"):
+                        n, kind, flags, sid = int.from_bytes(frames[:3], "big"), frames[3], frames[4], frames[5:9]
+                        body, frames = frames[9:9 + n], frames[9 + n:]
+                        if kind in (4, 6, 8): continue
+                        what = {0: "DATA", 1: "HEADERS", 3: "RST", 7: "GOAWAY"}.get(kind, str(kind))
+                        more = (body[:1].hex() if kind == 1 else "%d" % n if kind == 0 else body[:4].hex() if kind == 3 else body[4:8].hex())
+                        events.append((time.monotonic() - t0[0], "CLIENT %s %d %x %s" % (what, sid[-1], flags, more)))
+                    continue
                 d = re.sub(rb"(date|Date): [^\r]*\r\n", b"", d)
                 events.append((time.monotonic() - t0[0], "CLIENT " + repr(d[:200])))
         rt = threading.Thread(target=reader, daemon=True); rt.start()

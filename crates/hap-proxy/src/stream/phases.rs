@@ -838,7 +838,10 @@ async fn stream_wait<'a, C: Client>(
         () = timer => return Ok(Woken::Turn),
     };
     stream.body_sizes[0] = request.body_size();
-    stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
+    // What one read brought with a fault behind it is not counted.
+    if !matches!(received, Err(RequestError::Invalid(_))) {
+        stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
+    }
     match received {
         Ok(()) => {
             *client_deadline = None;
@@ -989,7 +992,10 @@ async fn hold_request<'a, C: Client>(
                 };
                 stream.body_sizes[0] = request.body_size();
                 stream.hardening[0] = Some(request.hardening());
-                stream.record.bytes_in += log::payload(&stream.request).saturating_sub(held);
+                if !matches!(received, Err(RequestError::Invalid(_))) {
+                    stream.record.bytes_in +=
+                        log::payload(&stream.request).saturating_sub(held);
+                }
                 match received {
                     Ok(()) => {}
                     Err(RequestError::TimedOut) if no_fail => break,
