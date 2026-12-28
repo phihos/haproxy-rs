@@ -33,7 +33,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::failure::retried_status;
-use super::{Progress, ResponseError, Stage};
+use super::{rest_of_chunk, Progress, ResponseError, Stage};
 
 /// Waits for what a filter of the response may be asked again for: the server's bytes or end, the request
 /// being through, or its time. True if the server's time has run out.
@@ -466,6 +466,17 @@ pub(super) async fn receive_response<'r>(
         let asks_again = std::mem::take(&mut made_room) && !closed && !source.is_done();
         reads_on = asks_again;
         let room = if asks_again { 0 } else { room };
+        // What of the chunk under way C passes on without parsing it, once
+        // part of it has gone from one connection of HTTP/1 to the other.
+        let unparsed = if progress.head_sent.get()
+            && shared.global.tune.fast_forward
+            && filters.is_none()
+            && !client.multiplexed()
+        {
+            source.announced()
+        } else {
+            0
+        };
         let parsed = source.parse(&mut stream.response, room, record);
         if stream.response.used() > before || source.is_done() && !was_done {
             progress.server_read();
@@ -474,6 +485,14 @@ pub(super) async fn receive_response<'r>(
         stream.hardening[1] = Some(source.hardening_report());
         if parsed.is_err() && source.counts_refused() {
             stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
+        }
+        if parsed.is_err() && unparsed != 0 {
+            let mut data = rest_of_chunk(&mut stream.response, unparsed);
+            if !data.is_empty() {
+                stream.record.bytes_out += log::payload(&data);
+                stream.sent.res_out += log::payload(&data);
+                parked!(client.send(&mut data, 0, client_timeout).await)?;
+            }
         }
         let parsed = parsed.map_err(|()| ResponseError::Invalid)?;
         stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
@@ -864,9 +883,11 @@ pub(super) async fn receive_response<'r>(
                         .map_err(|failed| ResponseError::Filter(failed, Stage::Body))?
                         .map(|given| filters.pace(Direction::Response, given));
                 }
+                // Without fast-forwarding C announces no more of a chunk than
+                // it has in hand.
                 let more = match data_filters {
-                    Some(_) => 0,
-                    None => source.announced(),
+                    None if shared.global.tune.fast_forward => source.announced(),
+                    _ => 0,
                 };
                 went = data_filters.is_some_and(|f| {
                     f.moved(Direction::Response) && !f.sent_end(Direction::Response)

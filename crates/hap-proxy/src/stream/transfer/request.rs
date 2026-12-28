@@ -22,7 +22,7 @@ use tokio::io::{AsyncWriteExt, WriteHalf};
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until};
 
-use super::{Progress, UploadError};
+use super::{rest_of_chunk, Progress, UploadError};
 
 /// Takes what a stream of HTTP/2 has of its request, which the stream has
 /// received although nothing was done with it. Returns the bytes, as logs
@@ -217,11 +217,12 @@ pub(super) async fn send_request(
                 .when(proxies.0, proxies.1, Direction::Request, true),
         )
     };
+    let mut unparsed = 0;
     loop {
         if std::mem::take(&mut due) {
             let more = match filtered {
-                Some(_) => 0,
-                None => client.announced(),
+                None if shared.global.tune.fast_forward => client.announced(),
+                _ => 0,
             };
             loop {
                 let mut given = match filtered {
@@ -396,6 +397,7 @@ pub(super) async fn send_request(
                 Err(error) => Err(error),
             }
         } else if reads {
+            unparsed = client.announced();
             tokio::select! {
                 biased;
                 received = receive(client, &mut message, client_timeout, progress) => received,
@@ -425,6 +427,26 @@ pub(super) async fn send_request(
             }
         };
         progress.client_hardening.set(Some(client.hardening()));
+        // What is left of a chunk, part of which has gone from one connection
+        // of HTTP/1 to the other, C passes on without parsing it: what is
+        // wrong behind it comes too late.
+        if matches!(received, Err(RequestError::Invalid(_)))
+            && shared.global.tune.fast_forward
+            && filtered.is_none()
+            && unparsed != 0
+            && let Sink::H1 {
+                server,
+                writer,
+                exchange,
+                ..
+            } = &mut server
+        {
+            let mut rest = rest_of_chunk(&mut message, unparsed);
+            progress.received.set(progress.received.get() + log::payload(&rest));
+            out.clear();
+            let _ = writer.write(exchange, &mut rest, 0, false, &mut out);
+            forward_to(server, &out, progress, &mut server_reads).await?;
+        }
         received?;
         let got = log::payload(&message).saturating_sub(held);
         progress.received.set(progress.received.get() + got);

@@ -35,6 +35,7 @@ use super::client::{Client, RequestError, SendError};
 use super::phases::Intercept;
 use super::{Outcome, Stream};
 use crate::filters::Failed;
+use hap_http::message::{Block, Message};
 
 /// What stops the response.
 #[derive(Debug)]
@@ -264,6 +265,22 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
             stream.record.queue = stream.elapsed();
         }
     }
+}
+
+/// The first `n` bytes of the data in `message`, to go out as they are: in
+/// the chunk whose size has gone out, with no line end behind it.
+fn rest_of_chunk(message: &mut Message, mut n: u64) -> Message {
+    let mut rest = Message::new(usize::MAX);
+    while n != 0 {
+        let Some(Block::Data(mut data)) = message.pop_front() else {
+            break;
+        };
+        data.truncate(usize::try_from(n).unwrap_or(usize::MAX));
+        n -= data.len() as u64;
+        // There is room for any: the message has no limit.
+        let _ = rest.push(Block::Tunnel(data));
+    }
+    rest
 }
 
 #[cfg(test)]
