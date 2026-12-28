@@ -3,8 +3,8 @@
 
 use hap_http::message::{Block, Message};
 use hap_sample::Direction;
-use std::time::Duration;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::task::{spawn_local, yield_now};
+use tokio::time::{Instant, sleep_until};
 
 use super::Stream;
 use super::client::{Client, Request};
@@ -12,6 +12,13 @@ use super::phases::{self, Intercept, Woken};
 use crate::filters::{self, Facts, Failed, Step, Which};
 use crate::log;
 use crate::lua::Wake;
+
+/// Returns once the poller has been asked. `yield_now` alone returns at once where the calling task has been
+/// woken meanwhile, so a task which nothing else wakes does it.
+async fn poller_asked() {
+    // Nothing aborts that task, and it cannot panic.
+    let _ = spawn_local(yield_now()).await;
+}
 
 /// How a filter which fails ends a stream still in its request's analysis: `state` is the second letter of
 /// the termination state.
@@ -201,7 +208,7 @@ pub(super) async fn body<'a, C: Client>(
         let mut more = Message::new(free);
         // A socket which was read in full says that there is more only once the poller has been asked.
         if !client.split().0.complete() {
-            sleep(Duration::from_millis(1)).await;
+            poller_asked().await;
         }
         loop {
             let had = more.used();
