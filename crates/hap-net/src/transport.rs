@@ -350,10 +350,11 @@ impl Transport {
             return matches!(read, Err(e) if e.kind() == io::ErrorKind::WouldBlock);
         }
         // Nothing to ask the system while the runtime has heard nothing of the
-        // socket since what was there has been read. The waker is one nobody
-        // waits on: whoever reads next leaves its own.
-        let mut unheard = Context::from_waker(std::task::Waker::noop());
-        if self.io.poll_read_ready(&mut unheard).is_pending() {
+        // socket since what was there has been read. Unconstrained: a task
+        // which has used up its turn is told to wait whatever there is.
+        let mut nobody = Context::from_waker(std::task::Waker::noop());
+        let heard = std::pin::pin!(tokio::task::unconstrained(self.io.readable()));
+        if heard.poll(&mut nobody).is_pending() {
             return true;
         }
         let mut byte = [std::mem::MaybeUninit::uninit()];
