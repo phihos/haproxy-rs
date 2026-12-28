@@ -10,6 +10,9 @@ use crate::system::{File, SysError};
 #[derive(Default)]
 struct Fake {
     printed: Mutex<Vec<u8>>,
+    /// Whether the calls of the script are wanted, and what it has written.
+    wanted: std::sync::atomic::AtomicBool,
+    traced: Mutex<Vec<u8>>,
     files: HashMap<Vec<u8>, Vec<u8>>,
 }
 
@@ -44,6 +47,14 @@ impl System for FakeSystem {
 struct Plat(Arc<Fake>);
 
 impl Platform for Plat {
+    fn traceback_wanted(&self) -> bool {
+        self.0
+            .wanted
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+    fn traceback(&self, lines: Vec<u8>) {
+        *self.0.traced.lock().unwrap_or_else(|e| e.into_inner()) = lines;
+    }
     fn system(&self) -> Box<dyn System> {
         Box::new(FakeSystem(self.0.files.clone()))
     }
@@ -261,6 +272,10 @@ fn body_output_and_registration() {
 fn run(script: &str, settings: Settings, may_yield: bool) -> (Vec<Outcome>, Stream) {
     let (loaded, _, _) = load(script, settings);
     let states = loaded.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(e.message())));
+    finish(states, may_yield)
+}
+
+fn finish(states: States, may_yield: bool) -> (Vec<Outcome>, Stream) {
     let mut stream = Stream::default();
     let mut states = match states.post_init(1, &mut stream) {
         Ok(states) => states,
@@ -354,6 +369,22 @@ fn loops_end_by_the_timeouts() {
     };
     let (outcomes, _) = run(&script, settings, false);
     assert_eq!(outcomes, [Outcome::BurstTimeout]);
+}
+
+#[test]
+fn a_script_says_its_calls_when_asked() {
+    let script = action("local function f() for _ = 1, 100000 do end end f()");
+    let (loaded, _, fake) = load(&script, Settings::default());
+    fake.wanted
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let states = loaded.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(e.message())));
+    let outcomes = finish(states, true);
+    assert!(matches!(outcomes.0.last(), Some(Outcome::Done { .. })));
+    let traced = fake.traced.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(
+        String::from_utf8_lossy(&traced),
+        "/s.lua:1: in local 'f'\n/s.lua:1: in function line 1"
+    );
 }
 
 #[test]
