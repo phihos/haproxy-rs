@@ -382,6 +382,18 @@ fn message(lua: &mut Lua, message: Option<Vec<u8>>) -> Outcome {
     string(lua, &text[start..end])
 }
 
+/// Gives `outcome`, after what the command has left to be said.
+fn warned(data: &Shared, outcome: Outcome) -> Outcome {
+    let Some(warning) = world(data).take_warning() else {
+        return outcome;
+    };
+    let result = outcome?;
+    Ok(Action::Host(Box::new(move |_, host| {
+        host.warning(&warning);
+        Ok(result)
+    })))
+}
+
 /// The setters which answer with a message.
 fn set_text(
     lua: &mut Lua,
@@ -440,7 +452,7 @@ macro_rules! server_commands {
             if let Some((server, _)) = present(lua, data)? {
                 command(data, server, $command, $name, lua)?;
             }
-            nothing()
+            warned(data, nothing())
         })*
     };
 }

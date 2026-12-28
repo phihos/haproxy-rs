@@ -4,6 +4,7 @@
 
 use hap_config::global::state::{self as loaded, Loaded, LoadedCheck};
 use hap_config::proxy::Proxy;
+use hap_config::proxy::server::{Forced, Scripted};
 
 use super::state::{Operational, ServerState, Warming};
 use crate::checks::health::CheckState;
@@ -71,10 +72,11 @@ fn server(run: &ServerState, loaded: &Loaded, slow_start: u32) {
         });
         s.forced_maint = loaded.forced_maint;
         s.inherited_maint = loaded.inherited_maint;
-        s.forced_drain = loaded.forced_drain;
+        // A drain a script asked for stays.
+        s.forced_drain |= loaded.forced_drain;
         s.inherited_drain = loaded.inherited_drain;
         s.maint = loaded.forced_maint || loaded.inherited_maint || s.resolve_maint;
-        s.drain = loaded.forced_drain || loaded.inherited_drain;
+        s.drain = s.forced_drain || loaded.inherited_drain;
         s.weight = loaded.weight;
         s.renamed = loaded.renamed;
         if let Some(port) = loaded.port {
@@ -121,15 +123,43 @@ fn hold_unresolved(run: &ServerState, was_up: bool) {
     }
 }
 
+/// What `check_force_*` and `set_drain` have done while the scripts were loaded, which the file comes
+/// after.
+fn scripted(run: &ServerState, scripted: Scripted) {
+    run.change(|s| {
+        s.forced_drain = scripted.drain;
+        s.drain = scripted.drain || s.inherited_drain;
+        match scripted.forced {
+            None => {}
+            Some(Forced::Up) => s.operational = Operational::Running,
+            Some(Forced::NoLb) => s.operational = Operational::Stopping,
+            Some(Forced::Down) => s.operational = Operational::Stopped,
+        }
+    });
+    if let Some(forced) = scripted.forced {
+        let mut check = run.health.lock();
+        check.health = match forced {
+            Forced::Down => 0,
+            Forced::Up | Forced::NoLb => (check.rise + check.fall).saturating_sub(1),
+        };
+    }
+}
+
 /// Before the trackers take over what the followed servers are.
 pub(crate) fn apply(proxies: &Slots<Proxy>, states: &mut Slots<ProxyState>) {
     for (proxy, state) in proxies.iter().zip(states.iter()) {
         state.back.lock().down_transitions += proxy.server_state.downs;
         for (number, configured) in proxy.servers.iter().enumerate() {
+            let run = &state.servers[number];
+            if configured.scripted != Scripted::default() {
+                scripted(run, configured.scripted);
+                let settings = run.settings();
+                let weight = settings.usable().then_some(settings.weight);
+                state.balancer.update(number, weight);
+            }
             let Some(loaded) = &configured.loaded else {
                 continue;
             };
-            let run = &state.servers[number];
             // Its name gives no address: `init-addr none` puts it into
             // maintenance after the file has been applied.
             let was = loaded.operational;

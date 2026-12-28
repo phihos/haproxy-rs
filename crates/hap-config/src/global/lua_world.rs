@@ -10,7 +10,9 @@ use hap_lua::api::{MailersInfo, ProxyCommand, ProxyInfo, ServerCommand, ServerIn
 use hap_stick::Table;
 
 use crate::diag::Diagnostics;
-use crate::proxy::server::{STATIC_WEIGHTS, max_conn_request, weight_request};
+use crate::proxy::server::{
+    Forced, STATIC_WEIGHTS, address_changes, address_request, max_conn_request, weight_request,
+};
 use crate::proxy::{Caps, Proxies, Proxy};
 use hap_core::msg;
 
@@ -18,6 +20,12 @@ struct ParsedServer {
     info: Mutex<ServerInfo>,
     min_conn: Mutex<u32>,
     address: Vec<u8>,
+    /// The same as `set_addr` compares it: the address, the port and whether that is mapped.
+    place: (Address, u16, bool),
+    /// In maintenance, which the checks' commands leave alone.
+    disabled: bool,
+    /// What the checks say of it (`next_state`).
+    operational: Mutex<Forced>,
 }
 
 struct ParsedProxy {
@@ -27,13 +35,22 @@ struct ParsedProxy {
     table: Option<hap_stick::Settings>,
 }
 
-/// `maxconn` and `minconn` of a server, by the numbers of the proxy and the server.
-type Limits = ((usize, usize), (u32, u32));
+/// What a script has changed of a server, by the numbers of the proxy and the server.
+type Change = ((usize, usize), Changed);
+
+enum Changed {
+    /// `maxconn` and `minconn`
+    Limits(u32, u32),
+    Drain(bool),
+    Forced(Forced),
+}
 
 pub(super) struct Parsed {
     proxies: Vec<ParsedProxy>,
-    /// What `set_maxconn` of the script has changed, for the configuration to take.
-    changed: Arc<Mutex<Vec<Limits>>>,
+    /// What the script has changed of servers, for the configuration to take.
+    changed: Arc<Mutex<Vec<Change>>>,
+    /// What the last command warns of.
+    warning: Mutex<Option<Vec<u8>>>,
     /// The proxies the script has stopped.
     stopped: Arc<Mutex<Vec<usize>>>,
 }
@@ -63,6 +80,18 @@ fn server(server: &crate::proxy::server::Server) -> ParsedServer {
         info: Mutex::new(info),
         min_conn: Mutex::new(settings.min_conn),
         address,
+        // Where the server is for good: `set_addr` would change it once the threads run, and C never does.
+        place: (
+            match server.resolved {
+                Some(IpAddr::V4(ip)) => Address::V4(ip),
+                Some(IpAddr::V6(ip)) => Address::V6(ip),
+                None => server.address.address.clone(),
+            },
+            port as u16,
+            server.map_ports,
+        ),
+        disabled: settings.disabled,
+        operational: Mutex::new(Forced::Up),
     }
 }
 
@@ -117,6 +146,7 @@ impl Parsed {
         let world = Arc::new(Parsed {
             proxies: proxies.iter().map(|p| proxy(p, bufsize)).collect(),
             changed: changed.clone(),
+            warning: Mutex::new(None),
             stopped: stopped.clone(),
         });
         (world, Changes(changed, stopped))
@@ -124,7 +154,7 @@ impl Parsed {
 }
 
 /// What a script has changed of the sections read so far.
-pub(super) struct Changes(Arc<Mutex<Vec<Limits>>>, Arc<Mutex<Vec<usize>>>);
+pub(super) struct Changes(Arc<Mutex<Vec<Change>>>, Arc<Mutex<Vec<usize>>>);
 
 impl Changes {
     pub(super) fn apply(&self, sections: &mut Proxies, diag: &mut Diagnostics) {
@@ -147,18 +177,83 @@ impl Changes {
                 server.settings.agent.enabled = false;
             }
         }
-        for &((proxy, server), (max_conn, min_conn)) in
-            self.0.lock().unwrap_or_else(PoisonError::into_inner).iter()
-        {
-            let settings = &mut proxies[proxy].servers[server].settings;
-            settings.max_conn = max_conn;
-            settings.min_conn = min_conn;
+        for ((proxy, server), changed) in lock(&self.0).drain(..) {
+            let server = &mut proxies[proxy].servers[server];
+            match changed {
+                Changed::Limits(max_conn, min_conn) => {
+                    server.settings.max_conn = max_conn;
+                    server.settings.min_conn = min_conn;
+                }
+                Changed::Drain(drain) => server.scripted.drain = drain,
+                Changed::Forced(forced) => server.scripted.forced = Some(forced),
+            }
         }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Parsed {
+    /// `check_force_*` (`srv_set_running` and its siblings) before anything counts the servers in use: the
+    /// numbers said are those of the servers there are.
+    fn force(&self, proxy: usize, server: usize, to: Forced) -> Option<()> {
+        let of = self.proxies.get(proxy)?;
+        let found = of.servers.get(server)?;
+        let (tracking, backup) = {
+            let info = lock(&found.info);
+            (info.tracking.is_some(), info.backup)
+        };
+        if tracking {
+            return Some(());
+        }
+        let mut changed = lock(&self.changed);
+        changed.push(((proxy, server), Changed::Forced(to)));
+        let mut operational = lock(&found.operational);
+        if found.disabled || *operational == to {
+            return Some(());
+        }
+        *operational = to;
+        let (active, backups) = (of.info.active, of.info.backups);
+        let running_on = if backups != 0 && active == 0 {
+            " Running on backup."
+        } else {
+            ""
+        };
+        let (what, more) = match to {
+            // C ends by a signal when a server comes back before it runs.
+            Forced::Up => return Some(()),
+            Forced::NoLb => (
+                "stopping",
+                format!("online.{running_on} 0 sessions requeued, 0 total in queue"),
+            ),
+            Forced::Down => (
+                "DOWN",
+                format!("left.{running_on} 0 sessions active, 0 requeued, 0 remaining in queue"),
+            ),
+        };
+        let backup = if backup { "Backup " } else { "" };
+        *lock(&self.warning) = Some(msg!(
+            "{}Server {}/{} is {}, changed from Lua script. {} active and {} backup servers {}.",
+            backup,
+            of.info.name,
+            lock(&found.info).name,
+            what,
+            active,
+            backups,
+            more
+        ));
+        Some(())
     }
 }
 
 impl World for Parsed {
     // C: a proxy which does not listen yet is not paused or resumed, and has no streams.
+    fn take_warning(&self) -> Option<Vec<u8>> {
+        lock(&self.warning).take()
+    }
+
     fn proxy_command(&self, at: usize, command: ProxyCommand) -> bool {
         if command == ProxyCommand::Stop {
             self.stopped
@@ -231,14 +326,47 @@ impl World for Parsed {
                     *min_conn = max_conn;
                 }
                 info.max_conn = max_conn;
-                let limits = (max_conn, *min_conn);
-                self.changed
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(((proxy, server), limits));
+                lock(&self.changed).push(((proxy, server), Changed::Limits(max_conn, *min_conn)));
                 Some(None)
             }
-            _ => None,
+            // C makes a change of address once the threads run, and one asked for now is lost.
+            ServerCommand::Address(address, port) => {
+                let (current, old_port, mapped) = &found.place;
+                let current = (current, *old_port, *mapped);
+                Some(Some(match address_request(current, address, port) {
+                    Err(answer) => answer,
+                    Ok(new) => match address_changes(current, new) {
+                        None => b"nothing changed".to_vec(),
+                        Some(changes) => format!("{changes} by 'Lua script'").into_bytes(),
+                    },
+                }))
+            }
+            ServerCommand::Drain | ServerCommand::Ready => {
+                let drain = command == ServerCommand::Drain;
+                // A server in maintenance from its line stays there.
+                if drain && found.disabled {
+                    return None;
+                }
+                lock(&found.info).draining = drain;
+                lock(&self.changed).push(((proxy, server), Changed::Drain(drain)));
+                Some(None)
+            }
+            ServerCommand::CheckForce(to) => {
+                let to = match to {
+                    hap_lua::api::Forced::Up => Forced::Up,
+                    hap_lua::api::Forced::NoLb => Forced::NoLb,
+                    hap_lua::api::Forced::Down => Forced::Down,
+                };
+                self.force(proxy, server, to)?;
+                Some(None)
+            }
+            // Nothing has been set up which these could switch, and what the checks are is set afterwards. C
+            // ends by a signal for `shut_sess`: there is no stream to end.
+            ServerCommand::CheckEnable(_)
+            | ServerCommand::AgentEnable(_)
+            | ServerCommand::AgentForce(_)
+            | ServerCommand::ShutSessions => Some(None),
+            ServerCommand::Maintenance => None,
         }
     }
 

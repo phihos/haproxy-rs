@@ -18,7 +18,9 @@ pub(crate) use options::listed as listed_options;
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-pub use change::{STATIC_WEIGHTS, max_conn_request, weight_request};
+pub use change::{
+    NewAddress, STATIC_WEIGHTS, address_changes, address_request, max_conn_request, weight_request,
+};
 pub use name::Name;
 
 use crate::proxy::checks::{AgentCheck, Protocol, RulesetId, ServerCheck};
@@ -92,6 +94,24 @@ pub struct Server {
     pub template: Option<Vec<u8>>,
     /// What a server state file makes of it.
     pub loaded: Option<Box<crate::global::state::Loaded>>,
+    /// What a script has made of it while the configuration was read.
+    pub scripted: Scripted,
+}
+
+/// The state a script has put a server into while it was loaded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Scripted {
+    /// `set_drain`
+    pub drain: bool,
+    /// The last of `check_force_*`.
+    pub forced: Option<Forced>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forced {
+    Up,
+    NoLb,
+    Down,
 }
 
 /// A named `default-server`.
@@ -1076,6 +1096,7 @@ fn add_servers(line: &mut Line, kind: Kind, prefix: &mut Prefix, mut parsed: Par
             agent: None,
             template: (kind == Kind::Template && number == 0).then(|| statement.arg(1).to_vec()),
             loaded: None,
+            scripted: Scripted::default(),
         });
     }
     weight_diagnostic(line, prefix, weight);

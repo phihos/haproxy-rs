@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::Caps;
-use hap_config::proxy::server::{STATIC_WEIGHTS, max_conn_request};
+use hap_config::proxy::server::{STATIC_WEIGHTS, address_request, max_conn_request};
 use hap_core::addr::{Address, IpFamily, parse_ip};
 use hap_core::ip::format_ip;
 use hap_core::number::{atol, strtol};
@@ -565,29 +565,16 @@ pub(crate) fn update_address(
     by: &str,
     later: bool,
 ) -> Vec<u8> {
-    let run = &shared.states[server.0].servers[server.1];
-    let before = run.settings();
-    if !matches!(before.address, Address::V4(_) | Address::V6(_)) {
-        return b"Update for the current server address family is only supported through \
-                 configuration file."
-            .to_vec();
-    }
-    let Some(ip) = parse_ip(address, None, None) else {
-        return [b"Invalid addr '", address, b"'"].concat();
+    let before = shared.states[server.0].servers[server.1].settings();
+    let current = (&before.address, before.port, before.map_ports);
+    let new = match address_request(current, address, port) {
+        Ok(new) => new,
+        Err(answer) => return answer,
     };
-    let (mut new_port, mut map) = (before.port, before.map_ports);
-    if let Some(text) = port {
-        let (value, used) = strtol(text, 10);
-        if used == 0 {
-            return [b"problem converting port '", text, b"' to an int"].concat();
-        }
-        map = matches!(text.first(), Some(b'-' | b'+'));
-        new_port = value as u16;
-    }
     let target = resolvers::Target {
-        address: Some(ip),
-        port: new_port,
-        mapped: map,
+        address: new.ip,
+        port: new.port,
+        mapped: new.mapped,
     };
     let Some(changes) = resolvers::differences(shared, server, target) else {
         return b"nothing changed".to_vec();

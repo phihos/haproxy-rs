@@ -4,8 +4,8 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use hap_config::proxy::server::{NewAddress, address_changes};
 use hap_core::addr::Address;
-use hap_core::ip::format_ip;
 
 use super::answer::ServerId;
 use super::engine::{Cause, Current, Target, World};
@@ -130,36 +130,12 @@ impl World for Servers<'_> {
 /// if it has both already.
 pub fn differences(shared: &Shared, (backend, at): ServerId, target: Target) -> Option<String> {
     let before = shared.states[backend].servers[at].settings();
-    let text = |address: &Address| match address {
-        Address::V4(ip) => ip.to_string(),
-        Address::V6(ip) => format_ip(IpAddr::V6(*ip)),
-        _ => "(none)".to_owned(),
+    let new = NewAddress {
+        ip: target.address,
+        port: target.port,
+        mapped: target.mapped,
     };
-    let new = address_of(target);
-    let same = new == before.address
-        || matches!(new, Address::Unresolved(_))
-            && matches!(before.address, Address::Unresolved(_));
-    let moved = target.mapped != before.map_ports || target.port != before.port;
-    let mut changes = Vec::new();
-    if !same {
-        changes.push(format!(
-            "IP changed from '{}' to '{}'",
-            text(&before.address),
-            text(&new)
-        ));
-    }
-    // Ports are not told of when the address is unset.
-    if moved && (same || target.address.is_some()) {
-        let sign = |mapped: bool| if mapped { "+" } else { "" };
-        changes.push(format!(
-            "port changed from '{}{}' to '{}{}'",
-            sign(before.map_ports),
-            before.port,
-            sign(target.mapped),
-            target.port
-        ));
-    }
-    (!changes.is_empty()).then(|| changes.join(", "))
+    address_changes((&before.address, before.port, before.map_ports), new)
 }
 
 fn address_of(target: Target) -> Address {
