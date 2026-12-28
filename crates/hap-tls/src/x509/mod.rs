@@ -397,6 +397,7 @@ impl Certificate {
     /// fields are read and checked in the order OpenSSL does it, so that the
     /// first complaint is the same.
     pub fn parse(der: &[u8]) -> Result<Self, DerError> {
+        let der = &*der::definite(der);
         let (content, indefinite) = der::outer(der)?;
         let mut certificate = Der::new(content);
         der::more(&certificate, indefinite)?;
@@ -473,6 +474,7 @@ impl Certificate {
     /// `d2i_X509_AUX()`: what follows the certificate, if anything, is its
     /// trust settings, `X509_CERT_AUX`.
     pub fn parse_with_trust(der: &[u8]) -> Result<Self, DerError> {
+        let der = &*der::definite(der);
         let mut certificate = Self::parse(der)?;
         let rest = &der[certificate.der.len()..];
         if !rest.is_empty() {
@@ -645,6 +647,7 @@ fn time(from: &mut Der) -> Result<Time, DerError> {
 
 /// Checks that `der` is a revocation list, `d2i_X509_CRL()`.
 pub fn check_crl(der: &[u8]) -> Result<(), DerError> {
+    let der = &*der::definite(der);
     let (content, indefinite) = der::outer(der)?;
     let mut list = Der::new(content);
     der::more(&list, indefinite)?;

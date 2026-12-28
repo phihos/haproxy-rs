@@ -105,3 +105,18 @@ fn shown_as_c_shows_it() {
         assert_eq!(shown.as_slice(), wanted.as_slice(), "{record}");
     }
 }
+
+#[test]
+fn an_outer_sequence_of_indefinite_length_is_written_with_its_length() {
+    let fields = [0x30, 0x00, 0x30, 0x00, 0x03, 0x01, 0x00];
+    let indefinite = [&[0x30, 0x80][..], &fields, &[0, 0, 0xaa]].concat();
+    let definite = [&[0x30, 0x07][..], &fields, &[0xaa]].concat();
+    assert_eq!(&*der::definite(&indefinite), &definite[..]);
+    for left in [
+        &indefinite[..indefinite.len() - 3],
+        &[&[0x30, 0x80][..], &fields, &[0x05, 0x00, 0, 0]].concat(),
+        &definite,
+    ] {
+        assert_eq!(&*der::definite(left), left);
+    }
+}

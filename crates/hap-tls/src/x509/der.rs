@@ -2,6 +2,8 @@
 //! with the error strings OpenSSL gives for the framing, which C prints.
 //! C (OpenSSL): asn1_lib.c: ASN1_get_object()
 
+use std::borrow::Cow;
+
 /// Why bytes are not the structure that was expected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DerError {
@@ -108,6 +110,38 @@ pub fn outer(der: &[u8]) -> Result<(&[u8], bool), DerError> {
         [SEQUENCE, 0x80, content @ ..] => Ok((content, true)),
         _ => Ok((Der::new(der).top(SEQUENCE)?.content, false)),
     }
+}
+
+/// A certificate or revocation list whose outer SEQUENCE has an indefinite
+/// length, written with its length as OpenSSL writes it out again; what follows
+/// it is kept. Anything else, a broken one too, comes back as it is.
+pub fn definite(der: &[u8]) -> Cow<'_, [u8]> {
+    let [SEQUENCE, 0x80, content @ ..] = der else {
+        return Cow::Borrowed(der);
+    };
+    // The structure, how it was signed and the signature.
+    let mut fields = Der::new(content);
+    for tag in [SEQUENCE, SEQUENCE, BIT_STRING] {
+        if fields.expect(tag).is_err() {
+            return Cow::Borrowed(der);
+        }
+    }
+    let length = content.len() - fields.rest.len();
+    let [0, 0, after @ ..] = fields.rest else {
+        return Cow::Borrowed(der);
+    };
+    let digits = length.to_be_bytes();
+    let digits = &digits[digits.iter().take_while(|&&d| d == 0).count()..];
+    let mut out = vec![SEQUENCE];
+    if length < 0x80 {
+        out.push(length as u8);
+    } else {
+        out.push(0x80 | digits.len() as u8);
+        out.extend_from_slice(digits);
+    }
+    out.extend_from_slice(&content[..length]);
+    out.extend_from_slice(after);
+    Cow::Owned(out)
 }
 
 /// An outer SEQUENCE of indefinite length that has run out of data lacks its

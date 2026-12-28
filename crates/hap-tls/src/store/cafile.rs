@@ -8,6 +8,7 @@ use std::sync::Arc;
 use super::key::{self, KeyError, PassPhrases};
 use super::{Environment, Report, Store, text};
 use crate::pem::{PemError, Reader, cipher_info};
+use crate::x509::der::definite;
 use crate::x509::{Certificate, check_crl};
 
 /// Which keyword a store was first loaded for.
@@ -98,7 +99,7 @@ impl CaFile {
                         return Err(why);
                     }
                     check_crl(&block.data).map_err(|e| e.reason())?;
-                    lists.push(block.data);
+                    lists.push(definite(&block.data).into_owned());
                 }
                 // A key is of no use here, but a broken one is an error.
                 b"ENCRYPTED PRIVATE KEY" => {
