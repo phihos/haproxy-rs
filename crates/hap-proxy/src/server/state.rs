@@ -95,11 +95,10 @@ impl Warming {
 /// `from_down`: it starts from being down.
 pub fn warming_weight(weight: u16, warming: Warming, from_down: bool) -> Option<u32> {
     let gone = epoch_seconds().saturating_sub(warming.since);
-    if gone >= u64::from(warming.length) {
-        return None;
-    }
     let step = if from_down {
         1
+    } else if gone >= u64::from(warming.length) {
+        return None;
     } else {
         (16 * gone + u64::from(warming.length)) / u64::from(warming.length.max(1))
     };
@@ -654,10 +653,19 @@ pub fn apply(
     // A slowstart starts when the server comes up.
     let came_up =
         after.operational == Operational::Running && before.operational != Operational::Running;
+    // The slowstart as it looks while the change is made.
+    let mut early = None;
     if came_up {
         let length = server.settings.slow_start;
-        after.warming = (length != 0).then(|| Warming {
-            since: epoch_seconds(),
+        // C: server_recalc_eweight() and srv_dynamic_maxconn() run before
+        // `last_change` is set, and still count from the change before.
+        let last = run.counters.lock().last_change;
+        let now = epoch_seconds();
+        let over = before.operational == Operational::Stopping
+            && now >= last.saturating_add(length.into());
+        after.warming = (length != 0 && !over).then(|| Warming { since: now, length });
+        early = after.warming.map(|_| Warming {
+            since: last,
             length,
         });
     } else if after.operational != Operational::Running {
@@ -683,12 +691,11 @@ pub fn apply(
     if !before.maint && after.maint {
         run.idle.clear();
     }
-    reweigh(
-        state,
-        at,
-        &after,
-        before.operational == Operational::Stopped,
-    );
+    let seen = Settings {
+        warming: early.or(after.warming),
+        ..after.clone()
+    };
+    reweigh(state, at, &seen, before.operational == Operational::Stopped);
     // One which warms has the part `reweigh` computed.
     if after.warming.is_some() && state.balancer.warms_in_parts() {
     } else if let Change::Weight(weight) = change {
@@ -703,6 +710,9 @@ pub fn apply(
         state.balancer.reweighed(at, after.weight);
     }
     let requeued = requeue(proxy, state, at, &before, &after);
+    if early.is_some() && after.usable() {
+        state.balancer.load().set_warming(at, after.warming);
+    }
     let (active, backups) = state.balancer.counts();
     let mut events = Vec::new();
     let name = msg!(
@@ -1064,4 +1074,25 @@ pub fn warm(proxy: &Proxy, state: &ProxyState, at: usize, via: &[u8]) -> (bool, 
         }
     });
     (!over, said)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_which_comes_from_being_down_starts_with_the_smallest_part() {
+        let long_ago = Warming {
+            since: epoch_seconds() - 100,
+            length: 10,
+        };
+        assert_eq!(warming_weight(100, long_ago, true), Some(100));
+        assert_eq!(warming_weight(100, long_ago, false), None);
+        let half = Warming {
+            since: epoch_seconds() - 5,
+            length: 10,
+        };
+        // Nine sixteenths, give or take the second which just began.
+        assert!([Some(900), Some(1000)].contains(&warming_weight(100, half, false)));
+    }
 }
