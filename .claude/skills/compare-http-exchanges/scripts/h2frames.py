@@ -278,6 +278,8 @@ def client(port, case, proc):
 
 def normal(line):
     line = re.sub(r"\(\d+\) : ", "(P) : ", line)
+    # Each process chooses its own for an extended CONNECT.
+    line = re.sub(r"sec-websocket-key: [^\\]+", "sec-websocket-key: K", line)
     line = re.sub(r"\d+\.\d+\.\d+\.\d+:\d+", "IP", line)
     line = re.sub(r"\[\d\d/\w\w\w/\d{4}:[\d:.]+\]", "[D]", line)
     line = re.sub(r"(-?\d+/){3,}[+-]?\d+", "T", line)
@@ -313,7 +315,7 @@ def run(binary, case, config):
             server.sock.close()
         log.seek(0)
         logged = [normal(x) for x in log.read().decode("latin-1").replace(f.name, "CFG").splitlines()]
-    seen = [repr(x) for x in server.seen]
+    seen = [normal(repr(x)) for x in server.seen]
     if case.get("any_field_order"):
         out = [" ".join(x.split()[:4] + sorted(x.split()[4:])) if x.startswith("HEADERS") else x for x in out]
     if case.get("unordered"):
