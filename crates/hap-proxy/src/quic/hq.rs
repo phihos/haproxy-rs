@@ -124,7 +124,10 @@ mod tests {
             out.blocks().next(),
             Some(Block::Response(line)) if line.status == 200
         ));
-        assert_eq!(out.data_len(), 12);
+        assert!(matches!(
+            out.blocks().last(),
+            Some(Block::Data(data)) if data == b"HTTP/1.1 404"
+        ));
         assert_eq!(request_line(b"http://a/b?c"), b"GET /b?c\r\n");
     }
 
