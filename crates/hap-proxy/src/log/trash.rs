@@ -120,6 +120,8 @@ struct Place {
     from: usize,
 }
 
+const HEX: &[u8; 16] = b"0123456789ABCDEF";
+
 /// How a converter goes through a value which its output lands on.
 struct Stream<'a> {
     group: usize,
@@ -289,6 +291,14 @@ impl Run {
     /// A converter which writes its output into a chunk.
     fn output(&mut self, c: &Converter, ctx: &mut dyn Context, nul: bool) -> bool {
         let name = c.conv.name;
+        // These build their output elsewhere and copy it in the end: the
+        // input is read before the chunk is taken.
+        let copied = matches!(name, "concat" | "add_item" | "hmac")
+            || name.starts_with("aes_")
+            || name.starts_with("jwt_");
+        if copied {
+            self.refresh();
+        }
         let place = self.take();
         // Input and output in the same chunk: C reads what it has written
         // for the bytes before.
@@ -303,13 +313,16 @@ impl Run {
             "hex" | "base2" | "url_enc" | "reverse" => Some((1, usize::MAX)),
             "json" if c.args.sint_at(0) == Some(0) => Some((1, usize::MAX)),
             "base64" | "ub64enc" => Some((3, usize::MAX)),
+            "reverse_dom" => Some((0, usize::MAX)),
             "be2hex" if separator.is_empty() && whole_groups => Some((1, usize::MAX)),
             "be2hex" => every.map(|every| (1, every)),
             "be2dec" | "le2dec" => every.map(|every| (every, every)),
             _ => None,
         };
         let overlaps = self.at.is_some_and(|at| at.held == place.held);
-        self.refresh();
+        if !copied {
+            self.refresh();
+        }
         let done = match group {
             Some((group, every)) if overlaps => {
                 let how = Stream {
@@ -382,6 +395,9 @@ impl Run {
             return false;
         }
         let base64 = matches!(c.conv.name, "base64" | "ub64enc");
+        if c.conv.name == "reverse_dom" {
+            return self.reverse_domain(to, (from, len));
+        }
         let mut written = 0;
         let mut read = 0;
         while read < len {
@@ -407,7 +423,17 @@ impl Run {
                 return false;
             }
             let out = self.sample.data.take_bytes();
-            self.write(to, written, &out);
+            // `encode_chunk()` reads the byte again for each digit.
+            if c.conv.name == "url_enc" && out.len() == 3 {
+                self.write(to, written, b"%");
+                for (digit, shift) in [(1, 4), (2, 0)] {
+                    let byte = self.chunk(to).get(start).copied().unwrap_or_default();
+                    let hex = HEX[usize::from(byte >> shift & 15)];
+                    self.write(to, written + digit, &[hex]);
+                }
+            } else {
+                self.write(to, written, &out);
+            }
             written += out.len();
             read += taken;
         }
@@ -419,6 +445,49 @@ impl Run {
         if let Some(value) = self.sample.data.bytes_mut() {
             *value = out;
         }
+        self.at = Some(to);
+        true
+    }
+
+    /// `reverse_dom` of the `len` bytes at `from`, label by label from the
+    /// end, each looked for in the chunk as it then is.
+    fn reverse_domain(&mut self, to: Place, (from, mut len): (usize, usize)) -> bool {
+        let byte = |run: &mut Run, at: usize| run.chunk(to).get(from + at).copied();
+        if len > 0 && byte(self, len - 1) == Some(b'.') {
+            len -= 1;
+        }
+        if len == 0 || byte(self, 0) == Some(b'.') {
+            return false;
+        }
+        let mut written = 0;
+        let mut end = len;
+        while end > 0 {
+            let mut start = end - 1;
+            while byte(self, start) != Some(b'.') && start > 0 {
+                start -= 1;
+            }
+            if byte(self, start) == Some(b'.') {
+                start += 1;
+            }
+            if start == end {
+                return false;
+            }
+            let Some(label) = self.chunk(to).get(from + start..from + end) else {
+                return false;
+            };
+            let label = label.to_vec();
+            self.write(to, written, &label);
+            written += label.len();
+            if start == 0 {
+                break;
+            }
+            self.write(to, written, b".");
+            written += 1;
+            end = start - 1;
+        }
+        self.write(to, written, &[0]);
+        let out = self.chunk(to)[..written].to_vec();
+        self.sample.set_str(out);
         self.at = Some(to);
         true
     }
