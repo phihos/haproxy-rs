@@ -391,6 +391,12 @@ says which functions and which callers the instructions are (`sum`). What it has
   the proxy is the limit, the cheaper proxy sleeps more often and can show more CPU per request. `scripts/cpusplit.py
   ROUNDS NAME=BINARY...` saturates each and splits user from system time. Its latency at a fixed rate comes in bursts
   (h2load `--rps`), so the median there is mostly CPU per request times the burst, not the time of one request.
+- The same system calls with more system time is mostly `send`: one which finds the receiver asleep took 8 to 16 us on
+  this virtual machine, one which finds it running 3 to 4, and recv cost the same in both proxies. How often the origin
+  sleeps per request (`origin woken` of `cpusplit.py`) shows it: 0.02 with C, 0.2 with ours at 400 connections
+  (item request-cost-rest; slowing C down by 5 us a request did not raise its share, so it is not speed alone). An
+  `LD_PRELOAD` shim around send, recv and epoll_wait with `rdtsc` and a histogram in a mapped file finds such a thing
+  in minutes (haproxy takes the signals, so read the counters from the file).
 - Instructions are not time. Zeroing and copying count a byte each, and the CPU time of one binary still varies by a
   fifth with the load: keep a change for its instruction count, then time the whole with the builds in turn.
 - A future is copied whole when it is made and moved, also the part of it nothing has written yet: 30 kB twice for each

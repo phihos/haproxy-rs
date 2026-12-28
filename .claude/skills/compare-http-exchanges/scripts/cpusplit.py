@@ -28,12 +28,15 @@ def on_cpu(p):
 def ticks(p):
     f = Path(f"/proc/{p.pid}/stat").read_text().rsplit(")", 1)[1].split()
     return int(f[11]), int(f[12])
+def sleeps(p):
+    """How often a process has gone to sleep: a send to one which sleeps costs far more here than to one which runs."""
+    return sum(int((t / "status").read_text().split("\nvoluntary_ctxt_switches:")[1].split()[0]) for t in Path(f"/proc/{p.pid}/task").iterdir())
 def load(*args):
     out = subprocess.run(["taskset", "-c", "2,3", "h2load", "--h1", *args, f"http://127.0.0.1:{KEEP}/"], capture_output=True, text=True, timeout=300).stdout
     assert " 0 failed" in out, out
     return float(out.split("finished in")[1].split(",")[1].split()[0])
 server = start(os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy", "server.cfg", SERVER, "1")
-res = {n: {"lone": [], "full": [], "lrate": [], "frate": [], "user": [], "sys": []} for n in bins}
+res = {n: {"lone": [], "full": [], "lrate": [], "frate": [], "user": [], "sys": [], "woke": []} for n in bins}
 loads = []
 try:
     for i in range(rounds):
@@ -43,14 +46,14 @@ try:
             try:
                 load("-c40", "-n4000")
                 b = on_cpu(p); r = load("-c1", "-n30000"); res[name]["lone"].append((on_cpu(p) - b) / 30000); res[name]["lrate"].append(r)
-                b = on_cpu(p); u, s = ticks(p); r = load("-c400", "-t2", "-n200000"); res[name]["full"].append((on_cpu(p) - b) / 200000); res[name]["frate"].append(r)
-                u2, s2 = ticks(p); res[name]["user"].append((u2 - u) * 1e4 / 200000); res[name]["sys"].append((s2 - s) * 1e4 / 200000)
+                b = on_cpu(p); u, s = ticks(p); z = sleeps(server); r = load("-c400", "-t2", "-n200000"); res[name]["full"].append((on_cpu(p) - b) / 200000); res[name]["frate"].append(r)
+                u2, s2 = ticks(p); res[name]["woke"].append((sleeps(server) - z) / 200000); res[name]["user"].append((u2 - u) * 1e4 / 200000); res[name]["sys"].append((s2 - s) * 1e4 / 200000)
             finally:
                 p.kill(); p.wait()
 finally:
     server.kill(); server.wait(); shutil.rmtree(work)
 print(f"load {min(loads):.1f}..{max(loads):.1f}, {rounds} rounds; us/request, median [min-max]")
-print(f"{'':6}{'lone cpu':>18}{'lone req/s':>14}{'full cpu':>18}{'full user':>11}{'full sys':>10}{'full req/s':>12}")
+print(f"{'':6}{'lone cpu':>18}{'lone req/s':>14}{'full cpu':>18}{'full user':>11}{'full sys':>10}{'full req/s':>12}{'origin woken':>14}")
 for n, r in res.items():
     m = lambda k: statistics.median(r[k]); rg = lambda k: f"{m(k):6.1f} [{min(r[k]):.1f}-{max(r[k]):.1f}]"
-    print(f"{n:6}{rg('lone'):>18}{m('lrate'):14.0f}{rg('full'):>18}{m('user'):11.1f}{m('sys'):10.1f}{m('frate'):12.0f}")
+    print(f"{n:6}{rg('lone'):>18}{m('lrate'):14.0f}{rg('full'):>18}{m('user'):11.1f}{m('sys'):10.1f}{m('frate'):12.0f}{m('woke'):14.3f}")
