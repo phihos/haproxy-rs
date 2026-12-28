@@ -490,13 +490,6 @@ async fn serve(
                     timers.update(conn, demux.in_frame());
                 }
             }
-            {
-                // An empty map keeps a node of a kilobyte or more.
-                let mut conn = link.borrow_mut();
-                if conn.streams.is_empty() {
-                    conn.streams = Default::default();
-                }
-            }
             flush_counts(&shared, session.frontend, &link);
             let reading = !closed
                 && !reads.spent

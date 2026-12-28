@@ -774,3 +774,36 @@ impl Response for H1Response<'_> {
         let _ = self.io.shutdown().await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Context, Waker};
+
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn what_waits_to_be_written_keeps_no_more_than_it_needs() {
+        let (mut near, mut far) = tokio::io::duplex(1024);
+        let sent: Vec<u8> = (0..16384u32).map(|at| at as u8).collect();
+        let mut buffer = Vec::with_capacity(65536);
+        buffer.extend_from_slice(&sent);
+        {
+            let mut write = pin!(write_out(&mut near, &mut buffer, None));
+            let mut context = Context::from_waker(Waker::noop());
+            assert!(write.as_mut().poll(&mut context).is_pending());
+            let mut got = vec![0; sent.len()];
+            tokio::select! {
+                done = write => done.unwrap(),
+                _ = async {
+                    far.read_exact(&mut got).await.unwrap();
+                    std::future::pending::<()>().await
+                } => {}
+            }
+        }
+        assert!(buffer.capacity() < 32768);
+    }
+}
