@@ -1,5 +1,5 @@
 title = "Bodies cut and held as C does: ask for room, read that much, commit"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["slow-reader-memory", "request-cost-last"]
 touches = ["crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/stream/transfer/"]
