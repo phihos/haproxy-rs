@@ -147,6 +147,8 @@ async fn serve(
     let mut arrived = false;
     let mut hand_over = false;
     // How the answer ended, for the traces.
+    // Whether a command of this connection has run.
+    let mut ran = false;
     let mut answered = None;
     'connection: loop {
         let limit = client.timeout;
@@ -305,8 +307,17 @@ async fn serve(
                             yield_now().await;
                         },
                     };
+                    // C's applet has said what the command before has
+                    // written when this one's waits to be taken.
+                    let again = std::mem::replace(&mut ran, true);
+                    if again {
+                        applet::more(&client.shared, b"<CLI>", false);
+                    }
                     if client.quit {
-                        answered = Some(applet::End::Quit);
+                        answered = Some(match again {
+                            true => applet::End::Taken,
+                            false => applet::End::Quit,
+                        });
                         let _ = flush(&mut writer, &mut pending, client.timeout).await;
                         break 'connection;
                     }
@@ -348,7 +359,7 @@ async fn serve(
                 }
                 let room = bufsize.saturating_sub(buffer.len());
                 if ended || room == 0 {
-                    if ended && !client.interactive {
+                    if ended {
                         answered = Some(applet::End::Closed);
                     }
                     break;

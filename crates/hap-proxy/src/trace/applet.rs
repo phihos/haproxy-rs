@@ -22,6 +22,32 @@ pub(crate) enum End {
     Closed,
 }
 
+/// The applet `name` has more to say than has been taken.
+pub(crate) fn more(shared: &Shared, name: &[u8], htx: bool) {
+    let message = "waiting for more data from applet";
+    state(shared, "src/applet.c:566", message, name, htx);
+}
+
+fn state(shared: &Shared, at: &'static str, message: &str, name: &[u8], htx: bool) {
+    if !shared.logs.trace.on(SOURCE) {
+        return;
+    }
+    let place = Place {
+        source: SOURCE,
+        level: level::STATE,
+        events: EVENTS,
+        at,
+        function: None,
+    };
+    say(shared, &place, &Context::default(), message, |_, line| {
+        line.extend_from_slice(b" : [");
+        line.extend_from_slice(name);
+        let mode: &[u8] = if htx { b",HTX" } else { b",TCP" };
+        line.extend_from_slice(mode);
+        line.extend_from_slice(b"] SC=(EST,EST)");
+    });
+}
+
 /// The applet `name` of a stream in HTTP mode, or not, is over.
 pub(crate) fn ended(shared: &Shared, name: &[u8], htx: bool, how: End) {
     if !shared.logs.trace.on(SOURCE) {
@@ -37,19 +63,6 @@ pub(crate) fn ended(shared: &Shared, name: &[u8], htx: bool, how: End) {
         .into_iter()
         .chain([(eos, "report EOS to SE")]);
     for (at, message) in lines {
-        let place = Place {
-            source: SOURCE,
-            level: level::STATE,
-            events: EVENTS,
-            at,
-            function: None,
-        };
-        say(shared, &place, &Context::default(), message, |_, line| {
-            line.extend_from_slice(b" : [");
-            line.extend_from_slice(name);
-            let mode: &[u8] = if htx { b",HTX" } else { b",TCP" };
-            line.extend_from_slice(mode);
-            line.extend_from_slice(b"] SC=(EST,EST)");
-        });
+        state(shared, at, message, name, htx);
     }
 }
