@@ -1,0 +1,17 @@
+title = "show fd of connections without a stream, show tasks and dumps, the rest"
+status = "ready"
+priority = 10
+depends_on = ["show-sess-rest"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/watchdog/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/checks/"]
+subsystems = []
+upstream = ["src/cli.c: show_fd_dump_group()", "src/mux_h1.c: h1_show_fd()", "src/activity.c", "src/debug.c: ha_thread_dump_one()"]
+vtc = []
+details = """
+Cut off from show-sess-streams, whose other half writes to h2/ and fcgi/. A request must not pay for it: nothing measurable (icount.py keep), an idle connection next to no memory (idle_memory.py).
+Left by show-sess-rest (cli/engine/descriptors.rs, cli/master.rs, cli/stats/tasks.rs, watchdog/report.rs):
+5. `show fd` (cli.c show_fd_dump_group): a connection without a stream has no `mux=` and `ctx=` (C `mux=H1`, or `nomux` and cflg=0x08800300 during its handshake), idle connections to servers are not listed, their list bits (0x301, 0x302, 0x50000300) are missing, so are `h1c.flg=` and its like and `.subs=`; `st=`, `owner=` and `iocb=` are zeros. Ours has no table of connections without a stream: one is worth it only if it costs an idle connection next to no memory (idle_memory.py) and a request nothing; a walk over the threads' own lists when somebody asks costs neither.
+6. The master with `mcli-debug-mode`: pollers and socket pairs in `show fd`, `show sess <id>`.
+7. `Tasks`: a check with an open connection lacks one (tasks.py of compare-cli, `check-hang`, 86 and 85); not compared: Lua sockets, httpclient, `add server` and `add backend`, a QUIC connection which closes (4 while open, no case in tasks.py yet). `Run_queue` under load.
+8. Dumps: `lock_hist:`, `ctx registered at debug.c:3316` of the asking thread, `current_rule` of rules which are not Lua.
+Finish this area: no further item is planned for it.
+"""
