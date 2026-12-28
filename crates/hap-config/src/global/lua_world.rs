@@ -2,13 +2,18 @@
 //! reading them has got. No number has been given out yet, and nothing runs.
 
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hap_core::addr::Address;
 use hap_core::ip::format_ip;
-use hap_lua::api::{MailersInfo, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, World};
+use hap_core::version;
+use hap_lua::api::{MailersInfo, ProxyCommand, ProxyInfo, ServerCommand, ServerInfo, Stat, World};
 use hap_stick::Table;
 
+use crate::global::Global;
+use crate::info::{INFO, inf};
 use crate::proxy::server::{
     Forced, STATIC_WEIGHTS, address_changes, address_request, max_conn_request, weight_request,
 };
@@ -54,6 +59,68 @@ pub(super) struct Parsed {
     warning: Mutex<Option<Vec<u8>>>,
     /// The proxies the script has stopped.
     stopped: Arc<Mutex<Vec<usize>>>,
+    /// What `get_info` says, and how many warnings the commands of the script have added to it.
+    info: Vec<(&'static str, Stat)>,
+    warnings: AtomicU32,
+}
+
+/// What C has of the process while it reads the configuration (`stats_fill_info`): what the sections read
+/// so far say, and nothing of what is computed or counted later.
+fn process_info(
+    proxies: &[Proxy],
+    global: &Global,
+    worker_id: &[u8],
+    warnings: u32,
+) -> Vec<(&'static str, Stat)> {
+    let binds = proxies.iter().flat_map(|proxy| &proxy.binds);
+    let binds = binds.chain(&global.stats.sockets);
+    let listeners: u64 = binds.map(|bind| bind.listen.len() as u64).sum();
+    // And one for each `agent-check` line.
+    let servers = proxies.iter().flat_map(|proxy| &proxy.servers);
+    let agents = servers
+        .filter(|server| server.settings.agent.enabled)
+        .count() as u64;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let text = |bytes: &[u8]| Some(Stat::Text(bytes.to_vec()));
+    let number = |value: i32| Some(Stat::Signed(value.into()));
+    let count = |value: u64| Some(Stat::Unsigned(value));
+    let given = |value: Option<u32>| count(value.unwrap_or(0).into());
+    let fields = INFO.iter().enumerate();
+    fields
+        .filter_map(|(at, (name, _))| {
+            let value = match at {
+                inf::NAME => text(b"HAProxy"),
+                inf::VERSION | inf::BUILD_INFO => text(version::version().as_bytes()),
+                inf::RELEASE_DATE => text(version::date().as_bytes()),
+                inf::NBTHREAD => given(global.threads.count),
+                inf::NBTGROUPS => given(global.threads.groups),
+                inf::NBPROC | inf::PROCESS_NUM => count(1),
+                inf::PID => count(std::process::id().into()),
+                inf::UPTIME => text(b"0d 0h00m00s"),
+                inf::START_TIME_SEC => count(now.as_ref().map_or(0, Duration::as_secs)),
+                inf::ULIMIT_N => number(global.ulimit_n),
+                // C counts a descriptor for each listener on top of ten.
+                inf::MAXSOCK => count(listeners + agents + 10),
+                inf::MAXCONN => number(global.max_conn),
+                inf::MAXPIPES => number(global.max_pipes),
+                inf::MAX_SSL_CONNS => count(global.ssl.max_connections.into()),
+                inf::CONN_RATE_LIMIT => number(global.max_conn_rate),
+                inf::SESS_RATE_LIMIT => number(global.max_sess_rate),
+                inf::SSL_RATE_LIMIT => number(global.max_ssl_rate),
+                inf::COMPRESS_BPS_RATE_LIM => number(global.max_comp_rate),
+                inf::JOBS | inf::LISTENERS => count(listeners),
+                inf::TAINTED => text(b"0"),
+                inf::WARNINGS => count(warnings.into()),
+                inf::NODE => global.node.as_deref().and_then(text),
+                inf::DESCRIPTION => global.description.as_deref().and_then(text),
+                inf::WORKER_ID => text(global.worker_id.as_deref().unwrap_or(worker_id)),
+                // Not of this build, or only of a worker of a master.
+                inf::ZLIB_MEM_USAGE | inf::MAX_ZLIB_MEM_USAGE | inf::MASTER_ID => None,
+                _ => count(0),
+            };
+            Some((*name, value?))
+        })
+        .collect()
 }
 
 fn server(server: &crate::proxy::server::Server) -> ParsedServer {
@@ -142,7 +209,13 @@ fn proxy(proxy: &Proxy, bufsize: u32) -> ParsedProxy {
 
 impl Parsed {
     /// The world, and what [`Parsed::apply`] takes after the script has run.
-    pub(super) fn of(proxies: &[Proxy], bufsize: u32) -> (Arc<dyn World>, Changes) {
+    pub(super) fn of(
+        proxies: &[Proxy],
+        global: &Global,
+        worker_id: &[u8],
+        warnings: u32,
+    ) -> (Arc<dyn World>, Changes) {
+        let bufsize = global.tune.bufsize;
         let changed = Arc::new(Mutex::new(Vec::new()));
         let stopped = Arc::new(Mutex::new(Vec::new()));
         let world = Arc::new(Parsed {
@@ -150,6 +223,8 @@ impl Parsed {
             changed: changed.clone(),
             warning: Mutex::new(None),
             stopped: stopped.clone(),
+            info: process_info(proxies, global, worker_id, warnings),
+            warnings: AtomicU32::new(0),
         });
         (world, Changes(changed, stopped))
     }
@@ -240,7 +315,24 @@ impl Parsed {
 impl World for Parsed {
     // C: a proxy which does not listen yet is not paused or resumed, and has no streams.
     fn take_warning(&self) -> Option<Vec<u8>> {
-        lock(&self.warning).take()
+        let warning = lock(&self.warning).take();
+        if warning.is_some() {
+            self.warnings.fetch_add(1, Ordering::Relaxed);
+        }
+        warning
+    }
+
+    fn info(&self) -> Option<Vec<(&'static str, Stat)>> {
+        let said = u64::from(self.warnings.load(Ordering::Relaxed));
+        let mut info = self.info.clone();
+        for (name, value) in &mut info {
+            if *name == INFO[inf::WARNINGS].0
+                && let Stat::Unsigned(value) = value
+            {
+                *value += said;
+            }
+        }
+        Some(info)
     }
 
     fn proxy_command(&self, at: usize, command: ProxyCommand) -> bool {

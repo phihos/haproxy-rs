@@ -11,6 +11,7 @@ pub mod dynamic;
 pub mod env;
 pub mod filters;
 pub mod global;
+pub mod info;
 pub mod lexer;
 pub mod load;
 pub mod parse;

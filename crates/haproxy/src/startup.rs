@@ -316,13 +316,16 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
         0 => limits.maxsock,
         n => i64::from(n),
     };
+    // `register_init` is told of what has been warned of so far, and of no descriptor limit but a
+    // configured one.
+    let warned = diag.warnings();
     let info = ProcessInfo {
-        ulimit_n: 0,
+        ulimit_n: u64::try_from(input.ulimit_n).unwrap_or(0),
         max_sockets: u64::try_from(limits.maxsock).unwrap_or(0),
         max_pipes: u32::try_from(limits.max_pipes).unwrap_or(0),
         hard_max_conn: max_conn,
         memory_mb: u64::try_from(input.memory).unwrap_or(0),
-        warnings: 0,
+        warnings: warned,
         boot_ms: booting.elapsed().as_millis() as u64,
         listeners: 0,
     };
@@ -654,7 +657,7 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
     }
     let info = ProcessInfo {
         ulimit_n: u64::try_from(ulimit_n).unwrap_or(0),
-        warnings: diag.warnings(),
+        warnings: diag.warnings().saturating_sub(warned),
         boot_ms: booting.elapsed().as_millis() as u64,
         ..info
     };

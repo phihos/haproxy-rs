@@ -120,6 +120,32 @@ pub(super) fn forget_statistics() {
     BUFFER.with_borrow_mut(Vec::clear);
 }
 
+/// What of `show info` C has not computed yet while a `filter` line is parsed: the limits are those the
+/// configuration says, and no node name has been taken from the host.
+fn configured_info(shared: &Shared, held: &mut Vec<(&'static str, Stat)>) {
+    use crate::cli::stats::columns::{INFO, inf};
+    let global = &shared.global;
+    let listeners = shared.listeners.len() as u64 + u64::from(shared.process.listeners);
+    // By now C has counted one for each check it has set up, and one more for each agent's.
+    let servers = shared.proxies.iter().filter(|proxy| !proxy.disabled);
+    let servers = servers.flat_map(|proxy| &proxy.servers);
+    let checks: u64 = servers
+        .map(|server| u64::from(server.check.is_some()) + 2 * u64::from(server.agent.is_some()))
+        .sum();
+    held.retain(|(name, _)| global.node.is_some() || *name != INFO[inf::NODE].0);
+    for (name, value) in held {
+        let configured = [
+            (inf::MAXCONN, i64::from(global.max_conn)),
+            (inf::HARD_MAXCONN, 0),
+            (inf::ULIMIT_N, i64::from(global.ulimit_n)),
+            (inf::MAXSOCK, (listeners + checks) as i64 + 10),
+        ];
+        if let Some((_, number)) = configured.iter().find(|(at, _)| INFO[*at].0 == *name) {
+            *value = Stat::Signed(*number);
+        }
+    }
+}
+
 /// The limit of a frontend or a backend as its section says it, which is all C has of it before it has
 /// computed those of the process.
 fn configured_limit(proxy: &Proxy, held: &mut [(&'static str, Stat)]) {
@@ -214,18 +240,23 @@ impl World for Running {
             }
         });
         let fields = all.into_iter().zip(INFO);
-        let held = fields.filter_map(|(field, (name, _))| {
-            let value = match field?.value().clone() {
-                Value::S32(v) => Stat::Signed(v.into()),
-                Value::U32(v) => Stat::Signed(v.into()),
-                Value::U64(v) => Stat::Unsigned(v),
-                // Only asked for with `show info float`.
-                Value::Float(v) => Stat::Signed(v as i64),
-                Value::Str(text) => Stat::Text(text),
-            };
-            Some((*name, value))
-        });
-        Some(held.collect())
+        let mut held: Vec<_> = fields
+            .filter_map(|(field, (name, _))| {
+                let value = match field?.value().clone() {
+                    Value::S32(v) => Stat::Signed(v.into()),
+                    Value::U32(v) => Stat::Signed(v.into()),
+                    Value::U64(v) => Stat::Unsigned(v),
+                    // Only asked for with `show info float`.
+                    Value::Float(v) => Stat::Signed(v as i64),
+                    Value::Str(text) => Stat::Text(text),
+                };
+                Some((*name, value))
+            })
+            .collect();
+        if shared.lua.checking() {
+            configured_info(&shared, &mut held);
+        }
+        Some(held)
     }
 
     fn stats(&self, at: usize, object: Object) -> Option<Vec<(&'static str, Stat)>> {

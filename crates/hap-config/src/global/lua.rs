@@ -380,8 +380,9 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
     let Some(states) = context.lua.as_mut() else {
         return Ok(());
     };
-    let bufsize = context.global.tune.bufsize;
-    let (world, changes) = Parsed::of(&context.proxies.list, bufsize);
+    let worker_id = context.env.get(b"HAPROXY_WORKER_ID").unwrap_or_default();
+    let warnings = context.diag.warnings();
+    let (world, changes) = Parsed::of(&context.proxies.list, context.global, worker_id, warnings);
     states.set_world(world);
     let mut loader = Loader::new(
         context.diag,
