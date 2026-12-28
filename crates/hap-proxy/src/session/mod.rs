@@ -651,11 +651,7 @@ async fn accept(
     options.accept = client_violations(&shared.proxies[session.frontend], &shared.global);
     session.accepted = now();
     session.accepted_at = Instant::now();
-    let Some((mut transport, opened)) =
-        handshake::accept(&shared, &mut session, bind, transport).await
-    else {
-        return None;
-    };
+    let (mut transport, opened) = handshake::accept(&shared, &mut session, bind, transport).await?;
     let negotiated = transport
         .tls()
         .is_some_and(|c| c.alpn_protocol() == Some(b"h2"));
@@ -772,6 +768,10 @@ async fn accept(
 }
 
 /// The requests of a connection of HTTP/1, one after the other.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "an `async fn` would hold each of them twice"
+)]
 fn requests(
     shared: Arc<Shared>,
     mut session: Box<Session>,
