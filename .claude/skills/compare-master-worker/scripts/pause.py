@@ -332,6 +332,22 @@ def case_full(run):
     run.waited(); run.states()
 
 
+def case_full_stop(run):
+    held, r = run.connect("lim")
+    print("   held:", r)
+    second, r = run.connect("lim")
+    print("   second:", r)
+    third, r = run.connect("small")
+    print("   third:", r)
+    run.waiting.update({"second1": second, "third2": third})
+    run.states()
+    run.do("SIGUSR1")
+    run.waited(); run.look()
+    held.close()
+    time.sleep(0.3)
+    run.waited()
+
+
 def stops(first, second):
     def case(run):
         held, r = run.connect("tcp")
@@ -348,7 +364,7 @@ def stops(first, second):
     return case
 
 
-CASES = {"signals": case_signals, "disable": case_disable, "taken": case_taken, "full": case_full,
+CASES = {"signals": case_signals, "disable": case_disable, "taken": case_taken, "full": case_full, "full_stop": case_full_stop,
          "paused_then_stop": stops("SIGTTOU", "SIGUSR1"), "stop_then_paused": stops("SIGUSR1", "SIGTTOU"),
          "disabled_then_stop": stops("disable frontend fe", "SIGUSR1"),
          "grace": stops("SIGUSR1", "SIGTTOU"), "grace_resume": stops("SIGUSR1", "disable frontend fe")}

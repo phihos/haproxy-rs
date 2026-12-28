@@ -25,6 +25,21 @@ Traps:
 - Rust's stack-overflow handler swallows the first `SIGSEGV` or `SIGBUS` which is sent; `main` sets both back to the
   default. A new binary of the workspace which is signalled in a comparison needs the same.
 
+## Listeners which move, pause and are counted
+
+All as root in a network namespace of their own, so copies of one can run side by side (with `side.py`, prefix
+`BASE=1`, else it runs them in turn).
+
+    python3 -B scripts/takeover.py OLD NEW [plain|groups|byshard [ROUNDS]]   # -x between any two, under load
+    python3 -B scripts/pause.py HAPROXY [CASE...]     # SIGTTOU/SIGTTIN, disable/enable, soft stop, maxconn
+    python3 -B scripts/states.py HAPROXY [plain|groups|byshard]   # show stat/info/fd around limits and shutdowns
+
+Run `takeover.py` for all four pairings and compare each with C to C. With many threads which socket of a shard
+gets a connection is the kernel's choice, and `CurrStreams`/`Jobs` of ours may still count the CLI connection just
+before. A C process which is replaced stays about 2.5 s if its `peers` section names a peer which does not answer.
+A registered socket which was paused and resumed stays readable for tokio for good (`Listener::is_stale`): a path
+which looks without accepting must notice it, or one thread spins and the watchdog ends the process.
+
 ## When does the old process end
 
 `scripts/softstop_clients.py <reference haproxy> <ours>` shows what HTTP/1, HTTP/2, TCP and TLS clients see around

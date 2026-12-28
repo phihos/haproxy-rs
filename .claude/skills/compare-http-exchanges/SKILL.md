@@ -739,3 +739,9 @@ Recipes for one server behaviour (a case file of your own, `side="back"`):
   `recv`, and whether a half-close is seen while `?t=` waits (repeat such a case before believing it).
 - `scripts/h2frames.py scripts/cases_haterm_h2.py` for HTTP/2; the times are masked there. DATA frame boundaries of
   large bodies differ and are not a finding.
+
+## What a client which still sends sees at the end
+
+`python3 -B scripts/close_unread.py HAPROXY [CASE]` (HTTP, TLS, TCP, `nolinger`) says for each case the answer, its
+length and how the connection ends; about 5 minutes. The amounts of large answers which end with a reset vary
+between two runs of one binary: compare two runs of C first.
