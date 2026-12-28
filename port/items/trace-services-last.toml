@@ -1,5 +1,5 @@
 title = "The trace lines of peers, ssl and applets which are left, and a peer's session that is being connected"
-status = "ready"
+status = "active"
 priority = 13
 depends_on = ["trace-services-rest"]
 touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/haterm/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/tls/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-tls/src/server/", "crates/hap-net/src/", "crates/hap-proxy/src/cli/"]
