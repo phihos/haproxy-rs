@@ -436,6 +436,7 @@ port/configs/messages-traces.cfg
 port/configs/missing-lf.cfg
 port/configs/namespace-name-too-long.cfg
 port/configs/no-prefix.cfg
+port/configs/npn.cfg
 port/configs/ocsp-action.cfg
 port/configs/ocsp-bad-issuer.cfg
 port/configs/ocsp-globals.cfg
@@ -663,6 +664,11 @@ port/configs/servers-tcpcheck-rules.cfg
 port/configs/servers-time-wrap.cfg
 port/configs/setcap-bad.cfg
 port/configs/shm-stats-file-dir.cfg
+port/configs/shm-stats-file-full-0.cfg
+port/configs/shm-stats-file-full-2.cfg
+port/configs/shm-stats-file-full-3.cfg
+port/configs/shm-stats-file-negative.cfg
+port/configs/shm-stats-file-unmappable.cfg
 port/configs/socks4-address.cfg
 port/configs/spoe-aborted.cfg
 port/configs/spoe-bad.cfg
