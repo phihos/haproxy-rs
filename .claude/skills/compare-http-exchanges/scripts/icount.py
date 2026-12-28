@@ -2,7 +2,7 @@
 """Instructions or system calls per request of one proxy (nbthread 1) in front of an origin of its own, and where the
 instructions go.
 
-    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close ret retclose log closelog h2 h2ret h2up
+    icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close ret retclose log closelog tcp h2 h2ret h2up
     icount.py sum OUT N self [TOP]                the functions which execute most of them
     icount.py sum OUT N calls PATTERN [TOP]       who calls what matches PATTERN, per request
 
@@ -42,6 +42,8 @@ def configure(d, mode, fe, be):
         g += "  log %s/log.sock local0\n" % d
         dfl += "  log global\n  option httplog\n"
     body = "  http-request return status 200 content-type text/plain string " + "x"*100 + "\n" if ret else "  default_backend be\n"
+    if mode == "tcp":
+        dfl = dfl.replace("mode http", "mode tcp")
     fr = "frontend fe\n  bind 127.0.0.1:%d %s\n%s" % (fe, "proto h2" if h2 else "", body)
     bk = "" if ret else "backend be\n  server s1 127.0.0.1:%d %s\n" % (be, "proto h2" if mode == "h2up" else "")
     open(d + "/c.cfg", "w").write(g + dfl + fr + bk)

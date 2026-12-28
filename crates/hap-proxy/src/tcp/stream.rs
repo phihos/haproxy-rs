@@ -982,8 +982,8 @@ pub(crate) async fn run(
     log::accepted(&mut stream);
     let mut held = None;
     let kill = stream.kill.clone();
-    let timing = stream.timed();
-    let ran = crate::stream::counted(&kill, timing, async {
+    stream.timed();
+    let ran = crate::stream::counted(&kill, async {
         tokio::select! {
             next = serve(&mut stream, &shared, &mut held) => Ok(next),
             cause = kill.told() => Err(cause),

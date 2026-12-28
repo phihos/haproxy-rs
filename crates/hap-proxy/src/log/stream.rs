@@ -261,7 +261,7 @@ pub(crate) fn rule_log(stream: &mut Stream<'_>, rule: &DoLog<'_>) {
     }
     let size = shared.logs.size;
     let counted = uncounted(stream);
-    if let Some(timing) = &stream.timing {
+    if let Some((timing, _)) = stream.kill.timing.get() {
         timing.account();
     }
     let before = std::mem::replace(&mut stream.record.origin, rule.origin);

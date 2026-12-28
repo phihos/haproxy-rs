@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::{Wake, Waker};
 use std::time::Instant;
 
 use parking_lot::Mutex;
@@ -22,7 +22,18 @@ pub(crate) struct Timing {
     waker: Mutex<Waker>,
 }
 
+/// A timed task: its figures, and what it is polled with, which is made once
+/// so that a run of a task which is not timed pays nothing for it.
+pub(crate) type Timed = (Arc<Timing>, Waker);
+
 impl Timing {
+    /// [`Timing::new`] with the waker of the task's runs.
+    pub fn timed() -> Timed {
+        let timing = Timing::new();
+        let own = Waker::from(timing.clone());
+        (timing, own)
+    }
+
     pub fn new() -> Arc<Timing> {
         Arc::new(Timing {
             base: Instant::now(),
@@ -39,13 +50,11 @@ impl Timing {
         self.base.elapsed().as_nanos() as u64 + 1
     }
 
-    /// One run of the task.
-    pub fn run<T>(
-        self: &Arc<Self>,
-        context: &Context<'_>,
-        poll: impl FnOnce(&mut Context<'_>) -> Poll<T>,
-    ) -> Poll<T> {
-        self.waker.lock().clone_from(context.waker());
+    /// Starts a run of the task, which [`Timing::account`] ends; `woken_by`
+    /// is what wakes it.
+    #[cold]
+    pub fn begin(&self, woken_by: &Waker) {
+        self.waker.lock().clone_from(woken_by);
         let now = self.now();
         let woken = self.woken.swap(0, Ordering::Relaxed);
         if woken != 0 {
@@ -53,10 +62,6 @@ impl Timing {
             self.latency.fetch_add(waited, Ordering::Relaxed);
         }
         self.running.store(now, Ordering::Relaxed);
-        let waker = Waker::from(self.clone());
-        let result = poll(&mut Context::from_waker(&waker));
-        self.account();
-        result
     }
 
     /// Counts the run so far, as C does before a log line so that it has it.
@@ -97,16 +102,15 @@ mod tests {
     #[test]
     fn runs_and_waits_are_added_up() {
         let timing = Timing::new();
-        let context = Context::from_waker(Waker::noop());
-        let first: Poll<()> = timing.run(&context, |inner| {
-            inner.waker().wake_by_ref();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-            Poll::Pending
-        });
-        assert!(first.is_pending());
+        let millis = std::time::Duration::from_millis(2);
+        timing.begin(Waker::noop());
+        Waker::from(timing.clone()).wake_by_ref();
+        std::thread::sleep(millis);
+        timing.account();
         assert!(timing.cpu() >= 2_000_000);
         let waited = timing.latency();
-        let _ = timing.run(&context, |_| Poll::Ready(()));
+        timing.begin(Waker::noop());
+        timing.account();
         assert!(timing.latency() >= waited + 2_000_000);
     }
 }

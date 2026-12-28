@@ -373,6 +373,9 @@ Where code stands counts too: cutting one module into several, with no other cha
 a request in `target/debug` (rustc splits its codegen units along modules, which changes what is inlined). A few per cent
 after a change of files is not yet the change's doing.
 
+A build from before comes from a `git worktree` of the older commit with a target directory of its own: two
+checkouts of this workspace which share one take each other's crates for fresh.
+
 `scripts/icount.py` counts the same with callgrind for one proxy before an origin of its own, without pipelining, and
 says which functions and which callers the instructions are (`sum`). What it has found:
 

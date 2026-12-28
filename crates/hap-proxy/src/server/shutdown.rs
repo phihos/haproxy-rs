@@ -17,6 +17,8 @@ pub struct Kill {
     calls: AtomicU32,
     /// What `set-nice` set, plus [`NICE_SET`]; 0 while no rule has.
     nice: AtomicU32,
+    /// What `profiling.tasks on` measures of the task.
+    pub(crate) timing: std::sync::OnceLock<crate::stream::timing::Timed>,
 }
 
 /// Above every `set-nice` value, so that a stored one is never 0.
