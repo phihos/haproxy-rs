@@ -1,6 +1,7 @@
 //! The congestion controller of a path: one of the four algorithms of
 //! `quic-cc-algo` behind the calls which loss detection makes.
 
+use super::CcState;
 use std::fmt::Write as _;
 
 use super::bbr::{Acked, Bbr};
@@ -103,6 +104,23 @@ impl Controller {
         if let Self::Cubic(cc) = self {
             cc.start_round(pn);
         }
+    }
+
+    /// What a trace shows of newreno and cubic.
+    pub(super) fn state(&self, path: &Window) -> Option<CcState> {
+        let (cubic, phase, ssthresh, recovery_start) = match self {
+            Self::NewReno(cc) => (false, cc.phase, cc.ssthresh, cc.recovery_start),
+            Self::Cubic(cc) => (true, cc.phase, cc.ssthresh, cc.recovery_start),
+            _ => return None,
+        };
+        Some(CcState {
+            cubic,
+            phase,
+            cwnd: path.cwnd,
+            cwnd_last_max: path.cwnd_last_max,
+            ssthresh,
+            recovery_start,
+        })
     }
 
     /// The line of `show quic` about the controller, empty for those without.

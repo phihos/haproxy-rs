@@ -68,6 +68,50 @@ pub use rtt::Rtt;
 pub use timer::{Probing, SpaceTimer, Timeout, TimerView};
 pub use window::{TxMemory, Window};
 
+/// What newreno or cubic was told of, for a trace.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CcEvent {
+    Ack { acked: u64, time_sent: u32 },
+    Loss { time_sent: u32 },
+}
+
+/// The state of newreno or cubic.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CcState {
+    pub cubic: bool,
+    pub phase: Phase,
+    pub cwnd: u64,
+    pub cwnd_last_max: u64,
+    pub ssthresh: u32,
+    /// When the recovery period began, 0 outside one.
+    pub recovery_start: u32,
+}
+
+/// One event of the congestion controller and the state around it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CcStep {
+    pub event: CcEvent,
+    pub before: CcState,
+    pub after: CcState,
+    pub lost_packets: u64,
+    pub now: u32,
+}
+
+pub type CcWatch = std::rc::Rc<dyn Fn(CcStep)>;
+
+#[derive(Default)]
+struct CcWatcher(Option<CcWatch>);
+
+impl std::fmt::Debug for CcWatcher {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(if self.0.is_some() {
+            "watched"
+        } else {
+            "unwatched"
+        })
+    }
+}
+
 use controller::Controller;
 use drs::Snapshot;
 use pacing::Pacer;
@@ -254,6 +298,8 @@ impl<F> Default for NumberSpace<F> {
 /// Loss detection and congestion control of one path.
 #[derive(Debug)]
 pub struct Recovery<F> {
+    /// Told of each event of newreno and cubic, while a trace is on.
+    watch: CcWatcher,
     pub path: Path,
     side: Side,
     settings: Settings,
@@ -297,6 +343,7 @@ impl<F> Recovery<F> {
             timer: 0,
             armed: 0,
             woken: None,
+            watch: CcWatcher::default(),
             pto_count: 0,
             lost_packets: 0,
             reordered_packets: 0,
@@ -323,6 +370,33 @@ impl<F> Recovery<F> {
     /// Lost packets which the reordering threshold found.
     pub fn reordered_packets(&self) -> u64 {
         self.reordered_packets
+    }
+
+    /// Has `watch` told of the controller's events from now.
+    pub fn watch(&mut self, watch: Option<CcWatch>) {
+        self.watch.0 = watch;
+    }
+
+    /// The state before an event, if anybody asks for it.
+    #[inline]
+    fn cc_before(&self) -> Option<CcState> {
+        self.watch
+            .0
+            .as_ref()
+            .and(self.controller.state(&self.window))
+    }
+
+    #[cold]
+    fn cc_told(&self, before: CcState, event: CcEvent, now: u32) {
+        if let (Some(watch), Some(after)) = (&self.watch.0, self.controller.state(&self.window)) {
+            watch(CcStep {
+                event,
+                before,
+                after,
+                lost_packets: self.lost_packets,
+                now,
+            });
+        }
     }
 
     /// The controller's line of `show quic`, empty for newreno and nocc.

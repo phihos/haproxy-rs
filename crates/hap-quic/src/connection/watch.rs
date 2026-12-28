@@ -1,7 +1,7 @@
 //! What a connection does, told to the caller as it happens: its traces are made of this.
 
 use crate::frame::AckFault;
-use crate::recovery::TimerView;
+use crate::recovery::{CcStep, TimerView};
 use std::rc::Rc;
 
 use super::State;
@@ -144,6 +144,8 @@ pub enum Note<'a> {
         window: u64,
         in_flight: u64,
     },
+    /// The congestion controller has taken an event.
+    Congestion(CcStep),
     /// The connection is to be closed with a TLS alert.
     AlertSet,
     /// TLS has an alert for the peer.

@@ -131,6 +131,7 @@ impl<F> Recovery<F> {
                 ack.delivered = packet.rate.delivered as u32;
             }
             ack.bytes = ack.bytes.wrapping_add(packet.len);
+            let before = self.cc_before();
             self.controller.on_packet_acked(
                 &mut self.window,
                 &self.rtt,
@@ -139,6 +140,11 @@ impl<F> Recovery<F> {
                 packet.time.ms,
                 now.ms,
             );
+            if let Some(before) = before {
+                let acked = len;
+                let time_sent = packet.time.ms;
+                self.cc_told(before, super::CcEvent::Ack { acked, time_sent }, now.ms);
+            }
             self.window.in_flight = self.window.in_flight.wrapping_sub(len);
             if let Controller::Bbr(bbr) = &mut self.controller
                 && packet.ack_eliciting
@@ -237,8 +243,13 @@ impl<F> Recovery<F> {
         if close {
             return Err(Closing);
         }
+        let before = self.cc_before();
         self.controller
             .on_loss(&mut self.window, count, newest, now);
+        if let Some(before) = before {
+            let time_sent = newest;
+            self.cc_told(before, super::CcEvent::Loss { time_sent }, now);
+        }
         if self.rtt.min != 0
             && count > 1
             && self

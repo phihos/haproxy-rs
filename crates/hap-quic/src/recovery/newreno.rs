@@ -7,7 +7,7 @@ use super::window::Window;
 pub(super) struct NewReno {
     pub(super) phase: Phase,
     pub(super) ssthresh: u32,
-    recovery_start: u32,
+    pub(super) recovery_start: u32,
     remain_acked: u32,
 }
 

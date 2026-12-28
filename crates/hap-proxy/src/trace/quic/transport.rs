@@ -18,7 +18,7 @@ use super::qcm::{self, Facts};
 use crate::runtime::Shared;
 use crate::trace::{self, Place, level, source};
 use hap_quic::connection::MigrationRefused;
-use hap_quic::recovery::TimerView;
+use hap_quic::recovery::{CcEvent, CcState, CcStep, Phase, TimerView};
 use std::fmt::Write as _;
 
 pub(crate) const SOURCE: usize = source::QUIC;
@@ -46,6 +46,7 @@ const SSLALERT: u64 = 1 << 27;
 const RCV: u64 = 1 << 48;
 const STIMER: u64 = 1 << 33;
 const PTIMER: u64 = 1 << 34;
+const CC: u64 = 1 << 30;
 const SPTO: u64 = 1 << 35;
 
 /// The packet whose protection came off last, and what the path was like
@@ -148,6 +149,85 @@ fn refusal(why: Failure) -> (u64, &'static str, &'static str) {
 #[inline]
 pub(crate) fn on(shared: &Shared) -> bool {
     shared.logs.trace.on(SOURCE)
+}
+
+/// What the callbacks of `quic_cc_newreno.c` and `quic_cc_cubic.c` say
+/// before and after an event, by the state which takes it.
+fn congestion(shared: &Shared, ids: Ids, start: &str, step: &CcStep) {
+    let since = |at: u32| step.now.wrapping_sub(at) as i32;
+    let cubic = step.before.cubic;
+    let [enter, leave] = match (cubic, step.before.phase) {
+        (true, Phase::SlowStart) => ["src/quic_cc_cubic.c:448", "src/quic_cc_cubic.c:486"],
+        (true, Phase::Avoidance) => ["src/quic_cc_cubic.c:496", "src/quic_cc_cubic.c:523"],
+        (true, Phase::Conservative) => ["src/quic_cc_cubic.c:533", "src/quic_cc_cubic.c:585"],
+        (true, Phase::Recovery) => ["src/quic_cc_cubic.c:595", "src/quic_cc_cubic.c:620"],
+        (false, Phase::SlowStart) => ["src/quic_cc_newreno.c:85", "src/quic_cc_newreno.c:103"],
+        (false, Phase::Recovery) => ["src/quic_cc_newreno.c:150", "src/quic_cc_newreno.c:176"],
+        (false, _) => ["src/quic_cc_newreno.c:114", "src/quic_cc_newreno.c:139"],
+    };
+    let name = if cubic { "CC cubic" } else { "CC reno" };
+    let event = match step.event {
+        CcEvent::Ack { acked, time_sent } => {
+            format!(" event=ack acked={acked} time_sent:{}ms", since(time_sent))
+        }
+        CcEvent::Loss { time_sent } => format!(" event=loss time_sent={}ms", since(time_sent)),
+    };
+    let state = |s: &CcState| {
+        let started = match s.recovery_start {
+            0 => -1,
+            at => since(at),
+        };
+        // newreno prints the threshold unsigned, cubic as an `int`.
+        let ssthresh = if s.cubic {
+            i64::from(s.ssthresh as i32)
+        } else {
+            i64::from(s.ssthresh)
+        };
+        let mut out = format!(
+            " state={} cwnd={} cwnd_last_max={} ssthresh={ssthresh} rpst={started}ms",
+            s.phase.name(),
+            s.cwnd,
+            s.cwnd_last_max,
+        );
+        if !s.cubic {
+            let _ = write!(out, " pktloss={}", step.lost_packets);
+        }
+        out
+    };
+    let line = |at, text: String| write(shared, ids, level::PROTO, CC, at, &text);
+    let recovering = step.before.phase == Phase::Recovery;
+    let mut first = format!("{name}{start}{event}");
+    // One line of C has both.
+    if cubic && recovering {
+        first.push_str(&state(&step.before));
+    }
+    line(enter, first);
+    // Acknowledged, but sent before the recovery period began.
+    if recovering
+        && matches!(step.event, CcEvent::Ack { .. })
+        && step.after.phase == Phase::Recovery
+    {
+        let (at, what) = if cubic {
+            (
+                "src/quic_cc_cubic.c:604",
+                "CC cubic (still in recov. period)",
+            )
+        } else {
+            (
+                "src/quic_cc_newreno.c:159",
+                "CC reno (still in recovery period)",
+            )
+        };
+        let event = if cubic { "" } else { event.as_str() };
+        line(at, format!("{what}{start}{event}"));
+    }
+    // The last line of newreno's recovery repeats the event.
+    let last = if !cubic && recovering {
+        event.clone()
+    } else {
+        state(&step.after)
+    };
+    line(leave, format!("{name}{start}{last}"));
 }
 
 /// What `quic_loss_pktns()` and `quic_pto_pktns()` say when the timer has
@@ -684,6 +764,7 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                     write(shared, ids, level::ERROR, LPKT, at, &text);
                 }
             }
+            Note::Congestion(step) => congestion(shared, ids, &start(), &step),
             Note::TimerFired { view, now } => {
                 let ifae = view.ifae_packets;
                 let text = format!("process timer{} ifae_pkts={ifae}", start());

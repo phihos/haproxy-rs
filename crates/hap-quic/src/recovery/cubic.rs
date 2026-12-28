@@ -23,7 +23,7 @@ pub(super) struct Cubic {
     pub(super) last_w_max: u32,
     reno_window: u32,
     remaining_reno_inc: u32,
-    recovery_start: u32,
+    pub(super) recovery_start: u32,
     /// `Some` with `tune.quic.*.cc.hystart on`.
     hystart: Option<Hystart>,
     /// Losses since the last ACK, up to which they are tolerated in congestion
