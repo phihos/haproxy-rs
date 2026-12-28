@@ -159,10 +159,9 @@ impl Known {
                 known.descriptors.insert(fd, holder);
             }
             let doing = entry.doing.lock();
-            if identity.front.mux != Mux::Pass {
-                if let Some(fd) = identity.client_fd {
-                    known.muxes.insert(fd, identity.front.mux);
-                }
+            let front = identity.front.mux;
+            if let Some(fd) = identity.client_fd.filter(|_| front != Mux::Pass) {
+                known.muxes.insert(fd, front);
             }
             if let Some(fd) = doing.server_fd {
                 // An HTTP/1 connection is not told of by the stream.
