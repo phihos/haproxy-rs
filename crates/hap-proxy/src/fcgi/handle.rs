@@ -12,7 +12,7 @@ use std::time::Duration;
 use hap_http::fcgi::{
     Captures, MAX_CONTENT, Request, kind, put_begin_request, put_record, request_params, status,
 };
-use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
+use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser, State};
 use hap_http::message::{Block, LineFlags, Message};
 use hap_sample::logformat::LogAddress;
 use hap_tls::connection::ConnectionData;
@@ -27,6 +27,7 @@ use crate::runtime::ThreadInfo;
 use crate::server::ServerMux;
 use crate::server::mux::Server;
 use crate::stream::client::SendError;
+use crate::trace::fcgi as ft;
 
 /// What an application is told of the client's connection.
 #[derive(Debug, Clone, Copy, Default)]
@@ -338,6 +339,8 @@ impl Handle {
         put_record(&mut conn.out, kind::PARAMS, id, &params);
         put_record(&mut conn.out, kind::PARAMS, id, &[]);
         let ends = message.eom();
+        let keep = conn.keep_conn;
+        let line = conn.tracing.as_ref().and_then(|_| message.blocks().next().cloned());
         while let Some(block) = message.pop_front() {
             if block == Block::EndOfHeaders {
                 break;
@@ -365,6 +368,25 @@ impl Handle {
         conn.streams.insert(id, stream);
         conn.max_id = i32::from(id);
         self.sid.set(u32::from(id));
+        let at = Some(id);
+        // What `fcgi_snd_buf` says as it queues the records.
+        conn.trace(&ft::SENDING_BEGIN_REQUEST_RECORD, at);
+        if keep {
+            conn.trace(&ft::KEEP_CONNECTION_OPENED, at);
+        }
+        conn.trace(&ft::BEGIN_REQUEST_RECORD_XFERRED, at);
+        conn.trace(&ft::SWITCHING_TO_OPEN, at);
+        conn.trace_head(&ft::SENDING_PARAMS_RECORD, at, line.as_ref());
+        if name.is_some() {
+            conn.trace(&ft::ADD_SERVER_NAME_HEADER, at);
+        }
+        conn.trace(&ft::PARAMS_RECORD_XFERRED_2152, at);
+        conn.trace(&ft::SENDING_PARAMS_RECORD_4342, at);
+        conn.trace(&ft::PARAMS_RECORD_XFERRED, at);
+        if ended {
+            conn.trace(&ft::SENDING_STDIN_RECORD_4348, at);
+            trace_end_of_stdin(conn, at);
+        }
         conn.wake.notify_one();
         Ok(())
     }
@@ -408,6 +430,9 @@ impl Handle {
             let take = stdin_take(conn.bufsize, queued, rest.len(), ends_in_data);
             let (part, left) = rest.split_at(take);
             put_record(&mut conn.out, kind::STDIN, id, part);
+            conn.trace(&ft::SENDING_STDIN_RECORD_4356, Some(id));
+            conn.trace(&ft::SENDING_STDING_DATA, Some(id));
+            conn.trace(&ft::STDIN_RECORD_XFERRED_2382, Some(id));
             conn.wake.notify_one();
             rest = left;
         }
@@ -418,6 +443,8 @@ impl Handle {
             if let Some(stream) = conn.streams.get_mut(&id) {
                 stream.sent_end = true;
             }
+            conn.trace(&ft::SENDING_STDIN_RECORD_4375, Some(id));
+            trace_end_of_stdin(&conn, Some(id));
             conn.wake.notify_one();
         }
         Ok(())
@@ -456,6 +483,15 @@ impl Handle {
         }
         let mut conn = self.link.borrow_mut();
         let conn = &mut *conn;
+        // Where the parser was before this call, if anyone is to be told.
+        let before = conn.tracing.as_ref().and_then(|_| {
+            let stream = conn.streams.get(&id)?;
+            let waits = !stream.rx.is_empty() && !stream.parser.is_done();
+            waits.then(|| stream.parser.state())
+        });
+        if before.is_some_and(|at| at < State::ChunkSize) {
+            conn.trace(&ft::PARSING_RESPONSE_HEADERS, Some(id));
+        }
         let (over, connection, bufsize) = (conn.over(), conn.show_flags(), conn.bufsize);
         let held_up = conn.held_up;
         let Some(stream) = conn.streams.get_mut(&id) else {
@@ -517,7 +553,8 @@ impl Handle {
         }
         self.seen
             .set((stream.parser.flags(), stream.parser.body_len()));
-        if something {
+        let after = stream.parser.state();
+        let taken = if something {
             Taken::Something
         } else if !done && (stream.error || stream.rx.is_empty() && (stream.closed || over)) {
             // As in C part of a head or of a chunk which is left keeps the
@@ -525,7 +562,11 @@ impl Handle {
             Taken::Failed
         } else {
             Taken::Nothing
+        };
+        if let Some(before) = before {
+            trace_parsed(conn, id, before, after, message);
         }
+        taken
     }
 
     /// What the end of a response which only the application's end frames
@@ -617,6 +658,45 @@ impl Handle {
 
 /// How the response is parsed: as leniently as `global` ever allows, with no
 /// hardening.
+/// What `fcgi_strm_parse_response` says, from where the parser was to where it
+/// is now.
+fn trace_parsed(conn: &Conn, id: u16, before: State, after: State, message: &Message) {
+    let head = message.blocks().next();
+    let at = Some(id);
+    let headed = before >= State::ChunkSize;
+    if !headed && after < State::ChunkSize {
+        return;
+    }
+    if !headed {
+        // The state the head led to, which the body may have left already.
+        let began = if after == State::Done && conn.trace_chunked(id) {
+            State::ChunkSize
+        } else if after == State::Done {
+            State::Data
+        } else {
+            after
+        };
+        conn.trace_at(&ft::RCVD_H1_RESPONSE_HEADERS, at, head, began.name());
+    }
+    if before < State::Trailers {
+        conn.trace(&ft::PARSING_RESPONSE_PAYLOAD, at);
+        if after < State::Trailers {
+            return;
+        }
+        conn.trace_head(&ft::RCVD_RESPONSE_PAYLOAD_DATA, at, head);
+    }
+    if after == State::Done {
+        conn.trace_head(&ft::H1_RESPONSE_FULLY_RCVD_3693, at, head);
+    }
+}
+
+/// What `fcgi_strm_send_empty_stdin` says.
+fn trace_end_of_stdin(conn: &Conn, id: Option<u16>) {
+    conn.trace(&ft::STDIN_RECORD_XFERRED, id);
+    conn.trace(&ft::REQUEST_FULLY_XFERRED, id);
+    conn.trace(&ft::STDIN_DATA_FULLY_SENT, id);
+}
+
 fn options(server: &Server, conn: &Conn) -> hap_http::h1::Options {
     let shared = server.shared();
     hap_http::h1::Options {
@@ -635,6 +715,17 @@ impl Drop for Handle {
         {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
+            let usable = conn.phase != Phase::Closed && !conn.failed_write && !conn.ended;
+            if usable
+                && conn
+                    .streams
+                    .get(&id)
+                    .is_some_and(|s| !s.closed && !s.sent_end)
+            {
+                conn.trace(&ft::ABORT_RECORD_XFERRED, Some(id));
+                conn.trace(&ft::REQUEST_ABORTED, Some(id));
+                conn.trace(&ft::ABORT_SENT, Some(id));
+            }
             if let Some(stream) = conn.streams.remove(&id) {
                 if stream.status == status::CANT_MPX_CONN {
                     conn.mpxs = false;

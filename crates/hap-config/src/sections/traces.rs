@@ -237,7 +237,7 @@ impl Traces {
 
     /// The sources the runtime writes the lines of.
     const WRITTEN: &[&str] = &[
-        "h2", "acme", "applet", "ssl", "peers", "check", "session", "h3", "qcm", "quic",
+        "h2", "fcgi", "acme", "applet", "ssl", "peers", "check", "session", "h3", "qcm", "quic",
     ];
 
     /// Whether the source may write as it is set up: it runs or waits, or

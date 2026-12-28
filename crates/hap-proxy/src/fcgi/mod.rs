@@ -25,6 +25,7 @@ use hap_sample::regex::Regex;
 use tokio::sync::Notify;
 
 use crate::runtime::{Shared, ThreadInfo};
+use crate::trace::fcgi::{self as ft, Tracing};
 use crate::server::idle::{Lease, Place};
 use crate::server::mux::{Listing, Multiplexed, Server};
 use crate::session::MuxFacts;
@@ -164,6 +165,17 @@ pub struct Conn {
     wake: Arc<Notify>,
     /// Told when there may be room to write, or never will be.
     writable: Arc<Notify>,
+    /// Whose connection it is, for the source `fcgi`.
+    pub(crate) tracing: Option<Tracing>,
+}
+
+/// What the lines of the source `fcgi` show of a connection and a request.
+pub(crate) struct TraceState {
+    pub connection: usize,
+    pub state: &'static str,
+    /// Where the parser of the response is.
+    pub response: &'static str,
+    pub stream: &'static str,
 }
 
 /// GET_VALUES with the two settings asked for.
@@ -207,6 +219,43 @@ impl Conn {
             left_over: false,
             wake: Arc::default(),
             writable: Arc::default(),
+            tracing: None,
+        }
+    }
+
+    fn trace_chunked(&self, id: u16) -> bool {
+        self.streams
+            .get(&id)
+            .is_some_and(|s| s.parser.flags().has(hap_http::h1::MsgFlags::CHNK))
+    }
+
+    pub(crate) fn trace_state(&self, id: Option<u16>) -> TraceState {
+        let state = match (self.phase, &self.record) {
+            (Phase::Values, _) => "STG",
+            (Phase::Open, None) => "RDH",
+            (Phase::Open, Some(_)) => "RDD",
+            (Phase::Closed, _) => "CLO",
+        };
+        let stream = id.and_then(|id| self.streams.get(&id));
+        // C's parser stays where it was until a head is all there, and that of
+        // the stream which stands for an unknown request was never started.
+        let response = match stream.map(|s| s.parser.state()) {
+            None => "MSG_RQBEFORE",
+            Some(at) if at < hap_http::h1::State::ChunkSize => "MSG_RPBEFORE",
+            Some(at) => at.name(),
+        };
+        TraceState {
+            connection: std::ptr::from_ref(self).addr(),
+            state,
+            response,
+            stream: match stream {
+                Some(s) if s.error => "ERR",
+                Some(s) if s.closed => "CLO",
+                Some(s) if s.received_end => "HREM",
+                Some(s) if s.sent_end => "HLOC",
+                Some(_) => "OPN",
+                None => "CLO",
+            },
         }
     }
 
@@ -278,6 +327,8 @@ impl Conn {
     /// once: the proxy of the connection is stopping.
     /// C: fcgi_conn_send_aborts
     fn abort_all(&mut self) {
+        // C says so each time it looks, and sends the aborts once.
+        self.trace(&ft::PROXY_STOPPED_SENDING_ABORT_TO_ALL_STREAMS, None);
         if std::mem::replace(&mut self.aborted, true) {
             return;
         }
@@ -355,11 +406,16 @@ pub fn attach(server: &Rc<Server>, link: &Link, thread: ThreadInfo) -> Option<Ha
 }
 
 /// What a connection of `place` starts from.
-fn connection(shared: &Shared, place: Place, lease: Option<Lease>, max_reuse: i32) -> Option<Conn> {
+fn connection(shared: &Arc<Shared>, place: Place, lease: Option<Lease>, max_reuse: i32) -> Option<Conn> {
     let app = shared.fcgi.get(place.backend)?.clone()?;
     let bufsize = shared.global.tune.bufsize as usize;
     let listing = Listing::new(place, lease);
-    Some(Conn::new(app, bufsize, max_reuse, listing))
+    let mut conn = Conn::new(app, bufsize, max_reuse, listing);
+    conn.tracing = Some(Tracing {
+        shared: shared.clone(),
+        proxy: place.backend,
+    });
+    Some(conn)
 }
 
 /// What the fetches ask of the connection and of its request `id`

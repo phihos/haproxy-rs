@@ -6,6 +6,7 @@ use hap_http::fcgi::{HEADER, Header, decode_param, end_request_status, kind};
 use hap_core::number::str2ui_unchecked;
 
 use super::{Conn, Phase};
+use crate::trace::fcgi as ft;
 
 /// The record being read, whose header has been taken.
 #[derive(Debug, Clone, Copy)]
@@ -49,17 +50,36 @@ impl Conn {
         if input.len() < record.content + record.padding && input.len() < self.bufsize {
             return false;
         }
-        self.skip(record, input)
+        let id = Some(record.header.id);
+        self.trace(&ft::RECEIVING_IGNORED_RECORD, id);
+        self.trace(&ft::SWITCHING_TO_RECORD_P_2792, id);
+        let done = self.skip(record, input);
+        if done {
+            self.trace(&ft::SWITCHING_TO_RECORD_H_2806, None);
+        }
+        done
     }
 
     /// Goes through `input` as far as it can. What the application wrote to
     /// STDERR is added to `errors`.
     pub(super) fn demux(&mut self, input: &mut Vec<u8>, errors: &mut Vec<Vec<u8>>) {
         self.held_up = false;
+        if self.phase == Phase::Closed && !input.is_empty() {
+            self.trace(&ft::END_OF_CONNECTION_REPORTED, None);
+        }
         while self.phase != Phase::Closed {
             let record = match self.record {
                 Some(record) => record,
                 None => {
+                    let values = self.phase == Phase::Values;
+                    if !input.is_empty() {
+                        let site = if values {
+                            &ft::RECEIVING_RECORD_HEADER
+                        } else {
+                            &ft::RECEIVING_RECORD_HEADER_2691
+                        };
+                        self.trace(site, None);
+                    }
                     let Some(header) = Header::decode(input) else {
                         break;
                     };
@@ -74,12 +94,15 @@ impl Conn {
                         let answer =
                             matches!(header.kind, kind::GET_VALUES_RESULT | kind::UNKNOWN_TYPE);
                         if header.id != 0 || !answer {
+                            self.trace(&ft::UNEXPECTED_RECORD_TYPE_OR_FLAGS, None);
+                            self.trace(&ft::SWITCHING_TO_CLOSED_2666, None);
                             self.garble();
                             break;
                         }
                         self.phase = Phase::Open;
                         self.writable.notify_waiters();
                     }
+                    self.trace(&ft::RECORD_HEADER_RCVD_SWITCHING_TO_RECORD_D, None);
                     record
                 }
             };
@@ -94,11 +117,23 @@ impl Conn {
         let Header { id, kind, .. } = record.header;
         let management = matches!(kind, kind::GET_VALUES_RESULT | kind::UNKNOWN_TYPE);
         if id == 0 && !management {
+            self.trace(&ft::APPLICATION_RECORD_WITH_SID_0, None);
+            self.trace(&ft::SWITCHING_TO_CLOSED_2734, None);
             self.close();
             return false;
         }
         if id != 0 && self.streams.get(&id).is_none_or(|s| s.closed) {
             return self.ignore(record, input);
+        }
+        let taking = match kind {
+            kind::GET_VALUES_RESULT => Some((&ft::RECEIVING_GET_VALUES_RESULT_RECORD, None)),
+            kind::STDOUT => Some((&ft::RECEIVING_STDOUT_RECORD, Some(id))),
+            kind::STDERR => Some((&ft::RECEIVING_STDERR_RECORD, Some(id))),
+            kind::END_REQUEST => Some((&ft::RECEIVING_END_REQUEST_RECORD, Some(id))),
+            _ => None,
+        };
+        if let Some((site, id)) = taking {
+            self.trace(site, id);
         }
         let total = record.content + record.padding;
         // A record is waited for as a whole unless the buffer is full of it.
@@ -113,7 +148,13 @@ impl Conn {
                     return false;
                 }
                 self.values(&input[..record.content]);
-                self.phase != Phase::Closed && self.skip(record, input)
+                if self.phase == Phase::Closed {
+                    self.trace(&ft::SWITCHING_TO_CLOSED_1736, None);
+                    return false;
+                }
+                self.trace(&ft::GET_VALUES_RESULT_RECORD_RCVD, None);
+                self.trace(&ft::SWITCHING_TO_RECORD_H, None);
+                self.skip(record, input)
             }
             kind::STDOUT | kind::STDERR | kind::END_REQUEST if id == 0 => self.skip(record, input),
             kind::STDOUT => self.stdout(record, input, whole),
@@ -127,6 +168,7 @@ impl Conn {
                     if taken == 0 {
                         return false;
                     }
+                    self.trace(&ft::STDERR_RECORD_RCVD, Some(id));
                     errors.push(line(&input[..taken]));
                     input.drain(..taken);
                     let record = Record {
@@ -134,9 +176,20 @@ impl Conn {
                         ..record
                     };
                     self.record = Some(record);
-                    return record.content != 0 || self.skip(record, input);
+                    if record.content != 0 {
+                        return true;
+                    }
+                    let done = self.skip(record, input);
+                    if done {
+                        self.trace(&ft::SWITCHING_TO_RECORD_H_2569, Some(id));
+                    }
+                    return done;
                 }
-                self.skip(record, input)
+                let done = self.skip(record, input);
+                if done {
+                    self.trace(&ft::SWITCHING_TO_RECORD_H_2569, Some(id));
+                }
+                done
             }
             kind::END_REQUEST => {
                 let Some(stream) = self.streams.get_mut(&id) else {
@@ -150,6 +203,16 @@ impl Conn {
                     .filter(|_| total <= self.bufsize)
                     .and_then(end_request_status);
                 let Some(status) = status else {
+                    let site = if total > self.bufsize {
+                        &ft::END_REQUEST_RECORD_TOO_LARGE
+                    } else {
+                        &ft::END_REQUEST_RECORD_DECODING_FAILURE
+                    };
+                    self.trace(site, Some(id));
+                    self.trace(&ft::SWITCHING_TO_ERROR, Some(id));
+                    let Some(stream) = self.streams.get_mut(&id) else {
+                        return false;
+                    };
                     // It stays here until the stream has gone.
                     stream.error = true;
                     stream.news = true;
@@ -158,17 +221,25 @@ impl Conn {
                     return false;
                 };
                 stream.received_end = true;
-                stream.closed = true;
                 stream.news = true;
                 stream.status = status;
                 stream.readable.notify_one();
-                self.skip(record, input)
+                self.trace(&ft::END_OF_SCRIPT_REPORTED, Some(id));
+                self.trace(&ft::END_REQUEST_RECORD_RCVD, Some(id));
+                if let Some(stream) = self.streams.get_mut(&id) {
+                    stream.closed = true;
+                }
+                self.trace(&ft::SWITCHING_TO_CLOSED, Some(id));
+                let done = self.skip(record, input);
+                self.trace(&ft::SWITCHING_TO_RECORD_H_2625, Some(id));
+                done
             }
             _ => self.ignore(record, input),
         }
     }
 
     fn stdout(&mut self, record: Record, input: &mut Vec<u8>, whole: bool) -> bool {
+        let id = record.header.id;
         let capacity = self.bufsize.saturating_sub(OVERHEAD);
         let Some(stream) = self.streams.get_mut(&record.header.id) else {
             return self.skip(record, input);
@@ -185,6 +256,9 @@ impl Conn {
                 stream.received_end = true;
                 stream.news = true;
                 stream.readable.notify_one();
+                self.trace(&ft::SWITCHING_TO_RECORD_P, Some(id));
+                self.trace(&ft::STDOUT_RECORD_RCVD_2508, Some(id));
+                self.trace(&ft::STDOUT_DATA_FULLY_SEND_SWITCHING_TO_RECORD_H, Some(id));
             }
             return done;
         }
@@ -211,13 +285,22 @@ impl Conn {
             content: record.content - taken,
             ..record
         };
+        let full = stream.rx.len() >= capacity;
         self.record = Some(record);
+        self.trace(&ft::STDOUT_RECORD_RCVD, Some(id));
+        if full {
+            self.trace(&ft::FSTRM_RXBUF_FULL, Some(id));
+        }
         if record.content != 0 {
             // Either the record goes on, or the stream has no more room.
-            self.held_up = stream.rx.len() >= capacity;
+            self.held_up = full;
             return false;
         }
-        self.skip(record, input)
+        let done = self.skip(record, input);
+        if done {
+            self.trace(&ft::SWITCHING_TO_RECORD_H_2472, Some(id));
+        }
+        done
     }
 
     /// The content of GET_VALUES_RESULT.

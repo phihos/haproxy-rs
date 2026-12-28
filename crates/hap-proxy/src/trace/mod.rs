@@ -8,6 +8,7 @@
 pub(crate) mod acme;
 pub(crate) mod applet;
 pub(crate) mod check;
+pub(crate) mod fcgi;
 pub(crate) mod h2;
 pub(crate) mod peers;
 pub(crate) mod quic;
@@ -37,6 +38,7 @@ pub(crate) mod level {
 /// The number of each source among [`Traces::sources`].
 pub(crate) mod source {
     pub const H2: usize = 0;
+    pub const FCGI: usize = 1;
     pub const ACME: usize = 3;
     pub const APPLET: usize = 12;
     pub const SSL: usize = 4;
@@ -345,6 +347,7 @@ mod tests {
     fn the_sources_are_where_they_say() {
         for (at, name) in [
             (source::H2, "h2"),
+            (source::FCGI, "fcgi"),
             (source::ACME, "acme"),
             (source::SSL, "ssl"),
             (source::H3, "h3"),
