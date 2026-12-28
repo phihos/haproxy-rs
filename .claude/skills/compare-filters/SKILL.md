@@ -133,4 +133,3 @@ any change of who reads the body: a proxy whose filters look at no body takes an
   forwarded part comes one more round of `forward=0`. Ours writes each time: a known difference.
 - To tell timing from behaviour, copy this directory and lengthen `time.sleep(0.02)` in the copy's
   `random_filters.py`. It slows the client's pieces too, so read server timeouts there with care.
-- `side.py` keeps a command's result: after a new build use a new result directory.
