@@ -485,6 +485,10 @@ impl Source<'_> {
             transaction_flags |= 0x0004_0000;
             client.endpoint |= 0x1000;
         }
+        // C has every stream of HTTP/2 as one which is not the first.
+        if front.mux == Mux::H2 && http {
+            transaction_flags |= 0x0004_0000;
+        }
         // RCV_ONCE is for what has not come through TLS.
         if front.tls && http {
             client.flags &= !0x400;
