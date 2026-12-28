@@ -1190,12 +1190,20 @@ fn read(shared: &Shared, conn: &mut Conn, socket: &Datagrams) -> bool {
     let Some(quic) = conn.quic.quic() else {
         return true;
     };
+    // The turn in which the server confirms the handshake is traced.
+    let unconfirmed = conn.tracing.is_some() && quic.state() == Handshake::Complete;
     for _ in 0..BURST {
         match socket.try_receive(&mut buffer) {
             Ok(Some(got)) => quic.receive(&buffer[..got.length], got.from, time),
             Err(error) if error.kind() == ErrorKind::ConnectionRefused => return false,
             Ok(None) | Err(_) => break,
         }
+    }
+    if unconfirmed
+        && quic.state() == Handshake::Confirmed
+        && let Some(tracing) = &conn.tracing
+    {
+        tracing.turned(Handshake::Confirmed);
     }
     true
 }
@@ -1306,6 +1314,11 @@ async fn handshake(
         let done = advance(shared, place, &mut conn);
         let time = now(shared);
         conn.flush(time);
+        if let Some(tracing) = &conn.tracing
+            && let Some(quic) = conn.quic.quic_ref()
+        {
+            tracing.turned(quic.state());
+        }
         let out = std::mem::take(&mut conn.out);
         if !send(shared, &socket, peer, out).await {
             return Err(broken(&mut conn, false));
