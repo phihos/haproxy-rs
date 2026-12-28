@@ -193,6 +193,8 @@ order, losses as `RcvbufErrors` in `/proc/net/snmp`.
   builds of different sources move by a thousand or two from codegen units alone, so read the functions, not only the
   total. Without `warn-blocked-traffic-after` callgrind's slowness made a stuck-thread report whose symbol table was
   counted as 13k instructions a request.
+  Instruction cache misses: `VALGRIND_OPTS=--cache-sim=yes KEEP=P qcg.py BIN`, then `runtime/events.py P 2000`. A
+  `proxy` run beside other loads answers 503 now and then: run it again.
 - `runtime/memory.py BIN... [N]` (`KIND=idle|stream`): resident memory of an idle connection, of one with a request which
   is never answered.
 - `speed.py listener BIN 8 3000` with `CLOSE=1` is a resumed handshake a request, with `SRV=no-ssl-reuse` too a full one.
