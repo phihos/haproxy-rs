@@ -36,6 +36,10 @@ impl Matched {
     }
 }
 
+/// What a [`Program::try_find`] takes at most: the places a match is tried at,
+/// the frames made and an eighth of what repeats take.
+pub(in super::super) const BUDGET: u64 = 128;
+
 /// A limit was hit, or a call which would never end: the whole match fails.
 struct Abort;
 
@@ -186,6 +190,9 @@ struct Machine<'a> {
     trail: Vec<(u32, (usize, usize))>,
     accepted: Accepted,
     calls: u32,
+    /// What is left of the work this search may do, and whether it ran out.
+    budget: u64,
+    spent: bool,
     /// The most frames the memory allowed holds.
     capacity: u64,
     verb_pos: usize,
@@ -267,11 +274,30 @@ impl Machine<'_> {
             .filter(|&g| g != UNSET)
     }
 
+    fn spend(&mut self, work: u64) -> Result<(), Abort> {
+        match self.budget.checked_sub(work) {
+            Some(left) => {
+                self.budget = left;
+                Ok(())
+            }
+            None => {
+                self.spent = true;
+                Err(Abort)
+            }
+        }
+    }
+
+    /// Counts the bytes a repeat took from `start`.
+    fn took(&mut self, start: usize) -> Result<(), Abort> {
+        self.spend((self.state.pos.abs_diff(start) / 8) as u64)
+    }
+
     fn entered(&mut self) -> Result<(), Abort> {
         if self.calls >= self.program.match_limit {
             return Err(Abort);
         }
         self.calls += 1;
+        self.spend(1)?;
         if self.state.depth >= self.program.depth_limit {
             return Err(Abort);
         }
@@ -522,12 +548,14 @@ impl Machine<'_> {
     /// the rest.
     fn repeat(&mut self, single: u32, repeat: Repeat) -> Result<Step, Abort> {
         let Repeat { min, max, greed } = repeat;
+        let first = self.state.pos;
         for _ in 0..min {
             match self.take(single, self.state.pos) {
                 Some(next) => self.state.pos = next,
                 None => return Ok(Step::Return(Rrc::NoMatch)),
             }
         }
+        self.took(first)?;
         let after = self.state.ip + 1;
         if min == max {
             self.state.ip = after;
@@ -555,6 +583,7 @@ impl Machine<'_> {
             }
             count += 1;
         }
+        self.took(start)?;
         if greed == Greed::Possessive {
             self.state.ip = after;
             return Ok(Step::Go);
@@ -655,6 +684,7 @@ impl Machine<'_> {
             self.state.pos = next;
             count += 1;
         }
+        self.took(start)?;
         if even {
             if self.state.pos < start {
                 return Ok(Step::Return(Rrc::NoMatch));
@@ -1490,6 +1520,13 @@ impl Machine<'_> {
             })
         };
         let is_first = |c: u8| found.first.is_some_and(|(a, b)| c == a || c == b);
+        let position = |(a, b): (u8, u8), text: &[u8]| {
+            if a == b {
+                memchr::memchr(a, text)
+            } else {
+                memchr::memchr2(a, b, text)
+            }
+        };
         // Where the required byte was last seen.
         let mut required_at: Option<usize> = None;
         let mut start = 0;
@@ -1502,9 +1539,9 @@ impl Machine<'_> {
                 {
                     return Ok(None);
                 }
-            } else if found.first.is_some() {
+            } else if let Some(first) = found.first {
                 let rest = self.subject.get(start..).unwrap_or_default();
-                start += rest.iter().position(|&c| is_first(c)).unwrap_or(rest.len());
+                start += position(first, rest).unwrap_or(rest.len());
                 if start >= end {
                     return Ok(None);
                 }
@@ -1535,15 +1572,14 @@ impl Machine<'_> {
             if end.saturating_sub(start) < found.min_length as usize {
                 return Ok(None);
             }
-            if let Some((a, b)) = found.required {
+            if let Some(required) = found.required {
                 let from = start + usize::from(found.first.is_some());
                 let left = end - start;
                 if required_at.is_none_or(|at| from > at)
                     && (left < FAR || !found.anchored && left < FAR * 1000)
                 {
                     let rest = self.subject.get(from..).unwrap_or_default();
-                    let at = rest.iter().position(|&c| c == a || c == b);
-                    match at {
+                    match position(required, rest) {
                         Some(at) => required_at = Some(from + at),
                         None => return Ok(None),
                     }
@@ -1551,6 +1587,7 @@ impl Machine<'_> {
             }
 
             let mut next = start;
+            self.spend(1)?;
             match self.attempt(start)? {
                 Rrc::Match => return Ok(Some(start)),
                 Rrc::Commit => return Ok(None),
@@ -1601,8 +1638,19 @@ impl Program {
     /// Matches as `pcre2_match()` does; `not_bol` is `PCRE2_NOTBOL`. `None`
     /// also when a limit ends the search.
     pub(in super::super) fn find(&self, subject: &[u8], not_bol: bool) -> Option<Matched> {
+        self.try_find(subject, not_bol, u64::MAX).flatten()
+    }
+
+    /// As [`Program::find`] if that takes no more work than `budget`, else
+    /// `None`.
+    pub(in super::super) fn try_find(
+        &self,
+        subject: &[u8],
+        not_bol: bool,
+        budget: u64,
+    ) -> Option<Option<Matched>> {
         if self.utf && std::str::from_utf8(subject).is_err() {
-            return None;
+            return Some(None);
         }
         // As the library lays its frames out.
         let frame = 128 + 16 * u64::from(self.groups);
@@ -1630,6 +1678,8 @@ impl Program {
                 mark: NONE,
             },
             calls: 0,
+            budget,
+            spent: false,
             capacity: u64::from(self.heap_limit) * 1024 / frame,
             verb_pos: 0,
             verb_then: 0,
@@ -1639,17 +1689,21 @@ impl Program {
             ignore_skip_args: 0,
             end: subject.len(),
         };
-        machine.search().ok()??;
+        match machine.search() {
+            Ok(Some(_)) => {}
+            _ if machine.spent => return None,
+            _ => return Some(None),
+        }
         let State {
             start_match,
             pos,
             top,
             ..
         } = machine.state;
-        Some(Matched {
+        Some(Some(Matched {
             whole: (start_match, pos),
             groups: machine.groups,
             top,
-        })
+        }))
     }
 }

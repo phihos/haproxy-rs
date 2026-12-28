@@ -275,7 +275,6 @@ impl Task {
                 let parser = Parser {
                     bufsize: shared.global.tune.bufsize as usize,
                     resolve: &resolve,
-                    deferred: false,
                 };
                 file.add(token, Some(thumbprint.as_bytes()), parser)
                     .map(drop)

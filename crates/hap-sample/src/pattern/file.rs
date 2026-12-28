@@ -387,15 +387,6 @@ impl File {
         self.id.store(id, Ordering::Relaxed);
     }
 
-    /// A pattern of an index which is a regular expression that cannot be
-    /// run, with the first configuration line that uses the file.
-    pub fn unrunnable(&self) -> Option<(Vec<u8>, Vec<u8>, u32)> {
-        let contents = self.lock();
-        let pattern = contents.indexes.iter().find_map(|i| i.unrunnable())?;
-        let (file, line) = contents.first_use.clone().unwrap_or_default();
-        Some((pattern, file, line))
-    }
-
     /// Records a configuration line that uses the file `name`
     /// (`pattern_read_from_file`).
     pub fn used_by(&self, usage: Usage, name: &[u8], config: &[u8], line: u32) {

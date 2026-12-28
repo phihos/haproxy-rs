@@ -150,8 +150,6 @@ pub struct ParseEnv<'a> {
     /// The fetches in use of which the runtime can answer only some
     /// connections; the caller knows which ones there are.
     pub connection_secrets: Vec<&'static str>,
-    /// The regular expressions compiled which cannot be run.
-    pub unrunnable: Vec<Vec<u8>>,
     /// The keywords scripts have registered so far.
     pub keywords_of_scripts: Arc<Keywords>,
     /// The sinks the `debug` converter names, with the line of each.
@@ -200,7 +198,6 @@ impl<'a> ParseEnv<'a> {
             acls: AclSet::default(),
             unanswered: Vec::new(),
             connection_secrets: Vec::new(),
-            unrunnable: Vec::new(),
             keywords_of_scripts: Arc::default(),
             sinks: Vec::new(),
             no_late_arguments: false,
@@ -213,7 +210,6 @@ impl<'a> ParseEnv<'a> {
         Parser {
             bufsize: self.argument_limit(),
             resolve: self.resolve,
-            deferred: true,
         }
     }
 
@@ -288,12 +284,7 @@ impl<'a> ParseEnv<'a> {
             crate::regex::Regex::new(source, ignore_case).map_err(Some)
         };
         match compiled {
-            Ok(r) => {
-                if r.unrunnable() {
-                    self.unrunnable.push(shown);
-                }
-                args[at] = Arg::Regex(std::sync::Arc::new(r));
-            }
+            Ok(r) => args[at] = Arg::Regex(std::sync::Arc::new(r)),
             Err(error) => self.late(
                 at,
                 Late::Regex {

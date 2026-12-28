@@ -70,9 +70,4 @@ impl Program {
     pub(in super::super) fn may_give_up(&self, length: usize) -> bool {
         self.choices.reach(length)
     }
-
-    /// Whether that can be for any length.
-    pub(in super::super) fn can_give_up(&self) -> bool {
-        self.may_give_up(u32::MAX as usize)
-    }
 }

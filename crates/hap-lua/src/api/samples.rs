@@ -175,9 +175,6 @@ fn arguments(
         if let Some(keyword) = env.unanswered.first() {
             return Err(lua.error_from_host(not_served(keyword)));
         }
-        if !env.unrunnable.is_empty() {
-            return Err(lua.error_from_host(not_served("this regex")));
-        }
     }
     Ok(args)
 }

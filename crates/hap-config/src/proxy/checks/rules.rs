@@ -55,12 +55,6 @@ fn fail<T>(parts: &[&[u8]]) -> Result<T, Vec<u8>> {
 impl<'s> Source<'_, '_, 's> {
     fn regex(&mut self, source: &[u8], ignore_case: bool) -> Result<Arc<Regex>, Vec<u8>> {
         let regex = Regex::without_captures(source, ignore_case)?;
-        let context = &mut *self.context;
-        if regex.unrunnable() {
-            context
-                .unserved
-                .add_regex(source, context.file, context.line);
-        }
         Ok(Arc::new(regex))
     }
 

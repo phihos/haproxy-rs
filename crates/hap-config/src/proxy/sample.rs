@@ -173,9 +173,6 @@ impl Surroundings<'_> {
             let place = (proxy.name.clone(), keyword, self.file.to_vec(), self.line);
             state.secret_uses.push(place);
         }
-        for pattern in env.unrunnable.drain(..) {
-            state.unserved.add_regex(&pattern, self.file, self.line);
-        }
 
         state.patterns = std::mem::take(&mut env.patterns);
         state.vars = std::mem::take(&mut env.vars);

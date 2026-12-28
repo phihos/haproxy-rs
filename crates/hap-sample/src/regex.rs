@@ -1,7 +1,8 @@
 //! Regular expressions as `regex_comp()` compiles them: PCRE2 syntax, matched
 //! over bytes unless the pattern asks for UTF. The pattern is read as PCRE2
-//! reads it and written anew for `regex-automata`, which takes linear time;
-//! what only going back can find is matched by [`backtrack`], as PCRE2 does it.
+//! reads it. [`backtrack`] matches it as PCRE2 does, which is quick for most
+//! searches. For those which take it long the pattern is written anew for
+//! `regex-automata`, which takes linear time, where that means the same.
 
 use std::sync::OnceLock;
 
@@ -164,54 +165,41 @@ impl Linear {
 }
 
 /// The captures of a match of the program which goes back.
-fn backtracked(program: &backtrack::Program, text: &[u8], not_bol: bool) -> Option<Captures> {
-    let found = program.find(text, not_bol)?;
+fn captured(found: &backtrack::Matched) -> Captures {
     let mut out: Captures = [None; MAX_MATCH];
     for (number, entry) in (0u32..).zip(out.iter_mut()) {
         *entry = found.group(number);
     }
-    Some(out)
+    out
 }
 
+fn backtracked(program: &backtrack::Program, text: &[u8], not_bol: bool) -> Option<Captures> {
+    program.find(text, not_bol).map(|found| captured(&found))
+}
+
+/// A compiled pattern. The linear program costs some twenty kilobytes and a
+/// hundred times as long to build as the other, so it is only built for a
+/// pattern which a search shows to need it.
 #[derive(Debug, Clone)]
 pub struct Regex {
-    /// Answers what the other would answer otherwise than PCRE2, or cannot be
-    /// asked. With neither the pattern is one C takes and this cannot run: it
-    /// matches nothing, so whoever compiles one has to ask
-    /// [`Regex::unrunnable`].
+    /// The pattern as it was read, to build the linear program from.
+    source: Box<[u8]>,
+    ignore_case: bool,
+    captures: bool,
+    /// Missing only if it could not be made, then the other is built at once.
     backtracking: Option<Box<backtrack::Program>>,
     /// The captures of the linear program are not those of PCRE2.
     own_captures: bool,
-    linear: Option<Linear>,
-    /// For searches inside a text, if the linear program differs: the pattern
-    /// has a `^`.
-    inside: Option<Box<Inside>>,
-}
-
-/// What builds the second linear program when it is first needed: few
-/// expressions ever search inside a text.
-#[derive(Debug, Clone)]
-struct Inside {
-    source: Vec<u8>,
-    ignore_case: bool,
-    captures: bool,
-    built: OnceLock<(Option<Linear>, Option<backtrack::Program>)>,
-}
-
-impl Inside {
-    /// The linear program for a search inside a text, or what matches there if
-    /// there is none.
-    fn built(&self) -> &(Option<Linear>, Option<backtrack::Program>) {
-        self.built.get_or_init(|| {
-            let Ok(parsed) = pcre2_compile(&self.source, self.ignore_case, self.captures) else {
-                return (None, None);
-            };
-            match linear(&parsed, &self.source, true) {
-                Some(built) => (Some(built), None),
-                None => (None, backtrack::compile(&self.source, &parsed)),
-            }
-        })
-    }
+    /// Where the tables of PCRE2 let a repeat keep what follows it could
+    /// take, only its own matcher gives the same.
+    no_linear: bool,
+    /// The pattern has a `^`, so a search inside a text takes another linear
+    /// program.
+    circumflex: bool,
+    linear: OnceLock<Option<Box<Linear>>>,
+    /// The linear program for searches inside a text, if the pattern has a
+    /// `^`: few expressions ever search there.
+    inside: OnceLock<Option<Box<Linear>>>,
 }
 
 impl Regex {
@@ -228,100 +216,113 @@ impl Regex {
 
     fn compile(source: &[u8], ignore_case: bool, captures: bool) -> Result<Regex, Vec<u8>> {
         let source = c_string(source);
-        let parsed = pcre2_compile(source, ignore_case, captures).map_err(|e| {
+        let invalid = |e: Error| {
             msg!(
                 "regex '{}' is invalid (error={}, erroffset={})",
                 source,
                 e.text,
                 e.offset
             )
-        })?;
+        };
+        let parsed = pcre2_compile(source, ignore_case, captures).map_err(invalid)?;
         let program = backtrack::compile(source, &parsed);
-        // Where the tables of PCRE2 let a repeat keep what follows it could
-        // take, only its own matcher gives the same.
-        let kept = program
+        let no_linear = program
             .as_ref()
             .is_some_and(backtrack::Program::possessed_more);
-        let linear = (!kept).then(|| linear(&parsed, source, false)).flatten();
         // Where a repeated group may match nothing, the two libraries stop at
         // different places.
         let own_captures = program
             .as_ref()
             .is_some_and(backtrack::Program::repeats_nothing);
-        let backtracking = program.filter(|program| {
-            linear.is_none() || program.repeats_nothing() || program.can_give_up()
-        });
         let circumflex = parsed
             .items
             .iter()
             .any(|i| matches!(i, parse::Item::Circumflex));
-        let inside = (circumflex && linear.is_some()).then(|| {
-            Box::new(Inside {
-                source: source.to_vec(),
-                ignore_case,
-                captures,
-                built: OnceLock::new(),
-            })
-        });
+        let built = OnceLock::new();
+        if program.is_none() {
+            let linear = linear(&parsed, source, false).map(Box::new);
+            // Not to be had: the size of a pattern which is taken is bounded.
+            if linear.is_none() {
+                return Err(msg!(
+                    "regex '{}' is invalid (error=regular expression is too large, erroffset={})",
+                    source,
+                    source.len()
+                ));
+            }
+            let _ = built.set(linear);
+        }
         Ok(Regex {
-            backtracking: backtracking.map(Box::new),
+            source: source.into(),
+            ignore_case,
+            captures,
+            backtracking: program.map(Box::new),
             own_captures,
-            linear,
-            inside,
+            no_linear,
+            circumflex,
+            linear: built,
+            inside: OnceLock::new(),
         })
     }
 
-    /// Whether the pattern is valid but cannot be run here. A start has to
-    /// refuse a configuration with one, and a runtime request has to fail.
-    pub fn unrunnable(&self) -> bool {
-        self.linear.is_none() && self.backtracking.is_none()
+    /// The linear program, unless there is none; `inside` for a search inside
+    /// a text.
+    fn linear(&self, inside: bool) -> Option<&Linear> {
+        if self.no_linear {
+            return None;
+        }
+        let inside = inside && self.circumflex;
+        let cell = if inside { &self.inside } else { &self.linear };
+        cell.get_or_init(|| {
+            let parsed = pcre2_compile(&self.source, self.ignore_case, self.captures).ok()?;
+            linear(&parsed, &self.source, inside).map(Box::new)
+        })
+        .as_deref()
     }
 
     pub fn is_match(&self, text: &[u8]) -> bool {
-        match (&self.linear, &self.backtracking) {
-            (Some(linear), Some(program)) if program.may_give_up(text.len()) => {
+        let Some(program) = &self.backtracking else {
+            return self.linear(false).is_some_and(|l| l.is_match(text));
+        };
+        if let Some(found) = program.try_find(text, false, backtrack::BUDGET) {
+            return found.is_some();
+        }
+        match self.linear(false) {
+            // The linear library never gives up, so a match it finds with
+            // such a pattern is one only if the other finds it too.
+            Some(linear) if program.may_give_up(text.len()) => {
                 linear.is_match(text) && program.find(text, false).is_some()
             }
-            (Some(linear), _) => linear.is_match(text),
-            (None, Some(program)) => program.find(text, false).is_some(),
-            (None, None) => false,
+            Some(linear) => linear.is_match(text),
+            None => program.find(text, false).is_some(),
         }
     }
 
     /// The first match in `text`.
     pub fn captures(&self, text: &[u8]) -> Option<Captures> {
-        self.found(text, self.linear.as_ref(), false)
-    }
-
-    /// The match of the linear program, where it answers as PCRE2 does.
-    fn found(&self, text: &[u8], linear: Option<&Linear>, not_bol: bool) -> Option<Captures> {
-        match (linear, &self.backtracking) {
-            (Some(linear), Some(program)) if !self.own_captures => {
-                if !program.may_give_up(text.len()) {
-                    linear.captures(text)
-                } else if linear.is_match(text) {
-                    backtracked(program, text, not_bol)
-                } else {
-                    None
-                }
-            }
-            (_, Some(program)) => backtracked(program, text, not_bol),
-            (linear, None) => linear?.captures(text),
-        }
+        self.found(text, false)
     }
 
     /// The first match in `text`, which is the rest of a longer one: `^` does
     /// not match at its start (`REG_NOTBOL`).
     pub fn captures_inside(&self, text: &[u8]) -> Option<Captures> {
-        match &self.inside {
-            Some(inside) if !self.own_captures => match inside.built() {
-                (Some(linear), _) => self.found(text, Some(linear), true),
-                (None, program) => {
-                    let program = self.backtracking.as_deref().or(program.as_ref())?;
-                    backtracked(program, text, true)
-                }
-            },
-            _ => self.found(text, self.linear.as_ref(), true),
+        self.found(text, true)
+    }
+
+    fn found(&self, text: &[u8], not_bol: bool) -> Option<Captures> {
+        let Some(program) = &self.backtracking else {
+            return self.linear(not_bol)?.captures(text);
+        };
+        if let Some(found) = program.try_find(text, not_bol, backtrack::BUDGET) {
+            return found.map(|found| captured(&found));
+        }
+        if self.own_captures {
+            return backtracked(program, text, not_bol);
+        }
+        match self.linear(not_bol) {
+            Some(linear) if !program.may_give_up(text.len()) => linear.captures(text),
+            Some(linear) if linear.is_match(text) => backtracked(program, text, not_bol),
+            Some(_) => None,
+            None => backtracked(program, text, not_bol),
         }
     }
 }
@@ -399,7 +400,7 @@ mod tests {
     fn whatever_c_takes_runs() {
         for pattern in ["(*sr:a)b", "\\p{bc=AL}", "\\X(*SKIP)x|(?R)"] {
             let r = Regex::new(pattern.as_bytes(), false).expect("C takes it");
-            assert!(!r.unrunnable(), "{pattern}");
+            assert!(r.backtracking.is_some(), "{pattern}");
         }
         let outside = Regex::new(b"(*UTF)\\P{xuc}", false).expect("regex");
         assert!(!outside.is_match("\u{d7ff}\u{e000}".as_bytes()));
@@ -423,7 +424,7 @@ mod tests {
                     shown[..=last].join(",")
                 },
             );
-            if spans != expected || r.unrunnable() {
+            if spans != expected {
                 let text = String::from_utf8_lossy(text);
                 wrong.push((String::from_utf8_lossy(pattern), text, spans, expected));
             }

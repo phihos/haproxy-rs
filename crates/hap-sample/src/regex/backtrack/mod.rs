@@ -21,6 +21,7 @@ use regex_syntax::hir::ClassUnicode;
 use super::parse::Newline;
 
 pub(super) use compile::compile;
+pub(super) use run::{BUDGET, Matched};
 
 /// No group, list or name.
 const NONE: u32 = u32::MAX;

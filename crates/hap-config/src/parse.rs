@@ -366,12 +366,6 @@ impl Parser {
                 }
             }
         }
-        // ACLs and maps have compiled their patterns by now.
-        for file in self.proxies.sample.patterns.files() {
-            if let Some((pattern, file, line)) = file.unrunnable() {
-                self.unserved.add_regex(&pattern, &file, line);
-            }
-        }
         for (proxy, keyword, file, line) in std::mem::take(&mut self.proxies.sample.secret_uses) {
             if !answers_secrets(&self.proxies.list, &proxy, keyword) {
                 self.unserved.add(keyword.as_bytes(), &file, line);

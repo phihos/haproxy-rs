@@ -98,9 +98,6 @@ fn regex_new(lua: &mut Lua, _: &Shared) -> Outcome {
         return Err(lua.arg_error(2, "(null)"));
     };
     let regex = match Regex::new(&pattern, !case) {
-        Ok(regex) if regex.unrunnable() => {
-            return Err(lua.error_from_host(not_served("this regex")));
-        }
         Ok(regex) => regex,
         Err(message) => {
             let message = lua.new_string(c_bytes(&message))?;

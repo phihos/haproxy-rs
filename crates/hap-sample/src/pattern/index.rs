@@ -65,17 +65,6 @@ impl Index {
         }
     }
 
-    /// The first pattern of the generation in use which is a regex that
-    /// cannot be run.
-    pub(super) fn unrunnable(&self) -> Option<Vec<u8>> {
-        let tables = self.read();
-        let id = tables.listed.iter().find_map(|(id, p)| match p {
-            Listed::Regex(r) if r.unrunnable() => Some(id),
-            _ => None,
-        })?;
-        tables.entries.get(id).map(|slot| slot.key.to_vec())
-    }
-
     /// The patterns, in the order they were declared.
     pub fn patterns(&self) -> Vec<Vec<u8>> {
         let tables = self.read();

@@ -230,12 +230,6 @@ impl IndexKind {
                 } else {
                     Regex::new(key, self.flags.ignore_case)?
                 };
-                if regex.unrunnable() && !parser.deferred {
-                    return Err(msg!(
-                        "regex '{}' is not served yet by this implementation",
-                        key.to_vec()
-                    ));
-                }
                 list(Listed::Regex(Box::new(regex)))
             }
             Match::Meth => list(Listed::Meth(Meth::new(key))),

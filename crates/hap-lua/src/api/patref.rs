@@ -38,7 +38,6 @@ impl Patref {
         let parser = Parser {
             bufsize: self.bufsize,
             resolve: &resolve,
-            deferred: false,
         };
         self.file.add_to(generation, key, value, parser).map(drop)
     }

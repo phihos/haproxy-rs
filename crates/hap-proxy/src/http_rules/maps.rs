@@ -41,7 +41,6 @@ pub(super) fn update(
     let parser = Parser {
         bufsize: size,
         resolve: &resolve,
-        deferred: false,
     };
     // A value the matching method cannot read is dropped without a word.
     match op {

@@ -369,13 +369,7 @@ pub fn args_from_values(
             }
             // Flags are only known once the keyword's own check has run.
             (ArgType::Reg, Some(source)) => match Regex::new(&source, false) {
-                Ok(regex) if !regex.unrunnable() => Arg::Regex(std::sync::Arc::new(regex)),
-                Ok(_) => {
-                    return fault(&msg!(
-                        "regex '{}' is not served yet by this implementation",
-                        source
-                    ));
-                }
+                Ok(regex) => Arg::Regex(std::sync::Arc::new(regex)),
                 Err(error) => {
                     return fault(&msg!("error compiling regex '{}' : '{}'", source, error));
                 }
