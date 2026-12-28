@@ -306,6 +306,10 @@ impl H2Request<'_> {
         }
         if moved != 0 || rest {
             Taken::Something
+        } else if *self.tunnel && stream.gone && !stream.unparsed && !stream.flags.end_sent {
+            // A connection closed before the response has ended is an abort,
+            // whatever had arrived (C: h2s_propagate_term_flags).
+            Taken::Failed(RequestError::Reset)
         } else if stream.gone && !stream.unparsed || *self.tunnel && stream.flags.end_received {
             Taken::Failed(RequestError::Closed)
         } else {

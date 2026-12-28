@@ -59,6 +59,11 @@ struct Activity {
     /// `timeout server-fin`.
     fin_running: Cell<bool>,
     changed: Notify,
+    /// The client is a stream of HTTP/2 or QUIC, whose connection may still
+    /// close behind the end of what it sends.
+    client_multiplexed: bool,
+    /// Wakes the client's side once `server_closed` is set.
+    server_ended: Notify,
     /// `timeout server` where it is shorter than the client's and no tunnel
     /// timeout rules.
     server_limit: Option<Duration>,
@@ -74,6 +79,8 @@ impl Activity {
             server_closed: Cell::new(false),
             fin_running: Cell::new(false),
             changed: Notify::new(),
+            client_multiplexed: false,
+            server_ended: Notify::new(),
             server_limit: None,
             server_silent: Cell::new(false),
         }
@@ -261,6 +268,15 @@ async fn up(
             Err(RequestError::Closed) => {
                 activity.client_closed.set(true);
                 server.finish().await;
+                // A multiplexed client whose connection closes before the
+                // response has ended has aborted.
+                if activity.client_multiplexed && !activity.server_closed.get() {
+                    tokio::select! {
+                        biased;
+                        () = activity.server_ended.notified() => {}
+                        () = client.gone(None) => return Err(Broken::Client),
+                    }
+                }
                 return Ok(());
             }
             Err(_) => return Err(Broken::Client),
@@ -454,6 +470,7 @@ async fn closing(
 ) -> Result<(), Broken> {
     let ended = down.await;
     activity.server_closed.set(true);
+    activity.server_ended.notify_one();
     ended
 }
 
@@ -536,6 +553,7 @@ pub(super) async fn run(
     };
     let mut activity = Activity::new();
     activity.server_limit = server_first;
+    activity.client_multiplexed = client_response.multiplexed();
     // Only an HTTP/1 client has been seen to matter.
     let gone = match &mut server {
         Server::H1(reader, ..) if !client_response.multiplexed() => has_closed(reader).await,
