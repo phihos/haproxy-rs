@@ -574,6 +574,8 @@ pub(super) async fn outgoing(
         biased;
         greeted = greet(&shared, &section, at, id, &mut transport, &mut input) => greeted,
         () = gone(&notify, &current) => {
+            // As once it speaks the protocol: it is reset.
+            transport.set_linger_risk(true);
             end(&shared, &section, at, id, false, Left::Terminated);
             return;
         }
@@ -1058,7 +1060,14 @@ async fn messages(
             refused(shared, section, at, peer, flags, &ending);
         }
     }
+    // A connection to a peer which something else has ended is reset at once
+    // (`SC_FL_NOLINGER` on the stream's server side), and its stream is gone.
+    let replaced = !accepted && !is_current(&section.state.lock().peers[at], id);
     end(shared, section, at, id, accepted, left);
+    if replaced {
+        reader.unsplit(writer).set_linger_risk(true);
+        return;
+    }
     // While something does not go out, the write timeout of the stream runs
     // on, whatever else ends the session.
     let limit = if out.bytes.is_empty() {
