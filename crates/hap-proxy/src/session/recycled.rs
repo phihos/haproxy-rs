@@ -10,8 +10,9 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 /// How many boxes a thread keeps: as many requests may follow each other on
-/// other connections before one needs a new one.
-const KEPT: usize = 8;
+/// other connections before one needs a new one. Under load the requests of
+/// hundreds of connections are under way and their number goes up and down.
+const KEPT: usize = 32;
 
 type Slot<F> = Pin<Box<Option<F>>>;
 
@@ -29,12 +30,13 @@ pub(super) struct Recycled<F> {
 pub(super) fn recycled<F: Future + 'static>(make: impl FnOnce() -> F) -> Recycled<F> {
     let spare = SPARE.with_borrow_mut(Vec::pop);
     let slot = match spare.and_then(|slot| slot.downcast::<Slot<F>>().ok()) {
-        Some(mut slot) => {
-            slot.set(Some(make()));
-            slot
-        }
-        None => Box::new(Box::pin(Some(make()))),
+        Some(slot) => slot,
+        None => Box::new(Box::pin(None)),
     };
+    // Built where it stays, in a new box too: a box made around it would have it
+    // copied there, all its kilobytes.
+    let mut slot = slot;
+    slot.set(Some(make()));
     Recycled { slot: Some(slot) }
 }
 

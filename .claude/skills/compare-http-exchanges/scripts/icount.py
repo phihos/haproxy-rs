@@ -8,7 +8,7 @@ instructions go.
 
 `ir` runs the proxy under callgrind, warms it up, zeroes the counts and dumps them after N requests (OUT keeps the
 dump): stable to 0.1% on a loaded machine. CONNS=1 (default) keeps one client connection, MAXC the `maxconn`
-(default 100; give 2000 with more than a few connections, or descriptors run short and idle server connections are
+(default 100; `SIM=yes VALGRIND=--LL=2097152,16,64` simulates a cache of 2 MB behind the first one; give 2000 with more than a few connections, or descriptors run short and idle server connections are
 closed), SIM=yes adds cache and branch misses. CLIENT=plain or CLIENT=tls (mode `keep` or `tcp`) makes the client of
 the kept connection Python's (HEADERS=browser gives its requests those of a browser), for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
 import sys, os, subprocess, time, socket, signal, tempfile, glob, re, collections, shutil, random
@@ -119,7 +119,7 @@ def main(binary, mode, what, n=4000, out=None, conns=1):
         cfg = configure(d, mode, fe, be)
         cmd = [binary, "-f", cfg, "-db"]
         if what == "ir":
-            cmd = ["valgrind", "--tool=callgrind", "--cache-sim=%s" % os.environ.get("SIM","no"), "--branch-sim=%s" % os.environ.get("SIM","no"), "--callgrind-out-file=" + d + "/cg", "--vgdb-prefix=" + d + "/vgdb"] + cmd
+            cmd = ["valgrind", "--tool=callgrind", "--cache-sim=%s" % os.environ.get("SIM","no"), "--branch-sim=%s" % os.environ.get("SIM","no"), "--callgrind-out-file=" + d + "/cg", "--vgdb-prefix=" + d + "/vgdb", *os.environ.get("VALGRIND", "").split()] + cmd
         err = open(d + "/err", "w")
         p = subprocess.Popen(cmd, stdout=err, stderr=err); procs.append(p)
         for _ in range(600):
@@ -164,10 +164,11 @@ def main(binary, mode, what, n=4000, out=None, conns=1):
             q.kill(); q.wait()
         import shutil; shutil.rmtree(d, ignore_errors=True)
 
-def parse(path):
+def parse(path, event="Ir"):
     names = {}; obs = {}
     self_ = collections.Counter(); incl_edges = collections.Counter(); calls = collections.Counter(); obj = {}
     fn = None; cfn = None; ob = None; pending = 0; ncalls = 0
+    at = 1 + re.search(r"^events: (.*)$", open(path).read(), re.M).group(1).split().index(event)
     def nm(tab, s):
         m = re.match(r"\((\d+)\)\s*(.*)", s)
         if not m: return s
@@ -179,7 +180,7 @@ def parse(path):
         c = line[0]
         if c.isdigit() or c in "+-*":
             p = line.split()
-            v = int(p[1]) if len(p) > 1 else 0
+            v = int(p[at]) if len(p) > at else 0
             if pending:
                 incl_edges[fn, cfn] += v; calls[fn, cfn] += ncalls; pending = 0
             else: self_[fn] += v
@@ -198,7 +199,8 @@ def short(f):
 
 
 def summary(path, n, what, arguments):
-    own, edges, calls, _ = parse(path)
+    # EVENT=D1mr, D1mw, I1mr and so on of a run with SIM=yes.
+    own, edges, calls, _ = parse(path, os.environ.get("EVENT", "Ir"))
     print("total/req", sum(own.values()) // n)
     if what == "self":
         together = collections.Counter()
