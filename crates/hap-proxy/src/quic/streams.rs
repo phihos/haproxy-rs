@@ -167,8 +167,16 @@ impl App {
             self.trace_opening(mux);
         }
         let Ok(id) = mux.open(false) else {
-            if let Some(tracing) = &self.tracing {
-                tracing.say(mux, qcm::FINALIZE_FAILED, None);
+            if self.tracing.is_some() {
+                self.trace(
+                    |shared, about| {
+                        traced::refused(shared, &about, traced::NO_CONTROL_STREAM);
+                    },
+                    None,
+                );
+                if let Some(tracing) = &self.tracing {
+                    tracing.say(mux, qcm::FINALIZE_FAILED, None);
+                }
             }
             return Err(Code::H3_INTERNAL_ERROR);
         };

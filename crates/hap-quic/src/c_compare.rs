@@ -520,12 +520,9 @@ fn answer(case: &str, expected: &[&str]) -> Vec<String> {
             number(a[2]),
             array(a[3]),
         )),
-        "n" => yes(token::check_new_token(
-            &secret(a[0]),
-            &unhex(a[3]),
-            number(a[1]),
-            number(a[2]),
-        ).is_ok()),
+        "n" => yes(
+            token::check_new_token(&secret(a[0]), &unhex(a[3]), number(a[1]), number(a[2])).is_ok(),
+        ),
         "Y" => {
             let random = unhex(a[7]);
             stateless::retry(

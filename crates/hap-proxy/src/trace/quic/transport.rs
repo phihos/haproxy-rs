@@ -741,7 +741,14 @@ pub(crate) fn ssl_status(shared: &Shared, ids: Ids, facts: &Facts, back: bool, s
         about(ids, facts, back),
         state_name(state, back)
     );
-    write(shared, ids, level::PROTO, IO_CB, "src/quic_conn.c:984", &text);
+    write(
+        shared,
+        ids,
+        level::PROTO,
+        IO_CB,
+        "src/quic_conn.c:984",
+        &text,
+    );
 }
 
 /// An Initial packet of a client which has no connection yet, with a token

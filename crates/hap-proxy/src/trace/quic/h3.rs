@@ -228,6 +228,17 @@ pub(crate) fn failed(shared: &Shared, about: &About, fun: Fun) {
     devel(shared, about, fun.events, at, name, "leaving on error");
 }
 
+/// `h3_finalize()` when the peer lets us open no stream.
+pub(crate) const NO_CONTROL_STREAM: (&str, &str) = (
+    "src/h3.c:3979",
+    "peer flow-control limit does not allow control stream creation",
+);
+
+/// An error of the connection which `hap-http` does not tell of.
+pub(crate) fn refused(shared: &Shared, about: &About, (at, text): (&'static str, &'static str)) {
+    line(shared, about, level::ERROR, H3C_NEW, at, text);
+}
+
 /// The level, events, line and text of what `hap-http` tells.
 fn point(point: Point) -> (usize, u64, &'static str, &'static str) {
     const ERR: usize = level::ERROR;
@@ -379,6 +390,19 @@ fn point(point: Point) -> (usize, u64, &'static str, &'static str) {
     }
 }
 
+/// The line of `h3_resp_headers_to_htx()` for one which has its like in
+/// `h3_req_headers_to_htx()`.
+fn of_response(at: &'static str) -> &'static str {
+    match at {
+        "src/h3.c:780" => "src/h3.c:1356",
+        "src/h3.c:792" => "src/h3.c:1366",
+        "src/h3.c:939" => "src/h3.c:1450",
+        "src/h3.c:1210" => "src/h3.c:1522",
+        "src/h3.c:1174" => "src/h3.c:1533",
+        at => at,
+    }
+}
+
 /// A field of a head, which the verbosity `advanced` shows. `sent` says the
 /// direction; `function` is the one of C which shows it.
 pub(crate) fn field(
@@ -450,6 +474,12 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids) -> Watch {
             Step::Failed(function) => failed(&shared, &about, received(function)),
             Step::At(at) => {
                 let (level, events, at, text) = point(at);
+                // A connection to a server reads responses, which C refuses
+                // at lines of their own.
+                let at = match ids.server {
+                    0 => at,
+                    _ => of_response(at),
+                };
                 line(&shared, &about, level, events, at, text);
             }
             Step::Field(name, value) => {

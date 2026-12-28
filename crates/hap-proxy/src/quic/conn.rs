@@ -1086,9 +1086,7 @@ impl Task {
             .flatten()
             .min();
         let of_app = conn.app.as_ref().and_then(|app| app.tracing.as_deref());
-        if shaking
-            && let Some(tracing) = of_app.or(conn.tracing.as_deref())
-        {
+        if shaking && let Some(tracing) = of_app.or(conn.tracing.as_deref()) {
             tracing.turned(quic.state());
         }
         Some(turn)
