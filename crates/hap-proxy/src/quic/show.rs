@@ -150,8 +150,11 @@ pub(super) enum MuxView<'a> {
         streams: &'a Mux,
         /// The streams the application holds.
         attached: usize,
-        /// The datagrams of the last paced turn, if the sending is paced.
-        paced: Option<usize>,
+        /// If the sending is paced, the turns the pacing has cut short and
+        /// the datagrams of the last one.
+        paced: Option<(u32, usize)>,
+        /// The peer has sent a GOAWAY.
+        shut: bool,
     },
 }
 
@@ -431,9 +434,10 @@ fn full(number: usize, thread: usize, view: &View<'_>, fields: u8) -> String {
             streams,
             attached,
             paced,
+            shut,
         } = view.mux
     {
-        mux(&mut out, number, view, streams, attached, paced);
+        mux(&mut out, number, view, streams, attached, paced, shut);
     }
     out.push('\n');
     out
@@ -474,18 +478,23 @@ fn mux(
     view: &View<'_>,
     streams: &Mux,
     attached: usize,
-    paced: Option<usize>,
+    paced: Option<(u32, usize)>,
+    shut: bool,
 ) {
+    // `QC_CF_IS_BACK`, `QC_CF_CONN_FULL` and `QC_CF_CONN_SHUT`.
+    let state = (u32::from(view.back) << 2)
+        | (u32::from(streams.window_full()) << 3)
+        | (u32::from(shut) << 4);
     let _ = writeln!(
         out,
         "  qcc=0x{:#x} flags={:#x} sc={attached} hreq={attached} bwnd={}/{}",
         address(number, 1, 0),
-        if view.back { 4 } else { 0 },
+        state,
         streams.buffered(),
         view.snapshot.cwnd
     );
-    if let Some(last) = paced {
-        let _ = writeln!(out, "  pacing int_sent=0 last_sent={last}");
+    if let Some((interrupted, last)) = paced {
+        let _ = writeln!(out, "  pacing int_sent={interrupted} last_sent={last}");
     }
     for stream in streams.dump_streams() {
         let _ = write!(

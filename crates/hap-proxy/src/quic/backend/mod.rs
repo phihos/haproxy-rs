@@ -406,7 +406,11 @@ impl Conn {
         } else {
             MuxView::Ready {
                 attached: self.attached,
-                paced: quic.recovery().pacing().then_some(self.paced),
+                shut: self.h3.goaway_received().is_some(),
+                paced: quic
+                    .recovery()
+                    .pacing()
+                    .then(|| (quic.recovery().pacing_interruptions(), self.paced)),
                 streams: quic.streams_ref(),
             }
         };

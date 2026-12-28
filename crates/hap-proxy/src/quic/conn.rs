@@ -158,7 +158,7 @@ pub(super) fn transmit<H: hap_quic::connection::Host>(
             let sent = quic.stream_datagrams();
             quic.recovery().paced(sent as u32);
             if sent >= limit && quic.streams().wants_to_send() && quic.recovery().room() > 0 {
-                let delay = quic.recovery().pacing_delay_ms();
+                let delay = quic.recovery().interrupt_pacing();
                 pace = Some(Instant::now() + Duration::from_millis(delay.into()));
             }
         }
@@ -807,7 +807,11 @@ impl Task {
             None => MuxView::None,
             Some(app) => MuxView::Ready {
                 attached: app.attached,
-                paced: quic.recovery().pacing().then_some(conn.paced),
+                shut: app.h3.goaway_received().is_some(),
+                paced: quic
+                    .recovery()
+                    .pacing()
+                    .then(|| (quic.recovery().pacing_interruptions(), conn.paced)),
                 streams: quic.streams_ref(),
             },
         };

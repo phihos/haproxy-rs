@@ -540,6 +540,12 @@ impl Mux {
         self.schedule(id, true);
     }
 
+    /// Whether a stream waits for the congestion window to leave room for
+    /// its buffer (`QC_CF_CONN_FULL`).
+    pub fn window_full(&self) -> bool {
+        self.window_full
+    }
+
     /// How many request streams the peer may have open, as it was last told
     /// (`ms_bidi_rel`).
     pub fn bidi_window(&self) -> u64 {

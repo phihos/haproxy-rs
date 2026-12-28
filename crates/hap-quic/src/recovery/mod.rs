@@ -262,6 +262,8 @@ pub struct Recovery<F> {
     controller: Controller,
     spaces: [NumberSpace<F>; 3],
     pacer: Pacer,
+    /// Turns the pacing has cut short (`paced_sent_ctr`).
+    interruptions: u32,
     /// `qc->timer`: keeps its value when there is no new one.
     timer: u32,
     /// The expiry of the timer task, which may be earlier than `timer`.
@@ -291,6 +293,7 @@ impl<F> Recovery<F> {
             controller,
             spaces: Default::default(),
             pacer: Pacer::default(),
+            interruptions: 0,
             timer: 0,
             armed: 0,
             woken: None,
@@ -463,6 +466,18 @@ impl<F> Recovery<F> {
     /// How long to sleep when the credit is used up (`qcc_wakeup_pacing()`).
     pub fn pacing_delay_ms(&self) -> u32 {
         (self.pacing_interval().wrapping_add(999_999) / 1_000_000).max(1) as u32
+    }
+
+    /// Notes that the pacing has cut a turn of sending short: how long to
+    /// wait for it to go on (`qcc_wakeup_pacing()`).
+    pub fn interrupt_pacing(&mut self) -> u32 {
+        self.interruptions = self.interruptions.wrapping_add(1);
+        self.pacing_delay_ms()
+    }
+
+    /// How often [`Self::interrupt_pacing`] was called (`show quic`).
+    pub fn pacing_interruptions(&self) -> u32 {
+        self.interruptions
     }
 
     /// `sent` of the datagrams which [`Self::pace`] allowed have left.
