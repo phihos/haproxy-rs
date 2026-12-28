@@ -97,7 +97,20 @@ pub struct CcStep {
     pub now: u32,
 }
 
-pub type CcWatch = std::rc::Rc<dyn Fn(CcStep)>;
+/// What the path's watcher is told.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PathNote {
+    Congestion(CcStep),
+    /// A round trip sample, and what was known around it.
+    Rtt {
+        sample: u32,
+        ack_delay: u32,
+        before: Rtt,
+        after: Rtt,
+    },
+}
+
+pub type CcWatch = std::rc::Rc<dyn Fn(PathNote)>;
 
 #[derive(Default)]
 struct CcWatcher(Option<CcWatch>);
@@ -389,13 +402,13 @@ impl<F> Recovery<F> {
     #[cold]
     fn cc_told(&self, before: CcState, event: CcEvent, now: u32) {
         if let (Some(watch), Some(after)) = (&self.watch.0, self.controller.state(&self.window)) {
-            watch(CcStep {
+            watch(PathNote::Congestion(CcStep {
                 event,
                 before,
                 after,
                 lost_packets: self.lost_packets,
                 now,
-            });
+            }));
         }
     }
 

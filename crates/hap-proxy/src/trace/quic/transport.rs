@@ -18,7 +18,7 @@ use super::qcm::{self, Facts};
 use crate::runtime::Shared;
 use crate::trace::{self, Place, level, source};
 use hap_quic::connection::MigrationRefused;
-use hap_quic::recovery::{CcEvent, CcState, CcStep, Phase, TimerView};
+use hap_quic::recovery::{CcEvent, CcState, CcStep, PathNote, Phase, Rtt, TimerView};
 use std::fmt::Write as _;
 
 pub(crate) const SOURCE: usize = source::QUIC;
@@ -47,6 +47,7 @@ const RCV: u64 = 1 << 48;
 const STIMER: u64 = 1 << 33;
 const PTIMER: u64 = 1 << 34;
 const CC: u64 = 1 << 30;
+const RTTUPDT: u64 = 1 << 29;
 const SPTO: u64 = 1 << 35;
 
 /// The packet whose protection came off last, and what the path was like
@@ -764,7 +765,42 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                     write(shared, ids, level::ERROR, LPKT, at, &text);
                 }
             }
-            Note::Congestion(step) => congestion(shared, ids, &start(), &step),
+            Note::Path(PathNote::Congestion(step)) => congestion(shared, ids, &start(), &step),
+            Note::Path(PathNote::Rtt {
+                sample,
+                ack_delay,
+                before,
+                after,
+            }) => {
+                let start = start();
+                let known = |r: &Rtt| {
+                    format!(
+                        " srtt={}ms rttvar={}ms min_rtt={}ms",
+                        r.smoothed, r.variation, r.min
+                    )
+                };
+                let text = format!(
+                    "TX loss srtt update{start} rtt_sample={sample}ms ack_delay={ack_delay}ms{}",
+                    known(&before)
+                );
+                write(
+                    shared,
+                    ids,
+                    level::PROTO,
+                    RTTUPDT,
+                    "src/quic_loss.c:24",
+                    &text,
+                );
+                let text = format!("TX loss srtt update{start}{}", known(&after));
+                write(
+                    shared,
+                    ids,
+                    level::PROTO,
+                    RTTUPDT,
+                    "src/quic_loss.c:47",
+                    &text,
+                );
+            }
             Note::TimerFired { view, now } => {
                 let ifae = view.ifae_packets;
                 let text = format!("process timer{} ifae_pkts={ifae}", start());

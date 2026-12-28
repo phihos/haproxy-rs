@@ -101,7 +101,16 @@ impl<F> Recovery<F> {
                 }
                 Space::Application => ack_delay_ms,
             };
+            let before = self.rtt;
             self.rtt.update(rtt, delay);
+            if let Some(watch) = &self.watch.0 {
+                watch(super::PathNote::Rtt {
+                    sample: rtt,
+                    ack_delay: delay,
+                    before,
+                    after: self.rtt,
+                });
+            }
         }
         Ok(())
     }

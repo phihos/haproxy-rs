@@ -715,7 +715,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
     /// Has `watch` told what happens from now.
     pub fn watch(&mut self, watch: Option<Watch>) {
         self.recovery.watch(watch.clone().map(|watch| {
-            let told = move |step| watch(watch::Note::Congestion(step));
+            let told = move |step| watch(watch::Note::Path(step));
             std::rc::Rc::new(told) as recovery::CcWatch
         }));
         self.watch = watch;
