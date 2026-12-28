@@ -85,3 +85,7 @@ The file of an item that is being worked on is changed only once its branch is h
 Right before a merge is queued, `git rebase main` in the worktree and a `cargo check`: small conflicts take you a minute, a refused merge and its round take twenty.
 `port merge` fails at its end if `main` has moved meanwhile. Commits and `port start` go between two merges, never into one.
 - For anything that writes to a peer: let the peer accept and never read, while clients come and go. Queues for writing without a limit show only then.
+
+A branch which changes what is counted, how an end is told or how bodies are taken in is sampled on every protocol before its merge, not only on the one it is about:
+`sample_runtime.py OUT --cases 16 --areas http1-exchange,http2,http3,fastcgi,spoe` (compare-with-reference, some three minutes). early-answer-last was compared over HTTP/1 and HTTP/2; its byte for a bare end
+made 13 of 16 cases of HTTP/3 differ, by way of an older fault nobody could see, and only the sample five merges later showed it.

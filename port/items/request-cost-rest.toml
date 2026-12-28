@@ -1,0 +1,19 @@
+title = "CPU and latency per request, second half: from 1.44 times C to 1.2"
+status = "ready"
+priority = 1
+depends_on = ["request-cost"]
+touches = ["crates/hap-http/src/", "crates/hap-proxy/src/server/shutdown.rs", "crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/clock.rs", "crates/hap-sample/src/"]
+subsystems = []
+upstream = ["src/stream.c", "src/htx.c", "src/mux_h1.c", "src/task.c"]
+vtc = []
+details = """
+Performance is a requirement (rule 5 of docs/ARCHITECTURE.md): the aim is C's figure. request-cost brought a kept-alive request from 60.2k to 52.6k instructions (C 36.4k), with httplog 77.3k to 64.0k (44.5k), `return` 26.7k to 25.8k (18.2k), HTTP/2 77.7k to 67.3k (46.6k); CPU at saturation 35.2 to 31.6 us (C 17.7), of which system 12 against 8.4 with the same system calls. Stop at 1.2 times C or when no single step gains 2% any more.
+0. First: why the instructions saved do not show at a fixed rate (performance.py: 14 against 33 us, before and after), and why the same system calls cost ours 12 us and C 8.4. perf stat (cycles, instructions per cycle, cache and TLB misses, context switches), the size of what is written and read, epoll flags (edge or level, EPOLL_CTL_MOD per request), wake-ups from sleep at a low rate, page faults, the malloc's madvise. A cause worth 10 us is worth more than all the rest.
+1. The message store: a header is two allocations and moves (14 of 28 a request, 3.6%; C copies into one buffer, src/htx.c). One buffer per message with offsets for names, values and lines. Behind the interface of hap-http's Message, so that few callers change. The size limits and the counts which logs show stay as they are.
+2. Waiters for stop and kill registered per request (2.3%): one per connection, or a flag looked at at each turn as C's task flags.
+3. Forwarding tasks of the stream (7.4k against 3.7k in C) and the event loop (10.1k against 4.8k): polls where nothing happened, a timer per operation, `Notify` and `watch`, `io::split`. docs/analysis/runtime-cost.md has the prototypes.
+4. New connections: `getsockname` on the server side, two `TCP_INFO` and two `EPOLL_CTL_DEL` which C does not make.
+5. HTTP/2: `BTreeMap<u32, H2s>` moves entries; the future of a stream is copied.
+6. Rules: `some_path` copies the path for each rule; memory after a reload with 10,000 rules 72 MB against 49.
+Tools: icount.py, attribute.py, cpusplit.py, onereq.py, performance.py of compare-http-exchanges.
+"""

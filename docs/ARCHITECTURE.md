@@ -80,7 +80,7 @@ Protocol crates are sans-I/O: bytes in, events and bytes out. That makes them te
 
 ## Runtime
 
-- One OS thread per HAProxy thread, each with a tokio `current_thread` runtime and a `LocalSet`. Threads and
+- One OS thread per HAProxy thread, each with a tokio `LocalRuntime`. Threads and
   thread groups are numbered as in C, because `thread`, `shards`, `process`, the CLI and logs expose them.
   Never use the multi-threaded tokio runtime.
 - A connection is a `spawn_local` task and stays on its thread. Its futures need not be `Send`. State shared by
