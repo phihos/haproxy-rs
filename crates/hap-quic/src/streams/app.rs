@@ -351,6 +351,13 @@ impl Mux {
         self.write_as(id, data, fin, Kind::Raw)
     }
 
+    /// Whether bytes of `id` have been put into packets.
+    pub fn has_left(&self, id: u64) -> bool {
+        self.streams
+            .get(&id)
+            .is_some_and(|stream| stream.credit.real != 0)
+    }
+
     /// Whether something of `id` was taken and has not left yet.
     pub fn pending(&self, id: u64) -> bool {
         self.unsent(id) != 0

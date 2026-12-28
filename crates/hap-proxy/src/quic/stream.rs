@@ -823,6 +823,14 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
             // A connection which is closing for an error says no more of its
             // streams.
             LocalAction::Reset(code) if conn.closing.is_none() => {
+                // A reset takes back what is in no packet yet
+                // (`qcc_reset_stream()`). Behind a head which has left, C has
+                // sent the body too before the stream learns how it ends; a
+                // head which has not left goes with the body.
+                let streams = conn.quic.streams();
+                if streams.has_left(id) && streams.pending(id) {
+                    conn.flush_detaching(time);
+                }
                 conn.quic.streams().reset(id, code.0);
             }
             LocalAction::Reset(_) => {}
@@ -841,7 +849,10 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
         && !conn.killed
         && let LocalAction::StopReading(code) = local_close(LocalClose::Read)
     {
-        if app.tracing.is_some() && !app.hq {
+        if let Some(app) = conn.app.as_mut()
+            && app.tracing.is_some()
+            && !app.hq
+        {
             trace_close(app, id, LocalClose::Read);
         }
         // What the response ended with leaves first: a client which is told to

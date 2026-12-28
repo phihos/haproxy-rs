@@ -326,3 +326,19 @@ fn what_came_before_a_reset_can_still_be_read() {
     server.consume(id, 4);
     assert_eq!(server.read(id), Some((&[][..], false)));
 }
+
+#[test]
+fn a_reset_behind_a_head_which_left_can_be_told_from_one_before_it() {
+    let limits = parameters(100_000, 10_000, 4);
+    let mut client = mux(Side::Client, &limits, &limits, settings());
+    let id = client.open(true).expect("a stream");
+    assert_eq!(client.write_head(id, b"head", false), 4);
+    assert!(!client.has_left(id));
+    fill(&mut client, 1000);
+    assert!(client.has_left(id) && !client.pending(id));
+    assert_eq!(client.write(id, b"body", false), 4);
+    assert!(client.has_left(id) && client.pending(id));
+    // The reset takes back what has not left.
+    client.reset(id, 0x10c);
+    assert!(!client.pending(id));
+}
