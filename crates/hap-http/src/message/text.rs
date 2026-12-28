@@ -6,8 +6,9 @@ use smallvec::SmallVec;
 use std::borrow::Borrow;
 use std::ops::{Deref, DerefMut};
 
-/// As long as this, the bytes are kept in place.
-const INLINE: usize = 24;
+/// As long as this, the bytes are kept in place: the type is then no larger
+/// than a vector.
+const INLINE: usize = 16;
 
 /// Bytes which are edited as a `Vec<u8>` is.
 #[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
