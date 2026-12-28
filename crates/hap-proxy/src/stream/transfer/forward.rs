@@ -314,7 +314,8 @@ pub(super) async fn forward<C: Client>(
             } => tunnel::Server::H1(reader, Box::new(parser), writer, splice),
             Server::H2(handle) => tunnel::Server::H2(handle),
         };
-        return Some(tunnel::run(stream, client_request, client_response, end).await);
+        // Boxed: an upgrade is rare and a tunnel large.
+        return Some(Box::pin(tunnel::run(stream, client_request, client_response, end)).await);
     }
     drop((client_request, client_response));
     // A connection which closes short of a whole response is a failure of its

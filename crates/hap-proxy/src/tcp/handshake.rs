@@ -253,7 +253,7 @@ pub async fn accept(
         }
     }
     if line.tls.enabled {
-        let shaken = tls::accept(shared, session, bind, &mut transport);
+        let shaken = Box::pin(tls::accept(shared, session, bind, &mut transport));
         let done = match deadline {
             Some(at) => timeout_at(at, shaken)
                 .await
@@ -280,7 +280,7 @@ pub async fn accept(
                 .is_some_and(|c| c.alpn_protocol() == Some(b"h3"));
     let mut opened = None;
     if framed {
-        let exchange = qmux::accept(shared, &mut transport);
+        let exchange = Box::pin(qmux::accept(shared, &mut transport));
         let done = match deadline {
             Some(at) => timeout_at(at, exchange).await.ok().and_then(Result::ok),
             None => exchange.await.ok(),

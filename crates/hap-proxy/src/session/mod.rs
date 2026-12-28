@@ -589,6 +589,9 @@ pub async fn run(shared: Arc<Shared>, session: Session, bind: usize, transport: 
     .await;
 }
 
+/// Every connection holds this future, so what only some need is boxed where
+/// it is called: its size is memory of each connection and is copied when one
+/// is accepted.
 async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport: Transport) {
     // The hardening of the parser goes by the real peer, not what the PROXY
     // protocol says.
@@ -616,7 +619,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         // Only a connection of HTTP/2 can be turned around.
         if session.attach.is_none() {
             count_mux(&shared, &session, 3);
-            crate::quic::qmux::serve(shared, session, transport, opened).await;
+            Box::pin(crate::quic::qmux::serve(shared, session, transport, opened)).await;
         }
         return;
     }
@@ -628,8 +631,14 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     if matches!(shared.proxies[session.frontend].mode, Mode::Tcp | Mode::Log) {
         let line = &shared.proxies[session.frontend].binds[bind];
         let fixed = line.mux.is_some_and(|m| m.name == "none");
-        let next =
-            tcp::stream::run(shared.clone(), &mut session, transport, negotiated, fixed).await;
+        let next = Box::pin(tcp::stream::run(
+            shared.clone(),
+            &mut session,
+            transport,
+            negotiated,
+            fixed,
+        ))
+        .await;
         let Some(next) = next else {
             return;
         };
@@ -643,9 +652,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             drop((next.counters, next.vars, next.message_vars));
             drop((next.record, next.captured, next.listing));
             if next.h2 {
-                h2::run(shared, session, transport, received).await;
+                Box::pin(h2::run(shared, session, transport, received)).await;
             } else {
-                crate::quic::qmux::upgraded(shared, session, transport, received).await;
+                Box::pin(crate::quic::qmux::upgraded(shared, session, transport, received))
+                    .await;
             }
             return;
         }
@@ -683,7 +693,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         }
         if mux == Mux::Http2 {
             count_mux(&shared, &session, 2);
-            h2::run(shared, session, transport, Vec::new()).await;
+            Box::pin(h2::run(shared, session, transport, Vec::new())).await;
             return;
         }
         count_mux(&shared, &session, 1);
@@ -744,7 +754,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
                 let mut transport = front.into_transport();
                 // The connection is HTTP/1's no longer.
                 transport.set_meter(None);
-                h2::run(shared, session, transport, received).await;
+                Box::pin(h2::run(shared, session, transport, received)).await;
                 return;
             }
             Request::Refused {

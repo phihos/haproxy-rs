@@ -405,7 +405,7 @@ pub async fn open(
                     // resets it.
                     let risk = transport.linger_risk();
                     transport.set_linger_risk(risk && !opening.http);
-                    if let Err(failure) = tls.run(&mut transport, limit).await {
+                    if let Err(failure) = Box::pin(tls.run(&mut transport, limit)).await {
                         opening.error = Some(tls.error());
                         return Err(failure);
                     }

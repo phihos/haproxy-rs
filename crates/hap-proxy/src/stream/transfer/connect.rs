@@ -314,7 +314,7 @@ pub(super) async fn connected<C: Client>(
         tokio::task::yield_now().await;
     }
     if backend.servers[server].settings.quic {
-        return connected_over_quic(stream, client, lease, tls, &options).await;
+        return Box::pin(connected_over_quic(stream, client, lease, tls, &options)).await;
     }
     // HTTP/2 which `proto` asks for, with nothing to agree on first, can be
     // shared from here on.
@@ -512,7 +512,10 @@ pub(super) async fn connected<C: Client>(
     if qmux && let Some(lease) = single.take() {
         let limit = stream.timeouts.connect();
         let limit = limit.map(|limit| limit.saturating_sub(began.elapsed()));
-        return connected_over_qmux(stream, client, lease, transport, limit).await;
+        return Box::pin(connected_over_qmux(
+            stream, client, lease, transport, limit,
+        ))
+        .await;
     }
     let addresses = (stream.record.source_address, stream.record.server_address);
     let probe = transport.probe();
