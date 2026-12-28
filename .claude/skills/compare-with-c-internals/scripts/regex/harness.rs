@@ -50,6 +50,10 @@ fn main() {
                     };
                     let text = hex(s);
                     let found = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if inside { r.captures_inside(&text) } else { r.captures(&text) })) { Ok(f) => f, Err(_) => return "PANIC".to_string() };
+                    // `is_match` has a way of its own through the matchers.
+                    if !inside && r.is_match(&text) != found.is_some() {
+                        return "ISMATCH".to_string();
+                    }
                     match found {
                         None => "-".to_string(),
                         Some(c) => c

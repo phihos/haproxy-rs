@@ -17,7 +17,10 @@ struct Base<'a> {
 enum Next<'a> {
     Single(&'a Single),
     /// `$` and `\Z`.
-    LineEnd,
+    LineEnd {
+        /// `$` with `(?m)`, which PCRE2 sets against types only.
+        multiline: bool,
+    },
     /// `\z`.
     End,
 }
@@ -48,7 +51,7 @@ fn types_disjoint(left: Type, right: Next) -> bool {
             // `\z` follows everything but a property.
             return left != Prop;
         }
-        Next::LineEnd => {
+        Next::LineEnd { .. } => {
             return matches!(left, Digit | NotSpace | Word);
         }
         Next::Single(s) => match s.atom {
@@ -252,8 +255,11 @@ impl<'a> Scan<'a> {
                     (Next::Single(s), repeat.min == 0)
                 }
                 Op::Assert(super::Assert::End) => (Next::End, false),
-                Op::Assert(super::Assert::Dollar { .. } | super::Assert::EndOrNewline) => {
-                    (Next::LineEnd, false)
+                Op::Assert(super::Assert::Dollar { multiline }) => {
+                    (Next::LineEnd { multiline }, false)
+                }
+                Op::Assert(super::Assert::EndOrNewline) => {
+                    (Next::LineEnd { multiline: false }, false)
                 }
                 _ => return false,
             };
@@ -280,7 +286,7 @@ fn disjoint(base: &Single, next: Next, can_be_empty: bool, utf: bool) -> bool {
     let chars = |chars: &[u32], other: Next| {
         chars.iter().all(|&c| match other {
             Next::End => true,
-            Next::LineEnd => !is_vspace(c),
+            Next::LineEnd { multiline } => !multiline && !is_vspace(c),
             Next::Single(s) => match &s.atom {
                 // These are not looked at.
                 Atom::Type(Type::Any | Type::AllAny | Type::Grapheme) => false,
@@ -370,7 +376,7 @@ fn changes(base: &Single, next: Next, newline: Newline) -> bool {
                     .iter()
                     .any(|&(a, b)| s.set.high.iter().any(|&(c, d)| a <= d && c <= b))
         }
-        Next::LineEnd => {
+        Next::LineEnd { .. } => {
             let ends: &[u32] = match newline {
                 Newline::Cr | Newline::CrLf => &[13],
                 Newline::Lf => &[10],
