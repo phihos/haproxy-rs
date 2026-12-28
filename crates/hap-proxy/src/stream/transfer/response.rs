@@ -15,6 +15,7 @@ use crate::stream::client::{APPLICATION_KEEPS, Response, SendError};
 use crate::stream::count::Mux;
 use crate::stream::debug;
 use crate::stream::phases::{self, Intercept, ResponseRules};
+use crate::stream::turns;
 use crate::stream::upstream::{Captured, Source};
 use crate::tcp::content::{Look, ResponseContent};
 use hap_config::proxy::Proxy;
@@ -1000,7 +1001,13 @@ pub(super) async fn receive_response<'r>(
                     {
                         client.more_follows();
                     }
-                    let sent = parked!(client.send(&mut message, more, client_timeout).await);
+                    let sent = parked!({
+                        // The heads of the answers go out in a run, as the requests do.
+                        if !head_before && !multiplexed {
+                            turns::after_the_others().await;
+                        }
+                        client.send(&mut message, more, client_timeout).await
+                    });
                     if filtered.is_none() {
                         stream.response = message;
                     }

@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Keep-alive HTTP/1 at saturation with 1, 8, 40 and 400 client connections: CPU per request of the proxy, requests
+a second, median and 99th percentile of the latency, and how often the origin slept per request.
+  quiet.sh python3 -B saturate.py ROUNDS NAME=BINARY...
+THREADS=4 gives the proxy four threads on all cores (else one, on core 0), H2=1 speaks HTTP/2 to the origin,
+CONNS=1,40 picks the loads. The origin (the reference, `return`) is on core 1, h2load on 2 and 3; the builds take
+turns within each round."""
+import os, statistics, subprocess, sys, time, socket, resource, tempfile, shutil
+from pathlib import Path
+sys.dont_write_bytecode = True
+rounds = int(sys.argv[1]); bins = dict(a.split("=", 1) for a in sys.argv[2:])
+resource.setrlimit(resource.RLIMIT_NOFILE, (20000, 20000))
+work = Path(tempfile.mkdtemp(prefix="saturate-")); SERVER = 24000 + os.getpid() % 300 * 4; KEEP = SERVER + 1
+THREADS = int(os.environ.get("THREADS", "1")); H2 = " proto h2" if os.environ.get("H2") else ""
+CONNS = [int(c) for c in os.environ.get("CONNS", "1,8,40,400").split(",")]
+HEAD = "global\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeout client 60s\n  timeout server 60s\n  timeout connect 5s\n"
+(work / "server.cfg").write_text(HEAD % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}{H2}\n  http-request return status 200 content-type text/plain string {'x'*100}\n")
+(work / "proxy.cfg").write_text(HEAD % THREADS + f"frontend keep\n  bind 127.0.0.1:{KEEP}\n  default_backend b\nbackend b\n  server s 127.0.0.1:{SERVER}{H2}\n")
+def start(binary, cfg, port, cpu):
+    p = subprocess.Popen(["taskset", "-c", cpu, binary, "-db", "-f", str(work / cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        try:
+            socket.create_connection(("127.0.0.1", port), 1).close(); return p
+        except OSError:
+            time.sleep(0.05)
+    sys.exit(f"{binary} does not start")
+def on_cpu(p):
+    return sum(int((t / "schedstat").read_text().split()[0]) for t in Path(f"/proc/{p.pid}/task").iterdir()) / 1000
+def sleeps(p):
+    return sum(int((t / "status").read_text().split("\nvoluntary_ctxt_switches:")[1].split()[0]) for t in Path(f"/proc/{p.pid}/task").iterdir())
+def load(conns, n, log=None):
+    extra = ["--log-file", str(log)] if log else []
+    out = subprocess.run(["taskset", "-c", "2,3", "h2load", "--h1", f"-c{conns}", f"-t{min(conns, 2)}", f"-n{n}", *extra,
+                          f"http://127.0.0.1:{KEEP}/"], capture_output=True, text=True, timeout=300).stdout
+    assert " 0 failed" in out, out
+    return float(out.split("finished in")[1].split(",")[1].split()[0])
+server = start(os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy", "server.cfg", SERVER, "1")
+res = {(n, c): [] for n in bins for c in CONNS}
+try:
+    for i in range(rounds):
+        for name in (list(bins) if i % 2 == 0 else list(bins)[::-1]):
+            p = start(bins[name], "proxy.cfg", KEEP, "0-3" if THREADS > 1 else "0")
+            try:
+                load(40, 4000)
+                for c in CONNS:
+                    n = 20000 if c == 1 else 100000
+                    log = work / "log"
+                    b = on_cpu(p); z = sleeps(server); r = load(c, n, log)
+                    cpu, woke = (on_cpu(p) - b) / n, (sleeps(server) - z) / n
+                    t = sorted(int(l.split("\t")[2]) for l in log.read_text().splitlines()); log.unlink()
+                    res[name, c].append((cpu, r, t[len(t) // 2], t[len(t) * 99 // 100], woke))
+            finally:
+                p.kill(); p.wait()
+finally:
+    server.kill(); server.wait(); shutil.rmtree(work)
+print(f"load {os.getloadavg()[0]:.1f}, {rounds} rounds, {THREADS} thread(s){', h2 origin' if H2 else ''}; medians")
+print(f"{'conns':>5} {'':6}{'cpu us':>8}{'req/s':>9}{'p50 us':>8}{'p99 us':>8}{'origin woken':>14}")
+for c in CONNS:
+    for name in bins:
+        m = [statistics.median(x) for x in zip(*res[name, c])]
+        print(f"{c:5} {name:6}{m[0]:8.1f}{m[1]:9.0f}{m[2]:8.0f}{m[3]:8.0f}{m[4]:14.3f}")

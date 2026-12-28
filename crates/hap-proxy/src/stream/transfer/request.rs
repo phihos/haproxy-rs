@@ -10,6 +10,7 @@ use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stream::Stream;
 use crate::stream::client::{APPLICATION_KEEPS, Client, Request, RequestError, SendError};
 use crate::stream::count::Mux;
+use crate::stream::turns;
 use crate::stream::upstream::Sink;
 use hap_http::message::Message;
 use hap_net::SpliceHandle;
@@ -140,6 +141,7 @@ pub(super) async fn send_request(
             writer,
             ..
         } => {
+            turns::after_the_others().await;
             forward_to(server, head, progress, &mut server_reads).await?;
             progress.server_failed.set(!server_reads);
             progress.request_sent.set(writer.is_done());

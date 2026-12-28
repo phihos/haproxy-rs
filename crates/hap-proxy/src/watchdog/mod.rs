@@ -39,6 +39,9 @@ struct Slot {
     index: usize,
     /// Polls of its connections.
     polls: AtomicU32,
+    /// The task polled last, and whether another one was before it.
+    last: std::sync::atomic::AtomicUsize,
+    crowded: AtomicBool,
     /// The last probe it has run.
     probed: AtomicU32,
     /// The code under way says that it knows it takes long (`~TH_FL_STUCK`).
@@ -108,6 +111,12 @@ fn add(counter: &AtomicU32, by: u32) {
 /// How often the connections of the calling thread have been polled.
 pub(crate) fn polls() -> u32 {
     own(|slot| slot.polls.load(Ordering::Relaxed)).unwrap_or(0)
+}
+
+/// Whether another task of the calling thread's connections was polled before
+/// the one which runs, since that one was polled before.
+pub(crate) fn among_others() -> bool {
+    own(|slot| slot.crowded.load(Ordering::Relaxed)).unwrap_or(false)
 }
 
 /// One watched thread.
@@ -322,6 +331,9 @@ impl<F: Future> Future for Moving<F> {
             add(&slot.polls, 1);
             let task = std::ptr::from_ref::<F>(&this.task).addr();
             slot.running.enter(task, std::any::type_name::<F>);
+            slot.crowded
+                .store(slot.last.load(Ordering::Relaxed) != task, Ordering::Relaxed);
+            slot.last.store(task, Ordering::Relaxed);
         }
         let done = match &this.queue {
             Some(queue) => {
