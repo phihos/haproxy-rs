@@ -1,0 +1,18 @@
+title = "What QUIC costs: CPU per request, handshakes, memory"
+status = "ready"
+priority = 2
+depends_on = ["request-cost", "trace-quic"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-http/src/h3/", "crates/hap-tls/src/quic/", "crates/hap-net/src/udp.rs"]
+subsystems = []
+upstream = ["src/quic_conn.c", "src/mux_quic.c"]
+vtc = []
+details = """
+Performance is a requirement (rule 5 of docs/ARCHITECTURE.md): the aim is C's figure.
+Measured by trace-quic on 28 December (release, 4 threads, 8 connections of the reference as client, three runs): CPU per request 55 to 69 us in C, 72 to 77 in ours, at the same rate. The driver was the limit, so find a way to load both fully first.
+1. Where the CPU of a small request goes (attribute.py and callgrind over real UDP, not QMux): transport, cryptography, HTTP/3, streams, runtime, system calls; take the largest first. docs/analysis/runtime-cost.md and request-cost say what helped for HTTP/1: no task for what waits, wake-ups registered once, one timer per task, the clock read once a turn, reused buffers.
+2. Downloads and uploads of 1 and 100 MB: CPU per MB, datagrams per system call (GSO, GRO) against C.
+3. Handshakes, full and resumed: CPU and time against C.
+4. Memory of an idle QUIC connection and of an idle stream against C.
+5. Latency of one request on one connection, median and 99th percentile.
+Rare lines of the traces are left out by name in trace_settled.txt of compare-quic-interop; they are no work of this item.
+"""
