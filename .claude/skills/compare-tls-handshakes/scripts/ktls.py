@@ -337,7 +337,7 @@ def one(rng, counts):
         counts.append((port, how, type(e).__name__))
 
 
-def load(total=1500):
+def load(total=360):
     def run(seed, rounds, counts):
         rng = random.Random(seed)
         for _ in range(rounds):

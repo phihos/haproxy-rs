@@ -100,6 +100,10 @@ impl Allowance {
     }
 }
 
+/// How many records which are not data are taken at a time, before others get
+/// a turn: a peer may send them without end.
+const CONTROLS: usize = 32;
+
 /// Where in the records the reading is.
 #[derive(Debug, Default)]
 pub(super) struct Frame {
@@ -306,6 +310,8 @@ pub(super) struct Records {
     /// What has arrived of a record which is not data.
     control: Vec<u8>,
     allowance: Allowance,
+    /// Alerts in a row which were only warnings.
+    warnings: u8,
 }
 
 /// An error of the TLS layer, as an I/O error.
@@ -325,6 +331,7 @@ impl Records {
             failed: false,
             update: false,
             control: Vec::new(),
+            warnings: 0,
             allowance: Allowance {
                 tokens: KEY_UPDATES.load(Ordering::Relaxed),
                 since: Instant::now(),
@@ -472,9 +479,18 @@ impl Records {
                 self.control.clear();
                 let alert = AlertDescription::from(description);
                 match alert {
-                    AlertDescription::CloseNotify => self.eof = true,
-                    AlertDescription::UserCanceled => {}
-                    _ if self.version != 0x0304 && level == 1 => {}
+                    AlertDescription::CloseNotify if self.version == 0x0304 || level == 1 => {
+                        self.eof = true;
+                    }
+                    _ if level == 1 && self.version != 0x0304
+                        || alert == AlertDescription::UserCanceled && self.version == 0x0304 =>
+                    {
+                        // C: MAX_WARN_ALERT_COUNT
+                        self.warnings += 1;
+                        if self.warnings >= 5 {
+                            return Err(self.unexpected(socket));
+                        }
+                    }
                     _ => {
                         self.failed = true;
                         return Err(broken(rustls::Error::AlertReceived(alert)));
@@ -482,6 +498,7 @@ impl Records {
                 }
             }
             TlsGetRecordType::Handshake => {
+                self.warnings = 0;
                 while let Some(&[kind, a, b, c]) = self.control.first_chunk() {
                     let length = u32::from_be_bytes([0, a, b, c]) as usize;
                     if length > 0x1_0000 {
@@ -549,54 +566,68 @@ impl Records {
     /// Reads data which has arrived: `WouldBlock` if there is none, nothing at
     /// the end.
     pub(super) fn try_read(&mut self, socket: &Socket, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            if self.failed {
-                return Err(io::ErrorKind::ConnectionReset.into());
+        for _ in 0..CONTROLS {
+            if let Some(read) = self.next_record(socket, buf)? {
+                return Ok(read);
             }
-            if self.eof || buf.is_empty() {
-                return Ok(0);
-            }
-            let mut space = nix::cmsg_space!(TlsGetRecordType);
-            let (read, kind) = {
-                let mut iov = [IoSliceMut::new(buf)];
-                let received = recvmsg::<()>(
-                    socket.as_raw_fd(),
-                    &mut iov,
-                    Some(&mut space),
-                    MsgFlags::MSG_DONTWAIT,
-                );
-                let message = match received {
-                    Ok(message) => message,
-                    Err(Errno::EBADMSG) => {
-                        let error = rustls::Error::DecryptError;
-                        return Err(self.fail(socket, AlertDescription::BadRecordMac, error));
-                    }
-                    Err(Errno::EMSGSIZE) => {
-                        let error = rustls::Error::PeerSentOversizedRecord;
-                        return Err(self.fail(socket, AlertDescription::RecordOverflow, error));
-                    }
-                    Err(Errno::EINVAL) => {
-                        let error = rustls::Error::General("wrong version number".into());
-                        return Err(self.fail(socket, AlertDescription::ProtocolVersion, error));
-                    }
-                    Err(error) => return Err(error.into()),
-                };
-                let kind = message.cmsgs().ok().and_then(|mut all| {
-                    all.find_map(|c| match c {
-                        ControlMessageOwned::TlsGetRecordType(kind) => Some(kind),
-                        _ => None,
-                    })
-                });
-                (message.bytes, kind)
-            };
-            match kind {
-                None | Some(TlsGetRecordType::ApplicationData) => {
-                    // The peer closed without `close_notify`, which C takes
-                    // as the end all the same.
-                    self.eof |= read == 0;
-                    return Ok(read);
+        }
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+
+    /// Takes the next record: `None` if it was not data.
+    fn next_record(&mut self, socket: &Socket, buf: &mut [u8]) -> io::Result<Option<usize>> {
+        if self.failed {
+            return Err(io::ErrorKind::ConnectionReset.into());
+        }
+        if self.eof || buf.is_empty() {
+            return Ok(Some(0));
+        }
+        let mut space = nix::cmsg_space!(TlsGetRecordType);
+        let (read, kind) = {
+            let mut iov = [IoSliceMut::new(buf)];
+            let received = recvmsg::<()>(
+                socket.as_raw_fd(),
+                &mut iov,
+                Some(&mut space),
+                MsgFlags::MSG_DONTWAIT,
+            );
+            let message = match received {
+                Ok(message) => message,
+                Err(Errno::EBADMSG) => {
+                    let error = rustls::Error::DecryptError;
+                    return Err(self.fail(socket, AlertDescription::BadRecordMac, error));
                 }
-                Some(kind) => self.take_control(socket, kind, &buf[..read])?,
+                Err(Errno::EMSGSIZE) => {
+                    let error = rustls::Error::PeerSentOversizedRecord;
+                    return Err(self.fail(socket, AlertDescription::RecordOverflow, error));
+                }
+                Err(Errno::EINVAL) => {
+                    let error = rustls::Error::General("wrong version number".into());
+                    return Err(self.fail(socket, AlertDescription::ProtocolVersion, error));
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let kind = message.cmsgs().ok().and_then(|mut all| {
+                all.find_map(|c| match c {
+                    ControlMessageOwned::TlsGetRecordType(kind) => Some(kind),
+                    _ => None,
+                })
+            });
+            (message.bytes, kind)
+        };
+        match kind {
+            None | Some(TlsGetRecordType::ApplicationData) => {
+                // The peer closed without `close_notify`, which C takes
+                // as the end all the same.
+                self.eof |= read == 0;
+                if read > 0 {
+                    self.warnings = 0;
+                }
+                Ok(Some(read))
+            }
+            Some(kind) => {
+                self.take_control(socket, kind, &buf[..read])?;
+                Ok(None)
             }
         }
     }
@@ -607,7 +638,7 @@ impl Records {
         io: &AsyncFd<Socket>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        loop {
+        for _ in 0..CONTROLS {
             if self.failed {
                 return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
             }
@@ -616,14 +647,18 @@ impl Records {
             }
             let mut guard = ready!(io.poll_read_ready(cx))?;
             let space = buf.initialize_unfilled();
-            match guard.try_io(|io| self.try_read(io.get_ref(), space)) {
+            match guard.try_io(|io| self.next_record(io.get_ref(), space)) {
                 Ok(read) => {
-                    buf.advance(read?);
-                    return Poll::Ready(Ok(()));
+                    if let Some(read) = read? {
+                        buf.advance(read);
+                        return Poll::Ready(Ok(()));
+                    }
                 }
                 Err(_would_block) => {}
             }
         }
+        cx.waker().wake_by_ref();
+        Poll::Pending
     }
 
     /// Takes some of `data`, as far as the socket does.
