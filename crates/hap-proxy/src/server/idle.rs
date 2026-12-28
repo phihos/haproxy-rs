@@ -1060,7 +1060,10 @@ fn add(
             kind,
             key: lease.key.clone(),
             bound: lease.bound,
-            fd: lease.probe.as_ref().map_or(lease.fd, |probe| probe.descriptor()),
+            fd: lease
+                .probe
+                .as_ref()
+                .map_or(lease.fd, |probe| probe.descriptor()),
             open: Some(lease.open.clone()),
             claim,
         };

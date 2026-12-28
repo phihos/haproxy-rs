@@ -314,10 +314,9 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
     let asked = match holder {
         Holder::Listener(_) => kind::LISTENERS,
         Holder::Front(..) => kind::FRONT,
-        Holder::Server(..)
-        | Holder::Script(..)
-        | Holder::Waiting { .. }
-        | Holder::Internal(_) => kind::SERVER,
+        Holder::Server(..) | Holder::Script(..) | Holder::Waiting { .. } | Holder::Internal(_) => {
+            kind::SERVER
+        }
     };
     if mask & asked == 0 {
         return;

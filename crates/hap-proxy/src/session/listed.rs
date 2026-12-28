@@ -21,7 +21,10 @@ pub(crate) enum Stands {
     /// Its handshakes go on: a PROXY protocol header, a NetScaler one, TLS.
     Shaking { proxy: bool, cip: bool },
     /// HTTP/1 waits for a request, the next one after a response or the first.
-    H1 { next: bool, expires: Option<Instant> },
+    H1 {
+        next: bool,
+        expires: Option<Instant>,
+    },
     /// HTTP/2 has no stream.
     H2,
 }

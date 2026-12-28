@@ -31,8 +31,8 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 use super::agent;
 use super::context::CheckContext;
-use super::load;
 use super::expect::{self, About, Eval};
+use super::load;
 use super::request::{self, Request};
 use super::status::{Outcome, Status};
 use crate::h1::response_options;
@@ -1234,8 +1234,8 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         let fcgi = mux.is_some_and(|mux| mux.name == "fcgi");
         self.check_over_fcgi = fcgi;
-        self.mux = (lease.is_none() && self.http())
-            .then(|| load::Mux::new(shared, self.ctx.thread));
+        self.mux =
+            (lease.is_none() && self.http()).then(|| load::Mux::new(shared, self.ctx.thread));
         if fcgi && self.http() {
             // A backend without an application cannot have the multiplexer.
             self.describe(&mut lease, &mut connection);
