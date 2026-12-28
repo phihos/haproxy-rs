@@ -418,6 +418,16 @@ says which functions and which callers the instructions are (`sum`). What it has
   directory of its own.
 - A future which is waited for in every turn of a loop (`notified()`, `watch::changed()`) is made once outside and
   pinned: making it anew registers and unregisters a waiter behind a lock each time.
+- `scripts/idle_memory.py BINARY [h1-new,h1,h2,tls1,tls2,active] [N]` says in kB what one waiting connection costs, of
+  the reference and of ours alike: the first thing to run for a memory item. `side.py` runs it for several binaries at once.
+- Where the memory of a connection is: `valgrind --tool=massif --detailed-freq=1` of a debug build under the same
+  clients. haproxy chroots into an empty directory, so massif cannot write its file at the end ("can not open xtree
+  output file"): put `chroot /` into `global`.
+- A task's size is the largest state of its future. A parameter of an `async fn` which is used after an `await` takes its
+  room twice (the upvar and the local); `fn x(..) -> impl Future { async move { .. } }` holds it once. What only the
+  start of a connection needs goes into a future of its own which is boxed and returns what serves the connection on.
+- A read buffer is held only while bytes are in it (`h1/reader.rs` `read_lent`): taken for each look at a socket, given
+  back when that is `Pending` or the last byte is consumed. A new reader of a socket uses the same function.
 - A recycled buffer has been written all over, so its pages are resident, a fresh one's mostly not: handed to a
   connection which then waits, it costs its whole size (11 kB per idle connection once). Read the `idle connection`
   line of `performance.py` after any change to who allocates a buffer, not only the instructions.
