@@ -117,7 +117,17 @@ impl State {
 pub enum Listing {
     Sessions,
     Full,
+    /// `show sess <id>`.
+    One(usize),
     Descriptors,
+}
+
+impl Listing {
+    /// What `show sess <word>` lists, where the word is an identifier.
+    pub fn one(word: &[u8]) -> Option<Listing> {
+        let id = hap_core::number::strtol(word, 0).0 as usize;
+        (id != 0).then_some(Listing::One(id))
+    }
 }
 
 /// A client of the master's command line.
@@ -206,6 +216,10 @@ impl State {
         match what {
             Listing::Sessions => clients.iter().for_each(|client| client.line(&mut text)),
             Listing::Full => clients.iter().for_each(|c| self.full(c, &mut text)),
+            Listing::One(id) => match clients.iter().find(|client| client.address == id) {
+                Some(client) => self.full(client, &mut text),
+                None => text.push_str("Session not found.\n"),
+            },
             Listing::Descriptors => descriptors(listening, clients, &mut text),
         }
         out.extend_from_slice(text.as_bytes());

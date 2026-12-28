@@ -214,6 +214,8 @@ impl Applet {
                 let listing = match words.iter().map(Vec::as_slice).collect::<Vec<_>>()[..] {
                     [b"show", b"sess"] => Some(Listing::Sessions),
                     [b"show", b"sess", b"all"] => Some(Listing::Full),
+                    // One of them, by what it is listed as.
+                    [b"show", b"sess", id] => Listing::one(id),
                     [b"show", b"fd"] => Some(Listing::Descriptors),
                     _ => None,
                 };
