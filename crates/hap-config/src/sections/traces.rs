@@ -872,8 +872,9 @@ mod tests {
         traces.command(b"").expect("taken");
         assert_eq!(traces.settings[0].run, Run::Running);
         let missing = traces.unwritten_by_command();
-        assert_eq!(missing.len(), Traces::sources().len() - 1);
-        assert!(!missing.contains(&"session"));
+        let written = ["acme", "ssl", "peers", "check", "applet", "session"];
+        assert_eq!(missing.len(), Traces::sources().len() - written.len());
+        assert!(written.iter().all(|name| !missing.contains(name)));
         let mut session = Traces::default();
         session.command(b"session:data").expect("taken");
         assert!(session.unwritten_by_command().is_empty());
