@@ -367,7 +367,8 @@ impl hap_sample::Context for Stream<'_> {
         // A stream begins with the `retries` of a frontend which is a backend
         // too, else with none (`stream_new`).
         let frontend = &self.shared.proxies[self.session.frontend];
-        let most = match self.backend_chosen || frontend.caps.contains(Caps::BE) {
+        let assigned = self.backend != self.session.frontend;
+        let most = match assigned || frontend.caps.contains(Caps::BE) {
             true => self.max_retries(),
             false => self.max_retries.unwrap_or(0),
         };
