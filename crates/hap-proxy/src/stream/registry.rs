@@ -113,6 +113,23 @@ pub(crate) struct Identity {
     pub cli: bool,
 }
 
+/// A time in milliseconds after `Identity::begun`, in four bytes for the sake
+/// of the many streams; 0 is taken for 1.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stamp(std::num::NonZeroU32);
+
+impl Stamp {
+    pub fn new(begun: Instant, at: Instant) -> Stamp {
+        let after = at.saturating_duration_since(begun).as_millis();
+        let after = u32::try_from(after).unwrap_or(u32::MAX);
+        Stamp(std::num::NonZeroU32::new(after).unwrap_or(std::num::NonZeroU32::MIN))
+    }
+
+    pub fn at(self, begun: Instant) -> Instant {
+        begun + std::time::Duration::from_millis(self.0.get().into())
+    }
+}
+
 /// What a stream is doing.
 #[derive(Debug, Default)]
 pub(crate) struct Doing {
@@ -134,10 +151,10 @@ pub(crate) struct Doing {
     pub connect_by: Option<Instant>,
     /// The deadline of the connection, which C's task still has as its own
     /// once the server is there.
-    pub connect_deadline: Option<Instant>,
+    pub connect_deadline: Option<Stamp>,
     pub wait: Wait,
     /// When what it waits for is over.
-    pub wait_until: Option<Instant>,
+    pub wait_until: Option<Stamp>,
     /// Milliseconds after `begun` at which the server was there.
     pub connected_at: u32,
     /// `ioto` of the client's and the server's side, 0 while they are the

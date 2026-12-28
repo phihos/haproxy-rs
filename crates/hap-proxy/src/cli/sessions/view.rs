@@ -368,12 +368,12 @@ impl Source<'_> {
             Stage::Inspect => {
                 // AN_REQ_INSPECT_FE and AN_REQ_SWITCHING_RULES
                 request.analysers = 0x22;
-                request.expiry = doing.wait_until.map(|by| left(by, self.now));
+                request.expiry = doing.wait_until.map(|by| left(by.at(self.identity.begun), self.now));
                 request.held = request_bytes;
             }
             Stage::Tarpit => {
                 request.analysers = 0x200;
-                request.expiry = doing.wait_until.map(|by| left(by, self.now));
+                request.expiry = doing.wait_until.map(|by| left(by.at(self.identity.begun), self.now));
             }
             Stage::Queued | Stage::Connecting => {
                 request.flags = 0x0080_0000;
@@ -528,7 +528,7 @@ impl Source<'_> {
             doing
                 .connect_deadline
                 .filter(|_| established && http || stage == Stage::Tunnel)
-                .map(|by| left(by, self.now)),
+                .map(|by| left(by.at(begun), self.now)),
         ]
         .into_iter()
         .flatten()

@@ -630,7 +630,8 @@ impl<'a> Stream<'a> {
         match side {
             registry::ServerSide::Connecting => {
                 doing.connect_by = by(timeouts.connect);
-                doing.connect_deadline = doing.connect_by;
+                let begun = listing.entry.identity.begun;
+                doing.connect_deadline = doing.connect_by.map(|by| registry::Stamp::new(begun, by));
             }
             // Rare enough for a look at the clock.
             registry::ServerSide::Queued => doing.connect_by = by(timeouts.queue),
@@ -648,7 +649,9 @@ impl<'a> Stream<'a> {
         };
         let mut doing = listing.entry.doing.lock();
         doing.wait = wait;
-        doing.wait_until = limit.map(|limit| tokio::time::Instant::now() + limit);
+        let begun = listing.entry.identity.begun;
+        doing.wait_until =
+            limit.map(|limit| registry::Stamp::new(begun, tokio::time::Instant::now() + limit));
         doing.bytes[0] = held;
     }
 
