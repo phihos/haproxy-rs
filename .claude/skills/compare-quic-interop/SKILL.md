@@ -139,6 +139,21 @@ Reading `early_back.py` differences:
 - With `nbthread` above 1 the reference keeps a session per thread and server: after a restart of
   the server `bc_resumed` differs by which thread took the request.
 
+## Listeners, uploads and frames
+
+- `runtime/shards.py REF|OURS [CASE...]`: `shards`, thread groups and `quic-socket` listeners: sockets in
+  `/proc/net/udp`, `Maxsock`, `show fd`, a load, and a reload under load. The reference loses a few requests over a
+  reload too: compare the counts of several runs.
+- `runtime/upload.py BIN [MB REQUESTS CONNS]`: CPU of request bodies sent to `server quic4@`; `PROF=1`, `STRACE=1`.
+  The reference as the proxy fails one of three uploads now and then.
+- To see which frames a server sends, give the reference as client `traces` / `trace quic sink stderr level developer
+  verbosity clean start now`: the `RX frm` lines end with the frame (`RESET_STREAM id=0 app_error_code=268
+  final_size=30`). Cut at the last `) `.
+- A haproxy server disables active migration, always: a client which changes its port is not answered, and
+  `quic_conn_migration_done` stays 0.
+- `common.py` makes a directory in `/tmp` for each run unless `W` is set (make it first): set `W` to clear up without
+  guessing whose a directory is.
+
 ## Speed: `runtime/speed.py`
 
 `speed.py listener|server|h1|ret BIN CONNS REQUESTS RATE SIZE` with release builds; `sample.py` is the profiler (there
