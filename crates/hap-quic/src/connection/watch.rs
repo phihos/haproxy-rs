@@ -114,6 +114,9 @@ pub enum Note<'a> {
         listed: [bool; 3],
         now: u32,
     },
+    /// A datagram came from another address than the connection's: it is
+    /// taken, or `refused` for one of the two reasons.
+    Migration(Option<MigrationRefused>),
     /// The connection is to be closed with a TLS alert.
     AlertSet,
     /// TLS has an alert for the peer.
@@ -135,6 +138,13 @@ pub struct Timers {
     pub ack: Option<u32>,
     pub idle: Option<u32>,
     pub task: Option<u32>,
+}
+
+/// Why a connection stays where it was (`qc_handle_conn_migration()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MigrationRefused {
+    Disabled,
+    Handshake,
 }
 
 /// Why a packet, a frame or the connection is refused.

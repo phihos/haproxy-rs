@@ -34,7 +34,7 @@ mod tests;
 mod tx;
 mod watch;
 pub use snapshot::{Snapshot, SpaceSnapshot};
-pub use watch::{Failure, Note, Timers, Watch};
+pub use watch::{Failure, MigrationRefused, Note, Timers, Watch};
 
 use std::cell::Cell;
 use std::net::SocketAddr;

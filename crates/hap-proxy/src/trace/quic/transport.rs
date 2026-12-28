@@ -17,6 +17,7 @@ use super::Ids;
 use super::qcm::{self, Facts};
 use crate::runtime::Shared;
 use crate::trace::{self, Place, level, source};
+use hap_quic::connection::MigrationRefused;
 use hap_quic::recovery::TimerView;
 use std::fmt::Write as _;
 
@@ -584,6 +585,27 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 let at = "src/quic_tx.c:364";
                 write(shared, ids, level::PROTO, SPPKTS, at, &text);
             }
+            Note::Migration(refused) => {
+                let (level, at, what) = match refused {
+                    Some(MigrationRefused::Disabled) => (
+                        level::ERROR,
+                        "src/quic_conn.c:1465",
+                        "Active migration was disabled, datagram dropped",
+                    ),
+                    Some(MigrationRefused::Handshake) => (
+                        level::STATE,
+                        "src/quic_conn.c:1477",
+                        "Connection migration during handshake rejected",
+                    ),
+                    None => (
+                        level::STATE,
+                        "src/quic_conn.c:1494",
+                        "Connection migration detected, allocate a new connection socket",
+                    ),
+                };
+                let text = format!("{what}{}", start());
+                write(shared, ids, level, LPKT, at, &text);
+            }
             Note::SetTimer { view, listed, now } => {
                 let before = expire.replace(view.timer);
                 set_timer(shared, ids, &start(), &view, listed, [before, now]);
@@ -853,11 +875,27 @@ pub(crate) fn ssl_status(shared: &Shared, ids: Ids, facts: &Facts, back: bool, s
 /// or without (`qc_rx_pkt_handle()`'s listener part). C names no connection.
 pub(crate) fn initial(shared: &Shared, version: Version, token: bool) {
     let (at, text) = if token {
-        ("src/quic_rx.c:1954", "Initial with token")
+        ("src/quic_rx.c:1953", "Initial with token")
     } else {
         ("src/quic_rx.c:1973", "Initial without token")
     };
     let text = format!("{text} ver=0x{:08x}", version.wire());
+    write(shared, Ids::new(), level::PROTO, LPKT, at, &text);
+}
+
+/// What `quic_dgram_read()` answers without a connection: a Retry, or a
+/// Stateless Reset for a packet which is not an Initial one. `version` is the
+/// one in a long header.
+pub(crate) fn answered(shared: &Shared, retry: bool, version: u32) {
+    let (at, text) = if retry {
+        ("src/quic_rx.c:1987", "Initial without token, sending retry")
+    } else {
+        (
+            "src/quic_rx.c:2060",
+            "RX non Initial pkt without connection",
+        )
+    };
+    let text = format!("{text} ver=0x{version:08x}");
     write(shared, Ids::new(), level::PROTO, LPKT, at, &text);
 }
 

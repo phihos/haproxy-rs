@@ -369,6 +369,16 @@ impl Listener {
             transport::initial(&self.shared, version, true);
             transport::token_refused(&self.shared, why);
         }
+        if (tally.retry_sent || tally.reset_sent) && transport::on(&self.shared) {
+            // A short header has no version.
+            let version = match bytes {
+                [first, a, b, c, d, ..] if first & 0x80 != 0 => {
+                    u32::from_be_bytes([*a, *b, *c, *d])
+                }
+                _ => 0,
+            };
+            transport::answered(&self.shared, tally.retry_sent, version);
+        }
         if let Decision::Send(answer) = &decision {
             // Lost if there is no room, and then not counted as sent.
             let datagrams = self.datagrams.borrow();

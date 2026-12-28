@@ -3,6 +3,7 @@
 
 use super::Note;
 use super::watch::Failure;
+use super::watch::{self, MigrationRefused};
 use crate::error::PROTOCOL_VIOLATION;
 use std::net::SocketAddr;
 
@@ -91,7 +92,13 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 if self.side == Side::Server && from != self.peer {
                     // C: qc_handle_conn_migration(). The path is not
                     // validated.
-                    if self.local_params.disable_active_migration || self.state < State::Complete {
+                    let refused = if self.local_params.disable_active_migration {
+                        Some(MigrationRefused::Disabled)
+                    } else {
+                        (self.state < State::Complete).then_some(MigrationRefused::Handshake)
+                    };
+                    self.tell(watch::Note::Migration(refused));
+                    if refused.is_some() {
                         return;
                     }
                     self.peer = from;
