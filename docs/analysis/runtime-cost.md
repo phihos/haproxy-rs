@@ -1,0 +1,36 @@
+# What the runtime costs
+
+Measured on 28 December 2026 at 57d44a9, release build, one thread, against the reference, by the item `runtime-cost`. Tools:
+`attribute.py`, `cpusplit.py` and `performance.py` of the skill compare-http-exchanges.
+
+**Result: tokio stays, used more sparingly.** An executor and reactor of our own would be worth an estimated 3 to 8 % of the gap in CPU
+to C, and nothing that matters in memory.
+
+Four prototypes of a keep-alive HTTP/1 proxy on one thread share hap-http's parser. They have no rules, counters or logs, so they compare
+with each other, not with C or ours as products.
+
+| | runtime | idle server connection | timers | buffers |
+|---|---|---|---|---|
+| a | tokio, LocalSet, as ours | a task holds it | one per operation | kept |
+| b | tokio, LocalRuntime | a list | one per task, moved when it fires | pooled |
+| c | own: epoll, slab, wheel, async functions | a list | wheel | pooled |
+| d | as c, state machines by hand | a list | wheel | pooled |
+
+| | C | ours | a | b | c | d |
+|---|---|---|---|---|---|---|
+| instructions, keep-alive | 36.4k | 60.2k | 21.0k | 15.8k | 12.8k | 11.4k |
+| CPU at saturation, us (two runs) | 18.1 / 17.3 | 34.4 / 33.1 | 15.4 / 14.0 | 14.1 / 12.5 | 12.4 / 12.0 | 11.0 / 10.7 |
+| latency with one connection, us, median | 85 | 97 | 71 | 75 | 63 | 73 |
+| idle connection, kB | 1.2 | 28.2 | 10.1 | 2.0 | 1.1 | 0.4 |
+
+- Of our 60.2k instructions tokio and mio take 11.3k (19 %), hap-proxy 25.4k, hap-http 8.6k, the allocator 6.1k, memcpy 3.6k. System calls
+  are the same as C's.
+- Within tokio 8 to 10k instructions can go: no task per idle server connection, wake-ups registered once, one timer per task, LocalRuntime.
+- Memory: 30 kB of heap is the read buffer an idle connection keeps and 19 kB the future of its session; tokio's own part is 0.5 kB.
+
+An own runtime would replace, in 122 files, some 60 `spawn_local`, 166 timers, 383 uses of `Instant`, 28 `AsyncFd` and 31 sockets; `select!`,
+`Notify` and channels could stay. No `unsafe` would be needed. At risk are wake-ups between threads, fairness (tokio's budget), the glue of rustls and
+QUIC, and the order of log lines. Look at it again if tokio still takes more than a tenth of a kept-alive request after `request-cost` and
+`slow-reader-memory`, or if something is needed that tokio cannot express (io_uring, the order of polls).
+
+Not measured: several threads, TLS, HTTP/2 and QUIC in the prototypes.
