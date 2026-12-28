@@ -340,6 +340,7 @@ impl Handle {
         put_record(&mut conn.out, kind::PARAMS, id, &[]);
         let ends = message.eom();
         let keep = conn.keep_conn;
+        let first = conn.max_id < 0 && conn.phase == Phase::Open;
         let line = conn.tracing.as_ref().and_then(|_| message.blocks().next().cloned());
         while let Some(block) = message.pop_front() {
             if block == Block::EndOfHeaders {
@@ -369,6 +370,12 @@ impl Handle {
         conn.max_id = i32::from(id);
         self.sid.set(u32::from(id));
         let at = Some(id);
+        // The first request of a connection comes before it is ready.
+        if first {
+            conn.trace(&ft::CONNECTION_NOT_READY_LEAVING, at);
+            conn.trace(&ft::MORE_DATA_TO_SEND_SUBSCRIBING, None);
+            conn.trace(&ft::SWITCHING_TO_RECORD_H_2887, None);
+        }
         // What `fcgi_snd_buf` says as it queues the records.
         conn.trace(&ft::SENDING_BEGIN_REQUEST_RECORD, at);
         if keep {
@@ -443,7 +450,7 @@ impl Handle {
             if let Some(stream) = conn.streams.get_mut(&id) {
                 stream.sent_end = true;
             }
-            conn.trace(&ft::SENDING_STDIN_RECORD_4375, Some(id));
+            conn.trace(&ft::SENDING_STDIN_RECORD, Some(id));
             trace_end_of_stdin(&conn, Some(id));
             conn.wake.notify_one();
         }
@@ -540,6 +547,7 @@ impl Handle {
         // Nothing may follow a response.
         if done && !stream.rx.is_empty() {
             self.refused_after_end.set(stream.closed);
+            conn.trace(&ft::TOO_MUCH_DATA_PARSING_ERROR, Some(id));
             return Taken::Invalid;
         }
         let mut something = message.used() != held;
@@ -667,6 +675,7 @@ fn trace_parsed(conn: &Conn, id: u16, before: State, after: State, message: &Mes
     if !headed && after < State::ChunkSize {
         return;
     }
+    let mut at_body = before;
     if !headed {
         // The state the head led to, which the body may have left already.
         let began = if after == State::Done && conn.trace_chunked(id) {
@@ -677,9 +686,14 @@ fn trace_parsed(conn: &Conn, id: u16, before: State, after: State, message: &Mes
             after
         };
         conn.trace_at(&ft::RCVD_H1_RESPONSE_HEADERS, at, head, began.name());
+        at_body = began;
     }
-    if before < State::Trailers {
-        conn.trace(&ft::PARSING_RESPONSE_PAYLOAD, at);
+    if at_body < State::Trailers {
+        conn.trace_at(&ft::PARSING_RESPONSE_PAYLOAD, at, None, at_body.name());
+        // A body which only the application's end frames.
+        if after == State::Done && !conn.trace_framed(id) {
+            conn.trace_head(&ft::H1_RESPONSE_FULLY_RCVD, at, head);
+        }
         if after < State::Trailers {
             return;
         }
@@ -716,15 +730,17 @@ impl Drop for Handle {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
             let usable = conn.phase != Phase::Closed && !conn.failed_write && !conn.ended;
-            if usable
-                && conn
-                    .streams
-                    .get(&id)
-                    .is_some_and(|s| !s.closed && !s.sent_end)
+            if let Some((closed, sent_end)) =
+                conn.streams.get(&id).map(|s| (s.closed, s.sent_end))
+                && !closed
             {
-                conn.trace(&ft::ABORT_RECORD_XFERRED, Some(id));
-                conn.trace(&ft::REQUEST_ABORTED, Some(id));
-                conn.trace(&ft::ABORT_SENT, Some(id));
+                conn.trace(&ft::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT, Some(id));
+                if usable && !sent_end {
+                    conn.trace(&ft::ABORT_RECORD_XFERRED, Some(id));
+                    conn.trace(&ft::REQUEST_ABORTED, Some(id));
+                    conn.trace(&ft::ABORT_SENT, Some(id));
+                }
+                conn.trace(&ft::SWITCHING_TO_CLOSED, Some(id));
             }
             if let Some(stream) = conn.streams.remove(&id) {
                 if stream.status == status::CANT_MPX_CONN {

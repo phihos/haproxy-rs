@@ -12,6 +12,7 @@ use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep_until};
 
 use super::{Conn, Link, connection};
+use crate::trace::fcgi as ft;
 use crate::runtime::Shared;
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
@@ -361,6 +362,11 @@ async fn run(
             Event::Read(0) => {
                 let mut conn = link.borrow_mut();
                 conn.ended = true;
+                for (&id, stream) in &conn.streams {
+                    if !stream.closed {
+                        conn.trace(&ft::SWITCHING_TO_HREM, Some(id));
+                    }
+                }
                 if let Some(listing) = &mut conn.listing {
                     listing.closed = true;
                 }

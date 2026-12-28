@@ -223,6 +223,13 @@ impl Conn {
         }
     }
 
+    /// Whether the response says where its body ends.
+    fn trace_framed(&self, id: u16) -> bool {
+        self.streams
+            .get(&id)
+            .is_some_and(|s| s.parser.flags().has(hap_http::h1::MsgFlags::XFER_LEN))
+    }
+
     fn trace_chunked(&self, id: u16) -> bool {
         self.streams
             .get(&id)
