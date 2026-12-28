@@ -20,4 +20,5 @@ Repeatable, of the kind of 424242 62: random_filters.py seed 21292000 case 11 (`
 random_filters.py seed 30237000 case 0 (a chunked request in five pieces, `http bodies limit 3`): C answers 500, ours passes it on (204).
 From the runtime sample of 28 December: random_filters.py REF OURS 25465000 --show 10 of compare-filters (upper_hold on both ways, request with a body of 20,000 bytes) : after a 404 and the first bytes of a chunked response, the client leaving, ours logs `404 49 15348 CL` at once and C has no line yet when the script ends, every time. Find what C still waits for.
 random_filters.py of compare-filters, sample seed 4711, case 7, every time: behind a chunked head C's server gets `1\\r\\nf\\r\\n`, ours a bare `f`: a body changed by a filter goes out without its framing. Do this one first.
+Every time: compare.py of compare-spoe, seed 51828000 case rnd033 (C agrees with itself).
 """
