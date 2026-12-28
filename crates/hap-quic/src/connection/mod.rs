@@ -34,7 +34,7 @@ mod tests;
 mod tx;
 mod watch;
 pub use snapshot::{Snapshot, SpaceSnapshot};
-pub use watch::{Note, Watch};
+pub use watch::{Failure, Note, Watch};
 
 use std::cell::Cell;
 use std::net::SocketAddr;
@@ -716,7 +716,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
     /// `3 * quic_pto()` for the idle and closing periods.
     fn rearm_idle(&mut self, now: u32, read: bool, arm_ack: bool) {
         self.idle.restarted_after_read = read;
-        let probe = self.recovery.pto().saturating_mul(3);
+        let pto = self.recovery.pto();
+        let probe = pto.saturating_mul(3);
         let after = if matches!(self.phase, Phase::Closing | Phase::Draining) {
             probe.min(CLOSING_LIMIT)
         } else {
@@ -724,12 +725,25 @@ impl<S: Streams, H: Host> Connection<S, H> {
         };
         self.idle.expire = tick::add(now, after);
         if arm_ack {
-            if self.idle.ack == ETERNITY {
+            let armed = self.idle.ack == ETERNITY;
+            if armed {
                 self.idle.ack = tick::add(now, ACK_DELAY);
                 self.idle.task = self.idle.ack;
             }
+            self.tell(watch::Note::Armed {
+                probe: pto,
+                after,
+                ack: true,
+                armed,
+            });
             return;
         }
+        self.tell(watch::Note::Armed {
+            probe: pto,
+            after,
+            ack: false,
+            armed: false,
+        });
         self.idle.task = first(self.idle.ack, self.idle.expire);
         if self.state < State::Complete {
             self.idle.task = first(self.idle.handshake, self.idle.expire);

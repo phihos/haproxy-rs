@@ -2,6 +2,8 @@
 //! `qc_treat_rx_pkts()`): packets, their protection and their frames.
 
 use super::Note;
+use super::watch::Failure;
+use crate::error::PROTOCOL_VIOLATION;
 use std::net::SocketAddr;
 
 use super::space::{Control, Sent};
@@ -228,9 +230,18 @@ impl<S: Streams, H: Host> Connection<S, H> {
         let Some(open) =
             packet::unprotect(&mut packet.bytes, packet.pn_offset, header_key, largest)
         else {
+            self.tell(Note::Failed(Failure::HeaderProtection));
             self.counters.dropped_packets += 1;
             return;
         };
+        self.tell(Note::HpRemoved {
+            packet_type: packet.packet_type,
+            number_length: open.header_length - packet.pn_offset,
+            number: open.packet_number,
+            header_length: open.header_length,
+            length: packet.bytes.len(),
+            key_phase: one_rtt_packet.then_some(open.key_phase),
+        });
         if one_rtt_packet && largest.is_some_and(|l| open.packet_number > l) {
             // C: qc_handle_spin_bit(): a client answers with the inverse.
             self.spin = packet.spin != (self.side == Side::Client);
@@ -268,6 +279,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 if counted {
                     self.auth_failures += 1;
                     if self.auth_failures > limit {
+                        self.tell(Note::Failed(Failure::AeadLimit));
                         self.close(ConnectionError::transport(AEAD_LIMIT_REACHED));
                     }
                 }
@@ -280,6 +292,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
     fn take_packet(&mut self, packet: &Pending, pn: u64, payload: &[u8], now: Time) {
         let space = space_of(packet.packet_type);
         let Some(eliciting) = self.frames(packet, payload, now) else {
+            self.tell(Note::Failed(Failure::NotParsed));
             self.counters.dropped_parsing += 1;
             return;
         };
@@ -337,6 +350,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             let frame = match frame {
                 Ok(frame) => frame,
                 Err(FrameError::Close(error)) => {
+                    if error.code == PROTOCOL_VIOLATION {
+                        self.tell(Note::Failed(Failure::Unauthorized));
+                    }
                     self.close(error);
                     return None;
                 }
@@ -366,6 +382,14 @@ impl<S: Streams, H: Host> Connection<S, H> {
             Frame::Padding { .. } | Frame::Ping => {}
             Frame::Ack(ack) => {
                 let delay = ack.delay_ms(self.peer_params.ack_delay_exponent);
+                if self.watch.is_some()
+                    && let Some(range) = ack.ranges().next()
+                {
+                    self.tell(Note::AckRange {
+                        largest: *range.end(),
+                        smallest: *range.start(),
+                    });
+                }
                 self.ack_received(space, ack.ranges(), delay, now)?;
             }
             Frame::Crypto { offset, data } => {
@@ -377,6 +401,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                     Ok(super::crypto::Added::Old) => *old_crypto = true,
                     Ok(super::crypto::Added::New) => {}
                     Err(_) => {
+                        self.tell(Note::Failed(Failure::CryptoTooLarge));
                         self.close(ConnectionError::transport(CRYPTO_BUFFER_EXCEEDED));
                         return None;
                     }
@@ -395,6 +420,16 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 Ok(()) => {}
                 Err(super::Refused::NotAcknowledged) => return None,
                 Err(super::Refused::Close(error)) => {
+                    let failure = match frame {
+                        Frame::StopSending { .. } => Some(Failure::StopSending),
+                        Frame::Stream(_) => Some(Failure::Stream),
+                        Frame::MaxStreamData { .. } => Some(Failure::MaxStreamData),
+                        Frame::MaxStreams { .. } => Some(Failure::MaxStreams),
+                        _ => None,
+                    };
+                    if let Some(failure) = failure {
+                        self.tell(Note::Failed(failure));
+                    }
                     self.close(error);
                     return None;
                 }

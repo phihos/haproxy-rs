@@ -1,13 +1,13 @@
 //! The source `quic`, the connections below the streams (`quic_trace.c` and the calls of the `quic_*.c` files).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use hap_quic::Cid;
 use hap_quic::Version;
-use hap_quic::connection::{Note, State, Watch};
+use hap_quic::connection::{Failure, Note, State, Watch};
 use hap_quic::frame::Frame;
 use hap_quic::packet::PacketType;
 use hap_quic::recovery::Space;
@@ -35,6 +35,75 @@ const TRANSP_PARAMS: u64 = 1 << 44;
 const PKTLOSS: u64 = 1 << 32;
 const FREED: u64 = 1 << 39;
 const CLOSE: u64 = 1 << 40;
+const RMHP: u64 = 1 << 13;
+const PRSFRM: u64 = 1 << 16;
+const PRSAFRM: u64 = 1 << 17;
+const TRMHP: u64 = 1 << 20;
+
+/// The packet whose protection came off last, and what the path was like
+/// when the last one was built.
+#[derive(Default)]
+struct Last {
+    packet: Cell<(char, u64)>,
+    /// `pto_count`, `cwnd`, `in_flight`
+    path: Cell<(u32, u64, u64)>,
+}
+
+fn level_char(packet_type: PacketType) -> char {
+    match packet_type {
+        PacketType::Initial => 'I',
+        PacketType::ZeroRtt => 'e',
+        PacketType::Handshake => 'H',
+        _ => 'A',
+    }
+}
+
+/// Where and as what a refusal is told.
+fn refusal(why: Failure) -> (u64, &'static str, &'static str) {
+    match why {
+        Failure::HeaderProtection => (RMHP, "src/quic_rx.c:99", "HP removing failed"),
+        Failure::AeadLimit => (RXPKT, "src/quic_rx.c:200", "AEAD integrity limit reached"),
+        Failure::CryptoTooLarge => (PRSHPKT, "src/quic_rx.c:771", "CRYPTO frame too large"),
+        Failure::Unauthorized => (PRSFRM, "src/quic_rx.c:971", "unauthorized frame"),
+        Failure::NotParsed => (
+            RXPKT,
+            "src/quic_rx.c:1479",
+            "packet parsing failed -> dropped",
+        ),
+        Failure::StopSending => (
+            PRSHPKT,
+            "src/quic_rx.c:1022",
+            "qcc_recv_stop_sending() failed",
+        ),
+        Failure::Stream => (PRSHPKT, "src/quic_rx.c:1118", "qc_handle_strm_frm() failed"),
+        Failure::MaxStreamData => (
+            PRSHPKT,
+            "src/quic_rx.c:1135",
+            "qcc_recv_max_stream_data() failed",
+        ),
+        Failure::MaxStreams => (
+            PRSHPKT,
+            "src/quic_rx.c:1156",
+            "qcc_recv_max_streams() failed",
+        ),
+        Failure::ParametersMalformed => (
+            TRANSP_PARAMS,
+            "src/quic_tp.c:778",
+            "error on transport parameters decoding",
+        ),
+        Failure::ParametersInvalid => (
+            TRANSP_PARAMS,
+            "src/quic_tp.c:783",
+            "invalid transport parameter value",
+        ),
+        Failure::NoAlpn => (IO_CB, "src/quic_ssl.c:902", "No negotiated ALPN"),
+        Failure::RetransmissionLimit => (
+            PRSAFRM,
+            "src/quic_rx.c:438",
+            "retransmission limit reached, closing the connection",
+        ),
+    }
+}
 
 #[inline]
 pub(crate) fn on(shared: &Shared) -> bool {
@@ -294,6 +363,8 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
     let shared = shared.clone();
     // The frames of the packets which are built and not sent.
     let built: RefCell<Vec<(Space, u64, String)>> = RefCell::default();
+    let last = Last::default();
+    let state = Cell::new(State::Initial);
     Rc::new(move |note| {
         let shared = &shared;
         let start = || about(ids, &facts, back);
@@ -347,8 +418,105 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                     start(),
                     ids.qc() + 2
                 );
+                let failed = format!("quic_tls_decrypt() failed{}", start());
+                let at = "src/quic_rx.c:188";
+                write(shared, ids, level::ERROR, RXPKT, at, &failed);
                 let at = "src/quic_rx.c:1473";
                 write(shared, ids, level::ERROR, RXPKT, at, &text);
+            }
+            Note::Failed(why) => {
+                let (events, at, text) = refusal(why);
+                let mut text = format!("{text}{}", start());
+                let (el, pn) = last.packet.get();
+                let pkt = ids.qc() + 2;
+                match why {
+                    Failure::HeaderProtection => {
+                        let _ = write!(text, " pkt@0x{pkt:x}");
+                    }
+                    Failure::NotParsed => {
+                        let _ = write!(text, " pkt@0x{pkt:x} el={el} pn={pn}");
+                    }
+                    Failure::NoAlpn => {
+                        let _ = write!(text, " state={}", state_name(state.get(), back));
+                    }
+                    _ => {}
+                }
+                write(shared, ids, level::ERROR, events, at, &text);
+            }
+            Note::HpRemoved {
+                packet_type,
+                number_length,
+                number: pn,
+                header_length,
+                length,
+                key_phase,
+            } => {
+                let el = level_char(packet_type);
+                last.packet.set((el, pn));
+                let kp = key_phase.map_or(String::new(), |kp| format!(" kp={}", u8::from(kp)));
+                let text = format!(
+                    "RX hp removed{} pkt@0x{:x}{kp} el={el} pnl={number_length} pn={pn} \
+                     aadlen={header_length} flags=0x0 len={length}",
+                    start(),
+                    ids.qc() + 2
+                );
+                let at = "src/quic_rx.c:1699";
+                write(shared, ids, level::PROTO, TRMHP, at, &text);
+            }
+            Note::Building {
+                space,
+                probes,
+                window,
+                in_flight,
+                space_in_flight,
+                probing,
+            } => {
+                last.path.set((probes, window, in_flight));
+                let el = match space {
+                    Space::Initial => 'I',
+                    Space::Handshake => 'H',
+                    Space::Application => 'A',
+                };
+                let text = format!(
+                    "TX pkt build{} qel={el} flags=0x0 pto_count={probes} cwnd={window} \
+                     ppif={in_flight} pif={in_flight} if={space_in_flight} pp={probing}",
+                    start()
+                );
+                let at = "src/quic_tx.c:2389";
+                write(shared, ids, level::PROTO, TXPKT, at, &text);
+            }
+            Note::Datagram => {
+                let (probes, window, in_flight) = last.path.get();
+                let text = format!(
+                    "TX dgram{} pto_count={probes} cwnd={window} ppif={in_flight} pif={in_flight}",
+                    start()
+                );
+                let at = "src/quic_tx.c:364";
+                write(shared, ids, level::PROTO, SPPKTS, at, &text);
+            }
+            Note::Armed {
+                probe,
+                after,
+                ack,
+                armed,
+            } => {
+                let text = format!("quic_pto={probe} expire={after}{}", start());
+                let at = "src/quic_conn.c:1770";
+                write(shared, ids, level::PROTO, IDLE_TIMER, at, &text);
+                let line = match (ack, armed) {
+                    (true, true) => Some(("src/quic_conn.c:1783", "ack timer armed")),
+                    (true, false) => None,
+                    (false, _) => Some(("src/quic_conn.c:1791", "idle timer armed")),
+                };
+                if let Some((at, line)) = line {
+                    let text = format!("{line}{}", start());
+                    write(shared, ids, level::PROTO, IDLE_TIMER, at, &text);
+                }
+            }
+            Note::AckRange { largest, smallest } => {
+                let text = format!("RX ack range{} {largest}..{smallest}", start());
+                let at = "src/quic_rx.c:572";
+                write(shared, ids, level::PROTO, PRSAFRM, at, &text);
             }
             Note::PeerParameters(params) => {
                 let mut text = format!("\nTX(remote) transp. params.{}", start());
@@ -403,7 +571,9 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                     &text,
                 );
             }
-            Note::State(state) => {
+            Note::State(now) => {
+                state.set(now);
+                let state = now;
                 let name = state_name(state, back);
                 let text = format!("connection state{} state={name}", start());
                 write(
@@ -549,6 +719,16 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
             }
         }
     })
+}
+
+/// The connection has had its turn (`quic_conn_io_cb()`).
+pub(crate) fn ssl_status(shared: &Shared, ids: Ids, facts: &Facts, back: bool, state: State) {
+    let text = format!(
+        "ssl status{} state={}",
+        about(ids, facts, back),
+        state_name(state, back)
+    );
+    write(shared, ids, level::PROTO, IO_CB, "src/quic_conn.c:984", &text);
 }
 
 /// The connection is gone (`quic_conn_release()`).

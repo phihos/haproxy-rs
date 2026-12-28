@@ -581,6 +581,15 @@ impl Tracing {
         }
     }
 
+    /// The end of a turn of the connection.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn turned(&self, state: hap_quic::connection::State) {
+        if transport::on(&self.shared) {
+            transport::ssl_status(&self.shared, self.ids, &self.facts, self.back, state);
+        }
+    }
+
     /// The connection is forgotten.
     pub(super) fn freed(&self) {
         if transport::on(&self.shared) {
@@ -1071,6 +1080,10 @@ impl Task {
             .into_iter()
             .flatten()
             .min();
+        let of_app = conn.app.as_ref().and_then(|app| app.tracing.as_deref());
+        if let Some(tracing) = of_app.or(conn.tracing.as_deref()) {
+            tracing.turned(quic.state());
+        }
         Some(turn)
     }
 

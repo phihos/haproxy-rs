@@ -51,6 +51,43 @@ pub enum Note<'a> {
         space: Space,
         number: u64,
     },
+    /// Something is refused, or has failed.
+    Failed(Failure),
+    /// The header protection of a packet has come off.
+    HpRemoved {
+        packet_type: PacketType,
+        number_length: usize,
+        number: u64,
+        header_length: usize,
+        length: usize,
+        /// The key phase of a packet with a short header.
+        key_phase: Option<bool>,
+    },
+    /// A datagram of ours is about to leave.
+    Datagram,
+    /// A packet of this space is about to be built.
+    Building {
+        space: Space,
+        probes: u32,
+        window: u64,
+        in_flight: u64,
+        space_in_flight: u64,
+        probing: u32,
+    },
+    /// The idle timer is set anew: for `after` ms, three probe timeouts of
+    /// `probe` ms or more. `ack`: an acknowledgement waits, `armed`: its timer
+    /// was started just now.
+    Armed {
+        probe: u32,
+        after: u32,
+        ack: bool,
+        armed: bool,
+    },
+    /// The first range of an ACK frame of the peer.
+    AckRange {
+        largest: u64,
+        smallest: u64,
+    },
     /// We begin to close.
     /// A packet whose protection did not come off is dropped.
     Undecryptable {
@@ -67,6 +104,30 @@ pub enum Note<'a> {
     Discarded(Space),
     /// Nothing came for too long.
     TimedOut,
+}
+
+/// Why a packet, a frame or the connection is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    HeaderProtection,
+    /// More packets failed authentication than the AEAD allows.
+    AeadLimit,
+    /// CRYPTO data further ahead than is held.
+    CryptoTooLarge,
+    /// A frame which its packet may not carry.
+    Unauthorized,
+    /// The frames of a packet were not all taken: it is not acknowledged.
+    NotParsed,
+    StopSending,
+    Stream,
+    MaxStreamData,
+    MaxStreams,
+    /// The peer's transport parameters cannot be decoded.
+    ParametersMalformed,
+    /// ... or say what they may not.
+    ParametersInvalid,
+    NoAlpn,
+    RetransmissionLimit,
 }
 
 /// The frames of a payload of ours.

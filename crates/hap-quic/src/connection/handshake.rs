@@ -28,6 +28,8 @@ const NO_APPLICATION_PROTOCOL: u8 = 120;
 /// The longest ClientHello that is collected.
 const HELLO_LIMIT: usize = 0xffff;
 
+use super::watch::Failure;
+
 impl<S: Streams, H: Host> Connection<S, H> {
     fn alert(&mut self, alert: u8) {
         self.tell(super::watch::Note::TlsFailed(self.state));
@@ -130,10 +132,12 @@ impl<S: Streams, H: Host> Connection<S, H> {
         let peer = match TransportParameters::from_peer(data, Side::Client, expected) {
             Ok(peer) => peer,
             Err(ParameterError::Malformed) => {
+                self.tell(Note::Failed(Failure::ParametersMalformed));
                 self.alert(UNRECOGNIZED_NAME);
                 return;
             }
             Err(ParameterError::Close(error)) => {
+                self.tell(Note::Failed(Failure::ParametersInvalid));
                 self.close(error);
                 return;
             }
@@ -289,8 +293,12 @@ impl<S: Streams, H: Host> Connection<S, H> {
             // whatever the server allows now. C: qcc_init() reads the
             // limits once.
             Ok(peer) => self.store_peer(peer, early.is_none()),
-            Err(ParameterError::Malformed) => self.alert(HANDSHAKE_FAILURE),
+            Err(ParameterError::Malformed) => {
+                self.tell(Note::Failed(Failure::ParametersMalformed));
+                self.alert(HANDSHAKE_FAILURE);
+            }
             Err(ParameterError::Close(error)) => {
+                self.tell(Note::Failed(Failure::ParametersInvalid));
                 self.quiet_close =
                     early.is_some() && tls.is_early_data_accepted() && !self.immediate_close;
                 self.close(error);
@@ -309,6 +317,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             return;
         }
         if tls.alpn_protocol().is_none() {
+            self.tell(Note::Failed(Failure::NoAlpn));
             self.alert(NO_APPLICATION_PROTOCOL);
             return;
         }

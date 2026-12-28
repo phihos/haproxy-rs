@@ -103,6 +103,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             Ok(()) => Some(()),
             Err(AckError::NotSent) => None,
             Err(AckError::Closing) => {
+                self.tell(super::watch::Note::Failed(
+                    super::watch::Failure::RetransmissionLimit,
+                ));
                 self.close(ConnectionError::transport(INTERNAL_ERROR));
                 None
             }

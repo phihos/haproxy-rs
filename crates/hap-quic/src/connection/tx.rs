@@ -481,6 +481,19 @@ impl<S: Streams, H: Host> Connection<S, H> {
         }
 
         let start = datagram.len();
+        if self.watch.is_some() {
+            self.tell(Note::Building {
+                space,
+                probes: self.recovery.pto_count(),
+                window: self.recovery.cwnd(),
+                in_flight: Space::ALL
+                    .iter()
+                    .map(|&s| self.recovery.bytes_in_flight(s))
+                    .sum(),
+                space_in_flight: self.recovery.bytes_in_flight(space),
+                probing: self.recovery.probes(space) as u32,
+            });
+        }
         let told = self.watch.as_ref().map(|_| payload.bytes.clone());
         let written = {
             let keys = match space {
@@ -714,6 +727,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 built.packet.followed_by = handshake;
             }
         }
+        self.tell(Note::Datagram);
         for built in packets.drain(..) {
             self.counters.sent_packets += 1;
             closes |= built.closes;
