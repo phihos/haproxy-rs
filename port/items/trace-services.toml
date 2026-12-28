@@ -1,5 +1,5 @@
 title = "Traces of check, applet, peers, ssl and acme, and the sessions still missing"
-status = "active"
+status = "done"
 priority = 13
 depends_on = ["traces"]
 touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/acme/", "crates/hap-proxy/src/tls/"]
