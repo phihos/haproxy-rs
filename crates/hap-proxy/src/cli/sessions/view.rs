@@ -608,7 +608,7 @@ pub(super) fn state_word(state: u8) -> &'static str {
 }
 
 /// The name of a multiplexer.
-pub(super) fn mux_name(mux: Mux) -> &'static str {
+pub(crate) fn mux_name(mux: Mux) -> &'static str {
     match mux {
         Mux::Pass => "PASS",
         Mux::H1 => "H1",

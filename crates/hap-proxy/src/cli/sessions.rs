@@ -22,9 +22,8 @@ use tokio::time::Instant;
 mod full;
 mod view;
 
-use view::{
-    Channel, End, Kind, Source, Stage, View, mode_word as word, mux_name, state_word, time,
-};
+pub(crate) use view::mux_name;
+use view::{Channel, End, Kind, Source, Stage, View, mode_word as word, state_word, time};
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
 use super::proxies::find;

@@ -20,8 +20,10 @@ use hap_net::{Ends, open_descriptors, socket_ends};
 
 use crate::Owner;
 use crate::cli::command::{Answer, Args, Client, Dump, Reply, error};
+use crate::cli::sessions::mux_name;
 use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
+use crate::stream::registry::Mux;
 
 /// `CLI_SHOWFD_F_*`
 mod kind {
@@ -109,12 +111,20 @@ enum Holder {
     Server(usize, usize, usize),
     /// The connection of a socket of a script, for a stream of that thread; with TLS or not.
     Script(usize, bool),
+    /// To the server of a stream of C's own, which is at that place among
+    /// [`Known::internal`].
+    Internal(usize),
 }
 
 /// What is known by its number, and where the listeners are.
 struct Known {
     descriptors: HashMap<RawFd, Holder>,
     listening: Vec<(usize, (Address, u16))>,
+    /// The multiplexers of the connections streams hold.
+    muxes: HashMap<RawFd, Mux>,
+    /// `<proxy>/<server>`, the thread and whether TLS is spoken, of the
+    /// connections of peers and rings.
+    internal: Vec<(Vec<u8>, usize, bool)>,
 }
 
 impl Known {
@@ -122,14 +132,49 @@ impl Known {
         let mut known = Known {
             descriptors: HashMap::new(),
             listening: Vec::new(),
+            muxes: HashMap::new(),
+            internal: Vec::new(),
         };
         for entry in shared.streams.all() {
             let identity = &entry.identity;
+            if let Some(internal) = &identity.internal {
+                let doing = entry.doing.lock();
+                if let Some(fd) = identity.client_fd {
+                    if shared.listeners.get(identity.socket).is_some() {
+                        let holder = Holder::Front(identity.socket, Some(identity.thread));
+                        known.descriptors.insert(fd, holder);
+                        known.muxes.insert(fd, Mux::Pass);
+                    }
+                }
+                if let (Some(fd), Some((server, _))) = (doing.server_fd, &internal.server) {
+                    let name = [&internal.frontend[..], b"/", server].concat();
+                    let holder = Holder::Internal(known.internal.len());
+                    let tls = doing.server_tls;
+                    known.internal.push((name, identity.thread, tls));
+                    known.descriptors.insert(fd, holder);
+                }
+                continue;
+            }
             if let Some(fd) = identity.client_fd {
                 let holder = Holder::Front(identity.socket, Some(identity.thread));
                 known.descriptors.insert(fd, holder);
             }
             let doing = entry.doing.lock();
+            if let Some(fd) = identity.client_fd {
+                if identity.front.mux != Mux::Pass {
+                    known.muxes.insert(fd, identity.front.mux);
+                }
+            }
+            if let Some(fd) = doing.server_fd {
+                // An HTTP/1 connection is not told of by the stream.
+                let mux = match doing.server_mux {
+                    Mux::Pass if doing.http => Mux::H1,
+                    mux => mux,
+                };
+                if mux != Mux::Pass {
+                    known.muxes.insert(fd, mux);
+                }
+            }
             let backend = doing.backend.unwrap_or(identity.frontend);
             if let (false, Some(fd), Some(server)) = (identity.cli, doing.server_fd, doing.server) {
                 let holder = Holder::Server(backend, server, identity.thread);
@@ -225,7 +270,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
     let asked = match holder {
         Holder::Listener(_) => kind::LISTENERS,
         Holder::Front(..) => kind::FRONT,
-        Holder::Server(..) | Holder::Script(..) => kind::SERVER,
+        Holder::Server(..) | Holder::Script(..) | Holder::Internal(_) => kind::SERVER,
     };
     if mask & asked == 0 {
         return;
@@ -234,6 +279,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
         Holder::Front(_, thread) => thread,
         Holder::Server(_, _, thread) | Holder::Script(thread, _) => Some(thread),
         Holder::Listener(_) => None,
+        Holder::Internal(at) => known.internal.get(at).map(|(_, thread, _)| *thread),
     };
     let group = thread
         .and_then(|t| shared.idle.get(t))
@@ -287,7 +333,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             out.extend_from_slice(b" back=1 cflg=0x00000000 cerr=0");
             family(out, &ends, true);
             out.extend_from_slice(b" sv=LUA-SOCKET/(null)");
-            transport(out, true, tls);
+            transport(out, None, true, tls);
         }
         Holder::Front(at, _) => {
             let (name, raw, tls) = frontend(shared, at);
@@ -295,7 +341,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             family(out, &ends, true);
             out.extend_from_slice(b" fe=");
             out.extend_from_slice(name);
-            transport(out, raw, tls);
+            transport(out, known.muxes.get(&fd), raw, tls);
         }
         Holder::Server(backend, server, _) => {
             let proxy = &shared.proxies[backend];
@@ -307,17 +353,31 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             out.push(b'/');
             out.extend_from_slice(&server.name);
             let tls = server.settings.ssl.enabled == 1;
-            transport(out, proxy.mode != Mode::Http, tls);
+            transport(out, known.muxes.get(&fd), proxy.mode != Mode::Http, tls);
+        }
+        Holder::Internal(at) => {
+            if let Some((name, _, tls)) = known.internal.get(at) {
+                out.extend_from_slice(b" back=1 cflg=0x00000000 cerr=0");
+                family(out, &ends, true);
+                out.extend_from_slice(b" sv=");
+                out.extend_from_slice(name);
+                transport(out, None, true, *tls);
+            }
         }
     }
     out.push(b'\n');
 }
 
 /// What carries a connection. Which multiplexer a connection of HTTP has is
-/// not known here, and not said.
-fn transport(out: &mut Vec<u8>, raw: bool, tls: bool) {
-    if raw {
-        out.extend_from_slice(b" mux=PASS");
+/// known while a stream holds it, and not said otherwise.
+fn transport(out: &mut Vec<u8>, mux: Option<&Mux>, raw: bool, tls: bool) {
+    match mux {
+        Some(&mux) => {
+            out.extend_from_slice(b" mux=");
+            out.extend_from_slice(mux_name(mux).as_bytes());
+        }
+        None if raw => out.extend_from_slice(b" mux=PASS"),
+        None => {}
     }
     out.extend_from_slice(if tls { b" xprt=SSL" } else { b" xprt=RAW" });
 }
