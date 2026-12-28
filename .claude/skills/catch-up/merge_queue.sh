@@ -7,9 +7,7 @@ while [ "$1" != - ] && pgrep -f "port.py merge $1" >/dev/null; do sleep 3; done
 [ "$2" = - ] || python3 .claude/skills/catch-up/scripts/port.py start ${2//,/ }
 log=/tmp/merge-$3.log
 for try in 1 2 3 4 5; do
-  # What the cases of `shm-stats-file` leave behind has 64 slots, which no run gives back after -c, C's neither. The reference's
-  # answers were recorded with new files.
-  for cases in ../upstream/ref-strict/*/cases; do (cd "$cases" && rm -f -- ./-1 ./0 ./1 ./bogus); done
+  python3 .claude/skills/catch-up/free_slots.py
   .claude/skills/catch-up/quiet.sh nice -n -10 python3 .claude/skills/catch-up/scripts/port.py merge "$3" $(git -C "$4" rev-parse --short=10 HEAD) --lesson "$5" > $log 2>&1
   grep -q "^merged $3" $log && { echo "merged at attempt $try"; break; }
   bad=$(python3 - $log <<'P'
