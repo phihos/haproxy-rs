@@ -8,7 +8,7 @@
 use ::sha1::{Digest, Sha1};
 use crypto_bigint::modular::{BoxedMontyForm, BoxedMontyParams};
 use crypto_bigint::{BoxedUint, Odd};
-use sha2::{Sha224, Sha256, Sha384, Sha512};
+use sha2::{Sha224, Sha256};
 
 use super::sha1::algorithm_of;
 use crate::x509::der::{self, Der, DerError, magnitude};
@@ -35,8 +35,6 @@ pub(super) fn signed(
         b"\x2a\x86\x48\xce\x38\x04\x03" => Sha1::digest(message).to_vec(),
         b"\x60\x86\x48\x01\x65\x03\x04\x03\x01" => Sha224::digest(message).to_vec(),
         b"\x60\x86\x48\x01\x65\x03\x04\x03\x02" => Sha256::digest(message).to_vec(),
-        b"\x60\x86\x48\x01\x65\x03\x04\x03\x03" => Sha384::digest(message).to_vec(),
-        b"\x60\x86\x48\x01\x65\x03\x04\x03\x04" => Sha512::digest(message).to_vec(),
         _ => return false,
     };
     verify(key_algorithm, key, &digest, signature).unwrap_or(false)
