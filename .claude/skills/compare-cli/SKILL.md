@@ -282,6 +282,18 @@ To block a thread on purpose (`crates/hap-proxy/src/watchdog`):
   compare how many of many requests are, not whether one is.
 - `grep -a`: the reference's dump holds bytes which are no text.
 
+## Call traces
+
+`show threads`, the warnings of a blocked thread and a panic print the calls of each thread which is not waiting
+(C: `ha_dump_backtrace`, ours `crates/hap-net/src/stack` and `watchdog/report.rs`). Names and addresses differ by
+design; compare the lines around them. To see them: `debug dev loop 500`, `debug dev panic`, a fetch which never
+returns with `tune.lua.burst-timeout 0` (C adds the Lua traceback, at a panic only), a task which never returns
+with `tune.lua.forced-yield 2000000000` (ours has no Lua traceback then: the script is asked at its next count). A
+stripped copy of the reference still has names (MINIDEBUG); ours then says `main+0x...`.
+`scripts/dumps_load.py <haproxy> [dumps] [panics] [seed]` dumps thousands of times under load and ends processes;
+run it after any change to the walk, the signal handler or what the handler's thread may be doing. A script which
+starts haproxy and is piped into `head` kills it with the pipe, and whatever the process was to say later is lost.
+
 ## Answers of one line leave together
 
 The reference holds what the commands of a line have answered until the line is done, a command has to wait, or its
