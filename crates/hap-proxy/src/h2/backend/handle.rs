@@ -733,6 +733,22 @@ impl Drop for Handle {
                 self.abort.set(stream.abort.map(u64::from));
                 self.seen.set(stream.seen);
                 let flags = stream.flags;
+                // C says which way it gives the stream up whether or not the
+                // peer can still be told (`h2_do_shutw`).
+                if !self.unshut.get()
+                    && !flags.reset_sent
+                    && (stream.state == StreamState::Error
+                        || stream.state != StreamState::Closed
+                            && !flags.end_sent
+                            && flags.more_data)
+                {
+                    let site = if flags.more_data {
+                        &h2t::SHUTW_BEFORE_END_OF_DATA_SENDING_CANCEL
+                    } else {
+                        &h2t::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT_6265
+                    };
+                    conn.trace(site, Some(sid));
+                }
                 if usable
                     && !self.unshut.get()
                     && stream.state != StreamState::Closed
@@ -746,14 +762,6 @@ impl Drop for Handle {
                     } else {
                         Some(ErrorCode::Cancel)
                     };
-                    if !flags.end_sent && code.is_some() {
-                        let site = if flags.more_data {
-                            &h2t::SHUTW_BEFORE_END_OF_DATA_SENDING_CANCEL
-                        } else {
-                            &h2t::NO_HEADERS_SENT_YET_TRYING_A_RETRYABLE_ABORT_6265
-                        };
-                        conn.trace(site, Some(sid));
-                    }
                     match code {
                         Some(code) => {
                             conn.end_reset(sid, code);
