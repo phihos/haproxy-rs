@@ -100,6 +100,22 @@ const SCRYPT: &str = "1.3.6.1.4.1.11591.4.11";
 const PKCS12_3DES: &str = "1.2.840.113549.1.12.1.3";
 const PKCS12_2DES: &str = "1.2.840.113549.1.12.1.4";
 
+const PKCS12_LEGACY: [&str; 4] = [
+    "1.2.840.113549.1.12.1.1",
+    "1.2.840.113549.1.12.1.2",
+    "1.2.840.113549.1.12.1.5",
+    "1.2.840.113549.1.12.1.6",
+];
+
+const PBES1: [&str; 6] = [
+    "1.2.840.113549.1.5.1",
+    "1.2.840.113549.1.5.3",
+    "1.2.840.113549.1.5.4",
+    "1.2.840.113549.1.5.6",
+    "1.2.840.113549.1.5.10",
+    "1.2.840.113549.1.5.11",
+];
+
 /// The hash of an HMAC, by the identifiers of the PRFs.
 #[derive(Clone, Copy)]
 enum Prf {
@@ -269,13 +285,17 @@ fn unsigned(content: &[u8]) -> Option<u64> {
 /// An iteration count: `ASN1_INTEGER_get()` cut to an `int`, which has to be
 /// positive.
 fn rounds(content: &[u8]) -> Option<u32> {
+    u32::try_from(cut(content)?).ok().filter(|&v| v > 0)
+}
+
+/// `None` where `ASN1_INTEGER_get()` cannot tell, which is -1 there.
+fn cut(content: &[u8]) -> Option<i32> {
     let negative = content.first().is_some_and(|&b| b >= 0x80);
     let fill: u8 = if negative { 0xff } else { 0 };
     let mut wide = [fill; 8];
     let start = 8usize.checked_sub(content.len())?;
     wide[start..].copy_from_slice(content);
-    let value = i64::from_be_bytes(wide) as i32;
-    u32::try_from(value).ok().filter(|&v| v > 0)
+    Some(i64::from_be_bytes(wide) as i32)
 }
 
 /// `scrypt` within the 32 MiB OpenSSL gives it.
@@ -329,6 +349,10 @@ const NO_PRF: &str = evp!("0300007D", "unsupported prf");
 const SALT_TYPE: &str = evp!("0300007E", "unsupported salt type");
 const NEGATIVE: &str = "error:0780007D:common libcrypto routines::param unsigned integer negative \
                         value unsupported";
+const PKCS12_DECODE: &str = "error:11800065:PKCS12 routines::decode error";
+const KEY_GENERATION: &str = "error:1180006B:PKCS12 routines::key gen error";
+const UNSUPPORTED: &str = evp!("0308010C", "unsupported");
+const SCRYPT_ILLEGAL: &str = evp!("030000AB", "illegal scrypt parameters");
 /// What is left: the decryption fails.
 const FINAL: &str = "error:11800074:PKCS12 routines::pkcs12 cipherfinal error";
 
@@ -366,19 +390,54 @@ fn pbkdf2_params(value: &[u8], length: usize) -> Result<Kdf<'_>, &'static str> {
 }
 
 /// `SCRYPT_PARAMS`.
-fn scrypt_kdf(value: &[u8], length: usize) -> Option<Kdf<'_>> {
-    let mut fields = fields(value).ok()?;
-    let salt = fields.expect(der::OCTET_STRING).ok()?.content;
-    let mut number = || fields.expect(der::INTEGER).ok().map(|v| v.content);
-    let (n, r, p) = (number()?, number()?, number()?);
-    if let Some(given) = fields.optional(der::INTEGER).ok()?
-        && unsigned(given.content) != Some(length as u64)
-    {
-        return None;
+fn scrypt_kdf(value: &[u8], length: usize) -> Result<Kdf<'_>, &'static str> {
+    let decode = |_: DerError| DECODE;
+    let mut fields = fields(value).map_err(decode)?;
+    let salt = fields.expect(der::OCTET_STRING).map_err(decode)?.content;
+    let mut number = || fields.expect(der::INTEGER).map(|v| v.content);
+    let numbers = (
+        number().map_err(decode)?,
+        number().map_err(decode)?,
+        number().map_err(decode)?,
+    );
+    let given = fields.optional(der::INTEGER).map_err(decode)?;
+    fields.end().map_err(decode)?;
+    if given.is_some_and(|g| unsigned(g.content) != Some(length as u64)) {
+        return Err(KEY_LENGTH);
     }
-    fields.end().ok()?;
-    let params = scrypt_params(unsigned(n)?, unsigned(r)?, unsigned(p)?)?;
-    Some(Kdf::Scrypt { salt, params })
+    let (n, r, p) = numbers;
+    let params = unsigned(n)
+        .zip(unsigned(r))
+        .zip(unsigned(p))
+        .and_then(|((n, r), p)| scrypt_params(n, r, p))
+        .ok_or(SCRYPT_ILLEGAL)?;
+    Ok(Kdf::Scrypt { salt, params })
+}
+
+/// `PBEPARAM`: the salt and the content of the iteration count.
+fn pbe_param(value: &[u8]) -> Result<(&[u8], &[u8]), DerError> {
+    let mut fields = fields(value)?;
+    let salt = fields.expect(der::OCTET_STRING)?.content;
+    let count = fields.expect(der::INTEGER)?.content;
+    fields.end()?;
+    Ok((salt, count))
+}
+
+/// The two PKCS#12 schemes with triple DES.
+fn pkcs12_scheme(value: &[u8], keys: usize) -> Result<Scheme<'_>, &'static str> {
+    let (salt, count) = pbe_param(value).map_err(|_| PKCS12_DECODE)?;
+    // `ASN1_INTEGER_get()` cut to an `int`: none are a decryption that
+    // fails, a negative number no key.
+    let rounds = match rounds(count) {
+        Some(rounds) => rounds,
+        None if cut(count) == Some(0) => return Err(FINAL),
+        None => return Err(KEY_GENERATION),
+    };
+    Ok(Scheme {
+        kdf: Kdf::Pkcs12 { salt, rounds },
+        cipher: Cipher::triple_des(keys),
+        iv: None,
+    })
 }
 
 /// What an `AlgorithmIdentifier` asks for, or what is said of one which
@@ -386,22 +445,22 @@ fn scrypt_kdf(value: &[u8], length: usize) -> Option<Kdf<'_>> {
 fn scheme<'a>(identifier: &'a [u8]) -> Result<Scheme<'a>, &'static str> {
     let (oid, parameters) = algorithm(&mut Der::new(identifier)).map_err(|_| FINAL)?;
     if oid == PKCS12_3DES || oid == PKCS12_2DES {
-        let pkcs12 = || {
-            let mut fields = fields(parameters?.whole).ok()?;
-            let salt = fields.expect(der::OCTET_STRING).ok()?.content;
-            let rounds = match fields.optional(der::INTEGER).ok()? {
-                Some(count) => rounds(count.content)?,
-                None => 1,
-            };
-            fields.end().ok()?;
-            let keys = if oid == PKCS12_2DES { 2 } else { 3 };
-            Some(Scheme {
-                kdf: Kdf::Pkcs12 { salt, rounds },
-                cipher: Cipher::triple_des(keys),
-                iv: None,
-            })
-        };
-        return pkcs12().ok_or(FINAL);
+        let keys = if oid == PKCS12_2DES { 2 } else { 3 };
+        return pkcs12_scheme(parameters.ok_or(PKCS12_DECODE)?.whole, keys);
+    }
+    // The other four of PKCS#12 are of the legacy provider, and so are
+    // those of PKCS#5 version 1, whose parameters are read first.
+    if PKCS12_LEGACY.contains(&oid.as_str()) {
+        parameters
+            .and_then(|p| pbe_param(p.whole).ok())
+            .ok_or(PKCS12_DECODE)?;
+        return Err(UNSUPPORTED);
+    }
+    if PBES1.contains(&oid.as_str()) {
+        parameters
+            .and_then(|p| pbe_param(p.whole).ok())
+            .ok_or(DECODE)?;
+        return Err(UNSUPPORTED);
     }
     if oid != PBES2 {
         return Err(UNKNOWN_PBE);
@@ -431,7 +490,7 @@ fn scheme<'a>(identifier: &'a [u8]) -> Result<Scheme<'a>, &'static str> {
     let kdf = if kdf == PBKDF2 {
         pbkdf2_params(kdf_parameters, cipher.key_len())?
     } else {
-        scrypt_kdf(kdf_parameters, cipher.key_len()).ok_or(FINAL)?
+        scrypt_kdf(kdf_parameters, cipher.key_len())?
     };
     Ok(Scheme { kdf, cipher, iv })
 }
@@ -507,6 +566,15 @@ mod tests {
         let unknown = [0x30, 0x06, 0x06, 0x02, 0x2a, 0x03, 0x30, 0x00];
         let said = super::scheme(&unknown).err();
         assert_eq!(said, Some(super::UNKNOWN_PBE));
+        // PBES2 with scrypt, AES-128-CBC and an N of 3.
+        let n3 = [
+            0x30, 0x41, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0d, 0x30,
+            0x34, 0x30, 0x1a, 0x06, 0x09, 0x2b, 0x06, 0x01, 0x04, 0x01, 0xda, 0x47, 0x04, 0x0b,
+            0x30, 0x0d, 0x04, 0x02, 0x73, 0x73, 0x02, 0x01, 0x03, 0x02, 0x01, 0x08, 0x02, 0x01,
+            0x01, 0x30, 0x16, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x02,
+            0x04, 0x09, 0x69, 0x69, 0x69, 0x69, 0x69, 0x69, 0x69, 0x69, 0x69,
+        ];
+        assert!(super::scheme(&n3).is_err());
     }
 
     impl PassPhrases for Secret {
