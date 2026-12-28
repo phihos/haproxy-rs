@@ -36,7 +36,9 @@ pub(super) async fn arrived(request: &mut impl Request, shared: &Shared) -> u64 
             received = request.receive(&mut sink, None) => if received.is_err() {
                 break;
             },
-            () = std::future::ready(()) => break,
+            // One chance for a connection of several streams to take in
+            // what it has read already.
+            () = tokio::task::yield_now() => break,
         }
         read += log::payload(&sink);
     }

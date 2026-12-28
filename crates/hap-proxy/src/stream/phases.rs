@@ -338,6 +338,10 @@ pub(super) async fn answer<C: Client>(
             (Local::Reply(reply), *b"PT")
         }
         Intercept::Abort(termination) => {
+            // A stream of HTTP/2 or HTTP/3 has what came with its head.
+            if !client.drains() {
+                transfer::count_arrived(stream, client).await;
+            }
             stream.end(&termination);
             return Outcome::Close;
         }

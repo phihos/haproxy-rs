@@ -17,6 +17,7 @@ mod server_side;
 use connect::{Connected, connected, describe, obtain_server, preferred_server};
 use forward::forward;
 
+pub(super) use connect::count_arrived;
 pub(super) use reply::{Local, answer, refuse};
 
 pub(crate) use connect::connect_options;

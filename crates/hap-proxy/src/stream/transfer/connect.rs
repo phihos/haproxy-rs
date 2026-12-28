@@ -116,7 +116,7 @@ async fn abandon<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome 
 
 /// What of the body has come by the time the stream gives up counts as
 /// received.
-async fn count_arrived<C: Client>(stream: &mut Stream<'_>, client: &mut C) {
+pub(in crate::stream) async fn count_arrived<C: Client>(stream: &mut Stream<'_>, client: &mut C) {
     let shared = stream.shared.clone();
     stream.record.bytes_in += arrived(&mut client.split().0, &shared).await;
 }
