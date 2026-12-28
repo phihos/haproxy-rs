@@ -1,5 +1,5 @@
 title = "Traces of quic, qcm and h3"
-status = "ready"
+status = "active"
 priority = 12
 depends_on = ["quic-observe"]
 touches = ["crates/hap-proxy/src/trace/quic.rs", "crates/hap-proxy/src/quic/", "crates/hap-quic/", "crates/hap-http/src/h3/"]
