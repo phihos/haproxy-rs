@@ -168,6 +168,14 @@ pub fn offers_tls13(hello: &[u8]) -> bool {
         .is_some_and(|list| list.chunks_exact(2).any(|v| v == [3, 4]))
 }
 
+/// Whether the client offers a version before TLS 1.3; one without
+/// `supported_versions` does.
+pub fn offers_below_tls13(hello: &[u8]) -> bool {
+    client_extension(hello, 43)
+        .and_then(|list| vector(list, 1))
+        .is_none_or(|list| list.chunks_exact(2).any(|v| v == [3, 3]))
+}
+
 /// The groups of which a ClientHello sends a share (`key_share`), in its
 /// order.
 pub fn key_shares(hello: &[u8]) -> Vec<u16> {

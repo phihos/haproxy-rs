@@ -854,6 +854,8 @@ struct Asked {
     status: bool,
     /// Whether TLS 1.3 is among the versions offered; true when unknown.
     tls13: bool,
+    /// Whether an older one is; true when unknown.
+    below13: bool,
     certificate_signatures: Option<Vec<u16>>,
     /// The groups a key share was sent for.
     shares: Vec<u16>,
@@ -863,11 +865,13 @@ impl Asked {
     fn of(received: &[u8]) -> Asked {
         let unknown = || Asked {
             tls13: true,
+            below13: true,
             ..Asked::default()
         };
         crate::hello::client_hello(received).map_or_else(unknown, |hello| Asked {
             status: crate::hello::asks_status(&hello),
             tls13: crate::hello::offers_tls13(&hello),
+            below13: crate::hello::offers_below_tls13(&hello),
             certificate_signatures: crate::hello::certificate_signatures(&hello),
             shares: crate::hello::key_shares(&hello),
         })
@@ -1070,6 +1074,7 @@ impl Server {
     ) -> Result<Chosen, Refusal> {
         let asked = Asked {
             tls13: true,
+            below13: true,
             ..Asked::default()
         };
         self.choose_for(hello, server_name, false, None, asked)
@@ -1179,8 +1184,30 @@ impl Server {
             .versions
             .iter()
             .all(|v| v.version == rustls::ProtocolVersion::TLSv1_3);
-        if !quic && !tls13 && lowest_is_13 {
+        if !quic && !tls13 && (lowest_is_13 || !speaks_tls13(context) && !asked.below13) {
             return Err(Refusal::Version);
+        }
+        // TLS 1.3 chooses its suite, then its group, before it looks at
+        // signatures.
+        if !quic && tls13 {
+            let has = |id| {
+                let mut suites = context.suites.iter();
+                suites.any(|s| s.tls13().is_some() && s.suite() == id)
+            };
+            if !hello.cipher_suites().iter().any(|&id| has(id)) {
+                return Err(Refusal::NoCipher);
+            }
+            let named = hello.named_groups();
+            let shared = |named: &[rustls::NamedGroup]| {
+                let mut ours = context.groups.iter().flatten();
+                ours.any(|g| {
+                    g.usable_for_version(rustls::ProtocolVersion::TLSv1_3)
+                        && named.contains(&g.name())
+                })
+            };
+            if context.no_group || named.is_some_and(|n| !shared(n)) {
+                return Err(Refusal::Group);
+            }
         }
         // `tls1_set_server_sigalgs()`: with nothing in common it ends here,
         // whatever the version.
@@ -1281,15 +1308,10 @@ impl Server {
         }
         // The version is agreed first, whether or not it has a suite left.
         let has = |v| context.versions.iter().any(|x| x.version == v);
-        let below13 = hello
-            .cipher_suites()
-            .iter()
-            // `TLS_EMPTY_RENEGOTIATION_INFO_SCSV` is no suite.
-            .any(|&s| !is_tls13_suite(u16::from(s)) && u16::from(s) != 0x00ff);
         let version = if tls13 && has(rustls::ProtocolVersion::TLSv1_3) {
             Some(true)
         } else {
-            (below13 && has(rustls::ProtocolVersion::TLSv1_2)).then_some(false)
+            (asked.below13 && has(rustls::ProtocolVersion::TLSv1_2)).then_some(false)
         };
         if !quic
             && version.is_some_and(|v| !context.suites.iter().any(|s| s.tls13().is_some() == v))
