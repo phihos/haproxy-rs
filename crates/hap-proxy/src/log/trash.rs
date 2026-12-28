@@ -398,9 +398,19 @@ impl Run {
         if c.conv.name == "reverse_dom" {
             return self.reverse_domain(to, (from, len));
         }
+        // C stops when the chunk is full: `*2dec` by what its numbers have
+        // taken of it, the others by what they have read.
+        let numbers = matches!(c.conv.name, "be2dec" | "le2dec");
+        let most = if numbers {
+            self.size.saturating_sub(2 + separator.len())
+        } else if matches!(c.conv.name, "hex" | "base2" | "be2hex") {
+            whole.data.bytes().len().saturating_sub(1)
+        } else {
+            usize::MAX
+        };
         let mut written = 0;
         let mut read = 0;
-        while read < len {
+        while read < len && written <= most {
             if base64 {
                 written += self.base64_group(c, ctx, to, (from + read, len - read), written);
                 read += group;
@@ -423,6 +433,10 @@ impl Run {
                 return false;
             }
             let out = self.sample.data.take_bytes();
+            if numbers && written + out.len() >= self.size {
+                written -= if read > 0 { separator.len() } else { 0 };
+                break;
+            }
             // `encode_chunk()` reads the byte again for each digit.
             if c.conv.name == "url_enc" && out.len() == 3 {
                 self.write(to, written, b"%");
