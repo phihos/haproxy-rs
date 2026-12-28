@@ -18,7 +18,7 @@ pub enum Refused {
 /// The streams of one connection.
 pub trait Streams {
     /// What a sent packet carried: comes back acknowledged or lost.
-    type Record: Clone + std::fmt::Debug;
+    type Record: Clone + std::fmt::Debug + 'static;
 
     /// The time of what follows, in milliseconds.
     fn set_time(&mut self, _now_ms: u32) {}

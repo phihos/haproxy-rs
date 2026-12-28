@@ -39,7 +39,7 @@ use crate::tcp::{self, handshake};
 use hap_stick::Event;
 
 pub(crate) mod listed;
-mod recycled;
+pub(crate) mod recycled;
 use listed::{Noted, Stands};
 use recycled::recycled;
 

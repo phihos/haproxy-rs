@@ -21,6 +21,7 @@ use super::qmux::Wire;
 use super::streams::{App, Head};
 use crate::runtime::Shared;
 use crate::session::Session;
+use crate::session::recycled::recycled;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 use crate::stream::{Outcome, Stream};
 use crate::trace::quic::{h3 as h3trace, qcm};
@@ -770,11 +771,9 @@ pub(super) async fn serve(
     session: Session,
     sending: Sending,
 ) {
-    // The future of a stream is some 25 kB. The task is made with a small one,
-    // and the large one is written into its place on the heap: `Box::pin` makes
-    // it on the stack and copies it there.
-    let place = Box::new_uninit();
-    Box::into_pin(Box::write(place, run(link, head, shared, session, sending))).await;
+    // The future of a stream is some 9 kB. The task is made with a small one,
+    // and the large one is made in a box of the thread, which the next takes.
+    recycled(|| run(link, head, shared, session, sending)).await;
 }
 
 /// An `async fn` would hold the session twice: what it takes and the local it

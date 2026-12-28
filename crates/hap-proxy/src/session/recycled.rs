@@ -22,12 +22,12 @@ thread_local! {
 
 /// A future in a box which goes back to the thread once it is done. One which
 /// is dropped before that takes its box along.
-pub(super) struct Recycled<F> {
+pub(crate) struct Recycled<F> {
     slot: Option<Box<Slot<F>>>,
 }
 
 /// Puts the future `make` returns into a box of the thread.
-pub(super) fn recycled<F: Future + 'static>(make: impl FnOnce() -> F) -> Recycled<F> {
+pub(crate) fn recycled<F: Future + 'static>(make: impl FnOnce() -> F) -> Recycled<F> {
     let spare = SPARE.with_borrow_mut(Vec::pop);
     let slot = match spare.and_then(|slot| slot.downcast::<Slot<F>>().ok()) {
         Some(slot) => slot,

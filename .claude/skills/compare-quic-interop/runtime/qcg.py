@@ -8,13 +8,14 @@
     UP=bytes                   a request body of that size
     KEEP=prefix                keeps the two dumps (prefix.low, prefix.high), for `qcg.py --again prefix N`
     TOP=n                      also the n functions with the most instructions of their own
+    COPY=1                     instead: what is copied, calls and bytes per request by who asked (DHAT, --mode=copy)
 
 The binary is a release or `quick` build with symbols, made with VALGRIND_BUG_494162=1 (graviola panics at the first
 handshake under valgrind without it):
     CARGO_PROFILE_QUICK_DEBUG=1 CARGO_PROFILE_QUICK_STRIP=none VALGRIND_BUG_494162=1 CARGO_TARGET_DIR=target/prof \
         cargo build --profile quick -p haproxy
 The client is the reference with a `server quic4@` line. W is its scratch directory (common.py), BASE moves the ports."""
-import collections, os, socket, subprocess, sys, tempfile, time
+import collections, json, os, re, socket, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
 os.environ.setdefault("W", tempfile.mkdtemp(prefix="qcg-"))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +29,7 @@ QUIC, FRONT, ORIGIN = B, B + 1, B + 2
 MODE = os.environ.get("MODE", "ret")
 SIZE = int(os.environ.get("SIZE", "100"))
 UP = int(os.environ.get("UP", "0"))
+COPY = os.environ.get("COPY")
 CONNS = int(os.environ.get("CONNS", "1"))
 
 
@@ -78,7 +80,10 @@ frontend f
             load = W + "/load"
             subprocess.run(["rustc", "-O", "--edition", "2021", "-o", load, HERE + "/load.rs"], check=True)
             procs.append(subprocess.Popen([load, "serve", str(ORIGIN)]))
-        under = subprocess.Popen(["valgrind", "--tool=callgrind", f"--callgrind-out-file={out}", binary, "-f",
+        tool = ["--tool=callgrind", f"--callgrind-out-file={out}"]
+        if COPY:
+            tool = ["--tool=dhat", "--mode=copy", f"--dhat-out-file={out}", "--num-callers=12"]
+        under = subprocess.Popen(["valgrind", *tool, binary, "-f",
                                   f"{W}/under.cfg", "-db"], stdout=subprocess.DEVNULL, stderr=open(W + "/vg.log", "w"))
         procs.append(under)
         client = client_cfg(FRONT, QUIC).replace("timeout connect 3s", "timeout connect 30s").replace("  log stdout format raw local0\n  option httplog\n", "")
@@ -94,14 +99,37 @@ frontend f
         under.terminate()
         under.wait(60)
         dump = open(out).read()
-        assert "summary:" in dump or "totals:" in dump, f"no counts: {dump[:300]!r} {open(W + '/vg.log').read()[-2000:]}"
+        assert "summary:" in dump or "totals:" in dump or '"pps"' in dump, f"no counts: {dump[:300]!r} {open(W + '/vg.log').read()[-2000:]}"
     finally:
         for p in procs:
             p.kill()
             p.wait()
 
 
+def copies(low, high, n):
+    """Calls and bytes of memcpy and its kin, by the three frames that asked."""
+    def parse(path):
+        dump = json.load(open(path))
+        names = [re.sub(r"^0x[0-9A-F]+: | \(.*\)$", "", f) for f in dump["ftbl"]]
+        found = collections.defaultdict(lambda: [0, 0])
+        for point in dump["pps"]:
+            who = [names[f] for f in point["fs"]]
+            who = [f for f in who if not re.match(r"(memcpy|memmove|memset|__mem|bcopy)", f)]
+            key = " < ".join(re.sub(r"<[^<>]*>|::h[0-9a-f]{16}", "", f)[:90] for f in who[:3])
+            found[key][0] += point["tbk"]
+            found[key][1] += point["tb"]
+        return found
+    a, b = parse(low), parse(high)
+    rows = sorted(((v[0] - a[k][0] if k in a else v[0], v[1] - a[k][1] if k in a else v[1], k) for k, v in b.items()),
+                  key=lambda r: -r[1])
+    print(f"copies per request {sum(r[0] for r in rows) / n:.1f}, bytes {sum(r[1] for r in rows) / n:.0f}")
+    for calls, size, who in rows[:int(os.environ.get("TOP") or 60)]:
+        print(f"{calls / n:8.2f} calls {size / n:9.0f} B  {who}")
+
+
 def report(low, high, n):
+    if COPY:
+        return copies(low, high, n)
     a, b = attribute.parse(low), attribute.parse(high)
     own, calls = collections.Counter(b[0]), collections.Counter(b[1])
     own.subtract(a[0])

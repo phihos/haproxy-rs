@@ -3,6 +3,7 @@
 //! `qc_send_ppkts()`).
 
 use super::Note;
+use std::any::Any;
 use std::cell::Cell;
 use std::collections::VecDeque;
 
@@ -75,6 +76,8 @@ thread_local! {
     static PAYLOAD: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
     // Buffers of datagrams which have been sent, for those to come.
     static DATAGRAMS: Cell<Vec<Vec<u8>>> = const { Cell::new(Vec::new()) };
+    // The lists a burst is built with, for the next of any connection.
+    static SCRATCH: Cell<Option<Box<dyn Any>>> = const { Cell::new(None) };
 }
 
 /// The most buffers a thread keeps, and the largest one it keeps.
@@ -110,6 +113,7 @@ pub fn recycle(datagrams: &mut Vec<Vec<u8>>) {
 pub(super) struct Scratch<R> {
     records: Vec<R>,
     packets: Vec<Built<R>>,
+    levels: Vec<Level<R>>,
 }
 
 impl<R> Default for Scratch<R> {
@@ -117,6 +121,7 @@ impl<R> Default for Scratch<R> {
         Self {
             records: Vec::new(),
             packets: Vec::new(),
+            levels: Vec::new(),
         }
     }
 }
@@ -206,8 +211,24 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if std::mem::take(&mut self.retransmit) && !self.immediate_close {
             self.retransmit_probes(now, out);
         }
+        let kept = self.borrow_scratch();
         let levels = self.levels();
         self.send_up_to(levels, now, out, Some(limit));
+        self.return_scratch(kept);
+    }
+
+    /// Takes over the lists of the thread. A connection which waits holds
+    /// none of them.
+    fn borrow_scratch(&mut self) -> Box<Scratch<S::Record>> {
+        let kept = SCRATCH.take().and_then(|kept| kept.downcast().ok());
+        let mut kept: Box<Scratch<S::Record>> = kept.unwrap_or_default();
+        std::mem::swap(&mut self.scratch, &mut kept);
+        kept
+    }
+
+    fn return_scratch(&mut self, mut kept: Box<Scratch<S::Record>>) {
+        std::mem::swap(&mut self.scratch, &mut kept);
+        SCRATCH.set(Some(kept));
     }
 
     /// A client whose data goes in 0-RTT packets.
@@ -242,7 +263,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
 
     /// The levels which have something to send (`qc_need_sending()`).
     fn levels(&mut self) -> Vec<Level<S::Record>> {
-        let mut levels = Vec::new();
+        let mut levels = std::mem::take(&mut self.scratch.levels);
         // What the application closes with, a server says in 1-RTT packets
         // alone, whether or not the client has finished the handshake
         // (`qc_send_mux()`).
@@ -299,7 +320,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
         now: Time,
         out: &mut Vec<Vec<u8>>,
     ) {
+        let kept = self.borrow_scratch();
         self.send_up_to(levels, now, out, None);
+        self.return_scratch(kept);
     }
 
     fn send_up_to(
@@ -369,11 +392,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if let Some(limit) = limit {
             self.stream_datagrams = limit - budget;
         }
-        // Kept for the datagrams of one burst: a connection which waits holds
-        // none of it.
-        self.scratch = Scratch::default();
         // What was not sent waits.
-        for level in levels {
+        for level in levels.drain(..) {
             if level.probe || self.discarded(level.space) {
                 continue;
             }
@@ -382,6 +402,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             frames.append(queue);
             *queue = frames;
         }
+        self.scratch.levels = levels;
     }
 
     /// One packet of `level` appended to `datagram`, which may not pass `end`.
