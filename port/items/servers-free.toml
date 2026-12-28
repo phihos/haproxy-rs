@@ -1,7 +1,7 @@
 title = "Free the entries of servers and backends removed at run time"
 status = "ready"
 priority = 11
-depends_on = ["servers-reclaim", "thread-scaling", "stream-cpu"]
+depends_on = ["servers-reclaim", "thread-scaling", "stream-cpu", "request-cost"]
 touches = ["crates/hap-core/src/slots.rs", "crates/hap-proxy/src/"]
 subsystems = []
 upstream = ["src/server.c: srv_drop(), srv_release_dynsrv()", "src/proxy.c: proxy_drop()"]

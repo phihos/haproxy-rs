@@ -1,0 +1,18 @@
+title = "CPU per request: idle server connections, allocations, HTTP/2, logging"
+status = "ready"
+priority = 9
+depends_on = ["stream-cpu"]
+touches = ["crates/hap-proxy/src/server/idle.rs", "crates/hap-proxy/src/server/shutdown.rs", "crates/hap-proxy/src/server/mod.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-net/src/", "crates/hap-sample/src/logformat/"]
+subsystems = []
+upstream = ["src/server.c: srv_add_to_idle_list()", "src/backend.c: connect_server()", "src/mux_h2.c: h2_avail_streams()"]
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Left by stream-cpu, whose goal (below 1.5 times C) stands: us of CPU per request, C / ours: keep-alive 18.6 / 31.8 (1.71), one request per connection 52.7 / 75.2 (1.43), `return` 8.3 / 12.8 (1.54), with httplog 23.0 / 37.0 (1.61), HTTP/2 1.85 to 1.9 in instructions. Tool: icount.py BIN MODE ir|strace of compare-http-exchanges, and the notes on futures there. Instructions are not all: ours has 3.8k first-level instruction misses a request against 1.7k.
+1. An idle server connection is a task with oneshot channels, made anew for each request: 6k of 60k instructions, with its wakeups. C puts the connection in a list. What must stay: a server's close is noticed while idle, http-reuse and its safety, purge (tune.idle-pool.shared, pool-purge-delay, pool-max-conn), taking over from other threads, counters.
+2. Allocations: 38 malloc and 10 realloc a request, C 22 from its pools: `split()` in h1/front.rs makes a buffer each time; `Notify` in server/shutdown.rs 2k instructions.
+3. Per connection: 3 getsockopt, 2 getsockname and one epoll_ctl more than C.
+4. Logging and HTTP/2: profile first; neither was looked at after the formatting changes and the size of the futures.
+5. HTTP/2 to HTTP/2 servers: at 20 concurrent streams 0.61 new server connections a request, C 0.06, measured once and not cleanly: find a figure which is stable in C, then the difference (when is a connection with free streams used?). This changes what servers see: first of all points if it is real.
+6. Memory per connection, C / ours in kB: idle 1.3 / 28.7, active 5.1 / 35.9, idle HTTP/2 10.4 / 30.9.
+7. Pooled FastCGI checks 0.7 s against 0.3 of CPU (reuse_load.py); `500 IC` for want of a socket at a third of C's speed; `smax` one too high when connects which cannot be begun coincide (stream/count.rs count_unbegun); a head which does not fit is tried again with tune.bufsize.large in C.
+"""
