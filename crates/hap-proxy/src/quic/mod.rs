@@ -392,6 +392,9 @@ impl Listener {
                 tally.reset_sent = Default::default();
                 tally.retry_sent = Default::default();
             }
+            if tally.reset_sent && transport::on(&self.shared) {
+                transport::reset_sent(&self.shared, bytes);
+            }
         }
         if tally.dropped && transport::on(&self.shared) {
             transport::bad_header(&self.shared, bytes);

@@ -48,6 +48,7 @@ const STIMER: u64 = 1 << 33;
 const PTIMER: u64 = 1 << 34;
 const CC: u64 = 1 << 30;
 const RTTUPDT: u64 = 1 << 29;
+const STATELESS_RST: u64 = 1 << 43;
 const SPTO: u64 = 1 << 35;
 
 /// The packet whose protection came off last, and what the path was like
@@ -1312,8 +1313,34 @@ pub(crate) fn answered(shared: &Shared, retry: bool, version: u32) {
             "RX non Initial pkt without connection",
         )
     };
-    let text = format!("{text} ver=0x{version:08x}");
+    let mut text = text.to_owned();
+    // A short header has no version.
+    if version != 0 {
+        let _ = write!(text, " ver=0x{version:08x}");
+    }
     write(shared, Ids::new(), level::PROTO, LPKT, at, &text);
+}
+
+/// The Stateless Reset which answers `datagram` has left
+/// (`send_stateless_reset()`). It names the connection ID of the packet.
+pub(crate) fn reset_sent(shared: &Shared, datagram: &[u8]) {
+    let dcid = match datagram {
+        [first, _, _, _, _, length, rest @ ..] if first & 0x80 != 0 => {
+            rest.get(..usize::from(*length))
+        }
+        [_, rest @ ..] => rest.get(..8),
+        [] => None,
+    };
+    let Some(dcid) = dcid else {
+        return;
+    };
+    let mut text = format!("stateless reset sent({},", dcid.len());
+    for byte in dcid {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text.push(')');
+    let at = "src/quic_tx.c:1431";
+    write(shared, Ids::new(), level::PROTO, STATELESS_RST, at, &text);
 }
 
 /// What `quic_token_check()` and `quic_retry_token_check()` say of a token
