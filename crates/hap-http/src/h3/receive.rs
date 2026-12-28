@@ -1,6 +1,7 @@
 //! A decoded field section becomes the head or the trailers of a message.
 //! C: h3.c: h3_req_headers_to_htx, h3_resp_headers_to_htx, h3_trailers_to_htx
 
+use super::Point;
 use crate::chars::{is_ctl, is_lws, is_token, trim_lws};
 use crate::cookie;
 use crate::h1::{Hardening, Violations};
@@ -10,14 +11,18 @@ use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
 use crate::method::Method;
 use crate::uri;
 
+/// What C's traces say of a message it does not take; `None` where it says
+/// nothing.
+pub(super) type Why = Option<Point>;
+
 /// Why the head or the trailers are not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Refusal {
     /// The message is malformed: the stream is reset and a glitch counted.
-    Malformed,
+    Malformed(Why),
     /// The request is not served (H3_REQUEST_REJECTED); `glitch` if it is
     /// counted.
-    Rejected { glitch: bool },
+    Rejected { glitch: bool, why: Why },
     /// It cannot be held: the connection is closed with H3_INTERNAL_ERROR.
     Internal,
 }
@@ -66,20 +71,24 @@ fn is_connection_field(name: &[u8]) -> bool {
 /// Checks a regular field. C: _h3_handle_hdr
 fn check_field(name: &[u8], value: &[u8], checks: &mut Checks<'_>) -> Result<(), Refusal> {
     if name.first() == Some(&b':') {
-        return Err(Refusal::Malformed);
+        return malformed(Point::PseudoLate);
     }
     for &c in name {
-        if c.is_ascii_uppercase()
-            || !is_token(c)
-            || (c == b'_' && checks.harden(Hardening::REJ_USCORE_HDR_NAM))
-        {
-            return Err(Refusal::Malformed);
+        if c.is_ascii_uppercase() || !is_token(c) {
+            return malformed(Point::FieldName);
+        }
+        if c == b'_' && checks.harden(Hardening::REJ_USCORE_HDR_NAM) {
+            return malformed(Point::Underscore);
         }
     }
     if checks.value_is_forbidden(value) {
-        return Err(Refusal::Malformed);
+        return malformed(Point::ValueControl);
     }
     Ok(())
+}
+
+fn malformed<T>(why: Point) -> Result<T, Refusal> {
+    Err(Refusal::Malformed(Some(why)))
 }
 
 impl Context<'_, '_> {
@@ -94,13 +103,13 @@ impl Context<'_, '_> {
                 LengthCheck::Duplicate => Hardening::REJ_CL_DUP,
             })
         })
-        .map_err(|_| Refusal::Malformed)?;
+        .map_err(|_| Refusal::Malformed(Some(Point::ContentLengthInvalid)))?;
         self.length.declared = Some(length);
         if previous.is_some() {
             return Ok(None);
         }
         if !self.length.fits(self.fin, self.client) {
-            return Err(Refusal::Malformed);
+            return malformed(Point::ContentLength);
         }
         Ok(Some(&value[digits]))
     }
@@ -147,7 +156,7 @@ fn pseudo_headers<'l>(
             break;
         }
         if checks.value_is_forbidden(&header.value) {
-            return Err(Refusal::Malformed);
+            return malformed(Point::PseudoControl);
         }
         take(name, &header.value, checks)?;
         at += 1;
@@ -158,16 +167,19 @@ fn pseudo_headers<'l>(
 /// `:authority` and `Host` are not empty and say the same.
 /// C: h3_set_authority
 fn set_authority<'v>(authority: &mut Option<&'v [u8]>, value: &'v [u8]) -> Result<(), Refusal> {
-    if authority.is_some_and(|a| a != value) || value.is_empty() {
-        return Err(Refusal::Malformed);
+    if authority.is_some_and(|a| a != value) {
+        return malformed(Point::AuthorityDiffers);
+    }
+    if value.is_empty() {
+        return malformed(Point::AuthorityEmpty);
     }
     *authority = Some(value);
     Ok(())
 }
 
-fn once<'v>(slot: &mut Option<&'v [u8]>, value: &'v [u8]) -> Result<(), Refusal> {
+fn once<'v>(slot: &mut Option<&'v [u8]>, value: &'v [u8], twice: Point) -> Result<(), Refusal> {
     match slot.replace(value) {
-        Some(_) => Err(Refusal::Malformed),
+        Some(_) => malformed(twice),
         None => Ok(()),
     }
 }
@@ -196,55 +208,61 @@ pub(super) fn request(
     let fields = pseudo_headers(list, ctx.checks, |name, value, checks| {
         match name {
             b":method" => {
-                if method.is_some() || method_is_forbidden(value, checks) {
-                    return Err(Refusal::Malformed);
+                if method.is_some() {
+                    return malformed(Point::MethodDuplicated);
+                }
+                if method_is_forbidden(value, checks) {
+                    return malformed(Point::MethodInvalid);
                 }
                 method = Some(value);
             }
             b":path" => {
                 if path.is_some() {
-                    return Err(Refusal::Malformed);
+                    return malformed(Point::PathDuplicated);
                 }
                 if !relaxed_path && value.iter().any(|&c| c <= 0x20 || c == b'#') {
-                    return Err(Refusal::Malformed);
+                    return malformed(Point::PathForbidden);
                 }
                 path = Some(value);
             }
             b":scheme" => {
-                once(&mut scheme, value)?;
+                once(&mut scheme, value, Point::SchemeDuplicated)?;
                 flags |= LineFlags::HAS_SCHM;
                 if value.eq_ignore_ascii_case(b"http") {
                     flags |= LineFlags::SCHM_HTTP;
                 } else if value.eq_ignore_ascii_case(b"https") {
                     flags |= LineFlags::SCHM_HTTPS;
                 } else if !uri::is_valid_scheme(value) {
-                    return Err(Refusal::Malformed);
+                    return malformed(Point::SchemeInvalid);
                 }
             }
             b":authority" => {
                 if authority.is_some() {
-                    return Err(Refusal::Malformed);
+                    return malformed(Point::AuthorityDuplicated);
                 }
                 set_authority(&mut authority, value)?;
             }
-            _ => return Err(Refusal::Malformed),
+            _ => return malformed(Point::PseudoUnknown),
         }
         Ok(())
     })?;
 
     // any method which starts so is taken for CONNECT, which is not supported
     if method.is_some_and(|m: &[u8]| m.starts_with(b"CONNECT")) {
-        return Err(Refusal::Rejected { glitch: false });
+        return Err(Refusal::Rejected {
+            glitch: false,
+            why: None,
+        });
     }
     let (Some(method_name), Some(scheme), Some(path)) = (method, scheme, path) else {
-        return Err(Refusal::Malformed);
+        return malformed(Point::PseudoMissing);
     };
     flags |= LineFlags::VER_11 | LineFlags::XFER_LEN;
     if !(path.first() == Some(&b'/') || path == b"*") {
-        return Err(Refusal::Malformed);
+        return malformed(Point::PathInvalid);
     }
     if authority.is_some_and(uri::authority_has_forbidden_char) {
-        return Err(Refusal::Malformed);
+        return malformed(Point::AuthorityInvalid);
     }
 
     let target = match authority {
@@ -262,7 +280,7 @@ pub(super) fn request(
         None => path.to_vec(),
     };
     if target.iter().any(|&c| is_lws(c) || is_ctl(c)) {
-        return Err(Refusal::Malformed);
+        return malformed(Point::UriInvalid);
     }
 
     let kind = Method::from_bytes(method_name);
@@ -283,7 +301,10 @@ pub(super) fn request(
     let advanced = matches!(kind, Method::Connect | Method::Trace)
         || (kind == Method::Other && method_name != b"PATCH" && method_name != b"QUERY");
     if advanced && ctx.checks.harden(Hardening::REJ_ADV_METH) {
-        return Err(Refusal::Rejected { glitch: true });
+        return Err(Refusal::Rejected {
+            glitch: true,
+            why: Some(Point::AdvancedMethod),
+        });
     }
     let no_payload = matches!(
         kind,
@@ -295,7 +316,10 @@ pub(super) fn request(
             | Method::Trace
     );
     if !ctx.fin && no_payload && ctx.checks.harden(Hardening::REJ_UNEXP_REQ_PLD) {
-        return Err(Refusal::Rejected { glitch: true });
+        return Err(Refusal::Rejected {
+            glitch: true,
+            why: Some(Point::UnexpectedPayload),
+        });
     }
     if let Some(authority) = authority {
         add_header(out, b"host", authority)?;
@@ -322,12 +346,12 @@ pub(super) fn request(
             let had = authority.is_some();
             hosts += 1;
             if uri::authority_has_forbidden_char(value) {
-                return Err(Refusal::Malformed);
+                return malformed(Point::AuthorityInvalid);
             }
             set_authority(&mut authority, value)?;
             if had {
                 if hosts > 1 && ctx.checks.harden(Hardening::REJ_DUP_HOST_HDR) {
-                    return Err(Refusal::Malformed);
+                    return Err(Refusal::Malformed(None));
                 }
                 continue;
             }
@@ -339,14 +363,16 @@ pub(super) fn request(
             let Some(digits) = first else { continue };
             value = digits;
             out.add_line_flags(LineFlags::CLEN);
-        } else if is_connection_field(name) || (name == b"te" && value != b"trailers") {
-            return Err(Refusal::Malformed);
+        } else if is_connection_field(name) {
+            return malformed(Point::ConnectionHeader);
+        } else if name == b"te" && value != b"trailers" {
+            return malformed(Point::TeHeader);
         }
         add_header(out, name, trim_lws(value))?;
     }
 
     if authority.is_none() {
-        return Err(Refusal::Malformed);
+        return malformed(Point::PseudoMissing);
     }
     cookie::merge(&cookies, out).map_err(|_| Refusal::Internal)?;
     ctx.end_headers(out)
@@ -361,19 +387,19 @@ pub(super) fn response(
 ) -> Result<u16, Refusal> {
     let mut code = None;
     let fields = pseudo_headers(list, ctx.checks, |name, value, _| match name {
-        b":status" => once(&mut code, value),
-        _ => Err(Refusal::Malformed),
+        b":status" => once(&mut code, value, Point::StatusDuplicated),
+        _ => malformed(Point::PseudoUnknown),
     })?;
 
     let code: &[u8] = code.unwrap_or_default();
     if code.len() != 3 || !code.iter().all(u8::is_ascii_digit) {
-        return Err(Refusal::Malformed);
+        return malformed(Point::StatusInvalid);
     }
     let status = code.iter().fold(0, |n, &d| n * 10 + u16::from(d - b'0'));
     let interim = (100..200).contains(&status);
     // a final response must follow an interim one
     if code.first() == Some(&b'1') && ctx.fin {
-        return Err(Refusal::Malformed);
+        return malformed(Point::InterimEnds);
     }
     let mut flags = LineFlags::VER_11 | LineFlags::XFER_LEN;
     if ctx.fin || interim {
@@ -397,7 +423,7 @@ pub(super) fn response(
         let (name, mut value) = (header.name.bytes(), &*header.value);
         check_field(name, value, ctx.checks)?;
         if is_connection_field(name) {
-            return Err(Refusal::Malformed);
+            return malformed(Point::ConnectionHeader);
         } else if name == b"content-length" {
             let first = ctx.content_length(value)?;
             let Some(digits) = first else { continue };
@@ -409,13 +435,13 @@ pub(super) fn response(
     ctx.end_headers(out)?;
 
     if !(100..=599).contains(&status) && ctx.checks.harden(Hardening::REJ_OOR_STATUS) {
-        return Err(Refusal::Malformed);
+        return malformed(Point::StatusOutOfRange);
     }
     if (status < 200 || status == 204)
         && ctx.length.declared.is_some_and(|l| l != 0)
         && ctx.checks.harden(Hardening::REJ_FORB_PAYLOAD)
     {
-        return Err(Refusal::Malformed);
+        return malformed(Point::ResponsePayload);
     }
     Ok(status)
 }
@@ -428,10 +454,10 @@ pub(super) fn trailers(
     checks: &mut Checks<'_>,
 ) -> Result<(), Refusal> {
     trailers_to_message(list, out, false, checks).map_err(|e| match e {
-        TrailerError::Pseudo
-        | TrailerError::Name
-        | TrailerError::Forbidden
-        | TrailerError::Value => Refusal::Malformed,
+        TrailerError::Pseudo => Refusal::Malformed(Some(Point::TrailersPseudo)),
+        TrailerError::Name => Refusal::Malformed(Some(Point::TrailersName)),
+        TrailerError::Forbidden => Refusal::Malformed(Some(Point::TrailersForbidden)),
+        TrailerError::Value => Refusal::Malformed(Some(Point::TrailersValue)),
         TrailerError::TooMany | TrailerError::TooLarge => Refusal::Internal,
     })
 }

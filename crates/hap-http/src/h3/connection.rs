@@ -8,7 +8,9 @@ use hap_core::varint;
 
 use super::qpack::{self, Instruction};
 use super::receive::{self, Context, Length, Refusal};
-use super::{Code, Counters, frame_type, setting, stream_type};
+use super::{
+    Code, Counters, Function, Point, Step as Told, Watch, frame_type, setting, stream_type,
+};
 use crate::h1::{Hardening, Options};
 use crate::header_list::Checks;
 use crate::message::{LineFlags, Message};
@@ -55,6 +57,10 @@ enum State {
 /// What the connection keeps about a stream on which the peer sends.
 #[derive(Debug, Clone)]
 pub struct Stream {
+    /// Its number, for whoever watches.
+    id: u64,
+    /// A frame is being read (`demux_frame_type != H3_FT_UNINIT`).
+    demux: bool,
     kind: StreamKind,
     state: State,
     frame_type: u64,
@@ -70,6 +76,8 @@ pub struct Stream {
 impl Stream {
     fn new(kind: StreamKind) -> Stream {
         Stream {
+            id: 0,
+            demux: false,
             kind,
             state: State::Before,
             frame_type: 0,
@@ -79,6 +87,15 @@ impl Stream {
             found: Hardening::NONE,
             fixed: Hardening::NONE,
         }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The type of the frame being read and what of it is still to come.
+    pub fn frame(&self) -> Option<(u64, u64)> {
+        self.demux.then_some((self.frame_type, self.frame_left))
     }
 
     pub fn kind(&self) -> StreamKind {
@@ -178,8 +195,8 @@ pub fn local_close(why: LocalClose) -> LocalAction {
 }
 
 /// The HTTP/3 state of a connection.
-#[derive(Debug)]
 pub struct Connection {
+    watch: Option<Watch>,
     /// We opened it.
     client: bool,
     settings: Settings,
@@ -195,6 +212,12 @@ pub struct Connection {
     /// Faults of the peer, for `tune.quic.fe.sec.glitches-threshold`; a
     /// connection over it is closed with H3_EXCESSIVE_LOAD.
     glitches: u32,
+}
+
+impl std::fmt::Debug for Connection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Connection")
+    }
 }
 
 /// The type and the length of the frame at the front.
@@ -250,6 +273,7 @@ impl Connection {
 
     pub fn new(client: bool, settings: Settings) -> Connection {
         Connection {
+            watch: None,
             client,
             settings,
             settings_received: false,
@@ -259,6 +283,22 @@ impl Connection {
             goaway_sent: None,
             goaway_received: None,
             glitches: 0,
+        }
+    }
+
+    /// Whom to tell what is done, or nobody.
+    pub fn watch(&mut self, watch: Option<Watch>) {
+        self.watch = watch;
+    }
+
+    pub fn watched(&self) -> bool {
+        self.watch.is_some()
+    }
+
+    #[inline]
+    fn tell(&self, stream: &Stream, step: Told<'_>) {
+        if let Some(watch) = &self.watch {
+            watch(step, stream);
         }
     }
 
@@ -320,9 +360,12 @@ impl Connection {
     /// once: it is past our GOAWAY. C: h3_attach
     pub fn open(&mut self, id: u64) -> (Stream, Option<Code>) {
         if id & 2 != 0 {
-            return (Stream::new(StreamKind::Untyped), None);
+            let mut stream = Stream::new(StreamKind::Untyped);
+            stream.id = id;
+            return (stream, None);
         }
         let mut stream = Stream::new(StreamKind::Request);
+        stream.id = id;
         if id & 1 == u64::from(!self.client) {
             // one of ours
             return (stream, None);
@@ -347,6 +390,7 @@ impl Connection {
         counters: &Counters,
     ) -> Received {
         let mut rest = data;
+        self.tell(stream, Told::Enter(Function::Receive));
         let outcome = match self.demultiplex(stream, &mut rest, fin, out, counters) {
             Ok(outcome) => outcome,
             Err(Fault::Connection(code, glitch)) => {
@@ -360,6 +404,14 @@ impl Connection {
                 Outcome::Reset(code)
             }
         };
+        if stream.frame_left == 0 {
+            stream.demux = false;
+        }
+        let left = match outcome {
+            Outcome::Close(_) => Told::Failed(Function::Receive),
+            _ => Told::Leave(Function::Receive),
+        };
+        self.tell(stream, left);
         Received {
             consumed: data.len() - rest.len(),
             outcome,
@@ -379,10 +431,22 @@ impl Connection {
             return Ok(Outcome::More);
         }
         if stream.kind == StreamKind::Untyped {
+            self.tell(stream, Told::Enter(Function::UniInit));
             let Some(kind) = varint::get(data) else {
+                self.tell(stream, Told::At(Point::UniTypeIncomplete));
+                self.tell(stream, Told::Leave(Function::UniInit));
                 return Ok(Outcome::More);
             };
-            if let Some(outcome) = self.type_stream(stream, kind)? {
+            let typed = self.type_stream(stream, kind);
+            let left = match typed {
+                Ok(_) => Told::Leave(Function::UniInit),
+                Err(_) => Told::Failed(Function::UniInit),
+            };
+            self.tell(stream, left);
+            if typed.is_err() {
+                self.tell(stream, Told::At(Point::UniUnreadable));
+            }
+            if let Some(outcome) = typed? {
                 *data = &[];
                 return Ok(outcome);
             }
@@ -412,11 +476,13 @@ impl Connection {
                 return Ok(Outcome::More);
             }
             StreamKind::Control if fin => {
+                self.tell(stream, Told::At(Point::ControlClosed));
                 return Err(Fault::Connection(Code::H3_CLOSED_CRITICAL_STREAM, true));
             }
             _ => {}
         }
         if data.is_empty() && fin {
+            self.tell(stream, Told::At(Point::FinWithoutData));
             return self.end(stream, out);
         }
 
@@ -424,14 +490,19 @@ impl Connection {
             if stream.frame_left == 0 {
                 let Some((kind, length)) = frame_header(data) else {
                     if fin {
+                        self.tell(stream, Told::At(Point::TruncatedHeader));
                         return Err(Fault::Connection(Code::H3_FRAME_ERROR, true));
                     }
+                    self.tell(stream, Told::At(Point::IncompleteHeader));
                     break;
                 };
                 stream.frame_type = kind;
                 stream.frame_left = length;
+                stream.demux = true;
+                self.tell(stream, Told::At(Point::NewFrame));
                 counters.frame(kind);
                 if let Some(code) = self.refused_frame(stream, kind) {
+                    self.tell(stream, Told::At(Point::InvalidFrame));
                     return Err(Fault::Connection(code, true));
                 }
                 if stream.kind == StreamKind::Request && kind == frame_type::DATA {
@@ -442,6 +513,7 @@ impl Connection {
 
             let (kind, length) = (stream.frame_type, stream.frame_left);
             if fin && length > data.len() as u64 {
+                self.tell(stream, Told::At(Point::TruncatedOnFin));
                 return Err(Fault::Connection(Code::H3_FRAME_ERROR, true));
             }
             if kind != frame_type::DATA && is_known(kind) {
@@ -451,9 +523,11 @@ impl Connection {
                     .buffer_size
                     .saturating_sub(RECEIVE_BUFFER_RESERVE);
                 if length > limit as u64 {
+                    self.tell(stream, Told::At(Point::FrameTooBig));
                     return Err(Fault::Connection(Code::H3_EXCESSIVE_LOAD, true));
                 }
                 if length > data.len() as u64 {
+                    self.tell(stream, Told::At(Point::IncompletePayload));
                     break;
                 }
             }
@@ -480,6 +554,14 @@ impl Connection {
             stream_type::QPACK_ENCODER => (1, StreamKind::QpackEncoder),
             stream_type::QPACK_DECODER => (2, StreamKind::QpackDecoder),
             stream_type::PUSH => {
+                self.tell(
+                    stream,
+                    Told::At(if self.client {
+                        Point::PushFromServer
+                    } else {
+                        Point::PushFromClient
+                    }),
+                );
                 // clients do not push, and we allow no push ID
                 let code = if self.client {
                     Code::H3_ID_ERROR
@@ -490,10 +572,17 @@ impl Connection {
             }
             _ => {
                 stream.kind = StreamKind::Unknown;
+                self.tell(stream, Told::At(Point::UniTypeUnknown));
                 return Ok(Some(Outcome::StopReading(Code::H3_NO_ERROR)));
             }
         };
         if std::mem::replace(&mut self.opened[which], true) {
+            let twice = [
+                Point::ControlDuplicated,
+                Point::EncoderDuplicated,
+                Point::DecoderDuplicated,
+            ];
+            self.tell(stream, Told::At(twice[which]));
             return Err(Fault::Connection(Code::H3_STREAM_CREATION_ERROR, true));
         }
         stream.kind = is;
@@ -503,11 +592,13 @@ impl Connection {
     /// The end of the stream came after all its data.
     fn end(&mut self, stream: &mut Stream, out: &mut Message) -> Result<Outcome, Fault> {
         if stream.frame_left != 0 {
+            self.tell(stream, Told::At(Point::TruncatedOnFin));
             return Err(Fault::Connection(Code::H3_FRAME_ERROR, true));
         }
         self.check_length(stream, true)?;
         if stream.kind == StreamKind::Request {
             if stream.state == State::Before {
+                self.tell(stream, Told::At(Point::NoMessage));
                 return Err(self.incomplete());
             }
             out.set_eom();
@@ -528,6 +619,7 @@ impl Connection {
         if stream.length.fits(end, self.client) {
             Ok(())
         } else {
+            self.tell(stream, Told::At(Point::ContentLength));
             Err(Fault::Stream(Code::H3_MESSAGE_ERROR, true))
         }
     }
@@ -563,11 +655,45 @@ impl Connection {
         last: bool,
         out: &mut Message,
     ) -> Result<Step, Fault> {
-        let fail = |code| Fault::Connection(code, true);
-        match kind {
+        let function = match kind {
+            frame_type::DATA => Function::Data,
+            frame_type::HEADERS if stream.state != State::Before => Function::Trailers,
+            frame_type::HEADERS if self.client => Function::ResponseHead,
+            frame_type::HEADERS => Function::RequestHead,
+            frame_type::SETTINGS => Function::Settings,
+            frame_type::GOAWAY => Function::Goaway,
+            frame_type::PUSH_PROMISE => Function::Push,
+            _ => return self.other_frame(stream, kind, payload, last, out),
+        };
+        self.tell(stream, Told::Enter(function));
+        let step = match kind {
             frame_type::DATA => Ok(self.data(stream, payload, last, out)),
             frame_type::HEADERS => self.headers(stream, payload, last, out),
+            _ => self.other_frame(stream, kind, payload, last, out),
+        };
+        self.tell(stream, Told::Leave(function));
+        match (kind, &step) {
+            (frame_type::GOAWAY, Err(_)) => self.tell(stream, Told::At(Point::GoawayError)),
+            (frame_type::SETTINGS, Err(_)) => self.tell(stream, Told::At(Point::SettingsError)),
+            (frame_type::PUSH_PROMISE, Err(_)) => self.tell(stream, Told::At(Point::PushPromise)),
+            _ => {}
+        }
+        step
+    }
+
+    /// The frames which carry no part of a message.
+    fn other_frame(
+        &mut self,
+        stream: &mut Stream,
+        kind: u64,
+        payload: &[u8],
+        last: bool,
+        out: &mut Message,
+    ) -> Result<Step, Fault> {
+        let fail = |code| Fault::Connection(code, true);
+        match kind {
             frame_type::CANCEL_PUSH => {
+                self.tell(stream, Told::At(Point::CancelPush));
                 identifier(payload).map_err(fail)?;
                 // we never push, nor promise to
                 Err(fail(Code::H3_ID_ERROR))
@@ -600,6 +726,7 @@ impl Connection {
             _ => {
                 if stream.kind == StreamKind::Request && last {
                     if stream.state == State::Before {
+                        self.tell(stream, Told::At(Point::UnknownEnds));
                         return Err(self.incomplete());
                     }
                     out.set_eom();
@@ -636,6 +763,9 @@ impl Connection {
         if payload.is_empty() {
             if last {
                 out.set_eom();
+                self.tell(stream, Told::At(Point::EmptyEom));
+            } else {
+                self.tell(stream, Told::At(Point::NoData));
             }
             return Step::taken(0);
         }
@@ -695,9 +825,12 @@ impl Connection {
     ) -> Result<Step, Fault> {
         let malformed = Fault::Stream(Code::H3_MESSAGE_ERROR, true);
         if payload.is_empty() {
+            self.tell(stream, Told::At(Point::EmptyHeaders));
             return Err(malformed);
         }
-        let list = decoded(payload)?;
+        let list = decoded(payload).inspect_err(|_| {
+            self.tell(stream, Told::At(Point::Qpack));
+        })?;
         // an earlier message is still there: wait. As C does, the client
         // counts a final response as received at this point
         if !out.is_empty() {
@@ -721,8 +854,21 @@ impl Connection {
         } else {
             receive::request(&list, out, &mut context, self.settings.relaxed).map(|()| false)
         };
+        if self.watch.is_some() {
+            for header in &list {
+                self.tell(stream, Told::Field(header.name.bytes(), &header.value));
+            }
+        }
         match result {
             Ok(interim) => {
+                if self.client {
+                    let which = if interim {
+                        Point::InterimResponse
+                    } else {
+                        Point::FinalResponse
+                    };
+                    self.tell(stream, Told::At(which));
+                }
                 stream.length.interim = interim;
                 if !interim {
                     stream.state = State::Headers;
@@ -733,6 +879,9 @@ impl Connection {
                 })
             }
             Err(refusal) => {
+                if let Some(why) = why(refusal) {
+                    self.tell(stream, Told::At(why));
+                }
                 *out = Message::new(out.capacity());
                 Err(fault(refusal))
             }
@@ -750,13 +899,16 @@ impl Connection {
         decoded: impl Fn(&'p [u8]) -> Result<Vec<crate::header_list::Header<'p>>, Fault>,
     ) -> Result<Step, Fault> {
         if payload.is_empty() && !last {
+            self.tell(stream, Told::At(Point::EmptyTrailers));
             stream.state = State::Trailers;
             return Ok(Step::taken(0));
         }
         let list = if payload.is_empty() {
             None
         } else {
-            Some(decoded(payload)?)
+            Some(decoded(payload).inspect_err(|_| {
+                self.tell(stream, Told::At(Point::Qpack));
+            })?)
         };
         stream.state = State::Trailers;
         if list.is_some() && !out.is_empty() {
@@ -772,7 +924,12 @@ impl Connection {
         match list {
             None => out.set_eom(),
             Some(list) => {
-                receive::trailers(&list, out, checks).map_err(fault)?;
+                receive::trailers(&list, out, checks).map_err(|refusal| {
+                    if let Some(why) = why(refusal) {
+                        self.tell(stream, Told::At(why));
+                    }
+                    fault(refusal)
+                })?;
                 if last {
                     out.set_eom();
                 }
@@ -784,8 +941,15 @@ impl Connection {
 
 fn fault(refusal: Refusal) -> Fault {
     match refusal {
-        Refusal::Malformed => Fault::Stream(Code::H3_MESSAGE_ERROR, true),
-        Refusal::Rejected { glitch } => Fault::Stream(Code::H3_REQUEST_REJECTED, glitch),
+        Refusal::Malformed(_) => Fault::Stream(Code::H3_MESSAGE_ERROR, true),
+        Refusal::Rejected { glitch, .. } => Fault::Stream(Code::H3_REQUEST_REJECTED, glitch),
         Refusal::Internal => Fault::Connection(Code::H3_INTERNAL_ERROR, false),
+    }
+}
+
+fn why(refusal: Refusal) -> Option<Point> {
+    match refusal {
+        Refusal::Malformed(why) | Refusal::Rejected { why, .. } => why,
+        Refusal::Internal => None,
     }
 }

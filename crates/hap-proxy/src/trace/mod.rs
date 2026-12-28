@@ -9,6 +9,7 @@ pub(crate) mod acme;
 pub(crate) mod applet;
 pub(crate) mod check;
 pub(crate) mod peers;
+pub(crate) mod quic;
 pub(crate) mod session;
 pub(crate) mod ssl;
 
@@ -37,6 +38,9 @@ pub(crate) mod source {
     pub const ACME: usize = 3;
     pub const APPLET: usize = 12;
     pub const SSL: usize = 4;
+    pub const H3: usize = 5;
+    pub const QUIC: usize = 6;
+    pub const QCM: usize = 7;
     pub const PEERS: usize = 10;
     pub const CHECK: usize = 11;
     pub const SESSION: usize = 15;
@@ -334,6 +338,9 @@ mod tests {
         for (at, name) in [
             (source::ACME, "acme"),
             (source::SSL, "ssl"),
+            (source::H3, "h3"),
+            (source::QUIC, "quic"),
+            (source::QCM, "qcm"),
             (source::PEERS, "peers"),
             (source::CHECK, "check"),
             (source::APPLET, "applet"),

@@ -17,11 +17,12 @@ use tokio::time::timeout;
 
 use super::conn::Link;
 use super::qmux::Wire;
-use super::streams::Head;
+use super::streams::{App, Head};
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 use crate::stream::{Outcome, Stream};
+use crate::trace::quic::h3 as h3trace;
 use hap_quic::recovery::Time;
 
 /// What the response of a stream takes from the proxies and the settings.
@@ -411,6 +412,9 @@ impl H3Response<'_> {
             .is_some_and(|at| at + 1 == message.blocks().count());
         // HTTP/0.9 sends the body only.
         let hq = self.hq();
+        if !hq && let Some((shared, about)) = self.traced() {
+            h3trace::response_head(&shared, &about, message, ended && last);
+        }
         let frame = if hq {
             Vec::new()
         } else {
@@ -449,6 +453,11 @@ impl H3Response<'_> {
         Ok(())
     }
 
+    /// What a line of `h3` about this stream needs, while its source is on.
+    fn traced(&self) -> Option<(Arc<Shared>, h3trace::About)> {
+        traced(&self.link, self.id)
+    }
+
     /// Whether the streams carry HTTP/0.9.
     fn hq(&self) -> bool {
         let conn = self.link.borrow();
@@ -471,6 +480,12 @@ impl Response for H3Response<'_> {
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
         let ended = message.eom();
+        if !message.is_empty()
+            && let Some((shared, about)) = self.traced()
+        {
+            h3trace::sending(&shared, &about, false);
+        }
+        let told = !message.is_empty();
         enum Next {
             Head,
             Data,
@@ -507,6 +522,11 @@ impl Response for H3Response<'_> {
                         } else {
                             Part::Body
                         };
+                        if matches!(part, Part::Body)
+                            && let Some((shared, about)) = self.traced()
+                        {
+                            h3trace::data(&shared, &about, end);
+                        }
                         write_part(&self.link, self.id, body, end, inactivity, part).await?;
                         self.sent.any = true;
                     }
@@ -527,6 +547,9 @@ impl Response for H3Response<'_> {
                         frame
                     };
                     while message.pop_front().is_some() {}
+                    if let Some((shared, about)) = self.traced() {
+                        h3trace::trailers(&shared, &about, frame.is_some(), true);
+                    }
                     let frame = frame.unwrap_or_default();
                     write(&self.link, self.id, &frame, true, inactivity).await?;
                     self.sent.done = true;
@@ -538,8 +561,14 @@ impl Response for H3Response<'_> {
         }
         // The end came with nothing to carry it.
         if ended && self.sent.head && !self.sent.done && !self.sent.tunnel {
+            if let Some((shared, about)) = self.traced() {
+                h3trace::ended(&shared, &about);
+            }
             write(&self.link, self.id, &[], true, inactivity).await?;
             self.sent.done = true;
+        }
+        if told && let Some((shared, about)) = self.traced() {
+            h3trace::sending(&shared, &about, true);
         }
         Ok(())
     }
@@ -576,6 +605,27 @@ impl Response for H3Response<'_> {
             self.sent.done = true;
         }
     }
+}
+
+/// The lines of `h3_lclose()`.
+fn trace_close(app: &App, id: u64, why: LocalClose) {
+    if let Some(tracing) = &app.tracing
+        && h3trace::on(&tracing.shared)
+    {
+        let about = h3trace::About::of(tracing.ids, Some(id));
+        h3trace::local_close(&tracing.shared, &about, why);
+    }
+}
+
+/// What a line of `h3` about the stream `id` of `link` needs, while the source
+/// is on.
+fn traced(link: &Link, id: u64) -> Option<(Arc<Shared>, h3trace::About)> {
+    let conn = link.borrow();
+    let tracing = conn.app.as_ref()?.tracing.as_ref()?;
+    h3trace::on(&tracing.shared).then(|| {
+        let about = h3trace::About::of(tracing.ids, Some(id));
+        (tracing.shared.clone(), about)
+    })
 }
 
 /// Parts `message` behind its head.
@@ -692,6 +742,10 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
         } else {
             LocalClose::Abort
         };
+        // C's mux shuts nothing of a stream the client has stopped.
+        if !app.hq && app.streams.get(&id).is_some_and(|s| !s.stopped) {
+            trace_close(&app, id, why);
+        }
         match local_close(why) {
             LocalAction::Finish => {
                 conn.quic.streams().write(id, &[], true);
@@ -717,6 +771,9 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
         && !conn.killed
         && let LocalAction::StopReading(code) = local_close(LocalClose::Read)
     {
+        if !app.hq {
+            trace_close(&app, id, LocalClose::Read);
+        }
         // What the response ended with leaves first: a client which is told to
         // stop sending may look at nothing that comes later.
         conn.flush(time);

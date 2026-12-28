@@ -13,6 +13,7 @@ mod send;
 mod stats;
 #[cfg(test)]
 mod tests;
+mod watch;
 
 pub use connection::{
     Connection, LocalAction, LocalClose, Outcome, Received, Settings, Stream, StreamKind,
@@ -20,6 +21,7 @@ pub use connection::{
 };
 pub use send::{Unsendable, data_header, request_head, response_head, trailers};
 pub use stats::{COLUMNS, Counters};
+pub use watch::{Function, Point, Step, Watch};
 
 /// Frame types (RFC 9114 7.2). Those from 0x21 on which are not listed, and
 /// any other, are ignored.

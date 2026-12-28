@@ -49,6 +49,7 @@ use crate::runtime::{Shared, ThreadInfo};
 use crate::server::millis;
 use crate::session::{self, ClientMux, Session};
 use crate::tls::Permit;
+use crate::trace::quic::{Ids, h3 as h3trace};
 use crate::watchdog::watched;
 
 /// What a connection is made from.
@@ -443,6 +444,36 @@ fn serve_early(session: &mut Session) {
     session.early = Some(early);
 }
 
+/// What the traces need of a connection.
+#[derive(Clone)]
+pub(super) struct Tracing {
+    pub(super) shared: Arc<Shared>,
+    pub(super) ids: Ids,
+}
+
+impl Tracing {
+    fn of(shared: &Arc<Shared>, session: &Session) -> Tracing {
+        let mut ids = Ids::new();
+        ids.frontend = session.frontend + 1;
+        ids.listener = session.socket + 1;
+        Tracing {
+            shared: shared.clone(),
+            ids,
+        }
+    }
+
+    /// The lines of `h3_init()`.
+    pub(super) fn h3_started(&self) {
+        if !h3trace::on(&self.shared) {
+            return;
+        }
+        let shared = &self.shared;
+        let about = h3trace::About::of(self.ids, None);
+        h3trace::entered(shared, &about, h3trace::INIT);
+        h3trace::left(shared, &about, h3trace::INIT);
+    }
+}
+
 /// Starts HTTP/3 on the streams `mux` of a client's connection, whose peer
 /// lets us open `peer_uni` unidirectional ones.
 pub(super) fn http3(
@@ -468,7 +499,13 @@ pub(super) fn http3(
         },
     );
     let capacity = shared.message_capacity();
+    let tracing = Tracing::of(shared, &session);
     let mut app = App::start(mux, h3, session, frontend, capacity, peer_uni, hq)?;
+    if !hq {
+        tracing.h3_started();
+        app.unannounced = true;
+    }
+    app.tracing = Some(tracing);
     app.hardening = Some(profile);
     Ok(app)
 }
