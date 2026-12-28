@@ -644,6 +644,17 @@ impl<'a> Stream<'a> {
         }
     }
 
+    /// Says for `show sess` that `name` answers in a server's place.
+    pub(crate) fn publish_service(&self, name: &[u8]) {
+        let Some(listing) = &self.listing else {
+            return;
+        };
+        let mut doing = listing.entry.doing.lock();
+        doing.wait = registry::Wait::Service;
+        doing.service = Some(Box::new(name.into()));
+        doing.bytes[0] = self.record.bytes_in;
+    }
+
     /// Says for `show sess` what the stream waits for, and how long at most.
     pub(crate) fn publish_wait(&self, wait: registry::Wait, limit: Option<Duration>, held: u64) {
         let Some(listing) = &self.listing else {

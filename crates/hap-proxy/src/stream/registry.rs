@@ -155,6 +155,8 @@ pub(crate) struct Doing {
     /// once the server is there.
     pub connect_deadline: Option<Stamp>,
     pub wait: Wait,
+    /// The name of the service which answers.
+    pub service: Option<Box<Box<[u8]>>>,
     /// When what it waits for is over.
     pub wait_until: Option<Stamp>,
     /// Milliseconds after `begun` at which the server was there.

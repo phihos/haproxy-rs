@@ -328,6 +328,11 @@ impl Source<'_> {
             }
         }
 
+        if stage == Stage::Service {
+            // What `use-service` leaves set: SF_ASSIGNED among them.
+            flags |= 0x0001_1002;
+        }
+
         let mut transaction_flags = 0;
         if SAFE.contains(&doing.method) {
             transaction_flags |= 0x3000;
@@ -394,7 +399,12 @@ impl Source<'_> {
                 response.forward = -1;
                 request.forward = if complete { 0 } else { -1 };
             }
-            Stage::Service | Stage::Before | Stage::Internal(_) => {}
+            Stage::Service => {
+                request.flags = 0x0084_0000;
+                request.analysers = 0x8000;
+                response.analysers = self.response_analysers();
+            }
+            Stage::Before | Stage::Internal(_) => {}
         }
 
         let own = |at: usize, proxy| Some(doing.limits[at]).filter(|&ms| ms != 0).unwrap_or(proxy);
@@ -476,6 +486,9 @@ impl Source<'_> {
                 server.input = response_bytes;
                 server.output = request_bytes;
                 server.rto = (stage == Stage::Cli).then_some(0);
+                if stage == Stage::Service {
+                    server.flags = 0x1411;
+                }
             }
             Stage::Connecting => {
                 server.flags = 0x1811;

@@ -308,11 +308,7 @@ async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Ou
     let Some(service) = stream.service.take() else {
         return Outcome::Close;
     };
-    stream.publish_wait(
-        crate::stream::registry::Wait::Service,
-        None,
-        stream.record.bytes_in,
-    );
+    stream.publish_service(service.name());
     super::service::run(stream, client, service).await
 }
 

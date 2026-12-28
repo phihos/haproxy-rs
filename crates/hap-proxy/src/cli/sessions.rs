@@ -563,6 +563,7 @@ impl<'a> Described<'a> {
             (view.stage, back),
             (Stage::Internal(Role::Syslog | Role::PeerIn), true)
                 | (Stage::Internal(Role::Sink), false)
+                | (Stage::Service, true)
         ) || !back && self.frontend() == b"<HTTPCLIENT>";
         let read_by = match unread {
             true => "?".to_owned(),
@@ -733,9 +734,13 @@ impl<'a> Described<'a> {
 
     /// The `app1` line.
     fn applet(&self, out: &mut Vec<u8>, view: &View) {
+        let service = self.doing.service.as_deref();
+        let service = service.map_or_else(Default::default, |name| String::from_utf8_lossy(name));
+        let service = service.into_owned();
         let (name, state) = match view.stage {
             Stage::Cli => ("<CLI>", "st0=12 st1=4"),
             _ if self.frontend() == b"<HTTPCLIENT>" => ("<HTTPCLIENT>", "st0=2 st1=0"),
+            _ if self.doing.service.is_some() => (service.as_str(), "st0=0 st1=0"),
             Stage::Internal(Role::Syslog) => ("<SYSLOG>", "st0=0 st1=0"),
             Stage::Internal(Role::PeerIn) => ("<PEER>", "st0=7 st1=0"),
             Stage::Internal(Role::PeerOut) => ("<PEER>", "st0=6 st1=0"),
@@ -1013,7 +1018,13 @@ impl<'a> Described<'a> {
                     view.request_state,
                     view.response_state,
                     // HTTP_MSGF_XFER_LEN, which its own requests have.
-                    identity.front.flags
+                    u16::from(identity.front.flags)
+                        | if view.stage == Stage::Service {
+                            // HTTP_MSGF_SOFT_RW
+                            0x100
+                        } else {
+                            0
+                        }
                         | if self.frontend() == b"<HTTPCLIENT>" {
                             0x4
                         } else {
