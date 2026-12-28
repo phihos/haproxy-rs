@@ -111,3 +111,8 @@ taking the files away broke 19 others. Half-hour waits have gone, but release bu
 
 Tests which are cut off leave haproxy processes behind: 42 of them after three days, one holding the port of log_backend.vtc. `leftovers.py` lists them,
 the merge queue prints them. End those which are of this session's tests and older than any running agent, each by its number.
+
+28 December, after trace-quic, request-cost, show-sess-full, request-cost-rest and tls-cost: every merge went through at the first attempt, reviews found little, the work on speed found more in causes than in
+instructions. What paid was comparing two of our own cases which should cost alike (a request in the clear and over TLS: 60k and 162k), what waits and who sleeps, and what an idle thing holds; counting
+functions of one case brought 5% a round. Give a performance item its suspects as such pairs. "Known to fail by chance" hid a cause twice (port 1514, the byte of an end in HTTP/3): a test or area on that
+list which fails twice in a day is looked at.
