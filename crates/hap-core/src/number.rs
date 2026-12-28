@@ -1,6 +1,22 @@
 //! Number parsing with the quirks of the C library functions the
 //! configuration language is defined by.
 
+/// `value` in decimal at the end of `room`, with zeros in front up to `width`
+/// digits. Without `core::fmt`, for what every log line and address writes.
+pub fn decimal(room: &mut [u8; 20], value: u64, width: usize) -> &str {
+    let mut rest = value;
+    let mut at = room.len();
+    while at > 0 {
+        at -= 1;
+        room[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 && room.len() - at >= width {
+            break;
+        }
+    }
+    std::str::from_utf8(&room[at..]).expect("digits")
+}
+
 /// `isspace()` of the C locale.
 pub fn is_space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
@@ -279,6 +295,17 @@ pub fn parse_dotted_uints(text: &[u8]) -> Option<Vec<u32>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decimal_is_that_of_format() {
+        for value in [0, 7, 10, 999, 1000, 4_294_967_295, u64::MAX] {
+            for width in [0, 1, 3] {
+                let mut room = [0; 20];
+                let expected = format!("{value:0width$}");
+                assert_eq!(super::decimal(&mut room, value, width), expected);
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -3,6 +3,7 @@
 //! Local time depends on the system's time zone database, so it is converted
 //! by the caller; everything here takes broken down times.
 
+use crate::number::decimal;
 use std::fmt::Write;
 
 pub const MONTHS: [&str; 12] = [
@@ -127,7 +128,11 @@ fn log_date(tm: &Tm) -> Option<String> {
 
 /// `date2str_log()`: the date of `%t`, with milliseconds.
 pub fn log_date_millis(tm: &Tm, micros: u32) -> Option<String> {
-    Some(format!("{}.{:03}", log_date(tm)?, micros / 1000 % 1000))
+    let mut date = log_date(tm)?;
+    let mut room = [0; 20];
+    date.push('.');
+    date.push_str(decimal(&mut room, u64::from(micros / 1000 % 1000), 3));
+    Some(date)
 }
 
 /// `gmt2str_log()`: the date of `%T`.

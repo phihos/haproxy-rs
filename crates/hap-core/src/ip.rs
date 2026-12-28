@@ -4,7 +4,7 @@
 use std::fmt::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use crate::number::{read_uint, strtol};
+use crate::number::{decimal, read_uint, strtol};
 
 /// `inet_pton(AF_INET)`: a dotted quad without leading zeros.
 pub fn parse_ipv4(text: &[u8]) -> Option<Ipv4Addr> {
@@ -16,11 +16,24 @@ pub fn parse_ipv6(text: &[u8]) -> Option<Ipv6Addr> {
     std::str::from_utf8(text).ok()?.parse().ok()
 }
 
+/// `Ipv4Addr::to_string`, without the formatter.
+fn dotted_quad(address: Ipv4Addr) -> String {
+    let mut text = String::with_capacity(15);
+    let mut room = [0; 20];
+    for (at, octet) in address.octets().into_iter().enumerate() {
+        if at > 0 {
+            text.push('.');
+        }
+        text.push_str(decimal(&mut room, octet.into(), 1));
+    }
+    text
+}
+
 /// `inet_ntop()`. Unlike `Ipv6Addr`'s `Display`, glibc also writes the old
 /// IPv4-compatible addresses in dotted form.
 pub fn format_ip(addr: IpAddr) -> String {
     let v6 = match addr {
-        IpAddr::V4(v4) => return v4.to_string(),
+        IpAddr::V4(v4) => return dotted_quad(v4),
         IpAddr::V6(v6) => v6,
     };
     let words = v6.segments();

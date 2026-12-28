@@ -7,7 +7,7 @@ use super::options;
 use crate::sample::SmpType;
 use hap_core::cbor::{Cbor, CborForm};
 use hap_core::encode::{self, ByteSet, JSON_MAP, RFC5424_MAP};
-use std::io::Write as _;
+use hap_core::number;
 
 /// Something did not fit: the line ends here.
 #[derive(Debug)]
@@ -330,39 +330,41 @@ impl Line {
             return Ok(self.cbor().signed(value)?);
         }
         if self.typecast == Typecast::To(SmpType::Str) {
-            self.decimal(format_args!("\"{value}\""))
+            self.decimal(b"", format!("\"{value}\"").as_bytes())
         } else {
-            self.decimal(format_args!("{value}"))
+            self.decimal(b"", value.to_string().as_bytes())
         }
     }
 
-    fn decimal(&mut self, value: std::fmt::Arguments<'_>) -> Written {
-        let base = self.out.len();
-        // writing to a `Vec` cannot fail
-        let _ = self.out.write_fmt(value);
-        if self.out.len() >= self.size {
-            self.out.truncate(base);
+    /// A number goes in whole or not at all, and leaves one byte of room.
+    fn decimal(&mut self, sign: &[u8], digits: &[u8]) -> Written {
+        if self.out.len() + sign.len() + digits.len() >= self.size {
             return Err(Full);
         }
+        self.out.extend_from_slice(sign);
+        self.out.extend_from_slice(digits);
         Ok(())
     }
 
     /// `lf_int` with `ltoa_o` and friends as the plain form.
     pub fn int(&mut self, value: i64) -> Written {
         if self.has(options::ENCODE) {
-            self.encoded_int(value)
-        } else {
-            self.decimal(format_args!("{value}"))
+            return self.encoded_int(value);
         }
+        let mut room = [0; 20];
+        let digits = number::decimal(&mut room, value.unsigned_abs(), 1);
+        let sign: &[u8] = if value < 0 { b"-" } else { b"" };
+        self.decimal(sign, digits.as_bytes())
     }
 
     /// `lf_int` with the value padded to three digits (`utoa_pad`).
     pub fn int_padded(&mut self, value: u32) -> Written {
         if self.has(options::ENCODE) {
-            self.encoded_int(i64::from(value))
-        } else {
-            self.decimal(format_args!("{value:03}"))
+            return self.encoded_int(i64::from(value));
         }
+        let mut room = [0; 20];
+        let digits = number::decimal(&mut room, value.into(), 3);
+        self.decimal(b"", digits.as_bytes())
     }
 
     /// A value C prints into a scratch buffer first and only if it fits.
