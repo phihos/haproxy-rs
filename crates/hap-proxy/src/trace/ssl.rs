@@ -50,6 +50,8 @@ pub(crate) struct Session<'a> {
 /// The connection a line is about.
 #[derive(Clone, Copy)]
 pub(crate) struct Conn<'a> {
+    /// The connection to a server: `frontend` is then the backend's name.
+    pub back: bool,
     pub frontend: &'a [u8],
     pub id: usize,
     pub flags: u32,
@@ -83,7 +85,7 @@ pub(crate) fn line(
         if shown.verbosity <= 1 {
             return;
         }
-        line.extend_from_slice(b" : [F(");
+        line.extend_from_slice(if conn.back { b" : [B(" } else { b" : [F(" });
         line.extend_from_slice(conn.frontend);
         let _ = write!(line, ")] conn={:#x}(0x{:08x})", conn.id, conn.flags);
         // `simple` says no more but of an error.

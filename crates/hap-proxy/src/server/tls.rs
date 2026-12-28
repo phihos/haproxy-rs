@@ -6,6 +6,7 @@
 //! C: ssl_sock.c: ssl_sock_prepare_srv_ctx(), ssl_sock_init(),
 //! ssl_sock_handshake(); backend.c: connect_server()
 
+use crate::trace::ssl::{self, event};
 use hap_core::slots::Slots;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
@@ -735,6 +736,10 @@ impl Attempt {
         };
         let name = self.connect.name.clone();
         self.connect.offer();
+        let traced = self.shared.logs.trace.on(ssl::SOURCE);
+        if traced {
+            self.trace_began(transport);
+        }
         let result = match &self.early {
             Some(late) => {
                 Arc::make_mut(&mut config).enable_early_data = true;
@@ -775,6 +780,7 @@ impl Attempt {
             self.connect.failed();
             self.count(None);
             self.error = ErrorCode::SslHandshake;
+            let io = matches!(&error, HandshakeError::Io { .. } | HandshakeError::Closed { .. });
             // What the socket said stands before what TLS would
             // (`conn_set_errno()`).
             if let HandshakeError::Io { error, .. } = &error
@@ -782,18 +788,148 @@ impl Attempt {
             {
                 self.error = ErrorCode::from_errno(errno);
             }
-            let HandshakeError::Tls { error, .. } = &error else {
-                return Err(Failure::Refused);
+            let failure = match &error {
+                HandshakeError::Tls { error, .. } => self.refusal(error),
+                _ => Failure::Refused,
             };
-            return Err(self.refusal(error));
+            if traced {
+                self.trace_failed(transport, io);
+            }
+            return Err(failure);
         }
         transport.set_tls_guard(Box::new(permit));
+        if traced {
+            self.trace_done(transport);
+        }
         let resumed = transport
             .tls()
             .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
         self.count(Some(resumed));
         self.agreed(transport.tls().and_then(|c| c.alpn_protocol()));
         Ok(())
+    }
+
+    /// What the lines of the source `ssl` say of the connection on
+    /// `transport`.
+    fn traced<'a>(&'a self, transport: &Transport, flags: u32) -> ssl::Conn<'a> {
+        ssl::Conn {
+            back: true,
+            frontend: &self.shared.proxies[self.backend].name,
+            id: std::ptr::from_ref(transport).addr(),
+            flags,
+            error: None,
+            detail: ssl::Detail::None,
+        }
+    }
+
+    /// `ssl_sock_init()` and the first turn of the handshake.
+    fn trace_began(&self, transport: &Transport) {
+        let function = Some("ssl_sock_init");
+        for (at, flags, message) in [
+            ("src/ssl_sock.c:6443", 0, "entering"),
+            ("src/ssl_sock.c:6531", 0x0880_0000, "leaving"),
+        ] {
+            let conn = self.traced(transport, flags);
+            ssl::step(&self.shared, conn, (event::NEW, at), function, message);
+        }
+        let conn = self.traced(transport, ssl::HANDSHAKING);
+        let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
+        ssl::step(&self.shared, conn, at, Some("ssl_sock_handshake"), "entering");
+    }
+
+    /// The handshake has waited for the server's answer, after which C
+    /// enters it again.
+    fn trace_waited(&self, transport: &Transport, gone: bool) {
+        if self.transcript.received.is_empty() && !gone {
+            return;
+        }
+        let Some(mut data) = self.data_of(None, true) else {
+            return;
+        };
+        (data.alpn, data.suite) = (None, None);
+        let session = crate::tls::session_of(&data, None);
+        let conn = ssl::Conn {
+            detail: ssl::Detail::Session(&session),
+            ..self.traced(transport, ssl::HANDSHAKING)
+        };
+        let function = Some("ssl_sock_handshake");
+        let at = (event::HANDSHAKE, "src/ssl_sock.c:6888");
+        let message = "Want read (post SSL_do_handshake)";
+        ssl::step(&self.shared, conn, at, function, message);
+        let conn = self.traced(transport, ssl::HANDSHAKING);
+        let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
+        ssl::step(&self.shared, conn, at, function, "entering");
+    }
+
+    /// Writes `steps` with what OpenSSL would answer about the handshake.
+    fn trace_said(
+        &self,
+        connection: Option<&CommonState>,
+        mut said: impl FnMut(ssl::Detail<'_>, &ConnectionData),
+    ) {
+        let Some(data) = self.data_of(connection, false) else {
+            return;
+        };
+        let subject = crate::tls::subject(data.own.as_ref());
+        let session = crate::tls::session_of(&data, subject.as_deref());
+        said(ssl::Detail::Session(&session), &data);
+    }
+
+    fn trace_done(&self, transport: &Transport) {
+        self.trace_waited(transport, false);
+        let tls = transport.tls().map(|c| &**c);
+        self.trace_said(tls, |detail, _| {
+            let conn = ssl::Conn {
+                detail,
+                ..self.traced(transport, ssl::HANDSHAKING)
+            };
+            let at = (event::HANDSHAKE, "src/ssl_sock.c:6972");
+            ssl::step(&self.shared, conn, at, None, "Successful SSL_do_handshake");
+            let at = (event::HANDSHAKE, "src/ssl_sock.c:7007");
+            let function = Some("ssl_sock_handshake");
+            ssl::step(&self.shared, conn, at, function, "leaving");
+        });
+    }
+
+    fn trace_failed(&self, transport: &Transport, io: bool) {
+        // A server which has reset the connection without a word is found to
+        // be gone before the handshake runs again.
+        let gone = io
+            && self.error != ErrorCode::SslHandshake
+            && self.transcript.received.is_empty();
+        self.trace_waited(transport, gone);
+        // C does not look at what the socket said.
+        let code = if io { ErrorCode::SslHandshake } else { self.error };
+        self.trace_said(None, |detail, data| {
+            let text = data.error_text.as_deref();
+            let number = data.error;
+            let text = text.unwrap_or("error:00000000:lib(0)::reason(0)");
+            let flags = if io && !gone {
+                ssl::BROKEN
+            } else {
+                ssl::HANDSHAKING
+            };
+            let conn = ssl::Conn {
+                detail,
+                error: Some((code, Some((number, text)))),
+                ..self.traced(transport, flags)
+            };
+            let (at, message) = if io {
+                ("src/ssl_sock.c:6938", "Syscall error")
+            } else {
+                ("src/ssl_sock.c:6967", "Other error")
+            };
+            let events = event::HANDSHAKE | event::ERR;
+            if !gone {
+                ssl::step(&self.shared, conn, (events, at), None, message);
+            }
+            let conn = ssl::Conn {
+                flags: conn.flags | ssl::ERRED,
+                ..conn
+            };
+            let at = (events, "src/ssl_sock.c:7019");
+            ssl::step(&self.shared, conn, at, None, "handshake error");
+        });
     }
 
     /// The attempt as what follows a connection which a multiplexer has not

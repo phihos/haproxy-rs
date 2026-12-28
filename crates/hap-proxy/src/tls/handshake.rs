@@ -467,6 +467,7 @@ pub async fn accept(
     let traced = shared.logs.trace.on(trace::SOURCE);
     let id = std::ptr::from_ref(transport).addr();
     let during = trace::Conn {
+        back: false,
         frontend: &shared.proxies[session.frontend].name,
         id,
         flags: trace::HANDSHAKING,
@@ -618,14 +619,14 @@ pub async fn accept(
 }
 
 /// The subject of the certificate served, as `X509_NAME_oneline()` has it.
-fn subject(certificate: Option<&Arc<Certificate>>) -> Option<Vec<u8>> {
+pub(crate) fn subject(certificate: Option<&Arc<Certificate>>) -> Option<Vec<u8>> {
     let own = certificate?;
     let mut subject = Vec::new();
     hap_tls::x509::oneline(&mut subject, &own.subject);
     Some(subject)
 }
 
-fn session_of<'a>(data: &'a ConnectionData, subject: Option<&'a [u8]>) -> trace::Session<'a> {
+pub(crate) fn session_of<'a>(data: &'a ConnectionData, subject: Option<&'a [u8]>) -> trace::Session<'a> {
     trace::Session {
         server_name: data.server_name.as_deref(),
         alpn: data.alpn.as_deref().unwrap_or_default(),
