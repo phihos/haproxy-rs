@@ -553,6 +553,24 @@ impl Transport {
         Ok(read)
     }
 
+    /// [`Transport::try_read`] onto the end of `out`, at most `room` bytes,
+    /// which are not zeroed first except over TLS.
+    pub fn try_append(&mut self, out: &mut Vec<u8>, room: usize) -> io::Result<usize> {
+        let have = out.len();
+        if self.tls.is_some() {
+            out.resize(have + room, 0);
+            let result = self.try_read(&mut out[have..]);
+            out.truncate(have + *result.as_ref().unwrap_or(&0));
+            return result;
+        }
+        out.reserve(room);
+        let read = self.try_receive(&mut out.spare_capacity_mut()[..room])?;
+        // SAFETY: the system has written the first `read` bytes of the spare
+        // capacity.
+        unsafe { out.set_len(have + read) };
+        Ok(read)
+    }
+
     /// [`Transport::try_read`] for what nobody looks at. Returns whether it
     /// brought anything.
     pub fn try_discard(&mut self) -> bool {
@@ -562,16 +580,20 @@ impl Transport {
         }
         // Not zeroed first: this is once for each connection.
         let mut room = [std::mem::MaybeUninit::uninit(); ROOM];
-        let result = self.socket().recv(&mut room);
+        matches!(self.try_receive(&mut room), Ok(1..))
+    }
+
+    /// [`Transport::try_read`] without TLS into memory which need not be
+    /// written before.
+    fn try_receive(&mut self, room: &mut [std::mem::MaybeUninit<u8>]) -> io::Result<usize> {
+        let result = self.socket().recv(room);
         self.note_read(&result, *result.as_ref().unwrap_or(&1));
-        let Ok(read) = result else {
-            return false;
-        };
+        let read = result?;
         if read == 0 {
             self.linger_risk = false;
         }
         self.count_received(read);
-        read != 0
+        Ok(read)
     }
 
     /// Notes an event of the socket (`raw_sock.c`). The side is that of

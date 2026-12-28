@@ -1595,26 +1595,26 @@ impl<'a, R: Recorder> Run<'a, R> {
             sleep_until(self.deadline).await;
             return Err(self.expired());
         }
-        let mut block = vec![0; (size - have).min(16384)];
-        let mut got = Vec::new();
+        let block = (size - have).min(16384);
+        // Read into as it is: zeroing it was more than the rest of a check.
+        let mut got = Vec::with_capacity(block);
         let mut fault = None;
-        match timeout_at(self.deadline, connection.read(&mut block)).await {
+        match timeout_at(self.deadline, connection.read_buf(&mut got)).await {
             Err(_) => return Err(self.expired()),
             Ok(Ok(0)) => {
                 connection.set_linger_risk(false);
                 self.ctx.ended = true;
             }
-            Ok(Ok(n)) => {
-                got.extend_from_slice(&block[..n]);
+            Ok(Ok(_)) => {
                 // What else has come is taken with it.
                 while have + got.len() < size {
-                    let room = (size - have - got.len()).min(block.len());
-                    match connection.try_read(&mut block[..room]) {
+                    let room = (size - have - got.len()).min(block);
+                    match connection.try_append(&mut got, room) {
                         Ok(0) => {
                             self.ctx.ended = true;
                             break;
                         }
-                        Ok(n) => got.extend_from_slice(&block[..n]),
+                        Ok(_) => {}
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                         Err(error) => {
                             fault = Some(Fault::of(&error));
