@@ -5,6 +5,8 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use hap_quic::Cid;
+use hap_quic::Version;
 use hap_quic::connection::{Note, State, Watch};
 use hap_quic::frame::Frame;
 use hap_quic::packet::PacketType;
@@ -17,7 +19,9 @@ use crate::trace::{self, Place, level, source};
 
 pub(crate) const SOURCE: usize = source::QUIC;
 
+const INIT: u64 = 1 << 1;
 const LPKT: u64 = 1 << 6;
+const RXPKT: u64 = 1 << 22;
 const TXPKT: u64 = 1 << 9;
 const IO_CB: u64 = 1 << 12;
 const PRSHPKT: u64 = 1 << 14;
@@ -45,6 +49,42 @@ fn write(shared: &Shared, ids: Ids, level: usize, events: u64, at: &'static str,
     trace::write(shared, &place, &ids.context(), |_, line| {
         line.extend_from_slice(text.as_bytes());
     });
+}
+
+/// A connection of a listener gets a socket of its own (`qc_new_conn()`).
+pub(crate) fn own_socket(shared: &Shared, ids: Ids, facts: &Facts, cids: [Cid; 3]) {
+    // The connection has no idle timer yet.
+    let timer = format!("idle_timer_task@0x{:x}", ids.qc() + 1);
+    let about = about(ids, facts, false).replace(&timer, "idle_timer_task@(nil)");
+    let mut text = format!("Allocate a socket for QUIC connection{about}");
+    for (name, cid) in ["\n  odcid", "\n   dcid", "\n   scid"].iter().zip(cids) {
+        let bytes: &[u8] = &cid;
+        let _ = write!(text, "{name}({}", bytes.len());
+        if !bytes.is_empty() {
+            text.push(',');
+        }
+        for byte in bytes {
+            let _ = write!(text, "{byte:02x}");
+        }
+        text.push(')');
+    }
+    write(
+        shared,
+        ids,
+        level::USER,
+        INIT,
+        "src/quic_conn.c:1312",
+        &text,
+    );
+}
+
+/// A `quic-initial` rule has the datagram of a new client dropped.
+pub(crate) fn dropped_by_rules(shared: &Shared, ids: Ids, version: Version) {
+    let text = format!(
+        "drop datagram on quic-initial rules ver=0x{:08x}",
+        version.wire()
+    );
+    write(shared, ids, level::USER, LPKT, "src/quic_rx.c:1977", &text);
 }
 
 /// ` : qc@...`, which every line about a connection goes on with.
@@ -221,6 +261,39 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 let text = format!("idle timer task running{}", start());
                 let at = "src/quic_conn.c:1845";
                 write(shared, ids, level::PROTO, IDLE_TIMER, at, &text);
+            }
+            Note::Undecryptable {
+                packet_type,
+                version,
+                number: pn,
+            } => {
+                let (number, form) = kind(packet_type);
+                let mut text = format!(
+                    "packet decryption failed -> dropped{} pkt@0x{:x} type=0x{number:02x} {form} \
+                     pn={pn}",
+                    start(),
+                    ids.qc() + 2
+                );
+                if let Some(version) = version {
+                    let _ = write!(text, " ver=0x{:08x}", version.wire());
+                }
+                let at = "src/quic_rx.c:1473";
+                write(shared, ids, level::ERROR, RXPKT, at, &text);
+            }
+            Note::TlsFailed(state) => {
+                let text = format!(
+                    "SSL handshake error{} state={}  ssl_err=1 early_data_status=NOT_SENT",
+                    start(),
+                    state_name(state, back)
+                );
+                write(
+                    shared,
+                    ids,
+                    level::ERROR,
+                    IO_CB,
+                    "src/quic_ssl.c:837",
+                    &text,
+                );
             }
             Note::Taken {
                 packet_type,

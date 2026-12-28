@@ -260,6 +260,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
         let text = match text {
             Ok(text) => text.to_vec(),
             Err(counted) => {
+                self.tell(super::watch::Note::Undecryptable {
+                    packet_type: packet.packet_type,
+                    version: packet.version,
+                    number: pn,
+                });
                 self.counters.dropped_packets += 1;
                 if counted {
                     self.auth_failures += 1;

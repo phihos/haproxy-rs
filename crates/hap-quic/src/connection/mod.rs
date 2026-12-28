@@ -578,6 +578,12 @@ impl<S: Streams, H: Host> Connection<S, H> {
         self.odcid
     }
 
+    /// The ID of the first Initial packet, the one the peer goes by and the
+    /// first of ours, for a dump.
+    pub fn connection_ids(&self) -> [Cid; 3] {
+        [self.odcid, self.dcid, self.scid]
+    }
+
     pub fn peer_parameters(&self) -> &TransportParameters {
         &self.peer_params
     }

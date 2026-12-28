@@ -30,6 +30,7 @@ const HELLO_LIMIT: usize = 0xffff;
 
 impl<S: Streams, H: Host> Connection<S, H> {
     fn alert(&mut self, alert: u8) {
+        self.tell(super::watch::Note::TlsFailed(self.state));
         self.close(ConnectionError::tls(alert));
     }
 

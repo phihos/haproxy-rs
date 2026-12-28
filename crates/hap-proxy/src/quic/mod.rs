@@ -70,6 +70,7 @@ use tokio::time::{Instant, Sleep};
 use crate::Owner;
 use crate::listener::{self, Socket};
 use crate::runtime::{Shared, State, ThreadInfo};
+use crate::trace::quic::transport;
 
 /// The longest datagram which is read; what does not fit is cut off
 /// (`QUIC_MAX_UDP_PAYLOAD_SIZE`).
@@ -342,7 +343,15 @@ impl Listener {
             &listener,
             load,
             &quic.secret,
-            |_| rules::run(&self.shared, &arrival),
+            |initial| {
+                let verdict = rules::run(&self.shared, &arrival);
+                if verdict == accept::Verdict::Drop && transport::on(&self.shared) {
+                    let tracing =
+                        conn::Tracing::new(&self.shared, self.proxy, self.socket.place(), true);
+                    transport::dropped_by_rules(&self.shared, tracing.ids(), initial.version);
+                }
+                verdict
+            },
             &mut self.listening.resets.lock(),
             now,
             wall,

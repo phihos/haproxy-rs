@@ -51,6 +51,14 @@ pub enum Note<'a> {
         number: u64,
     },
     /// We begin to close.
+    /// A packet whose protection did not come off is dropped.
+    Undecryptable {
+        packet_type: PacketType,
+        version: Option<Version>,
+        number: u64,
+    },
+    /// The TLS handshake has failed.
+    TlsFailed(State),
     Closing,
     Draining,
     /// The keys of a packet number space are dropped.
