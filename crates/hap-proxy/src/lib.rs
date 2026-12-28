@@ -411,7 +411,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
             .map(|t| (t.group, AtomicU8::new(100)))
             .collect(),
         activity: threads.iter().map(|_| Default::default()).collect(),
-        worker_id: match &setup.global.worker_id {
+        worker_id: match &global.worker_id {
             Some(id) => id.clone(),
             None => {
                 let generated = setup.env.get(b"HAPROXY_WORKER_ID");
@@ -443,7 +443,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         close_spread_end: Mutex::default(),
         cli_paused: AtomicBool::new(false),
         cli_stopped: AtomicBool::new(false),
-        cli_max_conn: AtomicU32::new(setup.global.stats.max_conn.max(0) as u32),
+        cli_max_conn: AtomicU32::new(global.stats.max_conn.max(0) as u32),
         released: Notify::new(),
         error_count: Default::default(),
         connections: Arc::new(AtomicU32::new(0)),
