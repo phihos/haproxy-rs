@@ -12,7 +12,8 @@ python3 -B .claude/skills/compare-logs/scripts/ring_load.py $R target/debug/hapr
 python3 -B .claude/skills/compare-logs/scripts/log_backend.py $R target/debug/haproxy 1 60  # server per message, state changes
 python3 -B .claude/skills/compare-logs/scripts/log_hash.py $R target/debug/haproxy 1 60     # what log-hash leaves of a message
 python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/haproxy 1 60  # profiles, log-steps, do-log
-python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py  # HTTP fetches in the format at the step accept
+python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py $R target/debug/haproxy 1 100   # lines before a transaction or stream
+python3 -B .claude/skills/compare-logs/scripts/every_fetch.py $R target/debug/haproxy session      # every fetch; also steps, uid
 ```
 
 ## What the reference does, and how to see it
@@ -46,7 +47,19 @@ python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py  # HTTP fetch
 - A server of a log backend is connected to whatever its state is, and the connection counts as a session of the server.
 - UDP receivers in one Python thread lose datagrams under load: compare line counts only at a few hundred requests.
 
+## What a line says depends on what exists when it is built
+
+- A session's line (`error-log-format`, a refused request) has no stream: C's fetches of one give nothing
+  (`!smp->strm`), those of the connection and the frontend answer. `every_fetch.py` is the way to see which; reading
+  the fetches one by one misses some.
+- The line of `log-steps accept` is built before `http_create_txn`: a fetch which looks for a message makes the
+  transaction. A format fetch there only has the response direction; a `unique-id-format` has the request one.
+- A frontend in `mode tcp` whose formats or rules need HTTP has a transaction from the start: `%ST` is -1.
+
 ## Traps of the scripts
+
+- A fixed port which another run holds is shared (`SO_REUSEPORT`) without a word: connections reach the other process
+  and the counters of yours stay 0. Pick random ports and check by binding without the option.
 
 - A client which closes a TCP connection before sending anything gets 1 s SYN retransmits against either binary: a
   connection rate measured that way says nothing. Wait for the server's close.

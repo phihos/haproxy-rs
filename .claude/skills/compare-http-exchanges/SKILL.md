@@ -165,6 +165,9 @@ What the reference does, where guessing goes wrong:
 - `silent-drop` as root puts the socket in repair mode, where every write fails: nothing shows on the wire, so look at
   `strace -f -e trace=setsockopt,sendmsg,close` of the reference. `rst-ttl 7` shows on loopback what
   happens to the connection afterwards. Under `strace`, `kill` ends strace and leaves haproxy: end it by its own name.
+- What the peer learns of a mute socket is in the kernel: data which was not acknowledged before the close is sent
+  again and answered with a reset. The reference sets `TCP_QUICKACK` before `TCP_REPAIR`; strace the other side for
+  `ECONNRESET` and when it comes.
 
 ## `mode haterm`
 
