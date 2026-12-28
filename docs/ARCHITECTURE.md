@@ -146,7 +146,7 @@ QUIC keys, so packet and header protection are in `hap-tls::quic`, with the Retr
 Errors are values; `unwrap`/`expect` only where an invariant next to it proves it. `unsafe` only in `hap-net` and
 the binary's process module, with a `SAFETY:` comment. Modules are named for what they do, not after C files. Cite
 the C function in a comment only where behaviour looks odd: `// C: http_msg_analyzer: ...`. Files above about 800
-lines should be split.
+lines should be split. A future that is rare where it is called is boxed there; a large one is made in place with `watched_in_place`.
 
 ## Phases
 
