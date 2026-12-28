@@ -1,5 +1,5 @@
 title = "CPU and memory of QUIC and HTTP/3, second part: from 1.65 times C to 1.2"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["quic-cpu"]
 touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-http/src/h3/", "crates/hap-net/src/udp.rs"]
