@@ -17,4 +17,6 @@ C has the producer write into the output buffer of the other side's multiplexer,
 5. CPU of HTTP/2, 1.44 times C's instructions: `BTreeMap<u32, H2s>` moves entries (400 a request), the future of a stream is copied.
 CPU per request and per MB must not rise (icount.py, bulk.py). One direction at a time, each its own commit. Before handing in sample_runtime.py with http1-exchange, http2, http3, fastcgi, spoe, filters.
 Finish this area: no further item is planned for it.
+compare-fastcgi random_cases.py 27686000 case 18 (`option get-values`): a body in one STDIN record of 16000 bytes in C, 11 + 15989 in ours.
+A filtered POST of 60,000 bytes takes 0.19 to 0.23 ms at p50, C 0.10 to 0.11 (2,000 bytes: 0.06 and 0.05): find how many reads, looks of the filters and writes each side makes for it (strace of both), and make as few as C.
 """
