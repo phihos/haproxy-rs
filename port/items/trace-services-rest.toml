@@ -19,4 +19,5 @@ Never tried: peers, ssl and acme traces under load, memory beside the reference.
 fcgi, left by trace-h2 (21 scripted cases, lines in C and ours): mux_fcgi.c 2691 81 and 65, 2757 126 and 78, 3659 40 and 15, 3667 19 and 16: passes of C's receive loop, or lines we miss? Look at one case. No developer lines yet.
 spop (compare-spoe): mux_spop.c 2072 356 in C and 456 in ours, 2067 "waiting AGENT HELLO frame to be sent" is missing, no developer lines, no sites for allocation, full ring and killed connection.
 h2: 5543 "proxy stopped, sending GOAWAY" is repeated by C on later reads; the line of the access log comes before or after the shut lines of the stream (cases_h2_abort): the header dumps of `advanced` and `complete`.
+A health check to a unix socket which is not there: SOCKERR in C, L4CON in ours (checks/). Found by h2-servers-tail.
 """

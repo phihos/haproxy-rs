@@ -16,4 +16,5 @@ Left by quic-cpu-rest: 63.3k instructions a request against 41.2k, 12.4M for a d
 6. `%U` of a request answered before its body was read: ours counts 5 bytes more in some runs (exchanges.py random 91003 case 26: PUT /deny 7310 in C, 7315 in ours; POST /redirect 1266 and 1271), before quic-cpu-rest too. C with itself does not differ by 5.
 What is sent and when stays as in C: exchanges.py random with three unused seeds, sample_runtime.py http3.
 Finish this area: no further item is planned for it.
+A QUIC connection to a server still being made is closed, not moved, when another thread claims it (quic/backend.rs; C's mux_quic has no takeover, backend.c 1394): compare what a stream sees.
 """

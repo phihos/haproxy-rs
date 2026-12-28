@@ -28,4 +28,12 @@ From the runtime sample of 28 December: h2frames.py cases_h2_random.py of compar
 Moved here from retry-details (do_l7_retry, stream/transfer/replay.rs and request.rs):
 A request with a body and `retry-on` of a status takes in what has arrived of the body before it goes out (`receive_arrived` in stream/transfer.rs), but not when the stream has filters: compare with C, with compression, a bandwidth limit and a Lua filter.
 HTTP/3 clients with `retry-on` were not compared. An HTTP/1 client which sends its head and the body right behind it in two writes is retried by one side and not by the other, by chance: find what C goes by.
+Left by h2-servers-tail (compare-http-exchanges, h2backend.py scripts, `log-format "%ST %tsc %B/%U te=%[term_events]"`):
+j. A reset after a whole response while the request still uploads (mux_h2.c 3660-3690, se_fl_set_error whether or not END_STREAM came): C logs `200 SD--`, ours `CL--` when the client stays quiet and `----` when it sends the rest. `Handle::in_error` leaves out `end_received` (users: stream/upstream.rs 239, transfer/response.rs 604); a `Gone` of send_body is ignored once the response is whole. Client: POST with content-length 10 and 3 bytes; server [REQ, 0.1, HEADERS 200 cl=10, DATA 10 ES, RST 0 or 8].
+k. `timeout client` on a half-closed tunnel: C sends END_STREAM to the server, still passes what it says, then closes; ours closes at once with RST_STREAM CANCEL, over HTTP/1 too (stream/tunnel.rs run(), `Activity::expired`). cases_h2b_tunnel_end.py `es-after-data` quiet.
+l. `%B` where the end of the response comes alone: C counts the byte of the block htx_set_eom adds (htx.h 932-948), 35 and 34.
+m. Short or bad trailers in a later read: `eresp` 1 and 2 in C, 0 and 1 in ours (stream.c 2078, mux_h2.c 8718): content-length 10, DATA of 2, 0.1 s, trailers.
+n. 103, then a reset 0.1 s later with `retry-on empty-response junk-response`: C closes the client's connection, ours leaves it open until its timeout (transfer/response.rs near 600). observe_random 9012 --only 80, 3317 --only 59.
+o. timeline.py seed 65071 case 4 (okchunk, option nolinger) differed once: repeat it first. sample_runtime.py seed 65071, http2 r001 and r023, every time.
+p. The size of decompressed chunks towards HTTP/2 servers was not compared.
 """
