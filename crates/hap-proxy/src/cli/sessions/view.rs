@@ -453,6 +453,15 @@ impl Source<'_> {
             transaction_flags |= 0x0008_0000;
         }
 
+        if front.later {
+            // TX_NOT_FIRST, SE_FL_NOT_FIRST
+            transaction_flags |= 0x0004_0000;
+            client.endpoint |= 0x1000;
+        }
+        // RCV_ONCE is for what has not come through TLS.
+        if front.tls && http {
+            client.flags &= !0x400;
+        }
         let mut server = End {
             state: doing.server_side as u8,
             // SC_FL_ISBACK

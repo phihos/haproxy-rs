@@ -602,6 +602,11 @@ impl<'a> Described<'a> {
             (true, Stage::Connecting) => 0x0010_0010,
             (true, _) if unfinished => 0x14010,
             (true, _) => 0x14110,
+        } | if !back && self.entry.identity.front.later {
+            // H1S_F_NOT_FIRST
+            0x80
+        } else {
+            0
         };
         // The mux has all of a request whose processing waits.
         let tarpit = view.stage == Stage::Tarpit;

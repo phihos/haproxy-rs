@@ -3,6 +3,7 @@
 //! C: stream.c: stream_process_counters, stream_update_time_stats and the end
 //! of process_stream; http_ana.c; backend.c: connect_server
 
+use crate::session::ClientMux;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -301,6 +302,7 @@ impl Stream<'_> {
             Protocol::H1
         };
         Front {
+            later: matches!(self.session.mux, ClientMux::H1(before) if before > 0),
             mux,
             tls: self.session.tls.is_some(),
             flags,

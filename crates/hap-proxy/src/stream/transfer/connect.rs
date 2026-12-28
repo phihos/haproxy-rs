@@ -283,6 +283,8 @@ pub(super) async fn connected<C: Client>(
             late,
         });
         stream.count_connection(true);
+        // It is connected already, not being connected.
+        stream.publish(Some(crate::stream::registry::ServerSide::Established));
         stream.observe(Observed::Connected);
         return Connected::To(upstream, true);
     }

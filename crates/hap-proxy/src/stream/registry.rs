@@ -52,6 +52,8 @@ pub(crate) enum Wait {
 /// What the client's connection and request are.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Front {
+    /// An HTTP/1 request which is not the first of its connection.
+    pub later: bool,
     pub mux: Mux,
     pub tls: bool,
     /// `HTTP_MSGF_*` of the request.
