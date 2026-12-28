@@ -55,6 +55,21 @@ another item), its syslog expectations fail, with the reference too. Run it alon
 
 ## Traces
 
+- **A source's lines** live in `crates/hap-proxy/src/trace/<source>.rs`; the callers only name what happened. What all
+  share is in `trace/mod.rs`, so a new source adds no plumbing: `Place` (source, level, event bits, `src/file.c:N`,
+  function name or `None`), `Context` (the ids which `lock` and `follow` compare), `say()` for a `TRACE()` whose
+  verbosity only decorates, `write()` where `clean` differs too. Both get `Shown` (verbosity, level).
+- **To add one**: its index in `source` (checked by `the_sources_are_where_they_say`), its name in `Traces::WRITTEN`
+  (`crates/hap-config/src/sections/traces.rs`; until then a `trace` statement starting it refuses the start) and in
+  `WRITTEN` of `scripts/traces.py`.
+- **A source which is off costs one load**: ask `shared.logs.trace.on(SOURCE)` before anything is formatted, cloned or
+  locked.
+- **Where to see them**: C's `TRACE_ENTER`, `TRACE_LEAVE` and `TRACE_POINT` are level `developer` and get the call's
+  arguments only if it has them. `-dt <source>:developer` on the reference shows the order; a source without
+  verbosities (`session`) refuses `verbosity clean`.
+- **Comparisons with traffic**: compare-checks, compare-peers and compare-tls-handshakes have a `traces.py`;
+  `ACME_TRACE=clean` in front of compare-acme's `run.py`.
+
 `scripts/traces.py` compares random `trace` commands, `traces` sections and `-dt` arguments, with their lines in
 rings and on standard error. About 150 cases in eight minutes a worker; give two workers two ports.
 

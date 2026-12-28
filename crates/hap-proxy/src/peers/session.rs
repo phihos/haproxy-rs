@@ -182,10 +182,22 @@ async fn hello(
     transport: &mut Transport,
     input: &mut Input,
 ) -> Result<Result<(usize, u32), i32>, bool> {
+    // What is wrong with a line, said before the status is sent.
+    let failed = |status: i32, at, message| {
+        let applet = of.applet.map(|a| Applet {
+            state: St::Exit,
+            st1: status as u32,
+            ..a
+        });
+        let events = event::IO | event::RX | event::PROTO_ERR;
+        Of { applet, ..of }.error(events, at, message);
+        Ok(Err(status))
+    };
     of.state(event::IO, "src/peers.c:3164", "get version line");
     let line = input.line(transport).await?;
     let Some(text) = line.strip_prefix(b"HAProxyS ") else {
-        return Ok(Err(wire::BAD_PROTOCOL));
+        let message = "protocol error: invalid version line";
+        return failed(wire::BAD_PROTOCOL, "src/peers.c:2979", message);
     };
     of.data(event::IO, "src/peers.c:2990", "version line received");
     let minor = match version(text) {
@@ -194,21 +206,27 @@ async fn hello(
         {
             minor
         }
-        _ => return Ok(Err(wire::BAD_VERSION)),
+        _ => {
+            let message = "protocol error: invalid version";
+            return failed(wire::BAD_VERSION, "src/peers.c:2986", message);
+        }
     };
     of.state(event::IO, "src/peers.c:3180", "get host line");
     if input.line(transport).await? != section.local_name {
-        return Ok(Err(wire::BAD_HOST));
+        let message = "protocol error: wrong host";
+        return failed(wire::BAD_HOST, "src/peers.c:3014", message);
     }
     of.data(event::IO, "src/peers.c:3018", "host line received");
     of.state(event::IO, "src/peers.c:3192", "get peer line");
     let line = input.line(transport).await?;
     let Some(space) = line.iter().position(|&c| c == b' ') else {
-        return Ok(Err(wire::BAD_PROTOCOL));
+        let message = "protocol error: invalid peer line";
+        return failed(wire::BAD_PROTOCOL, "src/peers.c:3047", message);
     };
     let name = &line[..space];
     let Some(at) = section.peers.iter().position(|p| p.name == name) else {
-        return Ok(Err(wire::BAD_PEER));
+        let message = "protocol error: unknown peer";
+        return failed(wire::BAD_PEER, "src/peers.c:3062", message);
     };
     {
         let state = section.state.lock();
