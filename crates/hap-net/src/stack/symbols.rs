@@ -175,6 +175,7 @@ const SCHEDULER: [&str; 3] = [
 /// The lines of a trace, the innermost first. The walk itself is left out,
 /// and, as C stops before its polling loop and scheduler, all that runs a
 /// task or waits for one.
+/// A stripped program has no names to tell these by: then all calls are shown.
 pub fn describe(addresses: &[u64]) -> Vec<Frame> {
     // A return address may be the first of the next function.
     let symbol_of =
@@ -196,7 +197,7 @@ pub fn describe(addresses: &[u64]) -> Vec<Frame> {
     for (at, &address) in addresses.iter().enumerate().skip(skip) {
         let symbol = symbol_of(at, address);
         let scheduler = SCHEDULER.iter().any(|s| symbol.contains(s));
-        if own && (scheduler || symbol.starts_with("main+")) {
+        if own && scheduler {
             break;
         }
         own |= !scheduler && !symbol.contains("tokio::");
