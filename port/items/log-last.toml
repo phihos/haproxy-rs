@@ -1,0 +1,15 @@
+title = "Log backends with log-hash, log-forward: the last differences"
+status = "ready"
+priority = 7
+depends_on = ["log-backends"]
+touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/ring/"]
+subsystems = []
+upstream = ["src/log.c: process_send_log(), _process_send_log_final(), the log-hash of a backend", "src/sample.c: the converters' buffers"]
+vtc = []
+details = """
+From the runtime sample of 28 December, evening, every time (scripts of compare-logs):
+1. log_backend.py seed 40274100, `udp log-hash`: `balance log-hash 'sha1,hex,bytes(0,4)'` over UDP with format raw. C sends `C00DD37AD2` in place of the message `bb ccc 42`: the converters write into the buffer which holds the message, or the message is taken from where they wrote. Find which converters and chains do it, with which formats, lengths and transports, from the source, and do the same.
+2. log_forward.py seed 40274000 case 40274005: a stream listener and datagram listeners with two targets (`format priority` local0 len 65000; len 80 `format rfc5424`): the lists of what arrives differ.
+Then ten unused seeds of each script of compare-logs against C and C against itself: sort what differs by cause and settle it.
+Finish this area: no further item is planned for it.
+"""
