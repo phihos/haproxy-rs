@@ -551,7 +551,7 @@ impl<'a> Described<'a> {
             (view.stage, back),
             (Stage::Internal(Role::Syslog | Role::PeerIn), true)
                 | (Stage::Internal(Role::Sink), false)
-        );
+        ) || !back && self.frontend() == b"<HTTPCLIENT>";
         let read_by = match unread {
             true => "?".to_owned(),
             false => left(end.rto),
@@ -718,6 +718,7 @@ impl<'a> Described<'a> {
     fn applet(&self, out: &mut Vec<u8>, view: &View) {
         let (name, state) = match view.stage {
             Stage::Cli => ("<CLI>", "st0=12 st1=4"),
+            _ if self.frontend() == b"<HTTPCLIENT>" => ("<HTTPCLIENT>", "st0=2 st1=0"),
             Stage::Internal(Role::Syslog) => ("<SYSLOG>", "st0=0 st1=0"),
             Stage::Internal(Role::PeerIn) => ("<PEER>", "st0=7 st1=0"),
             Stage::Internal(Role::PeerOut) => ("<PEER>", "st0=6 st1=0"),
@@ -725,10 +726,10 @@ impl<'a> Described<'a> {
             _ => ("<SERVICE>", "st0=0 st1=0"),
         };
         // The applet is on the side which has no connection.
-        let app = u8::from(!matches!(
-            view.stage,
-            Stage::Internal(Role::PeerOut | Role::Sink)
-        ));
+        let app = u8::from(
+            !matches!(view.stage, Stage::Internal(Role::PeerOut | Role::Sink))
+                && self.frontend() != b"<HTTPCLIENT>",
+        );
         let _ = write_to(
             out,
             format_args!(
@@ -994,7 +995,13 @@ impl<'a> Described<'a> {
                     view.status,
                     view.request_state,
                     view.response_state,
-                    identity.front.flags,
+                    // HTTP_MSGF_XFER_LEN, which its own requests have.
+                    identity.front.flags
+                        | if self.frontend() == b"<HTTPCLIENT>" {
+                            0x4
+                        } else {
+                            0
+                        },
                     self.doing.response_flags,
                 ),
             );

@@ -140,6 +140,9 @@ pub(crate) struct Doing {
     pub wait_until: Option<Instant>,
     /// Milliseconds after `begun` at which the server was there.
     pub connected_at: u32,
+    /// `ioto` of the client's and the server's side, 0 while they are the
+    /// proxy's.
+    pub limits: [u32; 2],
     /// Bytes of the request and of the response, as far as they are known.
     pub bytes: [u64; 2],
     pub server_mux: Mux,

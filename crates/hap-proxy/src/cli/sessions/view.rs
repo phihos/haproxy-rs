@@ -397,11 +397,14 @@ impl Source<'_> {
             Stage::Service | Stage::Before | Stage::Internal(_) => {}
         }
 
+        let own = |at: usize, proxy| Some(doing.limits[at]).filter(|&ms| ms != 0).unwrap_or(proxy);
         let client_limit = match stage {
             Stage::Cli => self.cli_timeout,
-            _ => self.frontend.timeouts.client,
+            _ => own(0, self.frontend.timeouts.client),
         };
-        let server_limit = self.backend.timeouts.server;
+        let server_limit = own(1, self.backend.timeouts.server);
+        // The client of `core.httpclient` is an applet.
+        let applet = self.frontend.name == b"<HTTPCLIENT>";
         let mut client = End {
             state: ServerSide::Established as u8,
             kind: Kind::Connection(front.mux),
@@ -441,6 +444,14 @@ impl Source<'_> {
             }
         }
         client.rto = read;
+        if applet {
+            // SC_FL_INDEP_STR
+            client.kind = Kind::Applet;
+            client.flags |= 0x40;
+            client.endpoint = 0x5000_4042;
+            (client.sub, client.ioto, client.rex) = (0, 0, None);
+            transaction_flags |= 0x0008_0000;
+        }
 
         let mut server = End {
             state: doing.server_side as u8,
@@ -493,6 +504,9 @@ impl Source<'_> {
                     }
                 }
             }
+        }
+        if applet && server.state != 0 {
+            server.flags |= 0x48;
         }
         if established && stage != Stage::Cli {
             server.state = ServerSide::Established as u8;

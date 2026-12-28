@@ -599,6 +599,12 @@ impl<'a> Stream<'a> {
         doing.status = (self.status != 0).then_some(self.status);
         doing.bytes[0] = self.record.bytes_in;
         doing.reused = self.record.reused;
+        let backend = &self.shared.proxies[self.backend].timeouts;
+        doing.limits = [
+            hap_config::proxy::http_rules::TimeoutKind::Client,
+            hap_config::proxy::http_rules::TimeoutKind::Server,
+        ]
+            .map(|kind| u32::try_from(self.timeouts.current(kind, backend)).unwrap_or(0));
         if self.status != 0 {
             let line = self.response.status_line();
             if let Some(line) = line {
