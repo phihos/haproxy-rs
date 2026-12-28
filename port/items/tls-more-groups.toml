@@ -1,0 +1,24 @@
+title = "The TLS groups which OpenSSL has and ours does not"
+status = "ready"
+priority = 7
+depends_on = ["tls-algorithms-rest"]
+touches = ["crates/hap-tls/src/crypto/", "crates/hap-tls/src/algorithms/", "crates/hap-tls/src/connection.rs", "crates/hap-tls/Cargo.toml"]
+subsystems = []
+upstream = ["src/ssl_sock.c: ssl_sock_prepare_ctx(), curves", "OpenSSL 3.5: providers/common/capabilities.c, ssl/t1_lib.c"]
+vtc = []
+details = """
+`curves MLKEM1024` refuses the start ('curves with no group that rustls has' is not served yet); C serves it. The test
+reg-tests/quic/init_cwnd_short_pkt.vtc needs it (the gates leave it out: run it with .claude/skills/catch-up/left_out_tests.py). rustls takes
+key exchanges from its provider (crypto/curves.rs and crypto/dhe.rs show how), so what is missing is ours to add.
+1. MLKEM512, MLKEM768, MLKEM1024 and the hybrids SecP256r1MLKEM768 and SecP384r1MLKEM1024, for TLS 1.3 and QUIC, on bind and server lines.
+The secret is computed by a published crate only (docs/ARCHITECTURE.md, Cryptography): `ml-kem` of RustCrypto is the first to look at. It
+has to be pure Rust, released (no pre-release), maintained, constant time and without an advisory for this use; name what you checked.
+2. X448, on the same conditions; if only pre-releases exist, leave it out and say so. The list of groups a client offers by default has X448
+in C, so say what a ClientHello of ours looks like then.
+3. The order of the groups, the key shares offered, HelloRetryRequest, security levels, `ssl_fc_curve`/`ssl_bc_curve`, `tune.ssl` and
+`ssl-default-bind-curves`: compare with C by compare-tls-lists and compare-tls-handshakes, with s_client and s_server of the reference's OpenSSL
+as the other side, and between ours and C both ways. A wrong key share of a peer gives the alert C sends.
+4. init_cwnd_short_pkt.vtc passes, 20 of 20; if it does not for a reason in hap-quic, report it, do not change it there.
+5. Which of the other groups of that OpenSSL (brainpoolP512r1, P-224 in TLS 1.2, ...) have a crate on the same conditions; add those which do.
+Handshakes per second with the groups that exist already must not change.
+"""
