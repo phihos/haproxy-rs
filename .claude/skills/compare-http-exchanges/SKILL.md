@@ -211,6 +211,11 @@ What the reference does, where guessing goes wrong:
   reused connection a silent end of the client's. GOAWAY with 0 leaves the streams waiting.
 - Checks: a `http-check connect` step ignores `check-proto` unless it says `default`.
 
+`h2bconns.py HAPROXY [name-part]` counts the server connections made under concurrent streams and what each carried,
+per client kind, `http-reuse` mode and server limit; `G="maxconn 30"` puts the proxy under descriptor pressure, where
+idle connections are killed and refused. The counts hold still in the reference (run it twice), the shares of the
+refilled (`h2-roll`) cases do not.
+
 ## Load balancing
 
 `balance.py ROUNDS SEED [mode...]` has a mode per algorithm: random server lines, `hash-type`, `allbackups`, thread

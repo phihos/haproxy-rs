@@ -342,6 +342,10 @@ impl Server {
                 return;
             }
             state.listed = Listed::Session;
+            // One which others may have had goes to the end of the list.
+            if let Some(lease) = state.lease.as_mut().filter(|l| !l.private) {
+                lease.order = idle::next_order();
+            }
         }
         self.unavailable();
         *self.owner.borrow_mut() = owner.weak();
@@ -378,6 +382,13 @@ impl Server {
             .listing()
             .and_then(|s| s.lease.as_ref())
             .is_some_and(|l| l.private)
+    }
+
+    /// Its place on the list of a session.
+    pub(crate) fn order(&self) -> u64 {
+        let conn = self.conn().borrow();
+        let lease = conn.listing().and_then(|s| s.lease.as_ref());
+        lease.map_or(0, |l| l.order)
     }
 
     /// Takes it off the list of those with room.

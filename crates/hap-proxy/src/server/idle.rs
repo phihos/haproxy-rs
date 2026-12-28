@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -58,18 +58,36 @@ pub struct Place {
 
 /// Counts a connection among the descriptors of the process, as long as it is
 /// open.
-struct Open(Arc<Shared>);
+struct Open {
+    shared: Arc<Shared>,
+    /// The descriptor has been given up already.
+    released: AtomicBool,
+}
 
 impl Open {
-    fn new(shared: &Arc<Shared>) -> Open {
+    fn new(shared: &Arc<Shared>) -> Arc<Open> {
         shared.server_connections.fetch_add(1, Ordering::Relaxed);
-        Open(shared.clone())
+        Arc::new(Open {
+            shared: shared.clone(),
+            released: AtomicBool::new(false),
+        })
+    }
+
+    /// Counts the connection no longer, which one that is to be closed is at
+    /// once: in C `conn_free` has closed it when the next one is looked for,
+    /// here only its task does, when it gets its turn.
+    fn release(&self) {
+        if !self.released.swap(true, Ordering::Relaxed) {
+            self.shared
+                .server_connections
+                .fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
 impl Drop for Open {
     fn drop(&mut self) {
-        self.0.server_connections.fetch_sub(1, Ordering::Relaxed);
+        self.release();
     }
 }
 
@@ -117,8 +135,18 @@ pub struct Lease {
     /// The server's side has made it ([`crate::rhttp`]): it is kept beyond
     /// those which may be needed (`conn_is_reverse`).
     pub reversed: bool,
-    _open: Open,
+    open: Arc<Open>,
     used: Option<Used>,
+    /// Where it stands among the connections of a session (`sess_el`): by the
+    /// age of its place there, which a connection of the session's own keeps
+    /// while it is used.
+    pub order: u64,
+}
+
+/// The next place at the end of a session's connections.
+pub(crate) fn next_order() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Lease {
@@ -138,8 +166,9 @@ impl Lease {
             served: false,
             bound: false,
             reversed: false,
-            _open: Open::new(shared),
+            open: Open::new(shared),
             used: None,
+            order: next_order(),
         };
         lease.used = Some(count_use(shared, place));
         if private {
@@ -149,9 +178,10 @@ impl Lease {
     }
 
     /// The connection is to be closed: it no longer counts among those in
-    /// use, whenever it is gone (`srv_release_conn`).
+    /// use, whenever it is gone (`srv_release_conn`), nor its descriptor.
     pub fn discard(&mut self) {
         self.used = None;
+        self.open.release();
     }
 
     /// The connection becomes the session's own (`conn_set_private`).
@@ -225,6 +255,8 @@ struct Entry {
     key: Key,
     /// Only its own thread may take it.
     bound: bool,
+    /// The count of its descriptor; `None` in the tests of the lists.
+    open: Option<Arc<Open>>,
     /// Dropping it closes the connection.
     claim: oneshot::Sender<Claim>,
 }
@@ -364,6 +396,15 @@ impl Lists {
             }
         }
         self.threads[thread].shares()
+    }
+}
+
+impl Entry {
+    /// Its connection is to be closed.
+    fn gone(self) {
+        if let Some(open) = &self.open {
+            open.release();
+        }
     }
 }
 
@@ -553,6 +594,7 @@ struct Own {
     place: Place,
     thread: usize,
     id: u64,
+    order: u64,
 }
 
 /// The idle connections of a session, which end with it. The streams of a
@@ -571,6 +613,11 @@ pub struct Owned {
 impl Owned {
     pub fn forget_busy(&mut self, id: u64) {
         self.busy.retain(|s| s.id != id);
+    }
+
+    fn list(&mut self, own: Own) {
+        let at = self.connections.partition_point(|o| o.order <= own.order);
+        self.connections.insert(at, own);
     }
 
     /// Drops the names of those the server has closed.
@@ -604,15 +651,39 @@ impl Private {
         self.0.borrow_mut().busy.push(server);
     }
 
+    /// Whether a connection without streams for `place` and `key` stands
+    /// before the place `order` on the session's list.
+    fn idle_before(&self, place: Place, key: &Key, order: u64) -> bool {
+        let owned = self.0.borrow();
+        let Some(shared) = &owned.shared else {
+            return false;
+        };
+        owned
+            .connections
+            .iter()
+            .take_while(|own| own.order < order)
+            .filter(|own| own.place == place)
+            .any(|own| {
+                let lists = pool(shared, place).lists.lock();
+                lists.threads.get(own.thread).is_some_and(|t| {
+                    t.entries.iter().any(|e| e.id == own.id && e.key == *key)
+                })
+            })
+    }
+
     /// The session's own connection with room for `place` and `key`
     /// (`session_get_conn`).
     pub fn multiplexed(&self, place: Place, key: &Key) -> Option<Rc<Server>> {
-        self.0
+        let (order, server) = self
+            .0
             .borrow()
             .busy
             .iter()
-            .find(|s| s.fits(place, key) && s.room() > 0 && !s.is_connecting())
-            .cloned()
+            .filter(|s| s.fits(place, key) && s.room() > 0 && !s.is_connecting())
+            .map(|s| (s.order(), s.clone()))
+            .min_by_key(|&(order, _)| order)?;
+        // [`Private::take`] has the one which stands before it.
+        (!self.idle_before(place, key, order)).then_some(server)
     }
 
     /// Lists an idle connection of a multiplexer as the session's, unless it
@@ -633,10 +704,11 @@ impl Private {
         }
         let place = lease.place;
         let waiting = add(shared, thread, Kind::Private, lease);
-        owned.connections.push(Own {
+        owned.list(Own {
             place,
             thread: thread.index,
             id: waiting.1,
+            order: lease.order,
         });
         Some(waiting)
     }
@@ -718,12 +790,14 @@ impl Private {
         }
         let place = lease.place;
         let mut lease = lease;
+        let order = lease.order;
         let (claim, id) = add(shared, thread, Kind::Private, &mut lease);
         hold_task(shared, thread, id, transport, lease, claim);
-        owned.connections.push(Own {
+        owned.list(Own {
             place,
             thread: thread.index,
             id,
+            order,
         });
     }
 }
@@ -872,6 +946,7 @@ fn add(shared: &Arc<Shared>, thread: ThreadInfo, kind: Kind, lease: &mut Lease) 
             kind,
             key: lease.key.clone(),
             bound: lease.bound,
+            open: Some(lease.open.clone()),
             claim: sender,
         };
         let slot = lists.thread(thread);
@@ -945,7 +1020,8 @@ pub fn relieve(shared: &Shared, place: Place, thread: ThreadInfo) {
         return;
     }
     let mut lists = pool(shared, place).lists.lock();
-    if lists.oldest(thread.index).is_some() {
+    if let Some(killed) = lists.oldest(thread.index) {
+        killed.gone();
         return;
     }
     let count = lists.threads.len();
@@ -956,7 +1032,8 @@ pub fn relieve(shared: &Shared, place: Place, thread: ThreadInfo) {
         1
     };
     for other in others.take(take) {
-        if lists.oldest(other).is_some() {
+        if let Some(killed) = lists.oldest(other) {
+            killed.gone();
             return;
         }
     }
@@ -1000,6 +1077,7 @@ mod tests {
                     kind,
                     key: key(),
                     bound: false,
+                    open: None,
                     claim,
                 });
         }
