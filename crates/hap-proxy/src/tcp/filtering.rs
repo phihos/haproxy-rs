@@ -297,6 +297,8 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
     let mut over = [false; 2];
     loop {
         let mut again = false;
+        // Some of the response has been written, behind which its filters are asked before more is read.
+        let mut wrote = false;
         for (at, direction) in directions.into_iter().enumerate() {
             let side = pipe_side(direction);
             let Some(pipe) = &stream.pipe else {
@@ -320,6 +322,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
                 }
                 // What goes out at once makes room.
                 again = true;
+                wrote |= at == 1 && stream.pipe.as_mut().is_some_and(|pipe| pipe.sync_send(side));
             }
             let Some(pipe) = &stream.pipe else {
                 return;
@@ -360,7 +363,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
             return;
         };
         // The end of the response has woken the request, which looks before anything more is read.
-        if wakes.once[0] && !over[0] && chain.filters_data(Direction::Request) {
+        if wrote || (wakes.once[0] && !over[0] && chain.filters_data(Direction::Request)) {
             continue;
         }
         if pipe.finished() {

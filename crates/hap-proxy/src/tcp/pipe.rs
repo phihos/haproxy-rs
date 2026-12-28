@@ -405,7 +405,7 @@ impl Pipe {
             Side::Client => self.request_held || !(self.connected() || self.served),
             Side::Server => self.response_held,
         };
-        if held || self.reserved[side as usize] {
+        if held || self.reserved[side as usize] || self.filtered[side as usize] {
             // What filters have forwarded and is not yet written no longer needs room kept free for rewriting it
             // (`channel_recv_limit`).
             let passed = match self.filtered[side as usize] {
@@ -851,6 +851,16 @@ impl Pipe {
                 Err(_) => self.error(side),
             }
         }
+    }
+
+    /// Writes at once to the other side what of `side` may go, without reading, as a stream does before it
+    /// looks again (`sc_sync_send`). Says whether anything went.
+    pub fn sync_send(&mut self, side: Side) -> bool {
+        let before = self.written(side.other());
+        let mut cx = Context::from_waker(Waker::noop());
+        self.poll_forward(side.other(), &mut cx);
+        self.settle();
+        self.written(side.other()) != before
     }
 
     /// Writes to `side` what the other one has sent.
