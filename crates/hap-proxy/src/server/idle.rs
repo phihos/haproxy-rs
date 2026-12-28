@@ -11,8 +11,8 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use std::time::Duration;
 
 use hap_core::addr::Address;
@@ -665,9 +665,10 @@ impl Private {
             .filter(|own| own.place == place)
             .any(|own| {
                 let lists = pool(shared, place).lists.lock();
-                lists.threads.get(own.thread).is_some_and(|t| {
-                    t.entries.iter().any(|e| e.id == own.id && e.key == *key)
-                })
+                lists
+                    .threads
+                    .get(own.thread)
+                    .is_some_and(|t| t.entries.iter().any(|e| e.id == own.id && e.key == *key))
             })
     }
 

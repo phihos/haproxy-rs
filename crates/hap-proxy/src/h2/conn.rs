@@ -907,7 +907,10 @@ impl Conn {
         let clean = self.config.back
             && !failed
             && !self.broken
-            && self.server.as_ref().is_some_and(|s| s.closed && !s.unconnected);
+            && self
+                .server
+                .as_ref()
+                .is_some_and(|s| s.closed && !s.unconnected);
         for sid in sids {
             if clean
                 && let Some(stream) = self.streams.get_mut(&sid)
