@@ -71,6 +71,10 @@ pub fn server_named(shared: &Shared, backend: usize, name: &[u8]) -> Option<usiz
         return known.get(name).copied();
     }
     let (at, _) = servers.live().find(|(_, s)| s.name == name)?;
+    // Names of servers which have gone are not kept for ever.
+    if known.len() > 2 * servers.len() {
+        known.clear();
+    }
     known.insert(name.to_vec(), at);
     Some(at)
 }
