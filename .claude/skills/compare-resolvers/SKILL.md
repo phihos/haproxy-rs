@@ -81,7 +81,12 @@ internal HTTP client proxy while it cannot be made, so its complaints repeat.
 - A `nameserver tcp@` line is a `server` line of an anonymous proxy of the
   section. A TLV of `send-proxy-v2` (`set-proxy-v2-tlv-fmt(0xe1) %[...]`) shows
   what a fetch or alias gives there, which `nsline.py --add` prints. Ours takes
-  only the fetches listed in `sections/resolvers.rs`.
+  the fetches whose value is the reference's (`sections/resolvers.rs`).
+- To compare many fetches at once, give one line a TLV each (ids 1 to 40),
+  write it as `<%[name]>` so that an empty value still shows, and decode the
+  header a listener on the address receives. `haproxy -c -dKsmp -f CFG` lists
+  the fetches with their arguments. A batch whose header does not arrive is
+  taken again one fetch at a time.
 - C puts queries on a session only once the handshake is done, so a failing
   handshake keeps them and the session connects again every second, while a
   failing plain session has sent them and goes. A refused connect shows as two
