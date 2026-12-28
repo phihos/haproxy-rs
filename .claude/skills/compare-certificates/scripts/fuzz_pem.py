@@ -3,7 +3,7 @@
 fuzz_pem.py REPO REFERENCE START COUNT [--as POSITION] [--work DIR] [--keep N] [--only N,N]
 
 Without --as each case is a server's `crt` or `ca-file`. POSITION is one of server, server-ca, bind, bind-ca, crl,
-sign (`ca-sign-file`), dh (`ssl-dh-param-file`), crt-dh (DH parameters inside a `crt`) and key (the `.key` file beside a certificate). Differences are sorted into
+sign (`ca-sign-file`), dh (`ssl-dh-param-file`), crt-dh (DH parameters inside a `crt`) and key (the `.key` file beside a certificate). `--seed FILE` damages those files (new key or certificate types) in place of the testdata ones. Differences are sorted into
 those where only one binary takes the file, another exit status, and other text. The files of differing cases stay in
 DIR (default /tmp/fuzz-pem), one directory per case."""
 import argparse, random, re, shutil, subprocess, sys
@@ -18,6 +18,7 @@ p.add_argument('count', type=int)
 p.add_argument('--as', dest='position', choices=['server', 'server-ca', 'bind', 'bind-ca', 'crl', 'sign', 'dh', 'crt-dh', 'key'])
 p.add_argument('--work', type=Path, default=Path('/tmp/fuzz-pem'))
 p.add_argument('--keep', type=int)
+p.add_argument('--seed', action='append', type=Path, help='damage these files in place of the built-in ones (repeatable)')
 p.add_argument('--only', help='case numbers, comma separated, in place of the range')
 args = p.parse_args()
 repo, reference, work = args.repo.resolve(), args.reference.resolve(), args.work.resolve()
@@ -26,6 +27,8 @@ read = lambda *names: b''.join((data / n).read_bytes() for n in names)
 SEEDS = [read('leaf.crt', 'leaf.key'), read('leaf.key', 'leaf.crt', 'ca.crt'), read('rsa.crt', 'rsa.key'),
          read('ca.crt', 'crl.pem'), read('crl.pem'), read('ca.crt'), read('rsa.crt', 'rsa.traditional.key'),
          read('rsa.crt', 'rsa.encrypted.key'), read('ed.crt', 'ed.key'), read('p384.crt', 'p384.key')]
+if args.seed:
+    SEEDS = [f.read_bytes() for f in args.seed]
 KINDS = [b'CERTIFICATE', b'X509 CRL', b'PRIVATE KEY', b'RSA PRIVATE KEY', b'DH PARAMETERS', b'TRUSTED CERTIFICATE',
          b'X509 CERTIFICATE', b'EC PRIVATE KEY', b'ENCRYPTED PRIVATE KEY', b'FOO']
 BODIES = [b'MIIB', b'MAMCAQA=', b'aGVsbG8=', b'MA==', b'MIA=']

@@ -129,3 +129,12 @@ write them: put `chroot /` into the configuration and end it with SIGUSR1.
 - The reference never returns from `-c` for `crt /dev/zero`, nor for a second key that the cached pass phrase does not
   open, nor for an unknown `crt-list` word after a warning. Always run it under `timeout`.
 - Run `run.sh`-style loops with `${PIPESTATUS[0]}`: a filter after haproxy hides the exit code.
+
+## ML-DSA keys and certificates
+
+`/usr/bin/openssl` (3.0) knows no ML-DSA, and no 3.5 command is built. Keys and certificates come from a throwaway C
+program outside the tree, linked with `../upstream/openssl-3.5.10/lib*/libssl.a` and `libcrypto.a`:
+`EVP_PKEY_Q_keygen(NULL, NULL, "ML-DSA-65")`, then `X509_sign(x, key, NULL)`. The same program as `s_server` or
+`s_client` is the peer. OpenSSL writes the private key as `both` (seed and expanded key); the other forms of its
+`ml_dsa_codecs.c` table are made by rewriting the `privateKey` OCTET STRING. Damage them with
+`fuzz_pem.py ... --as bind --seed a.pem --seed b.pem`.
