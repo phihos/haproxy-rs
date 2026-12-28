@@ -722,6 +722,10 @@ A test that sends two requests to one `rxreq; txresp; rxreq` server needs the se
   does not balance accepted connections over threads as C does, and does not serve `bind ... shards`.
 - A connection whose next request is there when the last one ends never yields in a tokio task. Anything which holds
   the thread for milliseconds per request needs a `yield_now` after it (`Session::held_thread`).
+- `yield_now()` has the poller asked only if nothing else wakes the task meanwhile; one woken during the same poll
+  runs again at once. Where a read behind a full one must find what has come, await `spawn_local(yield_now())`
+  (`poller_asked` in `stream/filtering.rs`), never a `sleep`, which costs a millisecond or more.
+- Killing the `strace` around a haproxy leaves haproxy running: look with `pgrep -af` after such a run.
 
 ## Differences that are not yours
 
