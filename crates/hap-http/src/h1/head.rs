@@ -151,16 +151,22 @@ impl Head {
             }
         }
 
-        // Browsers send a dozen: a table which starts at four moves twice.
-        if self.fields.capacity() == 0 {
-            self.fields.reserve_exact(16);
-        }
+        self.expect_fields();
         self.fields.push(RawField {
             name: Text::from(&buf[name]),
             value: Text::from(&buf[value.clone()]),
             at: value.start,
         });
         Ok(())
+    }
+
+    /// Room for the headers of a browser at once: a table which starts at
+    /// four moves twice. No more than `malloc` keeps at hand for each thread.
+    fn expect_fields(&mut self) {
+        const AT_HAND: usize = 1024;
+        if self.fields.capacity() == 0 {
+            self.fields.reserve_exact(AT_HAND / size_of::<RawField>());
+        }
     }
 
     pub fn end_of_headers(&self, ctx: &Context, position: usize) -> Result<(), Invalid> {
@@ -344,10 +350,7 @@ impl Head {
                 _ => authority,
             };
             self.host = Some(self.fields.len());
-            // Browsers send a dozen: a table which starts at four moves twice.
-            if self.fields.capacity() == 0 {
-                self.fields.reserve_exact(16);
-            }
+            self.expect_fields();
             self.fields.push(RawField {
                 name: Text::from(b"host"),
                 value: Text::from(value),

@@ -120,7 +120,10 @@ fn is_empty_body(ctx: &Context) -> bool {
 fn add_headers(out: &mut Message, fields: &mut [super::head::RawField]) -> Result<(), Refused> {
     // Room for the headers, what ends them and the few which rules and the body
     // add: the table is not moved again and again as they come.
-    out.expect_blocks(fields.len() + 4);
+    // Where the first four hold them there is nothing to move.
+    if fields.len() > 2 {
+        out.expect_blocks(fields.len() + 4);
+    }
     for f in fields {
         let mut name = std::mem::take(&mut f.name);
         name.make_ascii_lowercase();
