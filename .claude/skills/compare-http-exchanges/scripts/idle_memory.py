@@ -5,7 +5,7 @@
 
 h1, h2 (`proto h2`), tls1, tls2 (ALPN): each client sends one request, reads the answer and stays. `active`: HTTP/1
 clients whose request reaches a server which never answers, so that every stream and server connection is held.
-`h1-new`: connections which have sent nothing. One process for each kind, one thread. Memory is stable to about 0.1 kB
+`h1-new`: connections which have sent nothing; `h1-part`: a part of a request. One process for each kind, one thread. Memory is stable to about 0.1 kB
 at 2000 connections; run reference and ours side by side."""
 import os, resource, selectors, socket, ssl, subprocess, sys, tempfile, threading, time
 
@@ -61,7 +61,9 @@ def connect(kind, port):
         context.verify_mode = ssl.CERT_NONE
         context.set_alpn_protocols(["h2" if kind == "tls2" else "http/1.1"])
         s = context.wrap_socket(s)
-    if kind == "h1-new":
+    if kind in ("h1-new", "h1-part"):
+        if kind == "h1-part":
+            s.sendall(REQUEST[:9])
         return s
     if kind in ("h2", "tls2"):
         s.sendall(PREFACE + settings() + headers(1, method="GET", path="/"))
@@ -125,7 +127,7 @@ def measure(binary, kind, count):
 
 if __name__ == "__main__":
     binary = sys.argv[1]
-    kinds = (sys.argv[2] if len(sys.argv) > 2 else "h1-new,h1,h2,tls1,tls2,active").split(",")
+    kinds = (sys.argv[2] if len(sys.argv) > 2 else "h1-new,h1-part,h1,h2,tls1,tls2,active").split(",")
     count = int(sys.argv[3]) if len(sys.argv) > 3 else 2000
     for kind in kinds:
         print("%-7s %6.1f kB" % (kind, measure(binary, kind, count)), flush=True)
