@@ -196,7 +196,7 @@ the library's answers:
   Millions of pairs a minute; run it (all modes) after a change to `backtrack/`. `diff.py` had found none of the five
   differences it found in one hour.
 - `Regex` tries the matcher which goes back first and asks the linear one only past `backtrack::budget()`. To compare
-  the linear way too, build a second harness with `budget()` answering 0.
+  the linear way too, build a second harness with `budget()` answering 0 and `WARM` 0.
 - The library keeps the frame memory of the last search, so under a small `(*LIMIT_HEAP)` use new match data for
   each call, or the answer depends on what ran before.
 - `scripts/regex/ucd.py DIR` rewrites `regex/ucd.rs`: where the library's Unicode tables differ from those of
