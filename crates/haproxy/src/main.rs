@@ -394,9 +394,9 @@ fn finish(
         );
         return 1;
     }
-    global.thread_groups = threads::groups(&layout);
-    // C's `nbtgroups`, which `thread-group` lines do not raise: what names a
-    // group beyond it is refused, and no listener counts its threads.
+    // As many as C's `nbtgroups`, which `thread-group` lines do not raise: what
+    // names a group beyond it is refused, and no listener counts its threads.
+    global.thread_groups = threads.ranges(&layout);
     global
         .thread_groups
         .resize_with(threads.groups, || ThreadGroup { base: 0, count: 0 });

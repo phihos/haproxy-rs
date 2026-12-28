@@ -91,7 +91,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use hap_config::bind::Member;
-use hap_config::bind::ThreadGroup;
 use hap_config::diag::StartupLog;
 use hap_config::env::Environment;
 use hap_config::global::Global;
@@ -523,28 +522,16 @@ fn accepting_threads(
         }
         Owner::Peers { section, bind } => &shared.peers.sections[section].binds[bind],
     };
-    let bases: Vec<usize> = (0..=threads.iter().map(|t| t.group).max().unwrap_or(0))
-        .map(|group| {
-            // The groups are not in the order of their threads where
-            // `thread-group` lines assign them.
-            let own = threads.iter().filter(|t| t.group == group);
-            own.map(|t| t.index).min().unwrap_or(0)
-        })
-        .collect();
-    let groups: Vec<ThreadGroup> = bases
-        .iter()
-        .enumerate()
-        .map(|(group, &base)| ThreadGroup {
-            base: base as u32,
-            count: threads.iter().filter(|t| t.group == group).count() as u32,
-        })
-        .collect();
+    let groups = &shared.global.thread_groups;
     // The configuration's checks have refused a set which names no thread there is.
-    let resolved = line.threads.resolve(&groups).ok();
+    let resolved = line.threads.resolve(groups).ok();
     threads
         .iter()
         .map(|thread| {
-            let number = thread.index - bases[thread.group];
+            let base = groups
+                .get(thread.group)
+                .map_or(0, |group| group.base as usize);
+            let number = thread.index.saturating_sub(base);
             if let Some(member) = member {
                 return member.group == thread.group
                     && number < 64

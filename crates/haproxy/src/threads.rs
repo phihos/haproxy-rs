@@ -293,6 +293,26 @@ pub fn groups(layout: &[(usize, usize)]) -> Vec<ThreadGroup> {
 }
 
 impl Threads {
+    /// What each group holds. A `thread-group` line keeps its numbers where a
+    /// later one took its threads: the group then has threads which are not
+    /// its own, and a listener of it which nothing polls.
+    pub fn ranges(&self, layout: &[(usize, usize)]) -> Vec<ThreadGroup> {
+        let mut found = groups(layout);
+        if !self.sizes.is_empty() {
+            return found;
+        }
+        found.resize_with(self.groups, || ThreadGroup { base: 0, count: 0 });
+        for (group, line) in found.iter_mut().zip(self.assignments.groups) {
+            if line.count != 0 {
+                group.base = line.base;
+                group.count = line
+                    .count
+                    .min((self.count as u32).saturating_sub(line.base));
+            }
+        }
+        found
+    }
+
     /// `thread_map_to_groups()`: the (group, thread of the group) of every
     /// thread. `None` after the alert of an assignment that does not work.
     pub fn layout(&self, diag: &mut Diagnostics) -> Option<Vec<(usize, usize)>> {
@@ -630,6 +650,26 @@ mod tests {
             text.contains("Remaining unassigned threads found (2)"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn overlapping_thread_group_lines() {
+        // `thread-group 2 1-5` then `thread-group 1 1-5`, with one thread.
+        let mut request = forced(1, 2);
+        request.assignments.groups = {
+            let mut lines = request.assignments.groups;
+            lines[0] = GroupRange { base: 0, count: 5 };
+            lines[1] = GroupRange { base: 0, count: 5 };
+            lines
+        };
+        request.assignments.thread_group[0] = Some(1);
+        let tree = Tree::new("overlap", &["0"], &[]);
+        let (mut diag, ..) = Diagnostics::captured();
+        let bound = BTreeSet::from([0]);
+        let threads = detect(&request, &mut tree.detect(1), &bound, &mut diag);
+        let layout = threads.layout(&mut diag).expect("laid out");
+        let one = ThreadGroup { base: 0, count: 1 };
+        assert_eq!(threads.ranges(&layout), [one, one]);
     }
 
     #[test]
