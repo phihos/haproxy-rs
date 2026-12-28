@@ -98,9 +98,10 @@ fn month_name(month: u32) -> &'static str {
 }
 
 /// `Jan  1 00:00:00 `, from the date of the message if it has one.
-fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
+fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock, mark: &mut impl FnMut(usize)) {
     if time.len() == LEGACY_TIME {
         out.extend_from_slice(time);
+        mark(out.len());
         out.push(b' ');
         return;
     }
@@ -113,7 +114,9 @@ fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
             out.extend_from_slice(month_name(month).as_bytes());
             let tens = if time[8] == b'0' { b' ' } else { time[8] };
             out.extend_from_slice(&[b' ', tens, time[9], b' ']);
+            mark(out.len());
             out.extend_from_slice(&time[11..19]);
+            mark(out.len());
             out.push(b' ');
             return;
         }
@@ -131,9 +134,10 @@ fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
 }
 
 /// The date of RFC 5424, from the date of the message if it has one.
-fn timestamp(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
+fn timestamp(out: &mut Vec<u8>, time: &[u8], date: &Clock, mark: &mut impl FnMut(usize)) {
     if time.len() >= ISO_TIME_MIN {
         out.extend_from_slice(time);
+        mark(out.len());
         out.push(b' ');
         return;
     }
@@ -149,7 +153,9 @@ fn timestamp(out: &mut Vec<u8>, time: &[u8], date: &Clock) {
             let tens = if time[4] == b' ' { b'0' } else { time[4] };
             let _ = write!(out, "{year:4}-{:02}-", month + 1);
             out.extend_from_slice(&[tens, time[5], b'T']);
+            mark(out.len());
             out.extend_from_slice(&time[7..15]);
+            mark(out.len());
             out.extend_from_slice(b"-00:00 ");
             return;
         }
@@ -165,6 +171,39 @@ pub(crate) fn build(
     (facility, level): (u8, u8),
     meta: &Metadata<'_>,
     date: &Clock,
+) {
+    build_marked(out, format, (facility, level), meta, date, &mut |_| {});
+}
+
+/// What C leaves of a header of which only `limit` bytes fit into a datagram,
+/// or less: the part which reaches the limit is gone as a whole, the line
+/// feed taking its place (`__do_send_log()`).
+pub(crate) fn cut(
+    out: &mut Vec<u8>,
+    format: WireFormat,
+    priority: (u8, u8),
+    meta: &Metadata<'_>,
+    date: &Clock,
+    limit: usize,
+) {
+    let mut kept = 0;
+    out.clear();
+    build_marked(out, format, priority, meta, date, &mut |end| {
+        if end < limit {
+            kept = end;
+        }
+    });
+    out.truncate(kept);
+}
+
+/// [`build`], which tells `mark` where each of C's parts of the header ends.
+fn build_marked(
+    out: &mut Vec<u8>,
+    format: WireFormat,
+    (facility, level): (u8, u8),
+    meta: &Metadata<'_>,
+    date: &Clock,
+    mark: &mut impl FnMut(usize),
 ) {
     let format = match format {
         WireFormat::Unset if !meta.host.is_empty() => {
@@ -193,54 +232,66 @@ pub(crate) fn build(
         }
         WireFormat::Iso | WireFormat::Raw | WireFormat::Unset => {}
     }
+    mark(out.len());
     match format {
-        WireFormat::Local | WireFormat::Rfc3164 => legacy(out, meta.time, date),
+        WireFormat::Local | WireFormat::Rfc3164 => legacy(out, meta.time, date, mark),
         WireFormat::Rfc5424 => {
             out.extend_from_slice(b"1 ");
+            mark(out.len());
             if meta.time == b"-" {
-                out.extend_from_slice(b"- ");
+                out.extend_from_slice(b"-");
+                mark(out.len());
+                out.push(b' ');
             } else {
-                timestamp(out, meta.time, date);
+                timestamp(out, meta.time, date, mark);
             }
         }
-        WireFormat::Timed | WireFormat::Iso => timestamp(out, meta.time, date),
+        WireFormat::Timed | WireFormat::Iso => timestamp(out, meta.time, date, mark),
         _ => {}
     }
-    let word = |out: &mut Vec<u8>, text: &[u8]| {
-        out.extend_from_slice(if text.is_empty() { b"-" } else { text });
-        out.push(b' ');
+    mark(out.len());
+    let word = |out: &mut Vec<u8>, text: &[u8], mark: &mut dyn FnMut(usize)| {
+        if text.is_empty() {
+            out.extend_from_slice(b"- ");
+        } else {
+            out.extend_from_slice(text);
+            mark(out.len());
+            out.push(b' ');
+        }
+        mark(out.len());
     };
-    let tagged = |out: &mut Vec<u8>| {
+    let tagged = |out: &mut Vec<u8>, mark: &mut dyn FnMut(usize)| {
         if meta.tag.is_empty() {
             return;
         }
         out.extend_from_slice(meta.tag);
+        mark(out.len());
         if !meta.pid.is_empty() {
             out.push(b'[');
+            mark(out.len());
             out.extend_from_slice(meta.pid);
+            mark(out.len());
             out.push(b']');
+            mark(out.len());
         }
         out.extend_from_slice(b": ");
+        mark(out.len());
     };
     match format {
         WireFormat::Rfc3164 => {
-            word(
-                out,
-                if meta.host.is_empty() {
-                    b"localhost"
-                } else {
-                    meta.host
-                },
-            );
-            tagged(out);
+            if meta.host.is_empty() {
+                out.extend_from_slice(b"localhost ");
+                mark(out.len());
+            } else {
+                word(out, meta.host, mark);
+            }
+            tagged(out, mark);
         }
-        WireFormat::Local => tagged(out),
+        WireFormat::Local => tagged(out, mark),
         WireFormat::Rfc5424 => {
-            word(out, meta.host);
-            word(out, meta.tag);
-            word(out, meta.pid);
-            word(out, meta.msgid);
-            word(out, meta.structured);
+            for text in [meta.host, meta.tag, meta.pid, meta.msgid, meta.structured] {
+                word(out, text, mark);
+            }
         }
         _ => {}
     }
@@ -293,6 +344,32 @@ mod tests {
         assert_eq!(header(Timed, None), "<6>1994-11-06T08:49:37.001234+00:00 ");
         assert_eq!(header(Iso, None), "1994-11-06T08:49:37.001234+00:00 ");
         assert_eq!(header(Raw, None), "");
+    }
+
+    #[test]
+    fn headers_longer_than_the_datagram() {
+        let meta = Metadata {
+            tag: b"haproxy",
+            pid: b"7",
+            ..Metadata::default()
+        };
+        let cut_to = |limit| {
+            let mut out = Vec::new();
+            cut(
+                &mut out,
+                WireFormat::Rfc3164,
+                (16, 6),
+                &meta,
+                &date(),
+                limit,
+            );
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(cut_to(5), "");
+        // The part which ends at the limit is gone too.
+        assert_eq!(cut_to(21), "<134>");
+        assert_eq!(cut_to(22), "<134>Nov  6 08:49:37 ");
+        assert_eq!(cut_to(40), "<134>Nov  6 08:49:37 localhost haproxy[");
     }
 
     #[test]

@@ -23,7 +23,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::trash::{self, Received};
-use super::{Clock, Metadata, Target, syslog};
+use super::{Clock, Metadata, Source, Target, syslog};
 use crate::Owner;
 use crate::runtime::Shared;
 use crate::server::millis;
@@ -115,7 +115,8 @@ pub(crate) fn message(
     // Only the converters of a `log-hash` write into the message.
     if !shared.logs.writes_into(targets) {
         let logs = &shared.logs;
-        logs.deliver(targets, priority, &meta, clock, parsed.message, None, None);
+        let source = Source::Own(None);
+        logs.deliver(targets, priority, &meta, clock, parsed.message, source);
         return;
     }
     let places = trash::places(bytes, parsed.message, &meta);
@@ -130,9 +131,9 @@ pub(crate) fn message(
         ..Metadata::default()
     };
     let mut received = Received::new(bytes, turn, places);
-    let received = Some(&mut received);
+    let source = Source::Received(&mut received);
     let logs = &shared.logs;
-    logs.deliver(targets, priority, &detached, clock, &[], None, received);
+    logs.deliver(targets, priority, &detached, clock, &[], source);
 }
 
 /// What `option host append` makes of the host of a message and its source.

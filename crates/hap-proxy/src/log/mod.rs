@@ -87,6 +87,14 @@ struct Line<'a> {
     structured: &'a [u8],
 }
 
+/// What a line comes from besides its text.
+enum Source<'a, 'b, 'c> {
+    /// The process itself, with the stream or session it is about.
+    Own(Option<&'a mut Event<'b>>),
+    /// A message received in a buffer, from which its parts are read.
+    Received(&'a mut Received<'c>),
+}
+
 /// One `log` line at work.
 struct Target {
     logger: Logger,
@@ -531,7 +539,14 @@ impl Logs {
         };
         let clock = Clock::now(local_time);
         let level = (Some(line.level), None);
-        self.deliver(targets, level, &meta, clock, line.message, event, None);
+        self.deliver(
+            targets,
+            level,
+            &meta,
+            clock,
+            line.message,
+            Source::Own(event),
+        );
     }
 
     /// Whether one of `targets` leads to a `log-hash` backend, whose
@@ -556,9 +571,12 @@ impl Logs {
         meta: &Metadata<'_>,
         clock: Clock,
         message: &[u8],
-        mut event: Option<&mut Event<'_>>,
-        mut received: Option<&mut Received<'_>>,
+        source: Source<'_, '_, '_>,
     ) {
+        let (mut event, mut received) = match source {
+            Source::Own(event) => (event, None),
+            Source::Received(received) => (None, Some(received)),
+        };
         if self.not_yet.load(Ordering::Relaxed) {
             return;
         }
@@ -670,8 +688,15 @@ impl Logs {
         // Room for the header too, so that the line is allocated once.
         let mut line = Vec::with_capacity(message.len() + 128);
         header::build(&mut line, logger.format, priority, meta, &clock);
-        line.extend_from_slice(message);
-        line.truncate((logger.max_len as usize).saturating_sub(1));
+        let limit = (logger.max_len as usize).saturating_sub(1);
+        // A descriptor gets the first bytes; a datagram loses the whole of a
+        // part of the header.
+        if line.len() >= limit && !matches!(destination, Destination::Fd(_)) {
+            header::cut(&mut line, logger.format, priority, meta, &clock, limit);
+        } else {
+            line.extend_from_slice(message);
+            line.truncate(limit);
+        }
         line.push(b'\n');
         if let Err(error) = target::send(destination, &line) {
             self.failed(number, &error);
