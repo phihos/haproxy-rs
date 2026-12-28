@@ -467,6 +467,10 @@ impl Treats {
         let Some(at_line) = self.done else {
             return;
         };
+        // Nothing is formatted for a source which is off.
+        if !of.traced() {
+            return;
+        }
         let name = &section.tables[table.at].name;
         let name = String::from_utf8_lossy(name);
         let message = match self.event {

@@ -197,6 +197,11 @@ impl<'a> Of<'a> {
         });
     }
 
+    /// Whether the source writes anything.
+    pub fn traced(&self) -> bool {
+        self.shared.logs.trace.on(SOURCE)
+    }
+
     pub fn error(&self, events: u64, at: &'static str, message: &str) {
         self.write(level::ERROR, events, (None, at), message);
     }
