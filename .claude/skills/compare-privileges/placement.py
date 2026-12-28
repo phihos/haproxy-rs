@@ -193,12 +193,6 @@ def compare(ref, ours, seed, base):
     a = run(ref, False, tree, affinity, text, args, work)
     b = run(ours, ours != ref, tree, affinity, text, args, work)
     shutil.rmtree(work, ignore_errors=True)
-    # C binds its master to what the made-up tree calls online, which on a real machine is what the kernel
-    # allows anyway.
-    if tree and "-W" in args:
-        for answer in (a, b):
-            if "process" in answer:
-                del answer["process"]["first"], answer["process"]["threads"]
     return seed, affinity, tree is not None, text, args, a, b
 
 

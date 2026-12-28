@@ -490,6 +490,16 @@ impl Master {
             start,
         };
         process::die_on_broken_pipe(false);
+        // After the worker has left, which keeps what the process was bound
+        // to; a reload inherits this, as C's does.
+        if let Some(cpus) = crate::threads::master_cpus(global) {
+            let restrictions = process::Restrictions {
+                cpus: vec![Some(cpus)],
+                new_privileges: true,
+                forks: true,
+            };
+            restrictions.bind(0);
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();

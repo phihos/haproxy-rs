@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::io;
 use std::path::Path;
 
 use hap_config::diag::Diagnostics;
@@ -479,6 +480,24 @@ impl Threads {
             ));
         }
     }
+}
+
+/// The processors of the master's one thread: what the default CPU policy
+/// leaves it, which on a machine with several nodes is not all it was bound to.
+/// `global` is the master's, whose discovery reading has no thread settings.
+pub fn master_cpus(global: &Global) -> Option<BTreeSet<u16>> {
+    let bound = process::affinity();
+    let cpus = process::configured_cpus();
+    let mut topology = Topology::detect(Path::new(topology::SYSFS), cpus, &bound, &global.cpu);
+    let request = Request {
+        threads: 1,
+        groups: 1,
+        ..Request::from_global(global)
+    };
+    // Nothing is said: nothing was asked for which these could be at odds with.
+    let mut silent = Diagnostics::new(Box::new(io::sink()), Box::new(io::sink()), None);
+    let threads = detect(&request, &mut topology, &bound, &mut silent);
+    threads.cpus((0, 0)).cloned()
 }
 
 /// What `-dc` prints in the master, which has one thread.
