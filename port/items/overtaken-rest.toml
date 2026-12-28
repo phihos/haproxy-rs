@@ -14,4 +14,13 @@ HTTP/1, a client which leaves during the connect: with more body than a buffer t
 The cases_h2b*.py files print no summary with h2frames.py: find how they are run, or drop them.
 Proof: both case files, two unused seeds of cases_h2_random.py, uploads.py of compare-filters, load.py at rest.
 From the runtime sample: h2frames.py cases_h2_random.py seed 39468000 case r005: a refused stream 3 and GOAWAY 6 in the same write as a request with a body; C still opens a connection to the server and sends nothing, ours opens none (like r072 above).
+Left by early-answer-last (scripts of compare-http-exchanges):
+a. Clients of HTTP/3 are not timed in the queue nor during connect (quic/stream.rs has no `gone_or_idle`; C not measured). A shared HTTP/2 server connection being made waits with `gone(None)` (transfer/connect.rs near 253): try an HTTP/2 client.
+b. HTTP/2 CONNECT without END_STREAM, client silent past `timeout client` in queue or connect: C logs cD or cC, counts cli_abrt twice and lets the stream go on; ours sH or CD, one fewer (h2/stream.rs gone_or_idle takes CONNECT as whole).
+c. CONNECT over HTTP/2 with HEADERS, DATA and trailers in one write: C `400 CD` and FIN to the server, ours `400 CH` and a reset (mux_h2.c near 6565, 6763; http_ana.c 5562; stream.c 2057).
+d. cases_waitbody.py, 9 of 70, C with itself none: least-large-{60000,70000,200000}, res-least-large-{60000,70000} (req.body_len 47877 or 47891 against 47964 or 47974), res-gz-{plain,least,nofail,zero}-70000 (gzip output cut elsewhere).
+e. cases_h2_services.py: `large` DATA sizes, `large-window-closed` 81632 against 76536 bytes logged, `unread-body` in some runs.
+f. A stats POST over HTTP/2 with `option http-buffer-request` and DATA ending short of content-length: C `400 LR`, ours `303 LR` (cases_timeline_h2_random.py SEED=2 N=100, case 28; stream/service.rs near 600).
+g. Bad chunk without fast-forwarding: portions of 15368 against 15277 bytes (maxrewrite); a request chunk of 16000 bytes with the bad size behind it: C sends the server nothing, ours 16006.
+h. close_unread.py: the TLS cases after `post/big tls 20000 with` were not compared.
 """
