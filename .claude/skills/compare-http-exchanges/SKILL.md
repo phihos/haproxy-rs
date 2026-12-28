@@ -419,6 +419,9 @@ says which functions and which callers the instructions are (`sum`). What it has
   -B scripts/release/measure.py 3 plain=A other=B C=...`: CPU per request under 11 loads. Callgrind's instructions say
   nothing about layout; `SIM=yes icount.py` adds `I1mr`. A release build takes 7 to 12 minutes with others at work:
   one `CARGO_TARGET_DIR` per kind, cleared after the binary is copied.
+  What the training never calls is cold to LLVM, which then optimises it for size: build.sh turns that off
+  (`-pgso=false`). Any change of `Cargo.lock` renames the symbols of every crate downstream, and a profile from before
+  matches nothing of them, without a word.
 - By hand: the toolchain's own llvm-profdata (`rustup component add llvm-tools`), `--target` so that build scripts
   are not instrumented, `chroot /` in `global`, or the profile is not written, and end with `SIGUSR1`. Symbol names of
   a `--target` build differ from those of a plain one in their `Cs…_` crate hashes. Cargo does not look into the file

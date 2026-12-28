@@ -5,7 +5,7 @@
 
 The proxy is on core 0 (all cores for the load with four threads), the origin (the reference) on core 1, the client on
 2 and 3. The builds take turns within each round, and the order turns about. Needs h2load, rustc and the reference
-(UPSTREAM). The last loads use what training/main.rs never does. TLS bulk and QUIC: compare-tls-handshakes' bulk.py and
+(UPSTREAM). The last loads use what train/main.rs never does. TLS bulk and QUIC: compare-tls-handshakes' bulk.py and
 compare-quic-interop's speed.py. Figures are CPU microseconds of the proxy per request: the median of the rounds, and
 its ratio to the base."""
 import argparse, os, resource, shutil, socket, statistics, subprocess, sys, tempfile, time
