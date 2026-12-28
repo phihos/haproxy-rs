@@ -10,6 +10,51 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::Mux;
 
+/// The bytes of a buffer: contiguous, so that a frame can be taken from them
+/// wherever it starts, and dropped from the front without moving the rest each
+/// time.
+#[derive(Debug, Default)]
+pub(super) struct Bytes {
+    store: Vec<u8>,
+    /// What of `store` is dropped.
+    head: usize,
+}
+
+impl Bytes {
+    pub fn len(&self) -> usize {
+        self.store.len() - self.head
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(&self) -> &[u8] {
+        self.store.get(self.head..).unwrap_or_default()
+    }
+
+    /// Appends `data`. `size` is what the buffer holds at most.
+    pub fn extend(&mut self, data: &[u8], size: usize) {
+        if self.store.len() + data.len() > size && self.head != 0 {
+            self.store.drain(..self.head);
+            self.head = 0;
+        }
+        self.store.extend_from_slice(data);
+    }
+
+    pub fn drop_front(&mut self, count: usize) {
+        self.head += count.min(self.len());
+        if self.head == self.store.len() {
+            self.store.clear();
+            self.head = 0;
+        }
+    }
+
+    pub fn truncate(&mut self, length: usize) {
+        self.store.truncate(self.head + length.min(self.len()));
+    }
+}
+
 /// One buffer.
 #[derive(Debug, Default)]
 pub(super) struct TxBuf {
@@ -23,7 +68,7 @@ pub(super) struct TxBuf {
     pub gap: u32,
     /// What is not acknowledged in order: from the later of `offset` and the
     /// acknowledged offset of the stream.
-    pub data: VecDeque<u8>,
+    pub data: Bytes,
     /// Ranges acknowledged out of order: start to length and FIN.
     acked: BTreeMap<u64, (u64, bool)>,
     /// What of them is already counted as room.
@@ -91,11 +136,11 @@ impl TxStream {
     }
 
     /// The data at `offset`, of `length` bytes, of whichever buffer.
-    pub fn data(&mut self, offset: u64, length: u64) -> Option<&[u8]> {
+    pub fn data(&self, offset: u64, length: u64) -> Option<&[u8]> {
         let ack_offset = self.ack_offset;
         let buffer = self
             .buffers
-            .iter_mut()
+            .iter()
             .rev()
             .find(|b| b.offset.max(ack_offset) <= offset)?;
         let from = (offset - buffer.offset.max(ack_offset)) as usize;
@@ -103,7 +148,7 @@ impl TxStream {
         if to > buffer.data.len() {
             return None;
         }
-        buffer.data.make_contiguous().get(from..to)
+        buffer.data.get().get(from..to)
     }
 
     pub fn alloc(&mut self, offset: u64, size: u32) {
@@ -334,7 +379,7 @@ impl Mux {
         let mut freed = 0;
         if offset + length > ack_offset {
             let diff = offset + length - ack_offset;
-            buffer.data.drain(..(diff as usize).min(buffer.data.len()));
+            buffer.data.drop_front(diff as usize);
             desc.ack_offset += diff;
             if released {
                 if diff >= buffer.room {

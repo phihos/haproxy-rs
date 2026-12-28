@@ -479,12 +479,14 @@ impl Mux {
                 header.push(DATA_FRAME);
                 varint::put(&mut header, take as u64);
                 wire += header.len();
-                buffer.data.extend(header);
+                buffer.data.extend(&header, buffer.size as usize);
                 take
             } else {
                 room.min(data.len() - taken)
             };
-            buffer.data.extend(&data[taken..taken + take]);
+            buffer
+                .data
+                .extend(&data[taken..taken + take], buffer.size as usize);
             // The head of a `HEADERS` frame which opens a buffer.
             if head && fresh && data.first() == Some(&HEADERS_FRAME) {
                 let length = data.get(1).map_or(1, |b| 1 << (b >> 6));
