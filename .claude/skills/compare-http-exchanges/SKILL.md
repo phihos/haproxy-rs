@@ -396,6 +396,15 @@ says which functions and which callers the instructions are (`sum`). What it has
 - `ReadBuf::initialize_unfilled` zeroes all the room of each read.
 - An origin which writes a response's head and body apart makes every response wait for a delayed ACK and take two
   reads, so that the figures are those of the origin.
+- `scripts/onereq.py BINARY keep|log|ret|close` shows the system calls of single requests in order, for the polls and
+  writes between a request's arrival and its departure.
+- Who allocates, per request: `icount.py sum OUT N calls '^(__libc_)?(malloc|calloc|realloc)(@.*)?$'` (the second
+  column is calls). `icount.py` runs `main` when imported; for another configuration (many rules) write a copy of it
+  with `configure` changed, and `HERE` pointing at the scripts.
+- Binaries whose log lines are compared must both be called `haproxy` (the name is the syslog tag): copy each into a
+  directory of its own.
+- A future which is waited for in every turn of a loop (`notified()`, `watch::changed()`) is made once outside and
+  pinned: making it anew registers and unregisters a waiter behind a lock each time.
 
 ## The proxy's own HTTP client
 
