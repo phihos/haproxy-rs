@@ -63,6 +63,8 @@ pub struct Handle {
     chunked: Cell<bool>,
     /// The response ended with nothing left to mark.
     ended_alone: Cell<bool>,
+    /// The connection was waited for until the application had answered.
+    waited: Cell<bool>,
 }
 
 /// A response which could not be parsed, as `show errors` has it.
@@ -138,7 +140,8 @@ pub(super) fn stdin_room(bufsize: usize, queued: usize, ends: bool) -> usize {
 pub(super) fn stdin_take(bufsize: usize, queued: usize, len: usize, ends: bool) -> usize {
     let whole = len.min(stdin_room(bufsize, 0, ends));
     let small = queued <= bufsize / 4 || whole <= bufsize / 4;
-    if queued == 0 || whole + 8 > bufsize.saturating_sub(queued) || !small {
+    let needed = whole + 8 + if ends { 8 } else { 0 };
+    if queued == 0 || needed > bufsize.saturating_sub(queued) || !small {
         return whole;
     }
     whole.min(stdin_room(bufsize, queued, ends))
@@ -162,6 +165,7 @@ impl Handle {
             client: RefCell::default(),
             sent: Notify::new(),
             refused: Cell::new(None),
+            waited: Cell::new(false),
             seen: Cell::new((MsgFlags(0), 0)),
             invalid: RefCell::default(),
             refused_after_end: Cell::new(false),
@@ -259,6 +263,7 @@ impl Handle {
                 if !waiting || conn.listing.is_none() {
                     return !conn.garbled;
                 }
+                self.waited.set(true);
                 conn.writable.clone()
             };
             notify.notified().await;
@@ -405,6 +410,12 @@ impl Handle {
         u16::try_from(self.sid.get()).unwrap_or_default()
     }
 
+    /// Whether the connection was made only once the application had said what it takes. C has
+    /// read the request's body on by then, no longer keeping room for rules.
+    pub fn waited(&self) -> bool {
+        self.waited.get()
+    }
+
     pub fn refusal(&self) -> Option<Refusal> {
         self.refused.get()
     }
@@ -420,10 +431,12 @@ impl Handle {
         // The end of a chunked body is a block of its own to C.
         let ends_in_data = ended && !self.chunked.get();
         let mut data = Vec::new();
+        let mut blocks = 0;
         while let Some(block) = message.pop_front() {
             let (Block::Data(part) | Block::Tunnel(part)) = block else {
                 continue;
             };
+            blocks += 1;
             if data.is_empty() {
                 data = part;
             } else {
@@ -437,7 +450,15 @@ impl Handle {
             self.room(inactivity).await?;
             let mut conn = self.link.borrow_mut();
             let queued = conn.out.len() + conn.writing;
-            let take = stdin_take(conn.bufsize, queued, rest.len(), ends_in_data);
+            // Data which is in two blocks, or has the end of a chunked body behind it, is not
+            // handed over with its buffer: C then fills what the last one has left.
+            let alone = blocks <= 1 && !(ended && self.chunked.get());
+            let take = if alone {
+                stdin_take(conn.bufsize, queued, rest.len(), ends_in_data)
+            } else {
+                rest.len()
+                    .min(stdin_room(conn.bufsize, queued, ends_in_data))
+            };
             let (part, left) = rest.split_at(take);
             put_record(&mut conn.out, kind::STDIN, id, part);
             conn.trace(&ft::SENDING_STDIN_RECORD_4356, Some(id));

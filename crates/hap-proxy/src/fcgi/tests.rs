@@ -131,7 +131,8 @@ fn a_stdin_record_takes_what_the_buffer_has_left() {
     // Where nothing fits any more, another buffer is taken.
     assert_eq!(stdin_room(16384, 16384, false), 16368);
     use super::handle::stdin_take;
-    assert_eq!(stdin_take(16384, 371, 16000, true), 15989);
+    assert_eq!(stdin_take(16384, 368, 16000, true), 15992);
+    assert_eq!(stdin_take(16384, 370, 16000, true), 16000);
     // What does not fit goes whole into another buffer.
     assert_eq!(stdin_take(16384, 371, 16200, true), 16200);
     assert_eq!(stdin_take(16384, 15217, 788, false), 788);

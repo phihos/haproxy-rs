@@ -83,6 +83,23 @@ pub(super) async fn receive_arrived<C: Client>(
     }
 }
 
+/// Adds to `message` what has arrived of the request's body and there is room for, without
+/// waiting.
+async fn take_in(client: &mut impl Request, message: &mut Message) {
+    client.keep_free(0);
+    while !client.complete() {
+        let had = message.used();
+        tokio::select! {
+            biased;
+            _ = client.receive(message, None) => {}
+            () = std::future::ready(()) => {}
+        }
+        if message.used() == had {
+            break;
+        }
+    }
+}
+
 /// Takes in all of the request which has arrived and fits a whole buffer.
 pub(super) async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut Message) {
     loop {
@@ -174,6 +191,9 @@ pub(super) async fn send_request(
             drop_trailers,
         } => {
             let name = name.as_ref().map(|(n, v)| (&n[..], &v[..]));
+            if matches!(&**stream, server::handle::Handle::Fcgi(request) if request.waited()) {
+                take_in(client, first).await;
+            }
             let mut result = stream
                 .send_head(first, name, *max_headers, progress.server_timeout.get())
                 .await;
