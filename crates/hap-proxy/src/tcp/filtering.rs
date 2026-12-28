@@ -270,16 +270,35 @@ fn abandon(stream: &mut Stream<'_>, side: Side) {
     }
 }
 
-/// Whether nothing of the two connections can change while filters still hold some of what came.
-fn stuck(pipe: &Pipe) -> bool {
-    let sides = [Side::Client, Side::Server];
-    // Only after an error or a timeout, as C takes the payload analysers off then.
-    pipe.cause().is_some()
-        && sides.iter().any(|&side| !pipe.received(side).is_empty())
-        && sides.iter().all(|&side| {
-            pipe.output(side) == 0
-                && (pipe.ended(side) || pipe.received(side).len() >= pipe.limit(side))
-        })
+/// What one side of a stream has, as far as anything could still move it.
+#[derive(Clone, Copy)]
+struct Kept {
+    /// What its filters have not sent on and what is not written yet.
+    held: usize,
+    /// What is on its way out of that, or of a script.
+    output: usize,
+    ended: bool,
+    /// The most that may be held.
+    limit: usize,
+}
+
+fn kept(pipe: &Pipe, side: Side) -> Kept {
+    Kept {
+        held: pipe.received(side).len(),
+        output: pipe.output(side),
+        ended: pipe.ended(side),
+        limit: pipe.limit(side),
+    }
+}
+
+/// Whether nothing of the two connections can change while filters still hold some of what came. Only after
+/// an error or a timeout, as C takes the payload analysers off then.
+fn stuck(failed: bool, sides: [Kept; 2]) -> bool {
+    failed
+        && sides.iter().any(|side| side.held > 0)
+        && sides
+            .iter()
+            .all(|side| side.output == 0 && (side.ended || side.held >= side.limit))
 }
 
 /// From there to the end of the stream. The request goes first, as in C.
@@ -322,7 +341,11 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
                 }
                 // What goes out at once makes room.
                 again = true;
-                wrote |= at == 1 && stream.pipe.as_mut().is_some_and(|pipe| pipe.sync_send(side));
+                wrote |= at == 1
+                    && stream
+                        .pipe
+                        .as_mut()
+                        .is_some_and(|pipe| pipe.sync_send(side));
             }
             let Some(pipe) = &stream.pipe else {
                 return;
@@ -350,7 +373,10 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
         if !again
             && wake.is_none()
             && over != [true; 2]
-            && stream.pipe.as_ref().is_some_and(|pipe| stuck(pipe))
+            && stream.pipe.as_ref().is_some_and(|pipe| {
+                let sides = [kept(pipe, Side::Client), kept(pipe, Side::Server)];
+                stuck(pipe.cause().is_some(), sides)
+            })
         {
             for side in [Side::Client, Side::Server] {
                 abandon(stream, side);
@@ -377,7 +403,7 @@ pub(super) async fn run(stream: &mut Stream<'_>, chain: Filters) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Seen, Wakes};
+    use super::{Kept, Seen, Wakes, stuck};
 
     #[test]
     fn a_direction_is_looked_at_on_an_event_of_its_own_or_when_woken() {
@@ -398,6 +424,41 @@ mod tests {
                 written: 2,
                 ..quiet
             }
+        ));
+    }
+
+    #[test]
+    fn a_held_stream_which_nothing_can_move_is_stuck_after_a_failure() {
+        let ended = Kept {
+            held: 3,
+            output: 0,
+            ended: true,
+            limit: 8,
+        };
+        let full = Kept {
+            held: 8,
+            ended: false,
+            ..ended
+        };
+        let empty = Kept { held: 0, ..ended };
+        assert!(stuck(true, [ended, empty]));
+        assert!(stuck(true, [full, ended]));
+        // Without a failure the filters are still asked.
+        assert!(!stuck(false, [ended, empty]));
+        // Nothing is held.
+        assert!(!stuck(true, [empty, empty]));
+        // Something is on its way out, or more can be read.
+        assert!(!stuck(true, [Kept { output: 1, ..ended }, empty]));
+        assert!(!stuck(true, [Kept { held: 7, ..full }, empty]));
+        assert!(!stuck(
+            true,
+            [
+                ended,
+                Kept {
+                    ended: false,
+                    ..empty
+                }
+            ]
         ));
     }
 }
