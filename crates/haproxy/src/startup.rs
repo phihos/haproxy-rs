@@ -528,6 +528,8 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
             os_error(&error)
         )));
     }
+    // What the call traces need of the program's files is read first.
+    hap_net::stack::prepare();
     // Before the chroot.
     if let Some(path) = &global.pid_file
         && readiness.is_some()

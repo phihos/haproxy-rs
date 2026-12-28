@@ -300,9 +300,13 @@ fn run_thread(
     }
     crate::h2::load::count_runs(shared.global.h2.fe_rq_load);
     builder
-        .on_thread_park(filters::load::sleeping)
+        .on_thread_park(|| {
+            filters::load::sleeping();
+            crate::watchdog::parked();
+        })
         .on_thread_unpark(move || {
             filters::load::woken();
+            crate::watchdog::unparked();
             if let Some(activity) = published.activity.get(place.index) {
                 activity
                     .loops

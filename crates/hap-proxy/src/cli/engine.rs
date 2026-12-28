@@ -1,6 +1,6 @@
 //! `show fd`, `show threads`, `show tasks`, `show pools` and `show activity`:
 //! the dumps of C's engine, in its layout.
-//! C: debug.c: ha_thread_dump_one; activity.c: cli_io_handler_show_tasks,
+//! C: activity.c: cli_io_handler_show_tasks,
 //! cli_io_handler_show_activity; pool.c: cli_parse_show_pools, dump_pools_info
 //!
 //! There are no tasks with queues and no pools here: what counts them is 0.
@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::bind::AccessLevel;
-use hap_config::global::TaskProfiling;
 use hap_core::number::atol;
 
 use super::command::{Answer, Args, Client, Command, Reply, error};
@@ -18,7 +17,7 @@ use super::command::{Answer, Args, Client, Command, Reply, error};
 mod descriptors;
 pub(crate) mod dev;
 use crate::checks::load::{self, Load};
-use crate::runtime::{Shared, current_thread};
+use crate::runtime::current_thread;
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -64,34 +63,8 @@ pub(crate) struct Activity {
     pub pushed: AtomicU32,
 }
 
-fn threads_text(shared: &Shared, calling: usize) -> String {
-    let profiled = i32::from(shared.profiling.lock().tasks() == TaskProfiling::On);
-    let mut out = String::new();
-    let mut local = vec![0; shared.thread_groups.max(1) as usize];
-    for (at, ((group, _), activity)) in shared.idle.iter().zip(&shared.activity).enumerate() {
-        let mark = if at == calling { '*' } else { ' ' };
-        let number = local.get_mut(*group).map_or(1, |n: &mut u32| {
-            *n += 1;
-            *n
-        });
-        let tid = activity.tid.load(Ordering::Relaxed);
-        let loops = activity.loops.load(Ordering::Relaxed);
-        let now = crate::watchdog::cpu_nanos(tid);
-        let _ = write!(
-            out,
-            "{mark} Thread {:<2}: id=0x{tid:x} act=0 glob=0 wq=0 rq=0 tl=0 tlsz=0 rqsz=0\n     \
-             {:2}/{number:<2}   loops={loops} ctxsw=0 stuck=0 prof={profiled} harmless=0 \
-             isolated=0 locks=0\n             cpu_ns: poll=0 now={now} diff=0\n             \
-             curr_task=0\n",
-            at + 1,
-            group + 1,
-        );
-    }
-    out
-}
-
 fn show_threads(client: &mut Client, _: &Args<'_>) -> Answer {
-    let text = threads_text(&client.shared, current_thread().index);
+    let text = crate::watchdog::threads_text(&client.shared, current_thread().index);
     Ok(Reply::Output(text.into_bytes()))
 }
 

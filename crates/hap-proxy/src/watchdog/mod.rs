@@ -11,11 +11,12 @@
 use std::cell::OnceCell;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use hap_net::stack::{self, Running};
 use nix::time::{ClockId, clock_gettime};
 use parking_lot::Mutex;
 use tokio::runtime::Handle;
@@ -25,7 +26,7 @@ use crate::runtime::Shared;
 mod report;
 mod ticks;
 
-pub(crate) use report::{blocked_warnings, panic_now};
+pub(crate) use report::{blocked_warnings, panic_now, threads_text};
 use ticks::{Tick, Ticks};
 
 /// What a thread says of itself. It alone writes, so no update needs more than
@@ -49,6 +50,34 @@ struct Slot {
     pieces: AtomicBool,
     /// A command of the command line keeps it.
     command: AtomicBool,
+    /// It waits for events, and since when it has not in processor time.
+    parked: AtomicBool,
+    woke: AtomicU64,
+    /// Blocked for a second.
+    stuck: AtomicBool,
+    /// The task it is at.
+    running: Running,
+}
+
+/// The calling thread waits for events from here on.
+pub(crate) fn parked() {
+    own(|slot| slot.parked.store(true, Ordering::Relaxed));
+}
+
+/// It has woken up.
+pub(crate) fn unparked() {
+    own(|slot| {
+        slot.parked.store(false, Ordering::Relaxed);
+        slot.stuck.store(false, Ordering::Relaxed);
+        let clock = ClockId::CLOCK_THREAD_CPUTIME_ID;
+        slot.woke.store(nanos(clock), Ordering::Relaxed);
+    });
+}
+
+fn nanos(clock: ClockId) -> u64 {
+    clock_gettime(clock).map_or(0, |time| {
+        time.tv_sec().unsigned_abs() * 1_000_000_000 + time.tv_nsec().unsigned_abs()
+    })
 }
 
 thread_local! {
@@ -76,6 +105,8 @@ struct Watched {
     tid: i32,
     runtime: Handle,
     slot: Arc<Slot>,
+    /// Asks it for its calls.
+    stack: stack::Handle,
     ticks: Ticks,
     /// The number of polls at the last tick, and of the probe sent then.
     polls: u32,
@@ -89,7 +120,7 @@ pub(crate) struct Watch {
 }
 
 /// Ends the watch over the calling thread when dropped.
-pub(crate) struct Watching(Arc<Shared>, i32);
+pub(crate) struct Watching(Arc<Shared>, i32, #[allow(dead_code)] stack::Registered);
 
 impl Drop for Watching {
     fn drop(&mut self) {
@@ -100,10 +131,7 @@ impl Drop for Watching {
 /// How long the thread `tid` has run, in nanoseconds, from the clock Linux
 /// keeps for it (`CPUCLOCK_SCHED` of one thread), which needs no `/proc`.
 pub(crate) fn cpu_nanos(tid: i32) -> u64 {
-    let clock = ClockId::from_raw((!tid << 3) | 6);
-    clock_gettime(clock).map_or(0, |time| {
-        time.tv_sec().unsigned_abs() * 1_000_000_000 + time.tv_nsec().unsigned_abs()
-    })
+    nanos(ClockId::from_raw((!tid << 3) | 6))
 }
 
 /// Starts the thread which watches. To be called before the other threads are:
@@ -142,15 +170,17 @@ pub(crate) fn watch(shared: &Arc<Shared>, index: usize) -> Watching {
     OWN.with(|own| drop(own.set(slot.clone())));
     let tid = nix::unistd::gettid().as_raw();
     let every = warn_every(shared);
+    let registered = stack::register();
     shared.watch.threads.lock().push(Watched {
         tid,
         runtime: Handle::current(),
         slot,
+        stack: registered.handle(),
         ticks: Ticks::new(every, cpu_nanos(tid)),
         polls: 0,
         probe: 0,
     });
-    Watching(shared.clone(), tid)
+    Watching(shared.clone(), tid, registered)
 }
 
 /// The least time between two looks while no thread has run.
@@ -213,9 +243,20 @@ fn look(watched: &mut Watched, ran: u64) -> Option<(Arc<Slot>, Tick)> {
         }));
     }
     let excused = slot.excused.swap(false, Ordering::Relaxed);
-    match watched.ticks.at(ran, alive, excused) {
+    let tick = watched.ticks.at(ran, alive, excused);
+    slot_stuck(&watched.slot, &tick);
+    match tick {
         Tick::Nothing => None,
         tick => Some((watched.slot.clone(), tick)),
+    }
+}
+
+/// Notes whether the thread counts as stuck, for the dumps.
+fn slot_stuck(slot: &Slot, tick: &Tick) {
+    match tick {
+        Tick::Warn { stuck, .. } => slot.stuck.store(*stuck, Ordering::Relaxed),
+        Tick::Panic { .. } => slot.stuck.store(true, Ordering::Relaxed),
+        Tick::Nothing => {}
     }
 }
 
@@ -240,17 +281,23 @@ impl<F: Future> Future for Moving<F> {
     type Output = F::Output;
 
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
-        if let Some(slot) = &self.slot {
-            add(&slot.polls, 1);
-        }
         let this = &mut *self;
-        match &this.queue {
+        if let Some(slot) = &this.slot {
+            add(&slot.polls, 1);
+            let task = std::ptr::from_ref::<F>(&this.task).addr();
+            slot.running.enter(task, std::any::type_name::<F>);
+        }
+        let done = match &this.queue {
             Some(queue) => {
                 let waker = queue.running(context.waker());
                 this.task.as_mut().poll(&mut Context::from_waker(&waker))
             }
             None => this.task.as_mut().poll(context),
+        };
+        if let Some(slot) = &this.slot {
+            slot.running.leave();
         }
+        done
     }
 }
 

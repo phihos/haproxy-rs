@@ -1,11 +1,15 @@
-//! What is written of a blocked thread. C dumps the call trace of its stack
-//! and the task it runs; neither can be had of a thread from another one.
-//! C: debug.c: ha_stuck_warning, ha_panic, ha_thread_dump_one
+//! What is written of a thread: by `show threads`, of a blocked one and at
+//! a panic. The calls it is in are asked of the thread itself; their names are
+//! ours, and it has no tasks and streams to describe as C's.
+//! C: debug.c: ha_thread_dump_one, ha_task_dump, ha_stuck_warning, ha_panic
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
+use hap_config::global::TaskProfiling;
 use hap_core::{features, version};
+use hap_net::stack;
 
 use super::{Lua, Slot, cpu_nanos};
 use crate::runtime::Shared;
@@ -38,37 +42,51 @@ fn say(text: &str) {
     }
 }
 
-/// What a thread was doing, as the dump of it shows.
-struct Doing {
-    lua: u8,
-    command: bool,
+/// How long a thread has to say what it is in.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// The calls a thread is in, as `ha_dump_backtrace()` writes them.
+fn trace(out: &mut String, addresses: &[u64]) {
+    if addresses.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "             call trace({}):", addresses.len());
+    for frame in stack::describe(addresses) {
+        let address = format!("{:#x}", frame.address);
+        let _ = write!(out, "             | {address:>14} <");
+        for (at, byte) in frame.before.iter().enumerate() {
+            let space = if at == 0 { "" } else { " " };
+            let _ = match byte {
+                Some(byte) => write!(out, "{space}{byte:02x}"),
+                None => write!(out, "{space}--"),
+            };
+        }
+        let _ = write!(out, "]: {}", frame.symbol);
+        if let Some(callee) = &frame.callee {
+            let _ = write!(out, " > {callee}");
+        }
+        out.push('\n');
+    }
 }
 
-/// The lines of one thread, marked if it is the one which is blocked (`*`) and
-/// if it counts as stuck (`>`).
-fn dump(out: &mut String, shared: &Shared, index: usize, marks: (bool, bool), since: u64) {
+/// The lines of one thread, marked if it is the one which asks or is blocked
+/// (`*`). It has run since `since` of its processor time, or else since it
+/// last woke up.
+fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Option<u64>) {
     let watched = shared.watch.threads.lock();
     let thread = watched.iter().find(|w| w.slot.index == index);
-    let doing = thread.map_or(
-        Doing {
-            lua: 0,
-            command: false,
-        },
-        |w| Doing {
-            lua: w.slot.lua.load(Ordering::Relaxed),
-            command: w.slot.command.load(Ordering::Relaxed),
-        },
-    );
-    if doing.lua == Lua::Stream as u8 {
-        let shared_state = thread.is_some_and(|w| w.slot.lua_shared.load(Ordering::Relaxed));
-        let mark = if shared_state {
+    let slot = thread.map(|w| w.slot.clone()).unwrap_or_default();
+    let stack = thread.map(|w| w.stack.clone());
+    drop(watched);
+    let lua = slot.lua.load(Ordering::Relaxed);
+    if lua == Lua::Stream as u8 {
+        let mark = if slot.lua_shared.load(Ordering::Relaxed) {
             LUA_STUCK | LUA_STUCK_SHARED
         } else {
             LUA_STUCK
         };
         shared.tainted.fetch_or(mark, Ordering::Relaxed);
     }
-    drop(watched);
 
     let Some(activity) = shared.activity.get(index) else {
         return;
@@ -82,29 +100,54 @@ fn dump(out: &mut String, shared: &Shared, index: usize, marks: (bool, bool), si
         .count();
     let tid = activity.tid.load(Ordering::Relaxed);
     let now = cpu_nanos(tid);
-    let stuck = marks.1;
+    let since = since.unwrap_or_else(|| slot.woke.load(Ordering::Relaxed));
+    let parked = slot.parked.load(Ordering::Relaxed);
+    let stuck = slot.stuck.load(Ordering::Relaxed);
     let _ = write!(
         out,
         "{}{}Thread {:<2}: id=0x{tid:x} act=0 glob=0 wq=0 rq=0 tl=0 tlsz=0 rqsz=0\n     \
-         {:2}/{local:<2}   loops={} ctxsw=0 stuck={} prof=0 harmless=0 isolated=0 locks=0\n             \
-         cpu_ns: poll={since} now={now} diff={}\n",
-        if marks.0 { '*' } else { ' ' },
+         {:2}/{local:<2}   loops={} ctxsw={} stuck={} prof={} harmless={} isolated=0 \
+         locks=0\n             cpu_ns: poll={since} now={now} diff={}\n",
+        if mine { '*' } else { ' ' },
         if stuck { '>' } else { ' ' },
         index + 1,
         group + 1,
         activity.loops.load(Ordering::Relaxed),
+        slot.polls.load(Ordering::Relaxed),
         u8::from(stuck),
+        u8::from(shared.profiling.lock().tasks() == TaskProfiling::On),
+        u8::from(parked),
         now.saturating_sub(since),
     );
-    if doing.command {
+    if slot.command.load(Ordering::Relaxed) {
         out.push_str("             exec_ctx: applet '<CLI>'\n");
     }
-    out.push_str("             curr_task=0\n");
-    if doing.lua == Lua::Stream as u8 {
+    match slot.running.get() {
+        Some((task, name)) => {
+            let _ = writeln!(out, "             curr_task={task:#x} (task)");
+            let _ = writeln!(out, "               fct={name}");
+        }
+        None => out.push_str("             curr_task=0\n"),
+    }
+    if lua == Lua::Stream as u8 {
         out.push_str("             Current executing Lua from a stream analyser -- \n");
-    } else if doing.lua == Lua::Task as u8 {
+    } else if lua == Lua::Task as u8 {
         out.push_str("             Current executing a Lua task -- \n");
     }
+    // One which waits for events is in no call worth showing, and is left
+    // alone.
+    if let Some(stack) = stack.filter(|_| !parked) {
+        trace(out, &stack.trace(PATIENCE));
+    }
+}
+
+/// `show threads`, asked for by the thread `calling`.
+pub(crate) fn threads_text(shared: &Shared, calling: usize) -> String {
+    let mut out = String::new();
+    for index in 0..shared.activity.len() {
+        dump(&mut out, shared, index, index == calling, None);
+    }
+    out
 }
 
 /// The hint a script which blocks gets.
@@ -147,7 +190,8 @@ pub(super) fn warn(shared: &Shared, slot: &Slot, since: u64, now: u64, stuck: bo
          \x20   'warn-blocked-traffic-after' directive. Please check the trace below for\n\
          \x20   any clues about configuration elements that need to be corrected:\n\n"
     );
-    dump(&mut out, shared, slot.index, (true, stuck), since);
+    slot.stuck.store(stuck, Ordering::Relaxed);
+    dump(&mut out, shared, slot.index, true, Some(since));
     lua_note(&mut out, shared);
     let _ = writeln!(
         out,
@@ -203,14 +247,8 @@ pub(crate) fn panic_now(shared: &Shared, caller: usize, stuck: Option<u64>) -> !
     ));
     for index in 0..shared.activity.len() {
         let mut out = String::new();
-        let marks = (index == caller, index == caller && stuck.is_some());
-        let tid = shared
-            .activity
-            .get(index)
-            .map_or(0, |a| a.tid.load(Ordering::Relaxed));
         let since = stuck.filter(|_| index == caller);
-        let since = since.unwrap_or_else(|| cpu_nanos(tid));
-        dump(&mut out, shared, index, marks, since);
+        dump(&mut out, shared, index, index == caller, since);
         say(&out);
     }
     let mut out = String::new();

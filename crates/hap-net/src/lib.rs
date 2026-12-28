@@ -18,6 +18,7 @@ mod shm;
 mod sockaddr;
 mod sockpair;
 mod splice;
+pub mod stack;
 mod sys;
 mod takeover;
 mod tls;

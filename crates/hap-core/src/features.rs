@@ -6,7 +6,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("51DEGREES", false),
     ("ACCEPT4", true),
     ("ACME", true),
-    ("BACKTRACE", false),
+    ("BACKTRACE", true),
     ("CLOSEFROM", false),
     ("CPU_AFFINITY", true),
     ("CRYPT_H", true),
