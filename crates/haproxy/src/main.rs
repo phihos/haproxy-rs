@@ -279,6 +279,7 @@ fn start(
         &mut parser,
         env,
         (readiness, worker),
+        &files,
         diag,
     )
 }
@@ -358,6 +359,7 @@ fn finish(
     parser: &mut Parser,
     env: &Environment,
     (readiness, worker): (Option<process::Readiness>, Option<master::Worker>),
+    config: &[ConfigFile],
     diag: &mut Diagnostics,
 ) -> u8 {
     if !parser.pre_check(diag) {
@@ -503,6 +505,7 @@ fn finish(
     let start = startup::Start {
         invoked,
         program: &program(invoked),
+        config_files: config.iter().map(|f| f.name.clone()).collect(),
         options,
         global: std::mem::take(&mut parser.global),
         proxies: std::mem::take(&mut parser.proxies),

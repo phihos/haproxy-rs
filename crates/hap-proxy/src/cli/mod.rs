@@ -453,27 +453,19 @@ fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
     let mut sockets: Vec<_> = shared
         .listeners
         .iter()
-        .enumerate()
-        .filter_map(|(at, listener)| {
+        .filter_map(|listener| {
             let socket = listener.socket.lock();
             // What the parent handed down is passed on by the parent.
             let receiver = socket.as_ref().filter(|r| r.is_exported())?;
             // C knows the names of pure stream listeners only.
             let options = (!listener.endpoint.datagram).then(|| receiver.options());
-            // C adds the further shards of a line behind all of the lines.
-            let copy = shared.listeners.iter().take(at).any(|earlier| {
-                earlier.owner == listener.owner
-                    && earlier.endpoint.address == listener.endpoint.address
-            });
-            let place = (
-                protocol_rank(listener.protocol()),
-                copy,
-                receiver.as_raw_fd(),
-            );
+            let place = (protocol_rank(listener.protocol()), receiver.as_raw_fd());
             Some((place, receiver.try_clone().ok()?, options))
         })
         .collect();
     // In the order of C's descriptors, which it binds protocol by protocol.
+    // Ours are in the order of binding, but those which are shared were made
+    // after all the others.
     sockets.sort_by_key(|&(place, ..)| place);
     let warn = |message: &str| {
         crate::usermsgs::say("WARNING", b"", message.as_bytes(), shared.quiet);

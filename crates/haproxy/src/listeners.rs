@@ -78,10 +78,12 @@ pub struct Plan(Vec<Listener>);
 /// `max_conn` is what a proxy without `maxconn` gets.
 pub fn plan(
     global: &Global,
+    config_files: &[Vec<u8>],
     (proxies, forwards, peers): (&[Proxy], &[LogForward], &[PeersSection]),
     max_conn: u32,
 ) -> Plan {
     let mut all = listeners(global, proxies, forwards, peers, max_conn);
+    in_binding_order(&mut all, config_files);
     for listener in all.iter_mut().filter(|l| l.protocol == Protocol::Rhttp) {
         listener.reverse = Some(reverse_status(&listener.line, proxies));
     }
@@ -289,13 +291,24 @@ fn listeners(
             add(&mut all, global, line, owner, frontend, backlog);
         }
     }
-    // C binds protocol by protocol, in this order. Within one, the listeners
-    // which `shards` adds come after all the others.
-    all.sort_by_key(|l| {
-        let added = l.member.is_some_and(|m| m.shard != 0);
-        (rank(l.protocol).0, added)
-    });
     all
+}
+
+/// C binds protocol by protocol, in this order. Within one, the listeners are
+/// in the order in which their lines were read, whatever kind of section they
+/// are in. Those which `shards` adds come after all the others, section by
+/// section as `check_config_validity` comes to them.
+fn in_binding_order(all: &mut [Listener], config_files: &[Vec<u8>]) {
+    all.sort_by_cached_key(|l| {
+        let added = l.member.is_some_and(|m| m.shard != 0);
+        let file = config_files.iter().position(|f| *f == l.line.file);
+        let place = if added {
+            (0, l.declared, 0)
+        } else {
+            (file.unwrap_or(usize::MAX), 0, l.line.line)
+        };
+        (rank(l.protocol).0, added, place)
+    });
 }
 
 /// The place of a protocol in C's list, and its name in messages.
@@ -441,7 +454,10 @@ fn bind_once(
 /// those whose socket was not bound.
 fn share_sockets(all: &mut [Listener], verbose: bool, diag: &mut Diagnostics) -> ErrorFlags {
     let mut flags = ErrorFlags::empty();
-    for at in 0..all.len() {
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    // As C comes to them: see `in_binding_order`.
+    order.sort_by_key(|&at| all.get(at).map(|l| l.declared));
+    for at in order {
         let Some(listener) = all.get(at) else {
             break;
         };

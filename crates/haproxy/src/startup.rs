@@ -39,6 +39,8 @@ pub struct Start<'a> {
     pub invoked: &'a [u8],
     /// Its file name.
     pub program: &'a str,
+    /// The names of the configuration files, in the order they were read.
+    pub config_files: Vec<Vec<u8>>,
     pub options: &'a Options,
     pub global: Global,
     pub proxies: Proxies,
@@ -100,6 +102,7 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
     let booting = std::time::Instant::now();
     let mut post_mortem = postmortem::Boot::take();
     let Start {
+        config_files,
         traces,
         invoked,
         program,
@@ -297,7 +300,8 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
     let max_conn = u32::try_from(limits.maxconn).unwrap_or(0);
-    let mut plan = listeners::plan(&global, (&proxies.list, &forwards, &peers.list), max_conn);
+    let sections = (&proxies.list[..], &forwards[..], &peers.list[..]);
+    let mut plan = listeners::plan(&global, &config_files, sections, max_conn);
     let places: Vec<ThreadInfo> = layout
         .iter()
         .enumerate()
