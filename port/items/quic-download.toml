@@ -1,0 +1,18 @@
+title = "QUIC downloads without the needless copies, and what a stream holds"
+status = "ready"
+priority = 4
+depends_on = ["quic-cpu-rest", "request-cost-last", "body-cuts"]
+touches = ["crates/hap-quic/src/", "crates/hap-proxy/src/quic/", "crates/hap-http/src/message/", "crates/hap-http/src/h3/", "crates/hap-proxy/src/session/recycled.rs"]
+subsystems = []
+upstream = ["src/mux_quic.c", "src/h3.c", "src/quic_tx.c"]
+vtc = []
+details = """
+Left by quic-cpu-rest: 63.3k instructions a request against 41.2k, 12.4M for a download of 1 MB against 9.3M. The datagrams, system calls and turns of a request are C's, so what is left is work inside them. Scripts in compare-quic-interop/runtime: qcg.py, onereq.py, inclusive.py, never.py, memory.py.
+1. `Store::push_data` copies the body once more, 1.0M a MB: hand the origin's data on as an owned block (`MODE=proxy SIZE=1000000 qcg.py`).
+2. The payload of a short-header packet is built in a scratch buffer and copied into the datagram, 0.26M a MB (connection/tx.rs, packet/build.rs).
+3. Per request: 40 allocations, 120 copies, 14 looks at the clock. Known: the Vec of `levels()`, `served` in streams/send.rs, the header Vec of `buffer_data`, the second `transmit` which builds nothing, `Payload::frames`; recycled boxes (session/recycled.rs is pub(super)).
+4. Memory: 25 kB for each stream which flow control blocks, C 15 (`KINDS=credit STREAMS=1|4|20 never.py`); an idle connection 35.7 kB, C 31.2, not explained: valgrind's massif gives nothing here, add up the sizes by hand.
+5. qmux_pairs.py with ours as the client of the reference hangs in 1 to 2 of 6 runs, before quic-cpu-rest too: find out who waits for what.
+What is sent and when stays as in C: exchanges.py random with three unused seeds, sample_runtime.py http3.
+Finish this area: no further item is planned for it.
+"""

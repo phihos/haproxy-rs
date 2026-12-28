@@ -46,3 +46,5 @@ Not measured: several threads, TLS, HTTP/2 and QUIC in the prototypes.
   CPU than C's (`qcg.py` and `speed.py` of compare-quic-interop).
 - Memory per connection in kB, before, now, C: idle HTTP/1 27.6, 3.6, 1.3; idle HTTP/2 31.6, 7.8, 10.3; idle TLS with HTTP/1 55.5, 12.6, 29 and
   with HTTP/2 55.0, 16.7, 38.2; waiting for its server 35.5, 14.4, 5.0 (`idle_memory.py` of compare-http-exchanges).
+
+QUIC, one request on a warm connection: the datagrams, system calls and turns are C's. What is left, about 1.5 times its instructions, is spread over packet handling, the stream engine and allocations, not wake-ups. The task of a connection must not enrol for its waits anew each turn, and its timer is moved only to an earlier time.
