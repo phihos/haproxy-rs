@@ -14,6 +14,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `hostile.py` | The script is the peer: handshakes and damaged copies of a lesson the reference taught; replies, tables, `proto_err`. `--split` sends in pieces, `--tls` speaks and damages inside TLS, `--only N` sends case N of a seed alone 20 times and counts the replies of each side. |
 | `leak.py` | Each way a peer can behave for some seconds, and the growth of VmRSS. `--stuck`: how long a session whose peer reads nothing is held after each way of ending it. |
 | `mesh.py` | Five nodes of four threads written at once, one killed and started again: what each holds in the end (`--mix CRCRC`, `--no-kill`). |
+| `takeover_peers.py` | `takeover_peers.py <ref> <old> <new>` as root: how long a process replaced with `-x -sf` lives and what the new one and a remote peer get, with remote peers which refuse, say nothing or answer. |
 | `softstop.py` | What `show table` of a stopping process holds, over random tables, streams and peers sections. |
 | `master.py` | A master-worker reloaded while written; `show peers` and tables of a worker which an open stream keeps. |
 | `lesson.py` | How many of the entries of one burst a lesson asked in its middle holds (one program; run both). |

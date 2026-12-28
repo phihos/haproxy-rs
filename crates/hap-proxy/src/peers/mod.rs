@@ -213,6 +213,10 @@ pub(crate) struct Counts {
     /// Those this process has made, which `show info` counts among its jobs
     /// (those accepted are counted as connections).
     pub outgoing: AtomicU32,
+    /// Streams still connecting. Each holds a stopping process until it has
+    /// connected or given up, also when its session is over, and is not
+    /// counted among the jobs a second time.
+    pub connecting: AtomicU32,
 }
 
 /// One `peers` section.

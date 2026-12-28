@@ -232,6 +232,7 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     let listeners = bound.count() as u64 + u64::from(shared.process.listeners);
     // C counts one job of its own besides (a subscription to events).
     let jobs = load(&shared.jobs) + listeners + 1 + load(&shared.peers.counts.outgoing);
+    let jobs = jobs.saturating_sub(load(&shared.peers.counts.connecting));
     set(inf::JOBS, Field::u32(GAUGE, jobs));
     let unstoppable = shared.global.stats.sockets.iter();
     let unstoppable = unstoppable.filter(|line| line.unstoppable).count() as u64;

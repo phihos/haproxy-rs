@@ -175,6 +175,8 @@ impl Drop for Arriving {
 
 /// What accepting came to.
 enum Taken {
+    /// The socket is not ours to accept on any more.
+    Gone,
     Connection(Detached, Peer, Slot, Option<Arriving>),
     /// A limit is reached: the connection waits in the backlog.
     Full,
@@ -318,6 +320,13 @@ fn accept(
     options: &AcceptOptions,
 ) -> Taken {
     let _one_at_a_time = shared.accepting.lock();
+    // A stopping process takes no peer any more, though this thread may not
+    // have heard yet: it would take its own connection to the new process.
+    if matches!(socket.owner, Owner::Peers { .. })
+        && shared.listeners[socket.at].socket.lock().is_none()
+    {
+        return Taken::Gone;
+    }
     // Looked at again here: another thread may have taken what was left.
     let frontend = match socket.owner {
         Owner::Frontend { proxy, bind } => Some((proxy, bind)),
@@ -601,6 +610,7 @@ pub async fn run(
             Taken::Connection(connection, peer, slot, arriving) => {
                 (connection, peer, slot, arriving)
             }
+            Taken::Gone => return,
             Taken::Nothing => {
                 if listener.is_stale() {
                     registered = None;

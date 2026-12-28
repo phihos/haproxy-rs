@@ -5,6 +5,7 @@
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -421,6 +422,33 @@ pub(crate) async fn accepted(
     messages(&shared, &section, at, id, &notify, transport, input).await;
 }
 
+/// What a stream which connects holds of the process (`jobs`).
+struct Connecting<'a>(&'a Shared);
+
+impl<'a> Connecting<'a> {
+    fn new(shared: &'a Shared) -> Self {
+        shared
+            .peers
+            .counts
+            .connecting
+            .fetch_add(1, Ordering::Relaxed);
+        shared.jobs.fetch_add(1, Ordering::AcqRel);
+        Connecting(shared)
+    }
+}
+
+impl Drop for Connecting<'_> {
+    fn drop(&mut self) {
+        self.0.jobs.fetch_sub(1, Ordering::AcqRel);
+        self.0
+            .peers
+            .counts
+            .connecting
+            .fetch_sub(1, Ordering::Relaxed);
+        self.0.released.notify_waiters();
+    }
+}
+
 /// Connects to the peer at `at` for the session `id`.
 pub(super) async fn outgoing(
     shared: Arc<Shared>,
@@ -467,7 +495,11 @@ pub(super) async fn outgoing(
     }
     // One which is replaced meanwhile still connects and says hello: C has
     // written it into the buffer of the stream, which outlives its applet.
-    let Some(mut transport) = open(&shared, &section, at, id).await else {
+    // `hard-stop-after` does not cut this short either.
+    let connecting = Connecting::new(&shared);
+    let opened = open(&shared, &section, at, id).await;
+    drop(connecting);
+    let Some(mut transport) = opened else {
         end(&shared, &section, at, id, false, Left::Silent);
         return;
     };
