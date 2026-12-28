@@ -127,12 +127,16 @@ fn existing(shared: &Shared) -> u64 {
         };
     }
     // The connections to servers, which in TCP mode have none.
-    for (at, proxy) in shared.proxies.live() {
+    // Those of C's own clients are in no list of the proxies.
+    let listed = shared.proxies.live().map(|(at, _)| at);
+    for at in listed.chain(shared.internal_proxies.clone()) {
+        let proxy = &shared.proxies[at];
         if proxy.mode != Mode::Http && proxy.mode != Mode::Spop {
             continue;
         }
         for (server, _) in shared.states[at].servers.live() {
-            tasks += u64::from(shared.states[at].servers[server].idle.connections());
+            let pool = &shared.states[at].servers[server].idle;
+            tasks += u64::from(pool.connections()) + u64::from(pool.busy());
         }
     }
     tasks

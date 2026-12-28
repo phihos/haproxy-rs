@@ -6,7 +6,7 @@ held connections per line. Run it for the reference and for ours and compare the
 
 Needs root for `unshare -n` (each run gets a network of its own, so both can run at once). Takes a minute.
 Connections which the server refuses (`ring-srv`, `logbe`) go by time: repeat before believing a difference."""
-import fcntl, os, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time
+import fcntl, os, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time
 
 if os.environ.get('TASKS_NS') != '1':
     os.environ['TASKS_NS'] = '1'
@@ -16,6 +16,7 @@ with socket.socket() as s:
     fcntl.ioctl(s, 0x8914, struct.pack('16sH14x', b'lo', 0x49))  # SIOCSIFFLAGS: up, loopback, running
 
 HA = os.path.abspath(sys.argv[1])
+REF = os.environ.get('UPSTREAM', '/home/user/upstream/ref') + '/haproxy'
 TMP = tempfile.mkdtemp(prefix='/tmp/x.tasks.')
 
 
@@ -27,6 +28,9 @@ subprocess.run('openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=a.t
                '&& cat c.pem k.pem > s.pem', shell=True, cwd=TMP, check=True, capture_output=True)
 write('t.lua', 'core.register_task(function() while true do core.sleep(100) end end)\n'
                'core.register_task(function() core.sleep(100) end)\n')
+write('sock.lua', 'core.register_task(function() local s = core.tcp() s:connect("127.0.0.1", 18202) core.sleep(100) end)\n')
+write('sock-gone.lua', 'core.register_task(function() local s = core.tcp() s:connect("127.0.0.1", 18202) s:close() core.sleep(100) end)\n')
+write('hc.lua', 'core.register_task(function() core.httpclient():get{url="http://127.0.0.1:18202/", timeout=20000} end)\n')
 write('done.lua', 'core.register_task(function() end)\n')
 write('spoe.cfg', '[x]\nspoe-agent a\n messages m\n use-backend agents\n timeout hello 1s\n timeout idle 1s\n'
                   ' timeout processing 1s\nspoe-message m\n args src\n event on-client-session\n')
@@ -188,6 +192,26 @@ def seqwait(n):
             c=client(data=GET); c.recv(4096); out.append(c); time.sleep(0.02)
         return out
     return f
+def command(*lines):
+    def f(d):
+        for line in lines: cli(d+'/s', line)
+        return []
+    return f
+def cli_wait(line):
+    def f(d):
+        s=cli_hold(d,(line+'\n').encode()); return [s]
+    return f
+# A QUIC client is the reference itself, which soft-stops and so says close.
+def quic_client(close):
+    def f(d):
+        open(d+'/q','w').write("global\n expose-experimental-directives\ndefaults\n mode http\n timeout client 30s\n timeout server 30s\n timeout connect 5s\n"
+            "listen c\n bind 127.0.0.1:18201\n server a quic4@127.0.0.1:18102 ssl verify none alpn h3\n")
+        c=subprocess.Popen([REF,'-db','-f',d+'/q'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        time.sleep(0.4); h=client(data=GET); h.recv(4096)
+        if close:
+            h.close(); c.send_signal(signal.SIGUSR1); c.wait(5)
+        return [h, type('P',(),{'close':lambda self:(c.kill(),c.wait())})()]
+    return f
 sc={
  'h1-seq':('',B,seqwait(10),ok),
  'h1-seq-closed':('',B+' http-reuse always\n',after_close(seqwait(10)),ok),
@@ -198,7 +222,7 @@ sc={
  'check-mysql':('',B.replace('18202\n','18202 check inter 30s\n option mysql-check\n'),lambda d:[],silent),
  'check-spop':('',B.replace('18202\n','18202 check inter 30s\n option spop-check\n mode spop\n').replace('listen l\n','listen l\n mode spop\n'),lambda d:[],silent),
  'check-h2':('',B.replace('18202\n','18202 check inter 30s proto h2\n option httpchk\n'),lambda d:[],silent),
- 'check-fcgi':('','backend b\n option httpchk\n server a 127.0.0.1:18202 check inter 30s proto fcgi\n',lambda d:[],silent),
+ 'check-fcgi':('','backend b\n option httpchk\n use-fcgi-app x\n server a 127.0.0.1:18202 check inter 30s proto fcgi\nfcgi-app x\n docroot /\n',lambda d:[],silent),
  'check-pass':('',B.replace('18202\n','18202 check inter 30s\n option httpchk\n option http-server-close\n http-reuse never\n'),lambda d:[],silent),
  'agent-hang':('',B.replace('18202\n','18202 agent-check agent-port 18202 agent-inter 30s\n'),lambda d:[],silent),
  'check-reuse':('',B.replace('18202\n','18202 check inter 200ms check-reuse-pool\n option httpchk\n'),n_clients(1,data=GET),ok),
@@ -214,6 +238,7 @@ sc={
  'h1-silent':('',B,n_clients(10),ok),
  'h1-partial':('',B,n_clients(10,data=b'GET / HT'),ok),
  'h1-wait-srv':('',B,n_clients(10,data=GET),silent),
+ 'h1-wait-never':('',B+' http-reuse never\n',n_clients(10,data=GET),silent),
  'h1-kept':('',B,seq(n_clients(10,data=GET)),ok),
  'h1-kept-reuse-never':('',B+' http-reuse never\n',seq(n_clients(10,data=GET)),ok),
  'h1-closed':('',B,after_close(n_clients(10,data=GET)),ok),
@@ -232,6 +257,18 @@ sc={
  'h2-notimeout':('',H.replace('proto h2','proto h2') , n_clients(5,data=H2),ok),
  'cli-idle':('',B,lambda d:[cli_hold(d) for i in range(5)],()),
  'cli-half':('',B,lambda d:[cli_hold(d,b'show') for i in range(5)],()),
+ 'lua-socket':(' lua-load @T@/sock.lua',B,lambda d:[],silent),
+ 'lua-socket-closed':(' lua-load @T@/sock-gone.lua',B,lambda d:[],silent),
+ 'httpclient-lua':(' lua-load @T@/hc.lua',B,lambda d:[],silent),
+ 'httpclient-cli':(' expose-experimental-directives',B,cli_wait('expert-mode on; httpclient GET http://127.0.0.1:18202/'),silent),
+ 'add-server':('',B,command('add server l/x 127.0.0.1:18202'),silent),
+ 'add-server-check':('',B,command('add server l/x 127.0.0.1:18202 check agent-check agent-port 18202'),silent),
+ 'add-server-slow':('',B,command('add server l/x 127.0.0.1:18202 slowstart 10s'),silent),
+ 'add-del-server':('',B,command('add server l/x 127.0.0.1:18202 check','del server l/x'),silent),
+ 'add-backend':('','defaults d\n mode http\n'+B,command('experimental-mode on; add backend nb from d'),silent),
+ 'add-del-backend':('','defaults d\n mode http\n'+B,command('experimental-mode on; add backend nb from d','experimental-mode on; del backend nb'),silent),
+ 'quic-open':(' expose-experimental-directives','frontend f\n bind quic4@127.0.0.1:18102 ssl crt @T@/s.pem alpn h3\n http-request return status 200\n',quic_client(False),()),
+ 'quic-closed':(' expose-experimental-directives','frontend f\n bind quic4@127.0.0.1:18102 ssl crt @T@/s.pem alpn h3\n http-request return status 200\n',quic_client(True),()),
 }
 def cli_hold(d,data=b''):
     s=socket.socket(socket.AF_UNIX); s.connect(d+'/s'); s.sendall(data); return s

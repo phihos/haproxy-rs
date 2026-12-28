@@ -113,6 +113,23 @@ impl Drop for Used {
     }
 }
 
+/// Counts a session's own connection while it has streams, which no other
+/// count of its server has (`Tasks` of `show info`).
+struct Busy(Arc<Shared>, Place);
+
+impl Busy {
+    fn new(shared: &Arc<Shared>, place: Place) -> Busy {
+        pool(shared, place).busy.fetch_add(1, Ordering::Relaxed);
+        Busy(shared.clone(), place)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        pool(&self.0, self.1).busy.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// What goes with the transport of a server connection.
 pub struct Lease {
     pub place: Place,
@@ -144,6 +161,7 @@ pub struct Lease {
     pub reversed: bool,
     open: Arc<Open>,
     used: Option<Used>,
+    busy: Option<Busy>,
     /// Where it stands among the connections of a session (`sess_el`): by the
     /// age of its place there, which a connection of the session's own keeps
     /// while it is used.
@@ -176,6 +194,7 @@ impl Lease {
             reversed: false,
             open: Open::new(shared),
             used: None,
+            busy: None,
             order: next_order(),
         };
         lease.used = Some(count_use(shared, place));
@@ -189,6 +208,7 @@ impl Lease {
     /// use, whenever it is gone (`srv_release_conn`), nor its descriptor.
     pub fn discard(&mut self) {
         self.used = None;
+        self.busy = None;
         self.open.release();
     }
 
@@ -196,6 +216,7 @@ impl Lease {
     pub fn set_private(&mut self) {
         self.private = true;
         self.used = None;
+        self.busy = Some(Busy::new(&self.open.shared, self.place));
     }
 }
 
@@ -233,6 +254,25 @@ pub enum Taken {
 }
 
 impl Taken {
+    /// Counts a session's own connection which has been taken back.
+    fn busy_again(&mut self, shared: &Arc<Shared>, place: Place) {
+        let busy = |lease: &mut Lease| lease.busy = Some(Busy::new(shared, place));
+        match self {
+            Taken::Single(_, lease) => busy(lease),
+            Taken::Multiplexed(parked) => {
+                if let Some(lease) = parked.lease() {
+                    busy(lease);
+                }
+            }
+            Taken::Offloaded(moving) => {
+                if let Some(lease) = moving.lease() {
+                    busy(lease);
+                }
+            }
+            Taken::Live(server) => server.with_lease(busy),
+        }
+    }
+
     /// Counts the connection as used again.
     fn used(&mut self, used: Used) {
         match self {
@@ -439,6 +479,8 @@ pub(crate) struct Waits {
 #[derive(Default)]
 pub struct Pool {
     lists: Mutex<Lists>,
+    /// The leases with a [`Busy`].
+    busy: AtomicU32,
 }
 
 pub fn pool(shared: &Shared, place: Place) -> &Pool {
@@ -493,6 +535,11 @@ impl Pool {
         (0..threads)
             .map(|at| lists.threads.get(at).map_or(0, shared))
             .collect()
+    }
+
+    /// The sessions' own which have streams.
+    pub fn busy(&self) -> u32 {
+        self.busy.load(Ordering::Relaxed)
     }
 
     /// Those which wait, of every thread.
@@ -827,8 +874,9 @@ impl Private {
         let shared = self.0.borrow().shared.clone()?;
         while let Some((entry, thread)) = self.detach(&shared, place, key) {
             if let Some(entry) = entry
-                && let Some(taken) = claim(place, entry, thread).await
+                && let Some(mut taken) = claim(place, entry, thread).await
             {
+                taken.busy_again(&shared, place);
                 return Some(taken);
             }
         }
@@ -993,6 +1041,8 @@ fn add(
 ) -> u64 {
     let place = lease.place;
     let used = lease.used.take();
+    // Listed, it is among those of its list.
+    lease.busy = None;
     let delay = shared.proxies[place.backend].servers[place.server]
         .settings
         .pool_purge_delay;
