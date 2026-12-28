@@ -256,6 +256,7 @@ impl Client for Front {
             broken: &self.broken,
             buffer: Vec::new(),
             more: self.more.as_deref(),
+            follows: false,
             no_delay: &mut self.no_delay,
             sent_flags: &self.sent_flags,
             refused: &self.refused,
@@ -615,6 +616,8 @@ pub struct H1Response<'a> {
     broken: &'a Cell<bool>,
     buffer: Vec<u8>,
     more: Option<&'a AtomicBool>,
+    /// The next message is to wait in the socket for what follows.
+    follows: bool,
     no_delay: &'a mut bool,
     sent_flags: &'a Cell<u32>,
     /// A body has been refused.
@@ -628,6 +631,10 @@ impl H1Response<'_> {
 }
 
 impl Response for H1Response<'_> {
+    fn more_follows(&mut self) {
+        self.follows = true;
+    }
+
     fn splice_to(&self) -> Option<(SpliceHandle, u64)> {
         let room = self.writer.body_room(self.exchange)?;
         if self.broken.get() {
@@ -669,7 +676,8 @@ impl Response for H1Response<'_> {
         }
         // What could be formatted before an error still goes out.
         if let Some(more) = self.more {
-            let wait = !*self.no_delay && self.writer.expects_more(self.exchange);
+            let follows = std::mem::take(&mut self.follows);
+            let wait = follows || !*self.no_delay && self.writer.expects_more(self.exchange);
             more.store(wait, Ordering::Relaxed);
         }
         if !self.refused.get() {

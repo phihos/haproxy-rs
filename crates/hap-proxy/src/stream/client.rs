@@ -170,6 +170,11 @@ pub trait Request {
 
 /// The sending half of one exchange.
 pub trait Response {
+    /// The next message is the head of a switched protocol and the first
+    /// bytes behind it are about to be written: C hands both to the socket at
+    /// once.
+    fn more_follows(&mut self) {}
+
     /// Where the body goes and how many bytes of it may be written there past
     /// this writer, which has none left to send. Only HTTP/1 has any.
     fn splice_to(&self) -> Option<(SpliceHandle, u64)> {

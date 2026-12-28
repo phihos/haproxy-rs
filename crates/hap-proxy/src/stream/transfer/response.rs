@@ -928,6 +928,8 @@ pub(super) async fn receive_response<'r>(
                     if unsent {
                         return Ok(());
                     }
+                    let switched = stream.status == 101
+                        || facts.method == Method::Connect && (200..300).contains(&stream.status);
                     let done = source.is_done();
                     let mut message = std::mem::replace(message, Message::new(0));
                     if lossy && parsed.consumed != 0 {
@@ -985,6 +987,14 @@ pub(super) async fn receive_response<'r>(
                             return Err(ResponseError::ClientGone);
                         }
                         as_tunnel(&mut message);
+                    }
+                    if filtered.is_none()
+                        && behind.is_none()
+                        && source.buffered() != 0
+                        && message.status_line().is_some()
+                        && switched
+                    {
+                        client.more_follows();
                     }
                     let sent = parked!(client.send(&mut message, more, client_timeout).await);
                     if filtered.is_none() {
