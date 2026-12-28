@@ -1,6 +1,6 @@
 //! What is written of a thread: by `show threads`, of a blocked one and at
 //! a panic. The calls it is in are asked of the thread itself; their names are
-//! ours, and it has no tasks and streams to describe as C's.
+//! ours. Of the stream it is at, it says what `show sess all` does.
 //! C: debug.c: ha_thread_dump_one, ha_task_dump, ha_stuck_warning, ha_panic
 
 use std::fmt::Write as _;
@@ -147,12 +147,24 @@ fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Opti
     if slot.command.load(Ordering::Relaxed) {
         out.push_str("             exec_ctx: applet '<CLI>'\n");
     }
+    let stream = slot.stream.load(Ordering::Relaxed);
+    let stream = (stream != 0)
+        .then(|| crate::cli::sessions::of_thread(shared, stream, "             "))
+        .flatten();
     match slot.running.get() {
         Some((task, name)) => {
-            let _ = writeln!(out, "             curr_task={task:#x} (task)");
-            let _ = writeln!(out, "               fct={name}");
+            // A task which is no stream's counts no calls of its own.
+            let (calls, context) = match &stream {
+                Some((calls, _)) => (*calls, slot.stream.load(Ordering::Relaxed)),
+                None => (1, task),
+            };
+            let _ = writeln!(out, "             curr_task={task:#x} (task) calls={calls} last=0");
+            let _ = writeln!(out, "               fct={name} ctx={context:#x}");
         }
         None => out.push_str("             curr_task=0\n"),
+    }
+    if let Some((_, stream)) = &stream {
+        out.push_str(stream);
     }
     let script = match lua {
         lua if lua == Lua::Stream as u8 => Some("Current executing Lua from a stream analyser"),

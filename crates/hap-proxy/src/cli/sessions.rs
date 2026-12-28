@@ -230,6 +230,32 @@ const METHODS: [&str; 8] = [
     "OPTIONS", "GET", "HEAD", "POST", "PUT", "DELETE", "TRACE", "CONNECT",
 ];
 
+/// What a dump of a thread says of the stream it is at, each line but the
+/// first behind `prefix`: nothing if it cannot be asked without a wait.
+/// C: ha_task_dump, strm_dump_to_buffer
+pub(crate) fn of_thread(shared: &Shared, stream: usize, prefix: &str) -> Option<(u32, String)> {
+    let entry = shared.streams.try_find(stream)?;
+    let doing = entry.doing.try_lock()?;
+    let request = Request::default();
+    let mut text = Vec::new();
+    let mut described = Described::new(shared, &entry, &doing, &request);
+    // As C's signal handler writes it: no local time, no address which has
+    // not been asked for, and the lines of the buffers go elsewhere.
+    described.handler = true;
+    described.full(&mut text);
+    drop(doing);
+    let text = String::from_utf8_lossy(&text);
+    let mut out = String::new();
+    for (at, line) in text.split_inclusive('\n').enumerate() {
+        out.push_str(prefix);
+        if at == 0 {
+            out.push_str("stream=");
+        }
+        out.push_str(line);
+    }
+    Some((entry.kill.calls(), out))
+}
+
 /// Appends a stream which is still there and asked for.
 fn dump(shared: &Shared, request: &Request, listed: &Weak<Entry>, out: &mut Vec<u8>) -> bool {
     let Some(entry) = listed.upgrade() else {
@@ -254,6 +280,8 @@ struct Described<'a> {
     doing: &'a Doing,
     uri: bool,
     anon_key: u32,
+    /// The stream is described by a dump of its thread.
+    handler: bool,
 }
 
 impl<'a> Described<'a> {
@@ -264,6 +292,7 @@ impl<'a> Described<'a> {
             doing,
             uri: request.uri,
             anon_key: request.anon_key,
+            handler: false,
         }
     }
 
@@ -531,8 +560,7 @@ impl<'a> Described<'a> {
             out,
             format_args!(
                 "  {name}={} flags=0x{:08x} ioto={} state={} endp={endpoint},{pointer},0x{:08x} \
-                 sub={} in={} out={} rex={} wex={} rto={} wto={}\n    \
-                 iobuf.flags=0x00000000 .pipe=0 .buf=0@(nil)+0/0\n",
+                 sub={} in={} out={} rex={} wex={} rto={} wto={}\n{}",
                 self.pointer(at),
                 end.flags,
                 time(end.ioto.into()),
@@ -545,6 +573,10 @@ impl<'a> Described<'a> {
                 left(end.wex),
                 read_by,
                 left(end.wto),
+                match self.handler {
+                    true => "",
+                    false => "    iobuf.flags=0x00000000 .pipe=0 .buf=0@(nil)+0/0\n",
+                },
             ),
         );
         match end.kind {
@@ -831,6 +863,10 @@ impl<'a> Described<'a> {
         let local = (self.shared.local_time)(seconds);
         let date = log_date_millis(&local.tm, 0).unwrap_or_default();
         let date = date.strip_suffix(".000").unwrap_or(&date);
+        let date = match self.handler {
+            true => format!("{seconds}"),
+            false => date.to_owned(),
+        };
         let _ = write_to(
             out,
             format_args!(
@@ -887,7 +923,7 @@ impl<'a> Described<'a> {
         );
         out.extend_from_slice(self.listener_name().unwrap_or(b"?"));
         let _ = write_to(out, format_args!(" (id={listener})"));
-        if let Some(destination) = self.address(identity.destination) {
+        if let Some(destination) = self.address(identity.destination).filter(|_| !self.handler) {
             let _ = write_to(out, format_args!(" addr={destination}"));
         }
         match self.backend() {

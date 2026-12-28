@@ -29,7 +29,7 @@ mod persistence;
 pub(crate) mod proxies;
 mod resolvers;
 pub(crate) mod servers;
-mod sessions;
+pub(crate) mod sessions;
 pub(crate) use servers::weight;
 mod quic;
 pub(crate) mod ssl;

@@ -311,6 +311,17 @@ impl Registry {
         all
     }
 
+    /// The stream which `kill` ends, unless its thread's list is held.
+    pub fn try_find(&self, kill: usize) -> Option<Arc<Entry>> {
+        self.threads.iter().find_map(|thread| {
+            let listed = thread.try_lock()?;
+            let found = listed
+                .entries()
+                .find(|(_, e)| Arc::as_ptr(&e.kill).addr() == kill);
+            found.map(|(_, e)| e.clone())
+        })
+    }
+
     /// The stream `show sess` called `id`.
     pub fn find(&self, id: usize) -> Option<Arc<Entry>> {
         self.threads.iter().find_map(|thread| {

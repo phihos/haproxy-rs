@@ -33,6 +33,8 @@ use ticks::{Tick, Ticks};
 /// a load and a store.
 #[derive(Debug, Default)]
 struct Slot {
+    /// The stream the thread is at, or 0.
+    stream: std::sync::atomic::AtomicUsize,
     /// The thread's place among all threads, from 0.
     index: usize,
     /// Polls of its connections.
@@ -333,6 +335,18 @@ impl<F: Future> Future for Moving<F> {
         }
         done
     }
+}
+
+/// Notes the stream whose task the calling thread runs from now on, by
+/// what [`super::stream::registry`] knows it by, and returns the one before.
+#[inline]
+pub(crate) fn at_stream(stream: usize) -> usize {
+    own(|slot| {
+        let before = slot.stream.load(Ordering::Relaxed);
+        slot.stream.store(stream, Ordering::Relaxed);
+        before
+    })
+    .unwrap_or(0)
 }
 
 /// A stream of the calling thread, for as long as this lives.
