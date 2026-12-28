@@ -1,5 +1,5 @@
 title = "A release build which knows the hot path (PGO), measured against C"
-status = "active"
+status = "done"
 priority = 2
 depends_on = ["request-cost-last"]
 touches = ["Cargo.toml", "scripts/release/", ".claude/skills/compare-http-exchanges/scripts/performance.py"]
