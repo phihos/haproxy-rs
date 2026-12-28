@@ -130,6 +130,11 @@ impl Store {
         i64::from(self.size) - position * i64::from(OVERHEAD)
     }
 
+    /// Makes room for `count` descriptors beyond those there are.
+    pub fn expect(&mut self, count: usize) {
+        self.slots.reserve_exact(count);
+    }
+
     /// Adds a block after the last one and returns its index.
     pub fn append(&mut self, block: Block) -> Result<usize, Full> {
         let len = to_u32(block.payload_len());

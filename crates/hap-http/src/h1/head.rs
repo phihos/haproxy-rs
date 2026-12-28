@@ -151,6 +151,10 @@ impl Head {
             }
         }
 
+        // Browsers send a dozen: a table which starts at four moves twice.
+        if self.fields.capacity() == 0 {
+            self.fields.reserve_exact(16);
+        }
         self.fields.push(RawField {
             name: Text::from(&buf[name]),
             value: Text::from(&buf[value.clone()]),
@@ -340,6 +344,10 @@ impl Head {
                 _ => authority,
             };
             self.host = Some(self.fields.len());
+            // Browsers send a dozen: a table which starts at four moves twice.
+            if self.fields.capacity() == 0 {
+                self.fields.reserve_exact(16);
+            }
             self.fields.push(RawField {
                 name: Text::from(b"host"),
                 value: Text::from(value),

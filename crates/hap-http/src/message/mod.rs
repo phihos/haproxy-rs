@@ -250,6 +250,11 @@ impl Message {
         block
     }
 
+    /// Makes room for `count` blocks to come.
+    pub(crate) fn expect_blocks(&mut self, count: usize) {
+        self.store.expect(count);
+    }
+
     pub fn push(&mut self, block: Block) -> Result<(), Full> {
         if let Block::Header(f) | Block::Trailer(f) = &block
             && (f.name.len() > MAX_NAME_LEN || f.value.len() > MAX_VALUE_LEN)

@@ -9,7 +9,7 @@ use super::scan::Context;
 use super::state::{MsgFlags, State};
 use crate::chars::is_token;
 use crate::header::remove_value;
-use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine, Text};
+use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
 use crate::method::Method;
 use hap_core::number::str2ui_unchecked;
 
@@ -116,12 +116,16 @@ fn is_empty_body(ctx: &Context) -> bool {
     (ctx.flags.has(MsgFlags::CLEN) && ctx.body_len == 0) || ctx.flags.0 & mask == MsgFlags::XFER_LEN
 }
 
-fn add_headers(out: &mut Message, fields: &[super::head::RawField]) -> Result<(), Refused> {
+/// Moves the fields of a parsed head, which goes with this, into the message.
+fn add_headers(out: &mut Message, fields: &mut [super::head::RawField]) -> Result<(), Refused> {
+    // Room for the headers, what ends them and the few which rules and the body
+    // add: the table is not moved again and again as they come.
+    out.expect_blocks(fields.len() + 4);
     for f in fields {
-        let field = Field {
-            name: Text::lowercased(&f.name),
-            value: f.value.clone(),
-        };
+        let mut name = std::mem::take(&mut f.name);
+        name.make_ascii_lowercase();
+        let value = std::mem::take(&mut f.value);
+        let field = Field { name, value };
         out.push(Block::Header(field)).map_err(|_| Refused(400))?;
     }
     out.push(Block::EndOfHeaders).map_err(|_| Refused(400))
@@ -224,7 +228,7 @@ pub(super) fn request(
         version: version.into(),
     }))
     .map_err(|_| Refused(400))?;
-    add_headers(out, &head.fields)?;
+    add_headers(out, &mut head.fields)?;
     if method != Method::Connect && absolute {
         // as C, a message without room keeps its form
         let _ = out.normalize_scheme_based();
@@ -302,7 +306,7 @@ pub(super) fn response(
         reason: reason.into(),
     }))
     .map_err(|_| Refused(400))?;
-    add_headers(out, &head.fields)?;
+    add_headers(out, &mut head.fields)?;
     // interim responses do not end the message
     // Below 100 there is no interim response either: nothing follows.
     if *done && (status >= 200 || status == 101 || status < 100) {
@@ -399,7 +403,7 @@ pub(super) fn fcgi_response(
         reason: reason.into(),
     }))
     .map_err(|_| Refused(400))?;
-    add_headers(out, &head.fields)?;
+    add_headers(out, &mut head.fields)?;
     if *done {
         out.set_eom();
     }

@@ -221,8 +221,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             return self.fill().await;
         };
         if matches!(self.alarm, Alarm::Each) || at <= crate::clock::now() + SOON {
-            // Boxed: the future of who keeps a timer has no room for another.
-            return Box::pin(timeout_at(at, self.fill()))
+            return timeout_at(at, self.fill())
                 .await
                 .unwrap_or(Err(ReadError::TimedOut));
         }
