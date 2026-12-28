@@ -16,4 +16,7 @@ Left by filters-last; random_filters.py of compare-filters (seed/case), compare.
 6. SPOE: `back-filter` (server `smax` 2, C 1; releasing earlier in spop/exchange.rs broke group-twice, group-never-cont, two-engines); `noread` differs in some runs; `pool-max-conn 1` under load. Idle connections: C has one purge task for each thread, which a server with a shorter `pool-purge-delay` does not bring forward (rnd033 of 51828000); ours has a timer for each server (server/idle.rs `purge_every`, near 990).
 7. Never compared: FastCGI STDIN records with a filter, HEAD with `remove`, `msg:may_recv()` with a full buffer, held bytes on HTTP/2 and HTTP/3. compare-fastcgi random_cases.py 31529000/4: one more cut of the response.
 Finish this area: no further item is planned for it.
+From body-cuts: `upload-big` (`h2backend.py cases_h2b.py upload`): the last two frames are 14275 + 5565 in C, 15344 + 4496 in ours, what is read after the
+window opens again. A client that does not read over HTTP/1: C takes 5.8 MB from the server, ours 4.7 to 5.1; the cause was not looked for. A filtered POST of 60 kB: as many
+system calls as C or fewer, latency not judged on a quiet machine.
 """

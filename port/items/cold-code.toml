@@ -24,4 +24,8 @@ move the Vec where all of it fits, its capacity is at most twice its length and 
 - `recycled` looks at the last box only, so HTTP/1 and HTTP/3 on one thread take turns in missing it: look it up by type.
 - The clock read in `Session::for_stream`. An idle QUIC connection holds 38 kB, C 31.2.
 - Not run yet: a load of thousands of tiny pieces of a body (segments.rs of hap-quic).
+From body-cuts, the same work as smaller futures (its points 3 and 5): an active connection holds 14.1 kB, C 5.0 (`idle_memory.py BIN active`); 3000 slow
+readers 132 MB over HTTP/1 (C 91) and 182 over HTTP/2 (C 115) (`PROXY=1 haterm_memory.py BIN h1|h2 3000`); HTTP/3 and the HTTP client hold the stream twice.
+Its figures for memcpy were wrong: callgrind counts `rep movsb` per byte. icount.py now avoids that; copies of futures at a spawn are some 1.9k
+instructions of an HTTP/2 request, not 19k. Measure again before touching them.
 """

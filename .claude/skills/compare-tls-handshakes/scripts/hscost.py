@@ -9,6 +9,9 @@ from /proc/*/schedstat. KIND `full` and `resumed` are of a `bind` line; `srvfull
 line, whose origin is the reference and whose client speaks in the clear (a new server connection per request); `ir` runs under callgrind (which hides AVX-512 from both) and keeps the dump in DIR for
 `icount.py sum DUMP N self`; `strace` shows the system calls per handshake. The client is Python's ssl."""
 import argparse, atexit, glob, os, shutil, signal, socket, ssl, subprocess, sys, tempfile, time
+# glibc copies what is longer than some 4 kB with `rep movsb`, which callgrind counts once per byte: a value that grows past
+# it then seems to cost thousands of instructions. Copies are counted as the vector moves they are otherwise.
+os.environ.setdefault("GLIBC_TUNABLES", "glibc.cpu.x86_rep_movsb_threshold=100000000")
 
 a = argparse.ArgumentParser()
 a.add_argument("words", nargs="+")

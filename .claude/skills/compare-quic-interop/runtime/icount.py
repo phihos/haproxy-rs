@@ -9,6 +9,9 @@ KEEP=prefix keeps each dump (PREFIX.BINARY.N) for callgrind_annotate.
 W is a directory for its files (common.py wants one). EXTRA adds lines to the listener's configuration."""
 import os, sys, subprocess, tempfile, time, glob, re, signal, socket
 sys.dont_write_bytecode = True
+# glibc copies what is longer than some 4 kB with `rep movsb`, which callgrind counts once per byte: a value that grows past
+# it then seems to cost thousands of instructions. Copies are counted as the vector moves they are otherwise.
+os.environ.setdefault("GLIBC_TUNABLES", "glibc.cpu.x86_rep_movsb_threshold=100000000")
 os.environ.setdefault("W", tempfile.mkdtemp(prefix="qicount-"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import W, client_cfg, start, wait_port

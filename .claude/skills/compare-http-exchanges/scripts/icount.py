@@ -13,6 +13,9 @@ closed), SIM=yes adds cache and branch misses. CLIENT=plain or CLIENT=tls (mode 
 the kept connection Python's (HEADERS=browser gives its requests those of a browser), for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
 import sys, os, subprocess, time, socket, signal, tempfile, glob, re, collections, shutil, random
 sys.dont_write_bytecode = True
+# glibc copies what is longer than some 4 kB with `rep movsb`, which callgrind counts once per byte: a value that grows past
+# it then seems to cost thousands of instructions. Copies are counted as the vector moves they are otherwise.
+os.environ.setdefault("GLIBC_TUNABLES", "glibc.cpu.x86_rep_movsb_threshold=100000000")
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from reqcost import h2_client

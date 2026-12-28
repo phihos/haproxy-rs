@@ -384,6 +384,9 @@ checkouts of this workspace which share one take each other's crates for fresh.
 `scripts/icount.py` counts the same with callgrind for one proxy before an origin of its own, without pipelining, and
 says which functions and which callers the instructions are (`sum`). What it has found:
 
+- Figures of before 28 December 2026 count each copy above 4 kB byte by byte (`rep movsb`): a future which grew past that seemed
+  to cost 15k instructions more, and copies of futures at a spawn 17k of an HTTP/2 request. `icount.py` now has glibc copy
+  with vector moves (`GLIBC_TUNABLES`); compare only figures taken the same way, and time before believing a copy.
 - Whose instructions they are: `scripts/attribute.py DUMP N` reads the dump of an `icount.py ... ir N OUT` of a release
   build with symbols and splits it into tokio and mio by part, our crates, memcpy and the allocator, counting inlined
   code for the file it was written in; with calls per request of epoll_wait, task polls, wakes, spawns, timers, malloc,
