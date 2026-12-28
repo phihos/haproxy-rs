@@ -4,7 +4,9 @@
 //! There is no table of descriptors to read. The listeners are known, as are
 //! the connections of the streams; every other connected socket whose own end
 //! is where a listener is belongs to that listener. What C keeps of the state
-//! of a descriptor and of a connection is 0.
+//! of a descriptor is 0. Of a connection the flags say that it is set up, and
+//! for one to a server whether it is private; the pointers are those of what
+//! holds it here.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -14,6 +16,7 @@ use std::sync::atomic::Ordering;
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::Mode;
+use hap_config::proxy::persistence::Reuse;
 use hap_core::addr::Address;
 use hap_core::number::atol;
 use hap_net::{Ends, open_descriptors, socket_ends};
@@ -122,6 +125,8 @@ struct Known {
     listening: Vec<(usize, (Address, u16))>,
     /// The multiplexers of the connections streams hold.
     muxes: HashMap<RawFd, Mux>,
+    /// An address of what holds each of these connections.
+    contexts: HashMap<RawFd, usize>,
     /// `<proxy>/<server>`, the thread and whether TLS is spoken, of the
     /// connections of peers and rings.
     internal: Vec<(Vec<u8>, usize, bool)>,
@@ -133,10 +138,18 @@ impl Known {
             descriptors: HashMap::new(),
             listening: Vec::new(),
             muxes: HashMap::new(),
+            contexts: HashMap::new(),
             internal: Vec::new(),
         };
         for entry in shared.streams.all() {
             let identity = &entry.identity;
+            let context = Arc::as_ptr(&entry).addr();
+            if let Some(fd) = identity.client_fd {
+                known.contexts.insert(fd, context);
+            }
+            if let Some(fd) = entry.doing.lock().server_fd {
+                known.contexts.insert(fd, context);
+            }
             if let Some(internal) = &identity.internal {
                 let doing = entry.doing.lock();
                 let accepted = shared.listeners.get(identity.socket).is_some();
@@ -309,6 +322,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
          prmsk=0x0 pwmsk=0x0 owner=0x0 gen=0 tkov=0 iocb=0x0({handler})",
         group + 1,
     );
+    let context = known.contexts.get(&fd).copied();
     match holder {
         Holder::Listener(at) => {
             let listener = &shared.listeners[at];
@@ -328,38 +342,42 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             family(out, &ends, false);
         }
         Holder::Script(_, tls) => {
-            out.extend_from_slice(b" back=1 cflg=0x00000000 cerr=0");
+            out.extend_from_slice(b" back=1 cflg=0x00000300 cerr=0");
             family(out, &ends, true);
             out.extend_from_slice(b" sv=LUA-SOCKET/(null)");
-            transport(out, None, true, tls);
+            transport(out, None, true, tls, context);
         }
         Holder::Front(at, _) => {
             let (name, raw, tls) = frontend(shared, at);
-            out.extend_from_slice(b" back=0 cflg=0x00000000 cerr=0");
+            out.extend_from_slice(b" back=0 cflg=0x00000300 cerr=0");
             family(out, &ends, true);
             out.extend_from_slice(b" fe=");
             out.extend_from_slice(name);
-            transport(out, known.muxes.get(&fd), raw, tls);
+            transport(out, known.muxes.get(&fd), raw, tls, context);
         }
         Holder::Server(backend, server, _) => {
             let proxy = &shared.proxies[backend];
             let server = &proxy.servers[server];
-            out.extend_from_slice(b" back=1 cflg=0x00000000 cerr=0");
+            // `CO_FL_PRIVATE`
+            let private = proxy.mode != Mode::Http || proxy.persistence.reuse == Reuse::Never;
+            let flags = 0x300 | u32::from(private) << 28;
+            let _ = write!(out, " back=1 cflg=0x{flags:08x} cerr=0");
             family(out, &ends, true);
             out.extend_from_slice(b" sv=");
             out.extend_from_slice(&proxy.name);
             out.push(b'/');
             out.extend_from_slice(&server.name);
             let tls = server.settings.ssl.enabled == 1;
-            transport(out, known.muxes.get(&fd), proxy.mode != Mode::Http, tls);
+            let mux = known.muxes.get(&fd);
+            transport(out, mux, proxy.mode != Mode::Http, tls, context);
         }
         Holder::Internal(at) => {
             if let Some((name, _, tls)) = known.internal.get(at) {
-                out.extend_from_slice(b" back=1 cflg=0x00000000 cerr=0");
+                out.extend_from_slice(b" back=1 cflg=0x00000300 cerr=0");
                 family(out, &ends, true);
                 out.extend_from_slice(b" sv=");
                 out.extend_from_slice(name);
-                transport(out, None, true, *tls);
+                transport(out, None, true, *tls, context);
             }
         }
     }
@@ -368,16 +386,21 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
 
 /// What carries a connection. Which multiplexer a connection of HTTP has is
 /// known while a stream holds it, and not said otherwise.
-fn transport(out: &mut Vec<u8>, mux: Option<&Mux>, raw: bool, tls: bool) {
-    match mux {
-        Some(&mux) => {
-            out.extend_from_slice(b" mux=");
-            out.extend_from_slice(mux_name(mux).as_bytes());
-        }
-        None if raw => out.extend_from_slice(b" mux=PASS"),
-        None => {}
+fn transport(out: &mut Vec<u8>, mux: Option<&Mux>, raw: bool, tls: bool, context: Option<usize>) {
+    let name = mux.map(|&mux| mux_name(mux)).or(raw.then_some("PASS"));
+    let context = context.unwrap_or(0);
+    if let Some(name) = name {
+        let _ = write!(out, " mux={name} ctx={context:#x}");
     }
     out.extend_from_slice(if tls { b" xprt=SSL" } else { b" xprt=RAW" });
+    // `ssl_sock_show_fd`, of a connection whose handshake is known to be
+    // over. Who is subscribed is not known.
+    if tls && name.is_some() {
+        let _ = write!(
+            out,
+            " xprt_ctx={context:#x} xctx.st=32 .err=0 .xprt=RAW .wait.ev=1 .sent_early=0 .early_in=0"
+        );
+    }
 }
 
 pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
