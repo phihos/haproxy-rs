@@ -78,6 +78,11 @@ fn of_proxy(proxy: &Proxy) -> u64 {
 /// Those of the connections, streams, applets and scripts there are now.
 fn existing(shared: &Shared) -> u64 {
     let mut tasks = u64::from(shared.lua.running_tasks());
+    // The multiplexer of a check's own connection.
+    for thread in 0..shared.threads {
+        let load = crate::checks::load::of(shared, thread as usize);
+        tasks += u64::from(load.muxes.load(Ordering::Relaxed));
+    }
     // By listener: the streams of the frontends which pass bytes on.
     let mut passing = vec![0u64; shared.listeners.len()];
     for entry in shared.streams.all() {

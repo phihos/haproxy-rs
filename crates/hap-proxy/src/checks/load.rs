@@ -22,6 +22,9 @@ pub struct Load {
     pub started: AtomicU32,
     /// Those which another thread handed to this one.
     pub adopted: AtomicU32,
+    /// The connections of checks which have a multiplexer of their own and
+    /// are none of their server's (`Tasks` of `show info`).
+    pub muxes: AtomicU32,
     hand: UnboundedSender<Check>,
     handed: Mutex<Option<UnboundedReceiver<Check>>>,
 }
@@ -37,12 +40,30 @@ fn all(shared: &Shared) -> &'static [Load] {
                     running: AtomicU32::new(0),
                     started: AtomicU32::new(0),
                     adopted: AtomicU32::new(0),
+                    muxes: AtomicU32::new(0),
                     hand,
                     handed: Mutex::new(Some(handed)),
                 }
             })
             .collect()
     })
+}
+
+/// Counts a connection of a check among [`Load::muxes`] until dropped.
+pub(super) struct Mux(&'static Load);
+
+impl Mux {
+    pub(super) fn new(shared: &Shared, thread: ThreadInfo) -> Mux {
+        let load = of(shared, thread.index);
+        load.muxes.fetch_add(1, Relaxed);
+        Mux(load)
+    }
+}
+
+impl Drop for Mux {
+    fn drop(&mut self) {
+        self.0.muxes.fetch_sub(1, Relaxed);
+    }
 }
 
 /// A check which has its turn on a thread.

@@ -31,6 +31,7 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 
 use super::agent;
 use super::context::CheckContext;
+use super::load;
 use super::expect::{self, About, Eval};
 use super::request::{self, Request};
 use super::status::{Outcome, Status};
@@ -203,6 +204,8 @@ pub struct Run<'a, R: Recorder> {
     /// In its place for one which goes among those of the server afterwards
     /// (`check-reuse-pool`).
     lease: Option<Lease>,
+    /// Of a connection with a multiplexer which no lease counts.
+    mux: Option<load::Mux>,
     /// The request of an HTTP/1 connection which others may have carried.
     h1_stream: Option<H1Stream>,
     /// The request sent on it would leave it open.
@@ -326,6 +329,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             recorder,
             connection: None,
             lease: None,
+            mux: None,
             h1_stream: None,
             keeps: false,
             h2: None,
@@ -482,6 +486,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             }
             drop(stream);
         }
+        self.mux = None;
         if let Some(lease) = self.lease.take()
             && self.reusable()
             && let Some(connection) = self.connection.take()
@@ -1229,6 +1234,8 @@ impl<'a, R: Recorder> Run<'a, R> {
         };
         let fcgi = mux.is_some_and(|mux| mux.name == "fcgi");
         self.check_over_fcgi = fcgi;
+        self.mux = (lease.is_none() && self.http())
+            .then(|| load::Mux::new(shared, self.ctx.thread));
         if fcgi && self.http() {
             // A backend without an application cannot have the multiplexer.
             self.describe(&mut lease, &mut connection);
