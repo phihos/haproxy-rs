@@ -4,6 +4,7 @@
 
 use super::Step;
 use super::send::Control;
+use super::tx::TxBuf;
 use super::watch::tell_holding;
 use super::{Mux, State};
 use crate::error::ConnectionError;
@@ -78,6 +79,24 @@ const DATA_FRAME: u8 = 0x00;
 const HEADERS_FRAME: u8 = 0x01;
 /// The room C keeps for the header of a `DATA` frame.
 const DATA_HEADER_ROOM: usize = 1 + 8;
+
+/// Grows `buffer` for `more` bytes. One which is half full will be filled: it
+/// gets its whole room at once, as a buffer of C has from the start, instead of
+/// being moved for each part of a body.
+fn make_room(buffer: &mut TxBuf, more: usize) {
+    let need = buffer.data.len() + more;
+    if need <= buffer.data.capacity() {
+        return;
+    }
+    let size = buffer.size as usize;
+    if need > size / 2 {
+        buffer
+            .data
+            .reserve_exact(size.max(need) - buffer.data.len());
+    } else {
+        buffer.data.reserve(more);
+    }
+}
 
 impl Mux {
     pub(super) fn event(&mut self, id: u64, set: impl FnOnce(&mut Pending)) {
@@ -516,10 +535,13 @@ impl Mux {
                     varint::put(&mut header, take as u64);
                 }
                 wire += header.len();
-                buffer.data.extend(header);
+                make_room(buffer, header.len() + take);
+                buffer.data.extend(&header);
                 take
             } else {
-                room.min(data.len() - taken)
+                let take = room.min(data.len() - taken);
+                make_room(buffer, take);
+                take
             };
             buffer.data.extend(&data[taken..taken + take]);
             // The head of a `HEADERS` frame which opens a buffer.
