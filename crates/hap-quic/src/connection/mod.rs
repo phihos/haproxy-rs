@@ -681,6 +681,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             return;
         }
         if self.phase == Phase::Open {
+            self.tell(watch::Note::TimedOut);
             self.events.push_back(Event::TimedOut);
         }
         self.phase = Phase::Dead;
@@ -728,10 +729,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
     /// Forgets a packet number space: its keys, what is in flight and what
     /// waits to be sent (`quic_pktns_discard()`).
     fn discard(&mut self, space: recovery::Space, now: recovery::Time) {
-        let s = &mut self.spaces[space as usize];
-        if s.discarded {
+        if self.spaces[space as usize].discarded {
             return;
         }
+        self.tell(watch::Note::Discarded(space));
+        let s = &mut self.spaces[space as usize];
         *s = PnSpace {
             discarded: true,
             ..PnSpace::default()

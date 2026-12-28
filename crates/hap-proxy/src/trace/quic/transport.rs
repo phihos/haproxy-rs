@@ -21,6 +21,8 @@ const LPKT: u64 = 1 << 6;
 const TXPKT: u64 = 1 << 9;
 const IO_CB: u64 = 1 << 12;
 const PRSHPKT: u64 = 1 << 14;
+const PHPKTS: u64 = 1 << 19;
+const IDLE_TIMER: u64 = 1 << 45;
 const BFRM: u64 = 1 << 18;
 const PSTRM: u64 = 1 << 28;
 const SPPKTS: u64 = 1 << 31;
@@ -190,15 +192,35 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 version,
             } => {
                 let (number, form) = kind(packet_type);
-                let mut text = format!(
-                    "RX pkt{} pkt@0x{:x} type=0x{number:02x} {form}",
-                    start(),
-                    ids.qc() + 2
-                );
+                let mut parsed = format!(" pkt@0x{:x} type=0x{number:02x} {form}", ids.qc() + 2);
                 if let Some(version) = version {
-                    let _ = write!(text, " ver=0x{:08x}", version.wire());
+                    let _ = write!(parsed, " ver=0x{:08x}", version.wire());
                 }
+                let (header, at) = match packet_type {
+                    PacketType::OneRtt => ("RX short header packet", "src/quic_rx.c:2355"),
+                    _ => ("long header packet received", "src/quic_rx.c:2131"),
+                };
+                write(shared, ids, level::PROTO, LPKT, at, header);
+                let text = format!("RX pkt parsed{parsed}");
+                write(shared, ids, level::PROTO, LPKT, "src/quic_rx.c:2381", &text);
+                let text = format!("RX pkt{}{parsed}", start());
                 write(shared, ids, level::PROTO, LPKT, "src/quic_rx.c:2485", &text);
+            }
+            Note::Discarded(space) => {
+                let (text, events, at) = match space {
+                    Space::Initial => ("discarding Initial pktns", PRSHPKT, "src/quic_conn.c:951"),
+                    Space::Handshake => {
+                        ("discarding Handshake pktns", PHPKTS, "src/quic_conn.c:865")
+                    }
+                    Space::Application => return,
+                };
+                let text = format!("{text}{}", start());
+                write(shared, ids, level::PROTO, events, at, &text);
+            }
+            Note::TimedOut => {
+                let text = format!("idle timer task running{}", start());
+                let at = "src/quic_conn.c:1845";
+                write(shared, ids, level::PROTO, IDLE_TIMER, at, &text);
             }
             Note::Taken {
                 packet_type,

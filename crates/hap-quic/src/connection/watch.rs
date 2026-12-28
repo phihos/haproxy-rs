@@ -53,6 +53,10 @@ pub enum Note<'a> {
     /// We begin to close.
     Closing,
     Draining,
+    /// The keys of a packet number space are dropped.
+    Discarded(Space),
+    /// Nothing came for too long.
+    TimedOut,
 }
 
 /// The frames of a payload of ours.
