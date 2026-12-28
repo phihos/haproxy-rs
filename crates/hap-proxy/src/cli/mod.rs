@@ -150,8 +150,14 @@ async fn serve(
     let mut answered = None;
     'connection: loop {
         let limit = client.timeout;
+        let unread = buffer.len();
         match input.parse(&mut buffer) {
             Parsed::Line(line) => {
+                // What `show sess` says the stream has read.
+                if let Some(entry) = &client.stream {
+                    let read = unread.saturating_sub(buffer.len());
+                    entry.doing.lock().bytes[0] += read as u64;
+                }
                 // What C has in its buffer: the answers of a line leave
                 // together, so that a command which ends the process takes
                 // those before it along.
