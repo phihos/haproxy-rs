@@ -131,6 +131,8 @@ pub enum Note<'a> {
         space: Option<Space>,
         probes: u32,
         probe: [bool; 3],
+        /// The anti-amplification limit leaves room for an Initial probe.
+        initial_allowed: bool,
     },
     /// The probes the timer asked for are about to be built.
     Retransmitting,
@@ -143,6 +145,13 @@ pub enum Note<'a> {
         probes: u32,
         window: u64,
         in_flight: u64,
+        /// The packet held an ACK frame.
+        acknowledges: bool,
+        /// What the packet counts for in flight.
+        length: u64,
+        /// The counts of the anti-amplification limit.
+        received: u64,
+        built: u64,
     },
     /// The path's controller or its round trip time has moved.
     Path(PathNote),

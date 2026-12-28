@@ -153,6 +153,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 space,
                 probes: space.map_or(0, |s| self.recovery.probes(s)),
                 probe,
+                initial_allowed: probing.initial_allowed,
             });
         }
         self.tell_timer(now.ms);
@@ -271,6 +272,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
                     probes,
                     window,
                     in_flight,
+                    acknowledges: packet.largest_acked.is_some(),
+                    length: packet.in_flight_len(),
+                    received: self.amplification.received,
+                    built: self.amplification.prepared,
                 });
             }
         }

@@ -58,6 +58,8 @@ struct Last {
     packet: Cell<(char, u64)>,
     /// `pto_count`, `cwnd`, `in_flight`
     path: Cell<(u32, u64, u64)>,
+    /// The Initial space had packets in flight when the loss timer expired.
+    initial_in_flight: Cell<bool>,
 }
 
 fn level_char(packet_type: PacketType) -> char {
@@ -814,13 +816,16 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                     &text,
                 );
                 timer_spaces(shared, ids, &start(), &view, now);
+                last.initial_in_flight.set(view.spaces[0].in_flight != 0);
             }
             Note::TimerServed {
                 space,
                 probes,
                 probe,
+                initial_allowed,
             } => {
                 let start = start();
+                let initial_in_flight = last.initial_in_flight.get();
                 let state_line = |at, what: &str| {
                     let text = format!("{what}{start}");
                     write(shared, ids, level::STATE, TXPKT, at, &text);
@@ -828,6 +833,7 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 let initial = "needs to probe Initial packet number space";
                 let handshake = "needs to probe Handshake packet number space";
                 let one_rtt = "needs to probe 01RTT packet number space";
+                let cannot = "Cannot probe Initial packet number space";
                 // The space which is due comes first.
                 if space == Some(Space::Handshake) {
                     if probe[1] {
@@ -835,10 +841,14 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                     }
                     if probe[0] {
                         state_line("src/quic_conn.c:1047", initial);
+                    } else if probe[1] && initial_in_flight && !initial_allowed {
+                        state_line("src/quic_conn.c:1050", cannot);
                     }
                 } else {
                     if probe[0] {
                         state_line("src/quic_conn.c:1029", initial);
+                    } else if space == Some(Space::Initial) && !initial_allowed {
+                        state_line("src/quic_conn.c:1032", cannot);
                     }
                     if probe[1] {
                         state_line("src/quic_conn.c:1037", handshake);
@@ -890,6 +900,10 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 probes,
                 window,
                 in_flight,
+                acknowledges,
+                length,
+                received,
+                built,
             } => {
                 // Initial and Handshake packets are taken by the other of
                 // the two functions, whose lines say less.
@@ -905,9 +919,11 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 write(shared, ids, level::PROTO, SPPKTS, at, &text);
                 if one_rtt {
                     // What the packet held is not said.
+                    let ack = if acknowledges { " ack" } else { "" };
                     let text = format!(
                         "duplicating packet{} pto_count={probes} cwnd={window} ppif={in_flight} \
-                         pif={in_flight} pn={number}({letter})",
+                         pif={in_flight}{ack} pn={number}({letter}) iflen={length} \
+                         bytes.rx={received} bytes.tx={built}",
                         start()
                     );
                     let at = "src/quic_retransmit.c:188";
@@ -1220,6 +1236,23 @@ pub(crate) fn initial(shared: &Shared, version: Version, token: bool) {
 /// What `quic_packet_read_long_header()` and `qc_parse_hd_form()` refuse in
 /// a datagram of no connection.
 pub(crate) fn bad_header(shared: &Shared, datagram: &[u8]) {
+    // An Initial packet in a datagram which a client has not padded.
+    if let [first, a, b, c, d, ..] = datagram
+        && first & 0x80 != 0
+        && datagram.len() < 1200
+        && let Some(version) = Version::from_wire(u32::from_be_bytes([*a, *b, *c, *d]))
+        && (first >> 4) & 0x3 == u8::from(version == Version::V2)
+    {
+        let text = "RX too short datagram with an Initial packet";
+        write(
+            shared,
+            Ids::new(),
+            level::PROTO,
+            LPKT,
+            "src/quic_rx.c:2299",
+            text,
+        );
+    }
     let Some((at, text)) = header_fault(datagram) else {
         return;
     };
