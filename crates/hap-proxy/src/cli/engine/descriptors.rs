@@ -2,11 +2,11 @@
 //! C: cli.c: cli_parse_show_fd, show_fd_dump_group
 //!
 //! There is no table of descriptors to read. The listeners are known, as are
-//! the connections of the streams; every other connected socket whose own end
-//! is where a listener is belongs to that listener. What C keeps of the state
-//! of a descriptor is 0. Of a connection the flags say that it is set up, and
-//! for one to a server whether it is private; the pointers are those of what
-//! holds it here.
+//! the connections of the streams and those the servers' lists name; every
+//! other connected socket whose own end is where a listener is belongs to that
+//! listener, and what the thread which serves it noted says how far it has
+//! come ([`listed`]). What C keeps of the state of a descriptor is 0. The
+//! pointers are those of what holds a connection here, or 0.
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -19,13 +19,17 @@ use hap_config::proxy::Mode;
 use hap_config::proxy::persistence::Reuse;
 use hap_core::addr::Address;
 use hap_core::number::atol;
+use hap_core::time::human_time;
 use hap_net::{Ends, open_descriptors, socket_ends};
+use tokio::time::Instant;
 
 use crate::Owner;
 use crate::cli::command::{Answer, Args, Client, Dump, Reply, error};
 use crate::cli::sessions::mux_name;
 use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
+use crate::server::idle::Waits;
+use crate::session::listed::{self, Stands};
 use crate::stream::registry::Mux;
 
 /// `CLI_SHOWFD_F_*`
@@ -114,6 +118,14 @@ enum Holder {
     Server(usize, usize, usize),
     /// The connection of a socket of a script, for a stream of that thread; with TLS or not.
     Script(usize, bool),
+    /// To a server, waiting for a stream.
+    Waiting {
+        backend: usize,
+        server: usize,
+        thread: usize,
+        flags: u32,
+        single: bool,
+    },
     /// To the server of a stream of C's own, which is at that place among
     /// [`Known::internal`].
     Internal(usize),
@@ -194,6 +206,27 @@ impl Known {
             if let (STREAM_FRONTEND, Some(fd)) = (identity.frontend, doing.server_fd) {
                 let holder = Holder::Script(identity.thread, doing.script_tls);
                 known.descriptors.insert(fd, holder);
+            }
+        }
+        for (backend, proxy) in shared.states.live() {
+            for (server, state) in proxy.servers.live() {
+                state.idle.waiting(|waits| {
+                    let Waits {
+                        fd,
+                        thread,
+                        flags,
+                        single,
+                    } = waits;
+                    let holder = Holder::Waiting {
+                        backend,
+                        server,
+                        thread,
+                        flags,
+                        single,
+                    };
+                    // One a stream has taken since is that stream's.
+                    known.descriptors.entry(fd).or_insert(holder);
+                });
             }
         }
         for (at, listener) in shared.listeners.iter().enumerate() {
@@ -281,13 +314,25 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
     let asked = match holder {
         Holder::Listener(_) => kind::LISTENERS,
         Holder::Front(..) => kind::FRONT,
-        Holder::Server(..) | Holder::Script(..) | Holder::Internal(_) => kind::SERVER,
+        Holder::Server(..)
+        | Holder::Script(..)
+        | Holder::Waiting { .. }
+        | Holder::Internal(_) => kind::SERVER,
     };
     if mask & asked == 0 {
         return;
     }
+    // Of a client's connection which no stream holds.
+    let noted = match holder {
+        Holder::Front(at, None) => match shared.listeners[at].owner {
+            Owner::Frontend { .. } => listed::noted(fd),
+            _ => None,
+        },
+        _ => None,
+    };
     let thread = match holder {
-        Holder::Front(_, thread) => thread,
+        Holder::Front(_, thread) => thread.or(noted.map(|n| n.thread)),
+        Holder::Waiting { thread, .. } => Some(thread),
         Holder::Server(_, _, thread) | Holder::Script(thread, _) => Some(thread),
         Holder::Listener(_) => None,
         Holder::Internal(at) => known.internal.get(at).map(|(_, thread, _)| *thread),
@@ -345,15 +390,41 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             out.extend_from_slice(b" back=1 cflg=0x00000300 cerr=0");
             family(out, &ends, true);
             out.extend_from_slice(b" sv=LUA-SOCKET/(null)");
-            transport(out, None, true, tls, context);
+            transport(out, Some("PASS"), tls, true, context);
         }
         Holder::Front(at, _) => {
             let (name, raw, tls) = frontend(shared, at);
-            out.extend_from_slice(b" back=0 cflg=0x00000300 cerr=0");
+            let stands = noted.map(|n| n.stands);
+            // `CO_FL_ACCEPT_PROXY`, `CO_FL_ACCEPT_CIP`, `CO_FL_SSL_WAIT_HS`
+            // with `CO_FL_WAIT_L6_CONN`, `CO_FL_RCVD_PROXY`.
+            let flags = match stands {
+                Some(Stands::Shaking { proxy, cip }) => {
+                    0x300
+                        | u32::from(proxy) << 25
+                        | u32::from(cip) << 26
+                        | if tls { 0x0880_0000 } else { 0 }
+                }
+                _ => 0x300 | u32::from(noted.is_some_and(|n| n.rcvd_proxy)) << 29,
+            };
+            let _ = write!(out, " back=0 cflg=0x{flags:08x} cerr=0");
             family(out, &ends, true);
             out.extend_from_slice(b" fe=");
             out.extend_from_slice(name);
-            transport(out, known.muxes.get(&fd), raw, tls, context);
+            match stands {
+                Some(Stands::Shaking { proxy, cip }) => handshaking(out, tls, proxy || cip),
+                Some(Stands::H1 { next, expires }) => {
+                    // `H1C_F_WAIT_NEXT_REQ`
+                    let h1c = u32::from(next) << 15;
+                    carried(out, "H1", context);
+                    h1_state(out, h1c, expires);
+                    layers(out, "H1", tls, false, context);
+                }
+                Some(Stands::H2) => transport(out, Some("H2"), tls, false, context),
+                None => {
+                    let mux = known.muxes.get(&fd).map(|&mux| mux_name(mux));
+                    transport(out, mux.or(raw.then_some("PASS")), tls, false, context);
+                }
+            }
         }
         Holder::Server(backend, server, _) => {
             let proxy = &shared.proxies[backend];
@@ -368,8 +439,40 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             out.push(b'/');
             out.extend_from_slice(&server.name);
             let tls = server.settings.ssl.enabled == 1;
-            let mux = known.muxes.get(&fd);
-            transport(out, mux, proxy.mode != Mode::Http, tls, context);
+            let mux = known.muxes.get(&fd).map(|&mux| mux_name(mux));
+            let mux = mux.or((proxy.mode != Mode::Http).then_some("PASS"));
+            transport(out, mux, tls, true, context);
+        }
+        Holder::Waiting {
+            backend,
+            server,
+            flags,
+            single,
+            ..
+        } => {
+            let proxy = &shared.proxies[backend];
+            let server = &proxy.servers[server];
+            let flags = 0x300 | flags;
+            let _ = write!(out, " back=1 cflg=0x{flags:08x} cerr=0");
+            family(out, &ends, true);
+            out.extend_from_slice(b" sv=");
+            out.extend_from_slice(&proxy.name);
+            out.push(b'/');
+            out.extend_from_slice(&server.name);
+            let tls = server.settings.ssl.enabled == 1;
+            let mux = match server.settings.mux.map(|mux| mux.name) {
+                _ if proxy.mode == Mode::Spop => "SPOP",
+                _ if single => "H1",
+                Some("fcgi") => "FCGI",
+                _ => "H2",
+            };
+            carried(out, mux, None);
+            if single {
+                // `H1C_F_IS_BACK`, `H1C_F_WAIT_NEXT_REQ`,
+                // `H1C_F_SILENT_SHUT`
+                h1_state(out, 0x8000_8800, None);
+            }
+            layers(out, mux, tls, true, None);
         }
         Holder::Internal(at) => {
             if let Some((name, _, tls)) = known.internal.get(at) {
@@ -377,29 +480,91 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
                 family(out, &ends, true);
                 out.extend_from_slice(b" sv=");
                 out.extend_from_slice(name);
-                transport(out, None, true, *tls, context);
+                transport(out, Some("PASS"), *tls, true, context);
             }
         }
     }
     out.push(b'\n');
 }
 
+/// The multiplexer of a connection (`mux=`).
+fn carried(out: &mut Vec<u8>, mux: &str, context: Option<usize>) {
+    let context = context.unwrap_or(0);
+    let _ = write!(out, " mux={mux} ctx={context:#x}");
+}
+
+/// What an HTTP/1 connection which has no stream says of itself
+/// (`h1_dump_h1c_info`): it holds no buffer.
+fn h1_state(out: &mut Vec<u8>, flags: u32, expires: Option<Instant>) {
+    let _ = write!(
+        out,
+        " h1c.flg=0x{flags:x} .sub=1 .ibuf=0@(nil)+0/0 .obuf=0@(nil)+0/0 .evts= .glitches=0 \
+         .task=0x0 .exp="
+    );
+    match expires.map(|at| at.saturating_duration_since(Instant::now())) {
+        None => out.extend_from_slice(b"<NEVER>"),
+        Some(left) if left.is_zero() => out.extend_from_slice(b"<PAST>"),
+        Some(left) => {
+            let left = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+            out.extend_from_slice(human_time(left, 1000).as_bytes());
+        }
+    }
+}
+
+/// The layers under the multiplexer `mux` (`xprt=`, `ssl_sock_show_fd`), of a
+/// connection whose handshakes are over: it waits to read. The state of the
+/// TLS layer (`xctx.st=`) is another to a server (`back`).
+fn layers(out: &mut Vec<u8>, mux: &str, tls: bool, back: bool, context: Option<usize>) {
+    if !tls {
+        return out.extend_from_slice(b" xprt=RAW");
+    }
+    let context = context.unwrap_or(0);
+    let task = match mux {
+        "H1" => "h1_io_cb",
+        "H2" => "h2_io_cb",
+        "FCGI" => "fcgi_io_cb",
+        "SPOP" => "spop_io_cb",
+        _ => "sc_conn_io_cb",
+    };
+    let state = if back { 0 } else { 32 };
+    let _ = write!(
+        out,
+        " xprt=SSL xprt_ctx={context:#x} xctx.st={state} .err=0 .xprt=RAW .wait.ev=1 \
+         .subs=0x0(ev=1 tl=0x0 tl.calls=0 tl.ctx=0x0 tl.fct={task}) .sent_early=0 .early_in=0"
+    );
+}
+
+/// Of a connection which has no multiplexer yet. One which waits for a PROXY
+/// protocol or NetScaler header (`header`) has a layer of its own for that.
+fn handshaking(out: &mut Vec<u8>, tls: bool, header: bool) {
+    out.extend_from_slice(b" nomux");
+    let under: &[u8] = if header { b"HS" } else { b"RAW" };
+    if !tls {
+        out.extend_from_slice(b" xprt=");
+        out.extend_from_slice(under);
+        if header {
+            out.extend_from_slice(b" xprt_ctx=0x0");
+        }
+        return;
+    }
+    out.extend_from_slice(b" xprt=SSL xprt_ctx=0x0 xctx.st=0 .err=0 .xprt=");
+    out.extend_from_slice(under);
+    if header {
+        out.extend_from_slice(b" .xctx=0x0");
+    }
+    out.extend_from_slice(b" .wait.ev=1 .subs=(nil) .sent_early=0 .early_in=0");
+}
+
 /// What carries a connection. Which multiplexer a connection of HTTP has is
 /// known while a stream holds it, and not said otherwise.
-fn transport(out: &mut Vec<u8>, mux: Option<&Mux>, raw: bool, tls: bool, context: Option<usize>) {
-    let name = mux.map(|&mux| mux_name(mux)).or(raw.then_some("PASS"));
-    let context = context.unwrap_or(0);
-    if let Some(name) = name {
-        let _ = write!(out, " mux={name} ctx={context:#x}");
-    }
-    out.extend_from_slice(if tls { b" xprt=SSL" } else { b" xprt=RAW" });
-    // `ssl_sock_show_fd`, of a connection whose handshake is known to be
-    // over. Who is subscribed is not known.
-    if tls && name.is_some() {
-        let _ = write!(
-            out,
-            " xprt_ctx={context:#x} xctx.st=32 .err=0 .xprt=RAW .wait.ev=1 .sent_early=0 .early_in=0"
-        );
+fn transport(out: &mut Vec<u8>, mux: Option<&str>, tls: bool, back: bool, context: Option<usize>) {
+    match mux {
+        Some(mux) => {
+            carried(out, mux, context);
+            layers(out, mux, tls, back, context);
+        }
+        None if tls => out.extend_from_slice(b" xprt=SSL"),
+        None => out.extend_from_slice(b" xprt=RAW"),
     }
 }
 

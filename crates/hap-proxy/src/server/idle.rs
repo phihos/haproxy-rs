@@ -12,6 +12,7 @@
 mod keeper;
 
 use std::cell::RefCell;
+use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -124,6 +125,8 @@ pub struct Lease {
     pub(crate) late: Option<tls::Late>,
     /// Requests an HTTP/1 connection has carried (`req_count`).
     pub requests: u32,
+    /// The descriptor of one which waits, for `show fd`; -1 if not known.
+    fd: RawFd,
     /// The glitches of an HTTP/1 connection (`bc_glitches`).
     pub(crate) glitches: Arc<AtomicU32>,
     /// To ask the system about it, if its streams are multiplexed.
@@ -162,6 +165,7 @@ impl Lease {
             key,
             log_addresses: (None, None),
             requests: 0,
+            fd: -1,
             glitches: Arc::default(),
             probe: None,
             tls: None,
@@ -258,6 +262,7 @@ struct Entry {
     key: Key,
     /// Only its own thread may take it.
     bound: bool,
+    fd: RawFd,
     /// The count of its descriptor; `None` in the tests of the lists.
     open: Option<Arc<Open>>,
     /// Dropping it closes the connection.
@@ -419,6 +424,17 @@ impl Entry {
     }
 }
 
+/// A connection which waits, as `show fd` says it.
+pub(crate) struct Waits {
+    pub fd: RawFd,
+    pub thread: usize,
+    /// Its list in C's flags: `CO_FL_SAFE_LIST`, `CO_FL_IDLE_LIST` or, of a
+    /// session's own, `CO_FL_PRIVATE` and `CO_FL_SESS_IDLE`.
+    pub flags: u32,
+    /// Its streams come one after the other.
+    pub single: bool,
+}
+
 /// The idle connections of one server.
 #[derive(Default)]
 pub struct Pool {
@@ -477,6 +493,25 @@ impl Pool {
         (0..threads)
             .map(|at| lists.threads.get(at).map_or(0, shared))
             .collect()
+    }
+
+    /// Those which wait, of every thread.
+    pub(crate) fn waiting(&self, mut each: impl FnMut(Waits)) {
+        let lists = self.lists.lock();
+        for (thread, held) in lists.threads.iter().enumerate() {
+            for entry in &held.entries {
+                each(Waits {
+                    fd: entry.fd,
+                    thread,
+                    flags: match entry.kind {
+                        Kind::Safe => 0x0000_0001,
+                        Kind::Idle => 0x0000_0002,
+                        Kind::Private => 0x5000_0000,
+                    },
+                    single: matches!(entry.claim, Claimer::Kept(_)),
+                });
+            }
+        }
     }
 
     /// The connections there are, in use or waiting (`curr_total_conns`).
@@ -822,6 +857,7 @@ impl Private {
         let ticket = Ticket::reserve(thread.index);
         let holding = ticket.place();
         let claim = Claimer::Kept(ticket);
+        lease.fd = transport.as_raw_fd();
         let id = add(shared, thread, Kind::Private, &mut lease, claim);
         Ticket::hold(holding, transport, lease, id);
         owned.list(Own {
@@ -866,6 +902,7 @@ pub fn keep(
     if let Some(kind) = wanted(shared, thread, safe, &lease) {
         let ticket = Ticket::reserve(thread.index);
         let holding = ticket.place();
+        lease.fd = transport.as_raw_fd();
         let id = add(shared, thread, kind, &mut lease, Claimer::Kept(ticket));
         Ticket::hold(holding, transport, lease, id);
     }
@@ -973,6 +1010,7 @@ fn add(
             kind,
             key: lease.key.clone(),
             bound: lease.bound,
+            fd: lease.probe.as_ref().map_or(lease.fd, |probe| probe.descriptor()),
             open: Some(lease.open.clone()),
             claim,
         };
@@ -1067,6 +1105,7 @@ mod tests {
                     kind,
                     key: key(),
                     bound: false,
+                    fd: -1,
                     open: None,
                     claim: Claimer::Task(claim),
                 });

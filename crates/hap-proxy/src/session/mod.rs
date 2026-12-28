@@ -38,7 +38,9 @@ use crate::stream::{Outcome, Stream};
 use crate::tcp::{self, handshake};
 use hap_stick::Event;
 
+pub(crate) mod listed;
 mod recycled;
+use listed::{Noted, Stands};
 use recycled::recycled;
 
 /// In place of the socket of a session which no listener accepted: that of a
@@ -174,6 +176,18 @@ impl std::fmt::Debug for ClientMux {
 }
 
 impl Session {
+    /// Notes where the connection stands, for `show fd`.
+    fn note(&self, stands: Stands) {
+        listed::note(
+            self.client_fd,
+            Noted {
+                thread: self.thread.index,
+                rcvd_proxy: self.rcvd_proxy,
+                stands,
+            },
+        );
+    }
+
     /// The session as the next stream of a multiplexed connection sees it: it
     /// has the accept date and the handshake time, and the one after counts
     /// from now (`h2c_frt_stream_new`).
@@ -455,6 +469,11 @@ async fn read_request(
         // The stream's deadline ends the wait in silence where it comes before
         // the mux's own; both armed at the same moment, the mux's is first.
         let own = deadline.into_iter().chain(after(inactivity)).min();
+        // For `show fd`, which has no stream to ask.
+        session.note(Stands::H1 {
+            next: waiting,
+            expires: own,
+        });
         let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
         let read = tokio::select! {
             () = at(give_up), if give_up.is_some() => {
@@ -656,6 +675,11 @@ async fn accept(
     options.accept = client_violations(&shared.proxies[session.frontend], &shared.global);
     session.accepted = now();
     session.accepted_at = Instant::now();
+    let line = &shared.proxies[session.frontend].binds[bind];
+    let (proxy, cip) = (line.accept_proxy, line.netscaler_cip.is_some());
+    if proxy || cip || line.tls.enabled {
+        session.note(Stands::Shaking { proxy, cip });
+    }
     let (mut transport, opened) = handshake::accept(&shared, &mut session, bind, transport).await?;
     let negotiated = transport
         .tls()
@@ -704,6 +728,7 @@ async fn accept(
             drop((next.counters, next.vars, next.message_vars));
             drop((next.record, next.captured, next.listing));
             return Some(if next.h2 {
+                session.note(Stands::H2);
                 Box::pin(h2::run(shared, session, transport, received))
             } else {
                 Box::pin(crate::quic::qmux::upgraded(
@@ -745,6 +770,7 @@ async fn accept(
         }
         if mux == Mux::Http2 {
             count_mux(&shared, &session, 2);
+            session.note(Stands::H2);
             return Some(Box::pin(h2::run(shared, session, transport, Vec::new())));
         }
         count_mux(&shared, &session, 1);
@@ -841,6 +867,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                     let mut transport = front.into_transport();
                     // The connection is HTTP/1's no longer.
                     transport.set_meter(None);
+                    session.note(Stands::H2);
                     Box::pin(h2::run(shared, session, transport, received)).await;
                     return;
                 }

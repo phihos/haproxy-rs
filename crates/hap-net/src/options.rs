@@ -48,6 +48,11 @@ impl Ending {
 }
 
 impl Probe {
+    /// The number of the socket, while it is open.
+    pub fn descriptor(&self) -> RawFd {
+        self.options.fd
+    }
+
     /// What the first read or write which failed said (`conn_set_errno()`).
     pub fn errno(&self) -> Option<i32> {
         Some(self.ending.errno.load(Ordering::Relaxed)).filter(|&e| e != 0)
