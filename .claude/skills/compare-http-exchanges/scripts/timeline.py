@@ -14,7 +14,7 @@ OURS = os.path.abspath(os.environ.get("OURS", "target/debug/haproxy"))
 
 # Ports below the ephemeral ones, handed out in turn: a port which the system chooses is free only until the next
 # socket asks, and with `SO_REUSEPORT` two proxies share it without a word.
-NEXT_PORT = itertools.count(10000 + os.getpid() * 131 % 20000)
+NEXT_PORT = itertools.count(10000 + int.from_bytes(os.urandom(4), "big") % 22000)
 
 def port():
     while True:
