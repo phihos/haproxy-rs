@@ -105,3 +105,6 @@ Every ten merges, or after a refused merge whose test passes when repeated, run 
 A gate which refuses finished work for its time limit is to be profiled at the second refusal, not repeated: five hand-ins, 5 to 15 minutes each, went to strictness cases which waited for our joining of Lua strings.
 28 December, after stream-cpu, quic-last, regex-rest and socket-takeover: calls longer than two minutes are down from half of the time to a tenth, items take 1.5 to 2.5 hours. A cause
 which a report names as not confirmed is worth sending back while the context is there: both of socket-takeover's were other ones than named, and small.
+28 December, after early-answer-last, ktls, h2-servers-rest, runtime-cost and global-remaining: first rounds ended after a third to half of the time given, second rounds brought about as much again.
+What a gate leaves behind between runs belongs to its input: shared counters files filled up after 64 runs and refused everything. Whoever repairs such a thing runs the whole comparison before a merge, not the cases repaired:
+taking the files away broke 19 others. Half-hour waits have gone, but release builds of seven minutes are still waited for in loops: read, write the report or build the next step meanwhile.
