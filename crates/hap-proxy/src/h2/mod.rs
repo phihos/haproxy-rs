@@ -392,11 +392,12 @@ async fn serve(
                 if std::mem::take(&mut looks)
                     && shared.closing(session.frontend)
                     && timers.says_goodbye(&shared)
-                    && {
-                        conn.trace(&h2t::PROXY_STOPPED_SENDING_GOAWAY, None);
-                        !conn.goaway_sent && !conn.goaway_failed && conn.phase < Phase::Error
-                    }
+                    && !conn.goaway_sent
+                    && !conn.goaway_failed
+                    && conn.phase < Phase::Error
                 {
+                    // C says so with every later read too.
+                    conn.trace(&h2t::PROXY_STOPPED_SENDING_GOAWAY, None);
                     conn.last_sid.get_or_insert((1 << 31) - 1);
                     conn.goaway();
                     farewell = true;

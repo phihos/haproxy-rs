@@ -125,6 +125,9 @@ struct State {
     done: bool,
     /// The agent has said `DISCONNECT` to a running connection.
     left: bool,
+    /// The header of the frame at the head of the input has been traced,
+    /// which C does once however long its payload takes.
+    headed: bool,
     /// The agent has shut its side (`read0`).
     read0: bool,
     tracing: Option<Tracing>,
@@ -616,7 +619,7 @@ impl State {
             if at == input.len() {
                 break;
             }
-            if !std::mem::take(&mut first) {
+            if !std::mem::take(&mut first) && !self.headed {
                 self.trace(&st::RECEIVING_FRAME_HEADER);
             }
             let Some((head, used)) = frame::header(&input[at..]) else {
@@ -658,7 +661,9 @@ impl State {
                 self.trace_error(&st::INVALID_FRAME_LENGTH, &st::SWITCHING_TO_ERROR_2131);
                 break;
             }
-            self.trace(&st::FRAME_HEADER_RCVD);
+            if !std::mem::replace(&mut self.headed, true) {
+                self.trace(&st::FRAME_HEADER_RCVD);
+            }
             if !fin {
                 self.fail(error::FRAG_NOT_SUPPORTED, Phase::Error);
                 self.trace_error(
@@ -716,6 +721,7 @@ impl State {
                 break;
             }
             at += used + payload.len();
+            self.headed = false;
             let length = Some(payload.len());
             match head.kind {
                 _ if ignored => self.trace(&st::RECEIVING_IGNORED_FRAME),
@@ -905,9 +911,8 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
                     state.trace_error(&st::TRUNCATED_DATA, &st::SWITCHING_TO_CLOSED_2274);
                 }
                 // C's demultiplexer looks for the greeting with every pass,
-                // also the two which see the end.
+                // also the one which sees the end.
                 if state.phase == Phase::Hello {
-                    state.trace(&st::RECEIVING_AGENT_HELLO_DISCONNECT_FRAME_HEADER);
                     state.trace(&st::RECEIVING_AGENT_HELLO_DISCONNECT_FRAME_HEADER);
                 }
                 state.end(false);

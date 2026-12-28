@@ -688,7 +688,7 @@ pub(crate) const EXPIRED_ON_IDLE_PING: Site = Site::state(
     "expired on idle ping",
 );
 pub(crate) const STREAM_WANTS_TO_KILL_THE_CONNECTION: Site = Site::state(
-    "src/mux_h2.c:6156",
+    "src/mux_h2.c:6245",
     event::STRM_SHUT,
     "stream wants to kill the connection",
 );
