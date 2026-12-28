@@ -131,7 +131,7 @@ fn one_frame_at_a_time() {
     };
     let mut mux = Mux::new(Side::Client, &params, settings);
     mux.peer_parameters(&params);
-    mux.set_window(u64::MAX);
+    mux.set_reliable();
     let first = mux.open(true).unwrap();
     let second = mux.open(true).unwrap();
     mux.attach(first);
@@ -166,4 +166,47 @@ fn one_frame_at_a_time() {
     assert_eq!(frames[0].1 + frames[1].1, 16380);
     assert_eq!(frames[2], (second, 1, true, 4));
     assert!(!mux.unacked());
+}
+
+/// A head which fits a small buffer leaves the stream with it: C's `DATA`
+/// frames are then that small all along.
+#[test]
+fn a_small_head_keeps_the_frames_small() {
+    use crate::Side;
+    use crate::connection::Streams;
+    use crate::streams::{Mux, Settings};
+
+    let params = TransportParameters {
+        initial_max_data: 1 << 20,
+        initial_max_stream_data_bidi_remote: 1 << 20,
+        initial_max_streams_bidi: 1,
+        ..TransportParameters::default()
+    };
+    let settings = Settings {
+        bufsize: 16384,
+        small: 1024,
+        max_frame_loss: 10,
+        max_total_streams: 0,
+        elasticity: None,
+    };
+    let mut mux = Mux::new(Side::Client, &params, settings);
+    mux.peer_parameters(&params);
+    mux.set_reliable();
+    let id = mux.open(true).unwrap();
+    assert_eq!(mux.write_head(id, &[1, 2, 0, 0], false), 4);
+    let data = vec![b'x'; 8000];
+    let (mut taken, mut longest) = (0, 0);
+    loop {
+        taken += mux.write_body(id, &data[taken..], true);
+        let (mut out, mut records) = (Vec::new(), Vec::new());
+        if !mux.fill_record(frame_room(16384), &mut out, &mut records) {
+            break;
+        }
+        longest = longest.max(out.len());
+        for record in records {
+            mux.acked(record);
+        }
+    }
+    assert_eq!(taken, data.len());
+    assert!((1000..1040).contains(&longest), "{longest}");
 }

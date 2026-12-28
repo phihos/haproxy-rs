@@ -302,6 +302,8 @@ pub struct Mux {
     /// The congestion window.
     window: u64,
     window_full: bool,
+    /// QMux: see [`Self::set_reliable`].
+    reliable: bool,
     largest_bidi_remote: u64,
     largest_uni_remote: u64,
     next_bidi: u64,
@@ -378,6 +380,7 @@ impl Mux {
             in_flight: 0,
             window: 0,
             window_full: false,
+            reliable: false,
             largest_bidi_remote: u64::from(!server),
             largest_uni_remote: if server { 2 } else { 3 },
             next_bidi: u64::from(server),

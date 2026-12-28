@@ -40,6 +40,8 @@ pub(super) struct TxStream {
     pub wait_fin: bool,
     /// The stream is over: forget this once all is acknowledged.
     released: bool,
+    /// The size of the buffer a stream of QMux has got, 0 before.
+    pub kept: u32,
     /// Not held to the congestion window.
     pub unrestricted: bool,
     /// The most buffers it has had.

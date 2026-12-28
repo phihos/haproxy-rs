@@ -444,6 +444,17 @@ impl Mux {
                     }
                     self.in_flight += u64::from(size);
                 }
+                // C's QMux has one buffer for a stream, which is only ever
+                // given up for a full one: the frames of the body of a stream
+                // whose head was small stay small.
+                let size = match desc.kept {
+                    0 => size,
+                    kept if head && data.len() > kept as usize => self.settings.bufsize,
+                    kept => kept,
+                };
+                if self.reliable {
+                    desc.kept = size;
+                }
                 // What is waiting in this call comes before.
                 desc.alloc(sent + wire as u64, size);
             }
@@ -587,6 +598,13 @@ impl Mux {
             stream.flags.unrestricted = true;
             desc.unrestricted = true;
         }
+    }
+
+    /// The streams go over a reliable byte stream (QMux): there is no
+    /// congestion window, and a stream keeps the send buffer it has got.
+    pub fn set_reliable(&mut self) {
+        self.reliable = true;
+        self.set_window(u64::MAX);
     }
 
     /// The congestion window, which bounds the send buffers; to be kept up to

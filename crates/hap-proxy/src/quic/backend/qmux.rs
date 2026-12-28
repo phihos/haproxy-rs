@@ -77,7 +77,7 @@ pub(crate) async fn connect(
     let local = local_parameters(bufsize, BIDI);
     let mut mux = Box::new(Mux::new(Side::Client, &local, settings));
     mux.peer_parameters(&opened.peer);
-    mux.set_window(u64::MAX);
+    mux.set_reliable();
     let mut conn = new_conn(shared, place, Wire::Qmux(mux));
     conn.probe = Some(transport.probe());
     let control = start_h3(&mut conn, opened.peer.initial_max_streams_uni);
@@ -152,8 +152,16 @@ fn turn(
     broken: &mut bool,
 ) -> Turn {
     if !*broken {
-        let bad = qmux::receive(conn.quic.streams(), input, limits.bufsize).is_err();
-        *broken = conn.process().is_err() || bad;
+        let mut at = 0;
+        loop {
+            let more = qmux::receive(conn.quic.streams(), input, &mut at, limits.bufsize);
+            *broken |= more.is_err();
+            *broken |= conn.process().is_err();
+            if *broken || more != Ok(true) {
+                break;
+            }
+        }
+        input.drain(..at);
     }
     // `_qcc_report_glitch()`
     let global = &shared.global;

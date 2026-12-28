@@ -184,37 +184,42 @@ pub(crate) async fn upgraded(
 
 /// Gives the frames of the records which have arrived whole to the streams
 /// (`qcc_qmux_recv()`). Those before a bad one have taken effect.
-pub(super) fn receive(mux: &mut Mux, input: &mut Vec<u8>, bufsize: usize) -> Result<(), Invalid> {
-    let mut at = 0;
-    loop {
-        let data = input.get(at..).unwrap_or_default();
-        let Some((prefix, length)) = qmux::record(data, bufsize, false)? else {
-            break;
-        };
-        let Some(mut record) = data.get(prefix..prefix + length) else {
-            break;
-        };
-        while !record.is_empty() {
-            match qmux::frame(&mut record)? {
-                Frame::Padding { .. }
-                | Frame::DataBlocked { .. }
-                | Frame::StreamDataBlocked { .. }
-                | Frame::StreamsBlocked { .. }
-                | Frame::ConnectionClose { .. }
-                | Frame::ConnectionCloseApp { .. } => {}
-                frame => {
-                    // What the mux cannot keep is lost: there is no sending
-                    // it again, and C does not ask.
-                    if let Err(hap_quic::connection::Refused::Close(_)) = mux.receive(&frame) {
-                        return Err(Invalid);
-                    }
+/// Gives the mux the frames of the record at `at`, which is moved behind it:
+/// false if it has not all arrived. What the record brought is decoded before
+/// the next one is taken (`qcc_recv()` calls `qcc_decode_qcs()` for each
+/// frame), which says how much is read at a time and so when credit is given.
+pub(super) fn receive(
+    mux: &mut Mux,
+    input: &[u8],
+    at: &mut usize,
+    bufsize: usize,
+) -> Result<bool, Invalid> {
+    let data = input.get(*at..).unwrap_or_default();
+    let Some((prefix, length)) = qmux::record(data, bufsize, false)? else {
+        return Ok(false);
+    };
+    let Some(mut record) = data.get(prefix..prefix + length) else {
+        return Ok(false);
+    };
+    while !record.is_empty() {
+        match qmux::frame(&mut record)? {
+            Frame::Padding { .. }
+            | Frame::DataBlocked { .. }
+            | Frame::StreamDataBlocked { .. }
+            | Frame::StreamsBlocked { .. }
+            | Frame::ConnectionClose { .. }
+            | Frame::ConnectionCloseApp { .. } => {}
+            frame => {
+                // What the mux cannot keep is lost: there is no sending
+                // it again, and C does not ask.
+                if let Err(hap_quic::connection::Refused::Close(_)) = mux.receive(&frame) {
+                    return Err(Invalid);
                 }
             }
         }
-        at += prefix + length;
     }
-    input.drain(..at);
-    Ok(())
+    *at += prefix + length;
+    Ok(true)
 }
 
 /// Takes records of what the mux has to say into `out`, as long as there is
@@ -296,8 +301,11 @@ impl Task {
             turn.end = Some(End::Abort);
             return turn;
         };
-        let mut failed = !self.broken && receive(mux, &mut self.input, self.bufsize).is_err();
-        if !self.broken {
+        let mut failed = false;
+        let mut at = 0;
+        while !self.broken && !failed {
+            let more = receive(mux, &self.input, &mut at, self.bufsize);
+            failed |= more.is_err();
             match app.process(mux) {
                 Ok(any) => {
                     if any || mux.wants_to_send() {
@@ -306,7 +314,11 @@ impl Task {
                 }
                 Err(_) => failed = true,
             }
+            if more != Ok(true) {
+                break;
+            }
         }
+        self.input.drain(..at);
         // An error of a request's task, or too many glitches.
         failed |= conn.closing.take().is_some();
         failed |= conn::glitches(&shared, app, &mut self.glitches).is_some();
@@ -408,7 +420,7 @@ pub(crate) async fn serve(
     let mut mux = Box::new(Mux::new(hap_quic::Side::Server, &local, settings));
     mux.peer_parameters(&opened.peer);
     // There is no congestion control: a buffer for each stream is the bound.
-    mux.set_window(u64::MAX);
+    mux.set_reliable();
     let peer_uni = opened.peer.initial_max_streams_uni;
     let frontend = shared.quic.totals(proxy, false);
     // Without our control stream there is no HTTP/3.
@@ -450,6 +462,11 @@ pub(crate) async fn serve(
     };
     // A record and the longest length of one.
     let limit = task.bufsize + 8;
+    // What we say first, the control stream, is on its way before anything is
+    // made of what the peer has sent (`qcc_io_cb()` sends, then receives).
+    if let Wire::Qmux(mux) = &mut link.borrow_mut().quic {
+        fill(mux, &mut task.out, &mut task.frame, task.bufsize);
+    }
     let (mut reader, mut writer) = tokio::io::split(transport);
     let end = loop {
         let turn = task.turn();

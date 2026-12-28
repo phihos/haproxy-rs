@@ -481,10 +481,13 @@ fn mux(
     paced: Option<(u32, usize)>,
     shut: bool,
 ) {
-    // `QC_CF_IS_BACK`, `QC_CF_CONN_FULL` and `QC_CF_CONN_SHUT`.
+    // `QC_CF_IS_BACK`, `QC_CF_CONN_FULL`, `QC_CF_CONN_SHUT` and, of a
+    // connection served with early data, `QC_CF_WAIT_HS`.
+    let early = !view.back && view.snapshot.state != Handshake::Confirmed;
     let state = (u32::from(view.back) << 2)
         | (u32::from(streams.window_full()) << 3)
-        | (u32::from(shut) << 4);
+        | (u32::from(shut) << 4)
+        | (u32::from(early) << 6);
     let _ = writeln!(
         out,
         "  qcc=0x{:#x} flags={:#x} sc={attached} hreq={attached} bwnd={}/{}",
