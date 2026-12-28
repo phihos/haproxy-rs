@@ -144,10 +144,11 @@ impl Mux {
             return Ok(());
         }
         self.tell(Step::Receiving, Some(id));
-        self.open_idle(id);
+        self.opening(id);
         let Some(stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
+        stream.open();
         if last > stream.offset_max {
             let more = last - stream.offset_max;
             stream.offset_max = last;
@@ -392,10 +393,11 @@ impl Mux {
         if stream.closed_remote() {
             return Ok(());
         }
-        self.open_idle(id);
+        self.opening(id);
         let Some(stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
+        stream.open();
         if let Some(code) = stream.critical {
             self.tell(Step::ResetRejected, Some(id));
             return Err(self.fail_application(code));
@@ -432,7 +434,10 @@ impl Mux {
         self.account_connection(unread);
         // Nothing more in either direction.
         if gone {
-            self.close_local(id);
+            self.tell(Step::ClosingLocal, Some(id));
+            if let Some(stream) = self.streams.get_mut(&id) {
+                Self::close_local(stream, id);
+            }
             self.queue_purge(id, Step::PurgeReset);
         }
         self.event(id, |e| e.reset = Some(code));
@@ -451,10 +456,11 @@ impl Mux {
             self.tell(Step::IgnoreStopSending, Some(id));
             return Ok(());
         }
-        self.open_idle(id);
+        self.opening(id);
         let Some(stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
+        stream.open();
         if let Some(code) = stream.critical {
             self.tell(Step::StopRejected, Some(id));
             return Err(self.fail_application(code));

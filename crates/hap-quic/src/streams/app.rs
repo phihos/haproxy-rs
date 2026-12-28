@@ -548,11 +548,14 @@ impl Mux {
         stream.flags.to_reset = true;
         stream.reset_code = code;
         if !server {
-            self.open_idle(id);
+            self.opening(id);
         }
         let Some(stream) = self.streams.get_mut(&id) else {
             return;
         };
+        if !server {
+            stream.open();
+        }
         // What is not sent goes, and no longer counts for the connection.
         if unsent != 0 {
             let blocked = self.credit.soft_blocked();

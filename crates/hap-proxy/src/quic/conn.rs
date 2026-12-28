@@ -511,6 +511,7 @@ impl Tracing {
     }
 
     /// Has `mux` tell what it does while the source `qcm` is on.
+    #[inline]
     pub(super) fn watch(&self, mux: &mut Mux) {
         let on = qcm::on(&self.shared);
         if on != mux.watched() {
@@ -539,6 +540,7 @@ impl Tracing {
     }
 
     /// A task has the request stream `id` now.
+    #[inline]
     pub(super) fn attached(&self, id: u64) {
         // Only the lines tell the streams apart, and their mux forgets them.
         if qcm::on(&self.shared) {
@@ -548,6 +550,7 @@ impl Tracing {
     }
 
     /// ... no more.
+    #[inline]
     pub(super) fn detached(&self, id: u64) {
         if !qcm::on(&self.shared) {
             self.facts.sessions.borrow_mut().remove(&id);
@@ -558,6 +561,7 @@ impl Tracing {
     }
 
     /// The beginning and the end of a function of the source `qcm`.
+    #[inline]
     pub(super) fn step(&self, mux: &Mux, fun: qcm::Fun, begins: bool, id: Option<u64>) {
         if !qcm::on(&self.shared) {
             return;
@@ -570,6 +574,7 @@ impl Tracing {
     }
 
     /// A line of the source `qcm` about `mux` and, with `id`, a stream of it.
+    #[inline]
     pub(super) fn say(&self, mux: &Mux, line: qcm::Line, id: Option<u64>) {
         if qcm::on(&self.shared) {
             qcm::line(&self.shared, &self.qcm(), mux, line, id);

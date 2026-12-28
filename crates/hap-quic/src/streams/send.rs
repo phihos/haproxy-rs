@@ -309,10 +309,11 @@ impl Mux {
                     return true;
                 }
                 records.push(Record::new(What::Control(frame)));
-                self.close_local(id);
+                self.tell(Step::ClosingLocal, Some(id));
                 let Some(stream) = self.streams.get_mut(&id) else {
                     return true;
                 };
+                Self::close_local(stream, id);
                 stream.flags.to_reset = false;
                 self.sending.remove(&mut stream.send_at);
                 if stream.completed() {
@@ -438,10 +439,11 @@ impl Mux {
         if length != 0 && end <= stream.credit.real {
             return;
         }
-        self.open_idle(id);
+        self.opening(id);
         let Some(stream) = self.streams.get_mut(&id) else {
             return;
         };
+        stream.open();
         let more = end - stream.credit.real;
         if more != 0 {
             self.credit.real += more;
@@ -484,10 +486,11 @@ impl Mux {
             || stream.flags.detached
             || (!stream.attached && stream.flags.received_reset)
         {
-            self.close_local(id);
+            self.tell(Step::ClosingLocal, Some(id));
             let Some(stream) = self.streams.get_mut(&id) else {
                 return;
             };
+            Self::close_local(stream, id);
             if stream.flags.fin {
                 stream.flags.fin = false;
                 if let Some(desc) = self.tx.get_mut(&id) {

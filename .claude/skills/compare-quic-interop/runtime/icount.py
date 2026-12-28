@@ -5,6 +5,7 @@ VALGRIND_BUG_494162=1 panics at a TLS handshake under valgrind, and the streams 
 
     icount.py BINARY... [N=1000]        each binary in turn under callgrind; stable to about 0.5%
 
+KEEP=prefix keeps each dump (PREFIX.BINARY.N) for callgrind_annotate.
 W is a directory for its files (common.py wants one). EXTRA adds lines to the listener's configuration."""
 import os, sys, subprocess, tempfile, time, glob, re, signal, socket
 sys.dont_write_bytecode = True
@@ -56,6 +57,8 @@ frontend f
         dump = open(out).read()
         if "summary:" not in dump and "totals:" not in dump:
             raise SystemExit(f"no counts, exit {under.returncode}: {dump[:300]!r} {glob.glob(out + '*')}")
+        if os.environ.get("KEEP"):
+            open(f"{os.environ['KEEP']}.{os.path.basename(binary)}.{n}", "w").write(dump)
         return int(re.search(r"^(?:summary|totals): (\d+)", dump, re.M).group(1))
     finally:
         under.kill(); under.wait()

@@ -496,10 +496,12 @@ impl Response for H3Response<'_> {
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
         let ended = message.eom();
+        // Asked once: a look at the connection for every line would cost.
+        let traced = self.traced();
         if !message.is_empty()
-            && let Some((shared, about)) = self.traced()
+            && let Some((shared, about)) = &traced
         {
-            h3trace::sending(&shared, &about, false);
+            h3trace::sending(shared, about, false);
         }
         let told = !message.is_empty();
         // What comes after the head is fast-forwarded by C, which writes the
@@ -544,9 +546,9 @@ impl Response for H3Response<'_> {
                             Part::Body
                         };
                         if matches!(part, Part::Body | Part::Forwarded)
-                            && let Some((shared, about)) = self.traced()
+                            && let Some((shared, about)) = &traced
                         {
-                            h3trace::data(&shared, &about, end);
+                            h3trace::data(shared, about, end);
                         }
                         if end {
                             say_fin(&self.link, self.id);
@@ -571,8 +573,8 @@ impl Response for H3Response<'_> {
                         frame
                     };
                     while message.pop_front().is_some() {}
-                    if let Some((shared, about)) = self.traced() {
-                        h3trace::trailers(&shared, &about, frame.is_some(), true);
+                    if let Some((shared, about)) = &traced {
+                        h3trace::trailers(shared, about, frame.is_some(), true);
                     }
                     let frame = frame.unwrap_or_default();
                     write(&self.link, self.id, &frame, true, inactivity).await?;
@@ -585,14 +587,14 @@ impl Response for H3Response<'_> {
         }
         // The end came with nothing to carry it.
         if ended && self.sent.head && !self.sent.done && !self.sent.tunnel {
-            if let Some((shared, about)) = self.traced() {
-                h3trace::ended(&shared, &about);
+            if let Some((shared, about)) = &traced {
+                h3trace::ended(shared, about);
             }
             write(&self.link, self.id, &[], true, inactivity).await?;
             self.sent.done = true;
         }
-        if told && let Some((shared, about)) = self.traced() {
-            h3trace::sending(&shared, &about, true);
+        if told && let Some((shared, about)) = &traced {
+            h3trace::sending(shared, about, true);
         }
         Ok(())
     }

@@ -218,6 +218,7 @@ pub(crate) struct Conn {
     pub(crate) quic: bool,
 }
 
+#[inline]
 pub(crate) fn on(shared: &Shared) -> bool {
     shared.logs.trace.on(SOURCE)
 }

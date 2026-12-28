@@ -36,6 +36,7 @@ const PKTLOSS: u64 = 1 << 32;
 const FREED: u64 = 1 << 39;
 const CLOSE: u64 = 1 << 40;
 
+#[inline]
 pub(crate) fn on(shared: &Shared) -> bool {
     shared.logs.trace.on(SOURCE)
 }

@@ -212,6 +212,7 @@ impl Stream {
         self.state == State::Idle
     }
 
+    /// `qcs_idle_open()`
     fn open(&mut self) {
         if self.state == State::Idle {
             self.state = State::Open;
@@ -433,12 +434,11 @@ impl Mux {
     }
 
     /// `qcs_idle_open()`
-    fn open_idle(&mut self, id: u64) {
-        if self.streams.get(&id).is_some_and(Stream::idle) {
+    /// Tells of the stream `id` if it is about to be opened; the caller opens
+    /// it (`qcs_idle_open()`), with the lookup it makes anyway.
+    fn opening(&self, id: u64) {
+        if self.watch.is_some() && self.streams.get(&id).is_some_and(Stream::idle) {
             self.tell(Step::Opening, Some(id));
-        }
-        if let Some(stream) = self.streams.get_mut(&id) {
-            stream.open();
         }
     }
 
@@ -499,11 +499,7 @@ impl Mux {
     }
 
     /// `qcs_close_local()`
-    fn close_local(&mut self, id: u64) {
-        self.tell(Step::ClosingLocal, Some(id));
-        let Some(stream) = self.streams.get_mut(&id) else {
-            return;
-        };
+    fn close_local(stream: &mut Stream, id: u64) {
         stream.state = if id & 2 == 0 && stream.state != State::HalfClosedRemote {
             State::HalfClosedLocal
         } else {
@@ -523,7 +519,7 @@ impl Mux {
     /// Removes the stream from all lists and gives up its receive buffers
     /// (`qcs_free()`); what it sent stays until acknowledged.
     fn free(&mut self, id: u64) {
-        if self.streams.contains_key(&id) {
+        if self.watch.is_some() && self.streams.contains_key(&id) {
             self.tell(Step::Releasing, Some(id));
         }
         let Some(mut stream) = self.streams.remove(&id) else {
