@@ -1,14 +1,14 @@
 title = "What tokio costs, and whether a runtime of our own is worth it"
 status = "ready"
 priority = 2
-depends_on = ["request-cost", "slow-reader-memory"]
+depends_on = ["stream-cpu"]
 touches = [".claude/skills/compare-http-exchanges/scripts/"]
 subsystems = []
 upstream = ["src/ev_epoll.c, src/task.c, src/fd.c: the poller and the scheduler"]
 vtc = []
 details = """
 Performance is a requirement (rule 5 of docs/ARCHITECTURE.md). An investigation: its result is figures and a design, no change of the product.
-1. After request-cost and slow-reader-memory: how much of a request's CPU and latency, and of a connection's memory, belongs to tokio (waking, task cells, I/O driver and registrations, timers, LocalSet, sync primitives) and to the shape it gives our code (a future per stream, buffers across await), by request kind.
+1. Beside request-cost, which lowers what is ours: how much of a request's CPU and latency, and of a connection's memory, belongs to tokio (waking, task cells, I/O driver and registrations, timers, LocalSet, sync primitives) and to the shape it gives our code (a future per stream, buffers across await), by request kind.
 2. A prototype outside the crates: one thread, epoll, tasks polled from slabs, a timer wheel, buffers from a pool given back when idle, serving keep-alive HTTP/1 through the same parser; next to tokio, C and ours in CPU, latency and memory per connection.
 3. What can be gained within tokio (AsyncFd against own readiness, fewer wakes, unparking), and what only without it; what a change would touch, in which steps it could go in with every test passing, what it risks, and how much `unsafe` it needs.
 The owner decides on a change of the design with these figures.
