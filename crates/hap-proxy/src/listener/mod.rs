@@ -211,17 +211,27 @@ pub(crate) fn admit(
         return Err((process, None));
     };
     if let Some(wait) = rate_wait(shared, proxy, bind) {
+        // The listener says `WAITING` until the connection is tried again.
+        let (shared, at) = (shared.clone(), socket.at);
+        shared.listeners[at].counters.lock().limited |= LIMITED_BY_RATE;
+        spawn_local(async move {
+            sleep(wait).await;
+            shared.listeners[at].counters.lock().limited &= !LIMITED_BY_RATE;
+        });
         return Err((process, Some(wait)));
     }
-    let Some(listener) = Count::take(&socket.connections, socket.max_connections) else {
-        return Err((process, None));
-    };
     let limit = shared.accept_limit(proxy);
-    let Some(frontend) = Count::take(&shared.states[proxy].connections, limit) else {
+    let taken = Count::take(&socket.connections, socket.max_connections).and_then(|listener| {
+        let frontend = Count::take(&shared.states[proxy].connections, limit)?;
+        Some((listener, frontend))
+    });
+    let Some((listener, frontend)) = taken else {
+        note_room(shared, socket);
         return Err((process, None));
     };
     shared.jobs.fetch_add(1, Ordering::AcqRel);
     count(shared, socket);
+    note_room(shared, socket);
     shared.states[proxy]
         .accepted
         .fetch_add(1, Ordering::Relaxed);
@@ -247,19 +257,22 @@ pub(crate) fn admit(
 }
 
 /// Whether the frontend and the process have room for one more connection.
-pub(crate) fn has_room(shared: &Shared, proxy: usize) -> bool {
+pub(crate) fn has_room(shared: &Shared, proxy: usize, quic: bool) -> bool {
     let frontend = shared.states[proxy].connections.load(Ordering::Relaxed);
     let process = shared.connections.load(Ordering::Relaxed);
     let limit = shared.max_connections.load(Ordering::Relaxed);
     let full = |held: u32, limit: u32| limit != 0 && held >= limit;
-    !full(frontend, shared.frontend_limit(proxy)) && !full(process, limit)
+    // A QUIC connection has its place in the process before it is accepted, so
+    // `maxconn` of `global` never holds its listener back.
+    !full(frontend, shared.frontend_limit(proxy)) && (quic || !full(process, limit))
 }
 
 /// Notes in the listener's counters that it left no room, as C's does on
 /// finding none (`limit_listener`).
 fn note_room(shared: &Shared, socket: &Socket) {
     if let Owner::Frontend { proxy, .. } = socket.owner {
-        let full = !has_room(shared, proxy);
+        let quic = shared.listeners[socket.at].endpoint.datagram;
+        let full = !has_room(shared, proxy, quic);
         let mut counters = shared.listeners[socket.at].counters.lock();
         counters.limited &= !LIMITED_BY_ROOM;
         counters.limited |= u8::from(full) * LIMITED_BY_ROOM;

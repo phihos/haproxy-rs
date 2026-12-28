@@ -600,7 +600,7 @@ fn listener_line(
     let limit = state.max_connections;
     // A listener which is paused or stopped still says it is open.
     let room = match state.owner {
-        Owner::Frontend { proxy, .. } => listener::has_room(shared, proxy),
+        Owner::Frontend { proxy, .. } => listener::has_room(shared, proxy, state.endpoint.datagram),
         _ => true,
     };
     let waits = c.limited & LIMITED_BY_RATE != 0 || (c.limited & LIMITED_BY_ROOM != 0 && !room);

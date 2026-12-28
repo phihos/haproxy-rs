@@ -4,7 +4,7 @@
 #   listener: BIN has the QUIC bind line    server: BIN connects with `server quic4@`
 #   h1, ret: the same over plain HTTP/1 (proxying; `http-request return`), to see what is not QUIC's.
 # SIZE 0: a 100 byte `return`; else SIZE bytes from an origin. PROF=1 (PSEC, PTOP) samples BIN with sample.py,
-# STRACE=1 counts its system calls, EXTRA adds to `global`, BASE moves the ports.
+# STRACE=1 counts its system calls, EXTRA adds to `global`, BIND to the QUIC line, BASE moves the ports.
 import sys, os, subprocess, time, json, signal, tempfile
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,7 +19,7 @@ glob = "global\n  nbthread 1\n  limited-quic\n  expose-experimental-directives\n
 dflt = "defaults\n  mode http\n  timeout client 30s\n  timeout server 30s\n  timeout connect 3s\n"
 def cfg(role, size):
     body = "  http-request return status 200 content-type text/plain string " + "x"*100 + "\n" if size == 0 else "  default_backend o\nbackend o\n  server o 127.0.0.1:%d\n" % ORIGIN
-    lis = glob + dflt + f"frontend f\n  bind quic4@127.0.0.1:{QUIC} ssl crt {W}/s.pem alpn h3\n" + body
+    lis = glob + dflt + f"frontend f\n  bind quic4@127.0.0.1:{QUIC} ssl crt {W}/s.pem alpn h3 " + os.environ.get("BIND","") + "\n" + body
     cli = glob + dflt + f"frontend g\n  bind 127.0.0.1:{FRONT}\n  default_backend b\nbackend b\n  http-reuse never\n  server s quic4@127.0.0.1:{QUIC} ssl verify none alpn h3 sni str(a.example)\n"
     return lis, cli
 def start(binary, text, name):
