@@ -398,6 +398,15 @@ pub(super) async fn receive_response<'r>(
         if forwarded && !source.top_up(stream.response.free_data()).await {
             closed = true;
         }
+        // Between two connections of HTTP/1 nothing of the buffer is kept free
+        // for rules either, so that what one read gives goes out whole.
+        let passed = head_done
+            && rules.done
+            && filters.is_none()
+            && shared.global.tune.fast_forward
+            && matches!(source, Source::H1 { .. })
+            && !client.multiplexed()
+            && stream.response.is_empty();
         // Behind a rest which filters have left no room for, C reads on before it parses.
         // Where room has just been made, C reads on behind the rest before it parses it. The server's end is
         // only taken once the rest is parsed.
@@ -444,7 +453,7 @@ pub(super) async fn receive_response<'r>(
         // kept free for rules any more.
         let room = if source.is_application() && source.body_len() > 0 && used == 0 {
             (shared.message_capacity() + stream.response.grown()).saturating_sub(APPLICATION_KEEPS)
-        } else if forwarded {
+        } else if forwarded || passed {
             stream.response.free_data()
         } else if lossy {
             portion.saturating_sub(used)
