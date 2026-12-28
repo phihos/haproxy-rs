@@ -74,6 +74,9 @@ enum Filter {
     Server(usize, usize),
     Backend(usize),
     Frontend(usize),
+    /// The frontend of a `log-forward` section, which is not among the
+    /// proxies here.
+    Section(usize),
 }
 
 #[derive(Debug, Default)]
@@ -165,14 +168,19 @@ fn filter(shared: &Shared, kind: &[u8], value: &[u8]) -> Result<Filter, Reply> {
             Filter::Server(proxy, server)
         }
         b"backend" => Filter::Backend(backend(value)?),
-        _ => Filter::Frontend(
-            find(shared, value, Caps::FE).ok_or_else(|| error("No such frontend.\n"))?,
-        ),
+        _ => find(shared, value, Caps::FE)
+            .map(Filter::Frontend)
+            .or_else(|| {
+                let sections = &shared.logs.forward_sections;
+                let at = sections.iter().position(|s| s.proxy.name == value);
+                at.map(Filter::Section)
+            })
+            .ok_or_else(|| error("No such frontend.\n"))?,
     })
 }
 
 impl Request {
-    fn wants(&self, entry: &Arc<Entry>, doing: &Doing) -> bool {
+    fn wants(&self, shared: &Shared, entry: &Arc<Entry>, doing: &Doing) -> bool {
         if self.min_age != 0 && entry.identity.begun.elapsed().as_secs() < self.min_age {
             return false;
         }
@@ -186,6 +194,10 @@ impl Request {
             Some(Filter::Server(b, s)) => backend == Some(b) && doing.server == Some(s),
             Some(Filter::Backend(b)) => backend == Some(b),
             Some(Filter::Frontend(f)) => !identity.cli && identity.frontend == f,
+            Some(Filter::Section(at)) => identity.internal.as_ref().is_some_and(|internal| {
+                let section = shared.logs.forward_sections.get(at);
+                section.is_some_and(|s| s.proxy.name == internal.frontend)
+            }),
         };
         // None of ours is without a timer or its client.
         matches
@@ -262,7 +274,7 @@ fn dump(shared: &Shared, request: &Request, listed: &Weak<Entry>, out: &mut Vec<
         return false;
     };
     let doing = entry.doing.lock();
-    if !request.wants(&entry, &doing) {
+    if !request.wants(shared, &entry, &doing) {
         return false;
     }
     let described = Described::new(shared, &entry, &doing, request);
