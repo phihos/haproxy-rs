@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Whether a proxy with a script's filter comes to rest once the peers are gone: HTTP/1, HTTP/2 and mode tcp on 4
+"""Whether a proxy with a script's filter comes to rest once the peers are gone: HTTP/1 (plain, and with TLS as h1s), HTTP/2 and mode tcp on 4
 threads, clients and servers which complete, abort, half-close, stall or never read, timeouts of 1 s. After each round
 it prints the CPU time used while nothing is left to do, the streams `show sess` still has and VmRSS. Run it on ours.
 
 usage: load.py BINARY "OP [ARG] [DIR]" [--rounds 3] [--clients 100] [--sizes 0,2000,40000,200000]
-       [--protocols h1,h2,tcp] [--client-ends ..] [--server-ends ..] [--keep]     ops: those of bodies.lua
+       [--protocols h1,h1s,h2,tcp] [--client-ends ..] [--server-ends ..] [--keep]     ops: those of bodies.lua
 `busy`, `held` or `grew` in the last line says what did not come to rest; --keep prints where the files are left.
 """
 import argparse
 import asyncio
+import logging
 import os
 import random
 import resource
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -65,6 +67,10 @@ frontend h1
     bind 127.0.0.1:{h1}
     filter lua.m {args}
     default_backend be
+frontend h1s
+    bind 127.0.0.1:{h1s} ssl crt {dir}/a.pem alpn http/1.1
+    filter lua.m {args}
+    default_backend be
 frontend h2
     bind 127.0.0.1:{h2} proto h2
     filter lua.m {args}
@@ -84,6 +90,21 @@ def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+TLS = ssl.create_default_context()
+TLS.check_hostname, TLS.verify_mode = False, ssl.CERT_NONE
+
+
+def shut_down(writer):
+    """Closes the client's side; over TLS without a close_notify, which asyncio cannot send alone."""
+    if writer.can_write_eof():
+        writer.write_eof()
+        return
+    sock = writer.get_extra_info("socket")
+    if sock is not None and sock.fileno() >= 0:
+        with socket.socket(fileno=os.dup(sock.fileno())) as copy:
+            copy.shutdown(socket.SHUT_WR)
 
 
 def abort(writer):
@@ -110,7 +131,9 @@ async def behave(end, writer, parts, drain):
         elif end == "half":
             for part in parts:
                 writer.write(part)
-            writer.write_eof()
+            if not writer.can_write_eof():
+                await asyncio.sleep(0.05)
+            shut_down(writer)
             await asyncio.wait_for(reading, 4)
         else:
             whole = b"".join(parts)
@@ -313,14 +336,15 @@ async def client(ports, opts, seen):
     path = b"/%s/%d/%s" % (server_end.encode(), random.choice(opts.sizes), framing.encode())
     body = b"a" * size
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", ports[protocol]), 3)
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection("127.0.0.1", ports[protocol], ssl=TLS if protocol == "h1s" else None), 3)
     except Exception:
         seen["refused"] = seen.get("refused", 0) + 1
         return
     try:
         if protocol == "h2":
             await asyncio.wait_for(h2_client(reader, writer, end, path, body), 8)
-        elif protocol == "h1":
+        elif protocol in ("h1", "h1s"):
             method = b"POST" if size or framing == "chunked" else b"GET"
             head = b"%s %s HTTP/1.1\r\nhost: x\r\nconnection: close\r\n" % (method, path)
             if framing == "chunked":
@@ -364,13 +388,15 @@ async def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--clients", type=int, default=100)
     parser.add_argument("--sizes", default="0,2000,40000,200000")
-    parser.add_argument("--protocols", default="h1,h2,tcp")
+    parser.add_argument("--protocols", default="h1,h1s,h2,tcp")
     parser.add_argument("--client-ends", default=",".join(ENDS))
     parser.add_argument("--server-ends", default=",".join(ENDS))
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--keep", action="store_true")
     opts = parser.parse_args()
     random.seed(opts.seed)
+    # Writes to a connection which the proxy has closed are part of the load.
+    logging.getLogger("asyncio").setLevel(logging.CRITICAL)
     opts.sizes = [int(s) for s in opts.sizes.split(",")]
     opts.protocols, opts.client_ends, opts.server_ends = (
         s.split(",") for s in (opts.protocols, opts.client_ends, opts.server_ends))
@@ -378,9 +404,13 @@ async def main():
     directory = tempfile.mkdtemp(prefix="flt-load-")
     lua = (HERE / "bodies.lua").read_text().replace("core.register_filter(", TCP_PAYLOAD, 1)
     Path(directory, "bodies.lua").write_text(lua)
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                    "-subj", "/CN=x", "-days", "2", "-keyout", f"{directory}/a.key", "-out", f"{directory}/a.crt"],
+                   check=True, capture_output=True)
+    Path(directory, "a.pem").write_bytes(Path(directory, "a.crt").read_bytes() + Path(directory, "a.key").read_bytes())
     s1 = await asyncio.start_server(serve_http, "127.0.0.1", 0, backlog=512)
     s2 = await asyncio.start_server(serve_tcp, "127.0.0.1", 0, backlog=512)
-    ports = {p: free_port() for p in ("h1", "h2", "tcp")}
+    ports = {p: free_port() for p in ("h1", "h1s", "h2", "tcp")}
     config = Path(directory, "h.cfg")
     config.write_text(CONFIG.format(dir=directory, args=opts.args, server=s1.sockets[0].getsockname()[1],
                                     tserver=s2.sockets[0].getsockname()[1], **ports))

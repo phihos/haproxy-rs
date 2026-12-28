@@ -49,7 +49,7 @@ differs, run the reference on the case's configuration with `-dt stream:develope
 ## What does not come to rest
 
 `load.py BINARY "OP - DIR"` runs hundreds of clients and servers which complete, abort, half-close, stall or never
-read, over HTTP/1, HTTP/2 and mode tcp, and then asks for CPU time, `show sess` and VmRSS. Ours only. Run it with
+read, over HTTP/1 (also with TLS, `h1s`, where a peer's close has to be seen otherwise), HTTP/2 and mode tcp, and then asks for CPU time, `show sess` and VmRSS. Ours only. Run it with
 every op of `bodies.lua` (mode tcp gets its `tcp_payload` from the script); `--client-ends`, `--server-ends`,
 `--sizes` and `--protocols` narrow a held stream down.
 

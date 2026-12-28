@@ -269,6 +269,18 @@ impl Drop for Pipe {
     }
 }
 
+/// What tells that a connection's peer has closed, whatever the connection carries: nothing is read or
+/// written through it. It does not keep the connection open.
+#[derive(Debug, Clone)]
+pub struct HangUp(pub(crate) SpliceHandle);
+
+impl HangUp {
+    /// [`SpliceHandle::hung_up`]
+    pub async fn hung_up(&self) -> io::Result<()> {
+        self.0.hung_up().await
+    }
+}
+
 /// The socket of a plain connection, to splice to or from while others read
 /// or write the other way. It does not keep the connection open.
 #[derive(Debug, Clone)]

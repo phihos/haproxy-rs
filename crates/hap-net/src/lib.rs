@@ -46,7 +46,7 @@ pub use proxy_build::{ProxyV2, SslSession, SslTlv, make_proxy_v1, make_proxy_v2}
 pub use shm::{SharedFile, SharedMap, monotonic_ns};
 pub use sockaddr::{Peer, to_sockaddr};
 pub use sockpair::{recv_fd, send_fd};
-pub use splice::{Filled, Pipe, Pipes, SpliceHandle};
+pub use splice::{Filled, HangUp, Pipe, Pipes, SpliceHandle};
 pub use sys::{
     error_text, first_line_left_enotty, lines_written, md5sig_works, trim_heap, write_line,
 };

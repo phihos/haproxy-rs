@@ -13,7 +13,7 @@ use std::time::Duration;
 use hap_http::h1::serialize::CaseMap;
 use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
 use hap_http::message::Message;
-use hap_net::{SpliceHandle, Transport};
+use hap_net::{HangUp, SpliceHandle, Transport};
 use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time::timeout_at;
 
@@ -43,6 +43,8 @@ pub struct Front {
     pub writer: WriteHalf<Transport>,
     /// The socket of both, where it can be spliced.
     pub splice: Option<SpliceHandle>,
+    /// What tells that the client has closed, also with TLS.
+    pub hang_up: Option<HangUp>,
     /// Of the request being read.
     pub parser: Parser,
     pub exchange: Exchange,
@@ -94,6 +96,7 @@ impl Front {
             reader,
             writer,
             splice: None,
+            hang_up: None,
             parser,
             refused_body: None,
             glitches: Arc::default(),
@@ -234,6 +237,7 @@ impl Client for Front {
             read: 0,
             ended_data: false,
             splice: self.splice.as_ref(),
+            hang_up: self.hang_up.as_ref(),
             reader: &mut self.reader,
             parser: &mut self.parser,
             limit: self.limit,
@@ -331,6 +335,7 @@ pub struct H1Request<'a> {
     /// See [`Request::take_ended_data`].
     ended_data: bool,
     splice: Option<&'a SpliceHandle>,
+    hang_up: Option<&'a HangUp>,
     reader: &'a mut Reader<ReadHalf<Transport>>,
     parser: &'a mut Parser,
     limit: usize,
@@ -498,8 +503,8 @@ impl Request for H1Request<'_> {
     }
 
     async fn gone_unread(&mut self) {
-        // Reading tells while there is room; TLS has no other way.
-        let Some(socket) = self.splice else {
+        // Reading tells while there is room.
+        let Some(socket) = self.hang_up else {
             return self.gone(None).await;
         };
         let hung_up = async {

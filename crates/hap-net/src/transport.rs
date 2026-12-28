@@ -25,7 +25,7 @@ use crate::connect::{KeepAlive, PortLease};
 use crate::meter::{self, Meter};
 use crate::options::{Ending, Probe, SocketOptions};
 use crate::sockaddr::{Peer, from_sockaddr, original_destination};
-use crate::splice::SpliceHandle;
+use crate::splice::{HangUp, SpliceHandle};
 use crate::sys;
 use crate::tls::{self, HandshakeError, Layer};
 
@@ -176,6 +176,11 @@ impl Transport {
         self.tls
             .is_none()
             .then(|| SpliceHandle(Arc::downgrade(&self.io)))
+    }
+
+    /// What tells when the peer has closed, also behind bytes which nobody reads, with TLS too.
+    pub fn hang_up_handle(&self) -> HangUp {
+        HangUp(SpliceHandle(Arc::downgrade(&self.io)))
     }
 
     pub fn is_inet(&self) -> bool {

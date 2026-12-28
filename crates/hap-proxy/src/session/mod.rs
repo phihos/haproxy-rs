@@ -751,6 +751,7 @@ async fn accept(
     }
     let more = transport.more_flag();
     let splice = transport.splice_handle();
+    let hang_up = transport.hang_up_handle();
     transport.set_meter(Some(H1Connection::new(
         &shared.states[session.frontend].h1_front,
     )));
@@ -764,6 +765,7 @@ async fn accept(
     front.corked_by(more);
     front.limit_glitches(glitch_limit(&shared), session.glitches.clone());
     front.splice = splice;
+    front.hang_up = Some(hang_up);
     if let Some(switch) = &upgrade {
         front.reader.buffer.extend_from_slice(&switch.2);
     }
