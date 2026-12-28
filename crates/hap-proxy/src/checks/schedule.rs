@@ -339,6 +339,30 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
     health.lock().in_progress = false;
 }
 
+/// What `process_chk_conn()` says as the check of a removed server ends.
+fn purged_lines(shared: &Shared, server: (usize, usize), kind: Kind) {
+    let lines = [
+        (level::DEVELOPER, "src/check.c:1169", "entering"),
+        (
+            level::STATE,
+            "src/check.c:1280",
+            "health-check state to purge",
+        ),
+        (
+            level::STATE,
+            "src/check.c:1364",
+            "health-check complete or aborted",
+        ),
+        (level::DEVELOPER, "src/check.c:1479", "leaving"),
+    ];
+    for (said, at, message) in lines {
+        let function = (said == level::DEVELOPER).then_some("process_chk_conn");
+        let how = (said, event::TASK_WAKE, at, function);
+        let agent = kind == Kind::Agent;
+        trace::outside(shared, server, agent, false, how, Stage::Sleeping, message);
+    }
+}
+
 /// What `process_chk_conn()` says of a check which is due and may not run.
 fn paused_lines(shared: &Shared, server: (usize, usize), kind: Kind) {
     let lines = [
@@ -436,6 +460,7 @@ async fn task(
             () = health.wake.notified() => {
                 // Its server has been removed.
                 if shared.proxies[server.0].servers.is_removed(server.1) {
+                    purged_lines(&shared, server, kind);
                     return;
                 }
                 // Something asks for an earlier look.
