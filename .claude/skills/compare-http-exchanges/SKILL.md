@@ -745,3 +745,5 @@ Recipes for one server behaviour (a case file of your own, `side="back"`):
 `python3 -B scripts/close_unread.py HAPROXY [CASE]` (HTTP, TLS, TCP, `nolinger`) says for each case the answer, its
 length and how the connection ends; about 5 minutes. The amounts of large answers which end with a reset vary
 between two runs of one binary: compare two runs of C first.
+- Latency (median, p99, p99.9 at a fixed rate), CPU, throughput and memory of an idle connection against the reference: `scripts/performance.py REF OURS --out port/performance.jsonl`
+  under quiet.sh, with a release build. Required before and after for each change of the hot path; icount.py then says where the instructions are.

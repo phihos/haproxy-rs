@@ -67,3 +67,12 @@ if samples.exists():
     low = {name: a["figure"] for name, a in taken["areas"].items() if a["figure"] is not None and a["figure"] < 95}
     print(f"running proxy       {taken['total']}% of new random cases as C ({taken['time'][:16]}, {taken['commit']})"
           + "".join(f", {name} {figure}" for name, figure in sorted(low.items(), key=lambda x: x[1])))
+speed = ROOT / "port/performance.jsonl"
+if speed.exists():
+    last = json.loads(speed.read_text().splitlines()[-1])
+    print(f"performance         ours against C ({last['time']}, machine load {last['load']:.0f}), 1.0 is the aim")
+    for kind, row in last.items():
+        if isinstance(row, dict) and "ref" in row and isinstance(row["ref"], dict):
+            factors = {key: row["ours"][key] / row["ref"][key] for key in ("p50", "p99", "cpu")}
+            print(f"  {kind:17} " + ", ".join(f"{key} {value:.2f}" for key, value in factors.items()))
+    print(f"  idle connection   {last['idle_kb']['ref']:.1f} kB in C, {last['idle_kb']['ours']:.1f} in ours")

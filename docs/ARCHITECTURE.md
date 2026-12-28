@@ -30,6 +30,10 @@ Binding for every change. Behaviour comes from C HAProxy at the commit pinned in
    configuration keeps a list of the settings nobody serves yet (keyword, file, line), and starting with an entry on it is an
    alert that names it, with exit code 1. The item that builds the part removes the entry. At the end the list is gone.
 4. **Untrusted input never panics** and never grows memory beyond the configured limits (`tune.*`).
+5. **Performance is a requirement**, not a later refinement. A load balancer adds its latency to every request and holds its memory
+   for every connection. The aim is what C needs: latency (median and tail), CPU per request, throughput, memory per connection,
+   idle ones included. `performance.py` of compare-http-exchanges measures them against C; a change that makes one worse
+   says why, and a gap to C is open work with an item, never something that "does not matter in practice". Behaviour comes first where the two conflict.
 
 ## Version lines
 
