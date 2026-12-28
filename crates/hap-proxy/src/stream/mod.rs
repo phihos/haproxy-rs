@@ -731,6 +731,16 @@ impl<'a> Stream<'a> {
             if !me.upgraded {
                 me.count_stream(true);
                 debug::accepted(&me);
+                // C's HTTP/1 mux has read the head, and counted there what
+                // `fs.hdng.*` of the line of `log-steps accept` tells.
+                let frontend = me.session.frontend;
+                if me.shared.logs.proxies[frontend].steps.is_some()
+                    && matches!(me.session.mux, crate::session::ClientMux::H1(_))
+                {
+                    use crate::stream::client::Request as _;
+                    let (request, _) = client.split();
+                    me.hardening[0] = Some(request.hardening());
+                }
                 if !log::accepted(&mut me) {
                     return me.unmade(client);
                 }

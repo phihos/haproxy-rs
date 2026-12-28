@@ -180,6 +180,12 @@ pub trait Context {
         false
     }
 
+    /// The method the multiplexer has of its stream (`h1s->meth`), which it
+    /// has before the stream has a transaction.
+    fn mux_method(&self) -> Option<&[u8]> {
+        self.transaction_method().flatten()
+    }
+
     /// A fetch of HTTP is about to look for a message of its direction. C makes the stream its
     /// transaction there if it has none (`smp_prefetch_htx`).
     fn prefetches(&self) {}

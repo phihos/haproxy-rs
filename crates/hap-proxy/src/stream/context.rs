@@ -7,10 +7,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use hap_config::proxy::Mode;
 use hap_config::proxy::http_rules::TimeoutKind;
 use hap_config::proxy::http_rules::{Action, HttpRule};
 use hap_config::proxy::persistence::CookieFlags;
+use hap_config::proxy::{Caps, Mode};
 use hap_core::time::Tm;
 use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_lua::api::StreamContext;
@@ -364,7 +364,14 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn retries(&self) -> Option<(i64, i64)> {
-        Some((self.max_retries().into(), self.record.retries.into()))
+        // A stream begins with the `retries` of a frontend which is a backend
+        // too, else with none (`stream_new`).
+        let frontend = &self.shared.proxies[self.session.frontend];
+        let most = match self.backend_chosen || frontend.caps.contains(Caps::BE) {
+            true => self.max_retries(),
+            false => self.max_retries.unwrap_or(0),
+        };
+        Some((most.into(), self.record.retries.into()))
     }
 
     fn redispatched(&self) -> Option<bool> {
@@ -529,6 +536,10 @@ impl hap_sample::Context for Stream<'_> {
             return self.record.prefetched.get().then_some(None);
         }
         transaction.then_some(self.request_method.as_ref().map(Text::as_slice))
+    }
+
+    fn mux_method(&self) -> Option<&[u8]> {
+        self.request_method.as_ref().map(Text::as_slice)
     }
 
     fn last_entity(&self) -> Option<Entity> {

@@ -86,7 +86,7 @@ struct Side {
 impl Side {
     fn of(ctx: &mut dyn Context, server: bool, streams: u32) -> Side {
         let id = ctx.mux_stream(server).flatten().unwrap_or(0);
-        let method = known_method(ctx.transaction_method().flatten());
+        let method = known_method(ctx.mux_method());
         // A head which has gone on is no longer here to say what follows it;
         // then the request counts as read.
         let request = ctx.message(Direction::Request).is_none_or(|m| {
