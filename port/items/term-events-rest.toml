@@ -2,7 +2,7 @@ title = "term_events of shared connections, the fetches of debug strings, TCP_IN
 status = "ready"
 priority = 8
 depends_on = ["term-events"]
-touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/", "crates/hap-proxy/src/log/"]
+touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/", "crates/hap-proxy/src/log/", "crates/hap-sample/src/logformat/", "crates/hap-proxy/src/rhttp/"]
 subsystems = []
 upstream = ["src/connection.c, src/mux_h2.c, src/mux_quic.c, src/ssl_sock.c: report_term_evt", "docs/DEVIATIONS.md"]
 vtc = []
@@ -13,4 +13,5 @@ Compare what was not: servers over TLS, HTTP/2, FastCGI and QUIC, QUIC clients, 
 The events above the socket are told from how the stream ended (stream/ends.rs). Where that stops matching C, note the event where it happens instead of adding another special case.
 Seen by h1-glitches.py of compare-http-exchanges, also without a threshold: term_events differ for chunked bodies and for a refused request body.
 From the runtime sample (log_steps_accept.py of compare-logs): with `log-steps accept` and a fetch of the response such as %[status] in the log format, C answers every request with 500 and logs `sess_error` with IR; ours goes on. A fetch of the request such as %[method] gives `-` in the line of that step in C, the method in ours. Find where C gets the 500 from (the format is evaluated when the stream begins, before the buffer of the request is handed over), for which fetches, over HTTP/1, 2 and 3 and in mode tcp, and do the same.
+From rhttp-details, reversed connections: `%bi:%bp` without a PROXY header is `-:0` in C and `-:-` in ours: a third state of an address in hap-sample/src/logformat/stream.rs and fields.rs, given by rhttp/attach.rs; frontend rules which fetched `dst` before the attach have C print the local address. `http-request silent-drop` on a reversed connection (rhttp_rules.py, case http-silent): C's first preconnect afterwards ends itself with a GOAWAY and the next request gets an empty close, ours answers 200.
 """
