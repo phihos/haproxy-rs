@@ -1,5 +1,5 @@
 title = "The TLS groups which OpenSSL has and ours does not"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["tls-algorithms-rest"]
 touches = ["crates/hap-tls/src/crypto/", "crates/hap-tls/src/algorithms/", "crates/hap-tls/src/connection.rs", "crates/hap-tls/Cargo.toml"]

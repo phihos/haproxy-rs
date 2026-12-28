@@ -249,3 +249,4 @@
 {"item": "filters-last", "refusals": {}, "lesson": "yield_now returns at once when the task was woken meanwhile: to have the poller asked, await a task of its own which yields. Never sleep for it."}
 {"item": "show-fd-rest", "refusals": {}, "lesson": "State which only a rare command shows is noted in one word by descriptor: no lock, no memory for each connection, nothing to take out."}
 {"item": "quic-download", "refusals": {}, "lesson": "The second round moved the figure, not the first: name the largest cause in the agent's own files and ask for that one."}
+{"item": "tls-more-groups", "refusals": {}, "lesson": "What a gate leaves out hides gaps: the 14 tests upstream does not run by default showed five missing TLS groups."}
