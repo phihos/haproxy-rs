@@ -1,0 +1,16 @@
+title = "What a log line says before there is a request, and of reversed connections"
+status = "ready"
+priority = 6
+depends_on = ["log-last", "rhttp-details"]
+touches = ["crates/hap-proxy/src/log/", "crates/hap-sample/src/", "crates/hap-proxy/src/rhttp/", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/session/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/log.c: sess_build_logline(), the steps of log-steps", "src/stream.c: stream_new()", "src/http_fetch.c: smp_prefetch_htx()"]
+vtc = []
+details = """
+Cut off from term-events-rest, whose files h2/ and quic/ others hold.
+1. From the runtime sample (log_steps_accept.py of compare-logs): with `log-steps accept` and a fetch of the response such as %[status] in the log format, C answers every request with 500 and logs `sess_error` with IR; ours goes on. A fetch of the request such as %[method] gives `-` in the line of that step in C, the method in ours. Find where C gets the 500 from (the format is evaluated when the stream begins, before the buffer of the request is handed over), for which fetches, over HTTP/1, 2 and 3 and in mode tcp, and do the same.
+From rhttp-details, reversed connections: `%bi:%bp` without a PROXY header is `-:0` in C and `-:-` in ours: a third state of an address in hap-sample/src/logformat/stream.rs and fields.rs, given by rhttp/attach.rs; frontend rules which fetched `dst` before the attach have C print the local address. `http-request silent-drop` on a reversed connection (rhttp_rules.py, case http-silent): C's first preconnect afterwards ends itself with a GOAWAY and the next request gets an empty close, ours answers 200.
+2. `%[txn.timer.total,add(250),div(500)]` with no request: `-` in C, 0 in ours (hap-sample).
+3. `bs.debug_str`, `fs.debug_str`, `fc_saved_syn` (needs tcp-ss on the bind line), and the TCP_INFO values of a QUIC client in connection and session rules.
+Finish this area: no further item is planned for it.
+"""

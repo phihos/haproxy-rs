@@ -1,8 +1,8 @@
 title = "Traces of ssl, applet, acme, peers and check, the rest"
 status = "ready"
 priority = 14
-depends_on = ["trace-services", "trace-h1", "trace-h2"]
-touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/acme/", "crates/hap-proxy/src/tls/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-tls/", "crates/hap-proxy/src/cli/"]
+depends_on = ["trace-services", "trace-h2"]
+touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/haterm.rs", "crates/hap-config/src/sections/traces.rs", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/acme/", "crates/hap-proxy/src/tls/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-tls/", "crates/hap-proxy/src/cli/"]
 subsystems = []
 upstream = ["src/ssl_sock.c, src/ssl_clienthello.c, src/applet.c, src/acme.c, src/peers.c, src/check.c, src/tcpcheck.c"]
 vtc = []
@@ -16,8 +16,5 @@ check (compare-checks/scripts/traces.py): an agent check shows one wait and wake
 session: the lines of QUIC, reverse HTTP, ring servers, Lua sockets and the HTTP client are written and were never compared.
 Never tried: peers, ssl and acme traces under load, memory beside the reference.
 `trace haterm` belongs here too: C writes lines for it (`mode haterm`), ours refuses the start (WRITTEN in hap-config/src/sections/traces.rs, hap-proxy/src/haterm.rs). Found by global-remaining.
-fcgi, left by trace-h2 (21 scripted cases, lines in C and ours): mux_fcgi.c 2691 81 and 65, 2757 126 and 78, 3659 40 and 15, 3667 19 and 16: passes of C's receive loop, or lines we miss? Look at one case. No developer lines yet.
-spop (compare-spoe): mux_spop.c 2072 356 in C and 456 in ours, 2067 "waiting AGENT HELLO frame to be sent" is missing, no developer lines, no sites for allocation, full ring and killed connection.
-h2: 5543 "proxy stopped, sending GOAWAY" is repeated by C on later reads; the line of the access log comes before or after the shut lines of the stream (cases_h2_abort): the header dumps of `advanced` and `complete`.
 A health check to a unix socket which is not there: SOCKERR in C, L4CON in ours (checks/). Found by h2-servers-tail.
 """

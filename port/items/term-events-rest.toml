@@ -2,18 +2,14 @@ title = "term_events of shared connections, the fetches of debug strings, TCP_IN
 status = "ready"
 priority = 8
 depends_on = ["term-events"]
-touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/", "crates/hap-proxy/src/log/", "crates/hap-sample/src/logformat/", "crates/hap-proxy/src/rhttp/"]
+touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/"]
 subsystems = []
 upstream = ["src/connection.c, src/mux_h2.c, src/mux_quic.c, src/ssl_sock.c: report_term_evt", "docs/DEVIATIONS.md"]
 vtc = []
 details = """
 Left by term-events (skill .claude/skills/term-events): connection events of HTTP/2 and QUIC (GOAWAY m8, protocol errors, timeouts, send errors), x1, x2 and x4 of TLS, h4, f9, M1/F1 of servers whose connection is shared, events of a stream still running (do-log), `show sess`.
-`bs.debug_str`, `fs.debug_str`, `fc_saved_syn` (needs tcp-ss on the bind line), and the TCP_INFO values of a QUIC client in connection and session rules.
 Compare what was not: servers over TLS, HTTP/2, FastCGI and QUIC, QUIC clients, connect timeouts, internal errors, `option abortonclose`; several threads under load.
 The events above the socket are told from how the stream ended (stream/ends.rs). Where that stops matching C, note the event where it happens instead of adding another special case.
 Seen by h1-glitches.py of compare-http-exchanges, also without a threshold: term_events differ for chunked bodies and for a refused request body.
-From the runtime sample (log_steps_accept.py of compare-logs): with `log-steps accept` and a fetch of the response such as %[status] in the log format, C answers every request with 500 and logs `sess_error` with IR; ours goes on. A fetch of the request such as %[method] gives `-` in the line of that step in C, the method in ours. Find where C gets the 500 from (the format is evaluated when the stream begins, before the buffer of the request is handed over), for which fetches, over HTTP/1, 2 and 3 and in mode tcp, and do the same.
-From rhttp-details, reversed connections: `%bi:%bp` without a PROXY header is `-:0` in C and `-:-` in ours: a third state of an address in hap-sample/src/logformat/stream.rs and fields.rs, given by rhttp/attach.rs; frontend rules which fetched `dst` before the attach have C print the local address. `http-request silent-drop` on a reversed connection (rhttp_rules.py, case http-silent): C's first preconnect afterwards ends itself with a GOAWAY and the next request gets an empty close, ours answers 200.
 From h2-servers-tail: a tunnel which the server ends first, C `{f1f2,m1m2m1,e1e2,S2s1s2S1,E2E1}`, ours `{f2f1,m1,e1,S2S1s1,E2E1}`, HTTP/1 too (ends.rs `conclude` wants a branch like "Both closed" of conclude_tcp); `es-rst8` 100 ms later E2E8 and E8E2; `http-response deny` or `return` with head and body in one read `S2S8s1`, ours `S8S2s1` and `s8S2s1`; a response over several reads S2S1s1, ours S2s1; the server closes during an upload E5E1, ours E5E1E5; the client half-closes in its body `CH--`, ours `CR--`; the missing S7S1 of a request sent again.
-`%[txn.timer.total,add(250),div(500)]` with no request: `-` in C, 0 in ours (hap-sample).
 """
