@@ -109,6 +109,10 @@ which a report names as not confirmed is worth sending back while the context is
 What a gate leaves behind between runs belongs to its input: shared counters files filled up after 64 runs and refused everything. Whoever repairs such a thing runs the whole comparison before a merge, not the cases repaired:
 taking the files away broke 19 others. Half-hour waits have gone, but release builds of seven minutes are still waited for in loops: read, write the report or build the next step meanwhile.
 
+28 December, after quic-cpu, slow-reader-memory, retry-details, rhttp-details and quic-cpu-rest: 45 to 85 minutes an item, one round each, nothing refused; exact cases with script and seed made the difference.
+Slots stay empty at the end now, not for want of items but as eight of fourteen write to `h2/` or `stream/`: put the leftovers of such a directory into one item and run it whole, and start what is outside of it beside it.
+An implementer who asks why ours costs more first writes down one request step by step beside C's: that showed within an hour that QUIC had no wake-up to save, after two items which had cut single functions.
+
 Tests which are cut off leave haproxy processes behind: 42 of them after three days, one holding the port of log_backend.vtc. `leftovers.py` lists them,
 the merge queue prints them. End those which are of this session's tests and older than any running agent, each by its number.
 
