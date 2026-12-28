@@ -971,6 +971,13 @@ fn serve_request(
             Some(_) => &unused,
             None => &shared.logs.requests,
         };
+        // Looked at before there is a stream, which would be held twice over
+        // a wait.
+        let broken = front.is_broken();
+        let left = match broken {
+            true => None,
+            false => front.left_already().await,
+        };
         let mut stream = Stream::numbered(shared.clone(), session, message, first, numbers);
         if let Some(switch) = upgrade.take() {
             let (pending, _, _, backend, vars, message_vars, record, captured, counters, listing) =
@@ -982,9 +989,9 @@ fn serve_request(
         }
         // A connection in error gives its stream up before anything is
         // looked at.
-        if front.is_broken() {
+        if broken {
             stream.broken_by_client(front.holds_request());
-        } else if let Some(complete) = front.left_already().await {
+        } else if let Some(complete) = left {
             stream.abandoned_by_client(complete);
         }
         let outcome = stream.run(front).await;

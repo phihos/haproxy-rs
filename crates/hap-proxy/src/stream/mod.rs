@@ -674,101 +674,107 @@ impl<'a> Stream<'a> {
     }
 
     /// Runs the stream to its end.
-    pub async fn run<C: Client>(mut self, client: &mut C) -> Outcome {
-        let _watched = crate::watchdog::Stream::new();
-        // A `mode haterm` frontend answers by itself: no analyser, no log.
-        if self.shared.proxies[self.session.frontend].haterm {
-            return crate::haterm::serve(self, client).await;
-        }
-        // An upgraded stream has been counted and announced already.
-        if !self.upgraded {
-            self.count_stream(true);
-            debug::accepted(&self);
-            log::accepted(&mut self);
-        }
-        let kill = self.kill.clone();
-        self.timed();
-        // A server's connection which goes with a stream that is ended is
-        // reset (`SC_FL_NOLINGER`).
-        let mut reset = None;
-        let ran = {
-            let mut served = std::pin::pin!(phases::run(&mut self, client));
-            let ran = counted(&kill, async {
-                tokio::select! {
-                    outcome = &mut served => Ok(outcome),
-                    cause = kill.told() => Err(cause),
-                }
-            })
-            .await;
-            if ran.is_err() {
-                reset = Some(hap_net::ResetDropped::new());
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "an `async fn` would hold the stream twice"
+    )]
+    pub fn run<C: Client>(mut self, client: &mut C) -> impl Future<Output = Outcome> {
+        async move {
+            let _watched = crate::watchdog::Stream::new();
+            // A `mode haterm` frontend answers by itself: no analyser, no log.
+            if self.shared.proxies[self.session.frontend].haterm {
+                return crate::haterm::serve(self, client).await;
             }
-            ran
-        };
-        drop(reset);
-        let outcome = match ran {
-            Ok(outcome) => outcome,
-            Err(cause) => {
-                self.shut_down(cause);
-                // With the response through, the rest of the request is the
-                // connection's to read, which then serves on.
-                use crate::stream::client::Response as _;
-                let (through, left) = {
-                    let (request, response) = client.split();
-                    let through = response.complete() && !response.is_tunnel();
-                    (through, through && !request.complete())
-                };
-                // A transaction a script has left goes on to the connection's next one, as if
-                // it had ended by itself.
-                let script = self.left_by_script || self.abandoned[1];
-                if left && client.drains() && client.keeps_alive() {
-                    self.unread = true;
-                    Outcome::KeepAlive
-                } else if through && !left && script && client.keeps_alive() {
-                    Outcome::KeepAlive
-                } else {
-                    Outcome::Close
-                }
+            // An upgraded stream has been counted and announced already.
+            if !self.upgraded {
+                self.count_stream(true);
+                debug::accepted(&self);
+                log::accepted(&mut self);
             }
-        };
-        client.served_by(self.backend);
-        filtering::end(&mut self).await;
-        // What came for a tunnel which did not stand was still received.
-        let early = client.split().0.early().min(self.request.free_data());
-        self.record.bytes_in += early as u64;
-        let client_first = matches!(self.termination[0], b'C' | b'c');
-        debug::ended(&self, client_first);
-        self.count_end();
-        self.release_backend();
-        let closes = !matches!(outcome, Outcome::KeepAlive);
-        let request_complete = {
-            use crate::stream::client::Request as _;
-            client.split().0.complete()
-        };
-        ends::conclude(&mut self, request_complete, closes);
-        if !self.unlogged {
-            log::stream_ended(&mut self);
-        }
-        self.count_stream(false);
-        self.shared
-            .lua
-            .release(self.session.thread.index, &mut self.lua);
-        if !self.unread {
-            return outcome;
-        }
-        // The stream is over, with all it held. What is left of its request is
-        // the connection's to read, which has the frontend's `timeout client`
-        // whatever the stream had set.
-        let shared = self.shared.clone();
-        let timeout = millis(shared.proxies[self.session.frontend].timeouts.client);
-        drop(self);
-        if !transfer::drain_request(&mut client.split().0, &shared, timeout).await {
-            return Outcome::Close;
-        }
-        if transfer::client_has_left(client).await {
-            Outcome::Close
-        } else {
-            outcome
+            let kill = self.kill.clone();
+            self.timed();
+            // A server's connection which goes with a stream that is ended is
+            // reset (`SC_FL_NOLINGER`).
+            let mut reset = None;
+            let ran = {
+                let mut served = std::pin::pin!(phases::run(&mut self, client));
+                let ran = counted(&kill, async {
+                    tokio::select! {
+                        outcome = &mut served => Ok(outcome),
+                        cause = kill.told() => Err(cause),
+                    }
+                })
+                .await;
+                if ran.is_err() {
+                    reset = Some(hap_net::ResetDropped::new());
+                }
+                ran
+            };
+            drop(reset);
+            let outcome = match ran {
+                Ok(outcome) => outcome,
+                Err(cause) => {
+                    self.shut_down(cause);
+                    // With the response through, the rest of the request is the
+                    // connection's to read, which then serves on.
+                    use crate::stream::client::Response as _;
+                    let (through, left) = {
+                        let (request, response) = client.split();
+                        let through = response.complete() && !response.is_tunnel();
+                        (through, through && !request.complete())
+                    };
+                    // A transaction a script has left goes on to the connection's next one, as if
+                    // it had ended by itself.
+                    let script = self.left_by_script || self.abandoned[1];
+                    if left && client.drains() && client.keeps_alive() {
+                        self.unread = true;
+                        Outcome::KeepAlive
+                    } else if through && !left && script && client.keeps_alive() {
+                        Outcome::KeepAlive
+                    } else {
+                        Outcome::Close
+                    }
+                }
+            };
+            client.served_by(self.backend);
+            filtering::end(&mut self).await;
+            // What came for a tunnel which did not stand was still received.
+            let early = client.split().0.early().min(self.request.free_data());
+            self.record.bytes_in += early as u64;
+            let client_first = matches!(self.termination[0], b'C' | b'c');
+            debug::ended(&self, client_first);
+            self.count_end();
+            self.release_backend();
+            let closes = !matches!(outcome, Outcome::KeepAlive);
+            let request_complete = {
+                use crate::stream::client::Request as _;
+                client.split().0.complete()
+            };
+            ends::conclude(&mut self, request_complete, closes);
+            if !self.unlogged {
+                log::stream_ended(&mut self);
+            }
+            self.count_stream(false);
+            self.shared
+                .lua
+                .release(self.session.thread.index, &mut self.lua);
+            if !self.unread {
+                return outcome;
+            }
+            // The stream is over, with all it held. What is left of its request is
+            // the connection's to read, which has the frontend's `timeout client`
+            // whatever the stream had set.
+            let shared = self.shared.clone();
+            let timeout = millis(shared.proxies[self.session.frontend].timeouts.client);
+            drop(self);
+            if !transfer::drain_request(&mut client.split().0, &shared, timeout).await {
+                return Outcome::Close;
+            }
+            if transfer::client_has_left(client).await {
+                Outcome::Close
+            } else {
+                outcome
+            }
         }
     }
 }

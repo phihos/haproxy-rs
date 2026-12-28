@@ -450,7 +450,9 @@ pub(super) async fn connected<C: Client>(
     let (limit, used) = (stream.timeouts.client(), stream.request.used());
     let opened = {
         let (mut request, _) = client.split();
-        server::open(
+        // Held only while a connection is made: the stream which waits for
+        // its response is the smaller for it.
+        Box::pin(server::open(
             &settings,
             stream.client.destination,
             &options,
@@ -463,7 +465,7 @@ pub(super) async fn connected<C: Client>(
                     idle.set(request.gone_or_idle(limit, used, attached).await);
                 }
             },
-        )
+        ))
         .await
     };
     if let Some(taken) = source {
