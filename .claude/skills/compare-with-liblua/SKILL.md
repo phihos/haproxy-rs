@@ -139,6 +139,8 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
 - Nothing reaches a `log` target while the configuration is checked, so compare a UDP logger too, and
   `show startup-logs` for what was said.
 - A state file is applied after the scripts and before a filter's parse function: run the probe with one.
+- `core.get_info()` at load: `Tasks` and `Run_queue` count C's tasks, and are 0 until `nbthread` has been read.
+  Put `nbthread` first, and add one section at a time to see what each makes.
 
 - How many Lua sockets get through at a low `maxconn` is the descriptor limit: both refuse a descriptor numbered
   from `maxsock` up, and ours raises that number by an allowance for its own descriptors (`extra` in
@@ -166,6 +168,9 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
   action and a fetch, with `openssl s_client` after each. A successful call in `register_init` leaves the
   reference's certificate lock taken (the function unlocks twice), so keep that call out of a script which
   asks anything afterwards. `CertCache.set(5, {...})` crashes it.
+- In the body of a `lua-load` file the same lock stays taken after the first success, and only a certificate
+  which a `bind` line or `crt-store` above the line has loaded is found: put `lua-load` in a second `global`
+  section and pass one change per run as arguments (`port/configs/certificates-lua-certcache.*`).
 - The fields of the table are loaded in the order `lua_next` gives them, which is not fixed, and a PEM without a
   key drops the one loaded before it: give certificate and key together in `[""]`.
 - A handler which `core.msleep`s while requests run `set-map` on the same `virt@` reference overflows the queue.
