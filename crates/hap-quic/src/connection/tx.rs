@@ -317,6 +317,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if let Some(limit) = limit {
             self.stream_datagrams = limit - budget;
         }
+        // Kept for the datagrams of one burst: a connection which waits holds
+        // none of it.
+        self.scratch = Scratch::default();
         // What was not sent waits.
         for level in levels {
             if level.probe || self.discarded(level.space) {
