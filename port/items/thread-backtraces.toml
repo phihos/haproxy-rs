@@ -1,5 +1,5 @@
 title = "Call traces in panics, warnings and show threads"
-status = "active"
+status = "done"
 priority = 13
 depends_on = ["feature-list"]
 touches = ["crates/hap-proxy/src/watchdog/", "crates/hap-net/src/sys.rs", "crates/hap-core/src/features.rs"]
