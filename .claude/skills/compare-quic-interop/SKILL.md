@@ -203,6 +203,8 @@ second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT s
 - A status at the client of a proxy pair can be a race of equal timeouts on the two sides: give them different ones
   before reading a difference as ours. A temporary `eprintln!` where a `SendError` is made, printing what the mux
   waits for (stream, connection, window), found in minutes what status counts did not.
+- `runtime/icount.py BINARY...`: instructions per request of the HTTP/3 layer and mux, over clear QMux, stable to
+  about 0.5% (debug build: 133000). `callgrind_control` stalled a listener here.
 - Callgrind (instructions per request of a listener): take the two dumps of `callgrind_control -z` / `-d` around the
   load in a copy of `speed.py`, give both proxies `chroot /` through `EXTRA` (without it the reference writes an empty
   file) and end them with SIGTERM. `callgrind_annotate` shows all of the reference under one function: sum the `fn=`
