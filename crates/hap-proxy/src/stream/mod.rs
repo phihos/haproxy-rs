@@ -597,17 +597,10 @@ impl<'a> Stream<'a> {
         doing.http = self.shared.proxies[self.backend].mode == hap_config::proxy::Mode::Http;
         doing.method = self.request_method.as_deref().map_or(8, method_number);
         doing.status = (self.status != 0).then_some(self.status);
-        doing.bytes[0] = self.record.bytes_in;
-        doing.reused = self.record.reused;
-        let backend = &self.shared.proxies[self.backend].timeouts;
-        doing.limits = [
-            hap_config::proxy::http_rules::TimeoutKind::Client,
-            hap_config::proxy::http_rules::TimeoutKind::Server,
-        ]
-            .map(|kind| u32::try_from(self.timeouts.current(kind, backend)).unwrap_or(0));
-        if self.status != 0 {
-            let line = self.response.status_line();
-            if let Some(line) = line {
+        // Of a response which is all there nobody sees anything: it is gone
+        // before one can ask, and requests are not to pay for it.
+        if self.status != 0 && !self.response.eom() {
+            if let Some(line) = self.response.status_line() {
                 doing.response_flags = message_flags(line.flags);
                 doing.bytes[1] = log::payload(&self.response);
             }
@@ -622,6 +615,15 @@ impl<'a> Stream<'a> {
         let Some(side) = server_side else {
             return;
         };
+        // What shows with a connection is noted once it is made or used.
+        doing.bytes[0] = self.record.bytes_in;
+        doing.reused = self.record.reused;
+        let backend = &self.shared.proxies[self.backend].timeouts;
+        doing.limits = [
+            hap_config::proxy::http_rules::TimeoutKind::Client,
+            hap_config::proxy::http_rules::TimeoutKind::Server,
+        ]
+        .map(|kind| u32::try_from(self.timeouts.current(kind, backend)).unwrap_or(0));
         doing.server_side = side;
         doing.connect_by = None;
         doing.wait = registry::Wait::Nothing;

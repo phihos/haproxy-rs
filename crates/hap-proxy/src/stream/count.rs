@@ -583,8 +583,12 @@ impl Stream<'_> {
     pub(crate) fn count_connection(&mut self, reused: bool) -> Option<ServerSessions> {
         // C's flag stays with the stream: every later attempt of one which has
         // had a kept connection counts as reusing.
+        // A kept connection is not being made: it has been published as
+        // established already.
+        if !reused {
+            self.publish(Some(ServerSide::Connecting));
+        }
         let reused = reused || self.record.reused;
-        self.publish(Some(ServerSide::Connecting));
         self.both(|c| {
             if reused {
                 c.reuses += 1;
