@@ -814,7 +814,7 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
         };
         // C's mux shuts nothing of a stream the client has stopped.
         if app.tracing.is_some() && !app.hq && app.streams.get(&id).is_some_and(|s| !s.stopped) {
-            trace_close(&app, id, why);
+            trace_close(app, id, why);
         }
         match local_close(why) {
             LocalAction::Finish => {
@@ -842,7 +842,7 @@ fn detach(link: &Link, client: &H3Client, outcome: Outcome, time: Time) {
         && let LocalAction::StopReading(code) = local_close(LocalClose::Read)
     {
         if app.tracing.is_some() && !app.hq {
-            trace_close(&app, id, LocalClose::Read);
+            trace_close(app, id, LocalClose::Read);
         }
         // What the response ended with leaves first: a client which is told to
         // stop sending may look at nothing that comes later.
