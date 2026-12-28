@@ -222,8 +222,13 @@ upload DATA frame sizes differ with or without the split). For TLS, PROXY v2 or 
 as the origin and log `%[ssl_fc_alpn]`, `%[fc_pp_authority]` there. `observe_random.py` differs from itself in a third
 of its cases at load average 10 or more: run `OURS=` the reference beside yours, and look at `uptime`.
 `h2btunnels.py BINARY` loads WebSockets and CONNECT tunnels over an echoing HTTP/2 server; `h2bcert.py BINARY`
-commits a server's client certificate under a live connection. `side.py` starts its commands together and the last
+commits a server's client certificate under a live connection, also with a request half sent. `side.py` starts its commands together and the last
 one meets more load: swap the order before a count of one more or two means anything.
+
+`cases_h2b_tunnel_end.py` has tunnels which the server ends first; `h2bsyn.py BINARY "http-reuse safe"` counts the
+sockets left to a server which never answers the SYN (a `listen(0)` whose backlog is filled). Started as root, the
+reference chroots into an empty directory unless `global` says `chroot /`: a unix socket server is ENOENT without it.
+How long an abandoned connection lives goes by `timeout server`, not by `timeout connect`: look 1, 4 and 10 s later.
 
 ## Load balancing
 
