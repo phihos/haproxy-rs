@@ -3,6 +3,7 @@
 //! C: quic_trace.c, qcm_trace.c, h3.c: h3_trace()
 
 pub(crate) mod h3;
+pub(crate) mod qcm;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

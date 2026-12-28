@@ -2,7 +2,7 @@
 
 use super::buffer::{AddError, RxBuf};
 use super::send::Control;
-use super::{Mux, Stream};
+use super::{Mux, Step, Stream};
 use crate::connection::Refused;
 use crate::error::{
     ConnectionError, FINAL_SIZE_ERROR, FLOW_CONTROL_ERROR, FRAME_ENCODING_ERROR,
@@ -42,8 +42,10 @@ impl Mux {
             Frame::MaxStreamData { id, max } => self.receive_max_stream_data(id, max),
             Frame::MaxStreams { bidirectional, max } => {
                 if max > 1 << 60 {
+                    self.tell(Step::InvalidMaxStreams, None);
                     return Err(self.fail(FRAME_ENCODING_ERROR));
                 }
+                self.tell(Step::MaxStreams, None);
                 // C opens no unidirectional streams after the first ones.
                 if bidirectional && max > self.remote.streams_bidi {
                     self.remote.streams_bidi = max;
@@ -65,6 +67,11 @@ impl Mux {
                 About::Receiving => local,
             }
         {
+            let step = match about {
+                About::Sending => Step::ReceiveOnly,
+                About::Receiving => Step::SendOnly,
+            };
+            self.tell(step, Some(id));
             return Err(self.fail(STREAM_STATE_ERROR));
         }
         if self.streams.contains_key(&id) {
@@ -80,6 +87,7 @@ impl Mux {
             return Ok(false);
         }
         if local {
+            self.tell(Step::LocalNotCreated, Some(id));
             return Err(self.fail(STREAM_STATE_ERROR));
         }
         let limit = if uni {
@@ -88,11 +96,18 @@ impl Mux {
             self.local.streams_bidi
         };
         if id >= limit.saturating_mul(4) {
+            self.tell(Step::StreamLimit, None);
             return Err(self.fail(STREAM_LIMIT_ERROR));
         }
         let mut new = next;
         while new <= id {
             self.insert(new);
+            let step = if new < id {
+                Step::InitIntermediary
+            } else {
+                Step::InitRemote
+            };
+            self.tell(step, Some(new));
             self.event(new, |e| e.opened = true);
             new += 4;
         }
@@ -119,6 +134,7 @@ impl Mux {
         if (stream.flags.size_known && last > stream.offset_max)
             || (frame.fin && last < stream.offset_max)
         {
+            self.tell(Step::FinalSize, Some(id));
             return Err(self.fail(FINAL_SIZE_ERROR));
         }
         if stream.closed_remote()
@@ -127,12 +143,17 @@ impl Mux {
         {
             return Ok(());
         }
-        stream.open();
+        self.tell(Step::Receiving, Some(id));
+        self.open_idle(id);
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return Ok(());
+        };
         if last > stream.offset_max {
             let more = last - stream.offset_max;
             stream.offset_max = last;
             self.local.received = self.local.received.saturating_add(more);
             if last > stream.max_data || self.local.received > self.local.max_data {
+                self.tell(Step::FlowControl, Some(id));
                 return Err(self.fail(FLOW_CONTROL_ERROR));
             }
         }
@@ -149,6 +170,9 @@ impl Mux {
 
         let size = stream_rx_bufsize(self.settings.bufsize).max(1);
         while !data.is_empty() {
+            let Some(stream) = self.streams.get_mut(&id) else {
+                return Ok(());
+            };
             let found = stream
                 .buffers
                 .range(..=offset)
@@ -177,13 +201,18 @@ impl Mux {
                     self.gap_limit += 1;
                     return Err(Refused::NotAcknowledged);
                 }
-                Err(AddError::Data) => return Err(self.fail(PROTOCOL_VIOLATION)),
+                Err(AddError::Data) => {
+                    self.tell(Step::Overlap, Some(id));
+                    return Err(self.fail(PROTOCOL_VIOLATION));
+                }
             }
             offset += fits as u64;
             data = &data[fits..];
         }
 
-        if frame.fin {
+        if frame.fin
+            && let Some(stream) = self.streams.get_mut(&id)
+        {
             stream.flags.size_known = true;
         }
         self.close_if_complete(id);
@@ -319,12 +348,14 @@ impl Mux {
     }
 
     fn receive_max_data(&mut self, max: u64) {
+        self.tell(Step::MaxData, None);
         let was = self.credit.soft_blocked();
         if let Some((unblocked, _)) = self.credit.raise(max) {
             if unblocked {
                 self.wake_credit_waiters();
             }
             if was && !self.credit.real_blocked() {
+                self.tell(Step::ResettingFrames, None);
                 self.pending.clear();
             }
         }
@@ -334,11 +365,13 @@ impl Mux {
         if !self.lookup(id, About::Sending)? {
             return Ok(());
         }
+        self.tell(Step::MaxStreamData, Some(id));
         if let Some(stream) = self.streams.get_mut(&id) {
             let was = stream.credit.soft_blocked();
             if let Some((unblocked, _)) = stream.credit.raise(max) {
                 if was && !stream.credit.real_blocked() {
                     self.pending.clear();
+                    self.tell(Step::ResettingFrames, Some(id));
                 }
                 if unblocked {
                     self.writable(id);
@@ -352,19 +385,25 @@ impl Mux {
         if !self.lookup(id, About::Receiving)? {
             return Ok(());
         }
+        self.tell(Step::ReceiveReset, Some(id));
         let Some(stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
         if stream.closed_remote() {
             return Ok(());
         }
-        stream.open();
+        self.open_idle(id);
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return Ok(());
+        };
         if let Some(code) = stream.critical {
+            self.tell(Step::ResetRejected, Some(id));
             return Err(self.fail_application(code));
         }
         if stream.offset_max > final_size
             || (stream.flags.size_known && stream.offset_max != final_size)
         {
+            self.tell(Step::ResetFinalSize, Some(id));
             return Err(self.fail(FINAL_SIZE_ERROR));
         }
         // What the peer had sent but never arrived counts for the connection.
@@ -372,6 +411,7 @@ impl Mux {
         if final_size > stream.max_data
             || self.local.received.saturating_add(more) > self.local.max_data
         {
+            self.tell(Step::ResetFlowControl, Some(id));
             return Err(self.fail(FLOW_CONTROL_ERROR));
         }
         self.local.received += more;
@@ -391,9 +431,9 @@ impl Mux {
         let gone = !stream.attached && stream.send_at.is_none() && stream.purge_at.is_none();
         self.account_connection(unread);
         // Nothing more in either direction.
-        if gone && let Some(stream) = self.streams.get_mut(&id) {
-            Self::close_local(stream, id);
-            self.queue_purge(id);
+        if gone {
+            self.close_local(id);
+            self.queue_purge(id, Step::PurgeReset);
         }
         self.event(id, |e| e.reset = Some(code));
         Ok(())
@@ -403,14 +443,20 @@ impl Mux {
         if !self.lookup(id, About::Sending)? {
             return Ok(());
         }
+        self.tell(Step::ReceiveStopSending, Some(id));
         let Some(stream) = self.streams.get_mut(&id) else {
             return Ok(());
         };
         if stream.closed_local() {
+            self.tell(Step::IgnoreStopSending, Some(id));
             return Ok(());
         }
-        stream.open();
+        self.open_idle(id);
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return Ok(());
+        };
         if let Some(code) = stream.critical {
+            self.tell(Step::StopRejected, Some(id));
             return Err(self.fail_application(code));
         }
         self.event(id, |e| e.stop_sending = Some(code));

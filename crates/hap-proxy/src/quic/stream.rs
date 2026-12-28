@@ -22,7 +22,7 @@ use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
 use crate::stream::{Outcome, Stream};
-use crate::trace::quic::h3 as h3trace;
+use crate::trace::quic::{h3 as h3trace, qcm};
 use hap_quic::recovery::Time;
 
 /// What the response of a stream takes from the proxies and the settings.
@@ -440,6 +440,9 @@ impl H3Response<'_> {
         // An interim head which has the end of the message ends the stream.
         let end = ended && last && !tunnel;
         if !frame.is_empty() || end {
+            if end {
+                say_fin(&self.link, self.id);
+            }
             write_part(&self.link, self.id, &frame, end, inactivity, Part::Head).await?;
         }
         self.sent.any = true;
@@ -526,6 +529,9 @@ impl Response for H3Response<'_> {
                             && let Some((shared, about)) = self.traced()
                         {
                             h3trace::data(&shared, &about, end);
+                        }
+                        if end {
+                            say_fin(&self.link, self.id);
                         }
                         write_part(&self.link, self.id, body, end, inactivity, part).await?;
                         self.sent.any = true;
@@ -626,6 +632,15 @@ fn traced(link: &Link, id: u64) -> Option<(Arc<Shared>, h3trace::About)> {
         let about = h3trace::About::of(tracing.ids, Some(id));
         (tracing.shared.clone(), about)
     })
+}
+
+/// `qcm_strm_snd_buf()`: the message of the stream `id` ends.
+fn say_fin(link: &Link, id: u64) {
+    let mut conn = link.borrow_mut();
+    let conn = &mut *conn;
+    if let Some(tracing) = conn.app.as_ref().and_then(|app| app.tracing.as_ref()) {
+        tracing.say(conn.quic.streams(), qcm::FIN, Some(id));
+    }
 }
 
 /// Parts `message` behind its head.

@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use super::Mux;
+use super::Step;
 use crate::frame::{Frame, Stream as StreamFrame};
 
 /// How many frames of flow control may wait before a newer one replaces an
@@ -151,6 +152,7 @@ impl Mux {
     /// Registers a stream which has something to send, RESET_STREAM and
     /// STOP_SENDING before the others (`_qcc_send_stream()`).
     pub(super) fn schedule(&mut self, id: u64, urgent: bool) {
+        self.tell(Step::ResettingFrames, None);
         self.pending.clear();
         let Some(stream) = self.streams.get_mut(&id) else {
             return;
@@ -287,7 +289,7 @@ impl Mux {
                     if fin || self.unsent(id) != 0 {
                         self.schedule(id, flags.unrestricted);
                     } else if completed {
-                        self.queue_purge(id);
+                        self.queue_purge(id, Step::PurgeEnds);
                     }
                 }
                 if needed {
@@ -307,11 +309,14 @@ impl Mux {
                     return true;
                 }
                 records.push(Record::new(What::Control(frame)));
-                Self::close_local(stream, id);
+                self.close_local(id);
+                let Some(stream) = self.streams.get_mut(&id) else {
+                    return true;
+                };
                 stream.flags.to_reset = false;
                 self.sending.remove(&mut stream.send_at);
                 if stream.completed() {
-                    self.queue_purge(id);
+                    self.queue_purge(id, Step::PurgeEnds);
                 }
                 return true;
             }
@@ -400,6 +405,7 @@ impl Mux {
             };
             let take = take as u64;
             room = room.saturating_sub(out.len() - start);
+            self.tell(Step::Sending, Some(id));
             records.push(Record::new(What::Data {
                 id,
                 offset,
@@ -432,12 +438,22 @@ impl Mux {
         if length != 0 && end <= stream.credit.real {
             return;
         }
-        stream.open();
+        self.open_idle(id);
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
         let more = end - stream.credit.real;
         if more != 0 {
             self.credit.real += more;
             stream.credit.real += more;
             let blocked = stream.flags.blocked_room;
+            let stream_full = stream.credit.real_blocked();
+            if self.credit.real_blocked() {
+                self.tell(Step::ConnectionFull, None);
+            }
+            if stream_full {
+                self.tell(Step::StreamFull, Some(id));
+            }
             let full = self
                 .tx
                 .get(&id)
@@ -459,12 +475,19 @@ impl Mux {
             return;
         };
         self.sending.remove(&mut stream.send_at);
+        self.tell(Step::SentDone, Some(id));
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
         // All is sent: the stream closes if nothing can follow.
         if stream.flags.fin
             || stream.flags.detached
             || (!stream.attached && stream.flags.received_reset)
         {
-            Self::close_local(stream, id);
+            self.close_local(id);
+            let Some(stream) = self.streams.get_mut(&id) else {
+                return;
+            };
             if stream.flags.fin {
                 stream.flags.fin = false;
                 if let Some(desc) = self.tx.get_mut(&id) {
@@ -472,7 +495,7 @@ impl Mux {
                 }
             }
             if stream.completed() {
-                self.queue_purge(id);
+                self.queue_purge(id, Step::PurgeSent);
             }
         }
     }

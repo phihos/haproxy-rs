@@ -201,6 +201,7 @@ fn received(function: Function) -> Fun {
         ),
         Function::Trailers => fun!("h3_trailers_to_htx", RX_FRAME | RX_HDR, 1658, 1798, 1798),
         Function::Data => fun!("h3_data_to_htx", RX_FRAME | RX_DATA, 1817, 1893, 1897),
+        Function::BodySize => fun!("h3_check_body_size", RX_FRAME | RX_DATA, 530, 554, 554),
         Function::Settings => fun!(
             "h3_parse_settings_frm",
             RX_FRAME | RX_SETTINGS,

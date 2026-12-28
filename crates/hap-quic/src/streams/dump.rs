@@ -16,6 +16,9 @@ pub struct Buffers {
 pub struct Received {
     pub buffers: Buffers,
     pub offset: u64,
+    /// The end of what has arrived and the limit which the peer was told.
+    pub highest: u64,
+    pub limit: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,11 +62,24 @@ impl Mux {
         self.in_flight
     }
 
+    /// What the connection has sent, soft and real, and may send, then the
+    /// bytes of its send buffers and the window they count against.
+    pub fn totals(&self) -> [u64; 5] {
+        let credit = &self.credit;
+        [
+            credit.soft,
+            credit.real,
+            credit.limit,
+            self.in_flight,
+            self.window,
+        ]
+    }
+
     fn sent_buffers(&self, id: u64) -> Option<Buffers> {
         self.tx.get(&id).map(super::tx::TxStream::buffers)
     }
 
-    fn dump_stream(&self, id: u64) -> Option<StreamDump> {
+    pub fn dump_stream(&self, id: u64) -> Option<StreamDump> {
         let stream = self.streams.get(&id)?;
         let flags = &stream.flags;
         let bits = [
@@ -98,6 +114,8 @@ impl Mux {
                     bytes: 0,
                 },
                 offset: stream.offset,
+                highest: stream.offset_max,
+                limit: stream.max_data,
             }),
             sent: (!uni || local).then_some(Sent {
                 buffers: self.sent_buffers(id),

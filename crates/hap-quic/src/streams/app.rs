@@ -2,6 +2,7 @@
 //! `qcc_send_stream()`, `qcc_reset_stream()`, `qcc_abort_stream_read()`,
 //! `qcs_attach_sc()`, `qcm_strm_detach()`, `qcs_destroy()`).
 
+use super::Step;
 use super::send::Control;
 use super::{Mux, State};
 use crate::error::ConnectionError;
@@ -199,6 +200,7 @@ impl Mux {
             return Err(OpenError::Limit);
         }
         self.insert(next);
+        self.tell(Step::OpenLocal, Some(next));
         if bidirectional {
             self.next_bidi += 4;
         } else {
@@ -249,6 +251,7 @@ impl Mux {
     pub fn process(&mut self) {
         while let Some(id) = self.purge.first() {
             if self.streams.contains_key(&id) {
+                self.tell(Step::Purging, Some(id));
                 self.destroy(id);
             } else {
                 self.purge.items.pop_first();
@@ -528,11 +531,18 @@ impl Mux {
         if stream.flags.to_reset || stream.closed_local() {
             return;
         }
+        self.tell(Step::ResetStream, Some(id));
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
         stream.flags.to_reset = true;
         stream.reset_code = code;
         if !server {
-            stream.open();
+            self.open_idle(id);
         }
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
         // What is not sent goes, and no longer counts for the connection.
         if unsent != 0 {
             let blocked = self.credit.soft_blocked();
@@ -574,6 +584,10 @@ impl Mux {
         if stream.flags.read_aborted || stream.closed_remote() {
             return;
         }
+        self.tell(Step::AbortRead, Some(id));
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
         stream.flags.to_stop_sending = true;
         stream.flags.read_aborted = true;
         stream.stop_code = code;

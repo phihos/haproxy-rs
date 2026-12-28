@@ -21,7 +21,9 @@
 mod app;
 mod buffer;
 mod dump;
+mod watch;
 pub use dump::{Buffers, Descriptor, Received, Sent, StreamDump};
+pub use watch::{Step, Watch};
 mod elasticity;
 mod rx;
 mod send;
@@ -206,7 +208,10 @@ impl Stream {
         matches!(self.state, State::HalfClosedRemote | State::Closed)
     }
 
-    /// `qcs_idle_open()`
+    fn idle(&self) -> bool {
+        self.state == State::Idle
+    }
+
     fn open(&mut self) {
         if self.state == State::Idle {
             self.state = State::Open;
@@ -329,6 +334,7 @@ pub struct Mux {
     error: Option<ConnectionError>,
     /// Frames refused because a gap would be too small.
     gap_limit: u64,
+    watch: Option<Watch>,
 }
 
 impl std::fmt::Debug for Mux {
@@ -398,6 +404,7 @@ impl Mux {
             lost: VecDeque::new(),
             error: None,
             gap_limit: 0,
+            watch: None,
             now_ms: 0,
         };
         if let Some(elasticity) = mux.elasticity() {
@@ -423,6 +430,16 @@ impl Mux {
     /// Whether `id` is a stream which we open.
     fn is_local(&self, id: u64) -> bool {
         (id & 1 != 0) == self.server()
+    }
+
+    /// `qcs_idle_open()`
+    fn open_idle(&mut self, id: u64) {
+        if self.streams.get(&id).is_some_and(Stream::idle) {
+            self.tell(Step::Opening, Some(id));
+        }
+        if let Some(stream) = self.streams.get_mut(&id) {
+            stream.open();
+        }
     }
 
     fn fail(&mut self, code: u64) -> Refused {
@@ -452,10 +469,12 @@ impl Mux {
         if local || !uni {
             self.tx.insert(id, TxStream::new(self.now_ms));
         }
+        self.tell(Step::Created, Some(id));
     }
 
     /// `qcs_close_remote()`
     fn close_remote(&mut self, id: u64) {
+        self.tell(Step::ClosingRemote, Some(id));
         let Some(stream) = self.streams.get_mut(&id) else {
             return;
         };
@@ -475,12 +494,16 @@ impl Mux {
         }
         if stream.completed() {
             self.sending.remove(&mut stream.send_at);
-            self.queue_purge(id);
+            self.queue_purge(id, Step::PurgeReceived);
         }
     }
 
     /// `qcs_close_local()`
-    fn close_local(stream: &mut Stream, id: u64) {
+    fn close_local(&mut self, id: u64) {
+        self.tell(Step::ClosingLocal, Some(id));
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
         stream.state = if id & 2 == 0 && stream.state != State::HalfClosedRemote {
             State::HalfClosedLocal
         } else {
@@ -488,7 +511,8 @@ impl Mux {
         };
     }
 
-    fn queue_purge(&mut self, id: u64) {
+    fn queue_purge(&mut self, id: u64, why: Step) {
+        self.tell(why, Some(id));
         if let Some(stream) = self.streams.get_mut(&id)
             && stream.purge_at.is_none()
         {
@@ -499,6 +523,9 @@ impl Mux {
     /// Removes the stream from all lists and gives up its receive buffers
     /// (`qcs_free()`); what it sent stays until acknowledged.
     fn free(&mut self, id: u64) {
+        if self.streams.contains_key(&id) {
+            self.tell(Step::Releasing, Some(id));
+        }
         let Some(mut stream) = self.streams.remove(&id) else {
             return;
         };

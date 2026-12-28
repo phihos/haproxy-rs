@@ -21,7 +21,8 @@ use super::Totals;
 use super::conn::Tracing;
 use crate::runtime::Shared;
 use crate::session::Session;
-use crate::trace::quic::h3 as traced;
+use crate::trace::quic::{h3 as traced, qcm};
+use hap_quic::streams::State;
 
 /// One stream on which the peer sends, or we answer.
 pub(super) struct H3Stream {
@@ -99,14 +100,16 @@ pub(super) struct App {
     pub(super) shutting: bool,
     /// Our control stream.
     control: Option<u64>,
-    /// The traces have not been told of it yet.
-    pub(super) unannounced: bool,
+    /// What it is to say first, until it is open.
+    settings: Option<Vec<u8>>,
     /// [`Mux::freed`] when the streams were last looked at.
     freed: u64,
     /// The `http-hardening` profile, whose checks may change.
     pub(super) hardening: Option<LiveHardening>,
     /// What the traces need of the connection.
     pub(super) tracing: Option<Tracing>,
+    /// The traces have been told that it is gone.
+    released: bool,
 }
 
 impl App {
@@ -135,28 +138,51 @@ impl App {
             idle_start: Instant::now(),
             shutting: false,
             control: None,
-            unannounced: false,
+            settings: None,
             freed: 0,
             hardening: None,
             tracing: None,
+            released: false,
         };
         if hq {
             return Ok(app);
         }
-        let settings = app.h3.start(peer_uni)?;
+        app.settings = Some(app.h3.start(peer_uni)?);
+        Ok(app)
+    }
+
+    /// Opens our control stream and sends SETTINGS (`h3_finalize()`). C does
+    /// so once it has read what came with the handshake, before it sends.
+    pub(super) fn open_control(&mut self, mux: &mut Mux) -> Result<(), Code> {
+        let Some(settings) = self.settings.take() else {
+            return Ok(());
+        };
+        self.trace(
+            |shared, about| traced::entered(shared, &about, traced::FINALIZE),
+            None,
+        );
         let id = mux.open(false).map_err(|_| Code::H3_INTERNAL_ERROR)?;
         mux.set_unrestricted(id);
         mux.set_critical(id, Code::H3_CLOSED_CRITICAL_STREAM.0);
+        self.traced(traced::ATTACH, Some(id));
+        self.traced(traced::CONTROL_SEND, Some(id));
         mux.write(id, &settings, false);
-        app.control = Some(id);
-        Ok(app)
+        self.control = Some(id);
+        self.trace(
+            |shared, about| traced::left(shared, &about, traced::FINALIZE),
+            None,
+        );
+        if let Some(tracing) = &self.tracing {
+            tracing.facts.state.set(qcm::APP_INIT);
+        }
+        Ok(())
     }
 
     /// Acts on what the mux has to tell. An error closes the connection.
     /// True if there was something, which renews `timeout client`.
     pub(super) fn process(&mut self, mux: &mut Mux) -> Result<bool, Code> {
         let mut any = false;
-        self.watch();
+        self.watch(mux);
         while let Some(event) = mux.poll_event() {
             any = true;
             match event {
@@ -189,30 +215,16 @@ impl App {
         }
         mux.process();
         self.forget_freed(mux);
-        // C sends SETTINGS once it has read what came with the handshake.
-        if any
-            && std::mem::take(&mut self.unannounced)
-            && let Some(control) = self.control
-        {
-            self.trace(
-                |shared, about| traced::entered(shared, &about, traced::FINALIZE),
-                None,
-            );
-            self.traced(traced::ATTACH, Some(control));
-            self.traced(traced::CONTROL_SEND, Some(control));
-            self.trace(
-                |shared, about| traced::left(shared, &about, traced::FINALIZE),
-                None,
-            );
-        }
+        self.open_control(mux)?;
         Ok(any)
     }
 
-    /// Has `h3` tell what it does while its source is on.
-    pub(super) fn watch(&mut self) {
+    /// Has `h3` and `mux` tell what they do while their sources are on.
+    pub(super) fn watch(&mut self, mux: &mut Mux) {
         let Some(tracing) = &self.tracing else {
             return;
         };
+        tracing.watch(mux);
         let on = traced::on(&tracing.shared);
         if on != self.h3.watched() {
             let watch = on.then(|| traced::watch(&tracing.shared, tracing.ids));
@@ -300,6 +312,7 @@ impl App {
             self.h3.set_hardening(profile.get());
         }
         let mut given_up = None;
+        let before = stream.ended;
         while !stream.ended {
             let Some((data, fin)) = mux.read(id) else {
                 break;
@@ -347,6 +360,14 @@ impl App {
             }
         }
         stream.readable.notify_one();
+        // The end of a request which a task reads already.
+        if !before
+            && stream.ended
+            && stream.served
+            && let Some(tracing) = &self.tracing
+        {
+            tracing.say(mux, qcm::REPORT_EOI, Some(id));
+        }
         if let Some(code) = given_up {
             self.abort(mux, id, code);
             return Ok(());
@@ -371,7 +392,14 @@ impl App {
             });
             self.opening.remove(&id);
             self.attached += 1;
-            if mux.attach(id) {
+            let last = mux.attach(id);
+            if let Some(tracing) = &self.tracing {
+                tracing.attached(id);
+                if stream.ended {
+                    tracing.say(mux, qcm::END_OF_INPUT, Some(id));
+                }
+            }
+            if last {
                 self.shut_down(mux);
             }
         }
@@ -431,6 +459,11 @@ impl App {
         if std::mem::replace(&mut self.shutting, true) {
             return;
         }
+        // A connection which cannot have it is closed already.
+        let _ = self.open_control(mux);
+        if let Some(tracing) = &self.tracing {
+            tracing.say(mux, qcm::GRACEFUL, None);
+        }
         self.trace(
             |shared, about| traced::entered(shared, &about, traced::SHUTDOWN),
             None,
@@ -445,11 +478,21 @@ impl App {
             |shared, about| traced::left(shared, &about, traced::SHUTDOWN),
             None,
         );
+        if let Some(tracing) = &self.tracing {
+            tracing.facts.state.set(qcm::APP_SHUT);
+        }
     }
 
     /// The task of `id` has left.
     pub(super) fn detach(&mut self, mux: &mut Mux, id: u64) {
         self.traced(traced::DETACH, Some(id));
+        if let Some(tracing) = &self.tracing {
+            tracing.detached(id);
+            let unsent = matches!(mux.state(id), Some(State::Open | State::HalfClosedRemote));
+            if unsent {
+                tracing.say(mux, qcm::DETACHING, Some(id));
+            }
+        }
         mux.detach(id);
         mux.process();
         self.streams.remove(&id);
@@ -458,7 +501,14 @@ impl App {
     }
 
     /// The connection is gone: the tasks are told.
-    pub(super) fn abandon(&mut self) {
+    pub(super) fn abandon(&mut self, mux: &Mux) {
+        let released = std::mem::replace(&mut self.released, true);
+        if !released && let Some(tracing) = &self.tracing {
+            tracing.say(mux, qcm::DEAD, None);
+        }
+        if !released && self.tracing.is_some() {
+            mux.tell_release();
+        }
         if !self.hq {
             // `qcc_release()` frees every stream.
             let ids = self.streams.keys().copied().chain(self.control);
@@ -467,6 +517,10 @@ impl App {
             for id in ids {
                 self.traced(traced::DETACH, Some(id));
             }
+        }
+        if !released && let Some(tracing) = &self.tracing {
+            tracing.say(mux, qcm::APP_RELEASED, None);
+            tracing.say(mux, qcm::RELEASE, None);
         }
         for stream in self.streams.values_mut() {
             stream.reset = true;

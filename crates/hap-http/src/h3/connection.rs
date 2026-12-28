@@ -616,10 +616,13 @@ impl Connection {
     }
 
     fn check_length(&self, stream: &Stream, end: bool) -> Result<(), Fault> {
+        self.tell(stream, Told::Enter(Function::BodySize));
         if stream.length.fits(end, self.client) {
+            self.tell(stream, Told::Leave(Function::BodySize));
             Ok(())
         } else {
             self.tell(stream, Told::At(Point::ContentLength));
+            self.tell(stream, Told::Failed(Function::BodySize));
             Err(Fault::Stream(Code::H3_MESSAGE_ERROR, true))
         }
     }

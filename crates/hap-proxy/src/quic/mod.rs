@@ -452,6 +452,7 @@ impl Listener {
                 peer: from,
                 destination,
                 inbox,
+                tracing: conn::Tracing::new(&self.shared, self.proxy, self.socket.place(), true),
             },
             process,
             tls,

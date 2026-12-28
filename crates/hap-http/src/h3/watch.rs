@@ -18,6 +18,7 @@ pub enum Function {
     ResponseHead,
     Trailers,
     Data,
+    BodySize,
     Settings,
     Goaway,
     Push,

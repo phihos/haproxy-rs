@@ -326,7 +326,7 @@ impl Task {
         if failed && !self.broken {
             self.broken = true;
             conn.gone = true;
-            app.abandon();
+            app.abandon(mux);
         }
         if conn.silent {
             turn.end = Some(End::Abort);
@@ -418,15 +418,22 @@ pub(crate) async fn serve(
     let local = qmux::local_parameters(bufsize, client_streams(&shared));
     let settings = conn::mux_settings(global, conn::elasticity(&shared, session.thread));
     let mut mux = Box::new(Mux::new(hap_quic::Side::Server, &local, settings));
+    let tracing = conn::Tracing::new(&shared, proxy, session.socket, false);
+    tracing.watch(&mut mux);
     mux.peer_parameters(&opened.peer);
     // There is no congestion control: a buffer for each stream is the bound.
     mux.set_reliable();
     let peer_uni = opened.peer.initial_max_streams_uni;
     let frontend = shared.quic.totals(proxy, false);
     // Without our control stream there is no HTTP/3.
-    let Ok(app) = conn::http3(&shared, session, frontend, &mut mux, peer_uni, false) else {
+    let Ok(mut app) = conn::http3(
+        &shared, session, frontend, &mut mux, peer_uni, false, tracing,
+    ) else {
         return;
     };
+    if app.open_control(&mut mux).is_err() {
+        return;
+    }
     let wake: Rc<Notify> = Rc::default();
     let link: Link = Rc::new(RefCell::new(Conn {
         quic: Wire::Qmux(mux),
@@ -515,8 +522,9 @@ pub(crate) async fn serve(
                 task.broken = true;
                 let mut conn = link.borrow_mut();
                 conn.gone = true;
+                let conn = &mut *conn;
                 if let Some(app) = conn.app.as_mut() {
-                    app.abandon();
+                    app.abandon(conn.quic.streams());
                 }
             }
             Event::Read(Some(_)) | Event::Woken | Event::TimedOut => {}
@@ -525,8 +533,9 @@ pub(crate) async fn serve(
     let (silent, ttl) = {
         let mut conn = link.borrow_mut();
         conn.gone = true;
+        let conn = &mut *conn;
         if let Some(app) = conn.app.as_mut() {
-            app.abandon();
+            app.abandon(conn.quic.streams());
         }
         (conn.silent, conn.drop_ttl)
     };

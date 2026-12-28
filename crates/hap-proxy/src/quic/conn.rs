@@ -49,7 +49,7 @@ use crate::runtime::{Shared, ThreadInfo};
 use crate::server::millis;
 use crate::session::{self, ClientMux, Session};
 use crate::tls::Permit;
-use crate::trace::quic::{Ids, h3 as h3trace};
+use crate::trace::quic::{Ids, h3 as h3trace, qcm};
 use crate::watchdog::watched;
 
 /// What a connection is made from.
@@ -71,6 +71,7 @@ pub(super) struct New {
     /// The address the client sent to.
     pub(super) destination: Option<SocketAddr>,
     pub(super) inbox: mpsc::Sender<Datagram>,
+    pub(super) tracing: Tracing,
 }
 
 /// A connection as its task and those of its requests share it.
@@ -310,7 +311,8 @@ fn connection(new: &New) -> Connection<Mux, Host> {
     if let Some(elasticity) = &elasticity {
         elasticity.cap(&mut local);
     }
-    let streams = Mux::new(Side::Server, &local, mux_settings(global, elasticity));
+    let mut streams = Mux::new(Side::Server, &local, mux_settings(global, elasticity));
+    new.tracing.watch(&mut streams);
     let host = Host {
         shared: shared.clone(),
         inbox: new.inbox.clone(),
@@ -421,7 +423,16 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         .and_then(|tls| tls.alpn_protocol())
         .is_some_and(super::hq::is_alpn);
     let mux = quic.streams();
-    match http3(shared, session, new.frontend.clone(), mux, peer_uni, hq) {
+    let tracing = new.tracing.clone();
+    match http3(
+        shared,
+        session,
+        new.frontend.clone(),
+        mux,
+        peer_uni,
+        hq,
+        tracing,
+    ) {
         Ok(app) => Taken::Accepted(Box::new(app), (slot, None)),
         Err(code) => {
             link.closing = Some(code);
@@ -449,16 +460,62 @@ fn serve_early(session: &mut Session) {
 pub(super) struct Tracing {
     pub(super) shared: Arc<Shared>,
     pub(super) ids: Ids,
+    pub(super) facts: Rc<qcm::Facts>,
+    /// Over QUIC, not QMux.
+    pub(super) quic: bool,
 }
 
 impl Tracing {
-    fn of(shared: &Arc<Shared>, session: &Session) -> Tracing {
+    /// Of a connection of a client, accepted on the socket `listener` of the
+    /// frontend `proxy`.
+    pub(super) fn new(shared: &Arc<Shared>, proxy: usize, listener: usize, quic: bool) -> Tracing {
         let mut ids = Ids::new();
-        ids.frontend = session.frontend + 1;
-        ids.listener = session.socket + 1;
+        ids.frontend = proxy + 1;
+        ids.listener = listener + 1;
         Tracing {
             shared: shared.clone(),
             ids,
+            facts: Rc::default(),
+            quic,
+        }
+    }
+
+    fn qcm(&self) -> qcm::Conn {
+        qcm::Conn {
+            ids: self.ids,
+            facts: self.facts.clone(),
+            back: false,
+            quic: self.quic,
+        }
+    }
+
+    /// Has `mux` tell what it does while the source `qcm` is on.
+    pub(super) fn watch(&self, mux: &mut Mux) {
+        let on = qcm::on(&self.shared);
+        if on != mux.watched() {
+            mux.watch(on.then(|| qcm::watch(&self.shared, self.qcm())));
+        }
+    }
+
+    /// A task has the request stream `id` now.
+    pub(super) fn attached(&self, id: u64) {
+        self.facts.sessions.borrow_mut().insert(id);
+        self.facts.attached.set(self.facts.attached.get() + 1);
+    }
+
+    /// ... no more.
+    pub(super) fn detached(&self, id: u64) {
+        if self.facts.sessions.borrow().contains(&id) {
+            self.facts
+                .attached
+                .set(self.facts.attached.get().saturating_sub(1));
+        }
+    }
+
+    /// A line of the source `qcm` about `mux` and, with `id`, a stream of it.
+    pub(super) fn say(&self, mux: &Mux, line: qcm::Line, id: Option<u64>) {
+        if qcm::on(&self.shared) {
+            qcm::line(&self.shared, &self.qcm(), mux, line, id);
         }
     }
 
@@ -483,6 +540,7 @@ pub(super) fn http3(
     mux: &mut Mux,
     peer_uni: u64,
     hq: bool,
+    tracing: Tracing,
 ) -> Result<App, Code> {
     let proxy = &shared.proxies[session.frontend];
     let mut options = shared.client_parser;
@@ -499,11 +557,9 @@ pub(super) fn http3(
         },
     );
     let capacity = shared.message_capacity();
-    let tracing = Tracing::of(shared, &session);
     let mut app = App::start(mux, h3, session, frontend, capacity, peer_uni, hq)?;
     if !hq {
         tracing.h3_started();
-        app.unannounced = true;
     }
     app.tracing = Some(tracing);
     app.hardening = Some(profile);
@@ -796,7 +852,7 @@ impl Task {
             && let Some(app) = conn.app.as_mut()
         {
             conn.gone = true;
-            app.abandon();
+            app.abandon(quic.streams());
         }
         // What the connection counts in is free as soon as it is closed and its
         // requests are over: the transport alone lasts for the closing period
@@ -1010,8 +1066,9 @@ impl Task {
     fn forget(&mut self) {
         let mut conn = self.link.borrow_mut();
         conn.gone = true;
-        if let Some(app) = conn.app.as_mut() {
-            app.abandon();
+        let both = &mut *conn;
+        if let Some(app) = both.app.as_mut() {
+            app.abandon(both.quic.streams());
             if app.attached > 0 {
                 conn.held = self.slot.take().zip(self.tls.take());
             }
