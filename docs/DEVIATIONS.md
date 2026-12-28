@@ -86,7 +86,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
   `Kill Sessions` does not move the streams waiting in the server's queue elsewhere; with `tune.bufsize` below the size of the page's parts C cuts them off, ours does not.
 - Health checks (`checks-last`): `socks4` with a QUIC server, or `check-via-socks4` on a check over QUIC, refuses the start. An HTTP check over QUIC sends no request and fails.
   A failed TLS handshake of a check names no error number.
-- A QUIC `server` with `alpn hq-interop` and without h3 refuses the start (`quic-shards`).
+- With `nbthread` set together with `thread-group` or `cpu-map` lines which leave a listener without threads, C starts but answers neither traffic nor its command line; ours serves. Overlapping `thread-group` lines leave C one listener more (`quic-last`).
 - JWT private keys are used only on P-256, P-384, P-521, secp256k1, brainpoolP256r1 and brainpoolP384r1: on another curve a `jwt on` certificate or a literal JSON web key refuses the start, and a key from a variable or added over the CLI decrypts nothing. Signatures are checked on every prime curve.
   Binary curves are not computed with at all: such a certificate or literal name refuses the start, one added over the CLI verifies nothing.
 - RSA keys with a public exponent above 2^33 decrypt no RSA1_5 token, a JSON web key with `d` above n and a wrong `p` or `q` decrypts in C and not here, and for one with `d` one too high and a prime multiplied the answer of C depends on the message (limits of the `rsa` crate).

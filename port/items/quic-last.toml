@@ -1,0 +1,18 @@
+title = "QUIC: uploads to servers, the first look at a request, records of QMux"
+status = "ready"
+priority = 11
+depends_on = ["quic-shards"]
+touches = ["crates/hap-proxy/src/quic/", "crates/hap-quic/", "crates/haproxy/src/threads.rs"]
+subsystems = []
+upstream = ["src/mux_quic.c, src/qcm_qmux.c, src/quic_sock.c, src/quic_tx.c"]
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Left by quic-shards; skill compare-quic-interop, scripts in its runtime/.
+1. CPU, release builds: a QUIC listener with many small requests 23.5 us a request against 12.7 (speed.py with BIND=), uploads to servers 3.3 to 3.7 s/GB against 2.3 to 2.7 (upload.py; malloc 11%, memmove 7%, sendmsg 15%, AES-GCM 8%; a contiguous send buffer changed nothing). See first what stream-cpu gained.
+2. `%U` of a denied POST: C looks at the request after its first datagram, ours after the whole burst has been read (quic/conn.rs). Bodies of 5000, 11000 and 16000 bytes: C 1032, 3463, 1032, ours 5069, 11071, 16071. This is seen by every rule which waits for or looks at a body.
+3. The status and log of a request to a QUIC server whose head could not be sent before `timeout server`: 504 or 502 (stream/transfer/failure.rs, ServerStalled).
+4. QMux: C's STREAM frames have about 1030 bytes, ours up to 16290 (quic/qmux.rs fill, hap-quic/src/qmux.rs frame_room; qcm_qmux.c from 299), its client sends twice the MAX_STREAM_DATA: TotalBytesOut 3177796 against 3148442 (qmux_figures.py). The order of the control stream and the first RESET after glitches.
+5. show quic: ERRL, ERR_CONN, WAIT_HS and GLITCH of the qcc flags (mux_quic-t.h 278-285), `txb=` of a stalled 40 MB answer (2(10)/13130 against 1(7)/3841), sockfull, sendtoerr and sendtounknerr (quic_sock.c 785-800; hap-net/src/udp.rs send_all waits instead).
+6. placement.py seed 5215: overlapping `thread-group` lines with `nbthread 1` leave C one listener more and Maxconn 9986, ours 9987.
+7. Never tried: hq-interop to servers with a client which aborts or a server which stalls; reload on several threads (ours had 1 to 3 client timeouts in some runs of shards.py, C none).
+"""
