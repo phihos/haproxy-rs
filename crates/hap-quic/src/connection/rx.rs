@@ -11,7 +11,7 @@ use super::space::{Control, Sent};
 use super::{Connection, Event, Host, PENDING_LIMIT, Phase, State, Streams};
 use crate::cid::extra_for_peer;
 use crate::error::{AEAD_LIMIT_REACHED, CRYPTO_BUFFER_EXCEEDED, ConnectionError, INTERNAL_ERROR};
-use crate::frame::{Frame, FrameError, Frames};
+use crate::frame::{Frame, FrameError, Frames, HANDSHAKE_DONE, NEW_TOKEN};
 use crate::packet::{self, Header, PacketType, Packets, Receiver, datagram_dcid};
 use crate::recovery::{Space, Time};
 use crate::{Cid, Side, Version, stateless};
@@ -354,17 +354,34 @@ impl<S: Streams, H: Host> Connection<S, H> {
         let next = self.recovery.next_packet_number(space);
         let mut eliciting = false;
         let mut old_crypto = false;
-        for frame in Frames::new(payload, packet.packet_type, self.side, next) {
+        let mut frames = Frames::new(payload, packet.packet_type, self.side, next);
+        while let Some(frame) = frames.next() {
             let frame = match frame {
                 Ok(frame) => frame,
                 Err(FrameError::Close(error)) => {
-                    if error.code == PROTOCOL_VIOLATION {
-                        self.tell(Note::Failed(Failure::Unauthorized));
+                    let (kind, _) = frames.refused();
+                    let server = self.side == Side::Server;
+                    let one_rtt = packet.packet_type == PacketType::OneRtt;
+                    let failure = match kind {
+                        None if !payload.is_empty() => Some(Failure::MalformedType),
+                        Some(NEW_TOKEN) if server && one_rtt => Some(Failure::NewTokenFromClient),
+                        Some(HANDSHAKE_DONE) if server && one_rtt => {
+                            Some(Failure::HandshakeDoneFromClient)
+                        }
+                        _ => (error.code == PROTOCOL_VIOLATION).then_some(Failure::Unauthorized),
+                    };
+                    if let Some(failure) = failure {
+                        self.tell(Note::Failed(failure));
                     }
                     self.close(error);
                     return None;
                 }
-                Err(FrameError::Drop) => return None,
+                Err(FrameError::Drop) => {
+                    if let (_, Some(fault)) = frames.refused() {
+                        self.tell(Note::Failed(Failure::Ack(fault)));
+                    }
+                    return None;
+                }
             };
             eliciting |= frame.is_ack_eliciting();
             self.tell(Note::Received(&frame));

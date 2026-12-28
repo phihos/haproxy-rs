@@ -9,7 +9,7 @@ mod parse;
 mod tests;
 
 pub(crate) use parse::qmux_frame;
-pub use parse::{FrameError, Frames, qx_transport_parameters};
+pub use parse::{AckFault, FrameError, Frames, qx_transport_parameters};
 
 use std::ops::RangeInclusive;
 

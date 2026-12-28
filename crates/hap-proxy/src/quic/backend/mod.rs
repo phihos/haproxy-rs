@@ -1254,7 +1254,15 @@ async fn send(shared: &Shared, socket: &Datagrams, peer: SocketAddr, out: Vec<Ve
         return true;
     }
     let gso = shared.global.quic.be.udp_gso;
-    socket.send_all(&out, peer, None, gso).await.is_ok()
+    let sent = socket.send_all(&out, peer, None, gso).await;
+    if let Err(error) = &sent
+        && crate::trace::quic::transport::on(shared)
+    {
+        // The connection is not at hand here: its lines name none.
+        let ids = crate::trace::quic::Ids::new();
+        crate::trace::quic::transport::send_failed(shared, ids, false, error);
+    }
+    sent.is_ok()
 }
 
 async fn sleep_to(deadline: Option<Instant>) {

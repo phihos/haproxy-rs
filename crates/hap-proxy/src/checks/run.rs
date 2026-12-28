@@ -145,7 +145,7 @@ fn tls_fault(error: Option<&rustls::Error>) -> Fault {
 }
 
 /// `strerror()`
-fn strerror(errno: i32) -> String {
+pub(crate) fn strerror(errno: i32) -> String {
     let mut text = io::Error::from_raw_os_error(errno).to_string();
     if let Some(at) = text.rfind(" (os error ") {
         text.truncate(at);

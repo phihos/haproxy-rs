@@ -381,7 +381,11 @@ pub(crate) fn watch(shared: &std::sync::Arc<Shared>, conn: Conn) -> Watch {
                 stream: Some(id),
                 frame: None,
             };
-            super::h3::critical(&shared, &about, local || conn.facts.control.get() == Some(id));
+            super::h3::critical(
+                &shared,
+                &about,
+                local || conn.facts.control.get() == Some(id),
+            );
         }
         line(&shared, &conn, mux, line_of(step), id);
         if let Some(fun) = around {

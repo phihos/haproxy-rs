@@ -18,8 +18,19 @@ pub enum FrameError {
     Drop,
 }
 
+/// The part of an ACK frame which `qc_parse_ack_frm()` cannot read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AckFault {
+    Gap,
+    Range,
+    Ecn,
+}
+
 /// The frames of one packet.
 pub struct Frames<'a> {
+    /// The type of the frame read last, if it could be read.
+    kind: Option<u64>,
+    ack_fault: Option<AckFault>,
     data: &'a [u8],
     packet: PacketType,
     receiver: Side,
@@ -39,6 +50,8 @@ impl<'a> Frames<'a> {
         next_packet_number: u64,
     ) -> Self {
         Self {
+            kind: None,
+            ack_fault: None,
             data: payload,
             packet,
             receiver,
@@ -47,9 +60,16 @@ impl<'a> Frames<'a> {
         }
     }
 
+    /// Of a frame which was refused: its type, and what of an ACK frame.
+    pub fn refused(&self) -> (Option<u64>, Option<AckFault>) {
+        (self.kind, self.ack_fault)
+    }
+
     fn frame(&mut self) -> Result<Frame<'a>, FrameError> {
         let close = |code| FrameError::Close(ConnectionError::transport(code));
+        self.kind = None;
         let frame_type = varint::get(&mut self.data).ok_or(close(FRAME_ENCODING_ERROR))?;
+        self.kind = Some(frame_type);
         if frame_type > HANDSHAKE_DONE && frame_type != QX_TRANSPORT_PARAMETERS {
             return Err(close(FRAME_ENCODING_ERROR));
         }
@@ -75,7 +95,10 @@ impl<'a> Frames<'a> {
                 Frame::Padding { length: 1 + zeros }
             }
             PING => Frame::Ping,
-            ACK | ACK_ECN => Frame::Ack(ack(data, frame_type, self.next_packet_number)?),
+            ACK | ACK_ECN => {
+                let fault = &mut self.ack_fault;
+                Frame::Ack(ack(data, frame_type, self.next_packet_number, fault)?)
+            }
             RESET_STREAM => Frame::ResetStream {
                 id: varint::get(data)?,
                 code: varint::get(data)?,
@@ -177,7 +200,12 @@ fn take<const N: usize>(data: &mut &[u8]) -> Option<[u8; N]> {
 }
 
 /// An ACK frame after its type, all of its ranges checked.
-fn ack<'a>(data: &mut &'a [u8], frame_type: u64, next_packet_number: u64) -> Option<Ack<'a>> {
+fn ack<'a>(
+    data: &mut &'a [u8],
+    frame_type: u64,
+    next_packet_number: u64,
+    fault: &mut Option<AckFault>,
+) -> Option<Ack<'a>> {
     let largest = varint::get(data)?;
     let delay = varint::get(data)?;
     let range_count = varint::get(data)?;
@@ -189,13 +217,25 @@ fn ack<'a>(data: &mut &'a [u8], frame_type: u64, next_packet_number: u64) -> Opt
     let ranges = *data;
     // Each range takes at least two bytes, so a large count ends with the data.
     for _ in 0..range_count {
-        let gap = varint::get(data)?;
+        let Some(gap) = varint::get(data) else {
+            *fault = Some(AckFault::Gap);
+            return None;
+        };
         let last = smallest.checked_sub(gap.checked_add(2)?)?;
-        smallest = last.checked_sub(varint::get(data)?)?;
+        let Some(range) = varint::get(data) else {
+            *fault = Some(AckFault::Range);
+            return None;
+        };
+        smallest = last.checked_sub(range)?;
     }
     let ranges = ranges.get(..ranges.len() - data.len())?;
     let ecn = if frame_type == ACK_ECN {
-        Some([varint::get(data)?, varint::get(data)?, varint::get(data)?])
+        let counts = [varint::get(data), varint::get(data), varint::get(data)];
+        let [Some(a), Some(b), Some(c)] = counts else {
+            *fault = Some(AckFault::Ecn);
+            return None;
+        };
+        Some([a, b, c])
     } else {
         None
     };

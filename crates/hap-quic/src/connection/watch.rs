@@ -1,5 +1,6 @@
 //! What a connection does, told to the caller as it happens: its traces are made of this.
 
+use crate::frame::AckFault;
 use crate::recovery::TimerView;
 use std::rc::Rc;
 
@@ -169,6 +170,12 @@ pub enum Failure {
     ParametersInvalid,
     NoAlpn,
     RetransmissionLimit,
+    /// A frame whose type cannot be read.
+    MalformedType,
+    /// NEW_TOKEN and HANDSHAKE_DONE are for a server to send.
+    NewTokenFromClient,
+    HandshakeDoneFromClient,
+    Ack(AckFault),
 }
 
 /// The frames of a payload of ours.

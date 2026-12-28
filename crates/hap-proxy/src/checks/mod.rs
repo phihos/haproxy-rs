@@ -16,6 +16,7 @@ pub mod load;
 mod observe;
 mod request;
 mod run;
+pub(crate) use run::strerror;
 mod schedule;
 pub mod status;
 

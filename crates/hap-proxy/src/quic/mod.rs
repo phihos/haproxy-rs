@@ -386,9 +386,15 @@ impl Listener {
                 .as_ref()
                 .is_some_and(|d| d.try_send(answer, from, to).is_ok())
             {
+                if transport::on(&self.shared) {
+                    transport::answer_lost(&self.shared, tally.retry_sent, tally.reset_sent);
+                }
                 tally.reset_sent = Default::default();
                 tally.retry_sent = Default::default();
             }
+        }
+        if tally.dropped && transport::on(&self.shared) {
+            transport::bad_header(&self.shared, bytes);
         }
         self.count(tally);
         if let Decision::Connect(initial) = decision {

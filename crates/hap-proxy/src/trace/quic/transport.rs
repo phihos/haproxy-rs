@@ -7,7 +7,7 @@ use std::sync::Arc;
 use hap_quic::Cid;
 use hap_quic::Version;
 use hap_quic::connection::{Failure, Note, State, Timers, Watch};
-use hap_quic::frame::Frame;
+use hap_quic::frame::{AckFault, Frame};
 use hap_quic::packet::PacketType;
 use hap_quic::recovery::Space;
 use hap_quic::token::TokenError;
@@ -82,6 +82,28 @@ fn refusal(why: Failure) -> (u64, &'static str, &'static str) {
         Failure::AeadLimit => (RXPKT, "src/quic_rx.c:200", "AEAD integrity limit reached"),
         Failure::CryptoTooLarge => (PRSHPKT, "src/quic_rx.c:771", "CRYPTO frame too large"),
         Failure::Unauthorized => (PRSFRM, "src/quic_rx.c:971", "unauthorized frame"),
+        Failure::MalformedType => (PRSFRM, "src/quic_frame.c:1241", "malformed frame type"),
+        Failure::NewTokenFromClient => (
+            PRSHPKT,
+            "src/quic_rx.c:1034",
+            "reject NEW_TOKEN frame emitted by client",
+        ),
+        Failure::HandshakeDoneFromClient => (
+            PRSHPKT,
+            "src/quic_rx.c:1271",
+            "non accepted QUIC_FT_HANDSHAKE_DONE frame",
+        ),
+        Failure::Ack(AckFault::Gap) => (PRSAFRM, "src/quic_rx.c:583", "quic_dec_int(gap) failed"),
+        Failure::Ack(AckFault::Range) => (
+            PRSAFRM,
+            "src/quic_rx.c:595",
+            "quic_dec_int(ack_range) failed",
+        ),
+        Failure::Ack(AckFault::Ecn) => (
+            PRSAFRM,
+            "src/quic_rx.c:620",
+            "error on parsing ACK ECN fields",
+        ),
         Failure::NotParsed => (
             RXPKT,
             "src/quic_rx.c:1479",
@@ -454,6 +476,7 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
     let built: RefCell<Vec<(Space, u64, String)>> = RefCell::default();
     let last = Last::default();
     let state = Cell::new(State::Initial);
+    let closing = Cell::new(false);
     // What `qc->timer` held when it was last told of.
     let expire = Cell::new(0);
     Rc::new(move |note| {
@@ -533,6 +556,12 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                     _ => {}
                 }
                 write(shared, ids, level::ERROR, events, at, &text);
+                if why == Failure::HeaderProtection {
+                    // The caller of `qc_do_rm_hp()` says so too.
+                    let text = format!("RX hp removing error{} pkt@0x{pkt:x}", start());
+                    let at = "src/quic_rx.c:1389";
+                    write(shared, ids, level::ERROR, RMHP, at, &text);
+                }
             }
             Note::HpRemoved {
                 packet_type,
@@ -633,8 +662,15 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                         start()
                     }
                 );
-                let at = "src/quic_conn.c:575";
-                write(shared, ids, level::ERROR, SPPKTS, at, &text);
+                // Whichever of the three I/O callbacks runs the connection.
+                let (at, events) = if closing.get() {
+                    ("src/quic_conn.c:670", IO_CB)
+                } else if state.get() < State::Complete {
+                    ("src/quic_conn.c:825", IO_CB)
+                } else {
+                    ("src/quic_conn.c:575", SPPKTS)
+                };
+                write(shared, ids, level::ERROR, events, at, &text);
             }
             Note::Armed { ack, armed, timers } => {
                 let line = match (ack, armed) {
@@ -829,6 +865,7 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 );
             }
             Note::Closing => {
+                closing.set(true);
                 let text = format!("setting immediate close{}", start());
                 write(
                     shared,
@@ -881,6 +918,90 @@ pub(crate) fn initial(shared: &Shared, version: Version, token: bool) {
     };
     let text = format!("{text} ver=0x{:08x}", version.wire());
     write(shared, Ids::new(), level::PROTO, LPKT, at, &text);
+}
+
+/// What `quic_packet_read_long_header()` and `qc_parse_hd_form()` refuse in
+/// a datagram of no connection.
+pub(crate) fn bad_header(shared: &Shared, datagram: &[u8]) {
+    let Some((at, text)) = header_fault(datagram) else {
+        return;
+    };
+    write(shared, Ids::new(), level::ERROR, RXPKT, at, text);
+}
+
+fn header_fault(datagram: &[u8]) -> Option<(&'static str, &'static str)> {
+    // The longest connection ID and, in a short header of ours, the only one.
+    const LONGEST: usize = 20;
+    const OURS: usize = 8;
+    let (&first, rest) = datagram.split_first()?;
+    if first & 0x80 == 0 {
+        return None;
+    }
+    let Some((version, rest)) = rest.split_first_chunk::<4>() else {
+        return Some(("src/quic_rx.c:1774", "could not read the packet version"));
+    };
+    let Some((&length, rest)) = rest.split_first() else {
+        return Some(("src/quic_rx.c:1583", "buffer data consumed"));
+    };
+    let length = usize::from(length);
+    if length > LONGEST || rest.len() < length + 1 {
+        return Some(("src/quic_rx.c:1591", "too long DCID"));
+    }
+    // Initial and 0-RTT packets name a connection ID of the client's choice.
+    let version = u32::from_be_bytes(*version);
+    let kind = (first >> 4) & 0x3;
+    let first_flight = match version {
+        0x6b33_43cf => kind == 1 || kind == 2,
+        _ => kind == 0 || kind == 1,
+    };
+    if length != 0 && length != OURS && !first_flight && Version::from_wire(version).is_some() {
+        return Some(("src/quic_rx.c:1603", "wrong DCID length"));
+    }
+    let (&other, rest) = rest.get(length..)?.split_first()?;
+    let other = usize::from(other);
+    (other > LONGEST || rest.len() < other).then_some(("src/quic_rx.c:1616", "too long SCID"))
+}
+
+/// A datagram could not be sent: what `qc_snd_buf()` and `qc_send_ppkts()`
+/// say, or `quic_conn_closed_io_cb()` of a closing connection.
+pub(crate) fn send_failed(shared: &Shared, ids: Ids, closing: bool, error: &std::io::Error) {
+    let errno = error.raw_os_error().unwrap_or(0);
+    let text = format!(
+        "qc_snd_buf(): UDP send failure errno={errno} ({})",
+        crate::checks::strerror(errno)
+    );
+    write(
+        shared,
+        ids,
+        level::USER,
+        SPPKTS,
+        "src/quic_sock.c:810",
+        &text,
+    );
+    let (at, events) = if closing {
+        ("src/quic_conn.c:683", IO_CB)
+    } else {
+        ("src/quic_tx.c:389", SPPKTS)
+    };
+    let text = format!("sendto fatal error{}", about(ids, &Facts::default(), false));
+    write(shared, ids, level::ERROR, events, at, &text);
+}
+
+/// An answer without a connection could not be sent.
+pub(crate) fn answer_lost(shared: &Shared, retry: bool, reset: bool) {
+    let lines: &[(&str, &str)] = if retry {
+        &[
+            ("src/quic_tx.c:1520", "Retry emission failed"),
+            ("src/quic_rx.c:1992", "Error during Retry generation"),
+        ]
+    } else if reset {
+        &[("src/quic_rx.c:2063", "stateless reset not sent")]
+    } else {
+        &[("src/quic_rx.c:2166", "VN packet not sent")]
+    };
+    for &(at, text) in lines {
+        write(shared, Ids::new(), level::ERROR, TXPKT, at, text);
+    }
 }
 
 /// What `quic_dgram_read()` answers without a connection: a Retry, or a

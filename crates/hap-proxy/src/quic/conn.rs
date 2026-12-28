@@ -117,6 +117,19 @@ impl Conn {
         of_app.or(self.tracing.as_deref())
     }
 
+    #[cold]
+    fn trace_send_failed(&self, error: &std::io::Error) {
+        if let (Some(tracing), Wire::Quic(quic)) = (self.traced(), &self.quic) {
+            let closing = quic.phase() != Phase::Open;
+            crate::trace::quic::transport::send_failed(
+                &tracing.shared,
+                tracing.ids,
+                closing,
+                error,
+            );
+        }
+    }
+
     /// Gathers what is to be sent now, as the pacer allows.
     pub(super) fn flush(&mut self, time: Time) {
         // Records leave as the socket takes them (`super::qmux`), in the
@@ -1409,7 +1422,8 @@ pub(super) async fn run(
             let gso = shared.global.quic.fe.udp_gso;
             let sent = socket.send_all(&turn.datagrams, peer, source, gso).await;
             // `qc_send_ppkts()`: it kills the connection.
-            if sent.is_err() {
+            if let Err(error) = sent {
+                task.link.borrow().trace_send_failed(&error);
                 if let Some(account) = &task.link.borrow().account {
                     account.send_failed();
                 }
