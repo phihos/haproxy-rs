@@ -290,7 +290,15 @@ impl Source<'_> {
         let doing = self.doing;
         // A connection which is being made has its multiplexer already.
         let server_mux = match doing.server_mux {
-            Mux::Pass if doing.http => Mux::H1,
+            // A multiplexed connection is not told of: the `server` line says.
+            Mux::Pass if doing.http => {
+                let server = doing.server.and_then(|at| self.backend.servers.get(at));
+                match server.and_then(|s| s.settings.mux).map(|mux| mux.name) {
+                    Some("h2") => Mux::H2,
+                    Some("fcgi") => Mux::Fcgi,
+                    _ => Mux::H1,
+                }
+            }
             mux => mux,
         };
         let http = doing.http && stage != Stage::Cli;
