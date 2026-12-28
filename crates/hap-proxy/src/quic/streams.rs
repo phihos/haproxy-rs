@@ -4,7 +4,7 @@
 //! C: mux_quic.c: qcc_decode_qcs, qcs_attach_sc, qcc_refresh_timeout,
 //! qcc_app_shutdown; h3.c: h3_attach, h3_finalize
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -76,7 +76,7 @@ pub(super) struct App {
     pub(super) h3: h3::Connection,
     /// The streams carry HTTP/0.9 instead, and nothing of HTTP/3 is used.
     pub(super) hq: bool,
-    pub(super) streams: HashMap<u64, H3Stream>,
+    pub(super) streams: BTreeMap<u64, H3Stream>,
     /// That of the connection; each request has its own copy.
     pub(super) session: Session,
     pub(super) frontend: Arc<Totals>,
@@ -117,7 +117,7 @@ impl App {
         let mut app = App {
             h3,
             hq,
-            streams: HashMap::new(),
+            streams: BTreeMap::new(),
             session,
             frontend,
             capacity,
