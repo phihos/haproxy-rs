@@ -1,5 +1,5 @@
 title = "show fd, Tasks and Run_queue, the MCLI client, the order of binding"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["show-sess-full"]
 touches = ["crates/hap-proxy/src/cli/", "crates/haproxy/src/master/", "crates/haproxy/src/", "crates/hap-proxy/src/peers/"]
