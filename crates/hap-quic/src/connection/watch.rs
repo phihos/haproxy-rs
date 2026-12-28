@@ -79,7 +79,6 @@ pub enum Note<'a> {
     Arming {
         probe: u32,
         after: u32,
-        timers: Timers,
     },
     /// ... and has been. `ack`: an acknowledgement waits, `armed`: its timer
     /// was started just now.
@@ -101,6 +100,12 @@ pub enum Note<'a> {
     },
     /// The peer's transport parameters have been read.
     PeerParameters(&'a TransportParameters),
+    /// The peer's host refuses our datagrams (`ECONNREFUSED`).
+    PeerRefused {
+        probes: u32,
+        window: u64,
+        in_flight: u64,
+    },
     /// The connection is to be closed with a TLS alert.
     AlertSet,
     /// TLS has an alert for the peer.

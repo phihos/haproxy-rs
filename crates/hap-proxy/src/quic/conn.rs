@@ -1448,6 +1448,9 @@ pub(super) async fn run(
             } => {
                 if readable.is_ok() {
                     if !task.read_own() {
+                        if let Wire::Quic(quic) = &task.link.borrow().quic {
+                            quic.peer_refused();
+                        }
                         break;
                     }
                     // What was for this connection is in its inbox now, and

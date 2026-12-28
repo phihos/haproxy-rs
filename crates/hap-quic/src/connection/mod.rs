@@ -697,6 +697,21 @@ impl<S: Streams, H: Host> Connection<S, H> {
         self.phase = Phase::Dead;
     }
 
+    /// Its socket says that nothing listens at the peer's address any more.
+    /// The caller forgets the connection; this only tells a watcher.
+    pub fn peer_refused(&self) {
+        if self.watch.is_some() {
+            self.tell(watch::Note::PeerRefused {
+                probes: self.recovery.pto_count(),
+                window: self.recovery.cwnd(),
+                in_flight: recovery::Space::ALL
+                    .iter()
+                    .map(|&s| self.recovery.bytes_in_flight(s))
+                    .sum(),
+            });
+        }
+    }
+
     /// Has `watch` told what happens from now.
     pub fn watch(&mut self, watch: Option<Watch>) {
         self.watch = watch;
@@ -732,13 +747,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         } else {
             probe.max(self.idle.max)
         };
-        if self.watch.is_some() {
-            self.tell(watch::Note::Arming {
-                probe: pto,
-                after,
-                timers: self.timers(now),
-            });
-        }
+        self.tell(watch::Note::Arming { probe: pto, after });
         self.idle.expire = tick::add(now, after);
         if arm_ack {
             let armed = self.idle.ack == ETERNITY;

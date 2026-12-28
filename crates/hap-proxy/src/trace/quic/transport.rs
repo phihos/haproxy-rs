@@ -15,7 +15,7 @@ use hap_quic::token::TokenError;
 use hap_quic::transport_params::TransportParameters;
 
 use super::Ids;
-use super::qcm::Facts;
+use super::qcm::{self, Facts};
 use crate::runtime::Shared;
 use crate::trace::{self, Place, level, source};
 
@@ -41,6 +41,7 @@ const PRSFRM: u64 = 1 << 16;
 const PRSAFRM: u64 = 1 << 17;
 const TRMHP: u64 = 1 << 20;
 const SSLALERT: u64 = 1 << 27;
+const RCV: u64 = 1 << 48;
 
 /// The packet whose protection came off last, and what the path was like
 /// when the last one was built.
@@ -506,15 +507,31 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 let at = "src/quic_tx.c:364";
                 write(shared, ids, level::PROTO, SPPKTS, at, &text);
             }
-            Note::Arming {
-                probe,
-                after,
-                timers,
-            } => {
-                let mut text = format!("quic_pto={probe} expire={after}{}", start());
-                timer_values(&mut text, timers);
+            Note::Arming { probe, after } => {
+                // `TRACE_PRINTF`, which says nothing of the connection.
+                let text = format!("qc_idle_timer_do_rearm(): quic_pto={probe} expire={after}");
                 let at = "src/quic_conn.c:1770";
                 write(shared, ids, level::PROTO, IDLE_TIMER, at, &text);
+            }
+            Note::PeerRefused {
+                probes,
+                window,
+                in_flight,
+            } => {
+                let text = "qc_rcv_buf(): UDP recv failure errno=111 (Connection refused)";
+                write(shared, ids, level::USER, RCV, "src/quic_sock.c:921", text);
+                let text = format!(
+                    "recvmsg fatal error{} pto_count={probes} cwnd={window} ppif={in_flight} \
+                     pif={in_flight}",
+                    // The mux has let go of a connection which is closing.
+                    if facts.state.get() == qcm::APP_NULL {
+                        about(ids, &Facts::default(), back)
+                    } else {
+                        start()
+                    }
+                );
+                let at = "src/quic_conn.c:575";
+                write(shared, ids, level::ERROR, SPPKTS, at, &text);
             }
             Note::Armed { ack, armed, timers } => {
                 let line = match (ack, armed) {

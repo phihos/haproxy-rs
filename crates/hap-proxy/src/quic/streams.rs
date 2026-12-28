@@ -639,6 +639,7 @@ impl App {
             tracing.say(mux, qcm::APP_RELEASED, None);
             tracing.say(mux, qcm::RELEASE, None);
             tracing.step(mux, qcm::F_RELEASE, false, None);
+            tracing.facts.state.set(qcm::APP_NULL);
         }
     }
 
