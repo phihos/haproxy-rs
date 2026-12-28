@@ -584,6 +584,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
         [self.odcid, self.dcid, self.scid]
     }
 
+    pub fn local_parameters(&self) -> &TransportParameters {
+        &self.local_params
+    }
+
     pub fn peer_parameters(&self) -> &TransportParameters {
         &self.peer_params
     }

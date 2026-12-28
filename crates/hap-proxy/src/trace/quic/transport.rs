@@ -11,6 +11,7 @@ use hap_quic::connection::{Note, State, Watch};
 use hap_quic::frame::Frame;
 use hap_quic::packet::PacketType;
 use hap_quic::recovery::Space;
+use hap_quic::transport_params::TransportParameters;
 
 use super::Ids;
 use super::qcm::Facts;
@@ -30,6 +31,7 @@ const IDLE_TIMER: u64 = 1 << 45;
 const BFRM: u64 = 1 << 18;
 const PSTRM: u64 = 1 << 28;
 const SPPKTS: u64 = 1 << 31;
+const TRANSP_PARAMS: u64 = 1 << 44;
 const PKTLOSS: u64 = 1 << 32;
 const FREED: u64 = 1 << 39;
 const CLOSE: u64 = 1 << 40;
@@ -51,11 +53,79 @@ fn write(shared: &Shared, ids: Ids, level: usize, events: u64, at: &'static str,
     });
 }
 
+/// [`about`] a connection of a listener which has no idle timer yet.
+fn unarmed(ids: Ids, facts: &Facts) -> String {
+    let timer = format!("idle_timer_task@0x{:x}", ids.qc() + 1);
+    about(ids, facts, false).replace(&timer, "idle_timer_task@(nil)")
+}
+
+/// `quic_transport_params_dump()`, after the line's own text and the
+/// connection.
+fn parameters(out: &mut String, p: &TransportParameters) {
+    let hex = |out: &mut String, name: &str, cid: &[u8]| {
+        out.push_str(name);
+        for byte in cid {
+            let _ = write!(out, "{byte:02x}");
+        }
+    };
+    if let Some(cid) = p.original_destination_connection_id
+        && !cid.is_empty()
+    {
+        hex(out, " odcid=", &cid);
+    }
+    let source = p.initial_source_connection_id;
+    hex(out, " iscid=", source.as_ref().map_or(&[], |cid| cid));
+    if !p.retry_source_connection_id.is_empty() {
+        hex(out, "  rscid=", &p.retry_source_connection_id);
+    }
+    let _ = write!(
+        out,
+        "\n    midle_timeout={}ms mudp_payload_sz={} ack_delay_exp={} mack_delay={}ms \
+         act_cid_limit={}\n    md={} msd_bidi_l={} msd_bidi_r={} msd_uni={} ms_bidi={} ms_uni={}\n",
+        p.max_idle_timeout,
+        p.max_udp_payload_size,
+        p.ack_delay_exponent,
+        p.max_ack_delay,
+        p.active_connection_id_limit,
+        p.initial_max_data,
+        p.initial_max_stream_data_bidi_local,
+        p.initial_max_stream_data_bidi_remote,
+        p.initial_max_stream_data_uni,
+        p.initial_max_streams_bidi,
+        p.initial_max_streams_uni,
+    );
+    let flags = [
+        (p.disable_active_migration, "no_act_migr"),
+        (p.stateless_reset_token.is_some(), "stless_rst_tok"),
+    ];
+    let set: Vec<&str> = flags.iter().filter(|f| f.0).map(|f| f.1).collect();
+    if !set.is_empty() {
+        let _ = write!(out, "    ({})", set.join(","));
+    }
+    if p.chosen_version != 0 {
+        let _ = write!(out, "    versions:chosen=0x{:08x}", p.chosen_version);
+        if let Some(version) = p.negotiated_version {
+            let _ = write!(out, ",negotiated=0x{:08x}", version.wire());
+        }
+    }
+}
+
+/// The parameters one side of a connection has told.
+pub(crate) fn local_parameters(
+    shared: &Shared,
+    ids: Ids,
+    facts: &Facts,
+    params: &TransportParameters,
+) {
+    let mut text = format!("\nRX(local) transp. params.{}", unarmed(ids, facts));
+    parameters(&mut text, params);
+    let at = "src/quic_tp.c:903";
+    write(shared, ids, level::PROTO, TRANSP_PARAMS, at, &text);
+}
+
 /// A connection of a listener gets a socket of its own (`qc_new_conn()`).
 pub(crate) fn own_socket(shared: &Shared, ids: Ids, facts: &Facts, cids: [Cid; 3]) {
-    // The connection has no idle timer yet.
-    let timer = format!("idle_timer_task@0x{:x}", ids.qc() + 1);
-    let about = about(ids, facts, false).replace(&timer, "idle_timer_task@(nil)");
+    let about = unarmed(ids, facts);
     let mut text = format!("Allocate a socket for QUIC connection{about}");
     for (name, cid) in ["\n  odcid", "\n   dcid", "\n   scid"].iter().zip(cids) {
         let bytes: &[u8] = &cid;
@@ -278,6 +348,12 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 );
                 let at = "src/quic_rx.c:1473";
                 write(shared, ids, level::ERROR, RXPKT, at, &text);
+            }
+            Note::PeerParameters(params) => {
+                let mut text = format!("\nTX(remote) transp. params.{}", start());
+                parameters(&mut text, params);
+                let at = "src/quic_tp.c:840";
+                write(shared, ids, level::PROTO, TRANSP_PARAMS, at, &text);
             }
             Note::TlsFailed(state) => {
                 let text = format!(

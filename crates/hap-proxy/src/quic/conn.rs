@@ -1022,17 +1022,21 @@ impl Task {
         if self.connected_for == Some(peer) {
             return;
         }
+        let first = self.connected_for.is_none();
         self.connected_for = Some(peer);
         let global = &self.new.shared.global;
         let line = &self.new.shared.proxies[self.new.proxy].binds[self.new.bind];
         let wanted = global.quic.sock_per_conn && line.quic.socket == QuicSocket::Connection;
-        if wanted
+        if first
             && transport::on(&self.new.shared)
             && let Wire::Quic(quic) = &self.link.borrow().quic
         {
             let tracing = &self.new.tracing;
-            let cids = quic.connection_ids();
-            transport::own_socket(&tracing.shared, tracing.ids, &tracing.facts, cids);
+            let (shared, facts) = (&tracing.shared, &tracing.facts);
+            if wanted {
+                transport::own_socket(shared, tracing.ids, facts, quic.connection_ids());
+            }
+            transport::local_parameters(shared, tracing.ids, facts, quic.local_parameters());
         }
         // Without one the listener's serves.
         self.own = self

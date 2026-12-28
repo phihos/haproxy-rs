@@ -173,6 +173,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if for_streams {
             self.streams.peer_parameters(&peer);
         }
+        self.tell(super::watch::Note::PeerParameters(&peer));
         self.peer_params = peer;
     }
 

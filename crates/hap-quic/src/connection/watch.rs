@@ -7,6 +7,7 @@ use crate::Side;
 use crate::frame::{Frame, Frames};
 use crate::packet::PacketType;
 use crate::recovery::Space;
+use crate::transport_params::TransportParameters;
 use crate::version::Version;
 
 /// Is told one step at a time.
@@ -56,6 +57,8 @@ pub enum Note<'a> {
         packet_type: PacketType,
         number: u64,
     },
+    /// The peer's transport parameters have been read.
+    PeerParameters(&'a TransportParameters),
     /// The TLS handshake has failed.
     TlsFailed(State),
     Closing,
