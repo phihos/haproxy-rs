@@ -120,6 +120,24 @@ pub(super) fn forget_statistics() {
     BUFFER.with_borrow_mut(Vec::clear);
 }
 
+/// The limit of a frontend or a backend as its section says it, which is all C has of it before it has
+/// computed those of the process.
+fn configured_limit(proxy: &Proxy, held: &mut [(&'static str, Stat)]) {
+    let frontend = held.iter().any(|(name, value)| {
+        *name == "svname" && matches!(value, Stat::Text(t) if t == b"FRONTEND")
+    });
+    let limit = if frontend {
+        proxy.max_conn
+    } else {
+        proxy.connections.full_conn
+    };
+    for (name, value) in held {
+        if *name == "slim" {
+            *value = Stat::Signed(limit.into());
+        }
+    }
+}
+
 /// `STATS_LEN`: the columns of `show info` and `show stat` are filled into one array.
 fn columns() -> usize {
     use crate::cli::stats::columns::INFO;
@@ -240,7 +258,11 @@ impl World for Running {
                 };
                 Some((column.name, value))
             });
-            Some(held.collect())
+            let mut held: Vec<_> = held.collect();
+            if shared.lua.checking() && matches!(object, stats::Object::Proxy) {
+                configured_limit(&shared.proxies[at], &mut held);
+            }
+            Some(held)
         })
     }
 

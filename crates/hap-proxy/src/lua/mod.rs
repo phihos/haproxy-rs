@@ -148,6 +148,8 @@ pub(crate) struct Engine {
     /// No task runs yet and no listener takes connections: C ignores `pause` and `resume`, and a change of
     /// address waits for the threads.
     idle: AtomicBool,
+    /// The configuration is still being checked, before C has given its proxies their limits.
+    checking: AtomicBool,
     /// The addresses a `register_init` function has given to servers, which the first thread applies.
     addresses: Mutex<Vec<((usize, usize), crate::resolvers::Target)>>,
 }
@@ -178,6 +180,14 @@ impl Engine {
 
     pub fn booting(&self) -> bool {
         self.booting.load(Ordering::Relaxed)
+    }
+
+    pub fn checking(&self) -> bool {
+        self.checking.load(Ordering::Relaxed)
+    }
+
+    pub fn set_checking(&self, checking: bool) {
+        self.checking.store(checking, Ordering::Relaxed);
     }
 
     pub fn idle(&self) -> bool {
