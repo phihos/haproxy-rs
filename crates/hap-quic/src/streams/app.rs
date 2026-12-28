@@ -526,17 +526,17 @@ impl Mux {
             let fresh = buffer.data.is_empty();
             let take = if framed {
                 let take = (room - DATA_HEADER_ROOM).min(data.len() - taken);
-                let mut header = Vec::with_capacity(DATA_HEADER_ROOM);
-                header.push(DATA_FRAME);
-                if kind == Kind::Forwarded {
-                    // A varint of eight bytes.
-                    header.extend((0xc << 60 | take as u64).to_be_bytes());
-                } else {
-                    varint::put(&mut header, take as u64);
-                }
-                wire += header.len();
-                make_room(buffer, header.len() + take);
-                buffer.data.extend(&header);
+                // The length, as a varint of eight bytes for what is forwarded.
+                let size = match kind {
+                    Kind::Forwarded => 8,
+                    _ => varint::size(take as u64),
+                };
+                let tag = u64::from(size.trailing_zeros()) << (8 * size - 2);
+                let length = (take as u64 | tag).to_be_bytes();
+                wire += 1 + size;
+                make_room(buffer, 1 + size + take);
+                buffer.data.push_back(DATA_FRAME);
+                buffer.data.extend(length.iter().skip(8 - size));
                 take
             } else {
                 let take = room.min(data.len() - taken);

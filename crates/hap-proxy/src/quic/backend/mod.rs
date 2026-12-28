@@ -1536,8 +1536,8 @@ async fn run(
             // listened with is stale.
             if !std::mem::take(&mut conn.listing.reclaimed) {
                 match claim {
-                    // Purged or cleared, or asked for by another thread, which
-                    // the connection cannot go to.
+                    // Purged or cleared. Other threads do not ask: C's mux
+                    // has no takeover, and the lease is bound.
                     Some(_) => conn.listing.closing = true,
                     None => {
                         if let Some(parked) = parked.take() {

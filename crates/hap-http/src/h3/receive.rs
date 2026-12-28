@@ -294,6 +294,9 @@ pub(super) fn request(
     if ctx.fin {
         flags |= LineFlags::BODYLESS;
     }
+    // Room for the line, the headers and what ends them: the table of the
+    // blocks is not moved again and again as they come.
+    out.expect_blocks(fields.len() + 4);
     push(
         out,
         Block::Request(RequestLine {
@@ -415,6 +418,7 @@ pub(super) fn response(
     if ctx.fin || interim {
         flags |= LineFlags::BODYLESS;
     }
+    out.expect_blocks(fields.len() + 4);
     push(
         out,
         Block::Response(StatusLine {

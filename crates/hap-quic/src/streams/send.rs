@@ -356,7 +356,7 @@ impl Mux {
         // What the connection still allows, and what of it is spoken for.
         let window = self.credit.window();
         let mut total = 0;
-        let mut served = Vec::new();
+        let planned = self.pending.len();
         for &id in self.sending.items.values() {
             let Some(stream) = self.streams.get(&id) else {
                 continue;
@@ -376,9 +376,6 @@ impl Mux {
                 continue;
             }
             total += length;
-            if length != 0 {
-                served.push(id);
-            }
             self.pending.push_back(Planned {
                 id,
                 offset: stream.credit.real,
@@ -388,8 +385,10 @@ impl Mux {
             self.tell(Step::Sending, Some(id));
         }
         // Who was served waits behind those which were not.
-        for id in served {
-            if let Some(stream) = self.streams.get_mut(&id) {
+        for &Planned { id, length, .. } in self.pending.range(planned..) {
+            if length != 0
+                && let Some(stream) = self.streams.get_mut(&id)
+            {
                 self.sending.remove(&mut stream.send_at);
                 stream.send_at = Some(self.sending.push_back(id));
             }
