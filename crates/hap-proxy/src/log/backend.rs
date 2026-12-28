@@ -8,6 +8,7 @@ use hap_sample::{Context, Data, LocalTime, Sample, SmpType};
 
 use super::sink::Sinks;
 use super::target::Destination;
+use super::trash::Received;
 use crate::runtime::Shared;
 
 /// One `mode log` backend.
@@ -85,20 +86,40 @@ impl Context for Alone<'_> {
     }
 }
 
+/// The message `log-hash` reads.
+pub(super) enum Read<'a, 'b> {
+    /// A line of the process's own.
+    Line(&'a [u8]),
+    /// One of a `log-forward` section, which the converters write over.
+    Received(&'a mut Received<'b>),
+}
+
 /// What `log-hash` makes of the message, `None` if the converters give nothing.
-fn hashed(shared: &Shared, proxy: usize, message: &[u8]) -> Option<u32> {
+fn hashed(shared: &Shared, proxy: usize, message: Read<'_, '_>) -> Option<u32> {
     let expr = shared.proxies[proxy].balance_expr.as_ref()?;
-    let mut sample = Sample::new(0);
-    sample.data = Data::Str(message.to_vec());
-    if !expr.convert(&mut sample, &mut Alone(shared)) || !sample.data.convert(SmpType::Bin) {
-        return None;
-    }
-    Some(shared.states[proxy].balancer.hash(sample.data.bytes()))
+    let value = match message {
+        Read::Line(message) => {
+            let mut sample = Sample::new(0);
+            sample.data = Data::Str(message.to_vec());
+            if !expr.convert(&mut sample, &mut Alone(shared)) || !sample.data.convert(SmpType::Bin)
+            {
+                return None;
+            }
+            sample.data.take_bytes()
+        }
+        Read::Received(received) => received.convert(expr, &mut Alone(shared))?,
+    };
+    Some(shared.states[proxy].balancer.hash(&value))
 }
 
 impl LogBackend {
+    /// Whether it chooses its server by `log-hash`.
+    pub fn hashes(&self, shared: &Shared) -> bool {
+        matches!(shared.proxies[self.proxy].balance, Balance::LogHash(_))
+    }
+
     /// Where the next message goes, `None` without a server to take it.
-    pub fn destination(&self, shared: &Shared, message: &[u8]) -> Option<Destination> {
+    pub fn destination(&self, shared: &Shared, message: Read<'_, '_>) -> Option<Destination> {
         let proxy = &shared.proxies[self.proxy];
         // C has set up nothing for one which is disabled.
         if proxy.disabled {

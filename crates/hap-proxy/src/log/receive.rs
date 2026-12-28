@@ -22,7 +22,8 @@ use tokio::net::UnixDatagram;
 use tokio::task::yield_now;
 use tokio::time::{Instant, timeout, timeout_at};
 
-use super::{Clock, Target, syslog};
+use super::trash::{self, Received};
+use super::{Clock, Metadata, Target, syslog};
 use crate::Owner;
 use crate::runtime::Shared;
 use crate::server::millis;
@@ -73,6 +74,7 @@ pub(crate) fn message(
     section: &Section,
     source: Option<IpAddr>,
     bytes: &mut [u8],
+    turn: &mut bool,
 ) {
     shared.logs.received.fetch_add(1, Ordering::Relaxed);
     flatten(bytes);
@@ -108,14 +110,29 @@ pub(crate) fn message(
     let level = parsed.priority.map(|(_, level)| level);
     let facility = parsed.priority.map(|(facility, _)| facility);
     let clock = Clock::now(shared.local_time);
-    shared.logs.deliver(
-        &section.targets,
-        (level, facility),
-        &meta,
-        clock,
-        parsed.message,
-        None,
-    );
+    let priority = (level, facility);
+    let targets = &section.targets;
+    // Only the converters of a `log-hash` write into the message.
+    if !shared.logs.writes_into(targets) {
+        let logs = &shared.logs;
+        logs.deliver(targets, priority, &meta, clock, parsed.message, None, None);
+        return;
+    }
+    let places = trash::places(bytes, parsed.message, &meta);
+    // What does not lie in the buffer is kept; the rest is read from it.
+    let host = match places.1[1] {
+        Some(_) => Vec::new(),
+        None => meta.host.to_vec(),
+    };
+    let detached = Metadata {
+        prio: meta.prio,
+        host: &host,
+        ..Metadata::default()
+    };
+    let mut received = Received::new(bytes, turn, places);
+    let received = Some(&mut received);
+    let logs = &shared.logs;
+    logs.deliver(targets, priority, &detached, clock, &[], None, received);
 }
 
 /// What `option host append` makes of the host of a message and its source.
@@ -186,10 +203,13 @@ pub(crate) async fn datagrams(shared: Arc<Shared>, at: usize, listener: usize, r
             }
             _ = state.changed() => continue,
         }
+        // The buffer is the chunk taken last at the start of a read.
+        let mut turn = false;
         for _ in 0..shared.max_accept.max(1) {
             match socket.try_receive(&mut buffer) {
                 Ok(Some((length, source))) => {
-                    message(&shared, section, source, &mut buffer[..length]);
+                    let bytes = &mut buffer[..length];
+                    message(&shared, section, source, bytes, &mut turn);
                 }
                 Ok(None) | Err(_) => break,
             }
@@ -383,11 +403,12 @@ async fn messages(
         entry.doing.lock().bytes[0] += read as u64;
         buffer.extend_from_slice(&chunk[..read]);
         let mut used = 0;
+        let mut turn = false;
         while used < buffer.len() {
             match frame(&buffer[used..], room, lines) {
                 Frame::Message { from, to, length } => {
                     let bytes = &mut buffer[used + from..used + to];
-                    message(shared, section, source, bytes);
+                    message(shared, section, source, bytes, &mut turn);
                     used += length;
                 }
                 Frame::Partial => break,
@@ -398,6 +419,7 @@ async fn messages(
             if burst >= shared.max_accept {
                 burst = 0;
                 yield_now().await;
+                turn = false;
             }
         }
         buffer.drain(..used);

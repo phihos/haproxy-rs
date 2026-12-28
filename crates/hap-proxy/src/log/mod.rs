@@ -17,6 +17,7 @@ mod sink;
 mod stream;
 mod syslog;
 mod target;
+mod trash;
 pub(crate) use target::set_send_buffer;
 
 use hap_core::slots::Slots;
@@ -43,12 +44,13 @@ pub(crate) use stream::{
     stream_ended, unique_id,
 };
 
-use backend::LogBackend;
+use backend::{LogBackend, Read};
 pub(crate) use header::{Clock, Metadata};
 use profile::{Event, Outcome};
 pub(crate) use sink::{Header, Sinks};
 pub(crate) use stream::UNIQUE_ID_SIZE;
 use target::Destination;
+use trash::Received;
 
 use crate::LogSections;
 use crate::runtime::Shared;
@@ -529,7 +531,19 @@ impl Logs {
         };
         let clock = Clock::now(local_time);
         let level = (Some(line.level), None);
-        self.deliver(targets, level, &meta, clock, line.message, event);
+        self.deliver(targets, level, &meta, clock, line.message, event, None);
+    }
+
+    /// Whether one of `targets` leads to a `log-hash` backend, whose
+    /// converters write into a received message.
+    fn writes_into(&self, targets: &[Target]) -> bool {
+        let Some(shared) = self.shared.get().and_then(Weak::upgrade) else {
+            return false;
+        };
+        targets.iter().any(|target| match target.destination {
+            Destination::Backend(at) => self.backends.get(at).is_some_and(|b| b.hashes(&shared)),
+            _ => false,
+        })
     }
 
     /// Sends a message to those of `targets` which want its level. One
@@ -543,6 +557,7 @@ impl Logs {
         clock: Clock,
         message: &[u8],
         mut event: Option<&mut Event<'_>>,
+        mut received: Option<&mut Received<'_>>,
     ) {
         if self.not_yet.load(Ordering::Relaxed) {
             return;
@@ -569,7 +584,11 @@ impl Logs {
                     }
                 }
             }
-            if message.is_empty() {
+            if received
+                .as_ref()
+                .map_or(message.as_ref(), |r| r.message())
+                .is_empty()
+            {
                 continue;
             }
             let tag = profile.and_then(|p| p.tag.as_deref());
@@ -582,7 +601,40 @@ impl Logs {
                 facility.unwrap_or(logger.facility),
                 level.map_or(logger.min_level, |level| level.max(logger.min_level)),
             );
-            self.emit(target, number, priority, &meta, clock, &message);
+            let chosen;
+            let destination = match target.destination {
+                Destination::Backend(at) => {
+                    let shared = self.shared.get().and_then(Weak::upgrade);
+                    // `log-hash` reads the message with its line feeds.
+                    let server = shared.and_then(|s| {
+                        let read = match received.as_deref_mut() {
+                            Some(received) => Read::Received(received),
+                            None => Read::Line(&message),
+                        };
+                        self.backends.get(at)?.destination(&s, read)
+                    });
+                    let Some(server) = server else {
+                        self.dropped.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    };
+                    chosen = server;
+                    &chosen
+                }
+                _ => &target.destination,
+            };
+            // The header and the message are read after the converters have
+            // run.
+            match received.as_deref() {
+                Some(received) => {
+                    let meta = received.meta(&meta);
+                    let out = (destination, number);
+                    self.emit(target, out, priority, &meta, clock, received.message());
+                }
+                None => {
+                    let out = (destination, number);
+                    self.emit(target, out, priority, &meta, clock, &message);
+                }
+            }
         }
     }
 
@@ -590,28 +642,13 @@ impl Logs {
     fn emit(
         &self,
         target: &Target,
-        number: usize,
+        (destination, number): (&Destination, usize),
         priority: (u8, u8),
         meta: &Metadata<'_>,
         clock: Clock,
         message: &[u8],
     ) {
         let logger = &target.logger;
-        let chosen;
-        let destination = match target.destination {
-            Destination::Backend(at) => {
-                let shared = self.shared.get().and_then(Weak::upgrade);
-                // `log-hash` reads the message with its line feeds.
-                let server = shared.and_then(|s| self.backends.get(at)?.destination(&s, message));
-                let Some(server) = server else {
-                    self.dropped.fetch_add(1, Ordering::Relaxed);
-                    return;
-                };
-                chosen = server;
-                &chosen
-            }
-            _ => &target.destination,
-        };
         // historically some messages end with newlines or zeros
         let end = message.iter().rposition(|&c| c != b'\n' && c != 0);
         let message = &message[..end.map_or(0, |at| at + 1)];

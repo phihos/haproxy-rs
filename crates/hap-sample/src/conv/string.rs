@@ -112,6 +112,27 @@ pub(super) const TABLE: &[Conv] = &[
     conv("rtrim", STR1, None, T::Str, T::Str, rtrim),
 ];
 
+/// Where in its input the output of a converter which only cuts it begins:
+/// C moves the sample's pointer there and copies nothing.
+pub fn cut_start(name: &str, args: &[Arg], input: &[u8]) -> usize {
+    let range = match name {
+        "field" => field_range(args, input),
+        "word" => word_range(args, input),
+        "param" => param_range(args, input),
+        "bytes" => {
+            let start = args.sint_at(0).and_then(|v| usize::try_from(v).ok());
+            start.map(|start| (start.min(input.len()), input.len()))
+        }
+        "ltrim" => {
+            let kept = text(args, 0);
+            let start = input.iter().position(|c| !kept.contains(c));
+            start.map(|start| (start, input.len()))
+        }
+        _ => None,
+    };
+    range.map_or(0, |(start, _)| start)
+}
+
 fn text(args: &[Arg], at: usize) -> &[u8] {
     args.str_at(at).unwrap_or_default()
 }
@@ -622,12 +643,23 @@ fn clear(smp: &mut Sample) -> bool {
 /// The `index`th field, and the `count - 1` fields after it (before it when
 /// counting from the end).
 fn field(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
-    let Some(index) = args.sint_at(0).filter(|&v| v != 0) else {
+    if args.sint_at(0).is_none_or(|index| index == 0) {
         return false;
-    };
+    }
+    match field_range(args, smp.data.bytes()) {
+        Some((start, end)) => {
+            keep(smp, start, end);
+            true
+        }
+        None => clear(smp),
+    }
+}
+
+/// Where in `input` what `field` keeps lies.
+fn field_range(args: &[Arg], input: &[u8]) -> Option<(usize, usize)> {
+    let index = args.sint_at(0).filter(|&v| v != 0)?;
     let seps = text(args, 1);
     let mut count = args.sint_at(2).map_or(1, |v| v as i32);
-    let input = smp.data.bytes();
     let (start, end, field) = if index < 0 {
         let mut field: i64 = -1;
         let (mut start, mut end) = (input.len(), input.len());
@@ -667,21 +699,28 @@ fn field(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
         }
         (start, end, field)
     };
-    if field != index {
-        return clear(smp);
-    }
-    keep(smp, start, end);
-    true
+    (field == index).then_some((start, end))
 }
 
 /// Like `field`, but runs of separators count as one.
 fn word(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
-    let Some(index) = args.sint_at(0).filter(|&v| v != 0) else {
+    if args.sint_at(0).is_none_or(|index| index == 0) {
         return false;
-    };
+    }
+    match word_range(args, smp.data.bytes()) {
+        Some((start, end)) => {
+            keep(smp, start, end);
+            true
+        }
+        None => clear(smp),
+    }
+}
+
+/// Where in `input` what `word` keeps lies.
+fn word_range(args: &[Arg], input: &[u8]) -> Option<(usize, usize)> {
+    let index = args.sint_at(0).filter(|&v| v != 0)?;
     let seps = text(args, 1);
     let mut count = args.sint_at(2).map_or(1, |v| v as i32);
-    let input = smp.data.bytes();
     let mut word: i64 = 0;
     let mut inside = false;
     let backwards = index < 0;
@@ -719,11 +758,7 @@ fn word(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
             end += 1;
         }
     }
-    if word != index {
-        return clear(smp);
-    }
-    keep(smp, start, end);
-    true
+    (word == index).then_some((start, end))
 }
 
 fn check_param(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
@@ -746,12 +781,22 @@ fn check_param(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
 }
 
 fn param(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
+    match param_range(args, smp.data.bytes()) {
+        Some((start, end)) => {
+            keep(smp, start, end);
+            true
+        }
+        None => clear(smp),
+    }
+}
+
+/// Where in `input` the value which `param` keeps lies.
+fn param_range(args: &[Arg], input: &[u8]) -> Option<(usize, usize)> {
     let name = text(args, 0);
     let delim = args
         .str_at(1)
         .and_then(|d| d.first().copied())
         .unwrap_or(b'&');
-    let input = smp.data.bytes();
     let find_delim = |from: usize| {
         input[from..]
             .iter()
@@ -766,8 +811,7 @@ fn param(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
         }
         if equal == input.len() || input[equal] == delim {
             if &input[at..equal] == name {
-                keep(smp, 0, 0);
-                return true;
+                return Some((0, 0));
             }
             at = equal + 1;
             continue;
@@ -775,12 +819,11 @@ fn param(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
         if input[equal] == b'=' && &input[at..equal] == name {
             let start = equal + 1;
             let end = find_delim(start).unwrap_or(input.len());
-            keep(smp, start, end);
-            return true;
+            return Some((start, end));
         }
         at = find_delim(at).map_or(input.len(), |i| i + 1);
     }
-    clear(smp)
+    None
 }
 
 fn check_regsub(args: &mut Vec<Arg>, env: &mut ParseEnv) -> Result<(), Vec<u8>> {

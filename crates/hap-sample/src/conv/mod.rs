@@ -13,6 +13,7 @@ mod mqtt;
 mod net_helper;
 mod protobuf;
 mod string;
+pub use string::cut_start;
 mod table;
 mod time;
 mod tr;
