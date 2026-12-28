@@ -95,6 +95,18 @@ impl State {
     }
 }
 
+impl State {
+    /// Sets what `show info` counts of the master's own command line: the
+    /// connections, each a stream, and the requests.
+    pub fn counted(&self, connections: u64, requests: u64) {
+        let mut totals = self.0.totals.lock();
+        (totals.connections, totals.streams) = (connections, connections);
+        drop(totals);
+        let requests = u32::try_from(requests).unwrap_or(u32::MAX);
+        self.0.logs.requests.store(requests, Ordering::Relaxed);
+    }
+}
+
 /// Whether a command has left the messages of the thread marked `CLI : `,
 /// the master's own among them.
 pub fn marks_messages() -> bool {

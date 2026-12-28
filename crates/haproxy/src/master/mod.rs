@@ -342,6 +342,9 @@ pub fn recover(
 }
 
 pub struct Master {
+    /// The connections and requests of the master CLI, the workers' own
+    /// among them.
+    counted: std::cell::Cell<(u64, u64)>,
     /// `harden.reject-privileged-ports.tcp`, for the clients of the master CLI.
     reject_privileged_ports: bool,
     start: Start,
@@ -382,6 +385,15 @@ pub struct Master {
 }
 
 impl Master {
+    fn count(&self, connections: u64, requests: u64) {
+        let (had, asked) = self.counted.get();
+        self.counted.set((had + connections, asked + requests));
+    }
+
+    fn counted(&self) -> (u64, u64) {
+        self.counted.get()
+    }
+
     fn run(
         mut start: Start,
         settings: Settings,
@@ -458,6 +470,7 @@ impl Master {
         let bufsize = tune.bufsize as usize;
         let max_rewrite = usize::try_from(tune.max_rewrite).map_or(1024, |n| n.min(bufsize / 2));
         let master = Master {
+            counted: Default::default(),
             program: program.rsplit('/').next().unwrap_or_default().to_owned(),
             diag: RefCell::new(std::mem::replace(diag, Diagnostics::captured().0)),
             procs: RefCell::new(std::mem::take(&mut start.procs)),

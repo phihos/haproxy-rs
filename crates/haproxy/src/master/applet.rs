@@ -204,6 +204,8 @@ impl Applet {
         });
         let Some((names, _)) = found else {
             if self.debug && debug_mode::knows(&words) {
+                let (connections, requests) = master.counted();
+                master.debug_state().counted(connections, requests);
                 let session = self
                     .worker
                     .get_or_insert_with(|| Session::new(master.debug_state(), line_level));

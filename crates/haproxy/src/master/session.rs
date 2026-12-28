@@ -67,6 +67,7 @@ pub async fn run<S>(
 ) where
     S: AsyncRead + AsyncWrite + AsFd + AsRawFd + Unpin,
 {
+    master.count(1, 1);
     let mut client = Client {
         master,
         stream,
@@ -186,6 +187,10 @@ where
                     }
                 }
                 Step::Forward { data, target, both } => {
+                    // What a new worker says of itself is none.
+                    if !data.starts_with(b"_send_status") {
+                        self.master.count(0, 1);
+                    }
                     self.end_seen &= both;
                     self.forward(data, target, both).await?;
                     self.prompt().await?;
