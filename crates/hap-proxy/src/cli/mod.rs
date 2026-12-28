@@ -57,6 +57,7 @@ use crate::runtime::{Shared, current_thread};
 use crate::server::millis;
 use crate::server::shutdown::Kill;
 use crate::stream::registry::{Doing, Entry, Identity};
+use crate::trace::applet;
 use command::{Client, Reply, Severity};
 use input::{Input, Parsed};
 
@@ -143,6 +144,8 @@ async fn serve(
     let mut ended = false;
     let mut arrived = false;
     let mut hand_over = false;
+    // How the answer ended, for the traces.
+    let mut answered = None;
     'connection: loop {
         let limit = client.timeout;
         match input.parse(&mut buffer) {
@@ -295,6 +298,7 @@ async fn serve(
                         },
                     };
                     if client.quit {
+                        answered = Some(applet::End::Quit);
                         let _ = flush(&mut writer, &mut pending, client.timeout).await;
                         break 'connection;
                     }
@@ -316,6 +320,7 @@ async fn serve(
                     yield_now().await;
                 }
                 if !client.interactive {
+                    answered = Some(applet::End::Taken);
                     break;
                 }
             }
@@ -335,6 +340,9 @@ async fn serve(
                 }
                 let room = bufsize.saturating_sub(buffer.len());
                 if ended || room == 0 {
+                    if ended && !client.interactive {
+                        answered = Some(applet::End::Closed);
+                    }
                     break;
                 }
                 let read = reader.read(&mut chunk[..room]);
@@ -356,6 +364,9 @@ async fn serve(
                 }
             }
         }
+    }
+    if let Some(how) = answered {
+        applet::ended(&client.shared, b"<CLI>", false, how);
     }
     if hand_over {
         drop(counted);

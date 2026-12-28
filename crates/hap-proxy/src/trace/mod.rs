@@ -6,6 +6,7 @@
 //! line asks that first and builds the [`Context`] and the text only then.
 
 pub(crate) mod acme;
+pub(crate) mod applet;
 pub(crate) mod check;
 pub(crate) mod peers;
 pub(crate) mod session;
@@ -34,6 +35,7 @@ pub(crate) mod level {
 /// The number of each source among [`Traces::sources`].
 pub(crate) mod source {
     pub const ACME: usize = 3;
+    pub const APPLET: usize = 12;
     pub const SSL: usize = 4;
     pub const PEERS: usize = 10;
     pub const CHECK: usize = 11;
@@ -334,6 +336,7 @@ mod tests {
             (source::SSL, "ssl"),
             (source::PEERS, "peers"),
             (source::CHECK, "check"),
+            (source::APPLET, "applet"),
             (source::SESSION, "session"),
         ] {
             assert_eq!(Traces::sources()[at].name, name);

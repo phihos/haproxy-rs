@@ -453,6 +453,11 @@ pub(super) async fn run<C: Client>(
                 if now == Step::Done {
                     out.ended = true;
                     io.response.set_eom();
+                    // Those of C's own applets.
+                    if service.name().starts_with(b"<") {
+                        let how = crate::trace::applet::End::Taken;
+                        crate::trace::applet::ended(&shared, service.name(), true, how);
+                    }
                 }
                 step = Some(now);
             }
