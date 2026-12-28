@@ -1,5 +1,5 @@
 title = "What QUIC costs: CPU per request, handshakes, memory"
-status = "active"
+status = "done"
 priority = 2
 depends_on = ["request-cost", "trace-quic"]
 touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-http/src/h3/", "crates/hap-tls/src/quic/", "crates/hap-net/src/udp.rs"]
