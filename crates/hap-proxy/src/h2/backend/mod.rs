@@ -123,6 +123,20 @@ impl Multiplexed for Conn {
         Conn::done_for(self)
     }
 
+    fn refuses(&self) -> bool {
+        self.server
+            .as_ref()
+            .is_some_and(|s| s.closed && (self.broken || self.phase >= Phase::Failed))
+    }
+
+    fn errored(&self) -> bool {
+        self.broken
+            && self
+                .server
+                .as_ref()
+                .is_some_and(|s| s.closed && !s.unconnected)
+    }
+
     fn attached(&self) -> usize {
         self.attached as usize
     }
@@ -156,12 +170,8 @@ impl Conn {
         let Some(state) = self.server_state() else {
             return 0;
         };
-        if self.no_new_stream()
-            || self.phase >= Phase::Error
-            || self.err_pending
-            || state.closed
-            || state.closing
-        {
+        // C: h2_avail_streams
+        if self.no_new_stream() || self.phase >= Phase::Error || state.closing {
             return 0;
         }
         let used = self.open.saturating_add(state.reserved);

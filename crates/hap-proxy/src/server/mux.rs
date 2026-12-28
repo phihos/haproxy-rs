@@ -80,6 +80,14 @@ pub trait Multiplexed {
     fn room(&self) -> u32;
     /// Whether it is of no more use once its streams are gone.
     fn done_for(&self) -> bool;
+    /// Whether a stream which gets it cannot use it at all.
+    fn refuses(&self) -> bool {
+        self.listing().is_none_or(|s| s.closed)
+    }
+    /// Whether it had broken when a stream got it (`CO_FL_ERROR`).
+    fn errored(&self) -> bool {
+        false
+    }
     /// The session which kept it for itself has ended (`conn_release`).
     fn destroy(&mut self) {}
     /// The streams of the proxy which use it.
@@ -429,7 +437,11 @@ impl Server {
         while let Some(connecting) = self.connecting() {
             connecting.notified().await;
         }
-        self.conn().borrow().listing().is_some_and(|s| !s.closed)
+        !self.conn().borrow().refuses()
+    }
+
+    pub fn errored(&self) -> bool {
+        self.conn().borrow().errored()
     }
 
     /// Ends the connection with nothing more said of it.
@@ -501,7 +513,7 @@ impl Server {
             } else {
                 self.discard();
             }
-        } else if listed == Listed::Nowhere && room {
+        } else if listed == Listed::Nowhere && room && !dead {
             self.make_available();
         }
     }

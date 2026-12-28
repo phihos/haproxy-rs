@@ -275,8 +275,7 @@ impl Handle {
             return Err(SendError::Gone);
         };
         let id = (conn.max_id + 1) | 1;
-        if state.closed
-            || conn.phase >= Phase::Error
+        if conn.phase >= Phase::Error
             || id > MAX_STREAM_ID
             || conn.last_sid.is_some_and(|last| id > last)
         {
@@ -330,6 +329,10 @@ impl Handle {
             conn.table_size_said = true;
         }
         conn.wake.notify_one();
+        // C: h2_wake
+        if state.closed {
+            conn.abort_stream(id, false);
+        }
         while let Some(block) = message.pop_front() {
             if block == Block::EndOfHeaders {
                 break;
@@ -705,8 +708,7 @@ impl Drop for Handle {
         {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
-            let closed = conn.server.as_ref().is_none_or(|s| s.closed);
-            let broken = closed || conn.goaway_failed || conn.err_pending;
+            let broken = conn.goaway_failed || conn.err_pending;
             // Nothing is said on a shared connection which ends with this
             // stream: nobody takes it, so what is queued goes with it. A
             // private one is kept by its session until that is written.

@@ -903,9 +903,13 @@ impl Conn {
     pub fn abort_streams(&mut self, failed: bool) {
         let sids: Vec<u32> = self.streams.keys().copied().collect();
         for sid in sids {
-            let Some(stream) = self.streams.get_mut(&sid) else {
-                continue;
-            };
+            self.abort_stream(sid, failed);
+        }
+    }
+
+    /// Tells one stream of the end of its connection.
+    pub fn abort_stream(&mut self, sid: u32, failed: bool) {
+        if let Some(stream) = self.streams.get_mut(&sid) {
             stream.gone = true;
             if self.config.back {
                 // The server's end, or a connection never made, is told to
@@ -925,6 +929,10 @@ impl Conn {
                 // What a server has not ended is cut off.
                 if !stream.flags.end_received && stream.state < State::Error {
                     stream.state = State::Error;
+                    // C: h2_do_shutw
+                    if !failed {
+                        stream.error = ErrorCode::Cancel;
+                    }
                 }
             } else if failed {
                 if stream.state < State::Error {

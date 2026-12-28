@@ -235,6 +235,13 @@ pub(super) async fn connected<C: Client>(
                 (upstream, addresses, tls)
             }
             Found::Stream(handle) => {
+                // C: connect_server
+                if handle.server().errored() {
+                    stream.end(b"SC");
+                    stream.status = 503;
+                    client.split().1.failed();
+                    return Connected::Ended(Outcome::Close);
+                }
                 // Another stream may still be making the connection.
                 let limit = stream.timeouts.connect();
                 let ready = {

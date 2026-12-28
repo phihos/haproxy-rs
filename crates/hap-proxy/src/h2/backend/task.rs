@@ -662,8 +662,11 @@ async fn run(
                 if let Some(state) = conn.server.as_mut() {
                     state.closed = true;
                 }
+                let idle = conn.attached == 0;
                 drop(conn);
-                server.unlist();
+                if idle {
+                    server.unlist();
+                }
                 forget(&server, &link, &mut parked);
             }
             Event::Read(n) => {
@@ -682,8 +685,11 @@ async fn run(
                 output.clear();
                 written = 0;
                 conn.wake_sender();
+                let idle = conn.attached == 0;
                 drop(conn);
-                server.unlist();
+                if idle {
+                    server.unlist();
+                }
                 forget(&server, &link, &mut parked);
             }
             Event::Wrote(n) => {
