@@ -902,7 +902,19 @@ impl Conn {
     /// connection is in error, not just closed (`h2s_wake_one_stream`).
     pub fn abort_streams(&mut self, failed: bool) {
         let sids: Vec<u32> = self.streams.keys().copied().collect();
+        // C: h2s_wake_one_stream: a clean end closes the streams whose
+        // request is over, and nothing more is said of them.
+        let clean = self.config.back
+            && !failed
+            && !self.broken
+            && self.server.as_ref().is_some_and(|s| s.closed && !s.unconnected);
         for sid in sids {
+            if clean
+                && let Some(stream) = self.streams.get_mut(&sid)
+                && stream.state == State::HalfClosedLocal
+            {
+                stream.flags.reset_sent = true;
+            }
             self.abort_stream(sid, failed);
         }
     }
