@@ -622,8 +622,15 @@ pub(super) async fn frame_room(
     left: u64,
     inactivity: Option<Duration>,
 ) -> Result<usize, SendError> {
-    // C writes each frame as it is made: the connection does so first.
-    if link.borrow().pending() != 0 {
+    // C writes each frame as it is made: the connection does so first. Behind one frame which has
+    // filled its buffer the next is the same either way, and the two leave in one write.
+    let wait = {
+        let conn = link.borrow();
+        let pending = conn.pending();
+        pending != 0
+            && (pending > conn.config.bufsize || conn.tail_room() > hap_http::h2::FRAME_HEADER_SIZE)
+    };
+    if wait {
         back_of_queue().await;
     }
     turn(link, sid, true, inactivity).await?;
