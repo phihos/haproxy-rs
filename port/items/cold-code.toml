@@ -1,0 +1,17 @@
+title = "Hot path of a request: rare code out of the way, waits kept"
+status = "ready"
+priority = 4
+depends_on = ["request-cost-last", "body-cuts"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/server/mod.rs", "crates/hap-sample/src/"]
+subsystems = []
+upstream = ["src/stream.c: process_stream()", "src/task.c", "src/log.c: 4618"]
+vtc = []
+details = """
+Left by request-cost-last; figures there and in docs/analysis/runtime-cost.md. A request misses the instruction cache 3846 times against C's 1803 and it does not get better with several connections: the async bodies (`receive_response`, `forward`, `serve_request`, `requests`) mix what every request runs with what one in thousands does.
+1. Move the rare branches of these functions (errors, retries, tarpit, filters, waits which seldom happen) into functions which are `#[cold]` and never inlined, or into boxed futures of their own: smaller futures, fewer lines of code on the way. Measure with EVENT=I1mr of icount.py and saturate.py, plain and with the build of release-pgo.
+2. The timer made for each wait to read (h1/reader.rs fill_before, 500 instructions on each side), 12 polls of a read per request, 10 of them through `fill_now` (3k instructions), the waiter of `state.changed()` (470).
+3. `getsockname` of each new connection to a server, which C asks for `%bi` alone: find every reader of `source_address`.
+4. `some_path` copies the path for each rule (`Data::Str` which borrows); an allocation for each header value over 16 bytes.
+Limits as in request-cost-last: memory per connection, order of events (timeline.py), sample of the areas.
+Finish this area: no further item is planned for it.
+"""

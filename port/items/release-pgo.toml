@@ -1,0 +1,18 @@
+title = "A release build which knows the hot path (PGO), measured against C"
+status = "ready"
+priority = 2
+depends_on = ["request-cost-last"]
+touches = ["Cargo.toml", "scripts/release/", ".claude/skills/compare-http-exchanges/scripts/performance.py"]
+subsystems = []
+upstream = ["Makefile: how the reference is built"]
+vtc = []
+details = """
+request-cost-last found that ours misses the instruction cache twice as often as C (3846 and 1803 lines a request at 400 connections), and that a build with a profile brings 49.2k instructions to 41.2k (C 36.4k), user time 14.4 to 9.7 us (C 7.2), CPU of four threads 28.2 to 23.6 us (C 18.2). That was measured with the load it was trained on. How to: compare-http-exchanges, "PGO".
+1. `scripts/release/build.sh`: builds with profile-generate, trains, builds with profile-use, one command, no network, fails loudly when a profile is empty. Rust's own tools only (`llvm-tools` of rustup); no C dependency gets into the binary. A plain `cargo build --release` stays possible and must stay correct.
+2. The training load: HTTP/1 and HTTP/2, clear and TLS, QUIC, kept and closed connections, small and large bodies both ways, `return`, logging, ACLs and maps, compression, cache, stick tables, checks, tcp mode, small Lua. The servers and clients of the training must be ours or in the tree, not the reference.
+3. Measure with loads which are not in the training and with those above: kept-alive, browser headers, h2, h2 to servers, TLS bulk, QUIC, 1 and 4 threads; ours plain, ours with profile, C. No case may get slower.
+4. Try and measure each alone: `panic = "abort"` (only if nothing relies on catching a panic: look at how a panicking task is dealt with), opt-level 2, hot-cold splitting, `-Cllvm-args`, function order from the profile without PGO. Keep what gains.
+5. Size of the binary, time of the build, reproducibility of two builds with the same profile. Whether a profile kept in the tree (small, by crate) would let a normal release build use it: figures and a proposal, the owner decides.
+6. performance.py says which kind of build it measured.
+The tests must pass on the built binary: run the VTCs on it once.
+"""

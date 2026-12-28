@@ -48,3 +48,5 @@ Not measured: several threads, TLS, HTTP/2 and QUIC in the prototypes.
   with HTTP/2 55.0, 16.7, 38.2; waiting for its server 35.5, 14.4, 5.0 (`idle_memory.py` of compare-http-exchanges).
 
 QUIC, one request on a warm connection: the datagrams, system calls and turns are C's. What is left, about 1.5 times its instructions, is spread over packet handling, the stream engine and allocations, not wake-ups. The task of a connection must not enrol for its waits anew each turn, and its timer is moved only to an earlier time.
+
+A stream lets the other connections which are ready read before it sends a head (stream/turns.rs), so the origin sleeps as seldom as with C (0.04 a request, before 0.41). CPU at saturation with 40 connections, C and ours: 16.1 and 23.8 us with one thread, 18.2 and 28.2 with four. System time is C's; what is left is user time, 7.2 and 14.4 us, more than the instructions say (36.4k and 49.5k): ours misses the instruction cache twice as often. A build with a profile takes a third of that user time away.
