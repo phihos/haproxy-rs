@@ -53,7 +53,7 @@ def sample(seed, count):
         if res["ref"][i].startswith(b"HTTP/1."): out["reached"].append(i)
         if res["ref"][i]!=res["ours"][i] or line("ref",i)!=line("ours",i):
             out["differ"].append(i)
-            if len(out["differ"])<=3:
+            if len(out["differ"])<=int(os.environ.get("SHOW","3")):
                 print("== case",i,cases[i][:200]); print(" ref ",res["ref"][i][:300],line("ref",i)); print(" ours",res["ours"][i][:300],line("ours",i))
     print(count,"cases,",len(out["differ"]),"differ")
     print("SAMPLE "+json.dumps(out))
