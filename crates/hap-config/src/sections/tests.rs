@@ -453,13 +453,10 @@ fn what_a_nameserver_line_asks_of_its_connections() {
     assert!(line("send-proxy-v2 set-proxy-v2-tlv-fmt(0xe1) %[srv_name]-%ci").is_empty());
     for (words, refused) in [
         ("proto h2", "server proto h2 on a nameserver"),
+        ("ssl verify none sni so_name", "sni so_name on a nameserver"),
         (
-            "ssl verify none sni fc_pp_unique_id",
-            "sni fc_pp_unique_id on a nameserver",
-        ),
-        (
-            "send-proxy-v2 set-proxy-v2-tlv-fmt(0xe1) %[uuid]",
-            "set-proxy-v2-tlv-fmt uuid on a nameserver",
+            "send-proxy-v2 set-proxy-v2-tlv-fmt(0xe1) %[act_conn]",
+            "set-proxy-v2-tlv-fmt act_conn on a nameserver",
         ),
     ] {
         let settings = line(words);

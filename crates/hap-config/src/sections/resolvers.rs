@@ -519,29 +519,66 @@ fn nameserver(context: &mut Context, section: &mut Resolvers, statement: &Statem
     status
 }
 
-/// The fetches an `sni` or a TLV format of a `nameserver` line may use: what
-/// each gives where no client is can be answered for a name server.
-const FETCHES: &[&str] = &[
-    "be_id",
-    "be_name",
-    "bin",
-    "bool",
-    "date",
-    "date_us",
-    "dst",
-    "env",
-    "hdr",
-    "hostname",
-    "int",
-    "pid",
-    "rand",
-    "req.hdr",
-    "src",
-    "srv_id",
-    "srv_name",
-    "ssl_fc_sni",
-    "str",
-    "var",
+/// The fetches with a required argument which an `sni` or a TLV format of a
+/// `nameserver` line may use: what each gives where no client is can be
+/// answered for a name server.
+const WITH_ARGUMENTS: &[&str] = &["bin", "bool", "env", "int", "req.hdr", "str", "var"];
+
+/// The fetches without one whose value a name server's connection does not
+/// have here, where it has one in C.
+const UNANSWERED: &[&str] = &[
+    "act_conn",
+    "bc_rtt",
+    "bc_rttvar",
+    "be_connect_timeout",
+    "be_max_retries",
+    "be_queue_timeout",
+    "be_server_timeout",
+    "be_tarpit_timeout",
+    "be_tunnel_timeout",
+    "bytes_in",
+    "bytes_out",
+    "capture.res.ver",
+    "cpu_calls",
+    "cpu_ns_avg",
+    "cpu_ns_tot",
+    "cpu_usage_grp",
+    "cpu_usage_proc",
+    "cpu_usage_thr",
+    "cur_client_timeout",
+    "cur_connect_timeout",
+    "cur_max_retries",
+    "cur_queue_timeout",
+    "cur_server_timeout",
+    "cur_tarpit_timeout",
+    "cur_tunnel_timeout",
+    "dst_conn",
+    "dst_is_local",
+    "fc_dst_is_local",
+    "fc_src_is_local",
+    "fe_client_timeout",
+    "fe_tarpit_timeout",
+    "fs.aborted",
+    "http_first_req",
+    "internal.strm.is_htx",
+    "lat_ns_avg",
+    "lat_ns_tot",
+    "prio_class",
+    "prio_offset",
+    "rdp_cookie_cnt",
+    "req.bytes_in",
+    "req.bytes_out",
+    "req.len",
+    "req.rdp_cookie_cnt",
+    "req_len",
+    "res.bytes_in",
+    "res.bytes_out",
+    "so_id",
+    "so_name",
+    "src_is_local",
+    "term_events",
+    "txn.sess_term_state",
+    "worker_id",
 ];
 
 /// What the line of a `tcp@` nameserver asks for and its connections cannot
@@ -567,8 +604,12 @@ fn unanswerable(server: &Server) -> Vec<Vec<u8>> {
     let sni = server.sni.iter().map(|expr| ("sni", expr));
     for (keyword, expr) in sni.chain(exprs) {
         let lua = expr.convs.iter().any(|c| c.conv.name.starts_with("lua."));
-        if !FETCHES.contains(&expr.fetch.name) || lua {
-            let name = expr.fetch.name;
+        let name = expr.fetch.name;
+        let answered = match expr.fetch.args.min {
+            0 => !UNANSWERED.contains(&name),
+            _ => WITH_ARGUMENTS.contains(&name),
+        };
+        if !answered || lua {
             found.push(format!("{keyword} {name} on a nameserver").into_bytes());
         }
     }
