@@ -103,10 +103,7 @@ pub(super) struct StartLine {
 /// How many bytes from the start `of` holds for.
 #[inline]
 fn run(bytes: &[u8], of: impl Fn(u8) -> bool) -> usize {
-    bytes
-        .iter()
-        .position(|&c| !of(c))
-        .unwrap_or(bytes.len())
+    bytes.iter().position(|&c| !of(c)).unwrap_or(bytes.len())
 }
 
 /// How many bytes from the start are neither controls nor DEL, taken eight at
@@ -570,7 +567,11 @@ mod tests {
                 for odd in 0..=u8::MAX {
                     let mut bytes = vec![b'a'; length];
                     bytes[at] = odd;
-                    assert_eq!(printable_run(&bytes), plain(&bytes), "{odd} at {at} of {length}");
+                    assert_eq!(
+                        printable_run(&bytes),
+                        plain(&bytes),
+                        "{odd} at {at} of {length}"
+                    );
                 }
             }
         }
