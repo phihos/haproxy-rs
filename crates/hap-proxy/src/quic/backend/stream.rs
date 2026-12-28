@@ -3,6 +3,7 @@
 //! C: mux_quic.c: qcm_strm_snd_buf, qcm_strm_rcv_buf, qcm_strm_shut,
 //! qcm_strm_detach; h3.c: h3_req_headers_send, h3_lclose
 
+use crate::trace::quic::{h3 as h3trace, qcm};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -145,6 +146,9 @@ impl Handle {
                 };
                 let writable = stream.writable.clone();
                 let mux = conn.quic.streams();
+                if fin && at == 0 {
+                    conn.tracing.say(mux, qcm::FIN, Some(self.id));
+                }
                 let taken = match kind {
                     Kind::Head if at == 0 => mux.write_head(self.id, data, fin),
                     Kind::Body => mux.write_body(self.id, &data[at..], fin),
@@ -213,6 +217,15 @@ impl Handle {
                 return Err(SendError::Unwritable);
             };
             let ends = head_ends_message(message) && !connect;
+            conn.trace_h3(self.id, |shared, about| {
+                if let Some(Block::Request(line)) = message.blocks().next() {
+                    let (scheme, path, authority) = h3::request_pseudo(line);
+                    let pseudo = (scheme, path.as_slice(), authority);
+                    h3trace::sending(shared, &about, false);
+                    h3trace::request_head(shared, &about, message, ends, pseudo);
+                    h3trace::sending(shared, &about, true);
+                }
+            });
             while let Some(block) = message.pop_front() {
                 if block == Block::EndOfHeaders {
                     break;
@@ -508,6 +521,12 @@ impl Drop for Handle {
                     mux.stop_sending(self.id, code.0);
                 }
             }
+            conn.trace_h3(self.id, |shared, about| {
+                h3trace::entered(shared, &about, h3trace::DETACH);
+                h3trace::left(shared, &about, h3trace::DETACH);
+            });
+            conn.tracing.detached(self.id);
+            let mux = conn.quic.streams();
             mux.detach(self.id);
             mux.process();
             conn.attached = conn.attached.saturating_sub(1);

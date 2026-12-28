@@ -32,7 +32,9 @@ mod streams;
 #[cfg(test)]
 mod tests;
 mod tx;
+mod watch;
 pub use snapshot::{Snapshot, SpaceSnapshot};
+pub use watch::{Note, Watch};
 
 use std::cell::Cell;
 use std::net::SocketAddr;
@@ -161,6 +163,7 @@ pub struct Counters {
     pub received_datagrams: u64,
     pub sent_packets: u64,
     pub sent_bytes: u64,
+    pub received_bytes: u64,
     pub dropped_packets: u64,
     pub dropped_parsing: u64,
     pub dropped_buffer: u64,
@@ -266,6 +269,7 @@ pub struct Connection<S: Streams, H: Host> {
     token: Vec<u8>,
     events: std::collections::VecDeque<Event>,
     counters: Counters,
+    watch: Option<Watch>,
 }
 
 #[derive(Clone)]
@@ -459,6 +463,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             scid,
             odcid,
             scid_received: false,
+            watch: None,
             peer,
             cids,
             local_params,
@@ -628,6 +633,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if self.immediate_close || self.phase == Phase::Dead {
             return;
         }
+        self.tell(watch::Note::Closing);
         self.immediate_close = true;
         self.error = error;
     }
@@ -678,6 +684,22 @@ impl<S: Streams, H: Host> Connection<S, H> {
             self.events.push_back(Event::TimedOut);
         }
         self.phase = Phase::Dead;
+    }
+
+    /// Has `watch` told what happens from now.
+    pub fn watch(&mut self, watch: Option<Watch>) {
+        self.watch = watch;
+    }
+
+    pub fn watched(&self) -> bool {
+        self.watch.is_some()
+    }
+
+    #[inline]
+    fn tell(&self, note: watch::Note<'_>) {
+        if let Some(watch) = &self.watch {
+            watch(note);
+        }
     }
 
     /// `3 * quic_pto()` for the idle and closing periods.
@@ -739,6 +761,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if self.phase == Phase::Draining {
             return;
         }
+        self.tell(watch::Note::Draining);
         self.phase = Phase::Draining;
         self.immediate_close = true;
         self.rearm_idle(now, false, false);

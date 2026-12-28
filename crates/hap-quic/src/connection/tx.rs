@@ -2,6 +2,7 @@
 //! `qc_may_build_pkt()`, `qc_do_build_pkt()`, `qc_build_frms()`,
 //! `qc_send_ppkts()`).
 
+use super::Note;
 use std::collections::VecDeque;
 
 use super::space::{Carried, Control, Frm, Sent};
@@ -480,6 +481,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         }
 
         let start = datagram.len();
+        let told = self.watch.as_ref().map(|_| payload.bytes.clone());
         let written = {
             let keys = match space {
                 Space::Initial => self.negotiated_initial.as_ref().or(self.initial.as_ref()),
@@ -524,6 +526,19 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 self.idle.ack = ETERNITY;
                 self.idle.task = self.idle.expire;
             }
+        }
+        if let (Some(watch), Some(bytes)) = (&self.watch, told) {
+            let reader = match self.side {
+                Side::Client => Side::Server,
+                Side::Server => Side::Client,
+            };
+            let kind = if zero_rtt {
+                PacketType::ZeroRtt
+            } else {
+                packet_type(space)
+            };
+            let number = outgoing.packet_number;
+            super::watch::built(watch, &bytes, kind, reader, space, number);
         }
         self.scratch.payload = payload.bytes;
         let carried = Carried {
@@ -712,6 +727,22 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 {
                     self.cids.mark_sent(*sequence);
                 }
+            }
+            if let Some(watch) = &self.watch {
+                watch(Note::Sent {
+                    space: built.space,
+                    number: built.packet.pn,
+                    length: datagram.len() as u64,
+                    ack: built.packet.largest_acked.is_some(),
+                    probes: self.recovery.pto_count(),
+                    window: self.recovery.cwnd(),
+                    in_flight: Space::ALL
+                        .iter()
+                        .map(|&s| self.recovery.bytes_in_flight(s))
+                        .sum(),
+                    sent_bytes: self.counters.sent_bytes,
+                    received_bytes: self.counters.received_bytes,
+                });
             }
             if built.record {
                 self.recovery.on_packet_sent(built.space, built.packet, now);

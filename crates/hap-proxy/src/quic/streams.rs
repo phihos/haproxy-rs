@@ -116,7 +116,6 @@ impl App {
     /// Takes up HTTP/3 (`h3_finalize()`): our control stream with SETTINGS.
     /// `peer_uni` is how many unidirectional streams the client lets us open.
     pub(super) fn start(
-        mux: &mut Mux,
         h3: h3::Connection,
         session: Session,
         frontend: Arc<Totals>,
@@ -647,8 +646,7 @@ mod tests {
                 relaxed: false,
             },
         );
-        let app =
-            App::start(&mut mux, h3, session, Arc::default(), 16384, 3, false).expect("HTTP/3");
+        let app = App::start(h3, session, Arc::default(), 16384, 3, false).expect("HTTP/3");
         (mux, app)
     }
 

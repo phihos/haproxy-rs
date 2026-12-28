@@ -4,6 +4,7 @@
 
 pub(crate) mod h3;
 pub(crate) mod qcm;
+pub(crate) mod transport;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

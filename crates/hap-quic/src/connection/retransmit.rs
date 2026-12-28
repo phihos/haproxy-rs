@@ -2,6 +2,7 @@
 //! `qc_handle_frms_of_lost_pkt()`, `qc_process_timer()`,
 //! `quic_retransmit.c`, `qc_dgrams_retransmit()`).
 
+use super::Note;
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
@@ -17,6 +18,7 @@ struct Frames<'a, S: Streams> {
     spaces: &'a mut [PnSpace<S::Record>; 3],
     streams: &'a mut S,
     max_loss: u32,
+    watch: Option<super::Watch>,
 }
 
 impl<S: Streams> Owner<Carried<S::Record>> for Frames<'_, S> {
@@ -39,6 +41,12 @@ impl<S: Streams> Owner<Carried<S::Record>> for Frames<'_, S> {
     }
 
     fn lost(&mut self, space: Space, packet: SentPacket<Carried<S::Record>>) -> bool {
+        if let Some(watch) = &self.watch {
+            watch(Note::Lost {
+                space,
+                number: packet.pn,
+            });
+        }
         if !packet.ack_eliciting {
             let held = &mut self.spaces[space as usize].ack_only;
             *held = held.saturating_sub(1);
@@ -89,6 +97,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             spaces: &mut self.spaces,
             streams: &mut self.streams,
             max_loss: self.config.max_frame_loss,
+            watch: self.watch.clone(),
         };
         match self.recovery.on_ack(space, ranges, delay, now, &mut owner) {
             Ok(()) => Some(()),
@@ -117,6 +126,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             spaces: &mut self.spaces,
             streams: &mut self.streams,
             max_loss: self.config.max_frame_loss,
+            watch: self.watch.clone(),
         };
         match self.recovery.on_timeout(now, probing, &mut owner) {
             Ok(Timeout::Probe {

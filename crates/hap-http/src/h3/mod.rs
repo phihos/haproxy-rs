@@ -19,7 +19,7 @@ pub use connection::{
     Connection, LocalAction, LocalClose, Outcome, Received, Settings, Stream, StreamKind,
     local_close,
 };
-pub use send::{Unsendable, data_header, request_head, response_head, trailers};
+pub use send::{Unsendable, data_header, request_head, request_pseudo, response_head, trailers};
 pub use stats::{COLUMNS, Counters};
 pub use watch::{Function, Point, Step, Watch};
 

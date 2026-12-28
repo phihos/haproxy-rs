@@ -1,6 +1,7 @@
 //! Datagrams of the connection (`quic_dgram_parse()`, `qc_rx_pkt_handle()`,
 //! `qc_treat_rx_pkts()`): packets, their protection and their frames.
 
+use super::Note;
 use std::net::SocketAddr;
 
 use super::space::{Control, Sent};
@@ -94,6 +95,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                     self.peer = from;
                 }
                 self.counters.received_datagrams += 1;
+                self.counters.received_bytes += datagram.len() as u64;
                 self.amplification.receive(datagram.len());
                 if self.recovery.path.amplification_reached {
                     self.recovery.path.amplification_reached = false;
@@ -121,6 +123,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
             }
             _ => {}
         }
+        self.tell(Note::Arrived {
+            packet_type: header.packet_type,
+            version: header.version,
+        });
         if self.discarded(space) || self.immediate_close {
             return;
         }
@@ -287,6 +293,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             self.discard(Space::Initial, now);
             if self.state < State::Handshake {
                 self.state = State::Handshake;
+                self.tell(Note::State(self.state));
             }
         }
         if self.discarded(space) {
@@ -307,6 +314,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
             s.new_largest = true;
         }
         self.rearm_idle(now.ms, true, arm_ack);
+        self.tell(Note::Taken {
+            packet_type: packet.packet_type,
+            version: packet.version,
+            number: pn,
+        });
     }
 
     /// Acts on the frames of one packet (`qc_parse_pkt_frms()`). `None` if the
@@ -327,6 +339,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 Err(FrameError::Drop) => return None,
             };
             eliciting |= frame.is_ack_eliciting();
+            self.tell(Note::Received(&frame));
             self.frame(space, packet, frame, &mut old_crypto, now)?;
         }
         // RFC 9002 6.2.3: a client which repeats its CRYPTO data has not

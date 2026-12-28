@@ -360,6 +360,7 @@ impl Mux {
                 length,
                 fin,
             });
+            self.tell(Step::Sending, Some(id));
         }
         // Who was served waits behind those which were not.
         for id in served {
@@ -405,7 +406,6 @@ impl Mux {
             };
             let take = take as u64;
             room = room.saturating_sub(out.len() - start);
-            self.tell(Step::Sending, Some(id));
             records.push(Record::new(What::Data {
                 id,
                 offset,

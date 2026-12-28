@@ -49,7 +49,7 @@ use crate::runtime::{Shared, ThreadInfo};
 use crate::server::millis;
 use crate::session::{self, ClientMux, Session};
 use crate::tls::Permit;
-use crate::trace::quic::{Ids, h3 as h3trace, qcm};
+use crate::trace::quic::{Ids, h3 as h3trace, qcm, transport};
 use crate::watchdog::watched;
 
 /// What a connection is made from.
@@ -334,6 +334,7 @@ fn connection(new: &New) -> Connection<Mux, Host> {
     };
     let mut quic = Connection::accept(&config, &local, accept, host, streams, now(shared));
     quic.hold_early();
+    new.tracing.watch_transport(&mut quic);
     if new.initial.refuse {
         quic.close(ConnectionError::transport(CONNECTION_REFUSED));
     }
@@ -422,17 +423,8 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         .tls()
         .and_then(|tls| tls.alpn_protocol())
         .is_some_and(super::hq::is_alpn);
-    let mux = quic.streams();
     let tracing = new.tracing.clone();
-    match http3(
-        shared,
-        session,
-        new.frontend.clone(),
-        mux,
-        peer_uni,
-        hq,
-        tracing,
-    ) {
+    match http3(shared, session, new.frontend.clone(), peer_uni, hq, tracing) {
         Ok(app) => Taken::Accepted(Box::new(app), (slot, None)),
         Err(code) => {
             link.closing = Some(code);
@@ -463,6 +455,8 @@ pub(super) struct Tracing {
     pub(super) facts: Rc<qcm::Facts>,
     /// Over QUIC, not QMux.
     pub(super) quic: bool,
+    /// To a server.
+    back: bool,
 }
 
 impl Tracing {
@@ -477,14 +471,37 @@ impl Tracing {
             ids,
             facts: Rc::default(),
             quic,
+            back: false,
         }
+    }
+
+    /// Of a connection to the server `server` of the backend `proxy`.
+    pub(super) fn to_server(
+        shared: &Arc<Shared>,
+        proxy: usize,
+        server: usize,
+        quic: bool,
+    ) -> Tracing {
+        let mut ids = Ids::new();
+        ids.backend = proxy + 1;
+        ids.server = server + 1;
+        let tracing = Tracing {
+            shared: shared.clone(),
+            ids,
+            facts: Rc::default(),
+            quic,
+            back: true,
+        };
+        // The connection is the proxy's from the start.
+        tracing.facts.accepted.set(true);
+        tracing
     }
 
     fn qcm(&self) -> qcm::Conn {
         qcm::Conn {
             ids: self.ids,
             facts: self.facts.clone(),
-            back: false,
+            back: self.back,
             quic: self.quic,
         }
     }
@@ -494,6 +511,26 @@ impl Tracing {
         let on = qcm::on(&self.shared);
         if on != mux.watched() {
             mux.watch(on.then(|| qcm::watch(&self.shared, self.qcm())));
+        }
+    }
+
+    /// Has `quic` tell what it does while the source `quic` is on.
+    pub(super) fn watch_transport<H: hap_quic::connection::Host>(
+        &self,
+        quic: &mut Connection<Mux, H>,
+    ) {
+        let on = transport::on(&self.shared);
+        if on != quic.watched() {
+            let facts = self.facts.clone();
+            let back = self.back;
+            quic.watch(on.then(|| transport::watch(&self.shared, self.ids, facts, back)));
+        }
+    }
+
+    /// The connection is forgotten.
+    pub(super) fn freed(&self) {
+        if transport::on(&self.shared) {
+            transport::freed(&self.shared, self.ids);
         }
     }
 
@@ -531,13 +568,11 @@ impl Tracing {
     }
 }
 
-/// Starts HTTP/3 on the streams `mux` of a client's connection, whose peer
-/// lets us open `peer_uni` unidirectional ones.
+/// Starts HTTP/3 on a client's connection, whose peer lets us open `peer_uni` unidirectional ones.
 pub(super) fn http3(
     shared: &Arc<Shared>,
     session: Session,
     frontend: Arc<Totals>,
-    mux: &mut Mux,
     peer_uni: u64,
     hq: bool,
     tracing: Tracing,
@@ -557,7 +592,8 @@ pub(super) fn http3(
         },
     );
     let capacity = shared.message_capacity();
-    let mut app = App::start(mux, h3, session, frontend, capacity, peer_uni, hq)?;
+    tracing.facts.accepted.set(true);
+    let mut app = App::start(h3, session, frontend, capacity, peer_uni, hq)?;
     if !hq {
         tracing.h3_started();
     }
@@ -698,6 +734,7 @@ impl Task {
         let Wire::Quic(quic) = &mut conn.quic else {
             return None;
         };
+        self.new.tracing.watch_transport(quic);
         if quic
             .timeout()
             .is_some_and(|at| tick::is_expired(at, time.ms))
@@ -1073,6 +1110,7 @@ impl Task {
                 conn.held = self.slot.take().zip(self.tls.take());
             }
         }
+        self.new.tracing.freed();
         let mut table = self.new.shared.quic.table.lock();
         table.remove(&self.new.cid);
         if let Wire::Quic(quic) = &conn.quic {

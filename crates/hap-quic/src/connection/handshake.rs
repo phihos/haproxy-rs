@@ -2,6 +2,7 @@
 //! parameters (`quic_ssl.c`, `ssl_clienthello.c`,
 //! `quic_transport_params_store()`).
 
+use super::Note;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -319,6 +320,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if self.early.is_none() {
             self.drop_pending_early();
         }
+        self.tell(Note::State(self.state));
         self.events.push_back(Event::Complete);
         self.queue_post_handshake();
     }

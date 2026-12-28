@@ -135,6 +135,8 @@ fn line_of(step: Step) -> Line {
 #[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) state: Cell<u8>,
+    /// The connection is one of the proxy's now.
+    pub(crate) accepted: Cell<bool>,
     /// "application layer installed" and "init mux" have been said.
     started: Cell<bool>,
     /// The streams which a task has, and how many there are of them now.

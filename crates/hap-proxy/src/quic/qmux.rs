@@ -426,9 +426,7 @@ pub(crate) async fn serve(
     let peer_uni = opened.peer.initial_max_streams_uni;
     let frontend = shared.quic.totals(proxy, false);
     // Without our control stream there is no HTTP/3.
-    let Ok(mut app) = conn::http3(
-        &shared, session, frontend, &mut mux, peer_uni, false, tracing,
-    ) else {
+    let Ok(mut app) = conn::http3(&shared, session, frontend, peer_uni, false, tracing) else {
         return;
     };
     if app.open_control(&mut mux).is_err() {

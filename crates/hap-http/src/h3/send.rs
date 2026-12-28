@@ -10,7 +10,7 @@ use super::connection::Stream;
 use super::frame_type;
 use super::qpack::Section;
 use crate::chars::trim_lws;
-use crate::message::{Block, LineFlags, Message};
+use crate::message::{Block, LineFlags, Message, RequestLine};
 use crate::method::Method;
 
 /// Why nothing was made.
@@ -184,6 +184,28 @@ fn split_target(target: &[u8]) -> Target<'_> {
     }
 }
 
+/// `:scheme`, `:path` and `:authority` of the request `line`; the last one is
+/// not sent if empty.
+pub fn request_pseudo(line: &RequestLine) -> (&[u8], Vec<u8>, &[u8]) {
+    let target = split_target(&line.uri);
+    let path = match target.path.first() {
+        None if line.method == Method::Options => b"*".to_vec(),
+        None => b"/".to_vec(),
+        Some(b'/' | b'*') => target.path.to_vec(),
+        Some(_) => [b"/", target.path].concat(),
+    };
+    let scheme = match target.scheme {
+        Some(scheme) if !scheme.is_empty() => scheme,
+        _ if line.flags.0 & (LineFlags::HAS_SCHM | LineFlags::SCHM_HTTP)
+            == LineFlags::HAS_SCHM | LineFlags::SCHM_HTTP =>
+        {
+            b"http"
+        }
+        _ => b"https",
+    };
+    (scheme, path, target.authority)
+}
+
 /// The HEADERS frame of the request head at the start of `msg`, sent on
 /// `stream`.
 pub fn request_head(
@@ -202,28 +224,13 @@ pub fn request_head(
         stream.expect_no_content();
     }
 
-    let target = split_target(&line.uri);
-    let path = match target.path.first() {
-        None if line.method == Method::Options => b"*".to_vec(),
-        None => b"/".to_vec(),
-        Some(b'/' | b'*') => target.path.to_vec(),
-        Some(_) => [b"/", target.path].concat(),
-    };
-    let scheme = match target.scheme {
-        Some(scheme) if !scheme.is_empty() => scheme,
-        _ if line.flags.0 & (LineFlags::HAS_SCHM | LineFlags::SCHM_HTTP)
-            == LineFlags::HAS_SCHM | LineFlags::SCHM_HTTP =>
-        {
-            b"http"
-        }
-        _ => b"https",
-    };
+    let (scheme, path, authority) = request_pseudo(line);
     fit(section.scheme(scheme))?;
     fit(section.path(&path))?;
-    if !target.authority.is_empty() {
-        fit(section.authority(target.authority))?;
+    if !authority.is_empty() {
+        fit(section.authority(authority))?;
     }
-    fields(&mut section, &list, !target.authority.is_empty())?;
+    fields(&mut section, &list, !authority.is_empty())?;
     Ok(frame(section, None))
 }
 
