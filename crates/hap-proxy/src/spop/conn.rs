@@ -167,6 +167,14 @@ impl Stream {
         self.abandoned = true;
     }
 
+    /// Ends the connection with this stream of it, and with it whatever else it carries, without a
+    /// `DISCONNECT` (`SE_FL_KILL_CONN`, C: spop_do_shutw).
+    pub(crate) fn kill(&self) {
+        self.conn.state.borrow_mut().end(false);
+        self.conn.unlist();
+        self.conn.wake.notify_one();
+    }
+
     pub(crate) async fn event(&mut self) -> Event {
         self.events.recv().await.unwrap_or(Event::Eos)
     }

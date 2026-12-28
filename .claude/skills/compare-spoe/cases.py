@@ -413,6 +413,8 @@ case("hello-for-stream", agent={"acks": [("raw", lambda s, f: frame(101, b"", s,
 # `preq.`) and may store in them.
 for name, lines in [
     ("reject", ["tcp-request content reject"]),
+    # Which kills the connection with the stream.
+    ("res-reject", ["tcp-response content reject"]),
     ("psess", ["tcp-request content reject if { var(psess.x) -m str abc }"]),
     ("ptxn", ["tcp-request content reject if { var(ptxn.y) -m str def }"]),
     ("preq", ["tcp-request content reject if { var(preq.z) -m str ghi }"]),

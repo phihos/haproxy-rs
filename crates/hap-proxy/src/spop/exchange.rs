@@ -359,6 +359,8 @@ async fn attempts(
                             // C: AN_RES_INSPECT, which needs nothing from
                             // the agent without `inspect-delay`.
                             if !response_rules(stream) {
+                                // C: tcp_inspect_response: sc_must_kill_conn
+                                call.kill();
                                 return Err(status(error::IO));
                             }
                             end = server_end();
