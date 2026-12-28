@@ -732,7 +732,12 @@ impl Drop for Handle {
                 .and_then(|s| s.lease.as_ref())
                 .is_some_and(|l| l.private);
             let leaving = !private && conn.attached == 1 && conn.done_for();
-            let usable = (!leaving || self.heard.get()) && !broken && conn.phase < Phase::Error;
+            // A connection of the session's own which has failed for what the
+            // server said still writes what a stream which was woken for it
+            // says on leaving.
+            let failed = conn.phase >= Phase::Error;
+            let told = private && conn.goaway_sent;
+            let usable = (!leaving || self.heard.get()) && !broken && (!failed || told);
             if let Some(stream) = conn.streams.get(&sid) {
                 self.abort.set(stream.abort.map(u64::from));
                 self.seen.set(stream.seen);
@@ -754,6 +759,7 @@ impl Drop for Handle {
                     conn.trace(site, Some(sid));
                 }
                 if usable
+                    && (!failed || stream.state == StreamState::Error)
                     && !self.unshut.get()
                     && stream.state != StreamState::Closed
                     && !flags.reset_sent
