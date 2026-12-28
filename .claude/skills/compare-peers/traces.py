@@ -209,9 +209,8 @@ def lines(out):
         line = re.sub(r"(?<=peer=\(\.fl=0x)[0-9a-f]{8}", lambda m: "%08x" % (int(m[0], 16) & ~0x20), line)
         line = re.sub(r"appctx=\(0x[0-9a-f]+", "appctx=(P", line)
         # Developer lines of steps which ours does not have.
-        if re.search(r"\|5\|.*\] (peer_io_handler|peer_getline|peer_recv_msg|peer_send_teachmsgs|peer_treat_updatemsg|"
-                     r"peer_treat_definemsg|peer_send_msgs|peer_send_msg|"
-                     r"peer_treat_switchmsg|peer_treat_ackmsg)\(\)", line) or "message sent (table=" in line or "successfully process" in line or re.search(r"peers\.c:(3819|3835)\]", line):
+        if re.search(r"\|5\|.*\] (peer_io_handler|peer_getline|peer_recv_msg|peer_send_teachmsgs|"
+                     r"peer_send_msgs|peer_send_msg)\(\)", line) or "message sent (table=" in line or re.search(r"peers\.c:(3819|3835)\]", line):
             continue
         # What is sent goes out in turns of its own, and an outgoing session
         # waits without end.

@@ -262,6 +262,28 @@ fn exchange(
                         if let Some((events, at_line, message)) = received {
                             said(peer, events, at_line, message);
                         }
+                        let treats = Treats::of(kind);
+                        if let Some(treats) = &treats {
+                            let table = peer.remote_table.map(|t| &peer.tables[t]);
+                            let of = Of::peer(shared, section, at, peer, flags);
+                            // The definition is what says which table it is.
+                            let table = table.filter(|_| kind != wire::DEFINE);
+                            let of = table.map_or(of, |t| of.of_table(t));
+                            of.devel(
+                                events | treats.event,
+                                treats.function,
+                                treats.enter,
+                                "entering",
+                            );
+                        }
+                        if kind == wire::ACK && peer.flags & flag::TEACH_PROCESS != 0 {
+                            Of::peer(shared, section, at, peer, flags).devel(
+                                events | event::ACK,
+                                "peer_treat_ackmsg",
+                                "src/peers.c:2320",
+                                "Ignore ack during teaching process",
+                            );
+                        }
                         let outcome = learn::table_message(section, peer, kind, body, now, later);
                         let table = peer.remote_table.map(|t| &peer.tables[t]);
                         let of = Of::peer(shared, section, at, peer, flags);
@@ -270,11 +292,51 @@ fn exchange(
                             Ok(Some((at_line, message))) => {
                                 of.proto(events | ignored(kind), at_line, message);
                             }
-                            Ok(None) => {}
+                            Ok(None) => {
+                                if let (Some(treats), Some(table)) = (&treats, table) {
+                                    treats.done(of, section, table);
+                                }
+                            }
                             Err(learn::Malformed((at_line, message))) => {
                                 of.error(events | event::PROTO_ERR, at_line, message);
+                                if let Some((treats, at_line)) =
+                                    treats.as_ref().and_then(|t| Some((t.function, t.failed?)))
+                                {
+                                    of.devel(
+                                        events | event::PROTO_ERR,
+                                        treats,
+                                        at_line,
+                                        "leaving in error",
+                                    );
+                                }
+                                // That of an acknowledgement leaves as it
+                                // always does.
+                                if let Some(treats) = treats.filter(|t| t.event == event::ACK) {
+                                    let mut of = Of::peer(shared, section, at, peer, flags);
+                                    if let Some(applet) = &mut of.applet {
+                                        applet.state = St::ErrProto;
+                                    }
+                                    of.devel(
+                                        events | treats.event,
+                                        treats.function,
+                                        treats.leave,
+                                        "leaving",
+                                    );
+                                }
                                 return Turn::End(End::Protocol);
                             }
+                        }
+                        if let Some(treats) = &treats {
+                            let table = peer.remote_table.map(|t| &peer.tables[t]);
+                            let table = table.filter(|_| kind != wire::DEFINE);
+                            let of = Of::peer(shared, section, at, peer, flags);
+                            let of = table.map_or(of, |t| of.of_table(t));
+                            of.devel(
+                                events | treats.event,
+                                treats.function,
+                                treats.leave,
+                                "leaving",
+                            );
                         }
                     }
                     wire::RESERVED => {
@@ -345,6 +407,77 @@ fn exchange(
         Ok(()) | Err(Stop::Full) => outcome,
         Err(Stop::Turn) => Turn::Again,
         Err(Stop::TooLong) => Turn::End(End::Close),
+    }
+}
+
+/// The function of C which treats a message about a table, and where it says
+/// that it is entered, has succeeded and is left.
+struct Treats {
+    function: &'static str,
+    event: u64,
+    enter: &'static str,
+    done: Option<&'static str>,
+    leave: &'static str,
+    failed: Option<&'static str>,
+}
+
+impl Treats {
+    fn of(kind: u8) -> Option<Treats> {
+        Some(match kind {
+            wire::UPDATE | wire::INC_UPDATE | wire::UPDATE_TIMED | wire::INC_UPDATE_TIMED => {
+                Treats {
+                    function: "peer_treat_updatemsg",
+                    event: event::UPDATE,
+                    enter: "src/peers.c:1878",
+                    done: Some("src/peers.c:2278"),
+                    leave: "src/peers.c:2282",
+                    failed: Some("src/peers.c:2296"),
+                }
+            }
+            wire::DEFINE => Treats {
+                function: "peer_treat_definemsg",
+                event: event::DEF,
+                enter: "src/peers.c:2404",
+                done: Some("src/peers.c:2575"),
+                leave: "src/peers.c:2579",
+                failed: Some("src/peers.c:2585"),
+            },
+            wire::SWITCH => Treats {
+                function: "peer_treat_switchmsg",
+                event: event::SWITCH,
+                enter: "src/peers.c:2362",
+                done: Some("src/peers.c:2375"),
+                leave: "src/peers.c:2381",
+                failed: None,
+            },
+            wire::ACK => Treats {
+                function: "peer_treat_ackmsg",
+                event: event::ACK,
+                enter: "src/peers.c:2317",
+                done: None,
+                leave: "src/peers.c:2344",
+                failed: None,
+            },
+            _ => return None,
+        })
+    }
+
+    /// The message has been taken for `table`.
+    fn done(&self, of: Of<'_>, section: &Section, table: &super::TableState) {
+        let Some(at_line) = self.done else {
+            return;
+        };
+        let name = &section.tables[table.at].name;
+        let name = String::from_utf8_lossy(name);
+        let message = match self.event {
+            event::UPDATE => format!(
+                "Update message successfully processed (table={name}, updateid={})",
+                table.last_get
+            ),
+            event::SWITCH => format!("table switch message successfully process (table={name})"),
+            _ => format!("table definition message successfully process (table={name})"),
+        };
+        of.devel(self.event, self.function, at_line, &message);
     }
 }
 
