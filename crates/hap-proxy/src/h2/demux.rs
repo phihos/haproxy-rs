@@ -210,7 +210,7 @@ impl Demux {
             conn.phase = Phase::Settings;
             at = PREFACE.len();
         }
-        if conn.phase == Phase::Settings {
+        if looks && conn.phase == Phase::Settings {
             conn.trace(&h2t::EXPECTING_SETTINGS, None);
         }
         let old_window = conn.peer_window;
