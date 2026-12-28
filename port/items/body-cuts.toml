@@ -1,7 +1,7 @@
 title = "Bodies cut and held as C does: ask for room, read that much, commit"
 status = "ready"
 priority = 3
-depends_on = ["slow-reader-memory", "request-cost-rest"]
+depends_on = ["slow-reader-memory", "request-cost-last"]
 touches = ["crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/stream/transfer/"]
 subsystems = []
 upstream = ["src/mux_h2.c: h2s_make_data() 7739, h2_snd_buf() 8533, h2_nego_ff() 8755, h2_done_ff() 8902", "src/mux_h1.c: h1_fastfwd() 5739", "src/mux_fcgi.c 2193"]
@@ -13,6 +13,7 @@ C has the producer write into the output buffer of the other side's multiplexer,
 3. Slow readers, 3000 of them (`PROXY=1 haterm_memory.py <binary> h1|h2`): C 90 and 127 MB, ours 124 to 131 and 278 to 283 after slow-reader-memory. Answers behind a closed window (40 connections of 100 streams): 78 MB and 201 with 1 kB, 184 and 257 MB with 100 kB.
    An active connection whose server does not answer: 14.4 kB against 5.0 (`idle_memory.py BIN active`). The future of a request has 8.8 kB: the stream 1.7, `forward` 5.6, in it `send_request` and `receive_response` 1.8 each and 1.5 of locals (stream/transfer/request.rs, response.rs); 1.7 kB are left from accepting, 1 kB is the listener's task. HTTP/3 and the HTTP client hold the stream twice still: use `Stream::run_made`.
 4. What a server sees of the back pressure: how many bytes it can send before it blocks.
+5. CPU of HTTP/2, 1.44 times C's instructions: `BTreeMap<u32, H2s>` moves entries (400 a request), the future of a stream is copied.
 CPU per request and per MB must not rise (icount.py, bulk.py). One direction at a time, each its own commit. Before handing in sample_runtime.py with http1-exchange, http2, http3, fastcgi, spoe, filters.
 Finish this area: no further item is planned for it.
 """

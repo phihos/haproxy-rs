@@ -1,8 +1,8 @@
 title = "CPU and memory of QUIC and HTTP/3, second part: from 1.65 times C to 1.2"
 status = "ready"
 priority = 3
-depends_on = ["quic-cpu", "request-cost-last"]
-touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-http/src/h3/", "crates/hap-http/src/message/store.rs", "crates/hap-net/src/udp.rs"]
+depends_on = ["quic-cpu"]
+touches = ["crates/hap-quic/", "crates/hap-proxy/src/quic/", "crates/hap-http/src/h3/", "crates/hap-net/src/udp.rs"]
 subsystems = []
 upstream = ["src/mux_quic.c: qcc_io_send() 3309, qcm_strm_snd_buf() 4652", "src/quic_tx.c: qc_send() 1035, qc_prep_pkts() 663", "src/h3.c: h3_resp_data_send() 3284"]
 vtc = []
@@ -10,7 +10,7 @@ details = """
 Performance is a requirement (rule 5 of docs/ARCHITECTURE.md): the aim is C's figure. After quic-cpu (qcg.py of compare-quic-interop, instructions, ours / C): `return` of 100 bytes 68.0k / 41.2k, through an origin 102k / 60.5k, 1 MB download about 13M / 9.3M; CPU a request with 8 connections 19.1 us / 13.3, with one 40 / 16.7. Handshakes cost less than C's. Counting functions one by one brought 7% in two rounds: look at the shape instead.
 1. How often the connection's task runs for a request and what each run does: count the turns, polls, `wants_to_send`, timers set and datagrams for one request and compare with C's calls of quic_conn_io_cb, qcc_io_cb and qc_send. One turn less is worth more than all allocations. With one connection ours takes 40 us against 17: who sleeps and is woken (see request-cost-last, point 1).
 2. The connection's `select!` with everything registered anew.
-3. Downloads: the copy of a body into the message (Store::push_data, 1.0M a MB) and out of it (0.9M), a frame list for each packet, the slot VecDeque of a message which grows four times.
+3. Downloads: the copy of a body into the message (Store::push_data, 1.0M a MB) and out of it (0.9M), a frame list for each packet. hap-http/src/message/ is request-cost-last's: write down what you need there (the slot VecDeque of a message grows four times a request).
 4. Memory of a stream blocked by flow control: 1 stream 150 kB against 60, 4 streams 780 against 390, 20 streams 1.7 MB against 540 kB (never.py, KINDS=credit): hold no more of a response than C's buffers (qcm_strm_snd_buf). An idle connection 36.0 kB against 31.2.
 No more memory for a connection, no other bytes, order or logs: exchanges.py random, stop.py, cancel.py, interop with loss.
 Finish this area: no further item is planned for it; say what is left between 1.2 and 1.0 and what it would take.

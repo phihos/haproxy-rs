@@ -2,7 +2,7 @@ title = "CPU and latency per request, last part: from 1.36 times C to 1.2"
 status = "ready"
 priority = 2
 depends_on = ["request-cost-rest", "slow-reader-memory"]
-touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-net/src/transport.rs", "crates/hap-proxy/src/server/mod.rs", "crates/hap-proxy/src/h2/", "crates/hap-http/src/message/", "crates/hap-sample/src/", "crates/hap-tls/src/finished.rs", "crates/hap-tls/src/connection.rs", "crates/hap-proxy/src/tls/handshake.rs"]
+touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-net/src/transport.rs", "crates/hap-proxy/src/server/mod.rs", "crates/hap-http/src/message/", "crates/hap-sample/src/", "crates/hap-tls/src/finished.rs", "crates/hap-tls/src/connection.rs", "crates/hap-proxy/src/tls/handshake.rs"]
 subsystems = []
 upstream = ["src/stream.c", "src/htx.c", "src/mux_h1.c", "src/task.c"]
 vtc = []
@@ -11,7 +11,7 @@ Performance is a requirement (rule 5 of docs/ARCHITECTURE.md): the aim is C's fi
 1. Why the same system calls cost ours more: a send to a receiver which sleeps costs 8 to 16 us here, to one which runs 3.4. Ours receives, handles and sends one request after the other, so the server falls asleep between two sends (0.2 to 0.45 times a request, C 0.02): C reads all sockets first and its tasks send then. Tried: `yield_now().await` before `forward_to(server, head, ..)` in stream/transfer/request.rs send_request, arm Sink::H1: 31.9 to 29.7 us with 40 connections, 33.4 to 30.8 with 400, but 51.9 to 54.1 with one. Do it as C does, for requests and responses, without a loss where nothing else is ready (only yield if the thread has other tasks ready). `origin woken` of cpusplit.py shows it. Compare HTTP/2 servers, several threads, and the order of events (timeline.py, sample_runtime.py).
 2. Registered or copied anew per request: `progress.changed.notified()` twice (stream/transfer/response.rs), `state.changed()` (session/mod.rs), three memcpy in forward::forward and two in session::serve, `receive_response` 2.9k by itself, tokio's poll_ready under io::split 1.3k.
 3. New connections: `TCP_INFO` in Transport::drop and at the end of a connection, `getsockname` at server/mod.rs:396 (lazily).
-4. HTTP/2: `BTreeMap<u32, H2s>` moves entries; the future of a stream is copied.
+4. HTTP/2 belongs to body-cuts.
 5. Values longer than 16 bytes are two allocations each: measure with the headers of a real browser first; one buffer per message only if that shows.
 6. Rules: `some_path` (hap-sample/src/fetch/http.rs:286) copies the path for each rule; memory after a reload with 10,000 rules 72 MB against 49.
 7. From tls-cost: `ssl_fc_unique_id` is computed in every handshake, asked for or not (127k of the 1119k instructions of a full one of TLS 1.2; hscost.py BIN --count ir ec-X25519-12-full of compare-tls-handshakes): hap-tls finished.rs and connection.rs, hap-proxy tls/handshake.rs data(). Compute it only where a rule or format of the configuration can ask.
