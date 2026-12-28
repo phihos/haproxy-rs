@@ -38,6 +38,9 @@ use crate::stream::{Outcome, Stream};
 use crate::tcp::{self, handshake};
 use hap_stick::Event;
 
+mod recycled;
+use recycled::recycled;
+
 /// In place of the socket of a session which no listener accepted: that of a
 /// stream of the proxy's own client.
 pub(crate) const NO_LISTENER: usize = usize::MAX;
@@ -601,15 +604,17 @@ pub async fn run(shared: Arc<Shared>, session: Box<Session>, bind: usize, transp
     .await;
 }
 
-/// A future of what only a part of a connection's life needs, written where
-/// it stays: its memory is held that long alone.
-fn boxed_in_place<F: Future>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
-    let slot = Box::new_uninit();
-    Box::into_pin(Box::write(slot, make()))
-}
-
 /// What serves a connection once it is accepted.
 type Served = Pin<Box<dyn Future<Output = ()>>>;
+
+/// What a connection of HTTP/1 keeps from one request to the next, which the
+/// future of each takes along and hands back.
+struct Connection {
+    shared: Arc<Shared>,
+    session: Box<Session>,
+    front: Front,
+    upgrade: Option<Box<Upgrade>>,
+}
 
 /// The stream of TCP which turns into the first one of HTTP/1.
 type Upgrade = (
@@ -762,9 +767,13 @@ async fn accept(
     if let Some(switch) = &upgrade {
         front.reader.buffer.extend_from_slice(&switch.2);
     }
-    Some(Box::pin(requests(
-        shared, session, front, upgrade, mux, options,
-    )))
+    let connection = Connection {
+        shared,
+        session,
+        front,
+        upgrade,
+    };
+    Some(Box::pin(requests(Box::new(connection), mux, options)))
 }
 
 /// The requests of a connection of HTTP/1, one after the other.
@@ -772,31 +781,30 @@ async fn accept(
     clippy::manual_async_fn,
     reason = "an `async fn` would hold each of them twice"
 )]
-fn requests(
-    shared: Arc<Shared>,
-    mut session: Box<Session>,
-    mut front: Front,
-    mut upgrade: Option<Box<Upgrade>>,
-    mux: Mux,
-    mut options: Options,
-) -> impl Future<Output = ()> {
+fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl Future<Output = ()> {
     // What it takes along is used where it is, not moved once more.
     async move {
         let mut first = true;
         // Whether the soft stop had begun as the last response was done.
-        let mut stopped = shared.stopping();
+        let mut stopped = conn.shared.stopping();
         loop {
+            let Connection {
+                shared,
+                session,
+                front,
+                upgrade,
+            } = &mut *conn;
             // Each request is read with the checks as they are when it is.
-            harden(&shared, &mut options, &session);
+            harden(shared, &mut options, session);
             front.reset(Parser::request(options));
             front.reader.read_at_most(shared.head_read_limit());
             let give_up = upgrade.as_ref().and_then(|switch| switch.1);
             // What a TCP stream turned into this one had chosen already.
             let upgraded = upgrade.as_ref().and_then(|switch| switch.3);
             let request = read_request(
-                &shared,
-                &mut front,
-                &mut session,
+                shared,
+                front,
+                session,
                 (first, upgraded),
                 mux,
                 give_up,
@@ -809,7 +817,7 @@ fn requests(
                 Request::Gone => break,
                 Request::Preface => {
                     let received = std::mem::take(&mut front.reader.buffer);
-                    count_mux(&shared, &session, 2);
+                    count_mux(shared, session, 2);
                     // The stream of the switch makes way, and as its HTTP/1
                     // stream is destroyed the session's times start again
                     // (`h1s_destroy`).
@@ -820,6 +828,12 @@ fn requests(
                         session.handshake = 0;
                         session.idle = None;
                     }
+                    let Connection {
+                        shared,
+                        session,
+                        front,
+                        ..
+                    } = *conn;
                     let mut transport = front.into_transport();
                     // The connection is HTTP/1's no longer.
                     transport.set_meter(None);
@@ -864,7 +878,7 @@ fn requests(
                         } else {
                             (status, termination)
                         };
-                    log::session_error(&shared, &mut session, status, termination, received);
+                    log::session_error(shared, session, status, termination, received);
                     if refused_by_parser {
                         // Only now: the line above does not see it in the table.
                         session.counters.count(Event::Glitches(1), shared.clock);
@@ -873,86 +887,14 @@ fn requests(
                 }
             };
             // All a request needs is made with it and goes with its response.
-            let request = (&mut front, &mut session, &mut upgrade);
-            let outcome = boxed_in_place(|| async {
-                let (front, session, upgrade) = request;
-                front.close_with(shared.clone(), session.frontend);
-                if shared.proxies[session.frontend]
-                    .options
-                    .on
-                    .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
-                {
-                    front.adjust_case(shared.case_map.clone());
-                }
-                let options = &shared.proxies[session.frontend].options;
-                front.exchange.modes =
-                    client_modes(&shared.proxies[session.frontend], &shared.global);
-                front.ignore_close = options.off.contains(Flags::ABORTONCLOSE);
-                front.no_delay = options.on.contains(Flags::HTTP_NO_DELAY);
-                if options.on.contains(Flags::HTTP_DROP_RESPONSE_TRAILERS) {
-                    front.drop_trailers();
-                }
-                if let Some(line) = message.request_line() {
-                    front.exchange.client_request(
-                        line.method,
-                        front.parser.flags(),
-                        shared.closes(session.frontend),
-                    );
-                }
-                front.glitched(front.head_glitched);
-                if front.parser.is_done() && !front.reader.buffer.is_empty() {
-                    front.exchange.early_data();
-                }
-                // The stream which was upgraded keeps what it had, its number too.
-                let unused = AtomicU32::new(0);
-                let numbers = match upgrade {
-                    Some(_) => &unused,
-                    None => &shared.logs.requests,
-                };
-                let mut stream = Stream::numbered(shared.clone(), session, message, first, numbers);
-                if let Some(switch) = upgrade.take() {
-                    let (
-                        pending,
-                        _,
-                        _,
-                        backend,
-                        vars,
-                        message_vars,
-                        record,
-                        captured,
-                        counters,
-                        listing,
-                    ) = *switch;
-                    pending.taken_over();
-                    // The same stream, which `show sess` knows already.
-                    stream.listing = listing;
-                    stream.upgraded(backend, vars, message_vars, record, captured, counters);
-                }
-                // A connection in error gives its stream up before anything is
-                // looked at.
-                if front.is_broken() {
-                    stream.broken_by_client(front.holds_request());
-                } else if let Some(complete) = front.left_already().await {
-                    stream.abandoned_by_client(complete);
-                }
-                let outcome = stream.run(front).await;
-                stopped = front.stopped;
-                front.counted = None;
-                // `h1_report_glitch`
-                if let Some(refused) = front.refused_body.take() {
-                    let backend = front.backend;
-                    capture_body(&shared, session, (first, backend), *refused);
-                    // The connection has counted it as it was refused.
-                    session.counters.count(Event::Glitches(1), shared.clock);
-                }
-                outcome
-            })
-            .await;
+            let (served, outcome) = recycled(|| serve_request(conn, message, first)).await;
+            conn = served;
+            stopped = conn.front.stopped;
             match outcome {
                 Outcome::KeepAlive => {}
                 Outcome::Close => break,
                 Outcome::Drop(ttl) => {
-                    front.into_transport().silent_drop(ttl);
+                    conn.front.into_transport().silent_drop(ttl);
                     return;
                 }
             }
@@ -964,6 +906,7 @@ fn requests(
             if RESUMED.get().elapsed() >= LONG_HELD {
                 tokio::task::yield_now().await;
             }
+            let session = &mut conn.session;
             session.accepted = now();
             session.accepted_at = Instant::now();
             session.handshake = 0;
@@ -975,6 +918,84 @@ fn requests(
         // What the client has sent and nobody has read stays where it is, so that
         // the close resets the connection, and what is still to be sent is lost
         // (C: h1_shutw_conn, no `CO_FL_WANT_DRAIN`).
-        let _ = front.writer.shutdown().await;
+        let _ = conn.front.writer.shutdown().await;
+    }
+}
+
+/// Serves the request whose head is `message`, and hands the connection back.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "an `async fn` would hold each of them twice"
+)]
+fn serve_request(
+    mut conn: Box<Connection>,
+    message: Message,
+    first: bool,
+) -> impl Future<Output = (Box<Connection>, Outcome)> {
+    async move {
+        let Connection {
+            shared,
+            session,
+            front,
+            upgrade,
+        } = &mut *conn;
+        front.close_with(shared.clone(), session.frontend);
+        if shared.proxies[session.frontend]
+            .options
+            .on
+            .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
+        {
+            front.adjust_case(shared.case_map.clone());
+        }
+        let options = &shared.proxies[session.frontend].options;
+        front.exchange.modes = client_modes(&shared.proxies[session.frontend], &shared.global);
+        front.ignore_close = options.off.contains(Flags::ABORTONCLOSE);
+        front.no_delay = options.on.contains(Flags::HTTP_NO_DELAY);
+        if options.on.contains(Flags::HTTP_DROP_RESPONSE_TRAILERS) {
+            front.drop_trailers();
+        }
+        if let Some(line) = message.request_line() {
+            front.exchange.client_request(
+                line.method,
+                front.parser.flags(),
+                shared.closes(session.frontend),
+            );
+        }
+        front.glitched(front.head_glitched);
+        if front.parser.is_done() && !front.reader.buffer.is_empty() {
+            front.exchange.early_data();
+        }
+        // The stream which was upgraded keeps what it had, its number too.
+        let unused = AtomicU32::new(0);
+        let numbers = match upgrade {
+            Some(_) => &unused,
+            None => &shared.logs.requests,
+        };
+        let mut stream = Stream::numbered(shared.clone(), session, message, first, numbers);
+        if let Some(switch) = upgrade.take() {
+            let (pending, _, _, backend, vars, message_vars, record, captured, counters, listing) =
+                *switch;
+            pending.taken_over();
+            // The same stream, which `show sess` knows already.
+            stream.listing = listing;
+            stream.upgraded(backend, vars, message_vars, record, captured, counters);
+        }
+        // A connection in error gives its stream up before anything is
+        // looked at.
+        if front.is_broken() {
+            stream.broken_by_client(front.holds_request());
+        } else if let Some(complete) = front.left_already().await {
+            stream.abandoned_by_client(complete);
+        }
+        let outcome = stream.run(front).await;
+        front.counted = None;
+        // `h1_report_glitch`
+        if let Some(refused) = front.refused_body.take() {
+            let backend = front.backend;
+            capture_body(&shared, session, (first, backend), *refused);
+            // The connection has counted it as it was refused.
+            session.counters.count(Event::Glitches(1), shared.clock);
+        }
+        (conn, outcome)
     }
 }

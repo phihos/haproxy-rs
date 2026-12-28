@@ -4,11 +4,11 @@
 use crate::h1::{Glitched, spare};
 use std::future::{Future, poll_fn};
 use std::io;
-use std::pin::pin;
-use std::task::Poll;
+use std::pin::{Pin, pin};
+use std::task::{Poll, ready};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::task::yield_now;
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -215,6 +215,12 @@ pub(crate) async fn read_lent<R: AsyncRead + Unpin>(
 ) -> io::Result<usize> {
     poll_fn(|context| {
         if buffer.capacity() == 0 {
+            // A read of nothing says whether there may be something to read
+            // (`Transport`): a look which finds nothing gets no buffer out.
+            let mut none = ReadBuf::new(&mut []);
+            if let Err(error) = ready!(Pin::new(&mut *io).poll_read(context, &mut none)) {
+                return Poll::Ready(Err(error));
+            }
             *buffer = spare::take(spare::Use::Read);
         }
         if buffer.is_empty() && buffer.capacity() < room {

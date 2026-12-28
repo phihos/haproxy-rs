@@ -699,7 +699,13 @@ impl AsyncRead for Transport {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        // A read of nothing asks whether there may be something to read, which
+        // the runtime knows without asking the system. What TLS holds, or the
+        // first read, is found by reading alone.
         if buf.remaining() == 0 {
+            if self.tls.is_none() && !self.fresh {
+                ready!(self.io.poll_read_ready(cx))?.retain_ready();
+            }
             return Poll::Ready(Ok(()));
         }
         let this = &mut *self;
