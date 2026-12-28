@@ -15,7 +15,9 @@ frontend f
   bind quic4@127.0.0.1:{base} ssl crt {CRT} alpn h3 allow-0rtt
   http-request return status 200 content-type text/plain lf-string "%[req.body_size]\\n"
 """)
-open(w + "/c", "w").write(f"""{G}{D}  log-format "C %ST %B %tsc %rc %[bc_reused]"
+# The connecting side waits longer than the serving side keeps a connection: with equal limits, which of the two
+# acts first is a race, and the statuses say which won.
+open(w + "/c", "w").write(f"""{G}{D.replace("timeout server 5s", "timeout server 9s")}  log-format "C %ST %B %tsc %rc %[bc_reused]"
 frontend g
   bind 127.0.0.1:{base + 2}
   default_backend b
