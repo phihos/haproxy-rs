@@ -101,6 +101,8 @@ pub enum Note<'a> {
     },
     /// The peer's transport parameters have been read.
     PeerParameters(&'a TransportParameters),
+    /// The connection is to be closed with a TLS alert.
+    AlertSet,
     /// TLS has an alert for the peer.
     TlsAlert {
         alert: u8,

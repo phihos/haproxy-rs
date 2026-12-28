@@ -536,6 +536,11 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 let at = "src/quic_tp.c:840";
                 write(shared, ids, level::PROTO, TRANSP_PARAMS, at, &text);
             }
+            Note::AlertSet => {
+                let text = format!("Alert set{}", start());
+                let at = "src/quic_conn.c:265";
+                write(shared, ids, level::STATE, SSLALERT, at, &text);
+            }
             Note::TlsAlert { alert, state } => {
                 let el = match state {
                     State::Initial => 'I',

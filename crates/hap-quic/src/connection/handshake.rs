@@ -33,6 +33,7 @@ use super::watch::Failure;
 impl<S: Streams, H: Host> Connection<S, H> {
     fn alert(&mut self, alert: u8) {
         self.close(ConnectionError::tls(alert));
+        self.tell(super::watch::Note::AlertSet);
     }
 
     /// Gives TLS what has arrived in order and takes what it has to send
@@ -84,10 +85,13 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if let Some(alert) = failed {
             self.take_tls_output();
             let alert = alert.map_or(INTERNAL_ERROR_ALERT, u8::from);
-            self.tell(Note::TlsAlert {
-                alert,
-                state: self.state,
-            });
+            // That no protocol is shared is found by a callback of C's own.
+            if alert != NO_APPLICATION_PROTOCOL {
+                self.tell(Note::TlsAlert {
+                    alert,
+                    state: self.state,
+                });
+            }
             self.alert(alert);
         }
     }
