@@ -383,6 +383,10 @@ pub struct Socket {
 }
 
 impl Socket {
+    pub(crate) fn max_connections(&self) -> u32 {
+        self.max_connections
+    }
+
     /// Its place in [`Shared::listeners`].
     pub(crate) fn place(&self) -> usize {
         self.at

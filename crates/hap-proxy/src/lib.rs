@@ -932,10 +932,18 @@ impl Booting {
             } else if let Some((place, name, wanted)) = reverse_of(&shared, owner)
                 && let Owner::Frontend { proxy, bind } = owner
             {
-                let of = (proxy, bind);
-                let to = (place, name);
-                let listener = rhttp::Listener::new(socket, of, to, wanted, load.clone());
-                shared.reverse.push(Arc::new(listener));
+                let line = &shared.proxies[proxy].binds[bind];
+                let limit = socket.max_connections();
+                let mut counted = Some(listener.connections.clone());
+                // C has a listener for each thread group, each with its own
+                // `nbconn` connections.
+                for accepting in rhttp::placements(line, &shared.global, &threads) {
+                    let held = counted.take().unwrap_or_default();
+                    let socket = Socket::new(owner, at, held, limit, accepting);
+                    let (of, to) = ((proxy, bind), (place, name.clone()));
+                    let listener = rhttp::Listener::new(socket, of, to, wanted, load.clone());
+                    shared.reverse.push(Arc::new(listener));
+                }
             }
         }
         shared.logs.detach();

@@ -65,5 +65,5 @@ mod listen;
 mod target;
 
 pub(crate) use attach::{Attach, attach_srv, attached};
-pub(crate) use listen::{Listener, Load, start};
+pub(crate) use listen::{Listener, Load, placements, start};
 pub use target::target;

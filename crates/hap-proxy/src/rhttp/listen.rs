@@ -9,6 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use parking_lot::Mutex;
+use hap_config::global::Global;
+use hap_config::bind::{BindLine, Member, line_listeners};
+use hap_core::addr::Protocol;
 use tokio::sync::mpsc;
 use tokio::task::spawn_local;
 use tokio::time::{Duration, Instant, sleep, sleep_until, timeout};
@@ -110,6 +113,40 @@ impl Listener {
     fn stopped(&self, shared: &Shared) -> bool {
         shared.stops_proxies() || shared.states[self.proxy].status() == Status::Stopped
     }
+}
+
+/// The threads of each listener C makes of a `bind rhttp@` line, one for each
+/// thread group of its `thread` set.
+///
+/// C's first task for the listener of the group from 0 `g` is on a thread
+/// counted from the base of group `g + 1`, past the last one being thread 0 on
+/// (`rhttp_bind_listener` indexes `ha_tgroup_info` with the number from 1), and
+/// the connections stay among the threads of the group where that lands.
+pub(crate) fn placements(
+    line: &BindLine,
+    global: &Global,
+    threads: &[ThreadInfo],
+) -> Vec<Arc<[bool]>> {
+    let groups = &global.thread_groups;
+    let of = |member: Member| {
+        let base = groups.get(member.group + 1).map_or(0, |g| g.base);
+        let first = (base + member.mask.trailing_zeros()) as usize;
+        let home = threads.get(first).map_or(0, |t| t.group);
+        let home = groups.get(home).map_or((0, 64), |g| (g.base, g.count));
+        let within = member.mask & u64::MAX >> (64 - home.1.clamp(1, 64));
+        let may = |t: &ThreadInfo| match within.count_ones() {
+            0 | 1 => t.index == first,
+            _ => t
+                .index
+                .checked_sub(home.0 as usize)
+                .is_some_and(|n| n < 64 && within & (1 << n) != 0),
+        };
+        threads.iter().map(may).collect()
+    };
+    line_listeners(line, Protocol::Rhttp, global)
+        .into_iter()
+        .map(of)
+        .collect()
 }
 
 /// Starts what `thread` has to do for `listener`.
