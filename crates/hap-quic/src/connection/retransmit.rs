@@ -128,6 +128,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
             initial_keys: self.initial.is_some(),
             handshake_keys: self.handshake.is_some(),
         };
+        let view = self.watch.is_some().then(|| self.recovery.timer_view());
+        if let Some(view) = view {
+            self.tell(super::watch::Note::TimerFired { view, now: now.ms });
+        }
         let mut owner = Frames {
             spaces: &mut self.spaces,
             streams: &mut self.streams,
@@ -135,6 +139,22 @@ impl<S: Streams, H: Host> Connection<S, H> {
             watch: self.watch.clone(),
         };
         let outcome = self.recovery.on_timeout(now, probing, &mut owner);
+        if let Some(view) = view {
+            let probe = match outcome {
+                Ok(Timeout::Probe {
+                    initial,
+                    handshake,
+                    application,
+                }) => [initial, handshake, application],
+                _ => [false; 3],
+            };
+            let space = view.loss.or(view.probe);
+            self.tell(super::watch::Note::TimerServed {
+                space,
+                probes: space.map_or(0, |s| self.recovery.probes(s)),
+                probe,
+            });
+        }
         self.tell_timer(now.ms);
         match outcome {
             Ok(Timeout::Probe {
@@ -190,6 +210,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
     /// Sends the probes the timer asked for (`qc_dgrams_retransmit()`).
     pub(super) fn retransmit_probes(&mut self, now: Time, out: &mut Vec<Vec<u8>>) {
         let [initial, handshake, application] = std::mem::take(&mut self.probe_needed);
+        if initial || handshake || application {
+            self.tell(super::watch::Note::Retransmitting);
+        }
         if initial && !self.discarded(Space::Initial) {
             for _ in 0..2 {
                 let [ours, theirs] = self.handshake_copies();
@@ -206,17 +229,20 @@ impl<S: Streams, H: Host> Connection<S, H> {
                     break;
                 }
             }
+            self.tell(super::watch::Note::Probed(Space::Initial));
         } else if handshake && !self.discarded(Space::Handshake) {
             self.recovery.set_probes(Space::Handshake, 0);
             for _ in 0..2 {
                 let [frames, _] = self.copies(Space::Handshake, 1);
                 self.send_probe(Space::Handshake, frames, now, out);
             }
+            self.tell(super::watch::Note::Probed(Space::Handshake));
         } else if application && !self.discarded(Space::Application) {
             self.recovery.set_probes(Space::Application, 0);
             let [first, second] = self.copies(Space::Application, 2);
             self.send_probe(Space::Application, first, now, out);
             self.send_probe(Space::Application, second, now, out);
+            self.tell(super::watch::Note::Probed(Space::Application));
         }
     }
 
@@ -226,9 +252,28 @@ impl<S: Streams, H: Host> Connection<S, H> {
             .then(|| self.may_send())
             .flatten();
         let streams = &self.streams;
+        let path = self.watch.is_some().then(|| {
+            let in_flight = |&s| self.recovery.bytes_in_flight(s);
+            (
+                self.recovery.pto_count(),
+                self.recovery.cwnd(),
+                Space::ALL.iter().map(in_flight).sum(),
+            )
+        });
         let packets = self
             .recovery
             .probe_packets(space, datagrams, may_send, |c| unacked(streams, c));
+        if let (Some(watch), Some((probes, window, in_flight))) = (&self.watch, path) {
+            for packet in &packets {
+                watch(super::watch::Note::Duplicating {
+                    space,
+                    number: packet.pn,
+                    probes,
+                    window,
+                    in_flight,
+                });
+            }
+        }
         let mut copies = packets.iter().map(|p| copy(&p.frames));
         [
             copies.next().unwrap_or_default(),

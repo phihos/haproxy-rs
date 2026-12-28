@@ -75,6 +75,8 @@ pub enum Note<'a> {
         in_flight: u64,
         space_in_flight: u64,
         probing: u32,
+        /// An ACK is owed in the space.
+        ack_due: bool,
     },
     /// The idle timer is about to be set anew: for `after` ms, three probe
     /// timeouts of `probe` ms or more.
@@ -118,6 +120,30 @@ pub enum Note<'a> {
     /// A datagram came from another address than the connection's: it is
     /// taken, or `refused` for one of the two reasons.
     Migration(Option<MigrationRefused>),
+    /// The loss detection timer has expired (`qc_process_timer()`).
+    TimerFired {
+        view: TimerView,
+        now: u32,
+    },
+    /// ... and this is what it asks for: the probes of the spaces in
+    /// `probe`, for the sake of `space`, which has `probes` of them.
+    TimerServed {
+        space: Option<Space>,
+        probes: u32,
+        probe: [bool; 3],
+    },
+    /// The probes the timer asked for are about to be built.
+    Retransmitting,
+    /// ... and those of `space` have left.
+    Probed(Space),
+    /// The frames of the packet `number` are taken for a probe.
+    Duplicating {
+        space: Space,
+        number: u64,
+        probes: u32,
+        window: u64,
+        in_flight: u64,
+    },
     /// The connection is to be closed with a TLS alert.
     AlertSet,
     /// TLS has an alert for the peer.

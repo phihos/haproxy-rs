@@ -45,6 +45,7 @@ const TRMHP: u64 = 1 << 20;
 const SSLALERT: u64 = 1 << 27;
 const RCV: u64 = 1 << 48;
 const STIMER: u64 = 1 << 33;
+const PTIMER: u64 = 1 << 34;
 const SPTO: u64 = 1 << 35;
 
 /// The packet whose protection came off last, and what the path was like
@@ -147,6 +148,25 @@ fn refusal(why: Failure) -> (u64, &'static str, &'static str) {
 #[inline]
 pub(crate) fn on(shared: &Shared) -> bool {
     shared.logs.trace.on(SOURCE)
+}
+
+/// What `quic_loss_pktns()` and `quic_pto_pktns()` say when the timer has
+/// expired.
+fn timer_spaces(shared: &Shared, ids: Ids, start: &str, view: &TimerView, now: u32) {
+    for space in 0..3 {
+        let s = &view.spaces[space];
+        if s.in_flight == 0 {
+            continue;
+        }
+        let tole = s.last_eliciting.wrapping_sub(now) as i32;
+        let text = format!(
+            "TX loss pktns{start} pktns={} pp={} if={} tole={tole}ms",
+            ['I', 'H', 'A'][space],
+            s.probes,
+            s.in_flight
+        );
+        write(shared, ids, level::PROTO, SPTO, "src/quic_loss.c:65", &text);
+    }
 }
 
 /// What `qc_set_timer()`, `quic_loss_pktns()` and `quic_pto_pktns()` say.
@@ -592,6 +612,7 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 in_flight,
                 space_in_flight,
                 probing,
+                ack_due,
             } => {
                 last.path.set((probes, window, in_flight));
                 let el = match space {
@@ -599,6 +620,18 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                     Space::Handshake => 'H',
                     Space::Application => 'A',
                 };
+                // C's flags of the space and the offset of what has arrived
+                // of CRYPTO data are not there.
+                let text = format!(
+                    "TX prep pkts{} qel={el} flags=0x0 state={} ack?{} pto_count={probes} \
+                     cwnd={window} ppif={in_flight} pif={in_flight} if={space_in_flight} \
+                     pp={probing}",
+                    start(),
+                    state_name(state.get(), back),
+                    u8::from(ack_due)
+                );
+                let at = "src/quic_tx.c:722";
+                write(shared, ids, level::PROTO, PHPKTS, at, &text);
                 let text = format!(
                     "TX pkt build{} qel={el} flags=0x0 pto_count={probes} cwnd={window} \
                      ppif={in_flight} pif={in_flight} if={space_in_flight} pp={probing}",
@@ -636,6 +669,130 @@ pub(crate) fn watch(shared: &Arc<Shared>, ids: Ids, facts: Rc<Facts>, back: bool
                 };
                 let text = format!("{what}{}", start());
                 write(shared, ids, level, LPKT, at, &text);
+                if refused.is_some() {
+                    let text = format!(
+                        "error during connection migration, datagram dropped{}",
+                        start()
+                    );
+                    let at = "src/quic_rx.c:2699";
+                    write(shared, ids, level::ERROR, LPKT, at, &text);
+                }
+            }
+            Note::TimerFired { view, now } => {
+                let ifae = view.ifae_packets;
+                let text = format!("process timer{} ifae_pkts={ifae}", start());
+                write(
+                    shared,
+                    ids,
+                    level::PROTO,
+                    PTIMER,
+                    "src/quic_conn.c:996",
+                    &text,
+                );
+                timer_spaces(shared, ids, &start(), &view, now);
+            }
+            Note::TimerServed {
+                space,
+                probes,
+                probe,
+            } => {
+                let start = start();
+                let state_line = |at, what: &str| {
+                    let text = format!("{what}{start}");
+                    write(shared, ids, level::STATE, TXPKT, at, &text);
+                };
+                let initial = "needs to probe Initial packet number space";
+                let handshake = "needs to probe Handshake packet number space";
+                let one_rtt = "needs to probe 01RTT packet number space";
+                // The space which is due comes first.
+                if space == Some(Space::Handshake) {
+                    if probe[1] {
+                        state_line("src/quic_conn.c:1041", handshake);
+                    }
+                    if probe[0] {
+                        state_line("src/quic_conn.c:1047", initial);
+                    }
+                } else {
+                    if probe[0] {
+                        state_line("src/quic_conn.c:1029", initial);
+                    }
+                    if probe[1] {
+                        state_line("src/quic_conn.c:1037", handshake);
+                    }
+                }
+                if probe[2] {
+                    state_line("src/quic_conn.c:1058", one_rtt);
+                }
+                let mut text = format!("process timer{start}");
+                if let Some(space) = space {
+                    let letter = ['I', 'H', 'A'][space as usize];
+                    let _ = write!(text, " pktns={letter} pp={probes}");
+                }
+                write(
+                    shared,
+                    ids,
+                    level::PROTO,
+                    PTIMER,
+                    "src/quic_conn.c:1075",
+                    &text,
+                );
+            }
+            Note::Retransmitting => {
+                let text = format!("retransmission needed{}", start());
+                write(
+                    shared,
+                    ids,
+                    level::STATE,
+                    IO_CB,
+                    "src/quic_conn.c:591",
+                    &text,
+                );
+            }
+            Note::Probed(space) => {
+                let (name, at) = match space {
+                    Space::Initial => ("Initial", "src/quic_tx.c:1214"),
+                    Space::Handshake => ("Handshake", "src/quic_tx.c:1240"),
+                    Space::Application => ("01RTT", "src/quic_tx.c:1273"),
+                };
+                let text = format!(
+                    "no more need to probe {name} packet number space{}",
+                    start()
+                );
+                write(shared, ids, level::STATE, TXPKT, at, &text);
+            }
+            Note::Duplicating {
+                space,
+                number,
+                probes,
+                window,
+                in_flight,
+            } => {
+                // Initial and Handshake packets are taken by the other of
+                // the two functions, whose lines say less.
+                let letter = ['I', 'H', 'A'][space as usize];
+                let one_rtt = space == Space::Application;
+                let (at, text) = if one_rtt {
+                    let text = format!("qc_prep_fast_retrans(): --> pn={number} (0 0 0)");
+                    ("src/quic_retransmit.c:165", text)
+                } else {
+                    let text = format!("qc_prep_hdshk_fast_retrans(): --> pn={number} (0 0)");
+                    ("src/quic_retransmit.c:224", text)
+                };
+                write(shared, ids, level::PROTO, SPPKTS, at, &text);
+                if one_rtt {
+                    // What the packet held is not said.
+                    let text = format!(
+                        "duplicating packet{} pto_count={probes} cwnd={window} ppif={in_flight} \
+                         pif={in_flight} pn={number}({letter})",
+                        start()
+                    );
+                    let at = "src/quic_retransmit.c:188";
+                    write(shared, ids, level::PROTO, SPPKTS, at, &text);
+                } else {
+                    let text = format!("duplicating packet{} {number}", start());
+                    let at = "src/quic_retransmit.c:267";
+                    write(shared, ids, level::PROTO, PRSAFRM, at, &text);
+                }
             }
             Note::SetTimer { view, listed, now } => {
                 let before = expire.replace(view.timer);
