@@ -119,6 +119,7 @@ implements them, and collected in one explicit function per registry. No linker 
 | event loop | `tokio` (`rt`, `net`, `time`, `io-util`, `sync`, `macros`) | current-thread mode suits the thread model |
 | sockets, syscalls | `socket2`, `nix`, `libc` | options std lacks: fd passing, fork, namespaces, splice |
 | TLS | `rustls` with `rustls-graviola` | the only maintained TLS stack here without C; `ring` and `aws-lc-rs` build C |
+| ML-KEM of 512 and 1024 bits | `ml-kem` (RustCrypto) | graviola has only the one of 768; no independent audit of it is published |
 | X.509 | `x509-parser` without `verify`, `rustls-pki-types` | certificate samples, SNI from CN and SAN |
 | stripped binaries | `lzma-rust2` | decompresses `.gnu_debugdata` when a trace is written; pure Rust, maintained. `scripts/minidebug.sh` adds the section to a release binary, as C's `scripts/minidbg.sh` does |
 | hashes, MACs, ciphers in converters | RustCrypto (`sha1`, `sha2`, `md-5`, `hmac`, `aes-gcm`, ...) | pure Rust |
