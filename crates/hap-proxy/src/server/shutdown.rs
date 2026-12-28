@@ -3,17 +3,19 @@
 //! shutdown-backup-sessions` and the statistics page.
 //! C: server.c: srv_shutdown_streams
 
+use std::future::Future;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Weak};
+use std::task::{Context, Poll, Waker};
 
 use parking_lot::Mutex;
-use tokio::sync::Notify;
 
 /// What tells one stream to end.
 #[derive(Debug, Default)]
 pub struct Kill {
     cause: AtomicU8,
-    told: Notify,
+    /// The task which waits for a cause.
+    waiting: Mutex<Option<Waker>>,
     calls: AtomicU32,
     /// What `set-nice` set, plus [`NICE_SET`]; 0 while no rule has.
     nice: AtomicU32,
@@ -50,26 +52,39 @@ impl Kill {
     /// Has the stream end with this cause.
     pub fn end(&self, cause: u8) {
         self.cause.store(cause, Ordering::Release);
-        self.told.notify_one();
+        if let Some(waiting) = self.waiting.lock().take() {
+            waiting.wake();
+        }
     }
 
     /// Completes with the cause of the termination state: `D` or `U`, and `K`
     /// for a command and for the hard stop, which ends every stream.
+    ///
+    /// Only the task which asked last is woken: a stream is waited for by its
+    /// own task alone.
     pub async fn told(&self) -> u8 {
-        tokio::select! {
-            cause = self.marked() => cause,
-            () = crate::runtime::hard_stopped() => b'K',
-        }
+        let mut hard = std::pin::pin!(crate::runtime::hard_stopped());
+        std::future::poll_fn(|cx| match self.poll_cause(cx) {
+            Poll::Ready(cause) => Poll::Ready(cause),
+            Poll::Pending => hard.as_mut().poll(cx).map(|()| b'K'),
+        })
+        .await
     }
 
-    async fn marked(&self) -> u8 {
-        loop {
-            let cause = self.cause.load(Ordering::Acquire);
-            if cause != 0 {
-                return cause;
+    fn poll_cause(&self, cx: &mut Context<'_>) -> Poll<u8> {
+        let mut cause = self.cause.load(Ordering::Acquire);
+        if cause == 0 {
+            let mut waiting = self.waiting.lock();
+            if !waiting.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+                *waiting = Some(cx.waker().clone());
             }
-            // A permit is kept, so nothing is lost between the two.
-            self.told.notified().await;
+            // [`Kill::end`] takes the lock after it has stored the cause.
+            cause = self.cause.load(Ordering::Acquire);
+        }
+        if cause == 0 {
+            Poll::Pending
+        } else {
+            Poll::Ready(cause)
         }
     }
 }

@@ -11,16 +11,18 @@ mod shared;
 pub mod shm_stats;
 mod signals;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::future::Future;
 use std::io::PipeReader;
-use std::rc::Rc;
+use std::marker::PhantomData;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use hap_net::Receiver;
 use nix::fcntl::{FcntlArg, fcntl};
-use tokio::sync::Notify;
 use tokio::task::spawn_local;
 
 pub(crate) use shared::NO_CONNECTION;
@@ -46,28 +48,84 @@ pub enum State {
     HardStop,
 }
 
+/// Whether the calling thread was told to stop hard, and who waits for that.
+/// Every stream does, so a place costs no allocation and no lock.
+#[derive(Default)]
+struct HardStop {
+    stopped: bool,
+    waiting: Vec<Option<Waker>>,
+    free: Vec<usize>,
+}
+
 /// Completes once the calling thread is told to stop hard, when every stream
 /// of it is to end.
-pub(crate) async fn hard_stopped() {
-    let (stopped, told) = HARD_STOP.with(|(stopped, told)| (stopped.clone(), told.clone()));
-    loop {
-        let told = told.notified();
-        if stopped.get() {
+pub(crate) fn hard_stopped() -> HardStopped {
+    HardStopped {
+        place: None,
+        of_its_thread: PhantomData,
+    }
+}
+
+/// See [`hard_stopped`].
+pub(crate) struct HardStopped {
+    place: Option<usize>,
+    /// The place is one of the thread which first polled it.
+    of_its_thread: PhantomData<*const ()>,
+}
+
+impl Future for HardStopped {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        HARD_STOP.with_borrow_mut(|stop| {
+            if stop.stopped {
+                return Poll::Ready(());
+            }
+            let place = match self.place {
+                Some(place) => place,
+                None => {
+                    let place = stop.free.pop().unwrap_or_else(|| {
+                        stop.waiting.push(None);
+                        stop.waiting.len() - 1
+                    });
+                    self.place = Some(place);
+                    place
+                }
+            };
+            let waker = &mut stop.waiting[place];
+            if !waker.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
+                *waker = Some(cx.waker().clone());
+            }
+            Poll::Pending
+        })
+    }
+}
+
+impl Drop for HardStopped {
+    fn drop(&mut self) {
+        let Some(place) = self.place else {
             return;
-        }
-        told.await;
+        };
+        // The list goes before the last tasks of an ending thread do.
+        let _ = HARD_STOP.try_with(|stop| {
+            let mut stop = stop.borrow_mut();
+            stop.waiting[place] = None;
+            stop.free.push(place);
+        });
     }
 }
 
 fn stop_hard() {
-    HARD_STOP.with(|(stopped, told)| {
-        stopped.set(true);
-        told.notify_waiters();
+    // Woken outside the borrow: a waker may run what drops a waiter.
+    let waiting: Vec<Waker> = HARD_STOP.with_borrow_mut(|stop| {
+        stop.stopped = true;
+        stop.waiting.iter().flatten().cloned().collect()
     });
+    waiting.into_iter().for_each(Waker::wake);
 }
 
 thread_local! {
-    static HARD_STOP: (Rc<Cell<bool>>, Rc<Notify>) = Default::default();
+    static HARD_STOP: RefCell<HardStop> = Default::default();
     static SEED: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
     static CURRENT: Cell<ThreadInfo> = const { Cell::new(ThreadInfo { index: 0, group: 0 }) };
 }
