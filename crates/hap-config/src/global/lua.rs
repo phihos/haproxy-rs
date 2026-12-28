@@ -502,11 +502,8 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
     context.global.tls.store = store;
     let (replaced, locked) = done.unwrap_or_default();
     context.global.tls.locked |= locked;
-    take_replaced(
-        &mut context.proxies.list,
-        &context.global.tls.store,
-        &replaced,
-    );
+    let (proxies, store) = (&mut context.proxies.list, &context.global.tls.store);
+    let unsignable = take_replaced(proxies, store, &replaced);
     changes.apply(context.proxies);
     context.proxies.sample.keywords = Arc::new(states.keywords().clone());
     let names = states.filter_names();
@@ -518,22 +515,29 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
         })
         .collect();
     loaded.map_err(|LoadError::Message(message)| alert(&[&message]))?;
+    if unsignable {
+        context.not_served(b"bind crt with a key that rustls cannot sign with");
+    }
     Ok(())
 }
 
 /// Gives the `bind` lines read so far what a script has put in place of
-/// their certificates.
-fn take_replaced(proxies: &mut [Proxy], store: &Store, replaced: &[Vec<u8>]) {
+/// their certificates. Says whether one of them now has a key no handshake
+/// could be signed with.
+fn take_replaced(proxies: &mut [Proxy], store: &Store, replaced: &[Vec<u8>]) -> bool {
+    let mut unsignable = false;
     if replaced.is_empty() {
-        return;
+        return unsignable;
     }
     let binds = proxies.iter_mut().flat_map(|p| &mut p.binds);
     for instance in binds.flat_map(|bind| &mut bind.tls.instances) {
         if replaced.contains(&instance.entry.path) {
             let data = store.certificate(&instance.entry.path).cloned();
+            unsignable |= data.as_ref().is_some_and(|d| !d.key.can_sign());
             Arc::make_mut(&mut instance.entry).certificate = data;
         }
     }
+    unsignable
 }
 
 fn words(statement: &Statement) -> Vec<Vec<u8>> {
