@@ -13,6 +13,7 @@ Left by quic-cpu-rest: 63.3k instructions a request against 41.2k, 12.4M for a d
 3. Per request: 40 allocations, 120 copies, 14 looks at the clock. Known: the Vec of `levels()`, `served` in streams/send.rs, the header Vec of `buffer_data`, the second `transmit` which builds nothing, `Payload::frames`; recycled boxes (session/recycled.rs is pub(super)).
 4. Memory: 25 kB for each stream which flow control blocks, C 15 (`KINDS=credit STREAMS=1|4|20 never.py`); an idle connection 35.7 kB, C 31.2, not explained: valgrind's massif gives nothing here, add up the sizes by hand.
 5. qmux_pairs.py with ours as the client of the reference hangs in 1 to 2 of 6 runs, before quic-cpu-rest too: find out who waits for what.
+6. `%U` of a request answered before its body was read: ours counts 5 bytes more in some runs (exchanges.py random 91003 case 26: PUT /deny 7310 in C, 7315 in ours; POST /redirect 1266 and 1271), before quic-cpu-rest too. C with itself does not differ by 5.
 What is sent and when stays as in C: exchanges.py random with three unused seeds, sample_runtime.py http3.
 Finish this area: no further item is planned for it.
 """
