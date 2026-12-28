@@ -417,6 +417,7 @@ port/configs/lua-filters-bad.cfg
 port/configs/lua-handler-error.cfg
 port/configs/lua-keywords.cfg
 port/configs/lua-load-errors.cfg
+port/configs/lua-load-server.cfg
 port/configs/lua-load-stop.cfg
 port/configs/lua-load-world.cfg
 port/configs/lua-server-setters.cfg
