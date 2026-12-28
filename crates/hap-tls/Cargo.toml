@@ -49,3 +49,6 @@ pbkdf2 = { version = "0.13", default-features = false }
 scrypt = { version = "0.12", default-features = false }
 # The bound of the stream modes over any block cipher.
 block-buffer = "0.12"
+# ML-DSA; `rand_core` for hedged signatures, as OpenSSL makes them.
+ml-dsa = { version = "0.1.3", default-features = false, features = ["alloc", "zeroize", "rand_core"] }
+shake = "0.1"

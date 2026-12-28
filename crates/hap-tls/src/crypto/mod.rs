@@ -9,6 +9,7 @@ mod dsa;
 pub(crate) mod ecdsa;
 mod koblitz;
 mod legacy;
+pub(crate) mod mldsa;
 mod p521;
 mod pss;
 mod rsapublic;
@@ -70,6 +71,7 @@ static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
     all.extend_from_slice(&p521::ALL);
     let others = [koblitz::SHA256, koblitz::SHA384, koblitz::SHA512];
     all.extend(others.concat());
+    all.extend(mldsa::VERIFY);
     let mut mapping: Vec<(
         SignatureScheme,
         Vec<&'static dyn SignatureVerificationAlgorithm>,
@@ -101,6 +103,9 @@ static ALGORITHMS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
     }
     for ((scheme, _), verify) in pss::SCHEMES.into_iter().zip(&pss::VERIFY) {
         mapping.push((SignatureScheme::from(scheme), verify.to_vec()));
+    }
+    for (set, verify) in [44, 65, 87].into_iter().zip(mldsa::VERIFY) {
+        mapping.push((mldsa::scheme(set), vec![verify]));
     }
     let legacy = legacy::mapping();
     mapping.retain(|(scheme, _)| !legacy.iter().any(|(own, _)| own == scheme));
@@ -215,6 +220,10 @@ pub(crate) fn signing_key(
     if key.algorithm == Algorithm::RsaPss {
         let der = key.der().ok_or_else(unusable)?;
         return pss::signing_key(&der, public.pss.as_deref()).ok_or_else(unusable);
+    }
+    if let Algorithm::MlDsa(set) = key.algorithm {
+        let secret = key.mldsa(set).ok_or_else(unusable)?;
+        return Ok(mldsa::signing_key(set, secret, tls13));
     }
     let der = key.der().ok_or_else(unusable)?;
     let loaded = rustls_graviola::default_provider()

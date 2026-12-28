@@ -38,7 +38,8 @@ pub use data::{Handshake, Reason};
 const DEFAULT_SUITES: &[u8] =
     b"TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256";
 /// Its signature algorithms, in its order.
-const DEFAULT_SIGNATURES: [u16; 17] = [
+const DEFAULT_SIGNATURES: [u16; 20] = [
+    0x0905, 0x0906, 0x0904,
     0x0403, 0x0503, 0x0603, 0x0807, 0x081a, 0x081b, 0x0809, 0x080a, 0x080b, 0x0804, 0x0805, 0x0806,
     0x0401, 0x0501, 0x0601, 0x0203, 0x0201,
 ];
@@ -409,6 +410,8 @@ impl Client {
         }
         // rustls ends the handshake of a server which signs with SHA-224.
         schemes.retain(|&s| support::signature_allowed(s, level) && s >> 8 != 3);
+        // ML-DSA is of TLS 1.3 alone, and offered only where that is spoken.
+        schemes.retain(|&s| spec.tls13 || s >> 8 != 9);
         // What OpenSSL cannot write a ClientHello with: the connections fail,
         // for the first of these it meets. In TLS 1.2 alone no signature
         // algorithm leaves no suite, and no group does not matter to OpenSSL,

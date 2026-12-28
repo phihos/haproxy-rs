@@ -38,6 +38,9 @@ fn key_strength(certificate: &Certificate) -> Option<u32> {
         Algorithm::Ec(_) => bits / 2,
         Algorithm::Ed25519 => 128,
         Algorithm::Ed448 => 224,
+        Algorithm::MlDsa(44) => 128,
+        Algorithm::MlDsa(65) => 192,
+        Algorithm::MlDsa(_) => 256,
         Algorithm::Other | Algorithm::Unknown => return None,
     })
 }

@@ -189,7 +189,9 @@ pub enum Algorithm {
     Dsa,
     Ed25519,
     Ed448,
-    /// Keys that do not sign handshakes here: X25519, DH, ML-DSA and so on.
+    /// By the parameter set: 44, 65 or 87.
+    MlDsa(u8),
+    /// Keys that do not sign handshakes here: X25519, DH and so on.
     Other,
     /// An algorithm nothing is known of.
     Unknown,
@@ -276,14 +278,14 @@ impl Algorithm {
             "1.2.840.10040.4.1" => Self::Dsa,
             "1.3.101.112" => Self::Ed25519,
             "1.3.101.113" => Self::Ed448,
-            // X25519, X448, DH, DHX, ML-DSA.
+            "2.16.840.1.101.3.4.3.17" => Self::MlDsa(44),
+            "2.16.840.1.101.3.4.3.18" => Self::MlDsa(65),
+            "2.16.840.1.101.3.4.3.19" => Self::MlDsa(87),
+            // X25519, X448, DH, DHX.
             "1.3.101.110"
             | "1.3.101.111"
             | "1.2.840.113549.1.3.1"
-            | "1.2.840.10046.2.1"
-            | "2.16.840.1.101.3.4.3.17"
-            | "2.16.840.1.101.3.4.3.18"
-            | "2.16.840.1.101.3.4.3.19" => Self::Other,
+            | "1.2.840.10046.2.1" => Self::Other,
             _ => Self::Unknown,
         };
         Ok((algorithm, parameters))
@@ -307,6 +309,8 @@ impl PublicKey {
                 .map_or(0, |p| der::bits(p.content)),
             Algorithm::Ed25519 => 256,
             Algorithm::Ed448 => 456,
+            // `EVP_PKEY_bits()`: those of the public key.
+            Algorithm::MlDsa(_) => u32::try_from(key.len() * 8).unwrap_or(0),
             Algorithm::Other | Algorithm::Unknown => 0,
         };
         Ok(Self {

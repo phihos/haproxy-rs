@@ -9,6 +9,7 @@ use std::fmt;
 
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer};
 
+use crate::crypto::mldsa;
 use super::decrypt;
 use crate::jose::Named;
 use crate::pem::{Block, PemError, Reader, cipher_info};
@@ -166,13 +167,18 @@ impl PrivateKey {
         Some(sec1(inner).ok()?.0)
     }
 
+    /// The key of ML-DSA's parameter set `set`.
+    pub(crate) fn mldsa(&self, set: u8) -> Option<mldsa::Secret> {
+        mldsa::private_key(set, pkcs8_key(&self.der)?)
+    }
+
     /// Whether the TLS library here can sign with it. OpenSSL takes more: a
     /// configuration with such a key is valid, but it cannot be served.
     pub fn can_sign(&self) -> bool {
         match self.algorithm {
             Algorithm::Rsa | Algorithm::RsaPss => (2048..=8192).contains(&self.bits),
             Algorithm::Ec(curve) => !matches!(curve, Curve::P224 | Curve::Other),
-            Algorithm::Ed25519 => true,
+            Algorithm::Ed25519 | Algorithm::MlDsa(_) => true,
             _ => false,
         }
     }
@@ -648,6 +654,14 @@ fn public_point(curve: Curve, written: &[u8]) -> Result<Vec<u8>, DerError> {
     curve.encode(&x, &y).ok_or(DerError::Point)
 }
 
+/// The `privateKey` of a PKCS #8 structure.
+fn pkcs8_key(data: &[u8]) -> Option<&[u8]> {
+    let mut fields = sequence(data).ok()?;
+    integer(&mut fields).ok()?;
+    fields.expect(der::SEQUENCE).ok()?;
+    Some(fields.expect(der::OCTET_STRING).ok()?.content)
+}
+
 /// The public point of a scalar, on the curves there is code for.
 fn point(curve: Curve, scalar: &[u8]) -> Option<Vec<u8>> {
     use graviola::key_agreement::{p256, p384};
@@ -796,6 +810,12 @@ fn parse(data: &[u8], format: Format) -> Result<PrivateKey, DerError> {
                 Algorithm::Ed448 => {
                     edwards(inner, 57)?;
                     (algorithm, 456, None)
+                }
+                Algorithm::MlDsa(set) => {
+                    let secret = mldsa::private_key(set, inner).ok_or(DerError::WrongTag)?;
+                    let public = secret.public().to_vec();
+                    let bits = u32::try_from(public.len() * 8).unwrap_or(0);
+                    (algorithm, bits, Some(public))
                 }
                 // DSA's public half would take arithmetic on big numbers.
                 Algorithm::Dsa | Algorithm::Other => (algorithm, 0, None),

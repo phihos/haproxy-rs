@@ -124,6 +124,9 @@ pub fn signature_scheme(certificate: &Certificate) -> Option<(u8, u8)> {
         [Algorithm::Ec(_)] => 3,
         [Algorithm::Ed25519] => return Some((8, 7)),
         [Algorithm::Ed448] => return Some((8, 8)),
+        [Algorithm::MlDsa(44)] => return Some((9, 4)),
+        [Algorithm::MlDsa(65)] => return Some((9, 5)),
+        [Algorithm::MlDsa(87)] => return Some((9, 6)),
         _ => return None,
     };
     let hash = match bits {
@@ -179,6 +182,9 @@ pub fn signature_kind(algorithm: &[u8]) -> Option<(&'static [Algorithm], u32)> {
         "1.2.840.10040.4.3" => (DSA, 63),
         "2.16.840.1.101.3.4.3.1" => (DSA, 112),
         "2.16.840.1.101.3.4.3.2" => (DSA, 128),
+        "2.16.840.1.101.3.4.3.17" => (&[Algorithm::MlDsa(44)], 128),
+        "2.16.840.1.101.3.4.3.18" => (&[Algorithm::MlDsa(65)], 192),
+        "2.16.840.1.101.3.4.3.19" => (&[Algorithm::MlDsa(87)], 256),
         "1.3.101.112" => (&[Algorithm::Ed25519], 128),
         "1.3.101.113" => (&[Algorithm::Ed448], 224),
         _ => return None,
