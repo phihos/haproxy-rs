@@ -320,6 +320,8 @@ pub struct Shared {
     pub server_connections: AtomicU32,
     /// Every connection, which a soft stop waits for (`jobs`).
     pub jobs: AtomicU32,
+    /// Who still has a descriptor of a socket which a soft stop closes.
+    pub(crate) listening: crate::listener::Listening,
     /// Held while a connection is counted and accepted.
     pub accepting: Mutex<()>,
     /// `global.maxconn`, which the command line may change.

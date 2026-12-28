@@ -569,13 +569,16 @@ pub(crate) fn stop_now(shared: &Shared) {
         .collect();
     crate::peers::hold(shared);
     crate::peers::unlisten(shared);
-    shared.state.send_replace(State::Stopping);
     // The threads drop their descriptors, and with these the sockets go.
     for (at, listener) in shared.listeners.iter().enumerate() {
         if !is_unstoppable(shared, at) {
             listener.socket.lock().take();
         }
     }
+    // Before any connection says goodbye: whoever it is said to may come back
+    // at once, to the new process.
+    shared.listening.stop(|| shared.state.send_modify(|_| {}));
+    shared.state.send_replace(State::Stopping);
     wake(shared);
     for member in order {
         let (frontend, backend, logged) = match member {

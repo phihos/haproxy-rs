@@ -463,6 +463,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         cli_connections: Arc::new(AtomicU32::new(0)),
         server_connections: AtomicU32::new(0),
         jobs: AtomicU32::new(0),
+        listening: Default::default(),
         accepting: Mutex::new(()),
         max_connections: AtomicU32::new(setup.max_conn),
         hard_max_connections: setup.process.hard_max_conn.max(setup.max_conn),

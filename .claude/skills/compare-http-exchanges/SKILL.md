@@ -766,6 +766,8 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/rhttp_hostile.py target
 `rhttp_preconnect.py <haproxy>` scripts the server of a `bind rhttp@`: a protocol error, GOAWAY or request in the write of its
 SETTINGS, with the frontend's counters. C has counted the connection as the frontend's by then.
 
+`rhttp_reload.py edge|dev <edge> <dev>` reloads one side under load: a handful of 503 is the reference's figure, hundreds are a lost preconnect.
+
 `rhttp_threads.py <ours>` compares where the connections of a `bind rhttp@` line are over thread groups and `thread` sets.
 
 `rhttp.py` runs two proxies in each pairing (CC, CO, OC, OO), plain and over TLS, with a relay which cuts and breaks off the

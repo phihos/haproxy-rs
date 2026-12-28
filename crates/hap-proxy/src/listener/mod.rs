@@ -13,7 +13,7 @@ use std::os::fd::AsRawFd as _;
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -528,6 +528,45 @@ fn register(receiver: &Receiver) -> Listener {
     }
 }
 
+/// The accept loops and whether they are to end. C closes its listeners before
+/// any connection says goodbye; here each thread has a descriptor of its own,
+/// and a socket is closed only once all are gone.
+#[derive(Debug, Default)]
+pub(crate) struct Listening {
+    held: AtomicUsize,
+    stop: AtomicBool,
+}
+
+impl Listening {
+    /// Tells the accept loops to end and waits for them, not for long: a thread
+    /// may be busy. `wake` is to wake them.
+    pub(crate) fn stop(&self, wake: impl FnOnce()) {
+        self.stop.store(true, Ordering::Release);
+        wake();
+        let deadline = std::time::Instant::now() + Duration::from_millis(100);
+        while self.held.load(Ordering::Acquire) > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// One accept loop of a socket which can be stopped. It is dropped after the
+/// loop's descriptors.
+struct Holding(Arc<Shared>);
+
+impl Holding {
+    fn new(shared: &Arc<Shared>) -> Self {
+        shared.listening.held.fetch_add(1, Ordering::AcqRel);
+        Self(shared.clone())
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        self.0.listening.held.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Accepts on `receiver` until the soft stop, giving each connection to the
 /// thread of `places` which is to serve it.
 pub async fn run(
@@ -544,6 +583,11 @@ pub async fn run(
         }
         return crate::quic::listen(shared, thread, socket, receiver).await;
     }
+    // The `master-socket`, which stays whatever happens to the others.
+    let unstoppable = matches!(socket.owner, Owner::Cli { bind }
+        if shared.global.stats.sockets[bind].unstoppable);
+    // Declared first, so that it goes after what follows.
+    let _holding = (!unstoppable).then(|| Holding::new(&shared));
     let mut registered = Some(register(&receiver));
     // Gone while the listener is paused, so that the socket can be unbound.
     let mut held = Some(receiver);
@@ -556,14 +600,12 @@ pub async fn run(
         reject_privileged_ports: !shared.global.privileged_ports_tcp,
         ..AcceptOptions::default()
     };
-    // The `master-socket`, which stays whatever happens to the others.
-    let unstoppable = matches!(socket.owner, Owner::Cli { bind }
-        if shared.global.stats.sockets[bind].unstoppable);
     let mut state = shared.state.subscribe();
     let mut burst = 0;
     loop {
         state.borrow_and_update();
-        if shared.stops_proxies() && !unstoppable {
+        let told = shared.listening.stop.load(Ordering::Acquire);
+        if (shared.stops_proxies() || told) && !unstoppable {
             return;
         }
         if shared.listeners[socket.at]
