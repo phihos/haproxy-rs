@@ -14,19 +14,23 @@ limit=600
 if [ "${1:-}" = -t ]; then limit=$2; shift 2; fi
 [ $# -gt 0 ] || { echo "usage: vm.sh [-t SECONDS] COMMAND..." >&2; exit 2; }
 case $PWD$PATH${VMDIR:-} in *[[:space:]]*) echo "vm.sh: no white space in paths" >&2; exit 2 ;; esac
-dir=${VMDIR:-/var/tmp/haproxy-rs-vm}
+# VMKERNEL=linux-image-7.0.0-56-generic takes that kernel instead of the distribution's own (6.8), to see
+# what a newer one does, a key update of kTLS for one (6.14). Each has its own directory.
+dir=${VMDIR:-/var/tmp/haproxy-rs-vm${VMKERNEL:+-$VMKERNEL}}
 mkdir -p "$dir"
+# A new number whenever what goes into it changes.
+initrd=$dir/initrd-2
 
 exec 9>"$dir/lock"
 flock 9
 
-if [ ! -s "$dir/vmlinuz" ] || [ ! -s "$dir/initrd" ] || ! command -v qemu-system-x86_64 >/dev/null; then
+if [ ! -s "$dir/vmlinuz" ] || [ ! -s "$initrd" ] || ! command -v qemu-system-x86_64 >/dev/null; then
     echo "vm.sh: fetching qemu and a kernel (once)" >&2
     if ! command -v qemu-system-x86_64 >/dev/null || [ ! -x /bin/busybox ] || ! command -v cpio >/dev/null || ! command -v zstd >/dev/null; then
         { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             qemu-system-x86 busybox-static cpio zstd; } >"$dir/apt.log" 2>&1
     fi
-    pkg=$(apt-cache depends linux-image-virtual | sed -n 's/.*Depends: \(linux-image-[0-9].*\)/\1/p' | head -1)
+    pkg=${VMKERNEL:-$(apt-cache depends linux-image-virtual | sed -n 's/.*Depends: \(linux-image-[0-9].*\)/\1/p' | head -1)}
     version=${pkg#linux-image-}
     rm -rf "$dir/pkgs" "$dir/kroot" "$dir/initramfs"
     mkdir -p "$dir/pkgs" "$dir/kroot" "$dir/initramfs/bin" "$dir/initramfs/modules"
@@ -35,7 +39,9 @@ if [ ! -s "$dir/vmlinuz" ] || [ ! -s "$dir/initrd" ] || ! command -v qemu-system
     cp "$dir/kroot/boot/vmlinuz-$version" "$dir/vmlinuz"
     # Modules in the order they have to be inserted.
     n=10
-    for module in netfs 9pnet 9pnet_virtio 9p overlay virtio-rng tls; do
+    # AES-GCM is built in; the other ciphers of kTLS are modules, which nothing loads by itself here.
+    for module in netfs 9pnet 9pnet_virtio 9p overlay virtio-rng tls libchacha chacha-x86_64 poly1305-x86_64 \
+        chacha20poly1305 ccm; do
         file=$(find "$dir/kroot/lib/modules/$version" -name "$module.ko*" | head -1)
         [ -n "$file" ] || continue
         case $file in
@@ -82,7 +88,7 @@ $b sync
 $b poweroff -f
 INIT
     chmod +x "$dir/initramfs/init"
-    (cd "$dir/initramfs" && find . | cpio -o -H newc 2>/dev/null | gzip -1 >"$dir/initrd")
+    (cd "$dir/initramfs" && find . | cpio -o -H newc 2>/dev/null | gzip -1 >"$initrd")
     rm -rf "$dir/kroot" "$dir/pkgs"
 fi
 
@@ -104,7 +110,7 @@ status=0
 timeout -k 5 "$limit" qemu-system-x86_64 \
     "${accel[@]}" -cpu max -smp 4 -m 2048 \
     -nographic -nodefaults -no-reboot \
-    -kernel "$dir/vmlinuz" -initrd "$dir/initrd" \
+    -kernel "$dir/vmlinuz" -initrd "$initrd" \
     -append "console=ttyS0 quiet loglevel=1 panic=-1 random.trust_cpu=on vmcommand=$run/command" \
     -fsdev local,id=root,path=/,security_model=none,readonly=on,multidevs=remap \
     -device virtio-9p-pci,fsdev=root,mount_tag=hostroot \

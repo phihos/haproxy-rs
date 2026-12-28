@@ -425,9 +425,7 @@ fn keywords() -> impl Iterator<Item = &'static Keyword> {
 /// The keywords `-dK` lists, those of TLS or the others, with the words each takes.
 pub(crate) fn listed(tls: bool) -> impl Iterator<Item = (&'static str, isize)> {
     let table = if tls { TLS_KEYWORDS } else { OTHER_KEYWORDS };
-    table
-        .iter()
-        .map(|k| (k.0, k.1.cast_signed()))
+    table.iter().map(|k| (k.0, k.1.cast_signed()))
 }
 
 /// An option that was found.

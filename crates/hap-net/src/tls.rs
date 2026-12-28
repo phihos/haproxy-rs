@@ -57,7 +57,10 @@ struct Recorded<'a> {
 
 impl Read for Recorded<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let room = self.frame.as_ref().map_or(buf.len(), |f| f.want().min(buf.len()));
+        let room = self
+            .frame
+            .as_ref()
+            .map_or(buf.len(), |f| f.want().min(buf.len()));
         let buf = &mut buf[..room];
         let read = self.wire.read(buf)?;
         if let Some(frame) = &mut self.frame {
@@ -1252,9 +1255,10 @@ impl Tls {
             && self.early.is_empty()
             && self.unreported == 0
             && !(self.closing || self.eof || self.deaf || self.refused)
-            && self.conn.process_new_packets().is_ok_and(|state| {
-                state.plaintext_bytes_to_read() == 0 && !state.peer_has_closed()
-            })
+            && self
+                .conn
+                .process_new_packets()
+                .is_ok_and(|state| state.plaintext_bytes_to_read() == 0 && !state.peer_has_closed())
     }
 
     fn offer(&self) -> Option<kernel::Offer> {
@@ -1308,7 +1312,7 @@ impl Layer {
         match secrets {
             Ok(secrets) => kept.records.start(socket, secrets),
             // Not reached: the conditions above are those of rustls.
-            Err(_) => kept.records.eof = true,
+            Err(_) => kept.records.lost(),
         }
     }
 
@@ -1392,7 +1396,7 @@ impl Layer {
     pub(crate) fn readable_now(&mut self) -> bool {
         match self {
             Layer::User(tls) => tls.readable_now(),
-            Layer::Kernel(kept) => kept.records.eof,
+            Layer::Kernel(kept) => kept.records.ended(),
         }
     }
 

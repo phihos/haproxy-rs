@@ -17,9 +17,7 @@ use std::task::{Context, Poll, ready};
 
 use nix::errno::Errno;
 use nix::sys::socket::sockopt::{TcpTlsRx, TcpTlsTx, TcpUlp, TlsCryptoInfo};
-use nix::sys::socket::{
-    ControlMessageOwned, MsgFlags, TlsGetRecordType, recvmsg, setsockopt,
-};
+use nix::sys::socket::{ControlMessageOwned, MsgFlags, TlsGetRecordType, recvmsg, setsockopt};
 use rustls::crypto::tls13::OkmBlock;
 use rustls::{AlertDescription, ConnectionTrafficSecrets, KeyLog, SupportedCipherSuite};
 use socket2::Socket;
@@ -123,7 +121,11 @@ pub(super) struct Wanted {
 }
 
 /// The key and nonce of one direction as the kernel takes them.
-fn crypto_info(version: u16, seq: u64, secrets: &ConnectionTrafficSecrets) -> Option<TlsCryptoInfo> {
+fn crypto_info(
+    version: u16,
+    seq: u64,
+    secrets: &ConnectionTrafficSecrets,
+) -> Option<TlsCryptoInfo> {
     let rec_seq = seq.to_be_bytes();
     macro_rules! info {
         ($kind:ident, $type:ident, $cipher:ident, $key:ident, $iv:ident) => {{
@@ -147,24 +149,15 @@ fn crypto_info(version: u16, seq: u64, secrets: &ConnectionTrafficSecrets) -> Op
     Some(match secrets {
         ConnectionTrafficSecrets::Aes128Gcm { key, iv } => info!(
             Aes128Gcm,
-            tls12_crypto_info_aes_gcm_128,
-            TLS_CIPHER_AES_GCM_128,
-            key,
-            iv
+            tls12_crypto_info_aes_gcm_128, TLS_CIPHER_AES_GCM_128, key, iv
         ),
         ConnectionTrafficSecrets::Aes256Gcm { key, iv } => info!(
             Aes256Gcm,
-            tls12_crypto_info_aes_gcm_256,
-            TLS_CIPHER_AES_GCM_256,
-            key,
-            iv
+            tls12_crypto_info_aes_gcm_256, TLS_CIPHER_AES_GCM_256, key, iv
         ),
         ConnectionTrafficSecrets::Chacha20Poly1305 { key, iv } => info!(
             Chacha20Poly1305,
-            tls12_crypto_info_chacha20_poly1305,
-            TLS_CIPHER_CHACHA20_POLY1305,
-            key,
-            iv
+            tls12_crypto_info_chacha20_poly1305, TLS_CIPHER_CHACHA20_POLY1305, key, iv
         ),
         _ => return None,
     })
@@ -188,47 +181,60 @@ fn key_length(suite: SupportedCipherSuite) -> Option<usize> {
 fn kernel_takes(version: u16, key: usize) -> bool {
     static FOUND: [OnceLock<bool>; 6] = [const { OnceLock::new() }; 6];
     let index = usize::from(version == 0x0304) * 3 + key / 16;
-    *FOUND[index].get_or_init(|| {
-        let probe = || -> io::Result<bool> {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-            let socket = std::net::TcpStream::connect(listener.local_addr()?)?;
-            let _peer = listener.accept()?;
-            setsockopt(&socket, TcpUlp::default(), b"tls")?;
-            let bytes = [0; 32];
-            let iv = rustls::crypto::cipher::Iv::copy(&[0; 12]);
-            let key_bytes = rustls::crypto::cipher::AeadKey::from(bytes);
-            let secrets = match key {
-                16 => return probe_128(&socket, version),
-                32 => ConnectionTrafficSecrets::Aes256Gcm { key: key_bytes, iv },
-                _ => ConnectionTrafficSecrets::Chacha20Poly1305 { key: key_bytes, iv },
-            };
-            let Some(info) = crypto_info(version, 0, &secrets) else {
-                return Ok(false);
-            };
-            setsockopt(&socket, TcpTlsTx, &info)?;
-            setsockopt(&socket, TcpTlsRx, &info)?;
-            Ok(true)
-        };
-        probe().unwrap_or(false)
-    })
+    if let Some(&found) = FOUND[index].get() {
+        return found;
+    }
+    // Without the sockets to ask on, as out of descriptors, the next
+    // connection asks again.
+    let probe = || -> io::Result<bool> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let socket = std::net::TcpStream::connect(listener.local_addr()?)?;
+        let _peer = listener.accept()?;
+        setsockopt(&socket, TcpUlp::default(), b"tls")?;
+        Ok(set_zero_keys(&socket, version, key))
+    };
+    probe().is_ok_and(|found| *FOUND[index].get_or_init(|| found))
 }
 
-/// [`kernel_takes`] for AES-128, a key of which rustls does not let anyone
-/// make.
-fn probe_128(socket: &std::net::TcpStream, version: u16) -> io::Result<bool> {
-    let info = TlsCryptoInfo::Aes128Gcm(libc::tls12_crypto_info_aes_gcm_128 {
-        info: libc::tls_crypto_info {
-            version,
-            cipher_type: libc::TLS_CIPHER_AES_GCM_128,
-        },
-        iv: [0; 8],
-        key: [0; 16],
-        salt: [0; 4],
-        rec_seq: [0; 8],
-    });
-    setsockopt(socket, TcpTlsTx, &info)?;
-    setsockopt(socket, TcpTlsRx, &info)?;
-    Ok(true)
+/// Whether both directions of the socket take keys of zeroes.
+fn set_zero_keys(socket: &std::net::TcpStream, version: u16, key: usize) -> bool {
+    let tls = libc::tls_crypto_info {
+        version,
+        cipher_type: 0,
+    };
+    let info = match key {
+        16 => TlsCryptoInfo::Aes128Gcm(libc::tls12_crypto_info_aes_gcm_128 {
+            info: libc::tls_crypto_info {
+                cipher_type: libc::TLS_CIPHER_AES_GCM_128,
+                ..tls
+            },
+            iv: [0; 8],
+            key: [0; 16],
+            salt: [0; 4],
+            rec_seq: [0; 8],
+        }),
+        32 => TlsCryptoInfo::Aes256Gcm(libc::tls12_crypto_info_aes_gcm_256 {
+            info: libc::tls_crypto_info {
+                cipher_type: libc::TLS_CIPHER_AES_GCM_256,
+                ..tls
+            },
+            iv: [0; 8],
+            key: [0; 32],
+            salt: [0; 4],
+            rec_seq: [0; 8],
+        }),
+        _ => TlsCryptoInfo::Chacha20Poly1305(libc::tls12_crypto_info_chacha20_poly1305 {
+            info: libc::tls_crypto_info {
+                cipher_type: libc::TLS_CIPHER_CHACHA20_POLY1305,
+                ..tls
+            },
+            iv: [0; 12],
+            key: [0; 32],
+            salt: [],
+            rec_seq: [0; 8],
+        }),
+    };
+    setsockopt(socket, TcpTlsTx, &info).is_ok() && setsockopt(socket, TcpTlsRx, &info).is_ok()
 }
 
 /// What can be asked of rustls before a connection is given up.
@@ -242,8 +248,7 @@ impl Offer {
     /// Else it stays as it is, without a word, as with C.
     pub(super) fn attach(&self, socket: &Socket) -> bool {
         key_length(self.suite).is_some_and(|key| {
-            setsockopt(socket, TcpUlp::default(), b"tls").is_ok()
-                && kernel_takes(self.version, key)
+            setsockopt(socket, TcpUlp::default(), b"tls").is_ok() && kernel_takes(self.version, key)
         })
     }
 }
@@ -256,7 +261,7 @@ pub(super) struct Records {
     client: bool,
     /// The client's and the server's traffic secret of TLS 1.3.
     secrets: [Vec<u8>; 2],
-    pub(super) eof: bool,
+    eof: bool,
     closing: bool,
     failed: bool,
     /// The peer has asked for a key update, which goes before what is written
@@ -284,6 +289,11 @@ impl Records {
             update: false,
             control: Vec::new(),
         }
+    }
+
+    /// Without keys nothing more can be said or heard.
+    pub(super) fn lost(&mut self) {
+        self.failed = true;
     }
 
     /// Gives the kernel the keys of both directions.
@@ -347,27 +357,30 @@ impl Records {
             (_, 32) => crypto_info(
                 self.version,
                 0,
-                &ConnectionTrafficSecrets::Aes256Gcm { key: key.into(), iv },
+                &ConnectionTrafficSecrets::Aes256Gcm {
+                    key: key.into(),
+                    iv,
+                },
             ),
             _ => {
                 let iv = iv.as_ref();
-                let (Ok(salt), Ok(rest), Ok(key)) = (
-                    iv[..4].try_into(),
-                    iv[4..].try_into(),
-                    key[..16].try_into(),
-                ) else {
+                let (Ok(salt), Ok(rest), Ok(key)) =
+                    (iv[..4].try_into(), iv[4..].try_into(), key[..16].try_into())
+                else {
                     return false;
                 };
-                Some(TlsCryptoInfo::Aes128Gcm(libc::tls12_crypto_info_aes_gcm_128 {
-                    info: libc::tls_crypto_info {
-                        version: self.version,
-                        cipher_type: libc::TLS_CIPHER_AES_GCM_128,
+                Some(TlsCryptoInfo::Aes128Gcm(
+                    libc::tls12_crypto_info_aes_gcm_128 {
+                        info: libc::tls_crypto_info {
+                            version: self.version,
+                            cipher_type: libc::TLS_CIPHER_AES_GCM_128,
+                        },
+                        iv: rest,
+                        key,
+                        salt,
+                        rec_seq: [0; 8],
                     },
-                    iv: rest,
-                    key,
-                    salt,
-                    rec_seq: [0; 8],
-                }))
+                ))
             }
         };
         self.secrets[side] = next;
@@ -377,8 +390,18 @@ impl Records {
         })
     }
 
+    /// Whether a read says so without the socket.
+    pub(super) fn ended(&self) -> bool {
+        self.eof || self.failed
+    }
+
     /// Gives the connection up, telling the peer why.
-    fn fail(&mut self, socket: &Socket, alert: AlertDescription, error: rustls::Error) -> io::Error {
+    fn fail(
+        &mut self,
+        socket: &Socket,
+        alert: AlertDescription,
+        error: rustls::Error,
+    ) -> io::Error {
         self.failed = true;
         let _ = send_record(socket.as_raw_fd(), 21, &[2, u8::from(alert)]);
         broken(error)
@@ -540,7 +563,10 @@ impl Records {
     ) -> Poll<io::Result<()>> {
         let _ = self.send_update(io.get_ref());
         loop {
-            if self.eof && !self.failed {
+            if self.failed {
+                return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
+            }
+            if self.eof {
                 return Poll::Ready(Ok(()));
             }
             let mut guard = ready!(io.poll_read_ready(cx))?;

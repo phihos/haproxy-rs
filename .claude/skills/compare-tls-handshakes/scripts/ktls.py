@@ -8,7 +8,8 @@ the kernel got the sending and the receiving keys of (/proc/net/tls_stat)."""
 import atexit, hashlib, os, random, re, select, shutil, socket, ssl, subprocess, sys, tempfile, threading, time
 
 binary = os.path.abspath(sys.argv[1])
-parts = sys.argv[2:]
+off = "--off" in sys.argv  # the same without ktls, to see which differences are its doing
+parts = [p for p in sys.argv[2:] if p != "--off"]
 work = tempfile.mkdtemp(prefix="ktls-")
 BLOCK = bytes(random.Random(1).getrandbits(8) for _ in range(1 << 16))
 
@@ -107,7 +108,7 @@ listen web_to_tls
     bind 127.0.0.1:7448
     server s 127.0.0.1:7447 ssl verify none ktls on alpn http/1.1
 """ % {"work": work, "tls": tls}
-open(work + "/h.cfg", "w").write(config)
+open(work + "/h.cfg", "w").write(config.replace("ktls on", "ktls off") if off else config)
 origin()
 log = open(work + "/log", "w+b")
 proxy = subprocess.Popen([binary, "-db", "-f", work + "/h.cfg"], stdout=log, stderr=subprocess.STDOUT)
@@ -232,6 +233,10 @@ def by_hand(port, script, extra=()):
         take(2)
     p.kill()
     p.wait()
+    try:
+        p.stdin.close()
+    except OSError:
+        pass
     for line in out.decode(errors="replace").splitlines():
         if re.match(r"(<<<|>>>).*(KeyUpdate|Alert)|echo|    (warning|fatal)|closed|read:|.*error", line.strip()):
             print("  ", re.sub(r"^[0-9A-F]+:", "", line.strip())[:110])
@@ -338,4 +343,7 @@ for name, case in cases.items():
         line = re.sub(r"(?<=[ /])(\d+/){2,4}\d+(?= )", "T", line)
         print("   log", line.strip())
     print("  tls: %d/%d" % (after[0] - before[0], after[1] - before[1]), "decrypt errors %d" % (after[2] - before[2]), flush=True)
-print("alive", proxy.poll() is None, cli("show info").count("Name: HAProxy"))
+info = cli("show info")
+# A pipe which is kept says that something has been spliced.
+print("pipes made", sum(int(n) for n in re.findall(r"Pipes(?:Used|Free): (\d+)", info)) > 0)
+print("alive", proxy.poll() is None, info.count("Name: HAProxy"))
