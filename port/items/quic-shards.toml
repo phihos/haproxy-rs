@@ -1,5 +1,5 @@
 title = "QUIC bind lines with shards and thread groups, and thread groups counted as in C"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["frontend-threads"]
 touches = ["crates/hap-proxy/src/quic/", "crates/hap-config/src/bind/", "crates/haproxy/src/listeners.rs"]
