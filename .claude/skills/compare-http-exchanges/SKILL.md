@@ -768,6 +768,8 @@ SETTINGS, with the frontend's counters. C has counted the connection as the fron
 
 `rhttp_reload.py edge|dev <edge> <dev>` reloads one side under load: a handful of 503 is the reference's figure, hundreds are a lost preconnect.
 
+`rhttp_rules.py <ours>` runs Lua and `tcp-request` rules on reversed connections.
+
 `rhttp_threads.py <ours>` compares where the connections of a `bind rhttp@` line are over thread groups and `thread` sets.
 
 `rhttp.py` runs two proxies in each pairing (CC, CO, OC, OO), plain and over TLS, with a relay which cuts and breaks off the
