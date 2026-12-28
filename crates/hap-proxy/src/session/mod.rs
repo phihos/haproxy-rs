@@ -25,8 +25,8 @@ use tokio::time::{Instant, sleep_until};
 use crate::cli::errors as show_errors;
 use crate::errors;
 use crate::h1::{
-    Front, GlitchLimit, Glitched, ReadError, Reader, Refused, client_modes, client_violations,
-    write_all,
+    Front, GlitchLimit, Glitched, ReadError, Reader, Refused, Sockets, client_modes,
+    client_violations, write_all,
 };
 use crate::h2;
 use crate::log;
@@ -764,8 +764,10 @@ async fn accept(
     );
     front.corked_by(more);
     front.limit_glitches(glitch_limit(&shared), session.glitches.clone());
-    front.splice = splice;
-    front.hang_up = Some(hang_up);
+    front.socket = Sockets {
+        splice,
+        hang_up: Some(hang_up),
+    };
     if let Some(switch) = &upgrade {
         front.reader.buffer.extend_from_slice(&switch.2);
     }

@@ -10,7 +10,7 @@ mod tests;
 
 pub use encode::{Exchange, Modes, Want, WriteError, Writer};
 pub(crate) use front::unread;
-pub use front::{Front, Refused};
+pub use front::{Front, Refused, Sockets};
 pub(crate) use reader::BUFFER_HEADER;
 pub use reader::{ReadError, Reader, write_all};
 pub(crate) use reader::{back_of_queue, read_lent};

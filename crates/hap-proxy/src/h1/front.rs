@@ -28,6 +28,16 @@ use crate::stream::client::{
     APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError,
 };
 
+/// The handles of a client's socket. One struct, so that what is made of the [`Front`] for each request stays
+/// small.
+#[derive(Debug, Default)]
+pub struct Sockets {
+    /// Where it can be spliced.
+    pub splice: Option<SpliceHandle>,
+    /// What tells that the client has closed, also with TLS.
+    pub hang_up: Option<HangUp>,
+}
+
 /// The client connection, as sessions and streams use it.
 pub struct Front {
     /// The stream of the request under way, for `h1_open_streams`.
@@ -41,10 +51,8 @@ pub struct Front {
     pub ignore_close: bool,
     pub reader: Reader<ReadHalf<Transport>>,
     pub writer: WriteHalf<Transport>,
-    /// The socket of both, where it can be spliced.
-    pub splice: Option<SpliceHandle>,
-    /// What tells that the client has closed, also with TLS.
-    pub hang_up: Option<HangUp>,
+    /// What is at hand of the socket of both.
+    pub socket: Sockets,
     /// Of the request being read.
     pub parser: Parser,
     pub exchange: Exchange,
@@ -95,8 +103,7 @@ impl Front {
             no_delay: false,
             reader,
             writer,
-            splice: None,
-            hang_up: None,
+            socket: Sockets::default(),
             parser,
             refused_body: None,
             glitches: Arc::default(),
@@ -236,8 +243,7 @@ impl Client for Front {
         let request = H1Request {
             read: 0,
             ended_data: false,
-            splice: self.splice.as_ref(),
-            hang_up: self.hang_up.as_ref(),
+            socket: &self.socket,
             reader: &mut self.reader,
             parser: &mut self.parser,
             limit: self.limit,
@@ -254,7 +260,7 @@ impl Client for Front {
             unclocked: &mut self.unclocked,
         };
         let response = H1Response {
-            splice: self.splice.as_ref(),
+            splice: self.socket.splice.as_ref(),
             io: &mut self.writer,
             exchange: &mut self.exchange,
             writer: &mut self.output,
@@ -334,8 +340,7 @@ pub struct H1Request<'a> {
     read: usize,
     /// See [`Request::take_ended_data`].
     ended_data: bool,
-    splice: Option<&'a SpliceHandle>,
-    hang_up: Option<&'a HangUp>,
+    socket: &'a Sockets,
     reader: &'a mut Reader<ReadHalf<Transport>>,
     parser: &'a mut Parser,
     limit: usize,
@@ -504,7 +509,7 @@ impl Request for H1Request<'_> {
 
     async fn gone_unread(&mut self) {
         // Reading tells while there is room.
-        let Some(socket) = self.hang_up else {
+        let Some(socket) = &self.socket.hang_up else {
             return self.gone(None).await;
         };
         let hung_up = async {
@@ -593,12 +598,16 @@ impl Request for H1Request<'_> {
 
     fn splice_from(&self) -> Option<(SpliceHandle, u64)> {
         let left = self.parser.body_left()?;
-        let from = self.splice.filter(|_| self.reader.buffer.is_empty())?;
+        let from = self
+            .socket
+            .splice
+            .as_ref()
+            .filter(|_| self.reader.buffer.is_empty())?;
         Some((from.clone(), left))
     }
 
     fn empties(&mut self, on: bool) {
-        self.empties = on && self.splice.is_some();
+        self.empties = on && self.socket.splice.is_some();
     }
 
     fn pass_body(&mut self, n: u64) {
