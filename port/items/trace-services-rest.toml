@@ -15,4 +15,5 @@ peers (compare-peers/traces.py 200-220: 208, 211, 212, 218; C from itself 3 of 4
 check (compare-checks/scripts/traces.py): an agent check shows one wait and wake too many (seeds 9031, 9093); tcpcheck.c 1561, check.c 1246 and 1280-1308, "closing current connection", "waiting for output/input buffer", `VAL=`, `bi`/`bo`; check-ssl, HTTP/2 and external checks and lock criteria were never compared.
 session: the lines of QUIC, reverse HTTP, ring servers, Lua sockets and the HTTP client are written and were never compared.
 Never tried: peers, ssl and acme traces under load, memory beside the reference.
+`trace haterm` belongs here too: C writes lines for it (`mode haterm`), ours refuses the start (WRITTEN in hap-config/src/sections/traces.rs, hap-proxy/src/haterm.rs). Found by global-remaining.
 """
