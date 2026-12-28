@@ -361,7 +361,7 @@ impl Request for H3Request<'_> {
 async fn write(
     link: &Link,
     id: u64,
-    data: &[u8],
+    data: &mut Vec<u8>,
     fin: bool,
     inactivity: Option<Duration>,
 ) -> Result<(), SendError> {
@@ -384,11 +384,13 @@ enum Part {
 async fn write_part(
     link: &Link,
     id: u64,
-    data: &[u8],
+    data: &mut Vec<u8>,
     fin: bool,
     inactivity: Option<Duration>,
     part: Part,
 ) -> Result<(), SendError> {
+    // A body's block may be taken over by the mux, which empties it.
+    let length = data.len();
     let mut at = 0;
     loop {
         let notify = {
@@ -402,13 +404,13 @@ async fn write_part(
             let streams = conn.quic.streams();
             let taken = match part {
                 Part::Head if at == 0 => streams.write_head(id, data, fin),
-                Part::Body => streams.write_body(id, &data[at..], fin),
-                Part::Forwarded => streams.write_forwarded(id, &data[at..], fin),
+                Part::Body => streams.write_block(id, data, at, fin, false),
+                Part::Forwarded => streams.write_block(id, data, at, fin, true),
                 Part::Head | Part::Raw => streams.write(id, &data[at..], fin),
             };
             at += taken;
             conn.wake.notify_one();
-            if at == data.len() && (taken != 0 || data.is_empty()) {
+            if at == length && (taken != 0 || length == 0) {
                 return Ok(());
             }
             writable
@@ -467,7 +469,7 @@ impl H3Response<'_> {
         if !hq && let Some((shared, about)) = self.traced() {
             h3trace::response_head(&shared, &about, message, ended && last);
         }
-        let frame = if hq {
+        let mut frame = if hq {
             Vec::new()
         } else {
             // Behind an interim response which has not left, C writes the
@@ -495,7 +497,7 @@ impl H3Response<'_> {
             if end && is_traced(&self.link) {
                 say_fin(&self.link, self.id);
             }
-            write_part(&self.link, self.id, &frame, end, inactivity, Part::Head).await?;
+            write_part(&self.link, self.id, &mut frame, end, inactivity, Part::Head).await?;
         }
         self.sent.any = true;
         if !interim {
@@ -579,11 +581,14 @@ impl Response for H3Response<'_> {
                     }
                 }
                 Next::Data => {
-                    let Some(Block::Data(data) | Block::Tunnel(data)) = message.pop_front() else {
+                    let Some(Block::Data(mut body) | Block::Tunnel(mut body)) = message.pop_front()
+                    else {
                         break;
                     };
                     let end = ended && message.is_empty() && !self.sent.tunnel;
-                    let body: &[u8] = if self.bodyless() { &[] } else { &data };
+                    if self.bodyless() {
+                        body.clear();
+                    }
                     if !body.is_empty() || end {
                         // HTTP/0.9 has no frames, and an end without bytes
                         // gets none.
@@ -603,7 +608,7 @@ impl Response for H3Response<'_> {
                         if traced && end {
                             say_fin(&self.link, self.id);
                         }
-                        write_part(&self.link, self.id, body, end, inactivity, part).await?;
+                        write_part(&self.link, self.id, &mut body, end, inactivity, part).await?;
                         self.sent.any = true;
                     }
                     self.sent.done |= end;
@@ -628,8 +633,8 @@ impl Response for H3Response<'_> {
                     if traced && let Some((shared, about)) = self.traced() {
                         h3trace::trailers(&shared, &about, frame.is_some(), true);
                     }
-                    let frame = frame.unwrap_or_default();
-                    write(&self.link, self.id, &frame, true, inactivity).await?;
+                    let mut frame = frame.unwrap_or_default();
+                    write(&self.link, self.id, &mut frame, true, inactivity).await?;
                     self.sent.done = true;
                 }
                 Next::Other => {
@@ -642,7 +647,7 @@ impl Response for H3Response<'_> {
             if traced && let Some((shared, about)) = self.traced() {
                 h3trace::ended(&shared, &about);
             }
-            write(&self.link, self.id, &[], true, inactivity).await?;
+            write(&self.link, self.id, &mut Vec::new(), true, inactivity).await?;
             self.sent.done = true;
         }
         if traced
@@ -679,9 +684,15 @@ impl Response for H3Response<'_> {
     fn early_data(&mut self) {}
 
     async fn finish(&mut self) {
-        if write(&self.link, self.id, &[], true, Some(Duration::ZERO))
-            .await
-            .is_ok()
+        if write(
+            &self.link,
+            self.id,
+            &mut Vec::new(),
+            true,
+            Some(Duration::ZERO),
+        )
+        .await
+        .is_ok()
         {
             self.sent.done = true;
         }

@@ -26,6 +26,7 @@ pub use dump::{Buffers, Descriptor, Received, Sent, StreamDump};
 pub use watch::{Step, Watch};
 mod elasticity;
 mod rx;
+mod segments;
 mod send;
 #[cfg(test)]
 mod tests;
@@ -301,6 +302,9 @@ pub struct Mux {
     credit: Credit,
     streams: BTreeMap<u64, Stream>,
     tx: BTreeMap<u64, TxStream>,
+    /// Where the data of a frame is put together when it is in two pieces of
+    /// a send buffer.
+    joined: Vec<u8>,
     /// The time of the turn, which new send descriptors keep.
     now_ms: u32,
     /// The bytes of send buffers which count against the window.
@@ -402,6 +406,7 @@ impl Mux {
             control: VecDeque::new(),
             control_count: 0,
             pending: VecDeque::new(),
+            joined: Vec::new(),
             lost: VecDeque::new(),
             error: None,
             gap_limit: 0,

@@ -130,11 +130,13 @@ impl Handle {
     /// Gives `data` to the mux, and its end if `fin`, waiting for room.
     async fn write(
         &self,
-        data: &[u8],
+        data: &mut Vec<u8>,
         fin: bool,
         inactivity: Option<Duration>,
         kind: Kind,
     ) -> Result<(), SendError> {
+        // A body's block may be taken over by the mux, which empties it.
+        let length = data.len();
         let mut at = 0;
         loop {
             let notify = {
@@ -154,12 +156,12 @@ impl Handle {
                 }
                 let taken = match kind {
                     Kind::Head if at == 0 => mux.write_head(self.id, data, fin),
-                    Kind::Body => mux.write_body(self.id, &data[at..], fin),
+                    Kind::Body => mux.write_block(self.id, data, at, fin, false),
                     Kind::Head | Kind::Raw => mux.write(self.id, &data[at..], fin),
                 };
                 at += taken;
                 conn.wake.notify_one();
-                if at == data.len() && (taken != 0 || data.is_empty()) {
+                if at == length && (taken != 0 || length == 0) {
                     break;
                 }
                 writable
@@ -191,7 +193,7 @@ impl Handle {
         max_headers: usize,
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
-        let (frame, fin, kind) = 'head: {
+        let (mut frame, fin, kind) = 'head: {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
             let Some(stream) = conn.streams.get_mut(&self.id) else {
@@ -242,7 +244,7 @@ impl Handle {
             }
             (frame, ends, Kind::Head)
         };
-        self.write(&frame, fin, inactivity, kind).await
+        self.write(&mut frame, fin, inactivity, kind).await
     }
 
     /// Sends what follows the head.
@@ -268,7 +270,8 @@ impl Handle {
             };
             match next {
                 Next::Data => {
-                    let Some(Block::Data(data) | Block::Tunnel(data)) = message.pop_front() else {
+                    let Some(Block::Data(mut data) | Block::Tunnel(mut data)) = message.pop_front()
+                    else {
                         break;
                     };
                     let end = ended && message.is_empty();
@@ -280,14 +283,15 @@ impl Handle {
                     }
                     if !data.is_empty() || end {
                         let kind = if self.hq() { Kind::Raw } else { Kind::Body };
-                        self.write(&data, end, inactivity, kind).await?;
+                        self.write(&mut data, end, inactivity, kind).await?;
                     }
                 }
                 // HTTP/0.9 has none.
                 Next::Trailers if self.hq() => {
                     while message.pop_front().is_some() {}
                     if ended {
-                        self.write(&[], true, inactivity, Kind::Raw).await?;
+                        self.write(&mut Vec::new(), true, inactivity, Kind::Raw)
+                            .await?;
                     }
                 }
                 Next::Trailers => {
@@ -307,8 +311,8 @@ impl Handle {
                         }
                     };
                     while message.pop_front().is_some() {}
-                    let frame = frame.unwrap_or_default();
-                    self.write(&frame, true, inactivity, Kind::Raw).await?;
+                    let mut frame = frame.unwrap_or_default();
+                    self.write(&mut frame, true, inactivity, Kind::Raw).await?;
                 }
                 Next::Other => {
                     message.pop_front();
@@ -317,7 +321,8 @@ impl Handle {
         }
         // The end came with nothing to carry it.
         if ended && !self.end_sent.get() {
-            self.write(&[], true, inactivity, Kind::Raw).await?;
+            self.write(&mut Vec::new(), true, inactivity, Kind::Raw)
+                .await?;
         }
         Ok(())
     }

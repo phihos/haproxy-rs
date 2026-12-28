@@ -80,21 +80,33 @@ const HEADERS_FRAME: u8 = 0x01;
 /// The room C keeps for the header of a `DATA` frame.
 const DATA_HEADER_ROOM: usize = 1 + 8;
 
-/// Grows `buffer` for `more` bytes. One which is half full will be filled: it
-/// gets its whole room at once, as a buffer of C has from the start, instead of
-/// being moved for each part of a body.
-fn make_room(buffer: &mut TxBuf, more: usize) {
-    let need = buffer.data.len() + more;
-    if need <= buffer.data.capacity() {
-        return;
+/// The bytes of one write: lent, or a block which may be taken over, from the
+/// offset on.
+enum Source<'a> {
+    Slice(&'a [u8]),
+    Block(&'a mut Vec<u8>, usize),
+}
+
+impl Source<'_> {
+    /// Empty once the block has been taken over.
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Source::Slice(data) => data,
+            Source::Block(block, start) => block.get(*start..).unwrap_or_default(),
+        }
     }
-    let size = buffer.size as usize;
-    if need > size / 2 {
-        buffer
-            .data
-            .reserve_exact(size.max(need) - buffer.data.len());
-    } else {
-        buffer.data.reserve(more);
+
+    /// Appends the `take` bytes from `at` to `buffer`.
+    fn append(&mut self, buffer: &mut TxBuf, at: usize, take: usize) {
+        match self {
+            // What is left of the block goes as a whole.
+            Source::Block(block, start) if *start + at + take == block.len() => {
+                buffer.data.take(block, *start + at);
+            }
+            _ => buffer
+                .data
+                .extend(self.bytes().get(at..at + take).unwrap_or_default()),
+        }
     }
 }
 
@@ -367,7 +379,7 @@ impl Mux {
     /// if `fin`. Returns the bytes taken, of which the first ones may pass the
     /// flow control limits. After a reset all is taken and dropped.
     pub fn write(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
-        self.write_as(id, data, fin, Kind::Raw)
+        self.write_as(id, Source::Slice(data), fin, Kind::Raw)
     }
 
     /// Whether bytes of `id` have been put into packets.
@@ -386,7 +398,7 @@ impl Mux {
     /// buffer for it is a small one if it fits (`h3_resp_headers_send()`), so
     /// that many responses fit the congestion window.
     pub fn write_head(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
-        self.write_as(id, data, fin, Kind::Head)
+        self.write_as(id, Source::Slice(data), fin, Kind::Head)
     }
 
     /// [`Self::write`] for the body of an HTTP/3 message: each buffer gets
@@ -394,16 +406,35 @@ impl Mux {
     /// frame headers (`h3_resp_data_send()`). Returns the bytes of the body
     /// taken.
     pub fn write_body(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
-        self.write_as(id, data, fin, Kind::Body)
+        self.write_as(id, Source::Slice(data), fin, Kind::Body)
     }
 
     /// [`Mux::write_body`] with the longest form of the frames' lengths, as C
     /// writes what it fast-forwards.
     pub fn write_forwarded(&mut self, id: u64, data: &[u8], fin: bool) -> usize {
-        self.write_as(id, data, fin, Kind::Forwarded)
+        self.write_as(id, Source::Slice(data), fin, Kind::Forwarded)
     }
 
-    fn write_as(&mut self, id: u64, data: &[u8], fin: bool, kind: Kind) -> usize {
+    /// [`Self::write_body`], or [`Self::write_forwarded`] if `forwarded`, of
+    /// what `block` holds from `start` on. The block is taken over where all
+    /// of its rest goes into one buffer, and is left empty then.
+    pub fn write_block(
+        &mut self,
+        id: u64,
+        block: &mut Vec<u8>,
+        start: usize,
+        fin: bool,
+        forwarded: bool,
+    ) -> usize {
+        let kind = if forwarded {
+            Kind::Forwarded
+        } else {
+            Kind::Body
+        };
+        self.write_as(id, Source::Block(block, start), fin, kind)
+    }
+
+    fn write_as(&mut self, id: u64, data: Source<'_>, fin: bool, kind: Kind) -> usize {
         if self.error.is_some() {
             return 0;
         }
@@ -414,13 +445,15 @@ impl Mux {
         if id & 2 != 0 && !local {
             return 0;
         }
+        // Asked before the block may be taken over.
+        let length = data.bytes().len();
         if stream.closed_local() || stream.flags.to_reset {
-            return data.len();
+            return length;
         }
         let mut taken = 0;
         // With the frame headers.
         let mut wire = 0;
-        if !data.is_empty() {
+        if length != 0 {
             stream.events.waits_to_write = true;
             if stream.room_wait_at.is_some() {
                 return 0;
@@ -436,11 +469,11 @@ impl Mux {
             }
             (taken, wire) = self.buffer_data(id, data, kind);
         }
-        let fin = fin && taken == data.len();
+        let fin = fin && taken == length;
         let Some(stream) = self.streams.get_mut(&id) else {
             return taken;
         };
-        if taken == data.len() {
+        if taken == length {
             stream.events.waits_to_write = false;
         }
         if fin {
@@ -456,16 +489,23 @@ impl Mux {
 
     /// Copies what there is room for into send buffers. Returns the bytes
     /// taken of `data` and those put into the buffers for them.
-    fn buffer_data(&mut self, id: u64, data: &[u8], kind: Kind) -> (usize, usize) {
+    fn buffer_data(&mut self, id: u64, mut data: Source<'_>, kind: Kind) -> (usize, usize) {
         let small = self.settings.small;
         let head = kind == Kind::Head;
-        let size = if head && small != 0 && data.len() <= small as usize {
+        let length = data.bytes().len();
+        // The type of the frame which holds a head, and the size of its length.
+        let framing = match data.bytes() {
+            [HEADERS_FRAME, first, ..] if head => Some(1 << (first >> 6)),
+            [HEADERS_FRAME] if head => Some(1),
+            _ => None,
+        };
+        let size = if head && small != 0 && length <= small as usize {
             small
         } else {
             self.settings.bufsize
         };
         let (mut taken, mut wire) = (0, 0);
-        while taken < data.len() {
+        while taken < length {
             let Some(stream) = self.streams.get_mut(&id) else {
                 break;
             };
@@ -487,7 +527,7 @@ impl Mux {
                 // whose head was small stay small.
                 let size = match desc.kept {
                     0 => size,
-                    kept if head && data.len() > kept as usize => self.settings.bufsize,
+                    kept if head && length > kept as usize => self.settings.bufsize,
                     kept => kept,
                 };
                 if self.reliable {
@@ -512,7 +552,7 @@ impl Mux {
                 room = free;
             }
             // A head is not split: what is left of this buffer is not used.
-            if head && room < data.len() - taken {
+            if head && room < length - taken {
                 room = 0;
             }
             if room < least {
@@ -525,29 +565,29 @@ impl Mux {
             }
             let fresh = buffer.data.is_empty();
             let take = if framed {
-                let take = (room - DATA_HEADER_ROOM).min(data.len() - taken);
+                let take = (room - DATA_HEADER_ROOM).min(length - taken);
                 // The length, as a varint of eight bytes for what is forwarded.
                 let size = match kind {
                     Kind::Forwarded => 8,
                     _ => varint::size(take as u64),
                 };
                 let tag = u64::from(size.trailing_zeros()) << (8 * size - 2);
-                let length = (take as u64 | tag).to_be_bytes();
+                let prefix = (take as u64 | tag).to_be_bytes();
                 wire += 1 + size;
-                make_room(buffer, 1 + size + take);
-                buffer.data.push_back(DATA_FRAME);
-                buffer.data.extend(length.iter().skip(8 - size));
+                buffer.data.extend(&[DATA_FRAME]);
+                buffer
+                    .data
+                    .extend(prefix.get(8 - size..).unwrap_or_default());
                 take
             } else {
-                let take = room.min(data.len() - taken);
-                make_room(buffer, take);
-                take
+                room.min(length - taken)
             };
-            buffer.data.extend(&data[taken..taken + take]);
+            data.append(buffer, taken, take);
             // The head of a `HEADERS` frame which opens a buffer.
-            if head && fresh && data.first() == Some(&HEADERS_FRAME) {
-                let length = data.get(1).map_or(1, |b| 1 << (b >> 6));
-                buffer.gap = 4u32.saturating_sub(length);
+            if let Some(framing) = framing
+                && fresh
+            {
+                buffer.gap = 4u32.saturating_sub(framing);
             }
             taken += take;
             wire += take;

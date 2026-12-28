@@ -416,8 +416,8 @@ impl Mux {
                 length,
                 fin,
             } = frame;
-            let data = match self.tx.get_mut(&id) {
-                Some(desc) if length != 0 => desc.data(offset, length),
+            let data = match self.tx.get(&id) {
+                Some(desc) if length != 0 => desc.data(offset, length, room, &mut self.joined),
                 _ => Some(&[][..]),
             };
             let Some(data) = data else {
@@ -600,8 +600,8 @@ impl Mux {
                 fin,
             } => {
                 let (from, length) = self.missing(id, offset, length, fin)?;
-                let data = match self.tx.get_mut(&id) {
-                    Some(desc) if length != 0 => desc.data(from, length)?,
+                let data = match self.tx.get(&id) {
+                    Some(desc) if length != 0 => desc.data(from, length, room, &mut self.joined)?,
                     _ => &[],
                 };
                 let Some(take) = put_stream(id, from, data, fin, room, out) else {

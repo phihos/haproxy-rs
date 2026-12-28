@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::Mux;
+use super::segments::Segments;
 
 /// One buffer.
 #[derive(Debug, Default)]
@@ -23,7 +24,7 @@ pub(super) struct TxBuf {
     pub gap: u32,
     /// What is not acknowledged in order: from the later of `offset` and the
     /// acknowledged offset of the stream.
-    pub data: VecDeque<u8>,
+    pub data: Segments,
     /// Ranges acknowledged out of order: start to length and FIN.
     acked: BTreeMap<u64, (u64, bool)>,
     /// What of them is already counted as room.
@@ -92,20 +93,28 @@ impl TxStream {
         })
     }
 
-    /// The data at `offset`, of `length` bytes, of whichever buffer.
-    pub fn data(&mut self, offset: u64, length: u64) -> Option<&[u8]> {
+    /// The data at `offset`, of `length` bytes, of whichever buffer. No more
+    /// than `most` of them are given, which is what a packet has room for.
+    /// `joined` is used where they are not in one piece.
+    pub fn data<'a>(
+        &'a self,
+        offset: u64,
+        length: u64,
+        most: usize,
+        joined: &'a mut Vec<u8>,
+    ) -> Option<&'a [u8]> {
         let ack_offset = self.ack_offset;
         let buffer = self
             .buffers
-            .iter_mut()
+            .iter()
             .rev()
             .find(|b| b.offset.max(ack_offset) <= offset)?;
         let from = (offset - buffer.offset.max(ack_offset)) as usize;
-        let to = from.checked_add(length as usize)?;
-        if to > buffer.data.len() {
+        let length = length as usize;
+        if from.checked_add(length)? > buffer.data.len() {
             return None;
         }
-        buffer.data.make_contiguous().get(from..to)
+        buffer.data.get(from, length.min(most), joined)
     }
 
     pub fn alloc(&mut self, offset: u64, size: u32) {
@@ -245,6 +254,9 @@ impl Mux {
     fn drop_done(&mut self, id: u64) {
         if self.tx.get(&id).is_some_and(TxStream::done) {
             self.tx.remove(&id);
+            if self.tx.is_empty() {
+                self.joined = Vec::new();
+            }
         }
     }
 
@@ -336,7 +348,7 @@ impl Mux {
         let mut freed = 0;
         if offset + length > ack_offset {
             let diff = offset + length - ack_offset;
-            buffer.data.drain(..(diff as usize).min(buffer.data.len()));
+            buffer.data.drain(diff as usize);
             desc.ack_offset += diff;
             if released {
                 if diff >= buffer.room {
