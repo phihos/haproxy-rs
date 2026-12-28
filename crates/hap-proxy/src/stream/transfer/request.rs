@@ -12,7 +12,7 @@ use crate::stream::client::{APPLICATION_KEEPS, Client, Request, RequestError, Se
 use crate::stream::count::Mux;
 use crate::stream::turns;
 use crate::stream::upstream::Sink;
-use hap_http::message::Message;
+use hap_http::message::{BLOCK_OVERHEAD, Message};
 use hap_net::SpliceHandle;
 use hap_net::Transport;
 use hap_sample::Direction;
@@ -263,6 +263,7 @@ pub(super) async fn send_request(
         )
     };
     let mut unparsed = 0;
+    let mut narrowed = false;
     loop {
         if std::mem::take(&mut due) {
             let more = match filtered {
@@ -442,6 +443,34 @@ pub(super) async fn send_request(
                 Err(error) => Err(error),
             }
         } else if reads {
+            // An HTTP/2 server's multiplexer has the body read into its own buffer, as much as it
+            // takes in one frame.
+            let mut framed = false;
+            if let Sink::H2 { stream, .. } = &server
+                && filtered.is_none()
+                && message.is_empty()
+                && server_reads
+                && shared.global.tune.fast_forward
+                && let Some(left) = client.body_left()
+            {
+                let room = stream.reserve(left, progress.server_timeout.get()).await;
+                match room {
+                    Ok(Some(room)) => {
+                        client.receive_for(room);
+                        message = Message::new(room + 2 * BLOCK_OVERHEAD);
+                        framed = true;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        server_reads = written(Err(error))?;
+                        given_up(stream.aborts_request(), server_reads, progress)?;
+                    }
+                }
+            }
+            narrowed |= framed;
+            if !framed && message.is_empty() && std::mem::take(&mut narrowed) {
+                message = Message::new(shared.message_capacity());
+            }
             unparsed = client.announced();
             tokio::select! {
                 biased;

@@ -22,7 +22,7 @@ use tokio::time::timeout;
 use super::super::conn::{
     Conn, ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,
 };
-use super::super::stream::{send_data, turn};
+use super::super::stream::{frame_room, send_data, turn};
 use super::task;
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
@@ -429,7 +429,8 @@ impl Handle {
                         .get(&sid)
                         .is_some_and(|s| s.flags.tunnel);
                     let end = ended && message.is_empty() && !tunnel;
-                    send_data(link, sid, &data, end, false, false, inactivity).await?;
+                    let alone = message.is_empty();
+                    send_data(link, sid, &data, end, alone, false, inactivity).await?;
                 }
                 Next::Trailers => {
                     turn(link, sid, false, inactivity).await?;
@@ -480,6 +481,29 @@ impl Handle {
             stream.flags.more_data = false;
         }
         Ok(())
+    }
+
+    /// How many bytes of a body of which `left` are announced go into one frame now. None where
+    /// the body is not to be read for that: before the head, and into a tunnel.
+    /// C: h2_nego_ff
+    pub async fn reserve(
+        &self,
+        left: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<Option<usize>, SendError> {
+        let sid = self.sid.get();
+        let takes = self
+            .link
+            .borrow()
+            .streams
+            .get(&sid)
+            .is_some_and(|s| !s.flags.tunnel && !s.flags.tunnel_aborted && !s.flags.end_sent);
+        if !takes {
+            return Ok(None);
+        }
+        frame_room(&self.link, sid, left, inactivity)
+            .await
+            .map(Some)
     }
 
     /// Closes our side with an empty DATA frame.

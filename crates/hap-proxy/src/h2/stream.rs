@@ -612,6 +612,43 @@ pub(super) async fn send_data(
     }
 }
 
+/// Waits until the stream `sid` takes data of a body of which `left` bytes are announced, and says
+/// how many of them it takes in one frame now: what the windows allow and the last buffer of output
+/// has room for.
+/// C: h2_nego_ff
+pub(super) async fn frame_room(
+    link: &Link,
+    sid: u32,
+    left: u64,
+    inactivity: Option<Duration>,
+) -> Result<usize, SendError> {
+    // C writes each frame as it is made: the connection does so first.
+    if link.borrow().pending() != 0 {
+        back_of_queue().await;
+    }
+    turn(link, sid, true, inactivity).await?;
+    let mut conn = link.borrow_mut();
+    let conn = &mut *conn;
+    let Some(stream) = conn.streams.get(&sid) else {
+        return Err(SendError::Gone);
+    };
+    let window = (i64::from(conn.peer_window) + stream.window).min(conn.window);
+    let size = usize::try_from(left)
+        .unwrap_or(usize::MAX)
+        .min(conn.peer_frame_size as usize)
+        .min(window.max(0) as usize);
+    let header = hap_http::h2::FRAME_HEADER_SIZE;
+    let bufsize = conn.config.bufsize;
+    // C: a buffer with little room left is not filled up.
+    let free = bufsize.saturating_sub(conn.pending());
+    let mut room = conn.tail_room();
+    if free < size && free < bufsize / 4 || room <= header {
+        conn.new_buffer();
+        room = bufsize;
+    }
+    Ok(size.min(room - header))
+}
+
 /// Puts what has not been sent of a block back ahead of what `message` holds. Of the room only
 /// the `free` bytes are there for more: C does not move what is left in its buffer to the front,
 /// so what a head and the data already sent took stays taken until all is gone
@@ -1005,29 +1042,9 @@ impl Response for H2Response<'_> {
         {
             return Ok(None);
         }
-        // C writes each frame as it is made: the connection does so first.
-        if self.link.borrow().pending() != 0 {
-            back_of_queue().await;
-        }
-        turn(&self.link, self.sid, true, inactivity).await?;
-        let mut conn = self.link.borrow_mut();
-        let conn = &mut *conn;
-        let Some(stream) = conn.streams.get(&self.sid) else {
-            return Err(SendError::Gone);
-        };
-        let window = (i64::from(conn.peer_window) + stream.window).min(conn.window);
-        let size = usize::try_from(left)
-            .unwrap_or(usize::MAX)
-            .min(conn.peer_frame_size as usize)
-            .min(window.max(0) as usize);
-        let header = hap_http::h2::FRAME_HEADER_SIZE;
-        let bufsize = conn.config.bufsize;
-        // C: a buffer with little room left is not filled up.
-        let free = bufsize.saturating_sub(conn.pending());
-        if free < size && free < bufsize / 4 || conn.tail_room() <= header {
-            conn.new_buffer();
-        }
-        Ok(Some(size.min(conn.tail_room() - header)))
+        frame_room(&self.link, self.sid, left, inactivity)
+            .await
+            .map(Some)
     }
 
     fn multiplexed(&self) -> bool {

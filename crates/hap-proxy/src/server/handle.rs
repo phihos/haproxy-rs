@@ -116,6 +116,19 @@ impl Handle {
         }
     }
 
+    /// What an HTTP/2 server's stream takes of a body in one frame; see
+    /// [`backend::Handle::reserve`]. The others are not read for.
+    pub async fn reserve(
+        &self,
+        left: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<Option<usize>, SendError> {
+        match self {
+            Handle::H2(h) => h.reserve(left, inactivity).await,
+            Handle::Quic(_) | Handle::Fcgi(_) => Ok(None),
+        }
+    }
+
     /// Closes our side.
     pub fn finish_writing(&self) {
         match self {

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use hap_http::h1::serialize::CaseMap;
 use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
+use hap_http::message::BLOCK_OVERHEAD;
 use hap_http::message::Message;
 use hap_net::{HangUp, SpliceHandle, Transport};
 use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
@@ -249,6 +250,7 @@ impl Client for Front {
             limit: self.limit,
             held: None,
             empties: false,
+            room: None,
             ignore_close: self.ignore_close,
             tunnel_attempt: self.exchange.asks_tunnel(),
             refused_body: &mut self.refused_body,
@@ -348,6 +350,8 @@ pub struct H1Request<'a> {
     held: Option<usize>,
     /// Nothing is read behind what is left of a read.
     empties: bool,
+    /// What the server's multiplexer takes in one piece, if it is read for that.
+    room: Option<usize>,
     ignore_close: bool,
     /// The request asks for a tunnel, so that what follows it belongs there.
     tunnel_attempt: bool,
@@ -394,6 +398,14 @@ impl Request for H1Request<'_> {
         self.held = Some(held);
     }
 
+    fn body_left(&self) -> Option<u64> {
+        self.parser.body_left()
+    }
+
+    fn receive_for(&mut self, room: usize) {
+        self.room = Some(room);
+    }
+
     async fn receive(
         &mut self,
         message: &mut Message,
@@ -403,20 +415,43 @@ impl Request for H1Request<'_> {
         // what has come since go into one message; not while it fast-forwards
         // (`H1C_F_WANT_FASTFWD`).
         // The end of the client's side is left for the next read.
+        // A read for the other side's multiplexer is filled up with what it takes, also after
+        // the others have had their turn.
+        if self.room.is_some() && self.reader.owes_turn() {
+            tokio::task::yield_now().await;
+            self.reader.turn_had();
+        }
         if (self.held.is_some() || self.parser.body_left().is_some())
-            && !self.empties
+            && (!self.empties || self.room.is_some())
             && !self.parser.is_done()
             && !self.reader.buffer.is_empty()
             && !self.reader.owes_turn()
+            && self.room.is_none_or(|room| self.reader.buffer.len() < room)
         {
-            tokio::select! {
-                biased;
-                read = self.reader.fill_now() => match read {
-                    Ok(n) => self.read = self.read.max(n),
-                    Err(ReadError::Failed) => return Err(RequestError::Reset),
-                    Err(ReadError::Closed | ReadError::TimedOut) => {}
-                },
-                () = std::future::ready(()) => {}
+            // A read for the other side's multiplexer takes all that has arrived: the poller is
+            // asked once where the socket is not known to have more.
+            let mut asked = self.room.is_none();
+            loop {
+                if let Some(room) = self.room {
+                    self.reader.read_for(room - self.reader.buffer.len());
+                }
+                tokio::select! {
+                    biased;
+                    read = self.reader.fill_now() => match read {
+                        Ok(n) => self.read = self.read.max(n),
+                        Err(ReadError::Failed) => return Err(RequestError::Reset),
+                        Err(ReadError::Closed | ReadError::TimedOut) => {}
+                    },
+                    () = std::future::ready(()) => {
+                        if !asked {
+                            asked = true;
+                            // Nothing aborts that task, and it cannot panic.
+                            let _ = tokio::task::spawn_local(tokio::task::yield_now()).await;
+                            continue;
+                        }
+                    }
+                }
+                break;
             }
         }
         loop {
@@ -428,8 +463,11 @@ impl Request for H1Request<'_> {
                     .parse(
                         &mut self.reader.buffer,
                         message,
-                        (self.limit + message.grown())
-                            .saturating_sub(message.used() + self.held.unwrap_or(0)),
+                        match self.room {
+                            Some(room) => room + BLOCK_OVERHEAD,
+                            None => (self.limit + message.grown())
+                                .saturating_sub(message.used() + self.held.unwrap_or(0)),
+                        },
                     )
                     .map_err(|error| {
                         // A body which is read again is refused again, and is
@@ -464,6 +502,10 @@ impl Request for H1Request<'_> {
                 return Ok(());
             }
             let under_way = unread(self.parser, self.reader);
+            if let Some(room) = self.room {
+                self.reader
+                    .read_for(room.saturating_sub(self.reader.buffer.len()));
+            }
             match self.reader.fill_before(inactivity, None).await {
                 Ok(n) => {
                     self.read = self.read.max(n);

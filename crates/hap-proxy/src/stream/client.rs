@@ -76,6 +76,16 @@ pub trait Request {
         self.announced()
     }
 
+    /// How many of the bytes which come next are all body, where the client's multiplexer can
+    /// pass them on as it reads them (C: h1_fastfwd). Only HTTP/1 can.
+    fn body_left(&self) -> Option<u64> {
+        None
+    }
+
+    /// Has the next [`Request::receive`] read for the server's multiplexer, which has `room` bytes
+    /// for one piece: no more than that is read and given out.
+    fn receive_for(&mut self, _room: usize) {}
+
     /// Bytes the client has announced and not sent yet, which keep a chunk in
     /// one piece.
     fn announced(&self) -> u64;
