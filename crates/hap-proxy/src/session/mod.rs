@@ -761,7 +761,6 @@ async fn accept(
         Parser::request(options),
         shared.payload_limit(),
     );
-    front.reader.keep_alarm();
     front.corked_by(more);
     front.limit_glitches(glitch_limit(&shared), session.glitches.clone());
     front.splice = splice;

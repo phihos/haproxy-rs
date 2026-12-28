@@ -9,8 +9,8 @@ use std::task::{Poll, ready};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::task::{unconstrained, yield_now};
-use tokio::time::{Instant, Sleep, sleep_until, timeout, timeout_at};
+use tokio::task::yield_now;
+use tokio::time::{Instant, timeout, timeout_at};
 
 /// `sizeof(struct htx)`
 pub(crate) const BUFFER_HEADER: usize = 40;
@@ -53,22 +53,7 @@ pub struct Reader<R> {
     pub glitched: Glitched,
     /// When bytes last came, or the request now awaited was turned to.
     pub heard: Instant,
-    /// The timer of the waits which have a limit, where it is kept from one to
-    /// the next.
-    alarm: Alarm,
 }
-
-#[derive(Debug, Default)]
-enum Alarm {
-    /// Each wait makes a timer of its own.
-    #[default]
-    Each,
-    /// One is kept, made at the first wait.
-    Keep(Option<Pin<Box<Sleep>>>),
-}
-
-/// A limit which passes sooner than this is one look, not a wait.
-const SOON: Duration = Duration::from_millis(2);
 
 impl<R: AsyncRead + Unpin> Reader<R> {
     pub fn new(io: R, capacity: usize) -> Reader<R> {
@@ -83,15 +68,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             ended: false,
             glitched: Glitched::Tolerated,
             heard: crate::clock::now(),
-            alarm: Alarm::Each,
         }
-    }
-
-    /// Has the waits share one timer, which spares making one for each and
-    /// taking it out again: for a connection which waits request after request,
-    /// and whose waits are all of one task.
-    pub fn keep_alarm(&mut self) {
-        self.alarm = Alarm::Keep(None);
     }
 
     /// Limits what one read takes: while a head is awaited C leaves
@@ -217,54 +194,12 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         deadline: Option<Instant>,
     ) -> Result<usize, ReadError> {
         let idle = inactivity.map(|t| crate::clock::now() + t);
-        let Some(at) = deadline.into_iter().chain(idle).min() else {
-            return self.fill().await;
-        };
-        if matches!(self.alarm, Alarm::Each) || at <= crate::clock::now() + SOON {
-            return timeout_at(at, self.fill())
+        match deadline.into_iter().chain(idle).min() {
+            Some(at) => timeout_at(at, self.fill())
                 .await
-                .unwrap_or(Err(ReadError::TimedOut));
+                .unwrap_or(Err(ReadError::TimedOut)),
+            None => self.fill().await,
         }
-        let mut lent = Lent {
-            alarm: std::mem::take(&mut self.alarm),
-            reader: self,
-        };
-        let Alarm::Keep(kept) = &mut lent.alarm else {
-            unreachable!("seen above");
-        };
-        let alarm = kept.get_or_insert_with(|| Box::pin(sleep_until(at)));
-        // It is moved only to ring earlier, as C's `task_queue()` does: one
-        // which was left too early is set again when it rings.
-        if at < alarm.deadline() || alarm.is_elapsed() {
-            alarm.as_mut().reset(at);
-        }
-        let mut read = pin!(lent.reader.fill());
-        loop {
-            tokio::select! {
-                biased;
-                read = &mut read => return read,
-                // Looked at even where the reads have used up the task's turn.
-                () = unconstrained(alarm.as_mut()) => {
-                    if Instant::now() >= at {
-                        return Err(ReadError::TimedOut);
-                    }
-                    alarm.as_mut().reset(at);
-                }
-            }
-        }
-    }
-}
-
-/// A reader which has lent its timer out for a wait, and gets it back however
-/// that ends.
-struct Lent<'a, R> {
-    reader: &'a mut Reader<R>,
-    alarm: Alarm,
-}
-
-impl<R> Drop for Lent<'_, R> {
-    fn drop(&mut self) {
-        self.reader.alarm = std::mem::take(&mut self.alarm);
     }
 }
 
