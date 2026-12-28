@@ -221,6 +221,9 @@ refilled (`h2-roll`) cases do not.
 upload DATA frame sizes differ with or without the split). For TLS, PROXY v2 or unix servers, use the reference itself
 as the origin and log `%[ssl_fc_alpn]`, `%[fc_pp_authority]` there. `observe_random.py` differs from itself in a third
 of its cases at load average 10 or more: run `OURS=` the reference beside yours, and look at `uptime`.
+`h2btunnels.py BINARY` loads WebSockets and CONNECT tunnels over an echoing HTTP/2 server; `h2bcert.py BINARY`
+commits a server's client certificate under a live connection. `side.py` starts its commands together and the last
+one meets more load: swap the order before a count of one more or two means anything.
 
 ## Load balancing
 
