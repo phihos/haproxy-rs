@@ -133,6 +133,8 @@ struct Progress {
     answered: Notify,
     /// Writing to an HTTP/1 server has failed, before its response was through.
     server_failed: Cell<bool>,
+    /// The multiplexer did not take the request's head within `timeout server`.
+    head_unsent: Cell<bool>,
     /// The final response head is going, or has gone, to the client.
     head_sent: Cell<bool>,
     /// The final response head has been accepted: what fails now no longer fails the wait for it.

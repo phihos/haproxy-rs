@@ -190,7 +190,7 @@ pub(super) async fn forward<C: Client>(
         progress: &progress,
     };
     let cell = &uploaded.stream;
-    let (mut request_result, response_result, answered_early) = {
+    let (mut request_result, mut response_result, answered_early) = {
         let facts = Facts {
             method,
             request_11,
@@ -262,6 +262,11 @@ pub(super) async fn forward<C: Client>(
         .await
     };
     drop(uploaded);
+    // A head which waits for the connection is the wait for the response
+    // which has timed out (`CF_READ_TIMEOUT` in `http_wait_for_response()`).
+    if response_result.is_none() && progress.head_unsent.get() {
+        response_result = Some(Err(ResponseError::ServerTimeout));
+    }
     // A request which was all given to the mux and not all sent when the
     // server asked for no more of it: the server has aborted
     // (`qcc_recv_stop_sending()` sets the error on the stream).
