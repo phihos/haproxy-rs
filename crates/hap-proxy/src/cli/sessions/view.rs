@@ -404,7 +404,7 @@ impl Source<'_> {
         };
         let server_limit = own(1, self.backend.timeouts.server);
         // The client of `core.httpclient` is an applet.
-        let applet = self.frontend.name == b"<HTTPCLIENT>";
+        let applet = !self.identity.cli && self.frontend.name == b"<HTTPCLIENT>";
         let mut client = End {
             state: ServerSide::Established as u8,
             kind: Kind::Connection(front.mux),
