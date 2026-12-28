@@ -82,6 +82,8 @@ fn date(
             Err(Full)
         };
     }
+    // What C converts for a line fills its caches.
+    crate::conv::date_converted(!matches!(zone, Zone::Utc), seconds);
     let (text, needed) = match zone {
         Zone::Millis => {
             let tm = ctx.local_time(seconds).tm;

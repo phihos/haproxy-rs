@@ -16,6 +16,7 @@ mod string;
 pub use string::cut_start;
 mod table;
 mod time;
+pub use time::converted as date_converted;
 mod tr;
 mod var;
 

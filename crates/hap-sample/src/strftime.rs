@@ -35,6 +35,10 @@ fn leap(year: i64) -> bool {
 /// Day of the year from 0 and day of the week from Sunday, as `gmtime` fills
 /// them.
 fn yday_wday(tm: &Tm) -> (i64, i64) {
+    // There is no day 0: all of C's `struct tm` is zero.
+    if tm.day == 0 {
+        return (0, 0);
+    }
     const BEFORE: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
     let month = tm.month.min(11) as usize;
     let yday = BEFORE[month] + i64::from(tm.day) - 1 + i64::from(month > 1 && leap(tm.year));

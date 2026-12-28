@@ -54,6 +54,7 @@ pub(super) const ISO_TIME_MIN: usize = 20;
 
 /// `timeofday_as_iso_us()`
 fn iso(out: &mut Vec<u8>, date: &Clock) {
+    hap_sample::date_converted(true, date.seconds);
     let local = (date.local)(date.seconds);
     let tm = &local.tm;
     let utc = hap_core::time::gmtime(local.seconds);
@@ -121,6 +122,7 @@ fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock, mark: &mut impl FnMut(us
             return;
         }
     }
+    hap_sample::date_converted(true, date.seconds);
     let local = (date.local)(date.seconds);
     let tm = &local.tm;
     out.extend_from_slice(month_name(tm.month).as_bytes());
@@ -144,6 +146,7 @@ fn timestamp(out: &mut Vec<u8>, time: &[u8], date: &Clock, mark: &mut impl FnMut
     if time.len() == LEGACY_TIME
         && let Some(month) = MONTHS.iter().position(|m| m.as_bytes() == &time[..3])
     {
+        hap_sample::date_converted(true, date.seconds);
         let local = (date.local)(date.seconds);
         let tm = &local.tm;
         // The year has changed since.

@@ -28,7 +28,12 @@ pub(crate) struct Recycled<F> {
 
 /// Puts the future `make` returns into a box of the thread.
 pub(crate) fn recycled<F: Future + 'static>(make: impl FnOnce() -> F) -> Recycled<F> {
-    let spare = SPARE.with_borrow_mut(Vec::pop);
+    // One of this type: the requests of HTTP/1 and of HTTP/3 on a thread have
+    // boxes of their own. The last one is looked at first.
+    let spare = SPARE.with_borrow_mut(|spare| {
+        let at = spare.iter().rposition(|slot| slot.is::<Slot<F>>())?;
+        Some(spare.swap_remove(at))
+    });
     let slot = match spare.and_then(|slot| slot.downcast::<Slot<F>>().ok()) {
         Some(slot) => slot,
         None => Box::new(Box::pin(None)),
@@ -85,5 +90,26 @@ mod tests {
             at
         };
         assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn a_box_of_another_type_does_not_hide_the_one_of_this() {
+        let mut context = Context::from_waker(Waker::noop());
+        let mut run = |wide: bool| {
+            if wide {
+                let mut future = recycled(|| async { [0u8; 64].len() });
+                let at = future.slot.as_ref().map(|s| std::ptr::from_ref(&**s).addr());
+                assert_eq!(pin!(&mut future).poll(&mut context), Poll::Ready(64));
+                at
+            } else {
+                let mut future = recycled(|| async { 1 });
+                let at = future.slot.as_ref().map(|s| std::ptr::from_ref(&**s).addr());
+                assert_eq!(pin!(&mut future).poll(&mut context), Poll::Ready(1));
+                at
+            }
+        };
+        let (narrow, wide) = (run(false), run(true));
+        assert_eq!(run(false), narrow);
+        assert_eq!(run(true), wide);
     }
 }

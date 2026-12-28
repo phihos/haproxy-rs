@@ -15,6 +15,7 @@ pub mod args;
 mod context;
 mod conv;
 pub use conv::cut_start;
+pub use conv::date_converted;
 pub mod expr;
 mod fetch;
 mod late;

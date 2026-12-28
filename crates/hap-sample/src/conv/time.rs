@@ -1,6 +1,10 @@
 //! Date converters.
 //! C: sample.c: sample_conv_ltime, sample_conv_utime, conv_time_common
 
+use std::cell::Cell;
+
+use hap_core::time::Tm;
+
 use crate::args::{Arg, ArgType, Args, Spec};
 use crate::context::{Context, LocalTime};
 use crate::registry::{Conv, new_conv as conv};
@@ -21,10 +25,60 @@ pub(super) const TABLE: &[Conv] = &[
     conv("us_utime", FORMAT, None, T::Sint, T::Str, us_utime),
 ];
 
+/// `TIME_CACHE_SLOTS`
+const SLOTS: usize = 4;
+
+/// The instants `get_localtime()` or `get_gmtime()` of this thread holds.
+#[derive(Clone, Copy)]
+struct Converted {
+    at: [i64; SLOTS],
+    taken: usize,
+}
+
+thread_local! {
+    static CONVERTED: [Cell<Converted>; 2] =
+        const { [const { Cell::new(Converted { at: [0; SLOTS], taken: 0 }) }; 2] };
+}
+
+/// Notes that the date of `seconds` is made, in local time or in UTC, and says
+/// whether C answers with a time which is all zero. Its caches of what was
+/// converted start out as zeros, which are taken for the time of the instant
+/// 0 until others have filled them. C: get_localtime, get_gmtime
+pub fn converted(local: bool, seconds: i64) -> bool {
+    CONVERTED.with(|caches| {
+        let cache = &caches[usize::from(local)];
+        let mut held = cache.get();
+        if held.taken == SLOTS {
+            return false;
+        }
+        let found = held.at[..held.taken].contains(&seconds);
+        if !found && seconds != 0 {
+            held.at[held.taken] = seconds;
+            held.taken += 1;
+            cache.set(held);
+        }
+        !found && seconds == 0
+    })
+}
+
+/// What a `struct tm` of zeros stands for.
+fn zeroed(ctx: &mut dyn Context) -> LocalTime {
+    /// 31 December 1899, the day `mktime()` makes of day 0 of January 1900.
+    const BEFORE_1900: i64 = -2_209_075_200;
+    let standard = ctx.local_time(0);
+    LocalTime {
+        tm: Tm {
+            year: 1900,
+            ..Tm::default()
+        },
+        seconds: BEFORE_1900 - i64::from(standard.offset),
+        offset: 0,
+        zone: standard.zone,
+    }
+}
+
 /// The UTC time of `seconds`.
-pub(crate) fn utc(seconds: i64) -> LocalTime {
-    // C answers 0 with a zeroed time (year 1900) until the small cache of
-    // `get_gmtime` has turned over; a running proxy gets 1970, as here.
+fn utc(seconds: i64) -> LocalTime {
     LocalTime {
         tm: hap_core::time::gmtime(seconds),
         seconds,
@@ -33,8 +87,10 @@ pub(crate) fn utc(seconds: i64) -> LocalTime {
     }
 }
 
-fn zone_time(ctx: &mut dyn Context, seconds: i64, local: bool) -> LocalTime {
-    if local {
+pub(super) fn zone_time(ctx: &mut dyn Context, seconds: i64, local: bool) -> LocalTime {
+    if converted(local, seconds) {
+        zeroed(ctx)
+    } else if local {
         ctx.local_time(seconds)
     } else {
         utc(seconds)

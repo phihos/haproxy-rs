@@ -132,12 +132,12 @@ pub(crate) fn check_date_unit(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(
     Ok(())
 }
 
-fn http_date(args: &[Arg], smp: &mut Sample, _: &mut dyn Context) -> bool {
+fn http_date(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let mut value = smp.data.sint().wrapping_add(args.sint_at(0).unwrap_or(0));
     let per_second = args.sint_at(1).unwrap_or(1).max(1);
     let fraction = value % per_second;
     value /= per_second;
-    let time = super::time::utc(value & 0x007f_ffff_ffff_ffff);
+    let time = super::time::zone_time(ctx, value & 0x007f_ffff_ffff_ffff, false);
     let mut out = strftime(b"%a, %d %b %04Y %H:%M:%S", &time, 64);
     match per_second {
         1000 => out.extend_from_slice(format!(".{fraction:03}").as_bytes()),
