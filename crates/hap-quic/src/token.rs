@@ -111,24 +111,27 @@ pub fn check_retry_token(
     scid: &Cid,
     client: SocketAddr,
     now: u32,
-) -> Option<Cid> {
+) -> Result<Cid, TokenError> {
     if token.first() != Some(&RETRY) || !(RETRY_MIN..=RETRY_MAX).contains(&token.len()) {
-        return None;
+        return Err(TokenError::RetryLength);
     }
     let aad = retry_aad(version, client, scid);
-    let text = open(token, &aad, secret, RETRY_LABELS)?;
+    let text = open(token, &aad, secret, RETRY_LABELS).ok_or(TokenError::RetryDecrypt)?;
     let mut rest = &text[..];
-    let length = usize::try_from(crate::varint::get(&mut rest)?).ok()?;
-    if !(cid::MIN_ORIGINAL_LENGTH..=cid::MAX_LENGTH).contains(&length) {
-        return None;
-    }
-    let (original, rest) = rest.split_at_checked(length)?;
-    let time = u32::from_be_bytes(*rest.first_chunk::<TIME>()?);
+    let length = crate::varint::get(&mut rest).and_then(|l| usize::try_from(l).ok());
+    let length = length
+        .filter(|l| (cid::MIN_ORIGINAL_LENGTH..=cid::MAX_LENGTH).contains(l))
+        .ok_or(TokenError::RetryContent)?;
+    let parts = rest.split_at_checked(length).and_then(|(original, rest)| {
+        let time = u32::from_be_bytes(*rest.first_chunk::<TIME>()?);
+        Some((Cid::new(original)?, time))
+    });
+    let (original, time) = parts.ok_or(TokenError::RetryContent)?;
     // Either side of now: the maker's clock may be ahead of ours.
     if now.wrapping_sub(time) > RETRY_LIFETIME && time.wrapping_sub(now) > RETRY_LIFETIME {
-        return None;
+        return Err(TokenError::RetryExpired);
     }
-    Cid::new(original)
+    Ok(original)
 }
 
 /// The token of a NEW_TOKEN frame for a client at `client`
@@ -139,13 +142,35 @@ pub fn new_token(secret: &ClusterSecret, client: IpAddr, now: u32, salt: [u8; SA
 }
 
 /// `quic_token_check()`.
-pub fn check_new_token(secret: &ClusterSecret, token: &[u8], client: IpAddr, now: u32) -> bool {
+pub fn check_new_token(
+    secret: &ClusterSecret,
+    token: &[u8],
+    client: IpAddr,
+    now: u32,
+) -> Result<(), TokenError> {
     if token.first() != Some(&NEW) || token.len() != NEW_LENGTH {
-        return false;
+        return Err(TokenError::NewLength);
     }
-    open(token, &address(client), secret, NEW_LABELS)
+    let time = open(token, &address(client), secret, NEW_LABELS)
         .and_then(|text| text.first_chunk().copied())
-        .is_some_and(|time| now.wrapping_sub(u32::from_be_bytes(time)) <= NEW_LIFETIME)
+        .ok_or(TokenError::NewDecrypt)?;
+    if now.wrapping_sub(u32::from_be_bytes(time)) > NEW_LIFETIME {
+        return Err(TokenError::NewExpired);
+    }
+    Ok(())
+}
+
+/// Why a token is not taken, for the traces.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TokenError {
+    RetryLength,
+    RetryDecrypt,
+    /// What it holds is no connection ID and time.
+    RetryContent,
+    RetryExpired,
+    NewLength,
+    NewDecrypt,
+    NewExpired,
 }
 
 /// What to do with an Initial packet which has a token
@@ -171,13 +196,17 @@ pub fn validate(
     scid: &Cid,
     client: SocketAddr,
     now: u32,
-) -> Validation {
+) -> (Validation, Option<TokenError>) {
     match token.first() {
-        Some(&RETRY) => check_retry_token(secret, token, version, scid, client, now)
-            .map_or(Validation::Drop, Validation::Retry),
-        Some(&NEW) if check_new_token(secret, token, client.ip(), now) => Validation::New,
-        Some(&NEW) => Validation::SendRetry,
-        _ => Validation::Drop,
+        Some(&RETRY) => match check_retry_token(secret, token, version, scid, client, now) {
+            Ok(original) => (Validation::Retry(original), None),
+            Err(why) => (Validation::Drop, Some(why)),
+        },
+        Some(&NEW) => match check_new_token(secret, token, client.ip(), now) {
+            Ok(()) => (Validation::New, None),
+            Err(why) => (Validation::SendRetry, Some(why)),
+        },
+        _ => (Validation::Drop, None),
     }
 }
 
@@ -194,7 +223,7 @@ mod tests {
         let token = retry_token(&secret, Version::V1, &original, &scid, client, 100, [5; 16]);
         assert_eq!(token.len(), 1 + 1 + 9 + 4 + 16 + 16);
         let check = |token: &[u8], version, client, now| {
-            validate(&secret, token, version, &scid, client, now)
+            validate(&secret, token, version, &scid, client, now).0
         };
         for now in [90, 100, 110] {
             assert_eq!(
@@ -223,14 +252,14 @@ mod tests {
         let ip: IpAddr = "192.0.2.7".parse().unwrap();
         let token = new_token(&secret, ip, 1000, [2; 16]);
         assert_eq!(token.len(), NEW_LENGTH);
-        assert!(check_new_token(&secret, &token, ip, 1000 + NEW_LIFETIME));
-        assert!(!check_new_token(&secret, &token, ip, 1001 + NEW_LIFETIME));
-        assert!(!check_new_token(&secret, &token, ip, 999));
+        assert!(check_new_token(&secret, &token, ip, 1000 + NEW_LIFETIME).is_ok());
+        assert!(check_new_token(&secret, &token, ip, 1001 + NEW_LIFETIME).is_err());
+        assert!(check_new_token(&secret, &token, ip, 999).is_err());
         let mut broken = token.clone();
         broken[3] ^= 1;
-        assert!(!check_new_token(&secret, &broken, ip, 1000));
+        assert!(check_new_token(&secret, &broken, ip, 1000).is_err());
         let client = SocketAddr::new(ip, 1);
-        let result = validate(&secret, &broken, Version::V1, &Cid::default(), client, 1000);
+        let (result, _) = validate(&secret, &broken, Version::V1, &Cid::default(), client, 1000);
         assert_eq!(result, Validation::SendRetry);
     }
 }

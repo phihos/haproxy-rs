@@ -11,6 +11,7 @@ use hap_quic::connection::{Failure, Note, State, Timers, Watch};
 use hap_quic::frame::Frame;
 use hap_quic::packet::PacketType;
 use hap_quic::recovery::Space;
+use hap_quic::token::TokenError;
 use hap_quic::transport_params::TransportParameters;
 
 use super::Ids;
@@ -741,6 +742,36 @@ pub(crate) fn ssl_status(shared: &Shared, ids: Ids, facts: &Facts, back: bool, s
         state_name(state, back)
     );
     write(shared, ids, level::PROTO, IO_CB, "src/quic_conn.c:984", &text);
+}
+
+/// An Initial packet of a client which has no connection yet, with a token
+/// or without (`qc_rx_pkt_handle()`'s listener part). C names no connection.
+pub(crate) fn initial(shared: &Shared, version: Version, token: bool) {
+    let (at, text) = if token {
+        ("src/quic_rx.c:1954", "Initial with token")
+    } else {
+        ("src/quic_rx.c:1973", "Initial without token")
+    };
+    let text = format!("{text} ver=0x{:08x}", version.wire());
+    write(shared, Ids::new(), level::PROTO, LPKT, at, &text);
+}
+
+/// What `quic_token_check()` and `quic_retry_token_check()` say of a token
+/// they do not take.
+pub(crate) fn token_refused(shared: &Shared, why: TokenError) {
+    let parsing = ("src/quic_retry.c:308", "Error during Initial token parsing");
+    let lines: &[(&str, &str)] = match why {
+        TokenError::RetryLength => &[("src/quic_retry.c:282", "invalid token length")],
+        TokenError::RetryDecrypt => &[("src/quic_retry.c:303", "Could not decrypt retry token")],
+        TokenError::RetryContent => &[parsing],
+        TokenError::RetryExpired => &[("src/quic_retry.c:210", "token has expired"), parsing],
+        TokenError::NewLength => &[("src/quic_token.c:131", "invalid token length")],
+        TokenError::NewDecrypt => &[("src/quic_token.c:152", "Could not decrypt token")],
+        TokenError::NewExpired => &[("src/quic_token.c:158", "expired token")],
+    };
+    for (at, text) in lines {
+        write(shared, Ids::new(), level::ERROR, LPKT, at, text);
+    }
 }
 
 /// The connection is gone (`quic_conn_release()`).

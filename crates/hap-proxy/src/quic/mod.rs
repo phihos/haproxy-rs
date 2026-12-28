@@ -344,6 +344,9 @@ impl Listener {
             load,
             &quic.secret,
             |initial| {
+                if transport::on(&self.shared) {
+                    transport::initial(&self.shared, initial.version, !initial.bare);
+                }
                 let verdict = rules::run(&self.shared, &arrival);
                 if verdict == accept::Verdict::Drop && transport::on(&self.shared) {
                     let origin = conn::Origin::client(self.proxy, self.socket.place(), true);
@@ -360,6 +363,12 @@ impl Listener {
             },
             &mut tally,
         );
+        if let Some((version, why)) = tally.token_error
+            && transport::on(&self.shared)
+        {
+            transport::initial(&self.shared, version, true);
+            transport::token_refused(&self.shared, why);
+        }
         if let Decision::Send(answer) = &decision {
             // Lost if there is no room, and then not counted as sent.
             let datagrams = self.datagrams.borrow();

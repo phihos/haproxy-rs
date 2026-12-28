@@ -513,7 +513,7 @@ fn answer(case: &str, expected: &[&str]) -> Vec<String> {
             address(a[3], a[4]),
             number(a[5]),
         )
-        .map_or("no".into(), |c| format!("yes {}", hex(&c))),
+        .map_or_else(|_| "no".into(), |c| format!("yes {}", hex(&c))),
         "N" => hex(&token::new_token(
             &secret(a[0]),
             number(a[1]),
@@ -525,7 +525,7 @@ fn answer(case: &str, expected: &[&str]) -> Vec<String> {
             &unhex(a[3]),
             number(a[1]),
             number(a[2]),
-        )),
+        ).is_ok()),
         "Y" => {
             let random = unhex(a[7]);
             stateless::retry(

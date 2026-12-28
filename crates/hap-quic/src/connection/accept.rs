@@ -11,7 +11,7 @@ use hap_core::freq::FreqCtr;
 
 use crate::cid::{LENGTH, MIN_ORIGINAL_LENGTH};
 use crate::packet::{Discard, PacketType, Packets, Receiver, datagram_dcid};
-use crate::token::{self, Validation};
+use crate::token::{self, TokenError, Validation};
 use crate::{Cid, ClusterSecret, Side, Version, stateless};
 
 /// The settings of the listener.
@@ -58,6 +58,8 @@ pub struct Initial {
     pub retry_original: Option<Cid>,
     /// A token validated the address.
     pub validated: bool,
+    /// The packet had no token at all.
+    pub bare: bool,
     /// Close it with CONNECTION_REFUSED right away.
     pub refuse: bool,
 }
@@ -81,6 +83,8 @@ pub struct Tally {
     pub retry_validated: bool,
     pub retry_error: bool,
     pub reset_sent: bool,
+    /// Why its token is not taken.
+    pub token_error: Option<(Version, TokenError)>,
 }
 
 /// Decides about `datagram` of `client`. `random` fills its argument with
@@ -158,10 +162,14 @@ pub fn accept(
         scid: header.scid,
         retry_original: None,
         validated: false,
+        bare: header.token.is_empty(),
         refuse: false,
     };
     if !header.token.is_empty() {
-        match token::validate(secret, header.token, version, &header.scid, client, wall) {
+        let (validation, error) =
+            token::validate(secret, header.token, version, &header.scid, client, wall);
+        tally.token_error = error.map(|why| (version, why));
+        match validation {
             Validation::Retry(original) => {
                 tally.retry_validated = true;
                 initial.retry_original = Some(original);
