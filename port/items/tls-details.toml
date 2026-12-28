@@ -1,5 +1,5 @@
 title = "TLS details that differ without need"
-status = "active"
+status = "done"
 priority = 14
 depends_on = ["tls-backend"]
 touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/", "crates/hap-tls/src/store/", "crates/hap-tls/src/x509/", "crates/hap-tls/src/jose/"]
