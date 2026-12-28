@@ -10,7 +10,7 @@ instructions go.
 dump): stable to 0.1% on a loaded machine. CONNS=1 (default) keeps one client connection, MAXC the `maxconn`
 (default 100; give 2000 with more than a few connections, or descriptors run short and idle server connections are
 closed), SIM=yes adds cache and branch misses. CLIENT=plain or CLIENT=tls (mode `keep` or `tcp`) makes the client of
-the kept connection Python's, for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
+the kept connection Python's (HEADERS=browser gives its requests those of a browser), for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
 import sys, os, subprocess, time, socket, signal, tempfile, glob, re, collections, shutil, random
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,6 +57,15 @@ def configure(d, mode, fe, be):
     open(d + "/c.cfg", "w").write(g + dfl + fr + bk)
     return d + "/c.cfg"
 
+# What Chrome sends for a page, with a session cookie: 13 more headers, most values past 16 bytes.
+BROWSER = (b'sec-ch-ua: "Chromium";v="130", "Google Chrome";v="130", "Not?A_Brand";v="99"\r\nsec-ch-ua-mobile: ?0\r\n'
+           b'sec-ch-ua-platform: "Linux"\r\nupgrade-insecure-requests: 1\r\nuser-agent: Mozilla/5.0 (X11; Linux x86_64) '
+           b'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36\r\naccept: text/html,application/xhtml+xml,'
+           b'application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\r\n'
+           b'sec-fetch-site: same-origin\r\nsec-fetch-mode: navigate\r\nsec-fetch-user: ?1\r\nsec-fetch-dest: document\r\n'
+           b'referer: https://a.example/index.html\r\naccept-encoding: gzip, deflate, br, zstd\r\n'
+           b'accept-language: en-GB,en-US;q=0.9,en;q=0.8\r\ncookie: session=0123456789abcdef0123456789abcdef; theme=dark\r\n')
+
 def py_client(fe, n):
     """One request at a time on a connection which `drive` keeps from one call to the next."""
     if not KEPT:
@@ -67,7 +76,7 @@ def py_client(fe, n):
             context.verify_mode = ssl.CERT_NONE
             s = context.wrap_socket(s)
         KEPT.append(s)
-    req = b"GET /100 HTTP/1.1\r\nhost: a.example\r\n\r\n"
+    req = b"GET /100 HTTP/1.1\r\nhost: a.example\r\n" + (BROWSER if os.environ.get("HEADERS") == "browser" else b"") + b"\r\n"
     for _ in range(n):
         KEPT[0].sendall(req)
         got = KEPT[0].recv(65536)

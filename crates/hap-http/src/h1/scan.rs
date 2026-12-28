@@ -100,6 +100,36 @@ pub(super) struct StartLine {
     pub status: u16,
 }
 
+/// How many bytes from the start `of` holds for.
+#[inline]
+fn run(bytes: &[u8], of: impl Fn(u8) -> bool) -> usize {
+    bytes
+        .iter()
+        .position(|&c| !of(c))
+        .unwrap_or(bytes.len())
+}
+
+/// How many bytes from the start are neither controls nor DEL, taken eight at
+/// a time (C: `h1_headers_to_hdr_list` skips a header's value so).
+#[inline]
+fn printable_run(bytes: &[u8]) -> usize {
+    const ONES: u64 = u64::from_ne_bytes([1; 8]);
+    const HIGH: u64 = ONES * 0x80;
+    let mut at = 0;
+    while let Some(word) = bytes[at..].first_chunk::<8>() {
+        let word = u64::from_ne_bytes(*word);
+        // Not 0 where a byte is below 0x20, or is 0x7f.
+        let control = word.wrapping_sub(ONES * 0x20) & !word;
+        let other = word ^ (ONES * 0x7f);
+        let delete = other.wrapping_sub(ONES) & !other;
+        if (control | delete) & HIGH != 0 {
+            break;
+        }
+        at += 8;
+    }
+    at + run(&bytes[at..], |c| c >= 0x20 && c != 0x7f)
+}
+
 /// Scans `buf` from `cursor`. `head` is `None` in the syntax-only pass. A folded
 /// header line is rewritten in place with spaces in the other one.
 pub(super) fn scan(
@@ -244,6 +274,7 @@ pub(super) fn scan(
                         invalid!(State::RqUri);
                     }
                     p += 1;
+                    p += run(&buf[p..], |c| (33..=126).contains(&c) && c != b'#');
                 } else if is_spht(c) {
                     line.second.end = p;
                     p += 1;
@@ -403,6 +434,7 @@ pub(super) fn scan(
                         invalid!(State::RqMeth);
                     }
                     p += 1;
+                    p += run(&buf[p..], |c| is_token(c) && c != b'_');
                 } else if c == b':' {
                     col = p;
                     if col <= sol {
@@ -457,6 +489,7 @@ pub(super) fn scan(
             State::HdrVal => {
                 if c >= 0x20 && c != 0x7f {
                     p += 1;
+                    p += printable_run(&buf[p..]);
                     continue;
                 }
                 if c == 0 && !ctx.tolerate(Violations::HEADER_VALUE_NUL, p) {
@@ -523,4 +556,23 @@ pub(super) fn scan(
         marks: [sol, col, sov, eol],
     };
     Ok(Scanned::NeedMore)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_of_printable_bytes_ends_at_the_first_control() {
+        let plain = |bytes: &[u8]| run(bytes, |c| c >= 0x20 && c != 0x7f);
+        for length in 0..40 {
+            for at in 0..length {
+                for odd in 0..=u8::MAX {
+                    let mut bytes = vec![b'a'; length];
+                    bytes[at] = odd;
+                    assert_eq!(printable_run(&bytes), plain(&bytes), "{odd} at {at} of {length}");
+                }
+            }
+        }
+    }
 }

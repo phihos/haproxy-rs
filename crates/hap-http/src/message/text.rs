@@ -11,8 +11,15 @@ use std::ops::{Deref, DerefMut};
 const INLINE: usize = 16;
 
 /// Bytes which are edited as a `Vec<u8>` is.
-#[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Text(SmallVec<[u8; INLINE]>);
+
+impl Clone for Text {
+    // As one copy: the `SmallVec` clones an element at a time.
+    fn clone(&self) -> Text {
+        Text(SmallVec::from_slice(&self.0))
+    }
+}
 
 impl Text {
     pub fn new() -> Text {
@@ -21,7 +28,9 @@ impl Text {
 
     /// A header name, which a message keeps in lower case.
     pub fn lowercased(bytes: &[u8]) -> Text {
-        bytes.iter().map(u8::to_ascii_lowercase).collect()
+        let mut text = Text::from(bytes);
+        text.make_ascii_lowercase();
+        text
     }
 
     pub fn as_slice(&self) -> &[u8] {
