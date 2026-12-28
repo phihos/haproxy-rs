@@ -1,0 +1,18 @@
+title = "Traces of ssl, applet, acme, peers and check, the rest"
+status = "ready"
+priority = 14
+depends_on = ["trace-services", "trace-h1", "trace-h2"]
+touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/acme/", "crates/hap-proxy/src/tls/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-tls/", "crates/hap-proxy/src/cli/"]
+subsystems = []
+upstream = ["src/ssl_sock.c, src/ssl_clienthello.c, src/applet.c, src/acme.c, src/peers.c, src/check.c, src/tcpcheck.c"]
+vtc = []
+details = """
+Finish this area: no further item is planned for it. How to add lines: Traces section of the skill compare-logs. Run the comparisons alone, load changes the order of lines.
+ssl (compare-tls-handshakes/traces.py): the lines of an SNI without a certificate (ssl_clienthello.c 124, 132, 524; case `show 414`; hap-tls does not say whether the name matched); handshakes of server lines, `[B(be)]`; those of QUIC; OCSP, early data, "Too many SSL connections" (ssl_sock.c 6486); what `advanced` and `complete` add (servername, alpn, version, cipher, subject, crt); the developer lines for recv, send, shutw, close, init, io_cb where ours has the step.
+applet: two commands on one line (applet.c 566), the other state lines (469-750: large and slow answers, ERROR), Lua services and the HTTP client; `simple` and above show only what `clean` does. What ours has no value for (appctx flags, st0, st1) is written in C's layout with zeros, as in `show fd`.
+acme: the dumps of requests and answers at level data.
+peers (compare-peers/traces.py 200-220: 208, 211, 212, 218; C from itself 3 of 40): after an error of ours "session stopping/released" comes before the peer's close; terminate/released of a replaced outgoing session; an extra "peer session now stopped"; developer lines of peer_io_handler, peer_getline, treat_*msg, "table switch message sent", peers.c 1295-1336.
+check (compare-checks/scripts/traces.py): an agent check shows one wait and wake too many (seeds 9031, 9093); tcpcheck.c 1561, check.c 1246 and 1280-1308, "closing current connection", "waiting for output/input buffer", `VAL=`, `bi`/`bo`; check-ssl, HTTP/2 and external checks and lock criteria were never compared.
+session: the lines of QUIC, reverse HTTP, ring servers, Lua sockets and the HTTP client are written and were never compared.
+Never tried: peers, ssl and acme traces under load, memory beside the reference.
+"""

@@ -123,7 +123,9 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - The first `is DOWN` line of a check that could not make its socket may name an unrelated error in C, left over from its own printing (`Inappropriate ioctl for device`). Ours names the error of the socket.
 - Name servers (`resolvers-details`): one whose TLS handshake does not finish gets fewer sessions. On a `tcp@` line the start refuses `proto h1`, `h2` and `qmux`, and `sni` or `set-proxy-v2-tlv-fmt` expressions with a fetch which needs a stream (`sections/resolvers.rs` lists those it takes). An `sni` which is no DNS name is checked against the certificate and not sent.
 - Memory of removed servers and backends (`servers-free`): about 6 kB of each server and 18 kB of each backend that was added and removed at run time stays until the process ends.
-- Traces (`trace-h1`, `trace-h2`, `trace-services`, `trace-quic`): lines are written for source `session` only, and not for the sessions of QUIC, checks and internal applets. A `traces` section or `-dt` which starts another source refuses the start; the command line takes it and the source stays silent.
+- Traces (`trace-h1`, `trace-h2`, `trace-quic`, `trace-services-rest`): lines are written for the sources `session`, `check`, `peers`, `ssl`, `acme` and `applet`. Of `applet` only how an
+  answer of the CLI, the statistics page, the exporter or the cache ends, of `ssl` the handshakes of bind lines over TCP, of `acme` no dumps of requests and answers. A `traces` section or `-dt`
+  which starts another source refuses the start; the command line takes it and the source stays silent.
 - `mode haterm` (`haterm-rest`): not served on QUIC bind lines, where the start refuses it. Bodies are copied, never spliced from a pipe, so the three warnings about that pipe do not exist.
 - `tune.fd.tables per-thread-group` is accepted, but one table of descriptors is kept (`config-rest`).
 - Peers (`peers-last`): a lesson asked for in the middle of a burst of more than 400 messages can hold more of the entries of that burst than C's, which places what it learns 100 at a time.
