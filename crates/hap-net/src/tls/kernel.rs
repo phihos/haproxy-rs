@@ -299,10 +299,10 @@ pub(super) struct Records {
     eof: bool,
     closing: bool,
     failed: bool,
-    /// The key updates the peer has asked for, which go before what is
-    /// written next: none while only a splice writes, as with C, whose
-    /// library sends them when it writes.
-    update: u32,
+    /// The peer has asked for a key update, which goes before what is written
+    /// next: not while only a splice writes, as with C, whose library sends
+    /// it when it writes. Asking again before that asks for nothing more.
+    update: bool,
     /// What has arrived of a record which is not data.
     control: Vec<u8>,
     allowance: Allowance,
@@ -323,7 +323,7 @@ impl Records {
             eof: false,
             closing: false,
             failed: false,
-            update: 0,
+            update: false,
             control: Vec::new(),
             allowance: Allowance {
                 tokens: KEY_UPDATES.load(Ordering::Relaxed),
@@ -524,23 +524,24 @@ impl Records {
             let error = rustls::Error::General("key update".into());
             return Err(self.fail(socket, AlertDescription::InternalError, error));
         }
-        self.update = self.update.saturating_add(u32::from(requested));
+        self.update |= requested == 1;
         Ok(())
     }
 
-    /// The key updates the peer has asked for, as far as they go out now.
+    /// The key update the peer has asked for, if it goes out now.
     fn send_update(&mut self, socket: &Socket) -> io::Result<()> {
-        while self.update > 0 {
-            match send_record(socket.as_raw_fd(), 22, &[24, 0, 0, 1, 0]) {
-                Ok(_) => {}
-                Err(Errno::EAGAIN) => break,
-                Err(error) => return Err(io::Error::from(error)),
-            }
-            self.update -= 1;
-            if !self.update_keys(socket, true) {
-                self.failed = true;
-                return Err(broken(rustls::Error::General("key update".into())));
-            }
+        if !self.update {
+            return Ok(());
+        }
+        match send_record(socket.as_raw_fd(), 22, &[24, 0, 0, 1, 0]) {
+            Ok(_) => {}
+            Err(Errno::EAGAIN) => return Ok(()),
+            Err(error) => return Err(io::Error::from(error)),
+        }
+        self.update = false;
+        if !self.update_keys(socket, true) {
+            self.failed = true;
+            return Err(broken(rustls::Error::General("key update".into())));
         }
         Ok(())
     }
@@ -641,7 +642,7 @@ impl Records {
             let mut guard = ready!(io.poll_write_ready(cx))?;
             let sent = guard.try_io(|io| {
                 self.send_update(io.get_ref())?;
-                if self.update > 0 {
+                if self.update {
                     return Err(io::ErrorKind::WouldBlock.into());
                 }
                 io.get_ref().send_with_flags(data, flags)
