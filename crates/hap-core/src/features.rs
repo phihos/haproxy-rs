@@ -1,6 +1,23 @@
 //! What this build can do: the one table behind `-vv`, `feature()` and
 //! `enabled()`. A feature is turned on by the work that implements it.
 
+use std::sync::OnceLock;
+
+/// What tells whether the running program has its symbols, which is what
+/// `MINIDEBUG` promises. Whoever may read files sets it, and it is asked only
+/// when the features are.
+static SYMBOLS: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// Makes `probe` answer for `MINIDEBUG`. Only the first call counts.
+pub fn probe_symbols(probe: fn() -> bool) {
+    let _ = SYMBOLS.set(probe);
+}
+
+fn has_symbols() -> bool {
+    static FOUND: OnceLock<bool> = OnceLock::new();
+    *FOUND.get_or_init(|| SYMBOLS.get().is_some_and(|probe| probe()))
+}
+
 /// Upstream's feature names in the order `-vv` lists them.
 pub const FEATURES: &[(&str, bool)] = &[
     ("51DEGREES", false),
@@ -82,15 +99,22 @@ pub const OPENSSL_VERSION_NUMBER: u32 = 0x3050_00a0;
 /// Its version text, which `ssllib_name_startswith()` looks at.
 pub const OPENSSL_VERSION_TEXT: &str = "OpenSSL 3.5.10 1 Dec 2026";
 
+fn is_on(name: &str, on: bool) -> bool {
+    match name {
+        "MINIDEBUG" => has_symbols(),
+        _ => on,
+    }
+}
+
 pub fn has(name: &str) -> bool {
-    FEATURES.iter().any(|&(n, on)| on && n == name)
+    FEATURES.iter().any(|&(n, on)| n == name && is_on(n, on))
 }
 
 /// The `+NAME -NAME ...` list, as one string.
 pub fn list() -> String {
     let items: Vec<String> = FEATURES
         .iter()
-        .map(|&(name, on)| format!("{}{name}", if on { '+' } else { '-' }))
+        .map(|&(name, on)| format!("{}{name}", if is_on(name, on) { '+' } else { '-' }))
         .collect();
     items.join(" ")
 }

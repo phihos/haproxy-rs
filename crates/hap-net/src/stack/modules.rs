@@ -26,8 +26,14 @@ pub(super) struct Modules {
     pub objects: Vec<Loaded>,
 }
 
+static MODULES: OnceLock<Modules> = OnceLock::new();
+
+/// What [`loaded`] has read, if it was asked.
+pub(super) fn known() -> Option<&'static Modules> {
+    MODULES.get()
+}
+
 pub(super) fn loaded() -> &'static Modules {
-    static MODULES: OnceLock<Modules> = OnceLock::new();
     MODULES.get_or_init(|| {
         let mut unwinder = framehop::UnwinderNative::new();
         let mut objects = objects();

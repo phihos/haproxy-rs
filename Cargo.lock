@@ -565,6 +565,7 @@ dependencies = [
  "framehop",
  "hap-core",
  "libc",
+ "lzma-rust2",
  "nix",
  "object",
  "rustc-demangle",
@@ -788,6 +789,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
 dependencies = [
  "scopeguard",
+]
+
+[[package]]
+name = "lzma-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20067898f0c218545f6e00c366a15d9e266ef4214de13dd68923f4d57a62ce9f"
+dependencies = [
+ "sha2",
 ]
 
 [[package]]

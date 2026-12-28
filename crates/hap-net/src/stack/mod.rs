@@ -18,7 +18,7 @@ use framehop::{Cache, MustNotAllocateDuringUnwind};
 mod modules;
 mod symbols;
 
-pub use symbols::{Frame, describe};
+pub use symbols::{Frame, describe, has_symbols};
 
 /// The most calls a trace has (`callers[100]`).
 const DEPTH: usize = 100;

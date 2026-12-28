@@ -14,6 +14,7 @@ hap-core = { path = "../hap-core" }
 libc = "0.2"
 nix = { version = "0.32", features = ["fs", "net", "poll", "sched", "signal", "socket", "uio", "zerocopy"] }
 object = { version = "0.39", default-features = false, features = ["elf", "read_core", "std"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
 rustc-demangle = "0.1"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 socket2 = { version = "0.6", features = ["all"] }

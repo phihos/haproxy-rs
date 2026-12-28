@@ -1,8 +1,9 @@
 //! The names of the addresses a trace holds.
 
+use std::io::Read as _;
 use std::sync::OnceLock;
 
-use object::{Object as _, ObjectSymbol as _, SymbolKind};
+use object::{Object as _, ObjectSection as _, ObjectSymbol as _, ReadCache, ReadRef, SymbolKind};
 
 use super::modules::{Loaded, loaded};
 
@@ -23,21 +24,59 @@ pub struct Frame {
 /// A function: where it starts, its size and its name in the file.
 type Function = (u64, u64, &'static str);
 
+/// The section where a stripped file has its symbols: an ELF file with a
+/// symbol table, compressed with xz.
+const DEBUG_DATA: &str = ".gnu_debugdata";
+
+/// Whether the running program names its functions, in a symbol table or in
+/// [`DEBUG_DATA`] (`MINIDEBUG`). Only the file's headers are looked at.
+pub fn has_symbols() -> bool {
+    fn names<'a, R: ReadRef<'a>>(data: R) -> bool {
+        object::File::parse(data).is_ok_and(|file| {
+            file.section_by_name(".symtab").is_some() || file.section_by_name(DEBUG_DATA).is_some()
+        })
+    }
+    // What a trace would read is there also after a `chroot`.
+    if let Some(program) = super::modules::known().and_then(|m| m.objects.first()) {
+        return names(program.image);
+    }
+    std::fs::File::open("/proc/self/exe").is_ok_and(|file| names(&ReadCache::new(file)))
+}
+
+/// The functions a symbol names, if it does.
+fn function(symbol: object::Symbol<'static, '_>) -> Option<Function> {
+    if symbol.kind() != SymbolKind::Text || symbol.address() == 0 {
+        return None;
+    }
+    Some((symbol.address(), symbol.size(), symbol.name().ok()?))
+}
+
+/// The functions [`DEBUG_DATA`] names, which stays in memory for them.
+fn compressed_functions(compressed: &[u8]) -> Option<Vec<Function>> {
+    let mut plain = Vec::new();
+    lzma_rust2::XzReader::new(compressed, false)
+        .read_to_end(&mut plain)
+        .ok()?;
+    let file = object::File::parse(&*plain.leak()).ok()?;
+    Some(file.symbols().filter_map(function).collect())
+}
+
 /// The functions of an object, by address.
 fn functions(object: &Loaded) -> Vec<Function> {
     let Ok(file) = object::File::parse(object.image) else {
         return Vec::new();
     };
-    let of = |symbol: object::Symbol<'static, '_>| {
-        if symbol.kind() != SymbolKind::Text || symbol.address() == 0 {
-            return None;
-        }
-        Some((symbol.address(), symbol.size(), symbol.name().ok()?))
-    };
-    let mut functions: Vec<Function> = file.symbols().filter_map(of).collect();
+    let mut functions: Vec<Function> = file.symbols().filter_map(function).collect();
+    if functions.is_empty() {
+        let compressed = file.section_by_name(DEBUG_DATA);
+        let compressed = compressed.and_then(|section| section.data().ok());
+        functions = compressed
+            .and_then(compressed_functions)
+            .unwrap_or_default();
+    }
     if functions.is_empty() {
         // A stripped file names what it offers to others.
-        functions = file.dynamic_symbols().filter_map(of).collect();
+        functions = file.dynamic_symbols().filter_map(function).collect();
     }
     functions.sort_unstable_by_key(|f| (f.0, f.1));
     functions
@@ -233,6 +272,11 @@ mod tests {
         assert_eq!(find(&table, 0x20), None);
         assert_eq!(find(&table, 0x30), Some((0x30, 0, "b")));
         assert_eq!(find(&table, 0x31), None);
+    }
+
+    #[test]
+    fn a_program_which_is_not_stripped_has_symbols() {
+        assert!(has_symbols());
     }
 
     #[test]
