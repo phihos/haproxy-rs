@@ -13,4 +13,5 @@ loading and saving included. `port status` must then list no missing global keyw
 load-server-state-from-file with an unreadable file: C prints "Proxy 'x': Can't open server state file ..." with -c, ours nothing yet; with the global server-state-file the warning in
 proxy misc::finish_server_state depends on it.
 Proof: fuzz_config.py over them.
+From lua-parse-servers: `CertCache.set` in the body of a lua-load file for a file which the configuration refers to is refused by name; C (hlua.c 13537) replaces the certificate then and there and gives the errors of the commit to the script. Ours: set_certificate in hap-config/src/global/lua.rs, while the runtime's certificates are made after everything is read. `core.get_info` there: `Memmax_MB` with -m, `Tasks` with a `log` line.
 """
