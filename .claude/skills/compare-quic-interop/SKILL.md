@@ -71,6 +71,10 @@ scratch directory). The client of the HTTP scripts is the reference with a `quic
 - `cancel.py`, `stop.py`: clients which leave or stall; soft stop with requests under way.
 - `haterm.py SEED N`: random requests to a `mode haterm` listener, answers, log lines and counters. To see frames,
   resets and close codes, drive `probe.py`'s `connect()` and record in `QClient.on_frames`.
+- `never.py [SECONDS [CONNS]]`: connections which ask for large bodies and then are silent (`mute`) or acknowledge and give
+  no credit (`credit`), with others coming and going; VmRSS of both. `KINDS=`, `NAMES=`, `STREAMS=`, `AFTER=command`.
+- `streams.py` with `EXTRA='  nbthread 4'` loses requests on the reference too (`200 92`, `CD--`), in about one run in
+  eight: give it thirty runs a side before reading a difference.
 - `probe.py`: a raw QUIC client (`reg-tests/quic/qclient`) which prints frames and their times: timeouts, GOAWAY and
   CONNECTION_CLOSE with their codes, rules, limits, Retry, ALPN. Needs `python3-cryptography`.
 - `reg_clients.py both`: the Python clients of `reg-tests/quic`.
