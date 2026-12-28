@@ -25,7 +25,7 @@ pub mod master;
 mod order;
 mod patterns;
 mod peers;
-mod persistence;
+pub(crate) mod persistence;
 pub(crate) mod proxies;
 mod resolvers;
 pub(crate) mod servers;

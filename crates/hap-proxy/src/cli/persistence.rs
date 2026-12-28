@@ -77,7 +77,7 @@ fn addresses(shared: &Shared, at: usize) -> Vec<(usize, IpAddr, u32)> {
 /// their address is another. A new cookie of a server in forced maintenance
 /// is not looked at, as its address may be a place holder (`skip_maint`).
 /// C: server.c: srv_check_for_dup_dyncookie()
-pub(super) fn warn_of_equal_cookies(
+pub(crate) fn warn_of_equal_cookies(
     shared: &Shared,
     (backend, server): (usize, usize),
     skip_maint: bool,
@@ -100,9 +100,9 @@ pub(super) fn warn_of_equal_cookies(
     if address.is_unspecified() {
         return;
     }
-    // Whether two addresses are one is asked with the ports of the `server`
-    // lines, which `set server ... port` leaves as they were in there.
-    let line_port = |at: usize| proxy.servers[at].address.port as u16;
+    // Whether two addresses are one is asked with the ports the addresses
+    // carry, not with those in use.
+    let address_port = |at: usize| state.servers[at].settings().address_port;
     for (other, their, _) in servers {
         if other == server || state.servers[other].settings().forced_maint {
             continue;
@@ -110,7 +110,7 @@ pub(super) fn warn_of_equal_cookies(
         if their.is_unspecified() {
             return;
         }
-        if (their, line_port(other)) == (address, line_port(server))
+        if (their, address_port(other)) == (address, address_port(server))
             || state.cookies.of(other).as_deref() != Some(&*cookie)
         {
             continue;

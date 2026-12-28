@@ -10,6 +10,7 @@ use hap_core::addr::Address;
 use super::answer::ServerId;
 use super::engine::{Cause, Current, Target, World};
 use super::members::Updater;
+use crate::cli::persistence::warn_of_equal_cookies;
 use crate::cli::proxies::announce;
 use crate::log;
 use crate::runtime::{Shared, State};
@@ -159,6 +160,9 @@ pub fn change_address(shared: &Arc<Shared>, server: ServerId, target: Target, re
         settings.address = address_of(target);
         settings.port = target.port;
         settings.map_ports = target.mapped;
+        if target.address.is_none() {
+            settings.address_port = 0;
+        }
         settings.generation = settings.generation.wrapping_add(1);
     });
     state.balancer.set_address(at, target.address, target.port);
@@ -180,6 +184,8 @@ pub fn change_address(shared: &Arc<Shared>, server: ServerId, target: Target, re
                 announce(shared, proxy, false, NOTICE, message.as_bytes(), None);
             }
         }
+        // C: server_atomic_sync: srv_set_dyncookie() of every changed address.
+        warn_of_equal_cookies(shared, server, true);
     }
     crate::lua::events::altered(shared, server, hap_lua::api::kind::SERVER_INETADDR);
 }

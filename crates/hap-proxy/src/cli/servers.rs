@@ -586,11 +586,9 @@ pub(crate) fn update_address(
         let shared = shared.clone();
         tokio::task::spawn_local(async move {
             resolvers::change_address(&shared, server, target, false);
-            warn_of_equal_cookies(&shared, server, true);
         });
     } else {
         resolvers::change_address(shared, server, target, false);
-        warn_of_equal_cookies(shared, server, true);
     }
     format!("{changes} by '{by}'").into_bytes()
 }
@@ -602,7 +600,6 @@ pub(crate) fn change_address(
     target: resolvers::Target,
 ) {
     resolvers::change_address(shared, server, target, false);
-    warn_of_equal_cookies(shared, server, true);
 }
 
 /// `srv_update_check_addr_port`: where the checks of a server go.

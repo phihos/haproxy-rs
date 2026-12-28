@@ -36,6 +36,11 @@ pub struct Settings {
     pub port: u16,
     /// The client's port plus `port` is used.
     pub map_ports: bool,
+    /// The port C's `s->addr` carries beside `svc_port`: the one of a line
+    /// with an IP literal, 0 for a host name, and 0 from the moment the
+    /// address is taken away (`ipcpy`). Only the comparison of equal dynamic
+    /// cookies sees it.
+    pub address_port: u16,
     /// `uweight`, 0 to 256.
     pub weight: u16,
     /// 0 is none.
@@ -140,6 +145,8 @@ impl ServerState {
             Some(std::net::IpAddr::V6(ip)) => Address::V6(ip),
             None => server.address.address.clone(),
         };
+        let literal =
+            server.address.fqdn.is_none() && matches!(address, Address::V4(_) | Address::V6(_));
         let disabled = server.settings.disabled;
         let unresolved = server.unresolved;
         // `init-state none` leaves what an inherited one had said.
@@ -149,6 +156,11 @@ impl ServerState {
                 address,
                 port: server.address.port as u16,
                 map_ports: server.map_ports,
+                address_port: if literal {
+                    server.address.port as u16
+                } else {
+                    0
+                },
                 weight: server.settings.weight,
                 max_conn: server.settings.max_conn,
                 maint: disabled || unresolved,
