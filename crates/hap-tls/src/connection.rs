@@ -124,6 +124,16 @@ impl ConnectionData {
             0x0020 => "brainpoolP384r1tls13",
             0x001d => "x25519",
             0x11ec => "X25519MLKEM768",
+            0x0100 => "ffdhe2048",
+            0x0101 => "ffdhe3072",
+            0x0102 => "ffdhe4096",
+            0x0103 => "ffdhe6144",
+            0x0104 => "ffdhe8192",
+            0x0200 => "MLKEM512",
+            0x0201 => "MLKEM768",
+            0x0202 => "MLKEM1024",
+            0x11eb => "SecP256r1MLKEM768",
+            0x11ed => "SecP384r1MLKEM1024",
             _ => return None,
         })
     }

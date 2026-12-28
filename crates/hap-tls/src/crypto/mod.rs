@@ -10,6 +10,7 @@ pub(crate) mod ecdsa;
 mod koblitz;
 mod legacy;
 pub(crate) mod mldsa;
+mod mlkem;
 mod p521;
 mod pss;
 mod rsapublic;
@@ -33,6 +34,7 @@ pub(crate) fn provider() -> CryptoProvider {
     let mut provider = rustls_graviola::default_provider();
     provider.kx_groups.push(p521::GROUP);
     provider.kx_groups.extend(curves::GROUPS);
+    provider.kx_groups.extend(mlkem::GROUPS);
     provider.kx_groups.extend(dhe::named());
     static ADDED: LazyLock<Vec<rustls::SupportedCipherSuite>> = LazyLock::new(|| {
         let known = rustls_graviola::default_provider().cipher_suites;
