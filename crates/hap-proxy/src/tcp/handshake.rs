@@ -54,6 +54,7 @@ fn apply(
     lists: Lists<'_>,
     expect: &mut Expect,
     drop: &mut Option<u8>,
+    path: Option<crate::quic::Figures>,
 ) -> bool {
     if lists.iter().all(|rules| rules.is_empty()) {
         return true;
@@ -62,6 +63,7 @@ fn apply(
     let unused = AtomicU32::new(0);
     let mut stream = Stream::numbered(shared.clone(), session, Message::new(0), true, &unused);
     stream.session_rules = true;
+    stream.path = path;
     let verdict = rules::run(
         lists,
         &proxy.name,
@@ -149,11 +151,13 @@ enum Level {
 /// The rules of a connection which arrives with its handshake done, one of
 /// QUIC or of reverse HTTP (`session_accept_fd`, `conn_complete_session`).
 /// `Err` if it was refused, with the time for which `silent-drop` wants the
-/// other side left alone. `tls` counts it among the sessions with TLS.
+/// other side left alone. `tls` counts it among the sessions with TLS, and
+/// `path` is what `fc_rtt` and its siblings find of a QUIC connection.
 pub(crate) fn admit(
     shared: &Arc<Shared>,
     session: &mut Session,
     tls: bool,
+    path: Option<crate::quic::Figures>,
 ) -> Result<(), Option<u8>> {
     let frontend = &shared.proxies[session.frontend];
     let mut expect = Expect {
@@ -163,7 +167,7 @@ pub(crate) fn admit(
     let mut drop = None;
     let connection = lists(frontend, |p| &p.tcp.connection);
     let ran = connection.iter().any(|rules| !rules.is_empty());
-    if !apply(shared, session, connection, &mut expect, &mut drop) {
+    if !apply(shared, session, connection, &mut expect, &mut drop, path) {
         count_refusal(shared, session, Level::Connection, drop.is_some());
         return Err(drop);
     }
@@ -174,7 +178,7 @@ pub(crate) fn admit(
         };
     }
     let rules = lists(frontend, |p| &p.tcp.session);
-    if !apply(shared, session, rules, &mut expect, &mut drop) {
+    if !apply(shared, session, rules, &mut expect, &mut drop, path) {
         count_refusal(shared, session, Level::Session, drop.is_some());
         return Err(drop);
     }
@@ -210,7 +214,7 @@ pub async fn accept(
     let mut drop = None;
     let connection = lists(frontend, |p| &p.tcp.connection);
     let ran = connection.iter().any(|rules| !rules.is_empty());
-    if !apply(shared, session, connection, &mut expect, &mut drop) {
+    if !apply(shared, session, connection, &mut expect, &mut drop, None) {
         count_refusal(shared, session, Level::Connection, drop.is_some());
         match drop {
             Some(ttl) => transport.silent_drop(ttl),
@@ -298,7 +302,7 @@ pub async fn accept(
         session.handshake = session.accepted_at.elapsed().as_millis() as i64;
     }
     let rules = lists(frontend, |p| &p.tcp.session);
-    if !apply(shared, session, rules, &mut expect, &mut drop) {
+    if !apply(shared, session, rules, &mut expect, &mut drop, None) {
         count_refusal(shared, session, Level::Session, drop.is_some());
         // Only a connection which had a handshake to do is logged.
         if handshakes {

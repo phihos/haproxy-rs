@@ -149,6 +149,8 @@ pub struct Stream<'a> {
     /// The `tcp-request` rules running are those of a connection or a session,
     /// which this only stands in for.
     pub(crate) session_rules: bool,
+    /// The path of a QUIC connection, while its rules run.
+    pub(crate) path: Option<crate::quic::Figures>,
     /// The reply under way is a challenge to authenticate.
     pub(crate) challenged: bool,
     /// What `stick` rules have noted to store.
@@ -339,6 +341,7 @@ impl<'a> Stream<'a> {
             session,
             counters,
             session_rules: false,
+            path: None,
             challenged: false,
             stores: stick::Stores::default(),
             request,
@@ -695,7 +698,7 @@ impl<'a> Stream<'a> {
         };
         if quic {
             // The connection is closed for an internal error, without a line.
-            client.kill();
+            client.fail_connection();
         } else if multiplexed {
             // The stream is refused (`h2c_frt_stream_new`), which `h2_sess_log_strm` tells of.
             if self.shared.global.h2.log_errors == H2LogErrors::Stream {

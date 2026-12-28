@@ -438,6 +438,9 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn connection_info(&self, server: bool, what: ConnInfo) -> Option<i64> {
+        if let (false, Some(path)) = (server, &self.path) {
+            return path.get(what);
+        }
         let probe = if server {
             let connection = self.server_conn.as_ref()?;
             if let ServerMux::Quic(link, ..) = &connection.mux

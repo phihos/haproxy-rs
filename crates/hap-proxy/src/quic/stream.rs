@@ -143,6 +143,14 @@ impl Client for H3Client {
         self.kill = true;
     }
 
+    fn fail_connection(&mut self) {
+        let mut conn = self.link.borrow_mut();
+        conn.closing = Some(Code::H3_INTERNAL_ERROR);
+        // The CONNECTION_CLOSE says it all, nothing of this stream.
+        conn.killed = true;
+        conn.wake.notify_one();
+    }
+
     fn drains(&self) -> bool {
         false
     }

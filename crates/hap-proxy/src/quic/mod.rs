@@ -554,6 +554,29 @@ pub(crate) fn info(link: &Link, what: ConnInfo) -> Option<Option<i64>> {
     }
 }
 
+/// Those figures taken where there is no link to ask: the rules of a QUIC
+/// connection run before its streams have one.
+#[derive(Clone, Copy)]
+pub(crate) struct Figures([Option<i64>; 4]);
+
+const FIGURES: [ConnInfo; 4] = [
+    ConnInfo::Rtt,
+    ConnInfo::RttVar,
+    ConnInfo::Lost,
+    ConnInfo::Reordering,
+];
+
+impl Figures {
+    pub(crate) fn of<F>(recovery: &hap_quic::recovery::Recovery<F>) -> Figures {
+        Figures(FIGURES.map(|what| figure(recovery, what)))
+    }
+
+    pub(crate) fn get(&self, what: ConnInfo) -> Option<i64> {
+        let at = FIGURES.iter().position(|&of| of == what)?;
+        self.0[at]
+    }
+}
+
 /// The figures of a path which C has, both times in microseconds.
 pub(crate) fn figure<F>(recovery: &hap_quic::recovery::Recovery<F>, what: ConnInfo) -> Option<i64> {
     let value = match what {

@@ -315,6 +315,10 @@ pub trait Client {
     /// this stream, it is closed too.
     fn kill(&mut self) {}
 
+    /// The stream cannot be made: a connection over QUIC is closed for an
+    /// internal error (`h3_attach`).
+    fn fail_connection(&mut self) {}
+
     /// Whether what is left of a request is read after the proxy's own
     /// response, to keep the connection. A multiplexed stream is reset.
     ///

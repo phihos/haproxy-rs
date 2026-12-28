@@ -404,6 +404,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     let data = crate::tls::data(shared, &transcript, chosen.as_ref(), quic.tls(), true);
     // What goes with the connection lasts as long as it does.
     quic.host().served = chosen;
+    let path = super::Figures::of(quic.recovery());
     let mut session = Session {
         early: None,
         frontend: new.proxy,
@@ -434,7 +435,8 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
     };
     drop(arriving);
     // `silent-drop` closes as `reject` does: the connection says so.
-    if crate::tcp::handshake::admit(shared, &mut session, true).is_err() || session.attach.is_some()
+    if crate::tcp::handshake::admit(shared, &mut session, true, Some(path)).is_err()
+        || session.attach.is_some()
     {
         return Taken::Refused;
     }

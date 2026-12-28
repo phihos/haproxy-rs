@@ -391,7 +391,7 @@ fn start_session(shared: &Arc<Shared>, session: &mut Session, turned: &mut Turne
     session.client_socket = Some(transport.options());
     session.client_fd = Some(transport.as_raw_fd());
     session.probe = Some(transport.probe());
-    if crate::tcp::handshake::admit(shared, session, false).is_err() {
+    if crate::tcp::handshake::admit(shared, session, false, None).is_err() {
         return false;
     }
     session::count(shared, session);
