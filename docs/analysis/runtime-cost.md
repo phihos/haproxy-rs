@@ -34,3 +34,13 @@ QUIC, and the order of log lines. Look at it again if tokio still takes more tha
 `slow-reader-memory`, or if something is needed that tokio cannot express (io_uring, the order of polls).
 
 Not measured: several threads, TLS, HTTP/2 and QUIC in the prototypes.
+
+## 28 December, after the first round of the performance items
+
+- A kept-alive request: 49.7k instructions, C 36.4k; `return` 24.1k and 18.2k; CPU at saturation 32.7 and 17.5 us. The rest above the
+  instructions is system time: the server falls asleep between two of our sends and is woken for each.
+- TLS: handshakes with ECDSA cost less than C's, full and resumed; full ones with RSA 8 to 17% more CPU (graviola against OpenSSL's
+  AVX-512). A kept request over TLS adds 6k instructions, C 14k; before, 102k, as each look at a connection zeroed a buffer of 16 kB. Bulk data
+  over HTTP/1 differs by the speed of AES-GCM.
+- QUIC: `return` of 100 bytes 69.5k instructions, C 41k; through an origin 103k and 60k; a download 13.2M a MB and 9.3M; handshakes less
+  CPU than C's (`qcg.py` and `speed.py` of compare-quic-interop).
