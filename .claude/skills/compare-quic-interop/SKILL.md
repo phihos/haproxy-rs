@@ -203,3 +203,15 @@ second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT s
 - A status at the client of a proxy pair can be a race of equal timeouts on the two sides: give them different ones
   before reading a difference as ours. A temporary `eprintln!` where a `SendError` is made, printing what the mux
   waits for (stream, connection, window), found in minutes what status counts did not.
+- Callgrind (instructions per request of a listener): take the two dumps of `callgrind_control -z` / `-d` around the
+  load in a copy of `speed.py`, give both proxies `chroot /` through `EXTRA` (without it the reference writes an empty
+  file) and end them with SIGTERM. `callgrind_annotate` shows all of the reference under one function: sum the `fn=`
+  blocks of the raw file instead. Ours must be built with `VALGRIND_BUG_494162=1`, or `graviola` panics at the first
+  handshake under valgrind.
+- A request head which stays blocked on the connection to a server: give the server
+  `tune.quic.fe.stream.rxbuf 16384`, let one upload stall there, and a second request on the reused connection waits
+  until `http-request set-timeout server` ends it.
+- `WAIT_HS` in `show quic`: early data through `runtime/early_relay.py` with the client's last flight held back.
+- What `%U` a denied POST logs is timing in the reference too: compare how often each value comes, over 60 requests.
+- QMux frame sizes and how often credit is given: a tap between the two proxies which splits the records and counts
+  the `STREAM` frames' lengths and the `MAX_STREAM_DATA`.

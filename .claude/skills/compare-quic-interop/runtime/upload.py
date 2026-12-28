@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # CPU of a proxy sending request bodies to a `server quic4@`: the reference serves, a sink behind it reads and
 # drops the body. upload.py BIN [MB REQUESTS CONNS]   (release builds; BASE moves the ports, PROF=1 samples BIN,
-# STRACE=1 counts its system calls)
+# STRACE=1 counts its system calls, ROLE=listener measures BIN as the one which receives them)
 import os, socket, subprocess, sys, threading, time, signal
 sys.dont_write_bytecode = True
 from common import *
@@ -44,8 +44,13 @@ lis = glob + dflt + f"frontend f\n  bind quic4@127.0.0.1:{QUIC} ssl crt {W}/s.pe
 cli = glob + dflt + f"frontend g\n  bind 127.0.0.1:{FRONT}\n  default_backend b\nbackend b\n  http-reuse never\n  server s quic4@127.0.0.1:{QUIC} ssl verify none alpn h3 sni str(a.example)\n"
 procs = []
 try:
-    other = start(REF, lis, "uother"); procs.append(other); time.sleep(0.3)
-    test = start(BIN, cli, "utest"); procs.append(test); wait_port(FRONT)
+    if os.environ.get("ROLE") == "listener":
+        test = start(BIN, lis, "utest"); procs.append(test); time.sleep(0.3)
+        other = start(REF, cli, "uother"); procs.append(other)
+    else:
+        other = start(REF, lis, "uother"); procs.append(other); time.sleep(0.3)
+        test = start(BIN, cli, "utest"); procs.append(test)
+    wait_port(FRONT)
     piece = b"x" * 65536
     size = MB * 1000000 if MB > 0 else -MB
     got = []
