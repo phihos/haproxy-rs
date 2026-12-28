@@ -405,6 +405,12 @@ says which functions and which callers the instructions are (`sum`). What it has
   last poll. `scripts/saturate.py ROUNDS NAME=BINARY...` shows it for 1, 8, 40 and 400 connections with CPU, rate, p50,
   p99 and `origin woken` (`THREADS=4`, `H2=1`, `CONNS=`). A branch of a `select!` which is polled between a task's
   turn and its return sees what has arrived meanwhile: hold it back where that would change which side wins.
+- Where user time goes beyond what instructions say: `SIM=yes VALGRIND=--LL=2097152,16,64 icount.py .. keep ir` with
+  `CONNS=1`, `40` and `400`, then `EVENT=D1mr icount.py sum DUMP 4000 self` (also `D1mw`, `I1mr`, and `callers
+  memcpy`). `saturate.py` prints user, system and the proxy's own sleeps: with 4 threads the gap is user time alone.
+- PGO shows what code layout would give: `rustup component add llvm-tools` (the system's llvm-profdata is older than
+  rustc's LLVM), `RUSTFLAGS=-Cprofile-generate=DIR` with `--target`, and `chroot /` in `global` of the training run,
+  as haproxy's default chroot leaves the profile empty; end it with `SIGUSR1`.
 - Which code reads the clock: `gdb -p` with `break clock_gettime` and `commands / silent / bt 8 / continue` around one
   request (`Instant::now` is `clock_gettime` here); `crate::clock::now()` reads once for a turn.
 - Instructions are not time. Zeroing and copying count a byte each, and the CPU time of one binary still varies by a
