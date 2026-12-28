@@ -768,13 +768,18 @@ async fn run(link: Link, head: Head, shared: Arc<Shared>, mut session: Session, 
         kill: false,
     };
     let clock = shared.clone();
-    let mut stream = Stream::new(shared, &mut session, message, false);
-    // The client has given up before the request was looked at: the rules run
-    // but nothing is sent.
-    if gone {
-        stream.abandoned_by_client(complete);
-    }
-    let outcome = stream.run(&mut client).await;
+    let session = &mut session;
+    let make = move || {
+        let mut stream = Stream::new(shared, session, message, false);
+        // The client has given up before the request was looked at: the rules
+        // run but nothing is sent.
+        if gone {
+            stream.abandoned_by_client(complete);
+        }
+        stream
+    };
+    // [`Stream::run`] would hold the stream twice.
+    let outcome = Stream::run_made(make, &mut client).await;
     let time = super::conn::now(&clock);
     detach(&link, &client, outcome, time);
 }
