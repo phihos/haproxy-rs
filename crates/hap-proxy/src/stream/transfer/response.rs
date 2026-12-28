@@ -22,7 +22,7 @@ use hap_config::proxy::Proxy;
 use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::options::Flags;
 use hap_http::h1::{MsgFlags, Violations};
-use hap_http::message::{Block, LineFlags, Message};
+use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 use std::cell::RefCell;
@@ -282,6 +282,14 @@ pub(super) async fn receive_response<'r>(
     let mut rest_only = false;
     let mut head_done = false;
     let mut counted = false;
+    // The room the client's multiplexer had when a read into it was asked for, and whether that
+    // read came short, so that nothing more is to be had for now.
+    let (mut asked, mut came_short) = (0, false);
+    let mut narrowed = false;
+    // The client has taken only part of what there is.
+    let mut left_behind = false;
+    // A read has been made since something was left.
+    let mut read_behind = false;
     let mut rules = ResponseRules::default();
     let mut behind = None;
     // Only the head of the response is to reach the client, which is then closed.
@@ -405,7 +413,16 @@ pub(super) async fn receive_response<'r>(
             && client.multiplexed()
             && !closed
             && !source.is_done();
-        if forwarded && !source.top_up(stream.response.free_data()).await {
+        // There the body is read into the client's buffer, as much as that takes in one piece.
+        let mut reserved = None;
+        if forwarded && let Some(left) = source.body_left() {
+            reserved = parked!(client.reserve(left, client_timeout).await)?;
+        }
+        if let Some(room) = reserved {
+            if !(came_short && asked >= room) && !source.top_up_for(room).await {
+                closed = true;
+            }
+        } else if forwarded && !source.top_up(stream.response.free_data()).await {
             closed = true;
         }
         // Between two connections of HTTP/1 nothing of the buffer is kept free
@@ -455,6 +472,15 @@ pub(super) async fn receive_response<'r>(
                 Err(_) => closed = true,
             }
         }
+        // Behind a frame's message the whole of one is there again.
+        if reserved.is_none()
+            && stream.response.is_empty()
+            && stream.response.free() < shared.message_capacity()
+            && stream.response.status_line().is_none()
+            && std::mem::take(&mut narrowed)
+        {
+            stream.response = Message::new(shared.message_capacity());
+        }
         let held_back = filters.as_ref().map_or(0, |f| f.held(Direction::Response));
         let used = stream.response.used() + held_back;
         let held = log::payload(&stream.response);
@@ -463,6 +489,12 @@ pub(super) async fn receive_response<'r>(
         // kept free for rules any more.
         let room = if source.is_application() && source.body_len() > 0 && used == 0 {
             (shared.message_capacity() + stream.response.grown()).saturating_sub(APPLICATION_KEEPS)
+        } else if let Some(room) = reserved {
+            // The message is no more than the frame to be.
+            let room = room + BLOCK_OVERHEAD;
+            narrowed = true;
+            stream.response = Message::new(room + BLOCK_OVERHEAD);
+            room
         } else if forwarded || passed {
             stream.response.free_data()
         } else if lossy {
@@ -1006,13 +1038,24 @@ pub(super) async fn receive_response<'r>(
                     {
                         client.more_follows();
                     }
+                    // What no filter stands before may stay for as long as the client is full.
+                    let leaves = multiplexed && data_filters.is_none() && !head_alone;
                     let sent = parked!({
                         // The heads of the answers go out in a run, as the requests do.
                         if !head_before && !multiplexed {
                             turns::after_the_others(&progress.head_waits).await;
                         }
-                        client.send(&mut message, more, client_timeout).await
+                        if leaves {
+                            client
+                                .send_available(&mut message, more, client_timeout)
+                                .await
+                        } else {
+                            client.send(&mut message, more, client_timeout).await
+                        }
                     });
+                    left_behind = leaves && !message.is_empty() && sent.is_ok();
+                    read_behind &= left_behind;
+                    narrowed |= left_behind;
                     if filtered.is_none() {
                         stream.response = message;
                     }
@@ -1176,6 +1219,47 @@ pub(super) async fn receive_response<'r>(
             stream = &mut guard;
             continue;
         }
+        // What the client has not taken stays here, and behind it what else there is room for.
+        if std::mem::take(&mut left_behind) {
+            // Where an HTTP/1 server's data is under way, its multiplexer reads once more, and
+            // then only flushes what it holds until the client has it all (C: CO_RFL_BUF_FLUSH).
+            let flushes =
+                read_behind && shared.global.tune.fast_forward && source.body_left().is_some();
+            let reads = !closed
+                && !source.is_done()
+                && !flushes
+                && stream.response.free_data() > max_rewrite;
+            let due = progress.server_due(server_timeout.filter(|_| progress.server_waited_for()));
+            source.read_at_most(usize::MAX);
+            let waiting = !progress.request_done.get();
+            drop(guard);
+            let done = source.is_done();
+            let read = tokio::select! {
+                biased;
+                writable = client.writable(client_timeout) => {
+                    writable.map_err(|error| match error {
+                        SendError::TimedOut => ResponseError::ClientTimeout(done),
+                        SendError::Gone if done => ResponseError::ClientGoneLast,
+                        error => error.into(),
+                    })?;
+                    None
+                }
+                read = source.fill_before(None, due), if reads => Some(read),
+                () = progress.changed.notified(), if waiting => None,
+            };
+            guard = cell.borrow_mut();
+            stream = &mut guard;
+            match read {
+                Some(Err(ReadError::TimedOut)) => return Err(ResponseError::ServerTimeout),
+                Some(Err(ReadError::Failed)) => closed = true,
+                // The server's close is taken once the data is out, as the socket then says
+                // again: it neither goes along with the last frame of a body which it ends nor
+                // cuts one short before what there is has been sent.
+                Some(Err(_) | Ok(_)) => read_behind = true,
+                None => {}
+            }
+            continue;
+        }
         if closed {
             if source.end_of_input(&mut stream.response) {
                 continue;
@@ -1186,11 +1270,14 @@ pub(super) async fn receive_response<'r>(
         let timeout =
             server_timeout.filter(|_| progress.server_waited_for() || progress.request_held.get());
         let waiting = !progress.request_done.get();
-        source.read_at_most(if head_done {
-            usize::MAX
-        } else {
-            shared.head_read_limit()
-        });
+        match reserved {
+            Some(room) => {
+                asked = room;
+                source.read_for(room);
+            }
+            None if head_done => source.read_at_most(usize::MAX),
+            None => source.read_at_most(shared.head_read_limit()),
+        }
         let waits = rules.waiting.and_then(|wait| wait.deadline);
         let content_waits = content.deadline.filter(|_| !content.done());
         let deadline = waits
@@ -1277,6 +1364,7 @@ pub(super) async fn receive_response<'r>(
         });
         match read {
             Some(Ok(n)) => {
+                came_short = reserved.is_some_and(|room| n < room);
                 if let Some(forwarding) = &mut forwarding
                     && progress.head_sent.get()
                 {

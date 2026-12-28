@@ -364,6 +364,8 @@ pub struct Conn {
     pub out: Vec<u8>,
     /// Bytes handed to the writer and not written yet.
     pub writing: usize,
+    /// What the last of C's output buffers holds (`br_tail(h2c->mbuf)`), where anything waits.
+    tail: usize,
     /// Request data held for the streams.
     pub held: usize,
     /// The client changed the table size: say once that ours is 0.
@@ -445,6 +447,7 @@ impl Conn {
             glitches: Arc::default(),
             out: Vec::new(),
             writing: 0,
+            tail: 0,
             held: 0,
             table_size_update: false,
             table_size_said: false,
@@ -549,6 +552,29 @@ impl Conn {
         (buffers * self.config.bufsize).saturating_sub(self.pending())
     }
 
+    /// What can still be written behind the last frame, a buffer holding no part of the next one.
+    pub fn tail_room(&self) -> usize {
+        if self.pending() == 0 {
+            self.config.bufsize
+        } else {
+            self.config.bufsize.saturating_sub(self.tail)
+        }
+    }
+
+    /// Turns to a fresh buffer of output.
+    pub fn new_buffer(&mut self) {
+        self.tail = self.config.bufsize;
+    }
+
+    /// Notes that `length` bytes are about to be added to the output.
+    pub fn filling(&mut self, length: usize) {
+        if length <= self.tail_room() {
+            self.tail = if self.pending() == 0 { 0 } else { self.tail } + length;
+        } else {
+            self.tail = length.min(self.config.bufsize);
+        }
+    }
+
     pub fn frame(&mut self, ft: u8, flags: u8, sid: u32, payload: &[u8]) {
         let header = FrameHeader {
             len: payload.len() as u32,
@@ -556,6 +582,7 @@ impl Conn {
             flags,
             sid,
         };
+        self.filling(hap_http::h2::FRAME_HEADER_SIZE + payload.len());
         self.out.extend_from_slice(&header.to_bytes());
         self.out.extend_from_slice(payload);
     }
@@ -867,6 +894,20 @@ impl Conn {
     pub fn received_data(&mut self, length: u32) {
         self.unacked = self.unacked.saturating_add(length);
         self.unacked_stream = self.unacked_stream.saturating_add(length);
+    }
+
+    /// Whether the stream `sid` cannot send data now.
+    pub fn would_wait(&self, sid: u32) -> bool {
+        let Some(stream) = self.streams.get(&sid) else {
+            return false;
+        };
+        !self.unsendable(stream)
+            && self.phase < Phase::Error
+            && !matches!(stream.state, State::Error | State::Closed)
+            && (i64::from(self.peer_window) + stream.window <= 0
+                || self.window <= 0
+                || self.data_room() <= hap_http::h2::FRAME_HEADER_SIZE
+                || !self.senders.is_empty())
     }
 
     /// Lets the next of the waiting streams send, if the connection can take

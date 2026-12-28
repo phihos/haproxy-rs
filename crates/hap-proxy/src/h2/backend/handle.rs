@@ -429,7 +429,7 @@ impl Handle {
                         .get(&sid)
                         .is_some_and(|s| s.flags.tunnel);
                     let end = ended && message.is_empty() && !tunnel;
-                    send_data(link, sid, &data, end, inactivity).await?;
+                    send_data(link, sid, &data, end, false, false, inactivity).await?;
                 }
                 Next::Trailers => {
                     turn(link, sid, false, inactivity).await?;

@@ -19,6 +19,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::conn::{ErrorCode, Link, Phase, State};
 use super::demux::{Head, stream_error};
+use crate::h1::back_of_queue;
 use crate::runtime::Shared;
 use crate::session::Session;
 use crate::stream::client::{Client, Request, RequestError, Response, SendError};
@@ -107,6 +108,10 @@ impl Early {
 /// How far the response is.
 #[derive(Debug, Default, Clone, Copy)]
 struct Sent {
+    /// Data has been left in the message since it was last empty.
+    kept: bool,
+    /// Since when data waits for the client.
+    waiting: Option<Instant>,
     /// Some of the body has gone out.
     data: bool,
     done: bool,
@@ -513,8 +518,12 @@ pub(super) async fn send_data(
     sid: u32,
     data: &[u8],
     end: bool,
+    // It is all there is to send, which C hands over with its buffer where that can be done.
+    alone: bool,
+    // Rather than wait, what the client does not take now is left to the caller.
+    leave: bool,
     inactivity: Option<Duration>,
-) -> Result<(), SendError> {
+) -> Result<usize, SendError> {
     let mut at = 0;
     loop {
         if data.is_empty() {
@@ -522,7 +531,10 @@ pub(super) async fn send_data(
                 turn(link, sid, false, inactivity).await?;
                 end_frame(link, sid);
             }
-            return Ok(());
+            return Ok(0);
+        }
+        if leave && link.borrow().would_wait(sid) {
+            return Ok(at);
         }
         {
             let conn = link.borrow();
@@ -549,10 +561,26 @@ pub(super) async fn send_data(
             .min(conn.config.bufsize - hap_http::h2::FRAME_HEADER_SIZE)
             .min(conn.data_room() - hap_http::h2::FRAME_HEADER_SIZE)
             .min(window.max(0) as usize);
-        let part = &data[at..data.len().min(at + most)];
-        if part.is_empty() {
+        if most == 0 {
             continue;
         }
+        // C: h2s_make_data: a frame is cut where the buffer ends, but for one which would take the
+        // buffer of its message along and finds too much in the last one.
+        let (header, size) = (hap_http::h2::FRAME_HEADER_SIZE, conn.config.bufsize);
+        let whole = alone && at == 0 && data.len() <= most;
+        let room = conn.tail_room();
+        let waits = conn.pending();
+        let too_much = whole
+            && waits != 0
+            && !(data.len() + header <= size.saturating_sub(waits)
+                && (waits <= size / 4 || data.len() <= size / 4 && data.len() + header <= room));
+        let room = if too_much || room <= header {
+            conn.new_buffer();
+            size
+        } else {
+            room
+        };
+        let part = &data[at..data.len().min(at + most.min(room - header))];
         // C gives away its buffer where one block is all there is to send,
         // and says so.
         if conn.traced() && at == 0 && part.len() == data.len() {
@@ -579,9 +607,31 @@ pub(super) async fn send_data(
         conn.wake.notify_one();
         conn.wake_sender();
         if last {
-            return Ok(());
+            return Ok(at);
         }
     }
+}
+
+/// Puts what has not been sent of a block back ahead of what `message` holds. Of the room only
+/// the `free` bytes are there for more: C does not move what is left in its buffer to the front,
+/// so what a head and the data already sent took stays taken until all is gone
+/// (`htx_cut_data_blk`).
+fn keep_rest(message: &mut Message, data: &[u8], tunnel: bool, ended: bool, free: usize) {
+    let mut rest = Message::new(message.capacity());
+    rest.push_data(data, tunnel);
+    while let Some(block) = message.pop_front() {
+        // It has all been in a message of this size.
+        let _ = rest.push(block);
+    }
+    let mut kept = Message::new(rest.used() + free);
+    while let Some(block) = rest.pop_front() {
+        // They were counted.
+        let _ = kept.push(block);
+    }
+    if ended {
+        kept.set_eom();
+    }
+    *message = kept;
 }
 
 /// An empty DATA frame which ends the stream.
@@ -681,6 +731,125 @@ impl H2Response<'_> {
         SendError::Unwritable
     }
 
+    /// Writes what `message` holds. With `leave` the data which the client takes no now stays.
+    /// C: h2_snd_buf
+    async fn send_parts(
+        &mut self,
+        message: &mut Message,
+        leave: bool,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        enum Next {
+            Head,
+            Data,
+            Trailers,
+            Other,
+        }
+        let ended = message.eom();
+        let free = message.free();
+        loop {
+            let next = match message.blocks().next() {
+                None => break,
+                Some(Block::Response(_)) => Next::Head,
+                Some(Block::Data(_) | Block::Tunnel(_)) => Next::Data,
+                Some(Block::Trailer(_) | Block::EndOfTrailers) => Next::Trailers,
+                Some(_) => Next::Other,
+            };
+            match next {
+                Next::Head => {
+                    // What follows the head keeps the end of the message.
+                    self.head(message, inactivity).await?;
+                    if ended && !message.is_empty() {
+                        message.set_eom();
+                    }
+                }
+                Next::Data => {
+                    let Some(Block::Data(data) | Block::Tunnel(data)) = message.pop_front() else {
+                        break;
+                    };
+                    let (skip, tunnel) = {
+                        let conn = self.link.borrow();
+                        let Some(stream) = conn.streams.get(&self.sid) else {
+                            return Err(SendError::Gone);
+                        };
+                        let tunnel = stream.flags.tunnel;
+                        (stream.flags.bodyless_response && !tunnel, tunnel)
+                    };
+                    let end = ended && message.is_empty() && !tunnel && !self.sent.tunnel;
+                    let data: &[u8] = if skip { &[] } else { &data };
+                    let alone = message.is_empty();
+                    let taken =
+                        send_data(&self.link, self.sid, data, end, alone, leave, inactivity)
+                            .await?;
+                    if taken > 0 {
+                        self.sent.waiting = None;
+                        self.sent.data = true;
+                    }
+                    if taken < data.len() {
+                        // Bytes added to the data take nothing besides, which a block of ours
+                        // is asked room for: given once.
+                        let more = if std::mem::replace(&mut self.sent.kept, true) {
+                            0
+                        } else {
+                            BLOCK_OVERHEAD
+                        };
+                        keep_rest(message, &data[taken..], tunnel, ended, free + more);
+                        return Ok(());
+                    }
+                    self.sent.done |= end;
+                    self.sent.kept = false;
+                }
+                Next::Trailers => {
+                    turn(&self.link, self.sid, false, inactivity).await?;
+                    let room = self.room(true);
+                    let Ok(frames) = trailer_frames(
+                        message,
+                        self.sending.drop_trailers,
+                        self.sending.max_headers,
+                        room,
+                    ) else {
+                        return Err(self.unwritable());
+                    };
+                    while message.pop_front().is_some() {}
+                    // Only a HEADERS frame says the size of the table.
+                    let head = frames.get(3) == Some(&frame_type::HEADERS);
+                    self.queue(&frames);
+                    if head {
+                        self.said_table_size();
+                    }
+                    {
+                        let mut conn = self.link.borrow_mut();
+                        if head {
+                            conn.trace(&h2t::SENT_TRAILERS_HEADERS_FRAME, Some(self.sid));
+                        }
+                        conn.end_sent(self.sid);
+                    }
+                    self.sent.done = true;
+                }
+                Next::Other => {
+                    message.pop_front();
+                }
+            }
+        }
+        // The end came with nothing to carry it.
+        if ended && !self.sent.done && !self.sent.tunnel {
+            // Data behind an interim head ends with an empty frame too.
+            let sent = self.sent.data
+                || self
+                    .link
+                    .borrow()
+                    .streams
+                    .get(&self.sid)
+                    .is_some_and(|s| s.flags.headers_sent);
+            if sent {
+                turn(&self.link, self.sid, false, inactivity).await?;
+                end_frame(&self.link, self.sid);
+                self.sent.done = true;
+            }
+        }
+        Ok(())
+    }
+
     fn room(&self, end_stream: bool) -> Room {
         let conn = self.link.borrow();
         Room {
@@ -694,6 +863,7 @@ impl H2Response<'_> {
 
     fn queue(&self, frames: &[u8]) {
         let mut conn = self.link.borrow_mut();
+        conn.filling(frames.len());
         conn.out.extend_from_slice(frames);
         conn.stream_output = true;
         conn.wake.notify_one();
@@ -796,104 +966,68 @@ impl Response for H2Response<'_> {
         _announced: u64,
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
-        enum Next {
-            Head,
-            Data,
-            Trailers,
-            Other,
-        }
-        let ended = message.eom();
-        loop {
-            let next = match message.blocks().next() {
-                None => break,
-                Some(Block::Response(_)) => Next::Head,
-                Some(Block::Data(_) | Block::Tunnel(_)) => Next::Data,
-                Some(Block::Trailer(_) | Block::EndOfTrailers) => Next::Trailers,
-                Some(_) => Next::Other,
-            };
-            match next {
-                Next::Head => {
-                    // What follows the head keeps the end of the message.
-                    self.head(message, inactivity).await?;
-                    if ended && !message.is_empty() {
-                        message.set_eom();
-                    }
-                }
-                Next::Data => {
-                    let Some(Block::Data(data) | Block::Tunnel(data)) = message.pop_front() else {
-                        break;
-                    };
-                    let (skip, tunnel) = {
-                        let conn = self.link.borrow();
-                        let Some(stream) = conn.streams.get(&self.sid) else {
-                            return Err(SendError::Gone);
-                        };
-                        let tunnel = stream.flags.tunnel;
-                        (stream.flags.bodyless_response && !tunnel, tunnel)
-                    };
-                    let end = ended && message.is_empty() && !tunnel && !self.sent.tunnel;
-                    let data: &[u8] = if skip { &[] } else { &data };
-                    send_data(&self.link, self.sid, data, end, inactivity).await?;
-                    self.sent.done |= end;
-                    self.sent.data = true;
-                }
-                Next::Trailers => {
-                    turn(&self.link, self.sid, false, inactivity).await?;
-                    let room = self.room(true);
-                    let Ok(frames) = trailer_frames(
-                        message,
-                        self.sending.drop_trailers,
-                        self.sending.max_headers,
-                        room,
-                    ) else {
-                        return Err(self.unwritable());
-                    };
-                    while message.pop_front().is_some() {}
-                    // Only a HEADERS frame says the size of the table.
-                    let head = frames.get(3) == Some(&frame_type::HEADERS);
-                    self.queue(&frames);
-                    if head {
-                        self.said_table_size();
-                    }
-                    {
-                        let mut conn = self.link.borrow_mut();
-                        if head {
-                            conn.trace(&h2t::SENT_TRAILERS_HEADERS_FRAME, Some(self.sid));
-                        }
-                        conn.end_sent(self.sid);
-                    }
-                    self.sent.done = true;
-                }
-                Next::Other => {
-                    message.pop_front();
-                }
-            }
-        }
-        // The end came with nothing to carry it.
-        if ended && !self.sent.done && !self.sent.tunnel {
-            // Data behind an interim head ends with an empty frame too.
-            let sent = self.sent.data
-                || self
-                    .link
-                    .borrow()
-                    .streams
-                    .get(&self.sid)
-                    .is_some_and(|s| s.flags.headers_sent);
-            if sent {
-                turn(&self.link, self.sid, false, inactivity).await?;
-                end_frame(&self.link, self.sid);
-                self.sent.done = true;
-            }
-        }
-        Ok(())
+        self.send_parts(message, false, inactivity).await
     }
 
+    async fn send_available(
+        &mut self,
+        message: &mut Message,
+        _announced: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        self.send_parts(message, true, inactivity).await
+    }
+
+    async fn writable(&mut self, inactivity: Option<Duration>) -> Result<(), SendError> {
+        let since = *self.sent.waiting.get_or_insert_with(crate::clock::now);
+        let left = inactivity.map(|t| t.saturating_sub(since.elapsed()));
+        turn(&self.link, self.sid, true, left).await
+    }
     fn complete(&self) -> bool {
         self.sent.done || self.sent.tunnel
     }
 
     fn is_tunnel(&self) -> bool {
         self.sent.tunnel
+    }
+
+    async fn reserve(
+        &mut self,
+        left: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<Option<usize>, SendError> {
+        if self
+            .link
+            .borrow()
+            .streams
+            .get(&self.sid)
+            .is_none_or(|s| s.flags.bodyless_response || !s.flags.headers_sent)
+        {
+            return Ok(None);
+        }
+        // C writes each frame as it is made: the connection does so first.
+        if self.link.borrow().pending() != 0 {
+            back_of_queue().await;
+        }
+        turn(&self.link, self.sid, true, inactivity).await?;
+        let mut conn = self.link.borrow_mut();
+        let conn = &mut *conn;
+        let Some(stream) = conn.streams.get(&self.sid) else {
+            return Err(SendError::Gone);
+        };
+        let window = (i64::from(conn.peer_window) + stream.window).min(conn.window);
+        let size = usize::try_from(left)
+            .unwrap_or(usize::MAX)
+            .min(conn.peer_frame_size as usize)
+            .min(window.max(0) as usize);
+        let header = hap_http::h2::FRAME_HEADER_SIZE;
+        let bufsize = conn.config.bufsize;
+        // C: a buffer with little room left is not filled up.
+        let free = bufsize.saturating_sub(conn.pending());
+        if free < size && free < bufsize / 4 || conn.tail_room() <= header {
+            conn.new_buffer();
+        }
+        Ok(Some(size.min(conn.tail_room() - header)))
     }
 
     fn multiplexed(&self) -> bool {

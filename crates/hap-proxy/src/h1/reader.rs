@@ -40,6 +40,8 @@ pub struct Reader<R> {
     capacity: usize,
     /// The most one read takes.
     most: usize,
+    /// Who takes the bytes has asked for `most`, whatever the size of the buffer.
+    asked: bool,
     /// Bytes taken from the front since the buffer was last empty.
     taken: usize,
     /// What the reads have brought since the others last had a turn or there
@@ -62,6 +64,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             buffer: Vec::new(),
             capacity,
             most: capacity,
+            asked: false,
             taken: 0,
             held: 0,
             errno: None,
@@ -75,6 +78,15 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// `tune.maxrewrite` of the buffer out of each (`h1_recv`).
     pub fn read_at_most(&mut self, most: usize) {
         self.most = most.max(1);
+        self.asked = false;
+    }
+
+    /// The next reads are into the buffer of who passes the bytes on, `room` bytes of which are
+    /// free: that many are read, neither more nor, for want of room of our own, fewer.
+    /// C: h1_fastfwd
+    pub fn read_for(&mut self, room: usize) {
+        self.most = room.max(1);
+        self.asked = true;
     }
 
     pub fn errno(&self) -> Option<i32> {
@@ -148,17 +160,24 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         self.held >= self.capacity.saturating_mul(TURN_READS)
     }
 
+    pub fn turn_had(&mut self) {
+        self.held = 0;
+    }
+
     /// [`Reader::fill`] for who only takes what is there, without waiting: no
     /// turn of others comes first.
     pub async fn fill_now(&mut self) -> Result<usize, ReadError> {
         if self.glitched == Glitched::Fails {
             return Err(ReadError::Failed);
         }
-        let room = self
-            .capacity
-            .saturating_sub(READ_OVERHEAD)
-            .saturating_sub(self.buffer.len())
-            .min(self.most);
+        let room = if self.asked {
+            self.most
+        } else {
+            self.capacity
+                .saturating_sub(READ_OVERHEAD)
+                .saturating_sub(self.buffer.len())
+                .min(self.most)
+        };
         if room == 0 {
             // The parser refuses a full buffer it cannot use; wait for ever
             // rather than spin.
@@ -327,6 +346,25 @@ mod tests {
         assert!(reads >= TURN_READS);
         // A wait which was cancelled is still owed.
         assert!(pin!(reader.fill()).poll(&mut context).is_pending());
+    }
+
+    #[test]
+    fn a_read_for_another_buffer_takes_what_that_has_room_for() {
+        let data = vec![b'a'; 100_000];
+        let mut reader = Reader::new(data.as_slice(), 1000);
+        let mut context = Context::from_waker(Waker::noop());
+        reader.read_for(1500);
+        assert!(matches!(
+            pin!(reader.fill()).poll(&mut context),
+            Poll::Ready(Ok(1500))
+        ));
+        // With room of its own again.
+        reader.consume(1500);
+        reader.read_at_most(usize::MAX);
+        assert!(matches!(
+            pin!(reader.fill()).poll(&mut context),
+            Poll::Ready(Ok(n)) if n == 1000 - READ_OVERHEAD
+        ));
     }
 
     #[test]

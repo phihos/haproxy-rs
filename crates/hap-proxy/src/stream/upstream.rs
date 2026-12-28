@@ -208,6 +208,43 @@ impl Source<'_> {
         read.is_ok()
     }
 
+    /// How many of the bytes which come next are all body ([`Parser::body_left`]).
+    pub fn body_left(&self) -> Option<u64> {
+        match self {
+            Source::H1 { parser, .. } => parser.body_left(),
+            Source::H2 { .. } => None,
+        }
+    }
+
+    /// Reads behind what has arrived of a body, without waiting, what is missing of `room` bytes,
+    /// which the next one takes. False if the connection has ended. C: h1_fastfwd
+    pub async fn top_up_for(&mut self, room: usize) -> bool {
+        let Source::H1 { reader, .. } = self else {
+            return true;
+        };
+        let rest = reader.buffer.len();
+        if rest == 0 || rest >= room {
+            return true;
+        }
+        if reader.owes_turn() {
+            tokio::task::yield_now().await;
+            reader.turn_had();
+        }
+        reader.read_for(room - rest);
+        let read = tokio::select! {
+            biased;
+            read = reader.fill_now() => read,
+            () = std::future::ready(()) => return true,
+        };
+        read.is_ok()
+    }
+
+    pub fn read_for(&mut self, room: usize) {
+        if let Source::H1 { reader, .. } = self {
+            reader.read_for(room);
+        }
+    }
+
     /// Whether a stream of HTTP/2 holds what the message had no room for.
     pub fn left_over(&self) -> bool {
         match self {

@@ -182,6 +182,34 @@ pub trait Response {
     /// once.
     fn more_follows(&mut self) {}
 
+    /// [`Response::send`], except that a multiplexed client may leave in `message` what of the
+    /// data it takes no now: the caller goes on reading behind it (C: the response's channel
+    /// holds what `h2_snd_buf` has not taken).
+    async fn send_available(
+        &mut self,
+        message: &mut Message,
+        announced: u64,
+        inactivity: Option<Duration>,
+    ) -> Result<(), SendError> {
+        self.send(message, announced, inactivity).await
+    }
+
+    /// Waits until what was left is wanted, `inactivity` from when it was left at most.
+    async fn writable(&mut self, _inactivity: Option<Duration>) -> Result<(), SendError> {
+        Ok(())
+    }
+
+    /// Where the response's multiplexer is to have a body of which `left` bytes are announced read
+    /// into its own buffer: how many of them it takes in one piece now, once it takes any.
+    /// C: h2_nego_ff
+    async fn reserve(
+        &mut self,
+        _left: u64,
+        _inactivity: Option<Duration>,
+    ) -> Result<Option<usize>, SendError> {
+        Ok(None)
+    }
+
     /// The server's mux hands a body on without HTX where its length is told
     /// (C's zero-copy forwarding), which HTTP/3 shows on the wire.
     fn fast_forwards(&mut self) {}

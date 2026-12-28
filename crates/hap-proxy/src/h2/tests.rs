@@ -450,3 +450,20 @@ fn the_multiplexer_notes_what_it_says_goodbye_with() {
     conn.term.write_to(&mut text);
     assert_eq!(text, "m9m2");
 }
+
+#[test]
+fn frames_are_cut_where_a_buffer_ends() {
+    let mut conn = Conn::new(config());
+    let size = conn.config.bufsize;
+    assert_eq!(conn.tail_room(), size);
+    conn.frame(frame_type::DATA, 0, 1, &[0; 91]);
+    assert_eq!(conn.tail_room(), size - 100);
+    // What has no room behind goes to the next one.
+    conn.frame(frame_type::DATA, 0, 1, &vec![0; size - 9]);
+    assert_eq!(conn.tail_room(), 0);
+    conn.frame(frame_type::DATA, 0, 1, &[0; 1]);
+    assert_eq!(conn.tail_room(), size - 10);
+    // All of it written, the next frame starts a buffer.
+    conn.out.clear();
+    assert_eq!(conn.tail_room(), size);
+}
