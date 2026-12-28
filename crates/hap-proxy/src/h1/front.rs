@@ -2,16 +2,19 @@
 //! the connection mode.
 
 use std::cell::Cell;
-use std::io::ErrorKind;
+use std::future::poll_fn;
+use std::io::{self, ErrorKind};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::task::Poll;
 use std::time::Duration;
 
 use hap_http::h1::serialize::CaseMap;
 use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
 use hap_http::message::Message;
 use hap_net::{SpliceHandle, Transport};
-use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time::timeout_at;
 
 use super::{
@@ -630,6 +633,38 @@ impl Drop for H1Response<'_> {
     }
 }
 
+/// [`write_all`] of what `buffer` holds. One which has to wait for its peer
+/// keeps no more room than the rest needs: a slow reader holds it for long.
+async fn write_out<W: AsyncWrite + Unpin>(
+    io: &mut W,
+    buffer: &mut Vec<u8>,
+    inactivity: Option<Duration>,
+) -> io::Result<()> {
+    let mut sent = 0;
+    poll_fn(|context| {
+        while sent < buffer.len() {
+            match Pin::new(&mut *io).poll_write(context, &buffer[sent..]) {
+                Poll::Ready(Ok(0)) => {
+                    return Poll::Ready(Err(io::Error::from(ErrorKind::WriteZero)));
+                }
+                Poll::Ready(Ok(written)) => sent += written,
+                Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+                Poll::Pending => break,
+            }
+        }
+        Poll::Ready(Ok(()))
+    })
+    .await?;
+    if sent == buffer.len() {
+        return Ok(());
+    }
+    buffer.drain(..sent);
+    if buffer.capacity() > buffer.len() + buffer.len() / 4 + 4096 {
+        buffer.shrink_to_fit();
+    }
+    write_all(io, buffer, inactivity).await
+}
+
 impl H1Response<'_> {
     fn note_stop(&mut self) {
         *self.stopped = self.closing.is_some_and(|(shared, _)| shared.stopping());
@@ -697,7 +732,7 @@ impl Response for H1Response<'_> {
         if self.broken.get() {
             self.buffer.clear();
         }
-        let sent = write_all(self.io, &self.buffer, inactivity).await;
+        let sent = write_out(self.io, &mut self.buffer, inactivity).await;
         if let Some(more) = self.more {
             more.store(false, Ordering::Relaxed);
         }
