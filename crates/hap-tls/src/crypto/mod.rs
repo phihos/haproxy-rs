@@ -223,7 +223,7 @@ pub(crate) fn signing_key(
     }
     if let Algorithm::MlDsa(set) = key.algorithm {
         let secret = key.mldsa(set).ok_or_else(unusable)?;
-        return Ok(mldsa::signing_key(set, secret, tls13));
+        return Ok(mldsa::signing_key(set, secret));
     }
     let der = key.der().ok_or_else(unusable)?;
     let loaded = rustls_graviola::default_provider()

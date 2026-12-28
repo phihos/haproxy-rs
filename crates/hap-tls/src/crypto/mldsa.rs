@@ -208,20 +208,18 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// A signing key: TLS 1.3 alone has a scheme for it, so that before it none
-/// is ever chosen.
+/// A signing key: TLS 1.3 alone has a scheme for it, and no suite of TLS 1.2
+/// takes it.
 #[derive(Debug)]
 struct Key {
     secret: Arc<Secret>,
     scheme: SignatureScheme,
-    tls13: bool,
 }
 
-pub(crate) fn signing_key(set: u8, secret: Secret, tls13: bool) -> Arc<dyn SigningKey> {
+pub(crate) fn signing_key(set: u8, secret: Secret) -> Arc<dyn SigningKey> {
     Arc::new(Key {
         secret: Arc::new(secret),
         scheme: scheme(set),
-        tls13,
     })
 }
 
@@ -236,7 +234,7 @@ pub(crate) fn scheme(set: u8) -> SignatureScheme {
 
 impl SigningKey for Key {
     fn choose_scheme(&self, offered: &[SignatureScheme]) -> Option<Box<dyn Signer>> {
-        (self.tls13 && offered.contains(&self.scheme)).then(|| {
+        offered.contains(&self.scheme).then(|| {
             Box::new(Signing {
                 secret: self.secret.clone(),
                 scheme: self.scheme,
