@@ -1,13 +1,15 @@
 """POSTs over keep-alive connections through a connecting proxy with `http-reuse always` to a serving reference which
 answers from the head, so that uploads are stopped under load: statuses at the client and in the connecting log.
-    [N=24] early_load.py CONNECTING-BINARY BASEPORT SECONDS BODYSIZE
+    [N=24] [KEEP=1] early_load.py CONNECTING-BINARY BASEPORT SECONDS BODYSIZE
 Uses <base> (UDP) and <base>+2 (TCP). A `none` at the client is the close behind a response logged `SD`."""
-import collections, os, socket, subprocess, sys, tempfile, threading, time
+import atexit, collections, os, shutil, socket, subprocess, sys, tempfile, threading, time
 
 binary, base, secs, size = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), int(sys.argv[4])
 REF = "/home/user/upstream/ref/haproxy"
 CRT = "/home/user/upstream/ref/reg-tests/ssl/certs/common.pem"
 w = tempfile.mkdtemp()
+if not os.environ.get("KEEP"):  # with traces, hundreds of megabytes
+    atexit.register(shutil.rmtree, w, ignore_errors=True)
 D = "defaults\n  mode http\n  timeout connect 2s\n  timeout client 5s\n  timeout server 5s\n  log stderr format raw local0\n"
 G = "global\n  nbthread 2\n  limited-quic\n  expose-experimental-directives\n"
 open(w + "/s", "w").write(f"""{G}{D}  log-format "S %ST %B %tsc"
