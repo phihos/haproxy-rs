@@ -155,6 +155,46 @@ impl Outgoing<'_> {
         left.saturating_sub(field + number)
     }
 
+    /// Starts a packet with a short header, behind which the caller appends
+    /// the frames to `datagram` itself: nothing of such a header says how
+    /// long they are, so they need not be built elsewhere and copied.
+    /// [`Self::finish_short`] ends it.
+    pub fn start_short(&self, datagram: &mut Vec<u8>) {
+        debug_assert!(matches!(self.head, Head::Short { .. }));
+        let number_length = packet_number_length(self.packet_number, self.largest_acked);
+        self.header(number_length, datagram);
+        let bytes = self.packet_number.to_be_bytes();
+        datagram.extend_from_slice(bytes.get(8 - number_length..).unwrap_or_default());
+    }
+
+    /// Ends the packet which [`Self::start_short`] began at `start`, as
+    /// [`Self::write`] does.
+    pub fn finish_short(
+        &self,
+        datagram: &mut Vec<u8>,
+        start: usize,
+        pad_datagram: bool,
+        keys: &mut impl Seal,
+    ) -> Result<usize, BuildError> {
+        let number_length = packet_number_length(self.packet_number, self.largest_acked);
+        let number = self.header_length();
+        let mut padding = 0;
+        let total = datagram.len() + TAG;
+        if pad_datagram && total < INITIAL_DATAGRAM_MIN {
+            padding = INITIAL_DATAGRAM_MIN - total;
+        }
+        let length = total - start - number + padding;
+        // The header protection samples 16 bytes from 4 after the number.
+        padding += (4 + SAMPLE).saturating_sub(length);
+        datagram.resize(datagram.len() + padding, 0);
+        let sealed = self.protect(datagram, start, number, number_length, keys);
+        if sealed.is_none() {
+            datagram.truncate(start);
+            return Err(BuildError::Seal);
+        }
+        Ok(datagram.len() - start)
+    }
+
     /// Appends the packet with `frames` to `datagram`. With `pad_datagram` the
     /// datagram is filled to 1200 bytes, as those with Initial packets must be.
     /// On error `datagram` is as before.
@@ -232,6 +272,33 @@ impl Outgoing<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_packet_built_in_place_is_the_same() {
+        // A key seals each number once.
+        let keys = || hap_tls::quic::initial_keys(Version::V1.tls(), &[1; 8], crate::Side::Server);
+        let dcid = Cid::new(&[7; 9]).expect("a CID");
+        let outgoing = Outgoing {
+            head: Head::Short {
+                dcid: &dcid,
+                spin: false,
+                key_phase: true,
+            },
+            packet_number: 300,
+            largest_acked: Some(1),
+        };
+        // behind another packet, down to the padding which the sample needs
+        for (frames, pad) in [(0, false), (1, false), (30, false), (30, true)] {
+            let frames = vec![1; frames];
+            let mut whole = vec![9; 40];
+            let mut built = whole.clone();
+            let length = outgoing.write(&mut whole, &frames, pad, &mut &keys().local);
+            outgoing.start_short(&mut built);
+            built.extend_from_slice(&frames);
+            let other = outgoing.finish_short(&mut built, 40, pad, &mut &keys().local);
+            assert_eq!((length, whole), (other, built));
+        }
+    }
 
     #[test]
     fn a_header_is_measured_as_it_is_written() {

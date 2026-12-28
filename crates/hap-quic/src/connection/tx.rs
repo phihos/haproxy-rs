@@ -124,14 +124,22 @@ impl<R> Default for Scratch<R> {
 /// What one packet has room for and what goes in it.
 struct Payload<R> {
     room: usize,
+    /// Behind `base` bytes of the datagram and the header, for a packet which
+    /// is built in place; alone otherwise.
     bytes: Vec<u8>,
+    base: usize,
     frames: Vec<Sent<R>>,
     eliciting: bool,
 }
 
 impl<R> Payload<R> {
     fn left(&self) -> usize {
-        self.room.saturating_sub(self.bytes.len())
+        self.room.saturating_sub(self.bytes.len() - self.base)
+    }
+
+    /// The frames so far.
+    fn written(&self) -> &[u8] {
+        self.bytes.get(self.base..).unwrap_or_default()
     }
 
     /// Adds `frame` whole if it fits.
@@ -475,11 +483,22 @@ impl<S: Streams, H: Host> Connection<S, H> {
             return Outcome::Nothing;
         }
         let room = outgoing.frame_room(available);
-        let mut bytes = PAYLOAD.take();
-        bytes.clear();
-        bytes.reserve(room);
+        // A short header says nothing about how long the packet is: its
+        // frames go straight into the datagram.
+        let in_place = matches!(outgoing.head, Head::Short { .. });
+        let start = datagram.len();
+        let bytes = if in_place {
+            outgoing.start_short(datagram);
+            std::mem::take(datagram)
+        } else {
+            let mut bytes = PAYLOAD.take();
+            bytes.clear();
+            bytes.reserve(room);
+            bytes
+        };
         let mut payload = Payload {
             room,
+            base: bytes.len(),
             bytes,
             frames: Vec::new(),
             eliciting: false,
@@ -515,7 +534,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
             (taken, new) = self.build_frames(level, lost, streams, data, &mut payload);
         }
         let padding = *pad && (cc || last || !level.frames.is_empty() || level.probe);
-        if payload.bytes.is_empty() && !padding {
+        if payload.written().is_empty() && !padding {
+            if in_place {
+                *datagram = payload.bytes;
+                datagram.truncate(start);
+            }
             if probe {
                 let left = self.recovery.probes(space) - 1;
                 self.recovery.set_probes(space, left);
@@ -523,7 +546,6 @@ impl<S: Streams, H: Host> Connection<S, H> {
             return Outcome::Nothing;
         }
 
-        let start = datagram.len();
         if self.watch.is_some() {
             self.tell(Note::Building {
                 space,
@@ -538,7 +560,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 ack_due: self.spaces[space as usize].ack_required,
             });
         }
-        let told = self.watch.as_ref().map(|_| payload.bytes.clone());
+        let told = self.watch.as_ref().map(|_| payload.written().to_vec());
+        if in_place {
+            *datagram = std::mem::take(&mut payload.bytes);
+        }
         let written = {
             let keys = match space {
                 Space::Initial => self.negotiated_initial.as_ref().or(self.initial.as_ref()),
@@ -550,11 +575,20 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 _ => keys.map(|keys| &keys.local),
             };
             match (keys, &mut self.one_rtt) {
+                (Some(mut keys), _) if in_place => {
+                    outgoing.finish_short(datagram, start, padding, &mut keys)
+                }
                 (Some(mut keys), _) => outgoing.write(datagram, &payload.bytes, padding, &mut keys),
+                (None, Some(one_rtt)) if application && in_place => {
+                    outgoing.finish_short(datagram, start, padding, one_rtt)
+                }
                 (None, Some(one_rtt)) if application => {
                     outgoing.write(datagram, &payload.bytes, padding, one_rtt)
                 }
-                _ => return Outcome::Nothing,
+                _ => {
+                    datagram.truncate(start);
+                    return Outcome::Nothing;
+                }
             }
         };
         let Ok(length) = written else {
@@ -597,7 +631,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             let number = outgoing.packet_number;
             super::watch::built(watch, &bytes, kind, reader, space, number);
         }
-        PAYLOAD.set(payload.bytes);
+        if !in_place {
+            PAYLOAD.set(payload.bytes);
+        }
         let carried = Carried {
             frames: payload.frames,
             probe: level.probe,
