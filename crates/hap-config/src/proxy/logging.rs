@@ -510,13 +510,7 @@ pub(crate) fn parse_logger(
         let or = if global.is_some() { "or global" } else { "" };
         return Err(msg!("expects <address> and <facility> {} as arguments", or));
     }
-    let logger = logger(context, words)?;
-    if let LogTarget::Address(a) = &logger.target
-        && matches!(a.address, Address::Sockpair(_) | Address::Rhttp)
-    {
-        context.not_served(b"log sockpair@");
-    }
-    loggers.push(logger);
+    loggers.push(logger(context, words)?);
     Ok(())
 }
 
