@@ -129,6 +129,7 @@ port/configs/certificates-ktls.cfg
 port/configs/certificates-locked.cfg
 port/configs/certificates-long-names.cfg
 port/configs/certificates-long-ocsp.cfg
+port/configs/certificates-lua-certcache.cfg
 port/configs/certificates-many-args.cfg
 port/configs/certificates-no-ext.cfg
 port/configs/certificates-no-key-files.cfg
@@ -377,6 +378,7 @@ port/configs/jwt-jwk-binary-point.cfg
 port/configs/jwt-jwk-curves.cfg
 port/configs/jwt-jwk-prime-curves.cfg
 port/configs/keyword-out-of-section.cfg
+port/configs/ktls-accepted.cfg
 port/configs/log-backend-balance.cfg
 port/configs/log-backend-bufsize.cfg
 port/configs/log-backend-converter.cfg
@@ -414,6 +416,7 @@ port/configs/long-line.cfg
 port/configs/lua-actions.cfg
 port/configs/lua-bytes-names.cfg
 port/configs/lua-filters-bad.cfg
+port/configs/lua-get-info-parsed.cfg
 port/configs/lua-handler-error.cfg
 port/configs/lua-keywords.cfg
 port/configs/lua-load-errors.cfg

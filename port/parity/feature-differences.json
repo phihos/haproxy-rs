@@ -1,12 +1,8 @@
 {
  "ours": [
-  "-KTLS",
-  "-MINIDEBUG",
   "-TRACE"
  ],
  "reference": [
-  "+KTLS",
-  "+MINIDEBUG",
   "+TRACE"
  ]
 }
