@@ -242,6 +242,7 @@ async fn serve(
     start: Start,
 ) {
     let frontend = &shared.proxies[session.frontend];
+    let turned_round = matches!(start, Start::Turned(_));
     let (made, mut demux, mut output) = match start {
         Start::New(received) => {
             let mut conn = Conn::new(Config::new(&shared));
@@ -314,7 +315,10 @@ async fn serve(
             conn.turn = Turn::Asked;
         } else {
             conn.count(h2::OPEN_CONNECTIONS);
-            conn.count(h2::CONNECTIONS);
+            // A turned one has been counted as it changed sides.
+            if !turned_round {
+                conn.count(h2::CONNECTIONS);
+            }
         }
     }
     let wake = link.borrow().wake.clone();

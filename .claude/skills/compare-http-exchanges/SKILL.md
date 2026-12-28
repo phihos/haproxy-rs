@@ -763,6 +763,9 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/rhttp.py ../upstream/re
 python3 -B .claude/skills/compare-http-exchanges/scripts/rhttp_hostile.py target/debug/haproxy 15       # once per proxy
 ```
 
+`rhttp_preconnect.py <haproxy>` scripts the server of a `bind rhttp@`: a protocol error, GOAWAY or request in the write of its
+SETTINGS, with the frontend's counters. C has counted the connection as the frontend's by then.
+
 `rhttp.py` runs two proxies in each pairing (CC, CO, OC, OO), plain and over TLS, with a relay which cuts and breaks off the
 first bytes of the connections `dev` makes. Every line is to equal CC's.
 

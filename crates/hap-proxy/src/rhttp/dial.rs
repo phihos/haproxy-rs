@@ -267,7 +267,9 @@ async fn exchange(
             break;
         }
         if conn.phase >= Phase::Error {
-            return Err(give_up(transport, &mut conn).await);
+            give_up(transport, &mut conn).await;
+            add_counts(&mut shared.states[place.backend].back.lock().h2, &mut conn);
+            return Err(Failed::Connection);
         }
         if closed {
             return Err(Failed::Connection);
@@ -282,6 +284,9 @@ async fn exchange(
     };
     conn.max_id = 0;
     conn.turn = Turn::No;
+    // It is one of the frontend's from here (`h2_conn_reverse`), also if the
+    // accept never comes.
+    conn.count(h2::CONNECTIONS);
     // What came with the SETTINGS is looked at as the frontend's, up to a
     // request, which waits for the accept. One which ends the connection has
     // made a failed preconnect of it.
@@ -292,9 +297,13 @@ async fn exchange(
         conn.count(h2::HEADERS_RECEIVED);
     }
     demux.buffer.extend_from_slice(&waits);
+    let failed = conn.phase >= Phase::Error || conn.reached_last_stream();
+    if failed {
+        give_up(transport, &mut conn).await;
+    }
     add_counts(&mut shared.states[frontend].front.lock().h2, &mut conn);
-    if conn.phase >= Phase::Error || conn.reached_last_stream() {
-        return Err(give_up(transport, &mut conn).await);
+    if failed {
+        return Err(Failed::Connection);
     }
     // One whose server has closed by the time it is accepted is one which
     // failed: what has arrived is looked at.
@@ -314,15 +323,15 @@ async fn exchange(
     Ok((conn, demux, output))
 }
 
-/// A GOAWAY if it is due one, and the end.
-async fn give_up(transport: &mut Transport, conn: &mut Conn) -> Failed {
+/// A GOAWAY if it is due one, and the end, which is no reset.
+async fn give_up(transport: &mut Transport, conn: &mut Conn) {
     // One whose SETTINGS never came says no goodbye.
     if conn.phase == Phase::Error {
         conn.goaway();
     }
     let last = std::mem::take(&mut conn.out);
     drop(transport.write_all(&last).await);
-    Failed::Connection
+    drop(transport.shutdown().await);
 }
 
 /// How many of the bytes received come before the first request.
