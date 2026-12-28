@@ -11,10 +11,11 @@ use hap_http::h1::Hardening;
 use hap_http::h2::{
     ResponseState, Room, flag, frame_type, response_frames, response_status, trailer_frames,
 };
+use hap_http::method::Method;
 use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use tokio::sync::Notify;
 use tokio::task::yield_now;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use super::conn::{ErrorCode, Link, Phase, State};
 use super::demux::{Head, stream_error};
@@ -40,6 +41,8 @@ pub struct H2Client {
     /// The whole request has been given out.
     complete: bool,
     tunnel: bool,
+    /// A `CONNECT`, whose head is all of its request.
+    connect: bool,
     length: Option<u64>,
     received: u64,
     early: Early,
@@ -121,6 +124,10 @@ impl H2Client {
             sending,
             complete: head.message.eom(),
             tunnel: false,
+            connect: head
+                .message
+                .request_line()
+                .is_some_and(|line| line.method == Method::Connect),
             length,
             received: 0,
             early: Early::No,
@@ -142,6 +149,7 @@ impl Client for H2Client {
             sid: self.sid,
             complete: &mut self.complete,
             tunnel: &mut self.tunnel,
+            connect: self.connect,
             reserve: 0,
             length: self.length,
             received: &mut self.received,
@@ -208,6 +216,7 @@ pub struct H2Request<'a> {
     sid: u32,
     complete: &'a mut bool,
     tunnel: &'a mut bool,
+    connect: bool,
     length: Option<u64>,
     received: &'a mut u64,
     early: &'a mut Early,
@@ -380,6 +389,47 @@ impl Request for H2Request<'_> {
                 yield_now().await;
             }
             self.settle();
+        }
+    }
+
+    /// C times the client of a stream of HTTP/2 while its request is not
+    /// whole and there is room for more of it, from when it was last heard.
+    async fn gone_or_idle(&mut self, limit: Option<Duration>, used: usize, _attached: bool) -> bool {
+        let whole = *self.complete || self.connect || *self.tunnel;
+        let Some(limit) = limit.filter(|_| !whole) else {
+            self.gone(None).await;
+            return false;
+        };
+        let (mut seen, mut heard) = (0, Instant::now());
+        loop {
+            let notify = {
+                let conn = self.link.borrow();
+                match conn.streams.get(&self.sid) {
+                    Some(stream) if !conn.gone_seen(stream, self.room) => {
+                        if stream.rx.length != seen {
+                            (seen, heard) = (stream.rx.length, Instant::now());
+                        }
+                        let waits = !stream.flags.end_received
+                            && stream.rx.length.saturating_add(used) < self.room;
+                        (stream.readable.clone(), waits, stream.settled)
+                    }
+                    _ => return false,
+                }
+            };
+            let (notify, waits, settled) = notify;
+            if !settled {
+                yield_now().await;
+                self.settle();
+                continue;
+            }
+            if !waits {
+                notify.notified().await;
+            } else if timeout_at(heard + limit, notify.notified())
+                .await
+                .is_err()
+            {
+                return true;
+            }
         }
     }
 
