@@ -379,7 +379,7 @@ says otherwise than the parser.
 
 ```sh
 cargo build -p haproxy && cargo build -p hap-lua --example lua-run
-python3 -B .claude/skills/compare-with-reference/scripts/sample_runtime.py runtime.jsonl          # about 12 minutes
+python3 -B .claude/skills/compare-with-reference/scripts/sample_runtime.py runtime.jsonl          # about 12 minutes; ten areas at --cases 24 need --budget 1500
 cargo build --release -p haproxy
 python3 -B .claude/skills/compare-with-reference/scripts/sample_runtime.py runtime.jsonl --cpu target/release/haproxy
 ```
