@@ -184,6 +184,8 @@ def other(hap, kind):
             c = socket.create_connection(("127.0.0.1", P)); c.sendall(b"HAProxyS 2.1\na\nb 1 1\n"); held.append(c)
         time.sleep(float(os.environ.get("WAIT", "7" if kind == "peers" else "1.5")))
         print(cli("show sess")); print(cli("show sess all"))
+        for more in filter(None, os.environ.get("MORE", "").split(";")):
+            print(">>>", more); print(cli(more))
         if os.path.getsize(d+"/err"): print(open(d+"/err").read()[:600])
     finally:
         p.kill(); p.wait(); shutil.rmtree(d)
