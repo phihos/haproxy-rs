@@ -123,6 +123,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - If a thread cannot return to its own network namespace after it made a socket in another one, the process ends. C carries on in the wrong namespace.
 - The first `is DOWN` line of a check that could not make its socket may name an unrelated error in C, left over from its own printing (`Inappropriate ioctl for device`). Ours names the error of the socket.
 - Name servers (`resolvers-details`): one whose TLS handshake does not finish gets fewer sessions. On a `tcp@` line the start refuses `proto h1`, `h2` and `qmux`, and `sni` or `set-proxy-v2-tlv-fmt` expressions with a fetch which needs a stream (`sections/resolvers.rs` lists those it takes). An `sni` which is no DNS name is checked against the certificate and not sent.
+- `set maxconn server` which gives a backend its first limit while it serves: streams which choose a server at that moment may exceed it by their number, C stops all threads for the change.
 - Memory of removed servers and backends (`servers-free`): about 6 kB of each server and 18 kB of each backend that was added and removed at run time stays until the process ends.
 - Traces (`trace-h1`, `trace-h2`, `trace-quic`, `trace-services-rest`): lines are written for the sources `session`, `check`, `peers`, `ssl`, `acme` and `applet`. Of `applet` only how an
   answer of the CLI, the statistics page, the exporter or the cache ends, of `ssl` the handshakes of bind lines over TCP, of `acme` no dumps of requests and answers. A `traces` section or `-dt`
