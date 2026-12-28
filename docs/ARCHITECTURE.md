@@ -120,6 +120,7 @@ implements them, and collected in one explicit function per registry. No linker 
 | sockets, syscalls | `socket2`, `nix`, `libc` | options std lacks: fd passing, fork, namespaces, splice |
 | TLS | `rustls` with `rustls-graviola` | the only maintained TLS stack here without C; `ring` and `aws-lc-rs` build C |
 | X.509 | `x509-parser` without `verify`, `rustls-pki-types` | certificate samples, SNI from CN and SAN |
+| stripped binaries | `lzma-rust2` | decompresses `.gnu_debugdata` when a trace is written; pure Rust, maintained. `scripts/minidebug.sh` adds the section to a release binary, as C's `scripts/minidbg.sh` does |
 | hashes, MACs, ciphers in converters | RustCrypto (`sha1`, `sha2`, `md-5`, `hmac`, `aes-gcm`, ...) | pure Rust |
 | signed and encrypted tokens (JWT) | RustCrypto (`rsa`, `p256`, `p384`, `p521`, `k256`, `bp256`, `bp384`, `ghash`, `subtle`) | pure Rust; graviola has neither RSA decryption nor these curves in its public interface |
 | XXH32, XXH64, XXH3 | `xxhash-rust` | pure Rust, and the values must be exactly those of C |
