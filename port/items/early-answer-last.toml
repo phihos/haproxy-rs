@@ -14,4 +14,5 @@ A random timeline for HTTP/2 clients.
 Differ on main: `large`, `large-window-closed`, `unread-body` of cases_h2_services.py, `ext-connect`, `stats` of cases_h2_rules.py, the `large` and `res-gz` cases of cases_waitbody.py (15), `name-retry` of cases_options.py. The statistics page is one byte shorter in ours now and then.
 Of two queued stalled heads C counted req_tot 2, ours 1: seen once, not reproduced.
 From haterm-rest: HTTP/1, closing with the body of a pipelined request unread: C resets the connection, ours mostly delivers everything and then ends (h1/front.rs; `mode http` too).
+From stream-details-last: CONNECT over HTTP/2 with HEADERS, DATA and trailers in one write: C logs `400 CD` and closes the server with FIN, ours CH and a reset (the trailers are read once the connect has begun, mux_h2.c near 6565 and 6763; http_ana.c 5562, stream.c 2057). A bad chunk size behind data which straddles the first read: C with fast forwarding delivers the rest of the chunk before PD (15358 bytes against 15280). CONNECT and 101: ours sends the head and the first tunnel bytes in two writes. cases_timeline_random.py SEED=60100 N=150: 7 differ, C from itself 4.
 """
