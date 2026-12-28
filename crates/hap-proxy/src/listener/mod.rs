@@ -821,6 +821,8 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 rcvd_proxy: false,
                 attach: None,
             };
+            // Every future on the way down would hold a copy of it.
+            let session = Box::new(session);
             spawn_local(watched_in_place(|| async move {
                 let mut run = pin!(session::run(shared, session, bind, transport));
                 // As far as it goes without waiting, which is past the

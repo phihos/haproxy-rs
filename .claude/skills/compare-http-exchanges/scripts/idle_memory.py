@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""VmRSS per connection of a proxy before a server, in kB: connections which wait, or whose request waits.
+
+    idle_memory.py HAPROXY [KIND,...] [CONNECTIONS]     KIND: h1 h2 tls1 tls2 active  (default: all, 2000)
+
+h1, h2 (`proto h2`), tls1, tls2 (ALPN): each client sends one request, reads the answer and stays. `active`: HTTP/1
+clients whose request reaches a server which never answers, so that every stream and server connection is held.
+`h1-new`: connections which have sent nothing. One process for each kind, one thread. Memory is stable to about 0.1 kB
+at 2000 connections; run reference and ours side by side."""
+import os, resource, selectors, socket, ssl, subprocess, sys, tempfile, threading, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+from exchange import free_port, REF  # noqa: E402
+from h2frames import PREFACE, settings, headers  # noqa: E402
+
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+CERT = os.path.join(os.path.dirname(REF), "reg-tests/ssl/certs/common.pem")
+REQUEST = b"GET / HTTP/1.1\r\nhost: a\r\n\r\n"
+
+
+def rss(pid):
+    for line in open("/proc/%d/status" % pid):
+        if line.startswith("VmRSS"):
+            return int(line.split()[1])
+
+
+def silent():
+    """A server which reads and never answers."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(4096)
+    selector = selectors.DefaultSelector()
+    selector.register(listener, selectors.EVENT_READ)
+
+    def run():
+        while True:
+            for key, _ in selector.select():
+                if key.fileobj is listener:
+                    s, _ = listener.accept()
+                    selector.register(s, selectors.EVENT_READ)
+                    continue
+                try:
+                    got = key.fileobj.recv(4096)
+                except OSError:
+                    got = b""
+                if not got:
+                    selector.unregister(key.fileobj)
+                    key.fileobj.close()
+
+    threading.Thread(target=run, daemon=True).start()
+    return listener.getsockname()[1]
+
+
+def connect(kind, port):
+    s = socket.create_connection(("127.0.0.1", port), 10)
+    if kind.startswith("tls"):
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        context.set_alpn_protocols(["h2" if kind == "tls2" else "http/1.1"])
+        s = context.wrap_socket(s)
+    if kind == "h1-new":
+        return s
+    if kind in ("h2", "tls2"):
+        s.sendall(PREFACE + settings() + headers(1, method="GET", path="/"))
+        got = b""
+        while b"y" * 100 not in got:
+            got += s.recv(65536) or sys.exit("closed: %r" % got)
+    else:
+        s.sendall(REQUEST)
+        if kind != "active":
+            got = b""
+            while b"y" * 100 not in got:
+                got += s.recv(65536) or sys.exit("closed: %r" % got)
+    return s
+
+
+def measure(binary, kind, count):
+    origin, front = free_port(), free_port()
+    work = tempfile.mkdtemp(prefix="idlemem-")
+    server = None
+    if kind == "active":
+        origin = silent()
+    else:
+        with open(work + "/s.cfg", "w") as f:
+            f.write("global\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\nfrontend s\n"
+                    "  bind 127.0.0.1:%d\n  http-request return status 200 content-type text/plain string %s\n"
+                    % (origin, "y" * 100))
+        server = subprocess.Popen([REF, "-db", "-q", "-f", work + "/s.cfg"])
+    bind = {"h2": " proto h2", "tls1": " ssl crt %s alpn http/1.1" % CERT,
+            "tls2": " ssl crt %s alpn h2" % CERT}.get(kind, "")
+    with open(work + "/p.cfg", "w") as f:
+        f.write("global\n  nbthread 1\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\n"
+                "  timeout server 300s\n  timeout connect 5s\n  timeout http-request 300s\nfrontend f\n"
+                "  bind 127.0.0.1:%d%s\n  default_backend b\nbackend b\n  server s 127.0.0.1:%d\n" % (front, bind, origin))
+    proxy = subprocess.Popen([binary, "-db", "-q", "-f", work + "/p.cfg"])
+    try:
+        for _ in range(100):
+            try:
+                connect("h1-new" if not kind.startswith("tls") else kind[:3] + "1", front).close()
+                break
+            except (OSError, ssl.SSLError):
+                time.sleep(0.05)
+        warm = [connect(kind, front) for _ in range(20)]
+        time.sleep(0.5)
+        first = rss(proxy.pid)
+        kept = [connect(kind, front) for _ in range(count)]
+        time.sleep(1.5)
+        each = (rss(proxy.pid) - first) / count
+        for s in warm + kept:
+            s.close()
+        return each
+    finally:
+        proxy.kill()
+        proxy.wait()
+        if server:
+            server.kill()
+            server.wait()
+        for name in os.listdir(work):
+            os.unlink(os.path.join(work, name))
+        os.rmdir(work)
+
+
+if __name__ == "__main__":
+    binary = sys.argv[1]
+    kinds = (sys.argv[2] if len(sys.argv) > 2 else "h1-new,h1,h2,tls1,tls2,active").split(",")
+    count = int(sys.argv[3]) if len(sys.argv) > 3 else 2000
+    for kind in kinds:
+        print("%-7s %6.1f kB" % (kind, measure(binary, kind, count)), flush=True)

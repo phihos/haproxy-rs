@@ -2,8 +2,9 @@
 //! is full, so a slow peer holds the other back.
 
 use crate::h1::{Glitched, spare};
-use std::future::poll_fn;
+use std::future::{Future, poll_fn};
 use std::io;
+use std::pin::pin;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -52,8 +53,6 @@ pub struct Reader<R> {
     pub glitched: Glitched,
     /// When bytes last came, or the request now awaited was turned to.
     pub heard: Instant,
-    /// The buffer is another's from before, and the next one's after.
-    recycles: bool,
 }
 
 impl<R: AsyncRead + Unpin> Reader<R> {
@@ -69,16 +68,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             ended: false,
             glitched: Glitched::Tolerated,
             heard: Instant::now(),
-            recycles: false,
         }
-    }
-
-    /// For a reader which lasts one message, as that of a server's connection.
-    /// Not for one which may wait idle: what it would get has all been written
-    /// once, so that all of its pages are in memory.
-    pub fn recycled(mut self) -> Reader<R> {
-        self.recycles = true;
-        self
     }
 
     /// Limits what one read takes: while a head is awaited C leaves
@@ -98,9 +88,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 
     /// The source of the bytes, dropping what is not parsed yet.
     pub fn into_inner(self) -> R {
-        if self.recycles {
-            spare::give(spare::Use::Read, self.buffer);
-        }
+        spare::give(spare::Use::Read, self.buffer);
         self.io
     }
 
@@ -108,10 +96,19 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     pub fn consume(&mut self, n: usize) {
         self.buffer.drain(..n);
         self.taken = if self.buffer.is_empty() {
+            self.release();
             0
         } else {
             self.taken + n
         };
+    }
+
+    /// Gives an empty buffer to the next who reads: a connection holds none
+    /// while it has nothing to parse. C: h1_release_buf
+    fn release(&mut self) {
+        if self.buffer.is_empty() && self.buffer.capacity() != 0 {
+            spare::give(spare::Use::Read, std::mem::take(&mut self.buffer));
+        }
     }
 
     /// Where the unparsed bytes start in the buffer C would hold them in,
@@ -176,12 +173,25 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             std::future::pending::<()>().await;
         }
         let rest = self.buffer.len();
-        if self.recycles && self.buffer.capacity() == 0 {
-            self.buffer = spare::take(spare::Use::Read);
-        }
-        self.buffer.reserve(room.min(self.capacity));
-        let mut limited = (&mut self.io).take(room as u64);
-        match limited.read_buf(&mut self.buffer).await {
+        // A buffer is taken for each look at the socket and given back if that
+        // brings nothing, so that waiting holds none.
+        let read = poll_fn(|context| {
+            if self.buffer.capacity() == 0 {
+                self.buffer = spare::take(spare::Use::Read);
+            }
+            if rest == 0 && self.buffer.capacity() < room {
+                self.buffer = Vec::with_capacity(self.capacity.max(room));
+            }
+            self.buffer.reserve(room.min(self.capacity));
+            let mut limited = (&mut self.io).take(room as u64);
+            let read = pin!(limited.read_buf(&mut self.buffer)).poll(context);
+            if read.is_pending() {
+                self.release();
+            }
+            read
+        })
+        .await;
+        match read {
             Ok(0) => {
                 self.ended = true;
                 Err(ReadError::Closed)
@@ -259,10 +269,25 @@ pub async fn write_all<W: AsyncWrite + Unpin>(
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+
+    #[test]
+    fn waiting_and_an_emptied_buffer_hold_nothing() {
+        let (near, mut far) = tokio::io::duplex(100);
+        let mut reader = Reader::new(near, 1000);
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(pin!(reader.fill()).poll(&mut context).is_pending());
+        assert_eq!(reader.buffer.capacity(), 0);
+        assert!(pin!(far.write_all(b"ab")).poll(&mut context).is_ready());
+        assert!(pin!(reader.fill()).poll(&mut context).is_ready());
+        reader.consume(1);
+        assert!(pin!(reader.fill()).poll(&mut context).is_pending());
+        assert_eq!(reader.buffer, b"b");
+        reader.consume(1);
+        assert_eq!(reader.buffer.capacity(), 0);
+    }
 
     #[test]
     fn a_long_run_of_full_reads_gives_up_the_turn() {

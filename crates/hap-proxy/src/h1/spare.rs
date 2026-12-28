@@ -7,6 +7,9 @@ use std::cell::RefCell;
 const KEPT: usize = 8;
 /// A buffer which has grown beyond this is given back to the system.
 const LARGEST: usize = 64 * 1024;
+/// That of a read is `tune.bufsize`, which is taken anew for each look at a
+/// socket: it is kept up to more.
+const LARGEST_READ: usize = 1024 * 1024;
 
 thread_local! {
     static SPARE: [RefCell<Vec<Vec<u8>>>; 2] = Default::default();
@@ -32,7 +35,11 @@ pub(crate) fn take(kind: Use) -> Vec<u8> {
 
 /// Keeps the room of `buffer` for the next.
 pub(crate) fn give(kind: Use, mut buffer: Vec<u8>) {
-    if buffer.capacity() == 0 || buffer.capacity() > LARGEST {
+    let largest = match kind {
+        Use::Head => LARGEST,
+        Use::Read => LARGEST_READ,
+    };
+    if buffer.capacity() == 0 || buffer.capacity() > largest {
         return;
     }
     buffer.clear();

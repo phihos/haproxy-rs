@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
 use std::net::SocketAddr;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -592,7 +592,7 @@ fn count_refused(shared: &Shared, session: &Session, status: u16) {
 
 /// Serves a connection accepted on the `bind` line `bind` of the frontend of
 /// `session`.
-pub async fn run(shared: Arc<Shared>, session: Session, bind: usize, transport: Transport) {
+pub async fn run(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) {
     let mut served = pin!(serve(shared, session, bind, transport));
     poll_fn(|context| {
         RESUMED.set(Instant::now());
@@ -601,10 +601,55 @@ pub async fn run(shared: Arc<Shared>, session: Session, bind: usize, transport: 
     .await;
 }
 
+/// A future of what only a part of a connection's life needs, written where
+/// it stays: its memory is held that long alone.
+fn boxed_in_place<F: Future>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
+    let slot = Box::new_uninit();
+    Box::into_pin(Box::write(slot, make()))
+}
+
+/// What is left of a new connection once it is one of HTTP/1.
+struct Accepted {
+    shared: Arc<Shared>,
+    session: Box<Session>,
+    front: Front,
+    /// The stream of TCP which turns into the first one.
+    upgrade: Option<Box<Upgrade>>,
+    mux: Mux,
+    options: Options,
+}
+
+type Upgrade = (
+    tcp::stream::Pending,
+    Option<Instant>,
+    Vec<u8>,
+    Option<usize>,
+    Vars,
+    Vars,
+    log::Record,
+    crate::stream::Captured,
+    stick::Slots,
+    Option<crate::stream::registry::Listing>,
+);
+
 /// Every connection holds this future, so what only some need is boxed where
 /// it is called: its size is memory of each connection and is copied when one
 /// is accepted.
-async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport: Transport) {
+async fn serve(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) {
+    // Apart, and gone once it is done, so that nothing of the accepting is
+    // held while requests are waited for.
+    if let Some(accepted) = Box::pin(accept(shared, session, bind, transport)).await {
+        requests(*accepted).await;
+    }
+}
+
+/// Serves the connection to its end, unless it turns out to be one of HTTP/1.
+async fn accept(
+    shared: Arc<Shared>,
+    mut session: Box<Session>,
+    bind: usize,
+    transport: Transport,
+) -> Option<Box<Accepted>> {
     // The hardening of the parser goes by the real peer, not what the PROXY
     // protocol says.
     let mut options = shared.client_parser;
@@ -615,7 +660,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     let Some((mut transport, opened)) =
         handshake::accept(&shared, &mut session, bind, transport).await
     else {
-        return;
+        return None;
     };
     let negotiated = transport
         .tls()
@@ -625,15 +670,18 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     // There is no mux of the client's side for `mode spop`: the connection is
     // closed once it is counted.
     if shared.proxies[session.frontend].mode == Mode::Spop {
-        return;
+        return None;
     }
     if let Some(opened) = opened {
         // Only a connection of HTTP/2 can be turned around.
         if session.attach.is_none() {
             count_mux(&shared, &session, 3);
-            Box::pin(crate::quic::qmux::serve(shared, session, transport, opened)).await;
+            Box::pin(crate::quic::qmux::serve(
+                shared, *session, transport, opened,
+            ))
+            .await;
         }
-        return;
+        return None;
     }
     let mut upgrade = None;
     // The mux of a connection which was switched to HTTP.
@@ -651,9 +699,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             fixed,
         ))
         .await;
-        let Some(next) = next else {
-            return;
-        };
+        let next = next?;
         transport = next.client;
         // The connection gets a mux now.
         if next.h2 || next.qmux {
@@ -664,14 +710,14 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             drop((next.counters, next.vars, next.message_vars));
             drop((next.record, next.captured, next.listing));
             if next.h2 {
-                Box::pin(h2::run(shared, session, transport, received)).await;
+                Box::pin(h2::run(shared, *session, transport, received)).await;
             } else {
                 Box::pin(crate::quic::qmux::upgraded(
-                    shared, session, transport, received,
+                    shared, *session, transport, received,
                 ))
                 .await;
             }
-            return;
+            return None;
         }
         count_mux(&shared, &session, 1);
         switched = Some(if next.http1_only {
@@ -679,7 +725,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         } else {
             Mux::Either
         });
-        upgrade = Some((
+        upgrade = Some(Box::new((
             next.pending,
             next.deadline,
             next.received,
@@ -690,7 +736,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             next.captured,
             next.counters,
             next.listing,
-        ));
+        )));
     }
     let mux = match switched {
         Some(mux) => mux,
@@ -703,12 +749,12 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         // Only a connection of HTTP/2 can be turned around (`MX_FL_REVERSABLE`):
         // any other is closed without a word.
         if mux != Mux::Http2 && session.attach.is_some() {
-            return;
+            return None;
         }
         if mux == Mux::Http2 {
             count_mux(&shared, &session, 2);
-            Box::pin(h2::run(shared, session, transport, Vec::new())).await;
-            return;
+            Box::pin(h2::run(shared, *session, transport, Vec::new())).await;
+            return None;
         }
         count_mux(&shared, &session, 1);
     }
@@ -727,182 +773,224 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
     front.corked_by(more);
     front.limit_glitches(glitch_limit(&shared), session.glitches.clone());
     front.splice = splice;
-    if let Some((_, _, received, ..)) = &upgrade {
-        front.reader.buffer.extend_from_slice(received);
+    if let Some(switch) = &upgrade {
+        front.reader.buffer.extend_from_slice(&switch.2);
     }
-    let mut first = true;
-    // Whether the soft stop had begun as the last response was done.
-    let mut stopped = shared.stopping();
-    loop {
-        // Each request is read with the checks as they are when it is.
-        harden(&shared, &mut options, &session);
-        front.reset(Parser::request(options));
-        front.reader.read_at_most(shared.head_read_limit());
-        let give_up = upgrade.as_ref().and_then(|(_, deadline, ..)| *deadline);
-        // What a TCP stream turned into this one had chosen already.
-        let upgraded = upgrade.as_ref().and_then(|switch| switch.3);
-        let request = read_request(
-            &shared,
-            &mut front,
-            &mut session,
-            (first, upgraded),
-            mux,
-            give_up,
-            stopped,
-        )
-        .await;
-        front.reader.read_at_most(usize::MAX);
-        let message = match request {
-            Request::Head(message) => message,
-            Request::Gone => break,
-            Request::Preface => {
-                let received = std::mem::take(&mut front.reader.buffer);
-                count_mux(&shared, &session, 2);
-                // The stream of the switch makes way, and as its HTTP/1
-                // stream is destroyed the session's times start again
-                // (`h1s_destroy`).
-                if let Some((pending, ..)) = upgrade.take() {
-                    pending.replaced();
-                    session.accepted = now();
-                    session.accepted_at = Instant::now();
-                    session.handshake = 0;
-                    session.idle = None;
+    Some(Box::new(Accepted {
+        shared,
+        session,
+        front,
+        upgrade,
+        mux,
+        options,
+    }))
+}
+
+/// The requests of a connection of HTTP/1, one after the other.
+fn requests(accepted: Accepted) -> impl Future<Output = ()> {
+    let Accepted {
+        shared,
+        mut session,
+        mut front,
+        mut upgrade,
+        mux,
+        mut options,
+    } = accepted;
+    // What it takes along is used where it is, not moved once more.
+    async move {
+        let mut first = true;
+        // Whether the soft stop had begun as the last response was done.
+        let mut stopped = shared.stopping();
+        loop {
+            // Each request is read with the checks as they are when it is.
+            harden(&shared, &mut options, &session);
+            front.reset(Parser::request(options));
+            front.reader.read_at_most(shared.head_read_limit());
+            let give_up = upgrade.as_ref().and_then(|switch| switch.1);
+            // What a TCP stream turned into this one had chosen already.
+            let upgraded = upgrade.as_ref().and_then(|switch| switch.3);
+            let request = read_request(
+                &shared,
+                &mut front,
+                &mut session,
+                (first, upgraded),
+                mux,
+                give_up,
+                stopped,
+            )
+            .await;
+            front.reader.read_at_most(usize::MAX);
+            let message = match request {
+                Request::Head(message) => message,
+                Request::Gone => break,
+                Request::Preface => {
+                    let received = std::mem::take(&mut front.reader.buffer);
+                    count_mux(&shared, &session, 2);
+                    // The stream of the switch makes way, and as its HTTP/1
+                    // stream is destroyed the session's times start again
+                    // (`h1s_destroy`).
+                    if let Some(switch) = upgrade.take() {
+                        switch.0.replaced();
+                        session.accepted = now();
+                        session.accepted_at = Instant::now();
+                        session.handshake = 0;
+                        session.idle = None;
+                    }
+                    let mut transport = front.into_transport();
+                    // The connection is HTTP/1's no longer.
+                    transport.set_meter(None);
+                    Box::pin(h2::run(shared, *session, transport, received)).await;
+                    return;
                 }
-                let mut transport = front.into_transport();
-                // The connection is HTTP/1's no longer.
-                transport.set_meter(None);
-                Box::pin(h2::run(shared, session, transport, received)).await;
-                return;
-            }
-            Request::Refused {
-                status,
-                termination,
-                received,
-            } => {
-                let proxy = &shared.proxies[session.frontend];
-                let case = proxy
+                Request::Refused {
+                    status,
+                    termination,
+                    received,
+                } => {
+                    let proxy = &shared.proxies[session.frontend];
+                    let case = proxy
+                        .options
+                        .on
+                        .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
+                        .then_some(&*shared.case_map);
+                    let reply = errors::raw(status, proxy, shared.limits, case);
+                    // `h1_report_glitch`: the parser has refused something. At
+                    // the threshold the connection gets no answer.
+                    let refused_by_parser = termination == *b"PR";
+                    let mut verdict = Glitched::Tolerated;
+                    if refused_by_parser {
+                        let total = session.glitches.fetch_add(1, Ordering::Relaxed) + 1;
+                        verdict = glitch_limit(&shared).judge(total);
+                    }
+                    let timeout = millis(shared.proxies[session.frontend].timeouts.client);
+                    if verdict != Glitched::Fails {
+                        let _ = write_all(&mut front.writer, &reply, timeout).await;
+                    }
+                    count_refused(&shared, &session, status);
+                    // `session_inc_http_req_ctr` and, for what the client got
+                    // wrong, `session_inc_http_err_ctr`.
+                    session.counters.count(Event::HttpReq, shared.clock);
+                    if !matches!(status, 408 | 500 | 501) {
+                        session.counters.count(Event::HttpErr, shared.clock);
+                    }
+                    // A frontend of `mode tcp` asks its mux for no status.
+                    let (status, termination) =
+                        if shared.proxies[session.frontend].mode == Mode::Tcp {
+                            (0, *b"PR")
+                        } else {
+                            (status, termination)
+                        };
+                    log::session_error(&shared, &mut session, status, termination, received);
+                    if refused_by_parser {
+                        // Only now: the line above does not see it in the table.
+                        session.counters.count(Event::Glitches(1), shared.clock);
+                    }
+                    break;
+                }
+            };
+            // All a request needs is made with it and goes with its response.
+            let request = (&mut front, &mut session, &mut upgrade);
+            let outcome = boxed_in_place(|| async {
+                let (front, session, upgrade) = request;
+                front.close_with(shared.clone(), session.frontend);
+                if shared.proxies[session.frontend]
                     .options
                     .on
                     .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
-                    .then_some(&*shared.case_map);
-                let reply = errors::raw(status, proxy, shared.limits, case);
-                // `h1_report_glitch`: the parser has refused something. At
-                // the threshold the connection gets no answer.
-                let refused_by_parser = termination == *b"PR";
-                let mut verdict = Glitched::Tolerated;
-                if refused_by_parser {
-                    let total = session.glitches.fetch_add(1, Ordering::Relaxed) + 1;
-                    verdict = glitch_limit(&shared).judge(total);
+                {
+                    front.adjust_case(shared.case_map.clone());
                 }
-                let timeout = millis(shared.proxies[session.frontend].timeouts.client);
-                if verdict != Glitched::Fails {
-                    let _ = write_all(&mut front.writer, &reply, timeout).await;
+                let options = &shared.proxies[session.frontend].options;
+                front.exchange.modes =
+                    client_modes(&shared.proxies[session.frontend], &shared.global);
+                front.ignore_close = options.off.contains(Flags::ABORTONCLOSE);
+                front.no_delay = options.on.contains(Flags::HTTP_NO_DELAY);
+                if options.on.contains(Flags::HTTP_DROP_RESPONSE_TRAILERS) {
+                    front.drop_trailers();
                 }
-                count_refused(&shared, &session, status);
-                // `session_inc_http_req_ctr` and, for what the client got
-                // wrong, `session_inc_http_err_ctr`.
-                session.counters.count(Event::HttpReq, shared.clock);
-                if !matches!(status, 408 | 500 | 501) {
-                    session.counters.count(Event::HttpErr, shared.clock);
+                if let Some(line) = message.request_line() {
+                    front.exchange.client_request(
+                        line.method,
+                        front.parser.flags(),
+                        shared.closes(session.frontend),
+                    );
                 }
-                // A frontend of `mode tcp` asks its mux for no status.
-                let (status, termination) = if shared.proxies[session.frontend].mode == Mode::Tcp {
-                    (0, *b"PR")
-                } else {
-                    (status, termination)
+                front.glitched(front.head_glitched);
+                if front.parser.is_done() && !front.reader.buffer.is_empty() {
+                    front.exchange.early_data();
+                }
+                // The stream which was upgraded keeps what it had, its number too.
+                let unused = AtomicU32::new(0);
+                let numbers = match upgrade {
+                    Some(_) => &unused,
+                    None => &shared.logs.requests,
                 };
-                log::session_error(&shared, &mut session, status, termination, received);
-                if refused_by_parser {
-                    // Only now: the line above does not see it in the table.
+                let mut stream = Stream::numbered(shared.clone(), session, message, first, numbers);
+                if let Some(switch) = upgrade.take() {
+                    let (
+                        pending,
+                        _,
+                        _,
+                        backend,
+                        vars,
+                        message_vars,
+                        record,
+                        captured,
+                        counters,
+                        listing,
+                    ) = *switch;
+                    pending.taken_over();
+                    // The same stream, which `show sess` knows already.
+                    stream.listing = listing;
+                    stream.upgraded(backend, vars, message_vars, record, captured, counters);
+                }
+                // A connection in error gives its stream up before anything is
+                // looked at.
+                if front.is_broken() {
+                    stream.broken_by_client(front.holds_request());
+                } else if let Some(complete) = front.left_already().await {
+                    stream.abandoned_by_client(complete);
+                }
+                let outcome = stream.run(front).await;
+                stopped = front.stopped;
+                front.counted = None;
+                // `h1_report_glitch`
+                if let Some(refused) = front.refused_body.take() {
+                    let backend = front.backend;
+                    capture_body(&shared, session, (first, backend), *refused);
+                    // The connection has counted it as it was refused.
                     session.counters.count(Event::Glitches(1), shared.clock);
                 }
-                break;
+                outcome
+            })
+            .await;
+            match outcome {
+                Outcome::KeepAlive => {}
+                Outcome::Close => break,
+                Outcome::Drop(ttl) => {
+                    front.into_transport().silent_drop(ttl);
+                    return;
+                }
             }
-        };
-        front.close_with(shared.clone(), session.frontend);
-        if shared.proxies[session.frontend]
-            .options
-            .on
-            .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
-        {
-            front.adjust_case(shared.case_map.clone());
-        }
-        let options = &shared.proxies[session.frontend].options;
-        front.exchange.modes = client_modes(&shared.proxies[session.frontend], &shared.global);
-        front.ignore_close = options.off.contains(Flags::ABORTONCLOSE);
-        front.no_delay = options.on.contains(Flags::HTTP_NO_DELAY);
-        if options.on.contains(Flags::HTTP_DROP_RESPONSE_TRAILERS) {
-            front.drop_trailers();
-        }
-        if let Some(line) = message.request_line() {
-            front.exchange.client_request(
-                line.method,
-                front.parser.flags(),
-                shared.closes(session.frontend),
-            );
-        }
-        front.glitched(front.head_glitched);
-        if front.parser.is_done() && !front.reader.buffer.is_empty() {
-            front.exchange.early_data();
-        }
-        // The stream which was upgraded keeps what it had, its number too.
-        let unused = AtomicU32::new(0);
-        let numbers = match upgrade {
-            Some(_) => &unused,
-            None => &shared.logs.requests,
-        };
-        let mut stream = Stream::numbered(shared.clone(), &mut session, message, first, numbers);
-        if let Some(switch) = upgrade.take() {
-            let (pending, _, _, backend, vars, message_vars, record, captured, counters, listing) =
-                switch;
-            pending.taken_over();
-            // The same stream, which `show sess` knows already.
-            stream.listing = listing;
-            stream.upgraded(backend, vars, message_vars, record, captured, counters);
-        }
-        // A connection in error gives its stream up before anything is
-        // looked at.
-        if front.is_broken() {
-            stream.broken_by_client(front.holds_request());
-        } else if let Some(complete) = front.left_already().await {
-            stream.abandoned_by_client(complete);
-        }
-        let outcome = stream.run(&mut front).await;
-        stopped = front.stopped;
-        front.counted = None;
-        // `h1_report_glitch`
-        if let Some(refused) = front.refused_body.take() {
-            let backend = front.backend;
-            capture_body(&shared, &session, (first, backend), *refused);
-            // The connection has counted it as it was refused.
-            session.counters.count(Event::Glitches(1), shared.clock);
-        }
-        match outcome {
-            Outcome::KeepAlive => {}
-            Outcome::Close => break,
-            Outcome::Drop(ttl) => {
-                front.into_transport().silent_drop(ttl);
-                return;
+            first = false;
+            // A client which sends its next request at once would otherwise keep
+            // the thread; C queues the connection behind what is ready, where
+            // other connections may have been sent to. A turn of the poller after
+            // every request would cost too much.
+            if RESUMED.get().elapsed() >= LONG_HELD {
+                tokio::task::yield_now().await;
+            }
+            session.accepted = now();
+            session.accepted_at = Instant::now();
+            session.handshake = 0;
+            session.idle = None;
+            if let ClientMux::H1(before) = &mut session.mux {
+                *before += 1;
             }
         }
-        first = false;
-        // A client which sends its next request at once would otherwise keep
-        // the thread; C queues the connection behind what is ready, where
-        // other connections may have been sent to. A turn of the poller after
-        // every request would cost too much.
-        if RESUMED.get().elapsed() >= LONG_HELD {
-            tokio::task::yield_now().await;
-        }
-        session.accepted = now();
-        session.accepted_at = Instant::now();
-        session.handshake = 0;
-        session.idle = None;
-        if let ClientMux::H1(before) = &mut session.mux {
-            *before += 1;
-        }
+        // What the client has sent and nobody has read stays where it is, so that
+        // the close resets the connection, and what is still to be sent is lost
+        // (C: h1_shutw_conn, no `CO_FL_WANT_DRAIN`).
+        let _ = front.writer.shutdown().await;
     }
-    // What the client has sent and nobody has read stays where it is, so that
-    // the close resets the connection, and what is still to be sent is lost
-    // (C: h1_shutw_conn, no `CO_FL_WANT_DRAIN`).
-    let _ = front.writer.shutdown().await;
 }
