@@ -15,4 +15,5 @@ Finish this area: no further item is planned for it. Left by stream-cpu, whose g
 5. Moved to h2-servers-rest.
 6. Memory per connection, C / ours in kB: idle 1.3 / 28.7, active 5.1 / 35.9, idle HTTP/2 10.4 / 30.9.
 7. Pooled FastCGI checks 0.7 s against 0.3 of CPU (reuse_load.py); `500 IC` for want of a socket at a third of C's speed; `smax` one too high when connects which cannot be begun coincide (stream/count.rs count_unbegun); a head which does not fit is tried again with tune.bufsize.large in C.
+Left by regex-rest, release build: 10,000 rules `path -m reg` cost 4.1 ms of CPU a request, C 2.2; with `-m str` 2.35 against 1.38, so most of it is the evaluation of a rule outside the regex code: profile that. After a reload the worker with these rules holds 72 MB, C 49.
 """
