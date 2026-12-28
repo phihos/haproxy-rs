@@ -1,5 +1,5 @@
 title = "show sess with every value C shows, and every kind of session"
-status = "active"
+status = "done"
 priority = 3
 depends_on = ["cli-dumps-rest", "stream-details-rest"]
 touches = ["crates/hap-proxy/src/cli/sessions.rs", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/log/forward.rs", "crates/haproxy/src/master/"]
