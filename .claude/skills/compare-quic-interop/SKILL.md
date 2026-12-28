@@ -220,3 +220,5 @@ second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT s
   rule stays in that namespace. Read `quic_*` of `show stat`.
 - What a proxy does about a server which fails depends on whether its connection was reused (`SF_SRV_REUSED`): send a
   request which succeeds first (`http-reuse always`), then the one which fails.
+- `DATA` frames of six bytes more from the reference are its fast-forward path, which writes the length in eight
+  bytes; `tune.disable-fast-forward` there takes them away.
