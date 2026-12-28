@@ -777,13 +777,21 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 keepalive: options::client_keep_alive(&shared.proxies[proxy]),
                 ..ClientOptions::default()
             });
+            // A socket bound to an address of its own has accepted nothing for
+            // another, so the system need not be asked, unless `transparent`
+            // lets a redirection bring one.
+            let bound = listening.filter(|a| {
+                !a.ip().is_unspecified() && !shared.proxies[proxy].binds[bind].transparent
+            });
             let addresses = hap_sample::Addresses {
                 source: peer.inet(),
-                destination: transport
-                    .local_address()
-                    .ok()
-                    .and_then(|a| a.inet())
-                    .or(listening),
+                destination: bound.or_else(|| {
+                    transport
+                        .local_address()
+                        .ok()
+                        .and_then(|a| a.inet())
+                        .or(listening)
+                }),
             };
             let session = Session {
                 frontend: proxy,

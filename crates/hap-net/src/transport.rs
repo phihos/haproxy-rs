@@ -500,6 +500,19 @@ impl Transport {
         Ok(())
     }
 
+    /// Waits for a connection which is being made, and gives the error it has
+    /// failed with. The system is only asked where it has reported one.
+    pub(crate) async fn connected(&self) -> io::Result<Option<io::Error>> {
+        let mut ready = self.io.writable().await?;
+        let failed = ready.ready().is_write_closed();
+        ready.retain_ready();
+        if failed {
+            self.socket().take_error()
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Looks at what has arrived without taking it, waiting for at least one
     /// byte or the end of the stream.
     pub async fn peek(&self, buf: &mut [u8]) -> io::Result<usize> {

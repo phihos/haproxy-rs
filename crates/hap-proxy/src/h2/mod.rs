@@ -24,14 +24,15 @@ use hap_http::h1::Options;
 use hap_net::Transport;
 use hap_stick::Event as Counted;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::watch;
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::Owner;
 use crate::h1::back_of_queue;
 use crate::log;
-use crate::runtime::Shared;
 use crate::runtime::counters::h2;
+use crate::runtime::{Shared, State};
 use crate::server::millis;
 use crate::session::{ClientMux, MuxFacts, Session};
 use crate::watchdog::watched_in_place;
@@ -211,6 +212,16 @@ pub(crate) async fn run(
     }
 }
 
+/// The room for output which a connection keeps.
+const OUTPUT_KEPT: usize = 2048;
+
+/// [`watch::Receiver::changed`] as a future which gives the receiver back, so
+/// that one wait can last across the turns of a loop.
+async fn state_changed(mut state: watch::Receiver<State>) -> (watch::Receiver<State>, bool) {
+    let open = state.changed().await.is_ok();
+    (state, open)
+}
+
 /// Serves a reversed connection, `output` of which is still to be written.
 pub(crate) async fn turned(
     shared: Arc<Shared>,
@@ -303,7 +314,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     }
     let wake = link.borrow().wake.clone();
     let (mut reader, mut writer) = tokio::io::split(transport);
-    let mut state = shared.state.subscribe();
+    let state = shared.state.subscribe();
     let mut watching = true;
     // The client has closed its side, or the connection broke.
     let mut closed = false;
@@ -325,6 +336,11 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     // `silent-drop` has put the socket in repair mode.
     let mut repaired = false;
     let mut reads = ReadTurn::default();
+    // Waited for across the turns of the loop, not anew in each: that registers
+    // and unregisters a waiter in a list behind a lock.
+    let woken = wake.notified();
+    let changed = state_changed(state);
+    tokio::pin!(woken, changed);
     let turned = !mute
         && loop {
             let mut events = Events::default();
@@ -447,7 +463,14 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     break false;
                 }
                 if written == output.len() && !conn.out.is_empty() {
-                    output = std::mem::take(&mut conn.out);
+                    // The room of what has been written is the next one's,
+                    // unless a transfer has made it large.
+                    if output.capacity() <= OUTPUT_KEPT {
+                        output.clear();
+                        std::mem::swap(&mut output, &mut conn.out);
+                    } else {
+                        output = std::mem::take(&mut conn.out);
+                    }
                     written = 0;
                     conn.writing = output.len();
                 }
@@ -477,7 +500,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
             let event = tokio::select! {
                 biased;
                 wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
-                () = wake.notified() => Event::Woken,
+                () = &mut woken => {
+                    woken.set(wake.notified());
+                    Event::Woken
+                }
                 // Frames are left over: the rest of the thread gets a turn first.
                 () = yield_now(), if events.yielded && !reads.spent => Event::Woken,
                 () = back_of_queue(), if reads.spent => Event::Turn,
@@ -487,7 +513,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     }
                     Event::Read(read.unwrap_or(0))
                 }
-                changed = state.changed(), if watching => Event::Stopping(changed.is_ok()),
+                (state, open) = &mut changed, if watching => {
+                    changed.set(state_changed(state));
+                    Event::Stopping(open)
+                }
                 () = async {
                     match deadline {
                         Some(at) => sleep_until(at).await,

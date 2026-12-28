@@ -930,7 +930,8 @@ impl Target for Stream<'_> {
 /// The request line as C keeps it for logs, cut to `size` bytes
 /// (`http_fmt_req_line`).
 pub fn format_request_line(line: &hap_http::message::RequestLine, size: usize) -> Vec<u8> {
-    let mut out = Vec::new();
+    let whole = line.name.len() + line.uri.len() + line.version.len() + 2;
+    let mut out = Vec::with_capacity(whole.min(size));
     for part in [&line.name, &line.uri, &line.version] {
         if !out.is_empty() {
             if out.len() + 1 > size {

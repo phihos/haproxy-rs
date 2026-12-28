@@ -373,11 +373,7 @@ impl Connecting {
     pub async fn reached(&mut self) -> Result<(), ConnectError> {
         if self.pending {
             let failed = |e: io::Error| errno(&e);
-            let result = match self.transport.writable().await {
-                Ok(()) => self.transport.socket().take_error(),
-                Err(e) => Err(e),
-            };
-            let error = match result {
+            let error = match self.transport.connected().await {
                 Ok(None) => None,
                 Ok(Some(e)) | Err(e) => Some(failed(e)),
             };
