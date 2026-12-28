@@ -67,6 +67,10 @@ pub struct Front {
     limit: usize,
     /// The frontend, whose stopping ends the connection.
     closing: Option<(Arc<Shared>, usize)>,
+    /// Whether the soft stop had begun as the last of a response was sent. C
+    /// looks once at what is idle then, and a stop which begins later finds
+    /// the connection so, however much is still to be done for the stream.
+    pub stopped: bool,
     /// State of the request's wait for its server (see
     /// [`Request::gone_or_idle`]). C: h1_rcv_buf, CO_RFL_BUF_FLUSH
     unclocked: bool,
@@ -100,6 +104,7 @@ impl Front {
             output: Writer::new(true),
             limit,
             closing: None,
+            stopped: false,
             unclocked: false,
         }
     }
@@ -247,6 +252,7 @@ impl Client for Front {
             exchange: &mut self.exchange,
             writer: &mut self.output,
             closing: self.closing.as_ref(),
+            stopped: &mut self.stopped,
             broken: &self.broken,
             buffer: Vec::new(),
             more: self.more.as_deref(),
@@ -605,6 +611,7 @@ pub struct H1Response<'a> {
     exchange: &'a mut Exchange,
     writer: &'a mut Writer,
     closing: Option<&'a (Arc<Shared>, usize)>,
+    stopped: &'a mut bool,
     broken: &'a Cell<bool>,
     buffer: Vec<u8>,
     more: Option<&'a AtomicBool>,
@@ -612,6 +619,12 @@ pub struct H1Response<'a> {
     sent_flags: &'a Cell<u32>,
     /// A body has been refused.
     refused: &'a Cell<bool>,
+}
+
+impl H1Response<'_> {
+    fn note_stop(&mut self) {
+        *self.stopped = self.closing.is_some_and(|(shared, _)| shared.stopping());
+    }
 }
 
 impl Response for H1Response<'_> {
@@ -624,6 +637,7 @@ impl Response for H1Response<'_> {
     }
 
     fn pass_body(&mut self, n: u64) {
+        self.note_stop();
         self.writer.pass_body(n);
     }
 
@@ -634,6 +648,7 @@ impl Response for H1Response<'_> {
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
         self.buffer.clear();
+        self.note_stop();
         let stopping = self
             .closing
             .is_some_and(|(shared, proxy)| shared.closes(*proxy));

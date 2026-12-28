@@ -1089,7 +1089,9 @@ pub(super) async fn run(
         task.connect_socket(peer);
         // C gives the job up as the connection begins to close.
         // `hard-stop-after` leaves a handshake to end by itself.
-        let closes = task.transport().is_none_or(|(_, phase)| phase != Phase::Open);
+        let closes = task
+            .transport()
+            .is_none_or(|(_, phase)| phase != Phase::Open);
         let hard = *shared.state.borrow() == crate::runtime::State::HardStop;
         if closes || hard && task.slot.is_some() {
             task.job = None;

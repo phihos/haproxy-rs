@@ -50,6 +50,8 @@ which becomes idle later is kept. In a unit test, close the client before the st
 
     python3 -B scripts/softstop.py <reference haproxy> <ours> [case.lua...]
 
+`scripts/softstop_race.py <haproxy> 4 40` stops at the moment a response has arrived.
+
 Each case of `softstop/` starts both, keeps something open (a script's socket, a subscription, a waiting command),
 sends `SIGUSR1` and reports how long the process lives and what it says. What holds C's process is `jobs`:
 sessions (those of Lua sockets and of the httpclient too) and every asynchronous event subscription until its end

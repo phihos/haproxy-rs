@@ -325,6 +325,7 @@ async fn read_request(
     (first, upgraded): (bool, Option<usize>),
     mux: Mux,
     give_up: Option<Instant>,
+    stopped: bool,
 ) -> Request {
     let frontend = session.frontend;
     let timeouts = shared.proxies[frontend].timeouts;
@@ -355,7 +356,7 @@ async fn read_request(
     // been decided. C wakes once those which are idle as it stops: one which
     // becomes idle later is kept as any other (`h1_process`).
     let mut leave_by = None;
-    let mut looked = shared.stopping();
+    let mut looked = stopped;
     loop {
         // The preface of HTTP/2 may come where a request would.
         let preface = if message.is_empty() {
@@ -721,6 +722,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
         front.reader.buffer.extend_from_slice(received);
     }
     let mut first = true;
+    // Whether the soft stop had begun as the last response was done.
+    let mut stopped = shared.stopping();
     loop {
         // Each request is read with the checks as they are when it is.
         harden(&shared, &mut options, &session);
@@ -736,6 +739,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             (first, upgraded),
             mux,
             give_up,
+            stopped,
         )
         .await;
         front.reader.read_at_most(usize::MAX);
@@ -855,6 +859,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             stream.abandoned_by_client(complete);
         }
         let outcome = stream.run(&mut front).await;
+        stopped = front.stopped;
         front.counted = None;
         // `h1_report_glitch`
         if let Some(refused) = front.refused_body.take() {
