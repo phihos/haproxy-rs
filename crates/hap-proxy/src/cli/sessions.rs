@@ -29,7 +29,7 @@ use crate::Owner;
 use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
 use crate::server::dynamic::find_server;
-use crate::stream::registry::{Doing, Entry, Mux};
+use crate::stream::registry::{Doing, Entry, Mux, ServerSide};
 
 pub(super) const COMMANDS: &[Command] = &[
     Command::new(
@@ -548,11 +548,17 @@ impl<'a> Described<'a> {
             (true, _) if unfinished => 0x14010,
             (true, _) => 0x14110,
         };
-        let (request, response) = match back && connecting {
-            true => ("MSG_RQBEFORE", "MSG_RPBEFORE"),
-            false => (view.request_state, view.response_state),
+        // The mux has all of a request whose processing waits.
+        let tarpit = view.stage == Stage::Tarpit;
+        let (request, response) = match (back && connecting, tarpit) {
+            (true, _) => ("MSG_RQBEFORE", "MSG_RPBEFORE"),
+            (_, true) => ("MSG_DONE", "MSG_RPBEFORE"),
+            _ => (view.request_state, view.response_state),
         };
-        let method = METHODS.get(usize::from(self.doing.method)).unwrap_or(&"-");
+        let method = match back && connecting {
+            true => &"UNKNOWN",
+            false => METHODS.get(usize::from(self.doing.method)).unwrap_or(&"UNKNOWN"),
+        };
         let at = if back { 9 } else { 13 };
         let _ = write_to(
             out,
@@ -561,7 +567,7 @@ impl<'a> Described<'a> {
                  .meth={method} status={} .sd.flg=0x{:08x} .sd.evts= .sd.kip=0 sd.kop=0 \
                  .sc.flg=0x{:08x} .sc.app={:#x} .sc.evts=\n",
                 self.pointer(at),
-                view.status.max(0),
+                if tarpit { 0 } else { view.status.max(0) },
                 end.endpoint,
                 end.flags,
                 self.entry.id(),
@@ -820,7 +826,15 @@ impl<'a> Described<'a> {
                     }
                 };
                 let _ = write_to(out, format_args!(" (id={id})"));
-                self.end(out, ends.as_ref().and_then(|ends| ends.peer.as_ref()));
+                // Where it connects to is known before the socket is.
+                let connecting = (self.doing.server_side == ServerSide::Connecting)
+                    .then_some(self.doing.server)
+                    .flatten()
+                    .and_then(|server| self.shared.states[at].servers.get(server))
+                    .map(|server| server.settings())
+                    .map(|settings| (settings.address, settings.port));
+                let peer = ends.as_ref().and_then(|ends| ends.peer.as_ref());
+                self.end(out, peer.or(connecting.as_ref()));
                 out.push(b'\n');
             }
             None if self.of_script() => self.script_ends(out),

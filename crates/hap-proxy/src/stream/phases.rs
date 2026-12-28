@@ -308,7 +308,11 @@ async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Ou
     let Some(service) = stream.service.take() else {
         return Outcome::Close;
     };
-    stream.publish_wait(crate::stream::registry::Wait::Service, None);
+    stream.publish_wait(
+        crate::stream::registry::Wait::Service,
+        None,
+        stream.record.bytes_in,
+    );
     super::service::run(stream, client, service).await
 }
 
@@ -384,7 +388,11 @@ async fn tarpit<C: Client>(stream: &Stream<'_>, client: &mut C) -> bool {
     else {
         return true;
     };
-    stream.publish_wait(crate::stream::registry::Wait::Tarpit, Some(delay));
+    stream.publish_wait(
+        crate::stream::registry::Wait::Tarpit,
+        Some(delay),
+        stream.record.bytes_in,
+    );
     let (mut request, _) = client.split();
     tokio::select! {
         () = sleep(delay) => true,

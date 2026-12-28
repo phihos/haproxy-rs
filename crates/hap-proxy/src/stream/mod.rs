@@ -636,14 +636,14 @@ impl<'a> Stream<'a> {
     }
 
     /// Says for `show sess` what the stream waits for, and how long at most.
-    pub(crate) fn publish_wait(&self, wait: registry::Wait, limit: Option<Duration>) {
+    pub(crate) fn publish_wait(&self, wait: registry::Wait, limit: Option<Duration>, held: u64) {
         let Some(listing) = &self.listing else {
             return;
         };
         let mut doing = listing.entry.doing.lock();
         doing.wait = wait;
         doing.wait_until = limit.map(|limit| tokio::time::Instant::now() + limit);
-        doing.bytes[0] = self.record.bytes_in;
+        doing.bytes[0] = held;
     }
 
     /// Runs the stream to its end.
