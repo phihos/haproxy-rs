@@ -14,4 +14,5 @@ load-server-state-from-file with an unreadable file: C prints "Proxy 'x': Can't 
 proxy misc::finish_server_state depends on it.
 Proof: fuzz_config.py over them.
 From lua-parse-servers: `CertCache.set` in the body of a lua-load file for a file which the configuration refers to is refused by name; C (hlua.c 13537) replaces the certificate then and there and gives the errors of the commit to the script. Ours: set_certificate in hap-config/src/global/lua.rs, while the runtime's certificates are made after everything is read. `core.get_info` there: `Memmax_MB` with -m, `Tasks` with a `log` line.
+MINIDEBUG of -vv (Makefile 589-600 and 1134-1171, scripts/minidbg.sh, sym.c 295 onward): C puts an xz-compressed symbol table into a loadable section after linking, so that a stripped binary still names the calls of a trace, where the build machine has the tools. Ours reads the symbol table of its file (hap-net/src/stack/symbols.rs). Do what gives a user the same (a step of the release build which adds `.gnu_debugdata`, read with a released pure Rust xz decoder), and turn the feature on when it is true.
 """
