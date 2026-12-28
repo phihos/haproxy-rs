@@ -1170,15 +1170,18 @@ pub(crate) fn entering(ft: u8, back: bool) -> &'static [&'static Site] {
 }
 
 impl Conn {
-    #[inline]
+    /// Inlined also where the optimiser is not asked to do much: a line of a
+    /// source which is off costs the load and no call.
+    #[inline(always)]
     fn tracing(&self) -> Option<&Tracing> {
-        self.tracing
-            .as_ref()
-            .filter(|t| t.shared.logs.trace.on(SOURCE))
+        match &self.tracing {
+            Some(t) if t.shared.logs.trace.on(SOURCE) => Some(t),
+            _ => None,
+        }
     }
 
     /// Writes the line of `site`, of the stream `sid` if it is about one.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn trace(&self, site: &'static Site, sid: Option<u32>) {
         if let Some(t) = self.tracing() {
             emit(t, self, site, sid, None);
@@ -1186,7 +1189,7 @@ impl Conn {
     }
 
     /// [`Self::trace`] of a line which shows the start line of `head`.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn trace_head(&self, site: &'static Site, sid: Option<u32>, head: Option<&Block>) {
         if let Some(t) = self.tracing() {
             emit(t, self, site, sid, head);
@@ -1202,7 +1205,7 @@ impl Conn {
 
     /// Whether anything more than the call of [`Self::trace`] is to be worked
     /// out.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn traced(&self) -> bool {
         self.tracing().is_some()
     }

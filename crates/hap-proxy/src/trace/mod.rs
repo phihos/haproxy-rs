@@ -144,7 +144,7 @@ impl Tracer {
     }
 
     /// Whether the source may write anything.
-    #[inline]
+    #[inline(always)]
     pub fn on(&self, source: usize) -> bool {
         self.on.load(Ordering::Relaxed) & 1 << source != 0
     }
