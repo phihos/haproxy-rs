@@ -98,3 +98,25 @@ impl rustls::KeyLog for Keys {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn each_secret_has_its_place() {
+    let keys = Keys::default();
+    for (at, label) in (0u8..).zip(LABELS) {
+        rustls::KeyLog::log(&keys, label, &[], &[at, 0xab]);
+    }
+    let found = keys.secrets();
+    let all = [
+        found.client_early_traffic,
+        found.client_handshake_traffic,
+        found.server_handshake_traffic,
+        found.client_traffic,
+        found.server_traffic,
+        found.exporter,
+        found.early_exporter,
+    ];
+    for (at, secret) in all.into_iter().enumerate() {
+        assert_eq!(secret, Some(format!("{at:02x}ab")));
+    }
+}
