@@ -608,17 +608,10 @@ fn boxed_in_place<F: Future>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
     Box::into_pin(Box::write(slot, make()))
 }
 
-/// What is left of a new connection once it is one of HTTP/1.
-struct Accepted {
-    shared: Arc<Shared>,
-    session: Box<Session>,
-    front: Front,
-    /// The stream of TCP which turns into the first one.
-    upgrade: Option<Box<Upgrade>>,
-    mux: Mux,
-    options: Options,
-}
+/// What serves a connection once it is accepted.
+type Served = Pin<Box<dyn Future<Output = ()>>>;
 
+/// The stream of TCP which turns into the first one of HTTP/1.
 type Upgrade = (
     tcp::stream::Pending,
     Option<Instant>,
@@ -638,18 +631,19 @@ type Upgrade = (
 async fn serve(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) {
     // Apart, and gone once it is done, so that nothing of the accepting is
     // held while requests are waited for.
-    if let Some(accepted) = Box::pin(accept(shared, session, bind, transport)).await {
-        requests(*accepted).await;
+    if let Some(served) = Box::pin(accept(shared, session, bind, transport)).await {
+        served.await;
     }
 }
 
-/// Serves the connection to its end, unless it turns out to be one of HTTP/1.
+/// Takes the handshakes of a connection, and returns what serves it from here
+/// on, if anything does.
 async fn accept(
     shared: Arc<Shared>,
     mut session: Box<Session>,
     bind: usize,
     transport: Transport,
-) -> Option<Box<Accepted>> {
+) -> Option<Served> {
     // The hardening of the parser goes by the real peer, not what the PROXY
     // protocol says.
     let mut options = shared.client_parser;
@@ -676,10 +670,9 @@ async fn accept(
         // Only a connection of HTTP/2 can be turned around.
         if session.attach.is_none() {
             count_mux(&shared, &session, 3);
-            Box::pin(crate::quic::qmux::serve(
+            return Some(Box::pin(crate::quic::qmux::serve(
                 shared, *session, transport, opened,
-            ))
-            .await;
+            )));
         }
         return None;
     }
@@ -709,15 +702,13 @@ async fn accept(
             next.pending.replaced();
             drop((next.counters, next.vars, next.message_vars));
             drop((next.record, next.captured, next.listing));
-            if next.h2 {
-                Box::pin(h2::run(shared, *session, transport, received)).await;
+            return Some(if next.h2 {
+                Box::pin(h2::run(shared, session, transport, received))
             } else {
                 Box::pin(crate::quic::qmux::upgraded(
                     shared, *session, transport, received,
                 ))
-                .await;
-            }
-            return None;
+            });
         }
         count_mux(&shared, &session, 1);
         switched = Some(if next.http1_only {
@@ -753,8 +744,7 @@ async fn accept(
         }
         if mux == Mux::Http2 {
             count_mux(&shared, &session, 2);
-            Box::pin(h2::run(shared, *session, transport, Vec::new())).await;
-            return None;
+            return Some(Box::pin(h2::run(shared, session, transport, Vec::new())));
         }
         count_mux(&shared, &session, 1);
     }
@@ -776,26 +766,20 @@ async fn accept(
     if let Some(switch) = &upgrade {
         front.reader.buffer.extend_from_slice(&switch.2);
     }
-    Some(Box::new(Accepted {
-        shared,
-        session,
-        front,
-        upgrade,
-        mux,
-        options,
-    }))
+    Some(Box::pin(requests(
+        shared, session, front, upgrade, mux, options,
+    )))
 }
 
 /// The requests of a connection of HTTP/1, one after the other.
-fn requests(accepted: Accepted) -> impl Future<Output = ()> {
-    let Accepted {
-        shared,
-        mut session,
-        mut front,
-        mut upgrade,
-        mux,
-        mut options,
-    } = accepted;
+fn requests(
+    shared: Arc<Shared>,
+    mut session: Box<Session>,
+    mut front: Front,
+    mut upgrade: Option<Box<Upgrade>>,
+    mux: Mux,
+    mut options: Options,
+) -> impl Future<Output = ()> {
     // What it takes along is used where it is, not moved once more.
     async move {
         let mut first = true;
@@ -839,7 +823,7 @@ fn requests(accepted: Accepted) -> impl Future<Output = ()> {
                     let mut transport = front.into_transport();
                     // The connection is HTTP/1's no longer.
                     transport.set_meter(None);
-                    Box::pin(h2::run(shared, *session, transport, received)).await;
+                    Box::pin(h2::run(shared, session, transport, received)).await;
                     return;
                 }
                 Request::Refused {

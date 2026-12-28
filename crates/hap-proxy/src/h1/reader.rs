@@ -96,19 +96,11 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     pub fn consume(&mut self, n: usize) {
         self.buffer.drain(..n);
         self.taken = if self.buffer.is_empty() {
-            self.release();
+            release(&mut self.buffer);
             0
         } else {
             self.taken + n
         };
-    }
-
-    /// Gives an empty buffer to the next who reads: a connection holds none
-    /// while it has nothing to parse. C: h1_release_buf
-    fn release(&mut self) {
-        if self.buffer.is_empty() && self.buffer.capacity() != 0 {
-            spare::give(spare::Use::Read, std::mem::take(&mut self.buffer));
-        }
     }
 
     /// Where the unparsed bytes start in the buffer C would hold them in,
@@ -173,24 +165,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             std::future::pending::<()>().await;
         }
         let rest = self.buffer.len();
-        // A buffer is taken for each look at the socket and given back if that
-        // brings nothing, so that waiting holds none.
-        let read = poll_fn(|context| {
-            if self.buffer.capacity() == 0 {
-                self.buffer = spare::take(spare::Use::Read);
-            }
-            if rest == 0 && self.buffer.capacity() < room {
-                self.buffer = Vec::with_capacity(self.capacity.max(room));
-            }
-            self.buffer.reserve(room.min(self.capacity));
-            let mut limited = (&mut self.io).take(room as u64);
-            let read = pin!(limited.read_buf(&mut self.buffer)).poll(context);
-            if read.is_pending() {
-                self.release();
-            }
-            read
-        })
-        .await;
+        let read = read_lent(&mut self.io, &mut self.buffer, room, self.capacity).await;
         match read {
             Ok(0) => {
                 self.ended = true;
@@ -225,6 +200,44 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                 .unwrap_or(Err(ReadError::TimedOut)),
             None => self.fill().await,
         }
+    }
+}
+
+/// Reads at most `room` bytes behind what `buffer` holds, `size` being what it
+/// may come to hold. A buffer is taken for each look at the source and given
+/// back if that brings nothing to an empty one, so that waiting holds none.
+/// C: h1_recv, h1_release_buf
+pub(crate) async fn read_lent<R: AsyncRead + Unpin>(
+    io: &mut R,
+    buffer: &mut Vec<u8>,
+    room: usize,
+    size: usize,
+) -> io::Result<usize> {
+    poll_fn(|context| {
+        if buffer.capacity() == 0 {
+            *buffer = spare::take(spare::Use::Read);
+        }
+        if buffer.is_empty() && buffer.capacity() < room {
+            // One size for the buffers of HTTP/1 and of HTTP/2, whose frames
+            // add a few bytes.
+            let size = size.max(room).saturating_add(16).next_multiple_of(64);
+            *buffer = Vec::with_capacity(size);
+        }
+        buffer.reserve(room.min(size));
+        let mut limited = (&mut *io).take(room as u64);
+        let read = pin!(limited.read_buf(&mut *buffer)).poll(context);
+        if read.is_pending() {
+            release(buffer);
+        }
+        read
+    })
+    .await
+}
+
+/// Gives an empty buffer to the next who reads.
+fn release(buffer: &mut Vec<u8>) {
+    if buffer.is_empty() && buffer.capacity() != 0 {
+        spare::give(spare::Use::Read, std::mem::take(buffer));
     }
 }
 

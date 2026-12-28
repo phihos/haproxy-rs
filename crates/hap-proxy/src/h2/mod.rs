@@ -29,7 +29,7 @@ use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::Owner;
-use crate::h1::back_of_queue;
+use crate::h1::{back_of_queue, read_lent};
 use crate::log;
 use crate::runtime::counters::h2;
 use crate::runtime::{Shared, State};
@@ -203,7 +203,7 @@ enum Start {
 /// been read already.
 pub(crate) async fn run(
     shared: Arc<Shared>,
-    session: Session,
+    session: Box<Session>,
     transport: Transport,
     received: Vec<u8>,
 ) {
@@ -232,10 +232,15 @@ pub(crate) async fn turned(
     output: Vec<u8>,
 ) {
     let start = Start::Turned(Box::new((conn, demux, output)));
-    serve(shared, session, transport, start).await;
+    serve(shared, Box::new(session), transport, start).await;
 }
 
-async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transport, start: Start) {
+async fn serve(
+    shared: Arc<Shared>,
+    mut session: Box<Session>,
+    mut transport: Transport,
+    start: Start,
+) {
     let frontend = &shared.proxies[session.frontend];
     let (made, mut demux, mut output) = match start {
         Start::New(received) => {
@@ -485,17 +490,20 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                     timers.update(conn, demux.in_frame());
                 }
             }
+            {
+                // An empty map keeps a node of a kilobyte or more.
+                let mut conn = link.borrow_mut();
+                if conn.streams.is_empty() {
+                    conn.streams = Default::default();
+                }
+            }
             flush_counts(&shared, session.frontend, &link);
             let reading = !closed
                 && !reads.spent
                 && demux.buffer.len() < limit
                 && link.borrow().phase < Phase::Error;
             let writing = written < output.len();
-            demux
-                .buffer
-                .reserve(limit.saturating_sub(demux.buffer.len()));
-            let room = limit.saturating_sub(demux.buffer.len()) as u64;
-            let mut limited = (&mut reader).take(room);
+            let room = limit.saturating_sub(demux.buffer.len());
             let deadline = timers.deadline;
             let event = tokio::select! {
                 biased;
@@ -507,7 +515,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                 // Frames are left over: the rest of the thread gets a turn first.
                 () = yield_now(), if events.yielded && !reads.spent => Event::Woken,
                 () = back_of_queue(), if reads.spent => Event::Turn,
-                read = limited.read_buf(&mut demux.buffer), if reading => {
+                read = read_lent(&mut reader, &mut demux.buffer, room, limit), if reading => {
                     if read.is_err() {
                         link.borrow_mut().broken = true;
                     }
@@ -602,7 +610,8 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
                             break false;
                         }
                         Expiry::Other => {
-                            time_out(&link, &mut demux, &mut reader, &mut writer, &timers).await;
+                            let (reader, writer) = (&mut reader, &mut writer);
+                            Box::pin(time_out(&link, &mut demux, reader, writer, &timers)).await;
                             break false;
                         }
                     }
@@ -644,7 +653,7 @@ async fn serve(shared: Arc<Shared>, mut session: Session, mut transport: Transpo
     let _ = transport.shutdown().await;
     // What the client has sent already is taken, so that closing does not
     // reset what it has not read yet.
-    let mut scratch = [0; 4096];
+    let mut scratch = vec![0; 4096];
     for _ in 0..16 {
         match timeout(Duration::ZERO, transport.read(&mut scratch)).await {
             Ok(Ok(n)) if n > 0 => {}
