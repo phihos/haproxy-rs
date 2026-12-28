@@ -203,7 +203,6 @@ async fn hello(
         let message = "protocol error: invalid version line";
         return failed(wire::BAD_PROTOCOL, "src/peers.c:2979", message);
     };
-    of.data(event::IO, "src/peers.c:2990", "version line received");
     let minor = match version(text) {
         Some((major, minor))
             if u64::from(major) == wire::MAJOR && u64::from(minor) <= wire::MINOR =>
@@ -215,6 +214,7 @@ async fn hello(
             return failed(wire::BAD_VERSION, "src/peers.c:2986", message);
         }
     };
+    of.data(event::IO, "src/peers.c:2990", "version line received");
     of.state(event::IO, "src/peers.c:3180", "get host line");
     if input.line(transport).await? != section.local_name {
         let message = "protocol error: wrong host";
@@ -474,13 +474,13 @@ async fn serve(
         waits(of);
     }
     if !say(&mut transport, &status_line(wire::SUCCESS)).await {
-        end(&shared, &section, at, id, true, Left::Silent);
+        end_now(&shared, &section, at, id, true, Left::Silent);
         return;
     }
     tokio::select! {
         () = messages(&shared, &section, at, id, &notify, transport, input) => {}
         // `shutdown session`
-        _ = entry.kill.told() => end(&shared, &section, at, id, true, Left::Terminated),
+        _ = entry.kill.told() => end_now(&shared, &section, at, id, true, Left::Terminated),
     }
 }
 
@@ -563,7 +563,7 @@ pub(super) async fn outgoing(
     let opened = open(&shared, &section, at, id).await;
     drop(connecting);
     let Some(mut transport) = opened else {
-        end(&shared, &section, at, id, false, Left::Silent);
+        end_now(&shared, &section, at, id, false, Left::Silent);
         return;
     };
     listed.entry.doing.lock().server_fd = Some(transport.as_raw_fd());
@@ -576,7 +576,7 @@ pub(super) async fn outgoing(
         () = gone(&notify, &current) => {
             // As once it speaks the protocol: it is reset.
             transport.set_linger_risk(true);
-            end(&shared, &section, at, id, false, Left::Terminated);
+            end_now(&shared, &section, at, id, false, Left::Terminated);
             return;
         }
     };
@@ -585,12 +585,12 @@ pub(super) async fn outgoing(
             true => Left::Silent,
             false => Left::Terminated,
         };
-        end(&shared, &section, at, id, false, left);
+        end_now(&shared, &section, at, id, false, left);
         return;
     }
     tokio::select! {
         () = messages(&shared, &section, at, id, &notify, transport, input) => {}
-        _ = listed.entry.kill.told() => end(&shared, &section, at, id, false, Left::Terminated),
+        _ = listed.entry.kill.told() => end_now(&shared, &section, at, id, false, Left::Terminated),
     }
 }
 
@@ -793,7 +793,14 @@ enum Left {
     Silent,
 }
 
-/// Ends the session `id`, unless it has been.
+/// Ends the session `id` whose stream goes with it.
+fn end_now(shared: &Shared, section: &Section, at: usize, id: u64, accepted: bool, left: Left) {
+    end(shared, section, at, id, accepted, left);
+    release(shared, section, at, id, accepted, left);
+}
+
+/// The applet of the session `id` has run for the last time. Its session
+/// lasts until [`release`].
 fn end(shared: &Shared, section: &Section, at: usize, id: u64, accepted: bool, left: Left) {
     let mut state = section.state.lock();
     let flags = state.flags;
@@ -805,7 +812,7 @@ fn end(shared: &Shared, section: &Section, at: usize, id: u64, accepted: bool, l
         _ if peer.session.as_ref().is_some_and(|s| s.connected) => St::WaitMsg,
         _ => St::GetStatus,
     };
-    let mut applet = Applet::new(id, accepted, ran_on);
+    let applet = Applet::new(id, accepted, ran_on);
     if left == Left::Closed && current {
         Of::peer(shared, section, at, peer, flags)
             .with(applet)
@@ -818,6 +825,21 @@ fn end(shared: &Shared, section: &Section, at: usize, id: u64, accepted: bool, l
     if left != Left::Silent {
         terminated(Of::peer(shared, section, at, peer, flags).with(applet));
     }
+}
+
+/// The stream of the session `id` is gone, and with it the session unless it
+/// has been ended (`peer_session_release()`).
+fn release(shared: &Shared, section: &Section, at: usize, id: u64, accepted: bool, left: Left) {
+    let mut state = section.state.lock();
+    let flags = state.flags;
+    let peer = &mut state.peers[at];
+    let current = is_current(peer, id);
+    let ran_on = match () {
+        _ if left != Left::Silent => St::End,
+        _ if peer.session.as_ref().is_some_and(|s| s.connected) => St::WaitMsg,
+        _ => St::GetStatus,
+    };
+    let mut applet = Applet::new(id, accepted, ran_on);
     if current {
         section.deinit(shared, at, peer, flags);
     }
@@ -1063,7 +1085,18 @@ async fn messages(
     // A connection to a peer which something else has ended is reset at once
     // (`SC_FL_NOLINGER` on the stream's server side), and its stream is gone.
     let replaced = !accepted && !is_current(&section.state.lock().peers[at], id);
+    // What another has ended is seen to after what the section's task has to
+    // do for its successor.
+    if !is_current(&section.state.lock().peers[at], id) {
+        yield_now().await;
+    }
     end(shared, section, at, id, accepted, left);
+    // Behind an error or a shutdown of its own the applet is released with
+    // its stream, which lasts until the peer has closed too.
+    let lasts = left == Left::Terminated && !replaced;
+    if !lasts {
+        release(shared, section, at, id, accepted, left);
+    }
     if replaced {
         reader.unsplit(writer).set_linger_risk(true);
         return;
@@ -1090,4 +1123,7 @@ async fn messages(
         }
     };
     let _ = timeout_at(limit, last).await;
+    if lasts {
+        release(shared, section, at, id, accepted, left);
+    }
 }
