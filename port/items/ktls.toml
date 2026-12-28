@@ -1,5 +1,5 @@
 title = "TLS in the kernel (ktls)"
-status = "active"
+status = "done"
 priority = 35
 depends_on = ["feature-list", "tls-details"]
 touches = ["crates/hap-net/src/tls.rs", "crates/hap-tls/src/server/", "crates/hap-tls/src/client/", "crates/hap-proxy/src/tcp/pipe.rs", "crates/hap-core/src/features.rs"]
