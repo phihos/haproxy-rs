@@ -480,6 +480,8 @@ fn run_passphrase(
 #[derive(Default)]
 pub(crate) struct Certificates {
     busy: AtomicBool,
+    /// Unlocked twice by a script (`hlua_ckch_set`): no release gives it back.
+    stuck: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -492,7 +494,8 @@ impl std::fmt::Debug for Certificates {
 impl Certificates {
     pub fn new(global: &Global, proxies: &[Proxy]) -> Certificates {
         Certificates {
-            busy: AtomicBool::new(false),
+            busy: AtomicBool::new(global.tls.locked),
+            stuck: AtomicBool::new(global.tls.locked),
             state: Mutex::new(State::new(global, proxies)),
         }
     }
@@ -510,6 +513,7 @@ pub(crate) struct Lock(pub Arc<Shared>);
 
 /// What `CertCache.set` in a `register_init` function leaves behind.
 pub(crate) fn keep_locked(shared: &Shared) {
+    shared.tls.certificates.stuck.store(true, Ordering::Release);
     shared.tls.certificates.busy.store(true, Ordering::Release);
 }
 
@@ -528,7 +532,10 @@ impl Lock {
 
     /// `HA_SPIN_UNLOCK(CKCH_LOCK)`
     pub fn release(shared: &Shared) {
-        shared.tls.certificates.busy.store(false, Ordering::Release);
+        let certificates = &shared.tls.certificates;
+        if !certificates.stuck.load(Ordering::Acquire) {
+            certificates.busy.store(false, Ordering::Release);
+        }
     }
 }
 

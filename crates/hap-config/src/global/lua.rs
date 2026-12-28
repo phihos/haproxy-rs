@@ -1,6 +1,7 @@
 //! `tune.lua.*`: the limits and switches of the Lua interpreter.
 
 use hap_core::msg;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::net::Ipv4Addr;
 use std::os::unix::ffi::OsStrExt;
@@ -15,13 +16,16 @@ use hap_sample::pattern::{
 };
 
 use super::internals::switch;
-use super::lua_world::Parsed;
+use super::lua_world::{MadeTasks, Parsed};
 use super::ssl::TlsDefaults;
 use super::tune::time;
 use super::{Global, KeywordError, KeywordResult, System, alert, too_many};
+use crate::certificates::{self, Files};
 use crate::diag::{Diagnostics, Held};
+use crate::env::Environment;
 use crate::parse::{Context, Statement};
-use hap_tls::store::Store;
+use crate::proxy::Proxy;
+use hap_tls::store::{Store, check_certificate};
 
 /// `tune.lua.log.stderr`
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +151,78 @@ pub fn change_pattern(
     Ok(())
 }
 
+/// What `CertCache.set` works on in the body of a script.
+struct Certificates<'a> {
+    store: &'a mut Store,
+    /// For the pass phrase command.
+    env: Environment,
+    /// Those `bind` lines have been read with.
+    bound: HashSet<&'a [u8]>,
+    /// Those a script has replaced.
+    replaced: Vec<Vec<u8>>,
+    /// Set by the first that succeeds.
+    locked: bool,
+}
+
+impl Certificates<'_> {
+    /// `hlua_ckch_set()` while there is nothing to make anew but what a
+    /// `bind` line must have.
+    fn set(
+        &mut self,
+        system: &dyn System,
+        diag: &mut Diagnostics,
+        update: &CertificateUpdate,
+    ) -> Result<(), Vec<u8>> {
+        if self.locked {
+            return Err(b"CertCache already under lock".to_vec());
+        }
+        let Some(path) = &update.filename else {
+            return Err(b"No filename specified!".to_vec());
+        };
+        let Some(mut parts) = self.store.parts(path) else {
+            return Err(
+                b"Can't replace a certificate which is not referenced by the configuration!"
+                    .to_vec(),
+            );
+        };
+        let mut reports = Vec::new();
+        let env = Files {
+            system,
+            ca_dir: certificates::CA_DIR,
+            env: &self.env,
+        };
+        let loaded = self
+            .store
+            .load_fields(&env, path, &update.fields, &mut parts, &mut reports);
+        for report in &reports {
+            diag.warning(certificates::message(&report.message));
+        }
+        loaded?;
+        if self.bound.contains(path.as_slice()) {
+            let Some(data) = parts.complete() else {
+                let what: &[u8] = if parts.key.is_none() {
+                    b"SSL private key"
+                } else {
+                    b"SSL certificate"
+                };
+                return Err([
+                    b"unable to load ",
+                    what,
+                    b" into SSL Context '",
+                    path,
+                    b"': passed a null parameter.\n",
+                ]
+                .concat());
+            };
+            check_certificate(&data, path, self.store.options.security_level)?;
+        }
+        self.store.replace(path, parts);
+        self.replaced.push(path.clone());
+        self.locked = true;
+        Ok(())
+    }
+}
+
 /// What scripts ask for while the configuration is read and until the threads start.
 pub struct Loader<'a> {
     diag: &'a mut Diagnostics,
@@ -158,8 +234,8 @@ pub struct Loader<'a> {
     buffer_size: usize,
     /// The pattern files loaded so far, which `Map.new` adds to.
     patterns: &'a mut PatternStore,
-    /// The certificates read so far, and those `server` lines name, while the configuration is read.
-    certificates: Option<(&'a Store, Vec<&'a [u8]>)>,
+    /// The certificates, while the configuration is read.
+    certificates: Option<Certificates<'a>>,
 }
 
 impl<'a> Loader<'a> {
@@ -199,21 +275,13 @@ impl Loader<'_> {
 }
 
 impl Host for Loader<'_> {
-    /// A file nothing refers to is refused as C refuses it; to replace one needs what is made of the
-    /// certificates only after everything is read.
     fn set_certificate(&mut self, update: &CertificateUpdate) -> Result<(), Vec<u8>> {
-        if let Some((store, servers)) = &self.certificates {
-            let Some(name) = &update.filename else {
-                return Err(b"No filename specified!".to_vec());
-            };
-            if !store.knows_certificate(name) && !servers.contains(&name.as_slice()) {
-                return Err(
-                    b"Can't replace a certificate which is not referenced by the configuration!"
-                        .to_vec(),
-                );
-            }
+        match &mut self.certificates {
+            Some(certificates) => certificates.set(self.system, self.diag, update),
+            None => Err(
+                b"CertCache.set at this point is not served yet by this implementation".to_vec(),
+            ),
         }
-        Err(b"CertCache.set at this point is not served yet by this implementation".to_vec())
     }
 
     fn pattern_file(&mut self, name: &[u8]) -> Option<Arc<File>> {
@@ -394,23 +462,51 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
     };
     let worker_id = context.env.get(b"HAPROXY_WORKER_ID").unwrap_or_default();
     let warnings = context.diag.warnings();
-    let (world, changes) = Parsed::of(&context.proxies.list, context.global, worker_id, warnings);
+    // Three for each name server and one for a `ring` with servers.
+    let resolvers = context.sections.resolvers.list.iter();
+    let nameservers: usize = resolvers.map(|r| r.nameservers.len()).sum();
+    let rings = context.sections.rings.list.iter();
+    let rings = rings.filter(|r| !r.proxy.servers.is_empty()).count();
+    let woken = states.queued_tasks() + rings;
+    let made = MadeTasks {
+        others: woken + 3 * nameservers,
+        woken,
+    };
+    let (list, global) = (&context.proxies.list, &*context.global);
+    let (world, changes) = Parsed::of(list, global, worker_id, warnings, made);
     states.set_world(world);
+    let mut store = std::mem::take(&mut context.global.tls.store);
     let mut loader = Loader::new(
         context.diag,
         context.system,
         context.global,
         &mut context.proxies.sample.patterns,
     );
-    // Those of `server` lines are read later, with the other checks of the servers.
-    let servers = context.proxies.list.iter().flat_map(|proxy| &proxy.servers);
-    let servers = servers.filter_map(|server| server.settings.ssl.client_crt.as_deref());
-    loader.certificates = Some((&context.global.tls.store, servers.collect()));
+    let binds = context.proxies.list.iter().flat_map(|proxy| &proxy.binds);
+    let bound = binds.flat_map(|bind| &bind.tls.instances);
+    loader.certificates = Some(Certificates {
+        store: &mut store,
+        env: context.env.clone(),
+        bound: bound.map(|i| i.entry.path.as_slice()).collect(),
+        replaced: Vec::new(),
+        locked: context.global.tls.locked,
+    });
     let loaded = if per_thread {
         states.load_per_thread(words, &mut loader)
     } else {
         states.load(words, &mut loader)
     };
+    let done = loader.certificates.take();
+    let done = done.map(|c| (c.replaced, c.locked));
+    drop(loader);
+    context.global.tls.store = store;
+    let (replaced, locked) = done.unwrap_or_default();
+    context.global.tls.locked |= locked;
+    take_replaced(
+        &mut context.proxies.list,
+        &context.global.tls.store,
+        &replaced,
+    );
     changes.apply(context.proxies);
     context.proxies.sample.keywords = Arc::new(states.keywords().clone());
     let names = states.filter_names();
@@ -422,10 +518,22 @@ fn run_script(context: &mut Context, words: &[Vec<u8>], per_thread: bool) -> Key
         })
         .collect();
     loaded.map_err(|LoadError::Message(message)| alert(&[&message]))?;
-    for what in states.take_unserved() {
-        context.not_served(what.as_bytes());
-    }
     Ok(())
+}
+
+/// Gives the `bind` lines read so far what a script has put in place of
+/// their certificates.
+fn take_replaced(proxies: &mut [Proxy], store: &Store, replaced: &[Vec<u8>]) {
+    if replaced.is_empty() {
+        return;
+    }
+    let binds = proxies.iter_mut().flat_map(|p| &mut p.binds);
+    for instance in binds.flat_map(|bind| &mut bind.tls.instances) {
+        if replaced.contains(&instance.entry.path) {
+            let data = store.certificate(&instance.entry.path).cloned();
+            Arc::make_mut(&mut instance.entry).certificate = data;
+        }
+    }
 }
 
 fn words(statement: &Statement) -> Vec<Vec<u8>> {

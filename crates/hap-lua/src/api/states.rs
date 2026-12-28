@@ -277,14 +277,10 @@ impl States {
             .any(|state| lock(&state.data).native_mailers)
     }
 
-    /// What has been registered that nothing serves yet; each is given once.
-    pub fn take_unserved(&mut self) -> Vec<&'static str> {
-        let mut all = Vec::new();
-        for state in [&self.shared, &self.first] {
-            all.append(&mut lock(&state.data).unserved);
-        }
-        all.dedup();
-        all
+    /// How many tasks scripts have registered so far, which start with the threads.
+    pub fn queued_tasks(&self) -> usize {
+        let states = [&self.shared, &self.first].into_iter();
+        states.map(|state| lock(&state.data).tasks.len()).sum()
     }
 
     /// `hlua_post_init()`: the states of the other threads, the `register_init` functions, and the check that

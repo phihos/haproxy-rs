@@ -484,8 +484,6 @@ pub(crate) struct Data {
     pub names: Vec<(String, Vec<u8>)>,
     /// `core.register_task` while the configuration was read.
     pub tasks: Vec<Coroutine>,
-    /// `core.register_*` calls which nothing serves yet.
-    pub unserved: Vec<&'static str>,
     /// `core.use_native_mailers_config` has been called.
     pub native_mailers: bool,
     /// `hlua_post_init()` has run: C's `hlua_body` is over.

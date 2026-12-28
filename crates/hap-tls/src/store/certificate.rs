@@ -849,6 +849,76 @@ impl Parts {
     }
 }
 
+/// The suffixes `CertCache.set` knows as field names (`cert_exts`).
+const FIELDS: [(&[u8], PayloadKind); 5] = [
+    (b"", PayloadKind::Pem),
+    (b"key", PayloadKind::Key),
+    (b"ocsp", PayloadKind::Ocsp),
+    (b"sctl", PayloadKind::Sctl),
+    (b"issuer", PayloadKind::Issuer),
+];
+
+impl Store {
+    /// What there is of the certificate entered under `path`.
+    pub fn parts(&self, path: &[u8]) -> Option<Parts> {
+        match self.certificates.get(path)? {
+            Some(data) => Some(Parts::from(data.as_ref())),
+            None => Some(self.incomplete(path).cloned().unwrap_or_default()),
+        }
+    }
+
+    /// Puts `parts` in place of the certificate entered under `path`.
+    pub fn replace(&mut self, path: &[u8], parts: Parts) {
+        match parts.complete() {
+            Some(data) => {
+                self.incomplete.remove(path);
+                self.certificates
+                    .insert(path.to_vec(), Some(Arc::new(data)));
+            }
+            None => {
+                self.certificates.insert(path.to_vec(), None);
+                self.incomplete.insert(path.to_vec(), Box::new(parts));
+            }
+        }
+    }
+
+    /// Takes the entries of a script's `CertCache.set` table into `parts`, in
+    /// the order it gives them. The error is what the script is told.
+    /// C: hlua_ckch_set()
+    pub fn load_fields(
+        &mut self,
+        env: &dyn Environment,
+        path: &[u8],
+        fields: &[(Vec<u8>, Option<Vec<u8>>)],
+        parts: &mut Parts,
+        reports: &mut Vec<Report>,
+    ) -> Result<(), Vec<u8>> {
+        // A name C does not know is loaded as the one before it was.
+        let mut known = None;
+        for (name, value) in fields {
+            if name == b"filename" {
+                continue;
+            }
+            known = FIELDS.iter().find(|f| f.0 == &name[..]).or(known);
+            let Some(&(suffix, kind)) = known else {
+                return Err([&b"Unsupported field '"[..], name, b"'"].concat());
+            };
+            // C would read through a null pointer for what is no string.
+            let loaded = match value {
+                Some(value) => self.load_payload(env, path, kind, value, parts, reports),
+                None => Err(Vec::new()),
+            };
+            if let Err(mut why) = loaded {
+                why.extend_from_slice(b"Can't load the payload for '");
+                why.extend_from_slice(suffix);
+                why.push(b'\'');
+                return Err(why);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Store {
     /// Takes a payload of `set ssl cert` into `parts`. `path` is the name of
     /// the certificate, without the suffix of `kind`. The error is what C

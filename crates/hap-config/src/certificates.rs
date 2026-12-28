@@ -27,6 +27,9 @@ pub struct Certificates {
     /// The `crt-list` files and certificate directories, which C reads once
     /// however many lines name them.
     pub lists: BTreeMap<Vec<u8>, CrtList>,
+    /// A `CertCache.set` of a script's body has succeeded, after which C's
+    /// lock on the certificates stays taken (`hlua_ckch_set` unlocks twice).
+    pub locked: bool,
     /// The variables as the last file left them, for the pass phrase command
     /// of certificates that are loaded by the checks.
     pub(crate) env: Environment,

@@ -392,15 +392,6 @@ pub(super) fn show_jwt(client: &mut Client, _: &Args<'_>) -> Answer {
     Ok(Reply::Output(out))
 }
 
-/// The suffixes `CertCache.set` knows as field names (`cert_exts`).
-const FIELDS: [(&[u8], PayloadKind); 5] = [
-    (b"", PayloadKind::Pem),
-    (b"key", PayloadKind::Key),
-    (b"ocsp", PayloadKind::Ocsp),
-    (b"sctl", PayloadKind::Sctl),
-    (b"issuer", PayloadKind::Issuer),
-];
-
 /// `CertCache.set`: `set ssl cert` and `commit ssl cert` in one, without a transaction of the command line.
 /// `fields` are the entries of the script's table in the order it gives them.
 /// C: hlua_ckch_set()
@@ -422,33 +413,10 @@ pub(crate) fn set_from_script(
                 return Err(why.into());
             }
         };
-        // A name C does not know is loaded as the one before it was.
-        let mut known = None;
-        for (name, value) in fields {
-            if name == b"filename" {
-                continue;
-            }
-            known = FIELDS.iter().find(|f| f.0 == &name[..]).or(known);
-            let Some(&(suffix, kind)) = known else {
-                return Err([&b"Unsupported field '"[..], name, b"'"].concat());
-            };
-            // C would read through a null pointer for what is no string.
-            let loaded = match value {
-                Some(value) => {
-                    let files = state.files.clone();
-                    state
-                        .store
-                        .load_payload(&*files, path, kind, value, &mut parts, &mut reports)
-                }
-                None => Err(Vec::new()),
-            };
-            if let Err(mut why) = loaded {
-                why.extend_from_slice(b"Can't load the payload for '");
-                why.extend_from_slice(suffix);
-                why.push(b'\'');
-                return Err(why);
-            }
-        }
+        let files = state.files.clone();
+        state
+            .store
+            .load_fields(&*files, path, fields, &mut parts, &mut reports)?;
         parts
     };
     for report in reports {

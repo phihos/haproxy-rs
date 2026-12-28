@@ -71,15 +71,18 @@ fn process_info(
     global: &Global,
     worker_id: &[u8],
     warnings: u32,
+    made: MadeTasks,
 ) -> Vec<(&'static str, Stat)> {
     let binds = proxies.iter().flat_map(|proxy| &proxy.binds);
     let binds = binds.chain(&global.stats.sockets);
-    let listeners: u64 = binds.map(|bind| bind.listen.len() as u64).sum();
+    let listeners = binds.flat_map(|bind| &bind.listen);
+    let listeners: u64 = listeners.map(|listen| u64::from(listen.count())).sum();
     // And one for each `agent-check` line.
     let servers = proxies.iter().flat_map(|proxy| &proxy.servers);
     let agents = servers
         .filter(|server| server.settings.agent.enabled)
         .count() as u64;
+    let tasks = parsed_tasks(proxies, global, made.others);
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let text = |bytes: &[u8]| Some(Stat::Text(bytes.to_vec()));
     let number = |value: i32| Some(Stat::Signed(value.into()));
@@ -111,6 +114,9 @@ fn process_info(
                 inf::JOBS | inf::LISTENERS => count(listeners),
                 inf::TAINTED => text(b"0"),
                 inf::WARNINGS => count(warnings.into()),
+                inf::TASKS => count(tasks),
+                // None runs yet on a thread there is none of.
+                inf::RUN_QUEUE => count(global.threads.count.map_or(0, |_| made.woken as u64)),
                 inf::NODE => global.node.as_deref().and_then(text),
                 inf::DESCRIPTION => global.description.as_deref().and_then(text),
                 inf::WORKER_ID => text(global.worker_id.as_deref().unwrap_or(worker_id)),
@@ -121,6 +127,25 @@ fn process_info(
             Some((*name, value?))
         })
         .collect()
+}
+
+/// Tasks made for what is no proxy.
+#[derive(Clone, Copy)]
+pub(super) struct MadeTasks {
+    pub others: usize,
+    /// Those of them which wait to run.
+    pub woken: usize,
+}
+
+/// The tasks C has made while reading (`total_allocated_tasks()`): one for
+/// each proxy with a backend side and `others` for the rest. It counts those of
+/// the threads `nbthread` names, so none without that line.
+fn parsed_tasks(proxies: &[Proxy], global: &Global, others: usize) -> u64 {
+    if global.threads.count.is_none() {
+        return 0;
+    }
+    let backends = proxies.iter().filter(|p| p.caps.contains(Caps::BE));
+    (backends.count() + others) as u64
 }
 
 fn server(server: &crate::proxy::server::Server) -> ParsedServer {
@@ -214,6 +239,7 @@ impl Parsed {
         global: &Global,
         worker_id: &[u8],
         warnings: u32,
+        made: MadeTasks,
     ) -> (Arc<dyn World>, Changes) {
         let bufsize = global.tune.bufsize;
         let changed = Arc::new(Mutex::new(Vec::new()));
@@ -223,7 +249,7 @@ impl Parsed {
             changed: changed.clone(),
             warning: Mutex::new(None),
             stopped: stopped.clone(),
-            info: process_info(proxies, global, worker_id, warnings),
+            info: process_info(proxies, global, worker_id, warnings, made),
             warnings: AtomicU32::new(0),
         });
         (world, Changes(changed, stopped))
