@@ -345,6 +345,16 @@ impl Hs {
         self.sent(shared);
     }
 
+    /// The multiplexer takes no payload of a response which has none.
+    pub fn not_forwarded(&mut self, shared: &Shared) {
+        if !self.open {
+            self.next_turn(shared);
+        }
+        let at = devel(RESP, "src/haterm.c:592", "hstream_ff_snd");
+        let message = "Fast-forwarding not supported by endpoint, disable it";
+        self.line(shared, at, true, message);
+    }
+
     /// The payload up to `added` bytes is handed to the multiplexer, in the
     /// steps C takes: a buffer at a time, ending with a whole line of the
     /// pattern, eight of them in one turn.

@@ -10,8 +10,9 @@ use hap_tls::client::Reason;
 use hap_tls::connection::{ConnectionData, Early};
 use hap_tls::finished;
 use hap_tls::hello;
-use hap_tls::server::{Chosen, Outcome, Refusal};
-use hap_tls::x509::{Algorithm, Certificate};
+use hap_tls::server::Kind;
+use hap_tls::server::{Chosen, Lookup, Outcome, Refusal};
+use hap_tls::x509::Certificate;
 use rustls::{
     AlertDescription, Error, HandshakeKind, PeerIncompatible, PeerMisbehaved, ProtocolVersion,
 };
@@ -491,7 +492,7 @@ pub async fn accept(
             match server.choose_received(hello, name, received) {
                 Ok(found) => {
                     if traced {
-                        picked(shared, during, &found.certificate);
+                        picked(shared, during, found.lookup);
                     }
                     let choice = Choice {
                         config: found.config.clone(),
@@ -599,20 +600,48 @@ fn extension(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
     }
 }
 
-/// `ssl_sock_choose_sni_ctx()` has found a certificate.
-fn picked(shared: &Shared, conn: trace::Conn<'_>, certificate: &Certificate) {
-    let (at, message) = match certificate.public_key.algorithm {
-        Algorithm::Ec(_) => ("src/ssl_clienthello.c:112", "ECDSA node picked"),
-        Algorithm::Rsa | Algorithm::RsaPss => ("src/ssl_clienthello.c:115", "RSA node picked"),
-        _ => ("src/ssl_clienthello.c:118", "Anonymous node picked"),
-    };
+/// A turn of `ssl_sock_choose_sni_ctx()`, which has `found` a certificate or
+/// none.
+fn searched(shared: &Shared, conn: trace::Conn<'_>, found: Option<Lookup>) {
     let events = event::CHOOSE_SNI;
     let function = Some("ssl_sock_choose_sni_ctx");
     let entering = (events, "src/ssl_clienthello.c:47");
     trace::step(shared, conn, entering, function, "entering");
+    // C says which it falls back to before it has seen that there is none.
+    let nothing = ("src/ssl_clienthello.c:124", "RSA node picked (fallback)");
+    let (at, message) = match found.map(|f| (f.kind, f.client)) {
+        None => nothing,
+        Some((Kind::Ecdsa, client)) if client.ecdsa => {
+            ("src/ssl_clienthello.c:112", "ECDSA node picked")
+        }
+        Some((Kind::Rsa, client)) if client.rsa => {
+            ("src/ssl_clienthello.c:115", "RSA node picked")
+        }
+        Some((Kind::Other, _)) => ("src/ssl_clienthello.c:118", "Anonymous node picked"),
+        Some((Kind::Ecdsa, _)) => (
+            "src/ssl_clienthello.c:121",
+            "ECDSA node picked (< TLSv1.2)",
+        ),
+        Some((Kind::Rsa, _)) => nothing,
+    };
     trace::step(shared, conn, (events, at), None, message);
-    let leaving = (events, "src/ssl_clienthello.c:128");
-    trace::step(shared, conn, leaving, function, "leaving");
+    if found.is_some() {
+        let leaving = (events, "src/ssl_clienthello.c:128");
+        trace::step(shared, conn, leaving, function, "leaving");
+    } else {
+        let at = (events, "src/ssl_clienthello.c:132");
+        trace::step(shared, conn, at, None, "No SNI context found");
+    }
+}
+
+/// The callback has found a certificate.
+fn picked(shared: &Shared, conn: trace::Conn<'_>, lookup: Lookup) {
+    if lookup.unmatched {
+        searched(shared, conn, None);
+        let at = (event::SWITCHCTX, "src/ssl_clienthello.c:524");
+        trace::step(shared, conn, at, None, "Looking for matching default cert");
+    }
+    searched(shared, conn, Some(lookup));
     let leaving = (event::SWITCHCTX, "src/ssl_clienthello.c:566");
     let function = Some("ssl_sock_switchctx_cbk");
     trace::step(shared, conn, leaving, function, "leaving");
@@ -629,6 +658,8 @@ fn refused(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
         let message = "No server_name provided and 'strict-sni' enabled";
         let at = (events, "src/ssl_clienthello.c:275");
         trace::step(shared, conn, at, None, message);
+    } else {
+        searched(shared, conn, None);
     }
     let at = (events, "src/ssl_clienthello.c:549");
     trace::step(shared, conn, at, None, "No suitable SSL context found");

@@ -402,6 +402,17 @@ impl Refusal {
     }
 }
 
+/// The search for a certificate (`ssl_sock_choose_sni_ctx()`).
+#[derive(Clone, Copy, Debug)]
+pub struct Lookup {
+    /// The client sent a name which no certificate of the line has.
+    pub unmatched: bool,
+    /// The kind of the key of the certificate taken and what the client can
+    /// verify.
+    pub kind: Kind,
+    pub client: select::Client,
+}
+
 /// What a ClientHello chose.
 pub struct Chosen {
     pub config: Arc<ServerConfig>,
@@ -422,6 +433,8 @@ pub struct Chosen {
     /// The handshake fails once the server's flight has been sent: the
     /// certificate was made for it with parameters OpenSSL refuses.
     pub fails: bool,
+    /// How the certificate was found, which only C's trace lines say.
+    pub lookup: Lookup,
     _last_session: Option<Arc<resume::Last>>,
 }
 
@@ -1513,6 +1526,13 @@ impl Server {
         }
         let chosen = Chosen {
             fails,
+            lookup: Lookup {
+                unmatched: server_name.is_some_and(|name| {
+                    !select::named(&self.names, &kind, &name.to_ascii_lowercase(), client)
+                }),
+                kind: instance.kind,
+                client,
+            },
             ocsp_staple,
             config: Arc::new(config),
             instance: at,

@@ -714,7 +714,7 @@ async fn respond<Q: Request, R: Response>(
     // Whether the head is built in the stream's first turn, which sends
     // nothing more.
     let first_turn = waited.is_none() && !exchange.drained;
-    let fast = shared.global.tune.zero_copy_forwarding
+    let mut fast = shared.global.tune.zero_copy_forwarding
         && !params.chunked
         && params.piece == 0
         && params.announced != 0;
@@ -760,6 +760,13 @@ async fn respond<Q: Request, R: Response>(
         if first {
             hs.head(shared, taken, ended);
             if first_turn && left > 0 {
+                hs.leave(shared);
+            }
+        } else if fast && matches!(params.status, 204 | 304) {
+            fast = false;
+            hs.not_forwarded(shared);
+            hs.piece(shared, taken, ended);
+            if !ended {
                 hs.leave(shared);
             }
         } else if fast {
