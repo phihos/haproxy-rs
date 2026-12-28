@@ -191,6 +191,8 @@ impl H3Request<'_> {
             return Taken::Failed(RequestError::Reset);
         };
         let mut moved = 0;
+        // Whether some of the body was among it.
+        let mut data = false;
         loop {
             if !self.left.is_empty() {
                 let room = message.free_data().saturating_sub(self.reserve);
@@ -198,12 +200,13 @@ impl H3Request<'_> {
                 let taken = message.push_data(offered, *self.tunnel);
                 self.left.drain(..taken);
                 moved += taken;
+                data |= taken != 0;
                 if !self.left.is_empty() {
                     break;
                 }
             }
-            // Trailers do not come together with what is before them.
-            if moved != 0 && trailers_next(self.early, &stream.message) {
+            // Trailers do not come together with the body before them.
+            if data && trailers_next(self.early, &stream.message) {
                 break;
             }
             let Some(block) = self
@@ -227,7 +230,7 @@ impl H3Request<'_> {
             }
         }
         *self.received += moved as u64;
-        stream.late_trailers = moved != 0 && trailers_next(self.early, &stream.message);
+        stream.late_trailers = data && trailers_next(self.early, &stream.message);
         let rest = !self.left.is_empty() || !self.early.is_empty() || !stream.message.is_empty();
         let ended = stream.message.eom() || stream.ended && !*self.tunnel;
         let reset = stream.reset || stream.stopped || stream.failed;
@@ -239,7 +242,10 @@ impl H3Request<'_> {
                 conn.closing = Some(code);
             }
             conn.wake.notify_one();
-            if !rest && let Some(stream) = app.streams.get_mut(&self.id) {
+            if data
+                && !rest
+                && let Some(stream) = app.streams.get_mut(&self.id)
+            {
                 stream.late_trailers = trailers_next(self.early, &stream.message);
             }
         }
