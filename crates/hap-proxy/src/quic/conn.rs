@@ -1027,6 +1027,8 @@ pub(super) async fn run(
     let mut watching = true;
     let alarm = sleep_until(Instant::now());
     tokio::pin!(alarm);
+    // Datagrams have just been given to the transport.
+    let mut heard = false;
     loop {
         // Registered before looking, so that no release is missed; only a
         // connection which is not accepted yet may wait for one.
@@ -1080,14 +1082,19 @@ pub(super) async fn run(
         {
             break;
         }
+        // Requests get their turn between bursts, once what arrived has been
+        // decoded for them: a stream of C runs after `qc_treat_rx_pkts()`
+        // has seen all that was read, and before anything which comes later.
+        if std::mem::take(&mut heard) {
+            yield_now().await;
+        }
         let armed = set_alarm(alarm.as_mut(), turn.deadline);
         tokio::select! {
             biased;
             datagram = inbox.recv() => {
                 if let Some(datagram) = datagram {
                     task.receive(datagram, &mut inbox);
-                    // Requests get their turn between bursts.
-                    yield_now().await;
+                    heard = true;
                 }
             }
             readable = async {
@@ -1100,7 +1107,12 @@ pub(super) async fn run(
                     if !task.read_own() {
                         break;
                     }
-                    yield_now().await;
+                    // What was for this connection is in its inbox now, and
+                    // is taken at once (`qc_rcv_buf()`).
+                    if let Ok(datagram) = inbox.try_recv() {
+                        task.receive(datagram, &mut inbox);
+                        heard = true;
+                    }
                 }
             }
             question = asks.next() => task.show(question),
