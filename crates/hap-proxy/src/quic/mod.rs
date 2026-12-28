@@ -351,16 +351,20 @@ impl Listener {
             },
             &mut tally,
         );
-        self.count(tally);
-        match decision {
-            Decision::Drop => {}
-            Decision::Send(answer) => {
-                // Lost if there is no room.
-                if let Some(datagrams) = self.datagrams.borrow().as_ref() {
-                    let _ = datagrams.try_send(&answer, from, to);
-                }
+        if let Decision::Send(answer) = &decision {
+            // Lost if there is no room, and then not counted as sent.
+            let datagrams = self.datagrams.borrow();
+            if !datagrams
+                .as_ref()
+                .is_some_and(|d| d.try_send(answer, from, to).is_ok())
+            {
+                tally.reset_sent = Default::default();
+                tally.retry_sent = Default::default();
             }
-            Decision::Connect(initial) => self.connect(initial, bytes, from, to),
+        }
+        self.count(tally);
+        if let Decision::Connect(initial) = decision {
+            self.connect(initial, bytes, from, to);
         }
     }
 

@@ -215,3 +215,6 @@ second reference process forwards plain HTTP to `server s quic4@127.0.0.1:PORT s
 - What `%U` a denied POST logs is timing in the reference too: compare how often each value comes, over 60 requests.
 - QMux frame sizes and how often credit is given: a tap between the two proxies which splits the records and counts
   the `STREAM` frames' lengths and the `MAX_STREAM_DATA`.
+- A send which fails: run the pair under `unshare -n` (bring `lo` up with the `SIOCSIFFLAGS` ioctl, there is no `ip`)
+  and, once the handshake is done, `iptables -A OUTPUT -p udp --sport PORT -j DROP`: `sendto` then says `EPERM`, and the
+  rule stays in that namespace. Read `quic_*` of `show stat`.

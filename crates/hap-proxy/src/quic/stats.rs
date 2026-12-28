@@ -13,6 +13,7 @@ pub(super) mod column {
     pub const DROPPED_PACKET: usize = 1;
     pub const DROPPED_BUFFER: usize = 2;
     pub const DROPPED_PARSING: usize = 3;
+    pub const SENDTO_ERR_UNKNOWN: usize = 6;
     pub const SENT_PACKET: usize = 7;
     pub const LOST_PACKET: usize = 8;
     pub const TOO_SHORT_DATAGRAM: usize = 9;
@@ -121,6 +122,11 @@ impl Account {
             failed: false,
             added: false,
         }
+    }
+
+    /// A send which failed for no reason C knows to pass over.
+    pub(super) fn send_failed(&self) {
+        self.totals.add(column::SENDTO_ERR_UNKNOWN, 1);
     }
 
     /// Looks at what `quic` has counted.

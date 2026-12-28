@@ -1070,6 +1070,9 @@ pub(super) async fn run(
             let sent = socket.send_all(&turn.datagrams, peer, source, gso).await;
             // `qc_send_ppkts()`: it kills the connection.
             if sent.is_err() {
+                if let Some(account) = &task.link.borrow().account {
+                    account.send_failed();
+                }
                 break;
             }
             if gso {
