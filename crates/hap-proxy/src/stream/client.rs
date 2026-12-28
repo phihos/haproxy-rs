@@ -155,6 +155,13 @@ pub trait Request {
     /// That many have been.
     fn pass_body(&mut self, _n: u64) {}
 
+    /// Whether the connection is this stream's alone, which then sends what it
+    /// has read after the others have read. The streams of a multiplexed one
+    /// are handed what was read together, and send in a run by themselves.
+    fn takes_turns(&self) -> bool {
+        false
+    }
+
     /// The most one read has taken since this was last asked, 0 without a
     /// read. `option splice-auto` watches it.
     fn take_read(&mut self) -> usize {

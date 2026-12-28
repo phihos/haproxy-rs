@@ -598,7 +598,7 @@ fn count_refused(shared: &Shared, session: &Session, status: u16) {
 pub async fn run(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) {
     let mut served = pin!(serve(shared, session, bind, transport));
     poll_fn(|context| {
-        RESUMED.set(Instant::now());
+        RESUMED.set(crate::clock::now());
         served.as_mut().poll(context)
     })
     .await;

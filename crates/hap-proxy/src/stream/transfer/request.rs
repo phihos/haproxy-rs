@@ -22,7 +22,7 @@ use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, WriteHalf};
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::sleep_until;
 
 use super::{Progress, UploadError, rest_of_chunk};
 
@@ -141,7 +141,11 @@ pub(super) async fn send_request(
             writer,
             ..
         } => {
-            turns::after_the_others().await;
+            if client.takes_turns() {
+                progress.request_waits.set(true);
+                turns::after_the_others().await;
+                progress.request_waits.set(false);
+            }
             forward_to(server, head, progress, &mut server_reads).await?;
             progress.server_failed.set(!server_reads);
             progress.request_sent.set(writer.is_done());
@@ -583,7 +587,7 @@ async fn forward_to(
                 Ok(0) | Err(_) => *reads = false,
                 Ok(written) => {
                     data = &data[written..];
-                    since = Instant::now();
+                    since = crate::clock::now();
                     progress.server_wrote();
                 }
             },

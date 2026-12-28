@@ -361,6 +361,10 @@ impl H1Request<'_> {
 }
 
 impl Request for H1Request<'_> {
+    fn takes_turns(&self) -> bool {
+        true
+    }
+
     fn keep_free(&mut self, bytes: usize) {
         let room = self.reader.message_room().saturating_sub(bytes);
         self.limit = self.limit.max(room);

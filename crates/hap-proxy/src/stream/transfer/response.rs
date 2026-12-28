@@ -313,7 +313,12 @@ pub(super) async fn receive_response<'r>(
     if !content.done() {
         stream.enter_response_scope();
         // The request goes out before the rules look at the server.
-        parked!(yield_now().await);
+        parked!({
+            yield_now().await;
+            while progress.request_waits.get() {
+                yield_now().await;
+            }
+        });
     }
     loop {
         if let Some(filters) = &filters
@@ -1004,7 +1009,9 @@ pub(super) async fn receive_response<'r>(
                     let sent = parked!({
                         // The heads of the answers go out in a run, as the requests do.
                         if !head_before && !multiplexed {
+                            progress.head_waits.set(true);
                             turns::after_the_others().await;
+                            progress.head_waits.set(false);
                         }
                         client.send(&mut message, more, client_timeout).await
                     });

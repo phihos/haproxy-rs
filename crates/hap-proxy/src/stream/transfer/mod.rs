@@ -13,9 +13,11 @@ mod reply;
 mod request;
 mod response;
 mod server_side;
+mod signal;
 
 use connect::{Connected, connected, describe, obtain_server, preferred_server};
 use forward::forward;
+use signal::Signal;
 
 pub(super) use connect::count_arrived;
 pub(super) use reply::{Local, answer, refuse};
@@ -29,7 +31,6 @@ use std::time::Duration;
 
 use hap_config::proxy::connections::RetryOn;
 use hap_http::h1::Hardening;
-use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::client::{Client, RequestError, SendError};
@@ -132,7 +133,13 @@ struct Progress {
     /// The response's filters are full and have no time of their own: only the client can end it.
     response_stuck: Cell<bool>,
     /// Told when either of these has become true.
-    answered: Notify,
+    answered: Signal,
+    /// The response's head waits for its turn to be sent. It is here, and goes
+    /// out before anything more is looked for of the client: its end, seen
+    /// meanwhile, must not take the response's place.
+    head_waits: Cell<bool>,
+    /// The request's head waits for its turn to be sent.
+    request_waits: Cell<bool>,
     /// Writing to an HTTP/1 server has failed, before its response was through.
     server_failed: Cell<bool>,
     /// The multiplexer did not take the request's head within `timeout server`.
@@ -179,7 +186,7 @@ struct Progress {
     /// `timeout server` as it applies to what is sent to the server, which a
     /// response rule may change while the upload goes on.
     server_timeout: Cell<Option<Duration>>,
-    server_timeout_changed: Notify,
+    server_timeout_changed: Signal,
     /// A Lua function of the response rules waits: it is told when the client fails, and has one more turn.
     script_waits: Cell<bool>,
     /// Why the client's side ended while a function waited: `C` or `c`.
@@ -189,13 +196,13 @@ struct Progress {
     /// The client has its whole response while the server's side stays a tunnel: its leaving ends
     /// the exchange without an abort. Told through `client_gone`.
     client_over: Cell<bool>,
-    client_gone: Notify,
+    client_gone: Signal,
     /// A filter waits with the whole head of the response here: it goes on without what it waits for when the
     /// client leaves, and the response's status is the server's.
     filter_holds_head: Cell<bool>,
     /// When the client last took something.
     client_took: Cell<Option<Instant>>,
-    changed: Notify,
+    changed: Signal,
     /// What `retry-on` may still send the request again for.
     retry_on: Option<RetryOn>,
 }

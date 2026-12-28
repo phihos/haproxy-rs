@@ -400,6 +400,13 @@ says which functions and which callers the instructions are (`sum`). What it has
   reference receives from every ready connection before its tasks send, so its sends to a server come in a run, while a
   task which receives, processes and sends in one go spaces them by a whole request's work. A `yield_now()` right before
   a send shows the effect (origin sleeps 0.4 to 0.02 per request); one farther back, with other awaits between, does not.
+- That is what `stream/turns.rs` does since: a task goes to the back of the run queue (`wake_by_ref`, not
+  `yield_now`, which polls the driver first) ahead of a head, where another connection's task was polled since its own
+  last poll. `scripts/saturate.py ROUNDS NAME=BINARY...` shows it for 1, 8, 40 and 400 connections with CPU, rate, p50,
+  p99 and `origin woken` (`THREADS=4`, `H2=1`, `CONNS=`). A branch of a `select!` which is polled between a task's
+  turn and its return sees what has arrived meanwhile: hold it back where that would change which side wins.
+- Which code reads the clock: `gdb -p` with `break clock_gettime` and `commands / silent / bt 8 / continue` around one
+  request (`Instant::now` is `clock_gettime` here); `crate::clock::now()` reads once for a turn.
 - Instructions are not time. Zeroing and copying count a byte each, and the CPU time of one binary still varies by a
   fifth with the load: keep a change for its instruction count, then time the whole with the builds in turn.
 - A future is copied whole when it is made and moved, also the part of it nothing has written yet: 30 kB twice for each

@@ -368,7 +368,8 @@ pub(crate) fn data(
         .filter(|_| !finite_field);
     data.alpn = connection.alpn_protocol().map(<[u8]>::to_vec);
     data.resumed = connection.handshake_kind() == Some(HandshakeKind::Resumed);
-    data.unique_id = chosen.zip(data.suite).and_then(|(chosen, suite)| {
+    let asked = chosen.filter(|_| hap_sample::expr::unique_id_asked());
+    data.unique_id = asked.zip(data.suite).and_then(|(chosen, suite)| {
         let handshake = finished::Handshake {
             from_client: &transcript.received,
             from_server: &transcript.sent,

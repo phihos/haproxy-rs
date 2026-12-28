@@ -67,7 +67,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             errno: None,
             ended: false,
             glitched: Glitched::Tolerated,
-            heard: Instant::now(),
+            heard: crate::clock::now(),
         }
     }
 

@@ -11,6 +11,7 @@ use crate::sample::{Cast, Sample, SmpType};
 use crate::vars::{VarLimits, Vars};
 use hap_core::msg;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use crate::late::BadRegex;
 
@@ -111,6 +112,21 @@ pub enum JwtKey {
     /// Known, without the key or without `jwt on`.
     Unavailable,
     Private,
+}
+
+/// Whether anything of the configuration can ask for `ssl_fc_unique_id`, which
+/// every handshake would otherwise compute for nobody.
+static UNIQUE_ID_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Has handshakes keep what `ssl_fc_unique_id` answers with: for the fetch
+/// where it is written, and for whoever can name it later (scripts).
+pub fn ask_unique_id() {
+    UNIQUE_ID_ASKED.store(true, Ordering::Relaxed);
+}
+
+/// Whether [`ask_unique_id`] was called.
+pub fn unique_id_asked() -> bool {
+    UNIQUE_ID_ASKED.load(Ordering::Relaxed)
 }
 
 /// What parsing needs to know and what it leaves behind.
@@ -229,6 +245,9 @@ impl<'a> ParseEnv<'a> {
 
     /// Records what using `keyword` asks of the runtime.
     pub(crate) fn note_use(&mut self, keyword: &str) {
+        if keyword == "ssl_fc_unique_id" {
+            ask_unique_id();
+        }
         self.connection_secrets.extend(
             [
                 "ssl_bc_session_key",

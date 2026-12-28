@@ -5,7 +5,9 @@ use crate::stream::Stream;
 use crate::stream::client::RequestError;
 use crate::stream::count::counting;
 use std::cell::RefCell;
+use std::future::poll_fn;
 use std::pin::Pin;
+use std::task::Poll;
 
 /// Runs the sending of the request and the receiving of the response. Returns
 /// what each has come to, the request's if it has, and whether the response was
@@ -40,7 +42,11 @@ pub(super) async fn both_directions<'r>(
             tokio::select! {
                 biased;
                 result = &mut response => break Some(result),
-                result = &mut request, if request_result.is_none() => {
+                result = poll_fn(|context| match progress.head_waits.get() {
+                    // The response is polled again at once.
+                    true => Poll::Pending,
+                    false => request.as_mut().poll(context),
+                }), if request_result.is_none() => {
                     let cause = match result {
                         Err(UploadError::Client(RequestError::Closed | RequestError::Reset)) => Some(b'C'),
                         Err(UploadError::Client(RequestError::TimedOut)) => Some(b'c'),
