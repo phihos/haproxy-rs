@@ -22,7 +22,8 @@ const OF_THE_PROCESS: u64 = 2;
 
 pub(super) fn count(shared: &Shared) -> u64 {
     let fixed = u64::from(shared.threads) * PER_THREAD + TABLE_BUCKETS + OF_THE_PROCESS;
-    fixed + configured(shared) + existing(shared)
+    let master = u64::from(shared.master_tasks.load(Ordering::Relaxed));
+    fixed + configured(shared) + existing(shared) + master
 }
 
 /// Those of the sections and lines of the configuration, and of what was added

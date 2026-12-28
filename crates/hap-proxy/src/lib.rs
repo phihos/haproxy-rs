@@ -462,6 +462,7 @@ fn shared(setup: &mut Setup, global: Global, threads: &[ThreadInfo]) -> Shared {
         connections: Arc::new(AtomicU32::new(0)),
         cli_connections: Arc::new(AtomicU32::new(0)),
         server_connections: AtomicU32::new(0),
+        master_tasks: AtomicU32::new(0),
         jobs: AtomicU32::new(0),
         listening: Default::default(),
         accepting: Mutex::new(()),

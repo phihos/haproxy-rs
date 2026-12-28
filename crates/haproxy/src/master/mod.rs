@@ -345,6 +345,8 @@ pub struct Master {
     /// The connections and requests of the master CLI, the workers' own
     /// among them.
     counted: std::cell::Cell<(u64, u64)>,
+    /// The connections of the master CLI there are now.
+    connected: Cell<u32>,
     /// `harden.reject-privileged-ports.tcp`, for the clients of the master CLI.
     reject_privileged_ports: bool,
     start: Start,
@@ -384,6 +386,16 @@ pub struct Master {
     debug: debug::Debug,
 }
 
+pub(super) struct Connected(Rc<Master>);
+
+impl Drop for Connected {
+    fn drop(&mut self) {
+        self.0
+            .connected
+            .set(self.0.connected.get().saturating_sub(1));
+    }
+}
+
 impl Master {
     fn count(&self, connections: u64, requests: u64) {
         let (had, asked) = self.counted.get();
@@ -392,6 +404,17 @@ impl Master {
 
     fn counted(&self) -> (u64, u64) {
         self.counted.get()
+    }
+
+    /// A connection of the master CLI, which is there until the value is
+    /// dropped.
+    pub(super) fn connect_client(master: &Rc<Master>) -> Connected {
+        master.connected.set(master.connected.get() + 1);
+        Connected(master.clone())
+    }
+
+    pub(super) fn connected(&self) -> u32 {
+        self.connected.get()
     }
 
     fn run(
@@ -471,6 +494,7 @@ impl Master {
         let max_rewrite = usize::try_from(tune.max_rewrite).map_or(1024, |n| n.min(bufsize / 2));
         let master = Master {
             counted: Default::default(),
+            connected: Cell::new(0),
             program: program.rsplit('/').next().unwrap_or_default().to_owned(),
             diag: RefCell::new(std::mem::replace(diag, Diagnostics::captured().0)),
             procs: RefCell::new(std::mem::take(&mut start.procs)),

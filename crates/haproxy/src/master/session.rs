@@ -68,6 +68,7 @@ pub async fn run<S>(
     S: AsyncRead + AsyncWrite + AsFd + AsRawFd + Unpin,
 {
     master.count(1, 1);
+    let _connected = Master::connect_client(&master);
     let mut client = Client {
         master,
         stream,

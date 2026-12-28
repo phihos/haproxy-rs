@@ -315,6 +315,14 @@ background. Instruction counts hide cache misses, so also time the run (`os.wait
 - A second reference process starts its servers' round robin at random: make all but one `backup` before comparing per server.
 
 
+## `Tasks` of `show info`
+
+`scripts/tasks.py HAPROXY [NAME...]` prints `Tasks` and `Run_queue` for some fifty configurations and twenty sorts of
+held connections; run it for both with `side.py` and compare (ours counts them in `cli/stats/tasks.rs`). Which line
+of C made a task: `gdb -batch` with `break include/haproxy/task.h:728` (the count in `task_new_on`), `bt 3` and
+`continue` as its commands, and `run`; an empty configuration with one thread already has 80, 64 of them one per
+bucket of the stick tables. The master answers `show info` only behind `mcli-debug-mode on;`.
+
 ## Streams held in one state: `show sess`
 
 `scripts/sessions.py REF OURS [resp upload body slowread tcp inspect connect queue tarpit lf peers ring]` holds one

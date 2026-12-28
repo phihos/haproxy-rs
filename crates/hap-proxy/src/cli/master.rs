@@ -87,21 +87,22 @@ impl State {
         };
         let threads = std::mem::take(&mut setup.threads);
         let shared = crate::shared(&mut setup, global, &threads);
-        // What C counts in its master besides the listeners, and the stream
-        // which asks.
-        shared.jobs.store(2, Ordering::Relaxed);
-        shared.totals.lock().current_streams = 1;
         State(Arc::new(shared))
     }
 }
 
 impl State {
     /// Sets what `show info` counts of the master's own command line: the
-    /// connections, each a stream, and the requests.
-    pub fn counted(&self, connections: u64, requests: u64) {
+    /// connections, each a stream, those there are now and the requests.
+    pub fn counted(&self, connections: u64, requests: u64, clients: u32) {
         let mut totals = self.0.totals.lock();
         (totals.connections, totals.streams) = (connections, connections);
+        totals.current_streams = clients;
         drop(totals);
+        // C's master has a task for its `MASTER` proxy, one for the stream of
+        // each client and one for the applet of the one which asks.
+        self.0.master_tasks.store(clients + 2, Ordering::Relaxed);
+        self.0.jobs.store(1 + clients, Ordering::Relaxed);
         let requests = u32::try_from(requests).unwrap_or(u32::MAX);
         self.0.logs.requests.store(requests, Ordering::Relaxed);
     }

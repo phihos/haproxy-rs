@@ -320,6 +320,9 @@ pub struct Shared {
     pub server_connections: AtomicU32,
     /// Every connection, which a soft stop waits for (`jobs`).
     pub jobs: AtomicU32,
+    /// The tasks of a master which runs the commands of a worker, besides
+    /// those of any process.
+    pub(crate) master_tasks: AtomicU32,
     /// Who still has a descriptor of a socket which a soft stop closes.
     pub(crate) listening: crate::listener::Listening,
     /// Held while a connection is counted and accepted.
