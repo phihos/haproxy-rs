@@ -181,7 +181,7 @@ fn backtracked(program: &backtrack::Program, text: &[u8], not_bol: bool) -> Opti
 /// The linear program costs some twenty kilobytes and a hundred times as long
 /// to build as the other. It is several times as quick on most searches, so it
 /// is built for the patterns which are searched first, up to this many.
-const MOST_WARM: usize = 512;
+const MOST_WARM: usize = 128;
 
 /// The searches after which a pattern is one which is used.
 const WARM: u32 = 16;
