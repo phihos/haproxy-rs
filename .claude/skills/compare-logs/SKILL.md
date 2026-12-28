@@ -10,6 +10,7 @@ R=<reference directory>/haproxy      # python3 .claude/skills/catch-up/scripts/p
 python3 -B .claude/skills/compare-logs/scripts/log_forward.py $R target/debug/haproxy 1 60   # random messages
 python3 -B .claude/skills/compare-logs/scripts/ring_load.py $R target/debug/haproxy          # writers against slow readers
 python3 -B .claude/skills/compare-logs/scripts/log_backend.py $R target/debug/haproxy 1 60  # server per message, state changes
+python3 -B .claude/skills/compare-logs/scripts/log_hash.py $R target/debug/haproxy 1 60     # what log-hash leaves of a message
 python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/haproxy 1 60  # profiles, log-steps, do-log
 python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py  # HTTP fetches in the format at the step accept
 ```
@@ -31,6 +32,11 @@ python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py  # HTTP fetch
 
 ## Log backends, profiles, steps
 
+- A `log-forward` message lies in one of the two trash chunks: the converters of `log-hash` write into it, header
+  fields included, and which chunk the next one takes runs on from one message of a read to the next. So C's result
+  depends on whether two datagrams were read together: a case which differs once is run again alone.
+- The tag without `log-tag` is the name of the program: a copy of our binary has to be named `haproxy`.
+- A UDP line whose header reaches `len` loses that part of the header as a whole (`sendmsg` targets, not `fd@`).
 - `do-log ... to`: the reference never resolves those copies of the `loggers` lines. A `profile` on them is read from
   memory which holds something else, and lines to a backend do not arrive: no profile and no backend there in comparisons.
 - A rule or step sees no request or response bytes (`%U`, `%B`) before the stream ends; only the `response` step has the
