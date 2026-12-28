@@ -139,12 +139,11 @@ impl Known {
             let identity = &entry.identity;
             if let Some(internal) = &identity.internal {
                 let doing = entry.doing.lock();
-                if let Some(fd) = identity.client_fd {
-                    if shared.listeners.get(identity.socket).is_some() {
-                        let holder = Holder::Front(identity.socket, Some(identity.thread));
-                        known.descriptors.insert(fd, holder);
-                        known.muxes.insert(fd, Mux::Pass);
-                    }
+                let accepted = shared.listeners.get(identity.socket).is_some();
+                if let Some(fd) = identity.client_fd.filter(|_| accepted) {
+                    let holder = Holder::Front(identity.socket, Some(identity.thread));
+                    known.descriptors.insert(fd, holder);
+                    known.muxes.insert(fd, Mux::Pass);
                 }
                 if let (Some(fd), Some((server, _))) = (doing.server_fd, &internal.server) {
                     let name = [&internal.frontend[..], b"/", server].concat();
@@ -160,8 +159,8 @@ impl Known {
                 known.descriptors.insert(fd, holder);
             }
             let doing = entry.doing.lock();
-            if let Some(fd) = identity.client_fd {
-                if identity.front.mux != Mux::Pass {
+            if identity.front.mux != Mux::Pass {
+                if let Some(fd) = identity.client_fd {
                     known.muxes.insert(fd, identity.front.mux);
                 }
             }
