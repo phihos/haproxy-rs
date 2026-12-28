@@ -626,7 +626,7 @@ pub(super) async fn turn(
             // C's haterm answers a client which has only closed its side,
             // where a DATA frame had come: the error reaches it once it
             // reads, and the answer can still be sent.
-            let gone = stream.gone && !(conn.haterm && stream.data_framed);
+            let gone = conn.unsendable(stream) && !(conn.haterm && stream.data_framed);
             if conn.phase >= Phase::Error
                 || gone
                 || matches!(stream.state, State::Error | State::Closed)

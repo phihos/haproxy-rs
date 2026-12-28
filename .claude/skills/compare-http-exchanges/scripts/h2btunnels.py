@@ -47,6 +47,9 @@ def serve(conn):
                     if load == b"server-rst":
                         out += rst(sid)
                         seen["server reset"] += 1
+                    elif load in (b"server-es", b"server-es-more"):
+                        out += data(sid, b"", es=True)
+                        seen["server ended"] += 1
                     elif load:
                         out += data(sid, load)
                     if fl & ES:
@@ -88,7 +91,7 @@ took = collections.defaultdict(list)
 def one(port, rng):
     began = time.time()
     kind = rng.choice(["ws", "connect"])
-    end = rng.choice(os.environ.get("ENDS", "close reset shut server-rst stall close-unread").split())
+    end = rng.choice(os.environ.get("ENDS", "close reset shut server-rst stall close-unread server-es server-es-more").split())
     result = "ok"
     s = socket.create_connection(("127.0.0.1", port), timeout=5)
     try:
@@ -113,6 +116,11 @@ def one(port, rng):
         elif end.startswith("server"):
             time.sleep(0.02)
             s.sendall(end.encode())
+            if end == "server-es-more":
+                # The client goes on talking to a tunnel which has ended.
+                for _ in range(3):
+                    time.sleep(0.05)
+                    s.sendall(b"M" * rng.choice([1, 40000]))
             until(s, b"", b"never")
         elif end == "stall":
             until(s, b"", b"never")

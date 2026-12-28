@@ -913,6 +913,17 @@ impl Conn {
         stream.gone && (failed || !stream.unparsed && stream.rx.length <= room)
     }
 
+    /// Whether nothing more can be sent on a stream which is gone. A server
+    /// which has ended its side and then closed the connection cleanly still
+    /// reads what follows (`h2s_wake_one_stream`).
+    pub fn unsendable(&self, stream: &H2s) -> bool {
+        stream.gone
+            && !(stream.state == State::HalfClosedRemote
+                && !self.broken
+                && !self.err_pending
+                && self.server.as_ref().is_some_and(|s| s.closed))
+    }
+
     /// The client cannot be heard from any more; `failed` when the
     /// connection is in error, not just closed (`h2s_wake_one_stream`).
     pub fn abort_streams(&mut self, failed: bool) {

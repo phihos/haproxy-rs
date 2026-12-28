@@ -359,7 +359,7 @@ impl Handle {
                 let Some(stream) = conn.streams.get(&sid) else {
                     return Err(SendError::Gone);
                 };
-                if stream.gone || stream.state >= StreamState::Error {
+                if conn.unsendable(stream) || stream.state >= StreamState::Error {
                     return Err(SendError::Gone);
                 }
                 if stream.flags.tunnel && stream.flags.headers_received {
@@ -570,7 +570,8 @@ impl Handle {
         if moved != 0 || heads {
             conn.wake.notify_one();
         }
-        if something {
+        // The end of the stream is looked at like what came before it.
+        if something || over {
             stream_refused(conn, sid);
         }
         if something {
@@ -681,13 +682,14 @@ impl Handle {
         self.link.borrow().server.as_ref().and_then(|s| s.failure)
     }
 
-    /// Whether the server closed a tunnel cleanly.
+    /// Whether the server closed a tunnel cleanly: a reset which the stream
+    /// finds together with the end is an error.
     pub fn ended(&self) -> bool {
         self.link
             .borrow()
             .streams
             .get(&self.sid.get())
-            .is_some_and(|s| s.flags.end_received && !s.malformed)
+            .is_some_and(|s| s.flags.end_received && !s.malformed && s.abort.is_none())
     }
 
     /// The server named the length of its body.
