@@ -1085,15 +1085,11 @@ async fn messages(
     // A connection to a peer which something else has ended is reset at once
     // (`SC_FL_NOLINGER` on the stream's server side), and its stream is gone.
     let replaced = !accepted && !is_current(&section.state.lock().peers[at], id);
-    // What another has ended is seen to after what the section's task has to
-    // do for its successor.
-    if !is_current(&section.state.lock().peers[at], id) {
-        yield_now().await;
-    }
+    let ousted = !is_current(&section.state.lock().peers[at], id);
     end(shared, section, at, id, accepted, left);
-    // Behind an error or a shutdown of its own the applet is released with
-    // its stream, which lasts until the peer has closed too.
-    let lasts = left == Left::Terminated && !replaced;
+    // The applet of a session which another has replaced is released with its
+    // stream, which lasts until the peer has closed too.
+    let lasts = left == Left::Terminated && ousted && !replaced;
     if !lasts {
         release(shared, section, at, id, accepted, left);
     }
