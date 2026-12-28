@@ -753,9 +753,13 @@ impl H2Response<'_> {
             drop(conn);
             return Err(self.unwritable());
         };
-        self.link
-            .borrow()
-            .trace_head(&h2t::SENT_RESPONSE, Some(self.sid), message.blocks().next());
+        {
+            let conn = self.link.borrow();
+            if conn.traced() {
+                let head = message.blocks().next();
+                conn.trace_head(&h2t::SENT_RESPONSE, Some(self.sid), head);
+            }
+        }
         while let Some(block) = message.pop_front() {
             if block == Block::EndOfHeaders {
                 break;

@@ -335,7 +335,9 @@ impl Handle {
         if state.closed {
             conn.abort_stream(id, false);
         }
-        conn.trace_head(&h2t::SENT_REQUEST, Some(id), message.blocks().next());
+        if conn.traced() {
+            conn.trace_head(&h2t::SENT_REQUEST, Some(id), message.blocks().next());
+        }
         if ends {
             conn.trace(&h2t::SETTING_ES_ON_HEADERS_FRAME_7702, Some(id));
         }
