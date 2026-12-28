@@ -106,6 +106,28 @@ python3 -I $s/certificates.py ... --server --save $PWD/crates/hap-tls/src/client
 - `openssl s_server` without `-quiet` sends a KeyUpdate on the line `k` of its stdin, which shows whether an idle
   connection survives one. Python's `ssl` with `suppress_ragged_eofs=False` tells `close_notify` from a bare close.
 
+## kTLS, and a kernel to have it in
+
+The container's kernel has no `tls` module (and no IPv6), and the reference's OpenSSL is built `no-ktls`, so it
+never hands anything over although `-vv` says `+KTLS`. Both are got round:
+
+```sh
+s=.claude/skills/compare-tls-handshakes/scripts
+$s/ktls-reference.sh                                   # once: /var/tmp/haproxy-rs-ktls-ref/haproxy-ktls
+$s/vm.sh [-t SECONDS] COMMAND...                       # as root in the same directory, in a VM with tls and IPv6
+$s/vm.sh python3 -I $PWD/$s/ktls.py BINARY [--off] [case-part ...]   # data, closes, control records, splice, logs
+$s/vm.sh python3 -I $PWD/$s/ktls.py BINARY load        # good, stalled, reset and half-closed connections; VmRSS, fds
+python3 -I $s/bulk.py OURS_RELEASE REFERENCE           # CPU per GB of bulk TLS (under quiet.sh)
+```
+
+- `vm.sh` (QEMU without KVM, an Ubuntu kernel, the root file system over 9p): what the guest writes is thrown away,
+  so results go to stdout; one VM at a time; `VMKERNEL=linux-image-7.0.0-56-generic` for another kernel. A script
+  file instead of `sh -c`. It is many times slower than the host: watchdog warnings of long copies are that, on both.
+- `/proc/net/tls_stat` (`TlsTxSw`, `TlsRxSw`, `TlsDecryptError`) says whether the kernel had the records.
+  Ours counts one more the first time it meets a cipher: it tries the cipher on a socket pair of its own first.
+- A kernel older than 6.14 cannot change keys: a KeyUpdate from the peer ends the connection, with both.
+- C sends the KeyUpdate it owes with its next `SSL_write`, so not while it splices.
+
 ## Speed, and keys made by hand
 
 - A handshake of a release build costs less CPU than the reference's here; bulk transfer more (records and the AES-GCM of

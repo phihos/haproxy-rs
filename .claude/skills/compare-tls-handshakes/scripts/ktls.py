@@ -52,6 +52,9 @@ def origin():
 
 
 def stat():
+    # A kernel without TLS (the fallback, run without vm.sh) has nothing to count.
+    if not os.path.exists("/proc/net/tls_stat"):
+        return 0, 0, 0
     found = dict(l.split() for l in open("/proc/net/tls_stat"))
     return int(found["TlsTxSw"]), int(found["TlsRxSw"]), int(found["TlsDecryptError"])
 
@@ -300,6 +303,64 @@ def aborts(port):
     s.close()
 
 
+def held():
+    status = dict(l.split(":", 1) for l in open("/proc/%d/status" % proxy.pid))
+    return int(status["VmRSS"].split()[0]) // 1024, len(os.listdir("/proc/%d/fd" % proxy.pid))
+
+
+def one(rng, counts):
+    """One connection of the load: a good one, or one which stalls, leaves or half-closes somewhere."""
+    port = rng.choice((7441, 7442, 7445))
+    how = rng.choice(("whole", "whole", "reset", "half", "leave", "split"))
+    n = rng.choice((0, 1, 100, 17000, 200000))
+    try:
+        s = plain(port) if port == 7445 else client(port)
+        with s:
+            s.sendall(b"SEND %d\n" % n)
+            if how == "reset":
+                s.recv(1)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\0\0\0\0\0\0\0")
+            elif how == "leave":
+                pass
+            elif how == "half" and port == 7445:
+                s.shutdown(socket.SHUT_WR)
+                got = plain_read_all(s)[0]
+                if got != body(n):
+                    counts.append((port, how, n, len(got) * 100 // max(n, 1) // 25 * 25, "%"))
+            else:
+                if how == "split":
+                    time.sleep(0.01)
+                got = plain_read_all(s)[0] if port == 7445 else read_all(s)[0]
+                if got != body(n):
+                    counts.append((port, how, n, len(got)))
+    except OSError as e:
+        counts.append((port, how, type(e).__name__))
+
+
+def load(total=1500):
+    def run(seed, rounds, counts):
+        rng = random.Random(seed)
+        for _ in range(rounds):
+            one(rng, counts)
+
+    def round_of(seed):
+        counts = []
+        threads = [threading.Thread(target=run, args=(seed * 100 + i, total // 24, counts)) for i in range(24)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        time.sleep(2)
+        return counts
+
+    round_of(1)
+    before = held()
+    wrong = round_of(2) + round_of(3)
+    after = held()
+    print("  wrong", len(wrong), wrong[:5])
+    print("  rss MB %d -> %d, fds %d -> %d" % (before[0], after[0], before[1], after[1]))
+
+
 V12, V13 = ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3
 N = 3 * 1000 * 1000
 cases = {
@@ -324,9 +385,10 @@ cases = {
     "client-close": lambda: by_hand(7441, [b"echo one\n", b"Q\n"]),
     "shown": lambda: shown(7442),
     "aborts": lambda: aborts(7442),
+    "load": load,
 }
 for name, case in cases.items():
-    if parts and not any(p in name for p in parts):
+    if parts and not any(p in name for p in parts) or name == "load" and name not in parts:
         continue
     print("==", name, flush=True)
     before = stat()
@@ -338,7 +400,8 @@ for name, case in cases.items():
     time.sleep(0.5)
     after = stat()
     log.seek(mark)
-    for line in sorted(log.read().decode(errors="replace").splitlines()):
+    text = "" if name == "load" else log.read().decode(errors="replace")
+    for line in sorted(text.splitlines()):
         line = re.sub(r"127\.0\.0\.1:\d+|\[[^]]*\]", "", line)
         line = re.sub(r"(?<=[ /])(\d+/){2,4}\d+(?= )", "T", line)
         print("   log", line.strip())
