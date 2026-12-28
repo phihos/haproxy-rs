@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use hap_config::bind::AccessLevel;
 use hap_proxy::command_line::{Command, Input, Parsed, listed, usage, words};
-use hap_proxy::debug_mode::{self, Session};
+use hap_proxy::debug_mode::{self, Listing, Session};
 use tokio::time::sleep;
 
 use super::Master;
@@ -111,6 +111,8 @@ pub struct Applet {
     prompt: bool,
     interactive: bool,
     timed: bool,
+    /// The number of the client which asks.
+    pub asker: u64,
     /// What the commands of a worker are run with, made for the first.
     worker: Option<Session>,
 }
@@ -128,6 +130,7 @@ impl Applet {
             interactive: false,
             timed: false,
             worker: None,
+            asker: 0,
         }
     }
 
@@ -207,6 +210,19 @@ impl Applet {
                 let (connections, requests) = master.counted();
                 let clients = master.connected();
                 master.debug_state().counted(connections, requests, clients);
+                // What C lists here are the master's own clients.
+                let listing = match words.iter().map(Vec::as_slice).collect::<Vec<_>>()[..] {
+                    [b"show", b"sess"] => Some(Listing::Sessions),
+                    [b"show", b"sess", b"all"] => Some(Listing::Full),
+                    [b"show", b"fd"] => Some(Listing::Descriptors),
+                    _ => None,
+                };
+                if let Some(what) = listing
+                    && self.level != AccessLevel::User
+                {
+                    master.listing(what, self.asker, out);
+                    return true;
+                }
                 let session = self
                     .worker
                     .get_or_insert_with(|| Session::new(master.debug_state(), line_level));

@@ -2,12 +2,16 @@
 //! `mcli-debug-mode on`: its own command line frontend and no proxy.
 //! C: cli.c: `ACCESS_MCLI_DEBUG`
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use hap_config::bind::AccessLevel;
 use hap_config::env::Environment;
 use hap_config::global::Global;
+use hap_core::addr::Address;
+use hap_core::time::{human_time, log_date_millis};
+use hap_net::{Ends, socket_ends};
 use hap_sample::LocalTime;
 
 use super::command::{self, Client, Reply};
@@ -105,6 +109,265 @@ impl State {
         self.0.jobs.store(1 + clients, Ordering::Relaxed);
         let requests = u32::try_from(requests).unwrap_or(u32::MAX);
         self.0.logs.requests.store(requests, Ordering::Relaxed);
+    }
+}
+
+/// What `show sess`, `show sess all` and `show fd` list.
+#[derive(Clone, Copy)]
+pub enum Listing {
+    Sessions,
+    Full,
+    Descriptors,
+}
+
+/// A client of the master's command line.
+pub struct Listed {
+    pub number: u64,
+    /// An address of what holds it, shown where C has its pointers.
+    pub address: usize,
+    pub fd: i32,
+    /// The `id` of the listener it came in on.
+    pub listener: u32,
+    /// Seconds and microseconds.
+    pub accepted: (u64, u32),
+    /// Its age in seconds.
+    pub age: u64,
+    pub read: u64,
+    pub written: u64,
+    /// It is the one which asks.
+    pub asking: bool,
+}
+
+impl Listed {
+    /// Its address and that of its listener, as `show sess` writes them.
+    fn ends(&self) -> Option<(&'static str, String, String)> {
+        let ends = socket_ends(self.fd)?;
+        Some(match ends.local.0 {
+            Address::V4(ip) => {
+                let (peer, port) = ends.peer?;
+                let Address::V4(peer) = peer else {
+                    return None;
+                };
+                let local = format!("{ip}:{}", ends.local.1);
+                ("tcpv4", format!("{peer}:{port}"), local)
+            }
+            Address::V6(ip) => {
+                let (peer, port) = ends.peer?;
+                let Address::V6(peer) = peer else {
+                    return None;
+                };
+                let local = format!("{ip}:{}", ends.local.1);
+                ("tcpv6", format!("{peer}:{port}"), local)
+            }
+            _ => {
+                let unix = format!("unix:{}", self.listener);
+                ("unix_stream", unix.clone(), unix)
+            }
+        })
+    }
+
+    /// The line of `show sess`. The one which asks is in the middle of its
+    /// command; the others wait for one.
+    fn line(&self, out: &mut String) {
+        let Some((proto, source, _)) = self.ends() else {
+            return;
+        };
+        let age = human_time(i32::try_from(self.age).unwrap_or(i32::MAX), 1);
+        let (calls, req, res, res_an, scf, scb) = match self.asking {
+            true => (
+                2,
+                0x848000,
+                0x8000_0000_u32,
+                0x800_0000,
+                "8,41002h",
+                "8,20401h",
+            ),
+            false => {
+                let wrote = if self.written > 0 { 0x4_0000 } else { 0 };
+                (1, 0, 0x8000_0000 | wrote, 0, "8,400h", "0,1h")
+            }
+        };
+        let _ = writeln!(
+            out,
+            "{:#x}: proto={proto} src={source} fe=MASTER be=MASTER srv=<none> ts=00 epoch=0 \
+             age={age} calls={calls} rate=0 cpu=0 lat=0 rq[f={req:06x}h,i=0,an=10000h,ax=] \
+             rp[f={res:08x}h,i=0,an={res_an:02x}h,ax=] scf=[{scf},fd=1/{},rex=,wex=] \
+             scb=[{scb},fd=1/-1,rex=,wex=] exp= rc=0 c_exp=",
+            self.address, self.fd
+        );
+    }
+}
+
+impl State {
+    /// Writes what `show sess`, `show sess all` or `show fd` say of the
+    /// master, whose listeners and clients these are.
+    pub fn list(&self, what: Listing, listening: &[i32], clients: &[Listed], out: &mut Vec<u8>) {
+        let mut text = String::new();
+        match what {
+            Listing::Sessions => clients.iter().for_each(|client| client.line(&mut text)),
+            Listing::Full => clients.iter().for_each(|c| self.full(c, &mut text)),
+            Listing::Descriptors => descriptors(listening, clients, &mut text),
+        }
+        out.extend_from_slice(text.as_bytes());
+    }
+
+    /// The lines of `show sess all`, as `__strm_dump_to_buffer()` writes them
+    /// for a stream of the master.
+    fn full(&self, client: &Listed, out: &mut String) {
+        let Some((proto, source, local)) = client.ends() else {
+            return;
+        };
+        let (seconds, micros) = client.accepted;
+        let time = (self.0.local_time)(seconds as i64);
+        let date = log_date_millis(&time.tm, 0).unwrap_or_default();
+        let date = date.strip_suffix(".000").unwrap_or(&date);
+        let at = client.address;
+        let age = human_time(i32::try_from(client.age).unwrap_or(i32::MAX), 1);
+        let asking = client.asking;
+        let written = client.written;
+        let (flags, epoch, turns) = match asking {
+            true => (
+                0x2000_000b_u32,
+                "0x1",
+                "p_con=1 p_stc=3 p_req=3 p_res=3 p_prp=3",
+            ),
+            // One which has sent a command keeps what was made of it.
+            false if written > 0 => (0x2000_0008, "0", "p_con=0 p_stc=1 p_req=3 p_res=3 p_prp=3"),
+            false => (0x2000_0008, "0", "p_con=0 p_stc=1 p_req=1 p_res=1 p_prp=1"),
+        };
+        let calls = if asking { 2 } else { 1 };
+        let _ = write!(
+            out,
+            "{at:#x}: [{date}.{micros:06}] id={} proto={proto} source={source}\n  \
+             flags={flags:#x}, conn_retries=0, conn_exp=<NEVER> conn_et=0x000 srv_conn=(nil), \
+             pend_pos=(nil) waiting=0 epoch={epoch}\n  {turns}\n  \
+             frontend=MASTER (id=4294967295 mode=cli), listener=? (id={}) addr={local}\n  \
+             backend=MASTER (id=4294967295 mode=cli)\n  server=<none> (id=0)\n  \
+             task={:#x} (state=0x00 nice=-64 calls={calls} rate=0 exp=<NEVER> tid=0(1/0) \
+             age={age})\n",
+            client.number,
+            client.listener,
+            at + 1,
+        );
+        let (read, fd) = (client.read, client.fd);
+        let scf = match asking {
+            true => format!(
+                "flags=0x00041002 ioto=0s state=EST endp=CONN,{:#x},0x5060c041 sub=0 in={read} \
+                 out=0 rex=<NEVER> wex=<NEVER> rto=0s wto=<NEVER>",
+                at + 3
+            ),
+            false => format!(
+                "flags=0x00000400 ioto=0s state=EST endp=CONN,{:#x},0x50640041 sub=1 in={read} \
+                 out={written} rex=<NEVER> wex=<NEVER> rto=? wto=<NEVER>",
+                at + 3
+            ),
+        };
+        let (connection, state) = match asking {
+            true => (0x0004_0300_u32, 0x1122),
+            false => (0x300, 0x21),
+        };
+        // The listener, at an address of its own.
+        let target = 0x10000 * client.listener as usize + client.address;
+        let _ = write!(
+            out,
+            "  scf={:#x} {scf}\n    iobuf.flags=0x00000000 .pipe=0 .buf=0@(nil)+0/0\n      \
+             co0={:#x} ctrl={proto} xprt=RAW mux=PASS target=LISTENER:{target:#x}\n      \
+             flags=0x{connection:08x} fd=1/{fd} fd.state={state:x} updt=0 fd.tmask=0x1\n",
+            at + 2,
+            at + 4,
+        );
+        if asking {
+            let _ = write!(
+                out,
+                "  scb={:#x} flags=0x00020401 ioto=0s state=EST endp=APPCTX,{:#x},0x50000442 \
+                 sub=0 in=0 out={} rex=<NEVER> wex=<NEVER> rto=0s wto=<NEVER>\n    \
+                 iobuf.flags=0x00000000 .pipe=0 .buf=0@(nil)+0/0\n      app1={:#x} st0=12 \
+                 st1=4 applet=<MCLI> tid=0 nice=-64 calls=2 rate=0\n",
+                at + 5,
+                at + 6,
+                // The command goes on with ` -` behind its `on`.
+                read + 2,
+                at + 6,
+            );
+        } else {
+            let _ = write!(
+                out,
+                "  scb={:#x} flags=0x00000001 ioto=0s state=INI endp=NONE,(nil),0x00000050 sub=0 \
+                 in=0 out=0 rex=<NEVER> wex=<NEVER> rto=<NEVER> wto=<NEVER>\n    \
+                 iobuf.flags=0x00000000 .pipe=0 .buf=0@(nil)+0/0\n",
+                at + 5,
+            );
+        }
+        let wrote = if !asking && written > 0 { 0x4_0000 } else { 0 };
+        let (req, res_an) = match asking {
+            true => (0x848000_u32, 0x800_0000_u32),
+            false => (0, 0),
+        };
+        for (name, address, f, an) in [
+            ("req", at + 7, format!("{req:06x}"), 0x10000),
+            (
+                "res",
+                at + 8,
+                format!("{:08x}", 0x8000_0000_u32 | wrote),
+                res_an,
+            ),
+        ] {
+            let _ = write!(
+                out,
+                "  {name}={address:#x} (f=0x{f} an={an:#x} tofwd=0)\n      an_exp=<NEVER> \
+                 buf={:#x} data=(nil) o=0 p=0 i=0 size=0\n",
+                address + 8
+            );
+        }
+    }
+}
+
+/// `show fd` of the master: its `-S` sockets and its clients. The socket
+/// pairs to its workers and to the program which follows are not listed.
+fn descriptors(listening: &[i32], clients: &[Listed], out: &mut String) {
+    let start = |out: &mut String, fd: i32, handler: &str| {
+        let _ = write!(
+            out,
+            "  {fd:5} : st=0x000000(cl heopi W:sra R:sra) ref=0 gid=1 tmask=0x1 umask=0x0 \
+             prmsk=0x0 pwmsk=0x0 owner=0x0 gen=0 tkov=0 iocb=0x0({handler})"
+        );
+    };
+    let family = |ends: &Ends| match ends.local.0 {
+        Address::V4(_) => "ipv4",
+        Address::V6(_) => "ipv6",
+        _ => "unix",
+    };
+    let mut lines: Vec<(i32, Option<&Listed>)> = listening.iter().map(|&fd| (fd, None)).collect();
+    lines.extend(clients.iter().map(|client| (client.fd, Some(client))));
+    lines.sort_by_key(|&(fd, _)| fd);
+    for (fd, client) in lines {
+        let Some(ends) = socket_ends(fd) else {
+            continue;
+        };
+        let name = family(&ends);
+        let port = match name {
+            "unix" => String::new(),
+            _ => format!(" lport={}", ends.local.1),
+        };
+        match client {
+            None => {
+                start(out, fd, "sock_accept_iocb");
+                let _ = writeln!(out, " l.st=RDY fe=MASTER fam={name}{port}");
+            }
+            Some(client) => {
+                start(out, fd, "sock_conn_iocb");
+                let remote = match ends.peer {
+                    Some((_, port)) if name != "unix" => format!(" rport={port}"),
+                    _ => String::new(),
+                };
+                let _ = writeln!(
+                    out,
+                    " back=0 cflg=0x00000300 cerr=0 fam={name}{port}{remote} fe=MASTER mux=PASS \
+                     ctx={:#x} xprt=RAW",
+                    client.address
+                );
+            }
+        }
     }
 }
 

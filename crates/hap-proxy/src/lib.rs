@@ -40,7 +40,7 @@ pub mod command_line {
 }
 /// What `mcli-debug-mode on` gives a client of the master.
 pub mod debug_mode {
-    pub use crate::cli::master::{Master, Session, State, knows, marks_messages};
+    pub use crate::cli::master::{Listed, Listing, Master, Session, State, knows, marks_messages};
 }
 mod acme;
 mod errors;

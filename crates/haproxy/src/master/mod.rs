@@ -41,7 +41,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io::{self, Write};
-use std::os::fd::{IntoRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -56,6 +56,7 @@ use hap_net::{
     AcceptAction, AcceptError, AcceptOptions, BindOptions, Endpoint, InheritedFds, Listener,
     Receiver, bind_receiver,
 };
+use hap_proxy::debug_mode::{self, Listing};
 use nix::errno::Errno;
 use nix::sys::signal::{SigSet, SigmaskHow, Signal, kill, pthread_sigmask};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
@@ -384,15 +385,34 @@ pub struct Master {
     max_rewrite: usize,
     clients: Arc<Semaphore>,
     debug: debug::Debug,
+    /// The clients of the master CLI by their numbers, for `show sess` and
+    /// `show fd` with `mcli-debug-mode on`.
+    listed: RefCell<BTreeMap<u64, Rc<Seen>>>,
+    /// The number of the last client.
+    numbered: Cell<u64>,
+    /// The sockets of the `-S` lines.
+    listening: RefCell<Vec<std::os::fd::RawFd>>,
 }
 
-pub(super) struct Connected(Rc<Master>);
+pub(super) struct Connected(Rc<Master>, u64, Rc<Seen>);
 
 impl Drop for Connected {
     fn drop(&mut self) {
         self.0
             .connected
             .set(self.0.connected.get().saturating_sub(1));
+        self.0.listed.borrow_mut().remove(&self.1);
+    }
+}
+
+impl Connected {
+    /// The client's number.
+    pub(super) fn number(&self) -> u64 {
+        self.1
+    }
+
+    pub(super) fn seen(&self) -> &Seen {
+        &self.2
     }
 }
 
@@ -408,9 +428,47 @@ impl Master {
 
     /// A connection of the master CLI, which is there until the value is
     /// dropped.
-    pub(super) fn connect_client(master: &Rc<Master>) -> Connected {
+    pub(super) fn connect_client(master: &Rc<Master>, fd: i32, listener: u32) -> Connected {
         master.connected.set(master.connected.get() + 1);
-        Connected(master.clone())
+        let number = master.numbered.get() + 1;
+        master.numbered.set(number);
+        let accepted = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let seen = Rc::new(Seen {
+            number,
+            fd,
+            listener,
+            accepted: (accepted.as_secs(), accepted.subsec_micros()),
+            begun: Instant::now(),
+            read: Cell::new(0),
+            written: Cell::new(0),
+        });
+        // Only those of a `-S` line are listed.
+        if listener != 0 {
+            master.listed.borrow_mut().insert(number, seen.clone());
+        }
+        Connected(master.clone(), number, seen)
+    }
+
+    /// What `show sess` and `show fd` say of the master, `asker` being the
+    /// number of the client which asks.
+    pub(super) fn listing(&self, what: Listing, asker: u64, out: &mut Vec<u8>) {
+        let clients: Vec<debug_mode::Listed> = (self.listed.borrow().values())
+            .map(|seen| debug_mode::Listed {
+                number: seen.number,
+                address: Rc::as_ptr(seen).addr(),
+                fd: seen.fd,
+                listener: seen.listener,
+                accepted: seen.accepted,
+                age: seen.begun.elapsed().as_secs(),
+                read: seen.read.get(),
+                written: seen.written.get(),
+                asking: seen.number == asker,
+            })
+            .collect();
+        self.debug_state()
+            .list(what, &self.listening.borrow(), &clients, out);
     }
 
     pub(super) fn connected(&self) -> u32 {
@@ -495,6 +553,9 @@ impl Master {
         let master = Master {
             counted: Default::default(),
             connected: Cell::new(0),
+            listed: RefCell::default(),
+            numbered: Cell::new(0),
+            listening: RefCell::default(),
             program: program.rsplit('/').next().unwrap_or_default().to_owned(),
             diag: RefCell::new(std::mem::replace(diag, Diagnostics::captured().0)),
             procs: RefCell::new(std::mem::take(&mut start.procs)),
@@ -928,8 +989,12 @@ async fn run_loop(master: Rc<Master>, lines: Vec<BindLine>, listeners: Vec<Recei
             return 1;
         }
     };
-    for (line, receiver) in lines.iter().zip(listeners) {
-        spawn_local(accept(master.clone(), receiver, Source::Cli(line.level)));
+    for (at, (line, receiver)) in lines.iter().zip(listeners).enumerate() {
+        // C numbers the listeners of the `-S` lines from the last one on.
+        let id = u32::try_from(lines.len() - at).unwrap_or(0);
+        master.listening.borrow_mut().push(receiver.as_raw_fd());
+        let source = Source::Cli(line.level, id);
+        spawn_local(accept(master.clone(), receiver, source));
     }
     listen_ipc(&master);
     listen_reload(&master);
@@ -961,7 +1026,7 @@ async fn run_loop(master: Rc<Master>, lines: Vec<BindLine>, listeners: Vec<Recei
 /// What a listening socket of the master is for.
 enum Source {
     /// A `-S` line of the level.
-    Cli(AccessLevel),
+    Cli(AccessLevel, u32),
     /// The socket pair of a worker which is starting, until it is told to
     /// stop.
     Worker(Rc<Notify>),
@@ -985,8 +1050,12 @@ async fn accept(master: Rc<Master>, receiver: Receiver, source: Source) {
         reject_privileged_ports: master.reject_privileged_ports,
         ..AcceptOptions::default()
     };
+    let mut listener_id = 0;
     let (level, stop, preload): (_, _, &[u8]) = match source {
-        Source::Cli(level) => (level, Rc::new(Notify::new()), b""),
+        Source::Cli(level, id) => {
+            listener_id = id;
+            (level, Rc::new(Notify::new()), b"")
+        }
         Source::Worker(stop) => (AccessLevel::Admin, stop, b""),
         Source::Reload => (
             AccessLevel::Admin,
@@ -1017,7 +1086,7 @@ async fn accept(master: Rc<Master>, receiver: Receiver, source: Source) {
                 let master = master.clone();
                 let origin = Some(stop.clone());
                 spawn_local(async move {
-                    session::run(master, stream, level, origin, preload).await;
+                    session::run(master, stream, (level, listener_id), origin, preload).await;
                     drop(permit);
                 });
             }
@@ -1086,4 +1155,17 @@ fn listen_reload(master: &Rc<Master>) {
 /// C: restore_env: the entry `=value` has no name `setenv()` takes.
 fn refused(value: &[u8]) -> Vec<u8> {
     hap_core::msg!("setenv() fails for ''='{}': Invalid argument.", value)
+}
+
+/// A client of the master CLI, as `show sess` and `show fd` see it.
+pub(super) struct Seen {
+    number: u64,
+    fd: i32,
+    /// The `id` of the listener it came in on, 0 for one which is not listed.
+    listener: u32,
+    accepted: (u64, u32),
+    begun: Instant,
+    /// Bytes read from it and written to it.
+    pub(super) read: Cell<u64>,
+    pub(super) written: Cell<u64>,
 }

@@ -15,9 +15,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
 
-use super::Master;
 use super::applet::Applet;
 use super::request::{Session, Step};
+use super::{Connected, Master};
 
 const NO_TARGET: &[u8] = b"Can't connect to the target CLI!\n";
 
@@ -55,20 +55,22 @@ struct Client<S> {
     level: AccessLevel,
     /// Told when `_send_status` has arrived.
     origin: Option<Rc<Notify>>,
+    /// Its place among the clients, which ends with it.
+    connected: Connected,
 }
 
 /// Serves `stream`, to a socket of the level `level`, after `preload`.
 pub async fn run<S>(
     master: Rc<Master>,
     stream: S,
-    level: AccessLevel,
+    (level, listener): (AccessLevel, u32),
     origin: Option<Rc<Notify>>,
     preload: &[u8],
 ) where
     S: AsyncRead + AsyncWrite + AsFd + AsRawFd + Unpin,
 {
     master.count(1, 1);
-    let _connected = Master::connect_client(&master);
+    let connected = Master::connect_client(&master, stream.as_raw_fd(), listener);
     let mut client = Client {
         master,
         stream,
@@ -79,6 +81,7 @@ pub async fn run<S>(
         session: Session::new(level),
         level,
         origin,
+        connected,
     };
     client.early = ready(client.stream.as_fd(), PollFlags::POLLIN);
     // Every way out ends the connection, by dropping it.
@@ -142,6 +145,8 @@ where
                 PollFlags::from_bits_retain(nix::libc::POLLRDHUP),
             );
         self.buffer.extend_from_slice(&chunk[..read]);
+        let seen = self.connected.seen();
+        seen.read.set(seen.read.get() + read as u64);
         self.ended = read == 0;
         // Nothing new: what is there has been looked at.
         if self.ended { Err(Closed) } else { Ok(()) }
@@ -150,6 +155,8 @@ where
     async fn write(&mut self, data: &[u8]) -> Flow {
         if !data.is_empty() {
             self.stream.write_all(data).await?;
+            let seen = self.connected.seen();
+            seen.written.set(seen.written.get() + data.len() as u64);
         }
         Ok(())
     }
@@ -202,7 +209,8 @@ where
 
     fn target(&self, pid: i32) -> Option<Target> {
         if pid == 0 {
-            let applet = Applet::new(self.level, self.master.bufsize, self.master.max_payload);
+            let mut applet = Applet::new(self.level, self.master.bufsize, self.master.max_payload);
+            applet.asker = self.connected.number();
             return Some(Target::Master(Box::new(applet)));
         }
         let ipc = self.master.worker_ipc(pid)?;
