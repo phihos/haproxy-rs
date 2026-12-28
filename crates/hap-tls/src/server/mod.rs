@@ -361,6 +361,8 @@ pub enum Refusal {
     CertificateSignature,
     /// The security level refuses all the groups.
     Group,
+    /// It refuses all the suites.
+    NoCipher,
     /// There is no signature algorithm to ask a client's certificate with.
     Request,
 }
@@ -370,9 +372,11 @@ impl Refusal {
     pub fn alert(self) -> u8 {
         match self {
             Self::Name => 112,
-            Self::Signature | Self::SharedSignatures | Self::CertificateSignature | Self::Group => {
-                40
-            }
+            Self::Signature
+            | Self::SharedSignatures
+            | Self::CertificateSignature
+            | Self::Group
+            | Self::NoCipher => 40,
             Self::Version => 70,
             Self::SessionContext | Self::KeySize { .. } | Self::Request => 80,
         }
@@ -516,6 +520,26 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
     let provider = provider();
     let (mut tls13, mut tls12) = suite_numbers(spec);
     let selected = algorithms::groups(spec.groups.unwrap_or(b"DEFAULT")).unwrap_or_default();
+    // A version keeps its place when the level leaves it no suite: a client
+    // of it is told that none is shared.
+    let versions = [
+        (
+            spec.tls13,
+            &tls13,
+            &support::TLS13_SUITES[..],
+            &rustls::version::TLS13,
+        ),
+        (
+            spec.tls12,
+            &tls12,
+            &support::TLS12_SUITES[..],
+            &rustls::version::TLS12,
+        ),
+    ]
+    .into_iter()
+    .filter(|&(on, list, known, _)| on && !support::of(list.clone(), known).is_empty())
+    .map(|(.., version)| version)
+    .collect::<Vec<_>>();
     tls13.retain(|&id| support::suite_allowed(id, level));
     tls12.retain(|&id| support::suite_allowed(id, level));
     let tls13 = if spec.tls13 {
@@ -528,14 +552,6 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
     } else {
         Vec::new()
     };
-    let versions = [
-        (&tls13, &rustls::version::TLS13),
-        (&tls12, &rustls::version::TLS12),
-    ]
-    .into_iter()
-    .filter(|(list, _)| !list.is_empty())
-    .map(|(_, version)| version)
-    .collect::<Vec<_>>();
     let suites: Vec<_> = ids(&tls13)
         .into_iter()
         .chain(ids(&tls12))
@@ -578,7 +594,7 @@ fn context(spec: &ContextSpec, level: u8) -> Result<Context, BuildError> {
     if no_group {
         groups = tuples(0);
     }
-    if versions.is_empty() || suites.is_empty() || groups.is_empty() {
+    if versions.is_empty() || groups.is_empty() {
         return Err(BuildError::Selection);
     }
     let schemes = |list: Option<&[u8]>| -> Vec<SignatureScheme> {
@@ -1262,6 +1278,23 @@ impl Server {
             .any(|v| v.version == rustls::ProtocolVersion::TLSv1_2);
         if !tls13 && speaks_tls12 && (spoken || of_tls12) && !left {
             return Err(Refusal::Signature);
+        }
+        // The version is agreed first, whether or not it has a suite left.
+        let has = |v| context.versions.iter().any(|x| x.version == v);
+        let below13 = hello
+            .cipher_suites()
+            .iter()
+            // `TLS_EMPTY_RENEGOTIATION_INFO_SCSV` is no suite.
+            .any(|&s| !is_tls13_suite(u16::from(s)) && u16::from(s) != 0x00ff);
+        let version = if tls13 && has(rustls::ProtocolVersion::TLSv1_3) {
+            Some(true)
+        } else {
+            (below13 && has(rustls::ProtocolVersion::TLSv1_2)).then_some(false)
+        };
+        if !quic
+            && version.is_some_and(|v| !context.suites.iter().any(|s| s.tls13().is_some() == v))
+        {
+            return Err(Refusal::NoCipher);
         }
         if context.no_group {
             return Err(Refusal::Group);

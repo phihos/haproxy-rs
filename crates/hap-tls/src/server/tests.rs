@@ -275,6 +275,8 @@ fn a_line_is_built_and_refuses_what_rustls_cannot_do() {
         Server::new(spec(Some(b"AES128-SHA"), false)).err(),
         Some(BuildError::Selection)
     );
+    // The level leaves this one no suite, and the line still starts.
+    assert!(Server::new(spec(Some(b"ECDHE-ECDSA-AES128-CCM8"), false)).is_ok());
 
     // What `CertCache.set` may leave: a key with the certificate of another.
     let offered = [

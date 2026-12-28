@@ -226,6 +226,10 @@ fn failure(error: HandshakeError, offer: Offer, transport: &Transport) -> Failur
                 openssl(0x0A00_00C1, "no shared cipher")
             }),
         },
+        HandshakeError::Refused if offer.refusal == Some(Refusal::NoCipher) => Failure {
+            code: ErrorCode::SslHandshake,
+            detail: Some(openssl(0x0A00_00C1, "no shared cipher")),
+        },
         HandshakeError::Refused if offer.refusal == Some(Refusal::SessionContext) => Failure {
             code: ErrorCode::SslHandshake,
             detail: Some(openssl(0x0A00_0115, "session id context uninitialized")),
