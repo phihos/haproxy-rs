@@ -313,26 +313,55 @@ fn algorithm<'a>(from: &mut Der<'a>) -> Result<(String, Option<der::Value<'a>>),
     Ok((oid, parameters))
 }
 
-/// `PBKDF2PARAM` for a cipher with keys of `length` bytes.
-fn pbkdf2_params(value: &[u8], length: usize) -> Option<Kdf<'_>> {
-    let mut fields = fields(value).ok()?;
-    let salt = fields.any().ok()?;
-    let rounds = rounds(fields.expect(der::INTEGER).ok()?.content)?;
-    if let Some(given) = fields.optional(der::INTEGER).ok()?
-        && unsigned(given.content) != Some(length as u64)
-    {
-        return None;
-    }
-    let prf = if fields.is_empty() {
-        Prf::Sha1
-    } else {
-        Prf::of(&algorithm(&mut fields).ok()?.0)?
+// What OpenSSL says of a scheme it cannot follow (`p5_crpt2.c`, `evp_pbe.c`).
+macro_rules! evp {
+    ($code:literal, $reason:literal) => {
+        concat!("error:", $code, ":digital envelope routines::", $reason)
     };
-    fields.end().ok()?;
-    (salt.whole.first() == Some(&der::OCTET_STRING)).then_some(Kdf::Pbkdf2 {
+}
+const UNKNOWN_PBE: &str = evp!("03000079", "unknown pbe algorithm");
+const DECODE: &str = evp!("03000072", "decode error");
+const NO_KDF: &str = evp!("0300007C", "unsupported key derivation function");
+const NO_CIPHER: &str = evp!("0300006B", "unsupported cipher");
+const CIPHER_PARAMETER: &str = evp!("0300007A", "cipher parameter error");
+const KEY_LENGTH: &str = evp!("0300007B", "unsupported keylength");
+const NO_PRF: &str = evp!("0300007D", "unsupported prf");
+const SALT_TYPE: &str = evp!("0300007E", "unsupported salt type");
+const NEGATIVE: &str = "error:0780007D:common libcrypto routines::param unsigned integer negative \
+                        value unsupported";
+/// What is left: the decryption fails.
+const FINAL: &str = "error:11800074:PKCS12 routines::pkcs12 cipherfinal error";
+
+/// `PBKDF2PARAM` for a cipher with keys of `length` bytes.
+fn pbkdf2_params(value: &[u8], length: usize) -> Result<Kdf<'_>, &'static str> {
+    let decode = |_: DerError| DECODE;
+    let mut fields = fields(value).map_err(decode)?;
+    let salt = fields.any().map_err(decode)?;
+    let count = fields.expect(der::INTEGER).map_err(decode)?.content;
+    let given = fields.optional(der::INTEGER).map_err(decode)?;
+    let prf = if fields.is_empty() {
+        None
+    } else {
+        Some(algorithm(&mut fields).map_err(decode)?.0)
+    };
+    fields.end().map_err(decode)?;
+    if given.is_some_and(|g| unsigned(g.content) != Some(length as u64)) {
+        return Err(KEY_LENGTH);
+    }
+    let prf = match prf {
+        None => Prf::Sha1,
+        Some(named) => Prf::of(&named).ok_or(NO_PRF)?,
+    };
+    if salt.whole.first() != Some(&der::OCTET_STRING) {
+        return Err(SALT_TYPE);
+    }
+    if count.first().is_some_and(|&b| b >= 0x80) {
+        return Err(NEGATIVE);
+    }
+    Ok(Kdf::Pbkdf2 {
         prf,
         salt: salt.content,
-        rounds,
+        rounds: rounds(count).ok_or(FINAL)?,
     })
 }
 
@@ -352,53 +381,59 @@ fn scrypt_kdf(value: &[u8], length: usize) -> Option<Kdf<'_>> {
     Some(Kdf::Scrypt { salt, params })
 }
 
-/// What an `AlgorithmIdentifier` asks for; `None` for what OpenSSL fails at
-/// before a pass phrase matters.
-fn scheme<'a>(identifier: &'a [u8]) -> Option<Scheme<'a>> {
-    let (oid, parameters) = algorithm(&mut Der::new(identifier)).ok()?;
-    let parameters = parameters?.whole;
+/// What an `AlgorithmIdentifier` asks for, or what is said of one which
+/// OpenSSL cannot follow with any pass phrase.
+fn scheme<'a>(identifier: &'a [u8]) -> Result<Scheme<'a>, &'static str> {
+    let (oid, parameters) = algorithm(&mut Der::new(identifier)).map_err(|_| FINAL)?;
     if oid == PKCS12_3DES || oid == PKCS12_2DES {
-        let mut fields = fields(parameters).ok()?;
-        let salt = fields.expect(der::OCTET_STRING).ok()?.content;
-        let rounds = match fields.optional(der::INTEGER).ok()? {
-            Some(count) => rounds(count.content)?,
-            None => 1,
+        let pkcs12 = || {
+            let mut fields = fields(parameters?.whole).ok()?;
+            let salt = fields.expect(der::OCTET_STRING).ok()?.content;
+            let rounds = match fields.optional(der::INTEGER).ok()? {
+                Some(count) => rounds(count.content)?,
+                None => 1,
+            };
+            fields.end().ok()?;
+            let keys = if oid == PKCS12_2DES { 2 } else { 3 };
+            Some(Scheme {
+                kdf: Kdf::Pkcs12 { salt, rounds },
+                cipher: Cipher::triple_des(keys),
+                iv: None,
+            })
         };
-        fields.end().ok()?;
-        let keys = if oid == PKCS12_2DES { 2 } else { 3 };
-        return Some(Scheme {
-            kdf: Kdf::Pkcs12 { salt, rounds },
-            cipher: Cipher::triple_des(keys),
-            iv: None,
-        });
+        return pkcs12().ok_or(FINAL);
     }
     if oid != PBES2 {
-        return None;
+        return Err(UNKNOWN_PBE);
     }
-    let mut both = fields(parameters).ok()?;
-    let (kdf, kdf_parameters) = algorithm(&mut both).ok()?;
-    let (encryption, encryption_parameters) = algorithm(&mut both).ok()?;
-    both.end().ok()?;
-    let cipher = Cipher::named(encryption.as_bytes())?;
+    let decode = |_: DerError| DECODE;
+    let mut both = fields(parameters.ok_or(DECODE)?.whole).map_err(decode)?;
+    let (kdf, kdf_parameters) = algorithm(&mut both).map_err(decode)?;
+    let (encryption, encryption_parameters) = algorithm(&mut both).map_err(decode)?;
+    both.end().map_err(decode)?;
+    if kdf != PBKDF2 && kdf != SCRYPT {
+        return Err(NO_KDF);
+    }
+    let cipher = Cipher::named(encryption.as_bytes()).ok_or(NO_CIPHER)?;
     let iv = match encryption_parameters {
         _ if cipher.mode == Mode::Wrap => None,
         // Of no bytes for a mode without IV, or not there at all.
         None if cipher.iv_len() == 0 => None,
         Some(v) if v.whole.first() == Some(&der::OCTET_STRING) => {
             if v.content.len() != cipher.iv_len() {
-                return None;
+                return Err(CIPHER_PARAMETER);
             }
             Some(v.content)
         }
-        _ => return None,
+        _ => return Err(CIPHER_PARAMETER),
     };
-    let kdf_parameters = kdf_parameters?.whole;
-    let kdf = match kdf.as_str() {
-        PBKDF2 => pbkdf2_params(kdf_parameters, cipher.key_len())?,
-        SCRYPT => scrypt_kdf(kdf_parameters, cipher.key_len())?,
-        _ => return None,
+    let kdf_parameters = kdf_parameters.ok_or(DECODE)?.whole;
+    let kdf = if kdf == PBKDF2 {
+        pbkdf2_params(kdf_parameters, cipher.key_len())?
+    } else {
+        scrypt_kdf(kdf_parameters, cipher.key_len()).ok_or(FINAL)?
     };
-    Some(Scheme { kdf, cipher, iv })
+    Ok(Scheme { kdf, cipher, iv })
 }
 
 /// Decrypts an `EncryptedPrivateKeyInfo`.
@@ -444,12 +479,16 @@ pub(super) fn pkcs8(
         let Some(phrase) = phrases.next(attempt) else {
             break;
         };
-        match scheme.as_ref().and_then(|s| s.decrypt(&phrase, encrypted)) {
-            Some(plain) => match good(&plain) {
-                Ok(()) => return Ok(plain),
-                Err(why) => failure = why,
+        match &scheme {
+            Ok(scheme) => match scheme.decrypt(&phrase, encrypted) {
+                Some(plain) => match good(&plain) {
+                    Ok(()) => return Ok(plain),
+                    Err(why) => failure = why,
+                },
+                None => failure = KeyError::Cipher,
             },
-            None => failure = KeyError::Cipher,
+            Err(FINAL) => failure = KeyError::Cipher,
+            Err(said) => failure = KeyError::Scheme(said),
         }
     }
     Err(Error::Key(failure))
@@ -461,6 +500,14 @@ mod tests {
     use crate::pem::Reader;
 
     struct Secret(&'static str);
+
+    #[test]
+    fn a_scheme_which_cannot_be_followed_is_named() {
+        // SEQUENCE { OID 1.2.3, SEQUENCE {} }
+        let unknown = [0x30, 0x06, 0x06, 0x02, 0x2a, 0x03, 0x30, 0x00];
+        let said = super::scheme(&unknown).err();
+        assert_eq!(said, Some(super::UNKNOWN_PBE));
+    }
 
     impl PassPhrases for Secret {
         fn next(&mut self, attempt: usize) -> Option<Vec<u8>> {

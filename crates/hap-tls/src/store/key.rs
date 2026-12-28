@@ -30,6 +30,9 @@ pub enum KeyError {
     BadDecrypt,
     /// The pass phrase is wrong: of an `ENCRYPTED PRIVATE KEY`.
     Cipher,
+    /// An `ENCRYPTED PRIVATE KEY` whose encryption cannot be followed: what
+    /// is said of it.
+    Scheme(&'static str),
     /// An `ENCRYPTED PRIVATE KEY` which decrypts to no key.
     Decode,
     /// A block with a header that is not an encryption.
@@ -78,6 +81,7 @@ impl KeyError {
             Self::NoPassword => "error:04800068:PEM routines::bad password read",
             Self::BadDecrypt => "error:04800065:PEM routines::bad decrypt",
             Self::Cipher => "error:11800074:PKCS12 routines::pkcs12 cipherfinal error",
+            Self::Scheme(said) => said,
             Self::Decode => "error:11800065:PKCS12 routines::decode error",
             Self::NotProcType => "error:0480006B:PEM routines::not proc type",
             Self::Header(said) => said,
