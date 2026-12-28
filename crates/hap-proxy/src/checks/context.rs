@@ -44,6 +44,9 @@ pub struct CheckContext<'a> {
     pub server_tls: Option<ConnectionData>,
     /// Whether a connection has been made, for `bc_err`.
     pub connected: bool,
+    /// What `tcpcheck_agent_expect_reply()` of C says it does, as `file:line`
+    /// and message, for its trace lines.
+    pub agent_steps: Vec<(&'static str, &'static str)>,
     unique_id: Option<Vec<u8>>,
 }
 
@@ -67,6 +70,7 @@ impl<'a> CheckContext<'a> {
             received: Vec::new(),
             ended: false,
             server_tls: None,
+            agent_steps: Vec::new(),
             connected: false,
             unique_id: None,
         }

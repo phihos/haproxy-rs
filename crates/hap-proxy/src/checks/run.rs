@@ -962,6 +962,12 @@ impl<'a, R: Recorder> Run<'a, R> {
         });
         // The server has been removed, and what it took TLS with is gone:
         // nothing more is sent to it.
+        // A unix socket refuses at once, so no connection is ever awaited: C
+        // then has one which is up, or with TLS one in its handshake.
+        let local = matches!(
+            address,
+            Address::Unix(_) | Address::Abns(_) | Address::Abnsz(_)
+        );
         if tls && client.is_none() && proxy.servers.is_removed(self.ctx.server) {
             return Flow::Stop;
         }
@@ -1050,6 +1056,9 @@ impl<'a, R: Recorder> Run<'a, R> {
                         .map(ErrorCode::text),
                     errno,
                 };
+                if local {
+                    self.stage = if tls { Stage::Handshake } else { Stage::Up };
+                }
                 self.failed(fault, false);
                 return Flow::Stop;
             }
@@ -1797,6 +1806,11 @@ impl<'a, R: Recorder> Run<'a, R> {
             self.expect_lines(&eval, invalid, empty, last);
         } else {
             self.agent_line("src/tcpcheck.c:1371", "entering");
+        }
+        if custom {
+            for (at, message) in std::mem::take(&mut self.ctx.agent_steps) {
+                self.agent_line(at, message);
+            }
         }
         if let Some((status, message)) = &eval.report {
             self.record(*status, message);

@@ -339,6 +339,25 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
     health.lock().in_progress = false;
 }
 
+/// What `process_chk_conn()` says of a check which is due and may not run.
+fn paused_lines(shared: &Shared, server: (usize, usize), kind: Kind) {
+    let lines = [
+        (level::DEVELOPER, "src/check.c:1169", "entering"),
+        (
+            level::STATE,
+            "src/check.c:1308",
+            "health-check paused or disabled",
+        ),
+        (level::DEVELOPER, "src/check.c:1479", "leaving"),
+    ];
+    for (said, at, message) in lines {
+        let function = (said == level::DEVELOPER).then_some("process_chk_conn");
+        let how = (said, event::TASK_WAKE, at, function);
+        let agent = kind == Kind::Agent;
+        trace::outside(shared, server, agent, false, how, Stage::Sleeping, message);
+    }
+}
+
 /// `set_server_check_status()` of an external check, which has no other lines.
 fn external_line(shared: &Shared, server: (usize, usize), kind: Kind) {
     let how = (
@@ -457,6 +476,7 @@ async fn task(
             turn = Some(load::Turn::new(&shared, thread, permit));
         }
         if !health.lock().active() {
+            paused_lines(&shared, server, kind);
             let inter = Duration::from_millis(health.lock().inter.max(1).into());
             while due <= Instant::now() {
                 due += inter;

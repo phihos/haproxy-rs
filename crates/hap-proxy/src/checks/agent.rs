@@ -224,6 +224,11 @@ pub(super) fn reply(ctx: &mut CheckContext<'_>, last: bool) -> Eval {
 
     // The administrative state first, so that what follows meets it.
     if let Some(admin) = words.admin {
+        ctx.agent_steps.push(match admin {
+            Admin::Drain => ("src/tcpcheck.c:1503", "set server into DRAIN mode"),
+            Admin::Maint => ("src/tcpcheck.c:1507", "set server into MAINT mode"),
+            Admin::Ready => ("src/tcpcheck.c:1511", "set server into READY mode"),
+        });
         let changes = match admin {
             Admin::Ready => [Change::Drain(false), Change::Maint(false)],
             Admin::Drain => [Change::Drain(true), Change::Maint(false)],
@@ -234,6 +239,8 @@ pub(super) fn reply(ctx: &mut CheckContext<'_>, last: bool) -> Eval {
     }
     let mut warning = None;
     if let Some(text) = words.weight {
+        let said = ("src/tcpcheck.c:1520", "change server weight");
+        ctx.agent_steps.push(said);
         let initial = proxy.servers[ctx.server].settings.weight;
         match crate::cli::weight(text, initial) {
             Ok(weight)
@@ -249,6 +256,8 @@ pub(super) fn reply(ctx: &mut CheckContext<'_>, last: bool) -> Eval {
         }
     }
     if let Some(text) = words.max_conn {
+        let said = ("src/tcpcheck.c:1531", "change server maxconn");
+        ctx.agent_steps.push(said);
         match max_conn(text) {
             Ok(value) => {
                 let load = state.balancer.load();
@@ -261,6 +270,12 @@ pub(super) fn reply(ctx: &mut CheckContext<'_>, last: bool) -> Eval {
         }
     }
     let (status, text) = words.verdict(warning);
+    ctx.agent_steps.push(match () {
+        _ if words.health.is_some() => ("src/tcpcheck.c:1561", "update server health status"),
+        _ if words.unknown.is_some() => ("src/tcpcheck.c:1568", "agent reports an error"),
+        _ if warning.is_some() => ("src/tcpcheck.c:1576", "agent reports a warning"),
+        _ => ("src/tcpcheck.c:1581", "update server health status"),
+    });
     Eval::fail(status, text)
 }
 
