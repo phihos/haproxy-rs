@@ -1,5 +1,5 @@
 title = "CPU per request at several threads: what the threads share"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["stream-details", "resolvers-details"]
 touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/server/"]
