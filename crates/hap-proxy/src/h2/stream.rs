@@ -43,6 +43,9 @@ pub struct H2Client {
     tunnel: bool,
     /// A `CONNECT`, whose head is all of its request.
     connect: bool,
+    /// How much of the request waited when the client was last heard while
+    /// its time was watched, and when that was.
+    heard: Option<(usize, Instant)>,
     length: Option<u64>,
     received: u64,
     early: Early,
@@ -124,6 +127,7 @@ impl H2Client {
             sending,
             complete: head.message.eom(),
             tunnel: false,
+            heard: None,
             connect: head
                 .message
                 .request_line()
@@ -150,6 +154,7 @@ impl Client for H2Client {
             complete: &mut self.complete,
             tunnel: &mut self.tunnel,
             connect: self.connect,
+            heard: &mut self.heard,
             reserve: 0,
             length: self.length,
             received: &mut self.received,
@@ -217,6 +222,7 @@ pub struct H2Request<'a> {
     complete: &'a mut bool,
     tunnel: &'a mut bool,
     connect: bool,
+    heard: &'a mut Option<(usize, Instant)>,
     length: Option<u64>,
     received: &'a mut u64,
     early: &'a mut Early,
@@ -404,7 +410,9 @@ impl Request for H2Request<'_> {
             self.gone(None).await;
             return false;
         };
-        let (mut seen, mut heard) = (0, Instant::now());
+        // The time goes on where an earlier wait left it: a second attempt
+        // to connect does not give the client more.
+        let (mut seen, mut heard) = self.heard.unwrap_or_else(|| (0, Instant::now()));
         loop {
             let notify = {
                 let conn = self.link.borrow();
@@ -413,6 +421,7 @@ impl Request for H2Request<'_> {
                         if stream.rx.length != seen {
                             (seen, heard) = (stream.rx.length, Instant::now());
                         }
+                        *self.heard = Some((seen, heard));
                         let waits = !stream.flags.end_received
                             && stream.rx.length.saturating_add(used) < self.room;
                         (stream.readable.clone(), waits, stream.settled)
