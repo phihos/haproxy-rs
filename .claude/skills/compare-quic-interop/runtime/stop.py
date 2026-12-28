@@ -22,5 +22,5 @@ import sys
 extra = sys.argv[1] if len(sys.argv) > 1 else ""
 bind = sys.argv[2] if len(sys.argv) > 2 else ""
 for n in ("ref", "ours"):
-    res, logs = run([sig(f"{n}-srv.cfg")], names=(n,), extra=extra, bind=bind)
+    res, logs = run([sig(f"{common.W}/{n}-srv.cfg")], names=(n,), extra=extra, bind=bind)
     print(n, res[n][0].decode(), logs[n])
