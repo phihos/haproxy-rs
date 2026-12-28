@@ -654,8 +654,10 @@ async fn serve(shared: Arc<Shared>, mut session: Session, bind: usize, transport
             if next.h2 {
                 Box::pin(h2::run(shared, session, transport, received)).await;
             } else {
-                Box::pin(crate::quic::qmux::upgraded(shared, session, transport, received))
-                    .await;
+                Box::pin(crate::quic::qmux::upgraded(
+                    shared, session, transport, received,
+                ))
+                .await;
             }
             return;
         }
