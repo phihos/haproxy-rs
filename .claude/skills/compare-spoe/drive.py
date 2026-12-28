@@ -142,11 +142,12 @@ def normalise(line):
     return line
 
 
-def stats(path):
+def ask(path, command):
+    """What the stats socket answers: the steps `("cli", "show servers conn agents")`."""
     try:
         s = socket.socket(socket.AF_UNIX)
         s.connect(path)
-        s.sendall(b"show stat\n")
+        s.sendall(command.encode() + b"\n")
         got = b""
         while True:
             piece = s.recv(65536)
@@ -155,8 +156,14 @@ def stats(path):
             got += piece
         s.close()
     except OSError as e:
-        return ["stats: %s" % e]
-    rows = got.decode().split("\n")
+        return "stats: %s" % e
+    return got.decode()
+
+
+def stats(path):
+    rows = ask(path, "show stat").split("\n")
+    if rows[0].startswith("stats: "):
+        return rows[:1]
     names = rows[0].lstrip("# ").split(",")
     out = []
     for row in rows[1:]:
@@ -218,6 +225,8 @@ def run(binary, name, case):
                     client(fe, step[2], seen)
                 seen = [re.sub(r" after=\S+", "", line) for line in seen]
                 out.extend("%d times %s" % (seen.count(line), line) for line in sorted(set(seen)))
+            elif step[0] == "cli":
+                out.extend("cli " + normalise(line) for line in ask(os.path.join(root, "cli"), step[1]).split("\n") if line)
             elif step[0] == "reload":
                 proc.send_signal(signal.SIGUSR2)
                 time.sleep(0.4)

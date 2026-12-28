@@ -53,6 +53,9 @@ still there; run C twice before reading a difference as ours. A case which ends 
 - An exchange's stream runs the agents' backend's `tcp-request content`, `use-server`, stick and `tcp-response content`
   rules; `psess.`, `ptxn.`, `preq.` and `pres.` read the asking stream's variables, and storing in them does nothing.
 - What `spop_snd_buf` writes at once clears no idle time: no `spop_process` follows it.
+- The idle connections of all servers of a thread are purged by one task (`idle_conn_task`), which a server with a
+  shorter `pool-purge-delay` does not bring forward: `pool-purge-delay 100ms` on the agent's server waits for the 5 s of
+  the HTTP server which was used first. A step `("cli", "show servers conn agents")` shows when it happens.
 - A connection whose `max-reuse` is spent is closed when its last stream leaves, without a `DISCONNECT`.
 
 - An exchange is a stream of its own on the SPOP backend: it has its counters, queue, retries and `timeout server`,
