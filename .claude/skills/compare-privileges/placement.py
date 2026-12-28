@@ -100,7 +100,8 @@ def look(pid, ours, groups):
     for t in tasks:
         task = f"/proc/{pid}/task/{t}"
         name = Path(task, "comm").read_text().strip()
-        if named and not name.startswith("haproxy-"):
+        # `haproxy-wdt` is the watchdog, which C has not.
+        if named and (not name.startswith("haproxy-") or name == "haproxy-wdt"):
             continue
         seen.append(status(task, "Cpus_allowed_list"))
     if groups > 1:
