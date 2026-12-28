@@ -80,7 +80,10 @@ fn head(reader: &mut BufReader<TcpStream>) -> Option<(String, Vec<(String, Strin
 }
 
 fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    headers
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.as_str())
 }
 
 fn discard(reader: &mut BufReader<TcpStream>, mut left: u64) -> Option<()> {
@@ -137,8 +140,13 @@ fn origin(stream: TcpStream) -> Option<()> {
         let path = target.split('?').next()?;
         let size: usize = path.rsplit('/').next()?.parse().unwrap_or(64);
         let close = header(&headers, "connection").is_some_and(|v| v.eq_ignore_ascii_case("close"));
-        let kind = if path.contains("/html/") { "text/html" } else { "application/octet-stream" };
-        let mut answer = format!("HTTP/1.1 200 OK\r\nserver: train\r\ncontent-type: {kind}\r\n").into_bytes();
+        let kind = if path.contains("/html/") {
+            "text/html"
+        } else {
+            "application/octet-stream"
+        };
+        let mut answer =
+            format!("HTTP/1.1 200 OK\r\nserver: train\r\ncontent-type: {kind}\r\n").into_bytes();
         if path.contains("/s/") {
             answer.extend_from_slice(b"cache-control: max-age=60\r\netag: \"abc\"\r\n");
         }
@@ -207,18 +215,26 @@ struct Connection {
 }
 
 fn connect(port: u16) -> Result<Connection> {
-    let stream = TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("connect to {port}: {e}"))?;
+    let stream =
+        TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("connect to {port}: {e}"))?;
     stream.set_read_timeout(Some(Duration::from_secs(30))).ok();
     stream.set_write_timeout(Some(Duration::from_secs(30))).ok();
     stream.set_nodelay(true).ok();
     let out = stream.try_clone().map_err(|e| e.to_string())?;
-    Ok(Connection { reader: BufReader::with_capacity(32 << 10, stream), out })
+    Ok(Connection {
+        reader: BufReader::with_capacity(32 << 10, stream),
+        out,
+    })
 }
 
 fn request(case: &Case, n: usize, last: bool) -> Vec<u8> {
     let path = case.paths[n % case.paths.len()];
     let close = if last { "connection: close\r\n" } else { "" };
-    let mut r = format!("{} {path} HTTP/1.1\r\nhost: a.example\r\n{}{close}", case.method, case.headers).into_bytes();
+    let mut r = format!(
+        "{} {path} HTTP/1.1\r\nhost: a.example\r\n{}{close}",
+        case.method, case.headers
+    )
+    .into_bytes();
     if case.chunked_upload {
         r.extend_from_slice(b"transfer-encoding: chunked\r\n\r\n");
         for piece in text(case.upload).chunks(7000) {
@@ -239,13 +255,19 @@ fn request(case: &Case, n: usize, last: bool) -> Vec<u8> {
 /// The status of the next response, its body read and dropped.
 fn response(c: &mut Connection, method: &str) -> Result<u16> {
     loop {
-        let (first, headers) = head(&mut c.reader).ok_or("the connection ended before a response")?;
-        let status: u16 = first.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| format!("status line {first:?}"))?;
+        let (first, headers) =
+            head(&mut c.reader).ok_or("the connection ended before a response")?;
+        let status: u16 = first
+            .split(' ')
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| format!("status line {first:?}"))?;
         if status == 100 {
             continue;
         }
         if method != "HEAD" && status != 204 && status != 304 {
-            let framed = header(&headers, "content-length").is_some() || header(&headers, "transfer-encoding").is_some();
+            let framed = header(&headers, "content-length").is_some()
+                || header(&headers, "transfer-encoding").is_some();
             if framed {
                 body(&mut c.reader, &headers).ok_or("a response body ended early")?;
             } else {
@@ -273,7 +295,9 @@ fn run(case: &Case) -> Result<()> {
                             None => (connect(case.port)?, 0),
                         };
                         let last = served + 1 == case.per_connection;
-                        c.out.write_all(&request(case, n, last)).map_err(|e| format!("write: {e}"))?;
+                        c.out
+                            .write_all(&request(case, n, last))
+                            .map_err(|e| format!("write: {e}"))?;
                         let status = response(&mut c, case.method)?;
                         if !case.status.contains(&status) {
                             return Err(format!("status {status}, expected {:?}", case.status));
@@ -286,7 +310,9 @@ fn run(case: &Case) -> Result<()> {
             })
             .collect();
         for worker in workers {
-            worker.join().map_err(|_| "a client panicked".to_string())??;
+            worker
+                .join()
+                .map_err(|_| "a client panicked".to_string())??;
         }
         Ok::<(), String>(())
     })
@@ -327,10 +353,17 @@ impl Drop for Proxy {
 }
 
 impl Proxy {
-    fn start(haproxy: &Path, work: &Path, name: &'static str, config: &str, port: u16) -> Result<Proxy> {
+    fn start(
+        haproxy: &Path,
+        work: &Path,
+        name: &'static str,
+        config: &str,
+        port: u16,
+    ) -> Result<Proxy> {
         let file = work.join(format!("{name}.cfg"));
         std::fs::write(&file, config).map_err(|e| format!("{}: {e}", file.display()))?;
-        let log = std::fs::File::create(work.join(format!("{name}.err"))).map_err(|e| e.to_string())?;
+        let log =
+            std::fs::File::create(work.join(format!("{name}.err"))).map_err(|e| e.to_string())?;
         let child = Command::new(haproxy)
             .arg("-db")
             .arg("-f")
@@ -344,8 +377,11 @@ impl Proxy {
         let mut proxy = Proxy { name, child };
         let began = Instant::now();
         while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            if proxy.child.try_wait().map_err(|e| e.to_string())?.is_some() || began.elapsed() > Duration::from_secs(20) {
-                let said = std::fs::read_to_string(work.join(format!("{name}.err"))).unwrap_or_default();
+            if proxy.child.try_wait().map_err(|e| e.to_string())?.is_some()
+                || began.elapsed() > Duration::from_secs(20)
+            {
+                let said =
+                    std::fs::read_to_string(work.join(format!("{name}.err"))).unwrap_or_default();
                 return Err(format!("the {name} process does not start:\n{said}"));
             }
             thread::sleep(Duration::from_millis(20));
@@ -380,7 +416,10 @@ fn ports(count: usize) -> Result<Vec<u16>> {
     let mut held = Vec::new();
     let start = 20000 + (std::process::id() % 400) as u16 * 20;
     for port in (start..32000).chain(20000..start) {
-        if let (Ok(t), Ok(u)) = (TcpListener::bind(("127.0.0.1", port)), UdpSocket::bind(("127.0.0.1", port))) {
+        if let (Ok(t), Ok(u)) = (
+            TcpListener::bind(("127.0.0.1", port)),
+            UdpSocket::bind(("127.0.0.1", port)),
+        ) {
             found.push(port);
             held.push((t, u));
             if found.len() == count {
@@ -417,7 +456,17 @@ const DEFAULTS: &str = "defaults\n  mode http\n  timeout connect 5s\n  timeout c
 
 fn back_config(p: Ports, work: &Path) -> String {
     let w = work.display();
-    let Ports { origin, log, h1, h2c, tls, tls_rsa, quic, tcp, .. } = p;
+    let Ports {
+        origin,
+        log,
+        h1,
+        h2c,
+        tls,
+        tls_rsa,
+        quic,
+        tcp,
+        ..
+    } = p;
     format!(
         "global
   chroot /
@@ -493,16 +542,46 @@ listen t
 
 fn front_config(p: Ports, work: &Path) -> String {
     let _ = work;
-    let Ports { h2c, tls, tls_rsa, quic, .. } = p;
+    let Ports {
+        h2c,
+        tls,
+        tls_rsa,
+        quic,
+        ..
+    } = p;
     let tls_server = "ssl verify none sni str(a.example)";
     let quic_server = format!("server s quic4@127.0.0.1:{quic} {tls_server} alpn h3");
     let ways: [(u16, &str, String); 8] = [
-        (p.to_h2c, "safe", format!("server s 127.0.0.1:{h2c} proto h2")),
-        (p.to_tls1, "safe", format!("server s 127.0.0.1:{tls} {tls_server} alpn http/1.1")),
-        (p.to_tls2, "safe", format!("server s 127.0.0.1:{tls} {tls_server} alpn h2")),
-        (p.to_tls_full, "never", format!("server s 127.0.0.1:{tls} {tls_server} no-ssl-reuse")),
-        (p.to_tls_resumed, "never", format!("server s 127.0.0.1:{tls} {tls_server}")),
-        (p.to_rsa, "never", format!("server s 127.0.0.1:{tls_rsa} {tls_server} no-ssl-reuse")),
+        (
+            p.to_h2c,
+            "safe",
+            format!("server s 127.0.0.1:{h2c} proto h2"),
+        ),
+        (
+            p.to_tls1,
+            "safe",
+            format!("server s 127.0.0.1:{tls} {tls_server} alpn http/1.1"),
+        ),
+        (
+            p.to_tls2,
+            "safe",
+            format!("server s 127.0.0.1:{tls} {tls_server} alpn h2"),
+        ),
+        (
+            p.to_tls_full,
+            "never",
+            format!("server s 127.0.0.1:{tls} {tls_server} no-ssl-reuse"),
+        ),
+        (
+            p.to_tls_resumed,
+            "never",
+            format!("server s 127.0.0.1:{tls} {tls_server}"),
+        ),
+        (
+            p.to_rsa,
+            "never",
+            format!("server s 127.0.0.1:{tls_rsa} {tls_server} no-ssl-reuse"),
+        ),
         (p.to_quic, "safe", quic_server.clone()),
         (p.to_quic_new, "never", quic_server),
     ];
@@ -510,7 +589,8 @@ fn front_config(p: Ports, work: &Path) -> String {
         "global\n  chroot /\n  nbthread 2\n  maxconn 2000\n  expose-experimental-directives\n{DEFAULTS}"
     );
     for (i, (port, reuse, server)) in ways.iter().enumerate() {
-        config += &format!("listen way{i}\n  bind 127.0.0.1:{port}\n  http-reuse {reuse}\n  {server}\n");
+        config +=
+            &format!("listen way{i}\n  bind 127.0.0.1:{port}\n  http-reuse {reuse}\n  {server}\n");
     }
     config
 }
@@ -523,42 +603,174 @@ fn cases(p: Ports) -> Vec<Case> {
     const LARGE: &[&str] = &["/n/200000", "/c/100000", "/n/1000000", "/n/30000"];
     const RULES: &[&str] = &["/n/100", "/deny/1", "/redirect", "/ret/1", "/x/100"];
     const GZIP: &str = "accept-encoding: gzip, deflate, br\r\n";
-    let c = |name, kind, port, requests| Case { name, kind, port, requests, ..CASE };
+    let c = |name, kind, port, requests| Case {
+        name,
+        kind,
+        port,
+        requests,
+        ..CASE
+    };
     let mut all = vec![
-        Case { paths: SMALL, connections: 32, ..c("h1 kept", "h1", p.h1, 60_000) },
-        Case { paths: SMALL, headers: BROWSER, ..c("h1 browser", "h1", p.h1, 30_000) },
-        Case { per_connection: 1, ..c("h1 closed", "h1", p.h1, 4_000) },
-        Case { paths: MIXED, per_connection: 20, ..c("h1 reconnect", "h1", p.h1, 8_000) },
-        Case { connections: 1, ..c("h1 alone", "h1", p.h1, 3_000) },
-        Case { method: "HEAD", ..c("h1 head", "h1", p.h1, 2_000) },
-        Case { paths: RULES, status: &[200, 403, 302], ..c("rules", "rules", p.h1, 6_000) },
-        Case { paths: LARGE, connections: 8, ..c("download", "large", p.h1, 800) },
-        Case { method: "POST", upload: 200, ..c("small upload", "h1", p.h1, 6_000) },
-        Case { method: "POST", upload: 300_000, connections: 8, ..c("upload", "large", p.h1, 300) },
-        Case { method: "POST", upload: 50_000, chunked_upload: true, connections: 8, ..c("chunked upload", "large", p.h1, 500) },
-        Case { paths: &["/html/n/8000", "/html/c/50000"], headers: GZIP, ..c("compression", "compression", p.h1, 2_000) },
-        Case { paths: &["/s/100", "/s/8000", "/s/30000"], ..c("cache", "cache", p.h1, 8_000) },
-        Case { paths: &["/lua/100", "/lua/service"], headers: BROWSER, ..c("lua", "lua", p.h1, 3_000) },
-        Case { paths: MIXED, headers: BROWSER, connections: 32, ..c("h2", "h2", p.to_h2c, 20_000) },
-        Case { paths: LARGE, connections: 8, ..c("h2 download", "h2", p.to_h2c, 400) },
-        Case { method: "POST", upload: 100_000, connections: 8, ..c("h2 upload", "h2", p.to_h2c, 300) },
-        Case { paths: MIXED, headers: BROWSER, ..c("tls h1", "tls", p.to_tls1, 15_000) },
-        Case { paths: MIXED, headers: BROWSER, ..c("tls h2", "tls", p.to_tls2, 15_000) },
-        Case { paths: LARGE, connections: 8, ..c("tls download", "tls", p.to_tls1, 600) },
-        Case { method: "POST", upload: 300_000, connections: 8, ..c("tls upload", "tls", p.to_tls1, 200) },
-        Case { paths: LARGE, connections: 8, ..c("tls h2 download", "tls", p.to_tls2, 300) },
-        Case { per_connection: 1, ..c("tls handshakes", "tls", p.to_tls_full, 600) },
-        Case { per_connection: 1, ..c("tls resumed", "tls", p.to_tls_resumed, 600) },
-        Case { per_connection: 1, ..c("tls rsa handshakes", "tls", p.to_rsa, 200) },
-        Case { paths: MIXED, headers: BROWSER, ..c("h3", "quic", p.to_quic, 10_000) },
-        Case { paths: LARGE, connections: 4, ..c("h3 download", "quic", p.to_quic, 200) },
-        Case { method: "POST", upload: 100_000, connections: 4, ..c("h3 upload", "quic", p.to_quic, 150) },
-        Case { per_connection: 1, connections: 8, ..c("quic handshakes", "quic", p.to_quic_new, 300) },
+        Case {
+            paths: SMALL,
+            connections: 32,
+            ..c("h1 kept", "h1", p.h1, 60_000)
+        },
+        Case {
+            paths: SMALL,
+            headers: BROWSER,
+            ..c("h1 browser", "h1", p.h1, 30_000)
+        },
+        Case {
+            per_connection: 1,
+            ..c("h1 closed", "h1", p.h1, 4_000)
+        },
+        Case {
+            paths: MIXED,
+            per_connection: 20,
+            ..c("h1 reconnect", "h1", p.h1, 8_000)
+        },
+        Case {
+            connections: 1,
+            ..c("h1 alone", "h1", p.h1, 3_000)
+        },
+        Case {
+            method: "HEAD",
+            ..c("h1 head", "h1", p.h1, 2_000)
+        },
+        Case {
+            paths: RULES,
+            status: &[200, 403, 302],
+            ..c("rules", "rules", p.h1, 6_000)
+        },
+        Case {
+            paths: LARGE,
+            connections: 8,
+            ..c("download", "large", p.h1, 800)
+        },
+        Case {
+            method: "POST",
+            upload: 200,
+            ..c("small upload", "h1", p.h1, 6_000)
+        },
+        Case {
+            method: "POST",
+            upload: 300_000,
+            connections: 8,
+            ..c("upload", "large", p.h1, 300)
+        },
+        Case {
+            method: "POST",
+            upload: 50_000,
+            chunked_upload: true,
+            connections: 8,
+            ..c("chunked upload", "large", p.h1, 500)
+        },
+        Case {
+            paths: &["/html/n/8000", "/html/c/50000"],
+            headers: GZIP,
+            ..c("compression", "compression", p.h1, 2_000)
+        },
+        Case {
+            paths: &["/s/100", "/s/8000", "/s/30000"],
+            ..c("cache", "cache", p.h1, 8_000)
+        },
+        Case {
+            paths: &["/lua/100", "/lua/service"],
+            headers: BROWSER,
+            ..c("lua", "lua", p.h1, 3_000)
+        },
+        Case {
+            paths: MIXED,
+            headers: BROWSER,
+            connections: 32,
+            ..c("h2", "h2", p.to_h2c, 20_000)
+        },
+        Case {
+            paths: LARGE,
+            connections: 8,
+            ..c("h2 download", "h2", p.to_h2c, 400)
+        },
+        Case {
+            method: "POST",
+            upload: 100_000,
+            connections: 8,
+            ..c("h2 upload", "h2", p.to_h2c, 300)
+        },
+        Case {
+            paths: MIXED,
+            headers: BROWSER,
+            ..c("tls h1", "tls", p.to_tls1, 15_000)
+        },
+        Case {
+            paths: MIXED,
+            headers: BROWSER,
+            ..c("tls h2", "tls", p.to_tls2, 15_000)
+        },
+        Case {
+            paths: LARGE,
+            connections: 8,
+            ..c("tls download", "tls", p.to_tls1, 600)
+        },
+        Case {
+            method: "POST",
+            upload: 300_000,
+            connections: 8,
+            ..c("tls upload", "tls", p.to_tls1, 200)
+        },
+        Case {
+            paths: LARGE,
+            connections: 8,
+            ..c("tls h2 download", "tls", p.to_tls2, 300)
+        },
+        Case {
+            per_connection: 1,
+            ..c("tls handshakes", "tls", p.to_tls_full, 600)
+        },
+        Case {
+            per_connection: 1,
+            ..c("tls resumed", "tls", p.to_tls_resumed, 600)
+        },
+        Case {
+            per_connection: 1,
+            ..c("tls rsa handshakes", "tls", p.to_rsa, 200)
+        },
+        Case {
+            paths: MIXED,
+            headers: BROWSER,
+            ..c("h3", "quic", p.to_quic, 10_000)
+        },
+        Case {
+            paths: LARGE,
+            connections: 4,
+            ..c("h3 download", "quic", p.to_quic, 200)
+        },
+        Case {
+            method: "POST",
+            upload: 100_000,
+            connections: 4,
+            ..c("h3 upload", "quic", p.to_quic, 150)
+        },
+        Case {
+            per_connection: 1,
+            connections: 8,
+            ..c("quic handshakes", "quic", p.to_quic_new, 300)
+        },
     ];
     // TCP mode carries HTTP to the origin here; the proxy does not look.
-    all.push(Case { paths: SMALL_TCP, ..c("tcp", "tcp", p.tcp, 10_000) });
-    all.push(Case { per_connection: 1, ..c("tcp closed", "tcp", p.tcp, 1_000) });
-    all.push(Case { paths: LARGE, connections: 8, ..c("tcp download", "tcp", p.tcp, 400) });
+    all.push(Case {
+        paths: SMALL_TCP,
+        ..c("tcp", "tcp", p.tcp, 10_000)
+    });
+    all.push(Case {
+        per_connection: 1,
+        ..c("tcp closed", "tcp", p.tcp, 1_000)
+    });
+    all.push(Case {
+        paths: LARGE,
+        connections: 8,
+        ..c("tcp download", "tcp", p.tcp, 400)
+    });
     all
 }
 
@@ -566,12 +778,26 @@ const SMALL_TCP: &[&str] = &["/n/100", "/n/1000", "/c/3000"];
 
 fn cli(work: &Path) -> Result<()> {
     for _ in 0..30 {
-        for command in ["show info", "show stat", "show table st", "show servers state", "show activity", "show sess", "show cache", "show pools"] {
-            let mut socket = UnixStream::connect(work.join("back.sock")).map_err(|e| format!("the stats socket: {e}"))?;
+        for command in [
+            "show info",
+            "show stat",
+            "show table st",
+            "show servers state",
+            "show activity",
+            "show sess",
+            "show cache",
+            "show pools",
+        ] {
+            let mut socket = UnixStream::connect(work.join("back.sock"))
+                .map_err(|e| format!("the stats socket: {e}"))?;
             socket.set_read_timeout(Some(Duration::from_secs(10))).ok();
-            socket.write_all(format!("{command}\n").as_bytes()).map_err(|e| e.to_string())?;
+            socket
+                .write_all(format!("{command}\n").as_bytes())
+                .map_err(|e| e.to_string())?;
             let mut answer = Vec::new();
-            socket.read_to_end(&mut answer).map_err(|e| format!("{command}: {e}"))?;
+            socket
+                .read_to_end(&mut answer)
+                .map_err(|e| format!("{command}: {e}"))?;
         }
     }
     Ok(())
@@ -580,18 +806,37 @@ fn cli(work: &Path) -> Result<()> {
 fn train(haproxy: &Path, work: &Path, skip: &HashSet<String>, scale: usize) -> Result<()> {
     let free = ports(17)?;
     let p = Ports {
-        origin: free[0], log: free[1], h1: free[2], h2c: free[3], tls: free[4], tls_rsa: free[5], quic: free[6], tcp: free[7],
-        to_h2c: free[8], to_tls1: free[9], to_tls2: free[10], to_tls_full: free[11], to_tls_resumed: free[12],
-        to_rsa: free[13], to_quic: free[14], to_quic_new: free[15],
+        origin: free[0],
+        log: free[1],
+        h1: free[2],
+        h2c: free[3],
+        tls: free[4],
+        tls_rsa: free[5],
+        quic: free[6],
+        tcp: free[7],
+        to_h2c: free[8],
+        to_tls1: free[9],
+        to_tls2: free[10],
+        to_tls_full: free[11],
+        to_tls_resumed: free[12],
+        to_rsa: free[13],
+        to_quic: free[14],
+        to_quic_new: free[15],
     };
-    let write = |name: &str, data: &str| std::fs::write(work.join(name), data).map_err(|e| format!("{name}: {e}"));
+    let write = |name: &str, data: &str| {
+        std::fs::write(work.join(name), data).map_err(|e| format!("{name}: {e}"))
+    };
     write("train.lua", LUA)?;
     write("hosts", "a.example\nb.example\n")?;
-    write("paths.map", "/n/ plain\n/s/ cached\n/html/ page\n/c/ chunked\n")?;
+    write(
+        "paths.map",
+        "/n/ plain\n/s/ cached\n/html/ page\n/c/ chunked\n",
+    )?;
     write("ec.pem", &EC_PEM.concat())?;
     write("rsa.pem", RSA_PEM)?;
 
-    let listener = TcpListener::bind(("127.0.0.1", p.origin)).map_err(|e| format!("origin: {e}"))?;
+    let listener =
+        TcpListener::bind(("127.0.0.1", p.origin)).map_err(|e| format!("origin: {e}"))?;
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             thread::spawn(move || origin(stream));
@@ -614,7 +859,12 @@ fn train(haproxy: &Path, work: &Path, skip: &HashSet<String>, scale: usize) -> R
         case.requests = (case.requests * scale / 100).max(case.connections);
         let began = Instant::now();
         run(&case)?;
-        eprintln!("  {:20} {:7} requests {:6.1}s", case.name, case.requests, began.elapsed().as_secs_f64());
+        eprintln!(
+            "  {:20} {:7} requests {:6.1}s",
+            case.name,
+            case.requests,
+            began.elapsed().as_secs_f64()
+        );
     }
     if !skip.contains("h1") {
         rough(p.h1)?;
@@ -633,7 +883,9 @@ fn main() {
     let (mut skip, mut scale) = (HashSet::new(), 100);
     while let Some(option) = args.next() {
         match (option.as_str(), args.next()) {
-            ("--skip", Some(kinds)) => skip.extend(kinds.split(',').filter(|k| !k.is_empty()).map(String::from)),
+            ("--skip", Some(kinds)) => {
+                skip.extend(kinds.split(',').filter(|k| !k.is_empty()).map(String::from))
+            }
             ("--scale", Some(n)) if n.parse::<usize>().is_ok() => scale = n.parse().unwrap_or(100),
             _ => {
                 eprintln!("train: unknown option {option}");
