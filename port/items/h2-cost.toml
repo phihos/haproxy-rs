@@ -1,0 +1,21 @@
+title = "HTTP/2: the slowest requests and the cost of a request against C"
+status = "ready"
+priority = 4
+depends_on = ["body-cuts", "release-pgo"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/h2/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/mux_h2.c"]
+vtc = []
+details = """
+Rule 5 of docs/ARCHITECTURE.md: latency, CPU and memory of C are the aim. In port/performance.jsonl HTTP/2 over TLS had p50 and p99 like C (0.91, 0.83) but p999 38.8 ms against
+10.3 with the profile-guided build of 28 December.
+1. Is that p999 real? Repeat it alone under quiet.sh, C and ours in turns, at 50 and 80 % of what C can do, five runs each, also over clear HTTP/2, with 1, 10 and 100 streams per
+   connection. If it is, find which requests are late and why (fairness between connections and streams, one connection holding the thread, the size of a read, the
+   order in which streams are served, timers) and mend it.
+2. Instructions and system calls of a request with a release build, `h2`, `h2ret` and `h2up` of icount.py against C (since 28 December icount.py counts copies as glibc makes
+   them: older figures for memcpy are wrong). Name the largest five causes in h2/ and hap-http/src/h2/ and remove them one by one: HPACK, frames, wakes between the
+   connection's task and its streams, maps of streams, allocations. An idle connection holds 7.8 kB (C 10.3): keep that.
+3. Uploads and downloads of 1 MB, processor time per GB against C, over TLS and clear.
+4. DATA frames keep the sizes C gives them: h2download_load.py, h2upload_load.py, cases_h2_random, and sample_runtime.py for http2, timeouts and http1-exchange.
+A gain under 1 % which makes the code harder to read is not worth it.
+"""

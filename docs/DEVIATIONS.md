@@ -138,3 +138,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - `tune.fd.tables per-thread-group` is accepted, but one table of descriptors is kept (`config-rest`).
 - Peers (`peers-last`): a lesson asked for in the middle of a burst of more than 400 messages can hold more of the entries of that burst than C's, which places what it learns 100 at a time.
 - `res.ver` in `tcp-response content` of an HTTP proxy is empty; C gives numbers which change from run to run, read from the inside of its message (`rhttp-details`).
+- `res.ver`, `resp_ver`, `req.ver` and `capture.res.ver` in a line built before there is a message, such as that of `log-steps accept`, are `-`; in C they are not defined there.

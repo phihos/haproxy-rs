@@ -1,0 +1,27 @@
+title = "The trace lines of peers, ssl and applets which are left, and a peer's session that is being connected"
+status = "ready"
+priority = 13
+depends_on = ["trace-services-rest"]
+touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/haterm/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/tls/", "crates/hap-proxy/src/server/tls.rs", "crates/hap-tls/src/server/", "crates/hap-net/src/", "crates/hap-proxy/src/cli/"]
+subsystems = []
+upstream = ["src/peers.c", "src/ssl_sock.c", "src/ssl_ocsp.c", "src/haterm.c", "src/applet.c", "src/check.c", "src/tcpcheck.c"]
+vtc = []
+details = """
+Finish this area: no further item is planned for it. Points in order; scripts are `traces.py` of compare-peers, compare-checks and compare-tls-handshakes and
+haterm_traces.py of compare-logs. A source which is off must cost nothing.
+1. Seen by a peer: `peer_session_forceshutdown` does nothing to a session in state CONNECT (peers.c 3500-3515, called at 3216, 3842, 3910), which then goes on
+   beside its successor; ours ends it (`shut_down` in peers/mod.rs; seen as an extra line 3516, case 305).
+2. Developer lines of peers: `peer_io_handler`, `peer_getline`, `peer_recv_msg` (2607-2671), `peer_send_teachmsgs`, `peer_send_msg`, "message sent", 3819 and 3835;
+   traces.py filters them out until they are there. The order of 3464 for a replaced session (after 3698/3702, before 1491). No "released" for an outgoing
+   session shut down while it connects (case 218).
+3. ssl: errors of OCSP stapling (ssl_ocsp.c 210, 215), early data (ssl_sock.c 6740-6752, 6952, 6983, 7737, 8019), the handshake of QUIC, the lines of ciphers, signature
+   algorithms and curves at level data, the search of a refused version, `subject=` of a server line with `crt`; recv, send, shutw, close and io_cb at developer
+   (7716 on, 7938 on, 8132, 8206, 8216, 8258: hap-net's tls.rs); "Too many SSL connections" of a frontend (6486: tcp/handshake.rs). traces.py case 321 was not looked at.
+   A server which closes during the handshake: whether 6888 "Want read" comes before 6938.
+4. haterm: C goes on to "connection timed out" (haterm.c:1647) while it drains after the response (seed 7000 case 7039, `?s=100&t=30&A=1&r=204` with part of a body);
+   more turns in ours before the timeout of a silent client (seed 8000 case 8058).
+5. Checks: with `tcp-check connect ssl` and an expect rule C wakes once more for the session ticket of the server (check.c 1060/1099, tcpcheck.c 2867-3049);
+   check.c 1293 and 1298 are reached by no case yet.
+6. applet: 577 "report EOS to SE" of a Lua TCP service, 562 "waiting for more room" of a slow reader of the CLI, the fast-forward lines of the statistics page (684, 720, 750),
+   which a client may see as other chunks (123906 bytes against 123865). Prometheus was not tried. Sessions of QUIC and of reversed connections were not compared.
+"""
