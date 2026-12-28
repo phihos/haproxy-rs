@@ -46,7 +46,7 @@ impl<R> Level<R> {
 }
 
 /// A packet in the datagram being built.
-struct Built<R> {
+pub(super) struct Built<R> {
     space: Space,
     packet: SentPacket<Carried<R>>,
     closes: bool,
@@ -68,6 +68,23 @@ enum Outcome<R> {
 }
 
 /// What one packet has room for and what goes in it.
+/// What building a datagram needs and the next one can use again.
+pub(super) struct Scratch<R> {
+    payload: Vec<u8>,
+    records: Vec<R>,
+    packets: Vec<Built<R>>,
+}
+
+impl<R> Default for Scratch<R> {
+    fn default() -> Self {
+        Self {
+            payload: Vec::new(),
+            records: Vec::new(),
+            packets: Vec::new(),
+        }
+    }
+}
+
 struct Payload<R> {
     room: usize,
     bytes: Vec<u8>,
@@ -252,7 +269,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
             }
             let end = may.map_or(self.mtu, |may| may.min(self.mtu)) as usize;
             let mut datagram = Vec::with_capacity(end);
-            let mut packets: Vec<Built<S::Record>> = Vec::new();
+            let mut packets = std::mem::take(&mut self.scratch.packets);
             let mut pad = false;
             let mut stop = false;
             let mut new_data = false;
@@ -285,9 +302,11 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 }
             }
             if !datagram.is_empty() {
-                self.sent(packets, &datagram, now);
+                self.sent(&mut packets, &datagram, now);
                 out.push(datagram);
             }
+            packets.clear();
+            self.scratch.packets = packets;
             if new_data {
                 budget = budget.saturating_sub(1);
             }
@@ -408,9 +427,13 @@ impl<S: Streams, H: Host> Connection<S, H> {
         if outgoing.frame_room(available) < 4 {
             return Outcome::Nothing;
         }
+        let room = outgoing.frame_room(available);
+        let mut bytes = std::mem::take(&mut self.scratch.payload);
+        bytes.clear();
+        bytes.reserve(room);
         let mut payload = Payload {
-            room: outgoing.frame_room(available),
-            bytes: Vec::with_capacity(outgoing.frame_room(available)),
+            room,
+            bytes,
             frames: Vec::new(),
             eliciting: false,
         };
@@ -499,6 +522,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 self.idle.task = self.idle.expire;
             }
         }
+        self.scratch.payload = payload.bytes;
         let carried = Carried {
             frames: payload.frames,
             probe: level.probe,
@@ -544,6 +568,8 @@ impl<S: Streams, H: Host> Connection<S, H> {
         payload: &mut Payload<S::Record>,
     ) -> (usize, bool) {
         let before = payload.frames.len();
+        let mut records = std::mem::take(&mut self.scratch.records);
+        records.clear();
         let mut kept = VecDeque::new();
         for frame in std::mem::take(&mut level.frames) {
             match frame {
@@ -556,11 +582,10 @@ impl<S: Streams, H: Host> Connection<S, H> {
                 }
                 Sent::Stream(record) => {
                     let had = payload.frames.len();
-                    let mut records = Vec::new();
                     let room = payload.left();
                     self.streams
                         .resend(&record, room, &mut payload.bytes, &mut records);
-                    payload.frames.extend(records.into_iter().map(Sent::Stream));
+                    payload.frames.extend(records.drain(..).map(Sent::Stream));
                     payload.eliciting |= payload.frames.len() > had;
                 }
                 Sent::Ping => {}
@@ -568,16 +593,14 @@ impl<S: Streams, H: Host> Connection<S, H> {
         }
         level.frames = kept;
         if lost {
-            let mut records = Vec::new();
             let room = payload.left();
             self.streams
                 .fill_lost(room, &mut payload.bytes, &mut records);
             payload.eliciting |= !records.is_empty();
-            payload.frames.extend(records.into_iter().map(Sent::Stream));
+            payload.frames.extend(records.drain(..).map(Sent::Stream));
         }
         let mut new = false;
         if new_data {
-            let mut records = Vec::new();
             let room = payload.left();
             // A client which gives a stream up before its handshake is over
             // says so only with 1-RTT keys, and what comes behind waits too.
@@ -595,8 +618,9 @@ impl<S: Streams, H: Host> Connection<S, H> {
             // Only stream data counts for the pacer.
             new = records.len() > ends;
             payload.eliciting |= !records.is_empty();
-            payload.frames.extend(records.into_iter().map(Sent::Stream));
+            payload.frames.extend(records.drain(..).map(Sent::Stream));
         }
+        self.scratch.records = records;
         (payload.frames.len() - before, new)
     }
 
@@ -657,7 +681,7 @@ impl<S: Streams, H: Host> Connection<S, H> {
     }
 
     /// The datagram with `packets` leaves.
-    fn sent(&mut self, mut packets: Vec<Built<S::Record>>, datagram: &[u8], now: Time) {
+    fn sent(&mut self, packets: &mut Vec<Built<S::Record>>, datagram: &[u8], now: Time) {
         // An Initial packet knows the Handshake packet behind it.
         let handshake = packets
             .iter()
@@ -667,12 +691,12 @@ impl<S: Streams, H: Host> Connection<S, H> {
         let mut closes = false;
         let mut client_handshake = false;
         let mut eliciting = false;
-        for built in &mut packets {
+        for built in &mut *packets {
             if built.space == Space::Initial {
                 built.packet.followed_by = handshake;
             }
         }
-        for built in packets {
+        for built in packets.drain(..) {
             self.counters.sent_packets += 1;
             closes |= built.closes;
             client_handshake |= self.side == Side::Client && built.space == Space::Handshake;
