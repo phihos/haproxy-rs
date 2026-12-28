@@ -140,6 +140,10 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
   `show startup-logs` for what was said.
 - A state file is applied after the scripts and before a filter's parse function: run the probe with one.
 
+- How many Lua sockets get through at a low `maxconn` is the descriptor limit: both refuse a descriptor numbered
+  from `maxsock` up, and ours raises that number by an allowance for its own descriptors (`extra` in
+  `startup.rs`), not all of which are open when the first sockets are, so more get through than in C.
+
 ## Start-up, CLI streams and CPU
 
 - What `register_init` sees differs from what a load sees: give the configuration a listener or a stats socket, run
