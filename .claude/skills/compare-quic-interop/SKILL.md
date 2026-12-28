@@ -169,6 +169,20 @@ order, losses as `RcvbufErrors` in `/proc/net/snmp`.
   it again with every request, which comes and goes with the layout of the heap. Large futures made it happen.
 - The kernel part is per datagram and much the same for both; `STRACE=1` shows whether we make more calls.
 
+## CPU and memory of a listener
+
+- `runtime/qcg.py BIN [N]`: instructions per request over real UDP (callgrind, the difference of two runs) split by crate,
+  also of the reference; `MODE=proxy SIZE=1000000 qcg.py BIN 40` for a download. Takes 20 s. One binary repeats to 0.5%;
+  builds of different sources move by a thousand or two from codegen units alone, so read the functions, not only the
+  total. Without `warn-blocked-traffic-after` callgrind's slowness made a stuck-thread report whose symbol table was
+  counted as 13k instructions a request.
+- `runtime/memory.py BIN... [N]` (`KIND=idle|stream`): resident memory of an idle connection, of one with a request which
+  is never answered.
+- `speed.py listener BIN 8 3000` with `CLOSE=1` is a resumed handshake a request, with `SRV=no-ssl-reuse` too a full one.
+- A `Notified` of `wake` kept pinned across turns of the connection's loop looks cheaper and is not: a second
+  `notify_one` then leaves a permit behind the enrolled waiter, and the loop takes an extra turn.
+- `quic/conn.rs` reads `crate::clock`, the time of the task's turn, not the runtime's clock.
+
 ## QMux (`proto qmux`: the same HTTP/3 over TCP)
 
 - `runtime/qmux.py`: a peer of one's own in a few lines, for hostile cases against either side.
