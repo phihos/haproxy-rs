@@ -490,7 +490,6 @@ impl Drop for Handle {
             let stream = conn.streams.remove(&self.id);
             self.abort.set(stream.as_ref().and_then(|s| s.abort));
             let ended = stream.is_none_or(|s| s.ended);
-            let mux = conn.quic.streams();
             if !conn.gone {
                 let close = if conn.hq {
                     super::super::hq::local_close
@@ -505,6 +504,10 @@ impl Drop for Handle {
                     } else {
                         LocalClose::Abort
                     };
+                    conn.trace_h3(self.id, |shared, about| {
+                        h3trace::local_close(shared, &about, why);
+                    });
+                    let mux = conn.quic.streams();
                     match close(why) {
                         LocalAction::Finish => {
                             mux.write(self.id, &[], true);
@@ -518,7 +521,10 @@ impl Drop for Handle {
                     }
                 }
                 if !ended && let LocalAction::StopReading(code) = close(LocalClose::Read) {
-                    mux.stop_sending(self.id, code.0);
+                    conn.trace_h3(self.id, |shared, about| {
+                        h3trace::local_close(shared, &about, LocalClose::Read);
+                    });
+                    conn.quic.streams().stop_sending(self.id, code.0);
                 }
             }
             conn.trace_h3(self.id, |shared, about| {
