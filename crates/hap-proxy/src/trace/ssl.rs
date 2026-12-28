@@ -13,6 +13,7 @@ pub(crate) const SOURCE: usize = source::SSL;
 
 /// `SSL_EV_CONN_*`
 pub(crate) mod event {
+    pub const NEW: u64 = 1;
     pub const ERR: u64 = 1 << 3;
     pub const VERIFY: u64 = 1 << 10;
     pub const HANDSHAKE: u64 = 1 << 9;
@@ -26,6 +27,26 @@ pub(crate) const HANDSHAKING: u32 = 0x0880_0300;
 pub(crate) const BROKEN: u32 = 0x0884_0300;
 pub(crate) const ERRED: u32 = 0x0010_0000;
 
+/// What the verbosities above `simple` say besides the connection.
+#[derive(Clone, Copy)]
+pub(crate) enum Detail<'a> {
+    None,
+    /// What `SSL_get_servername()` and its like answer for the handshake.
+    Session(&'a Session<'a>),
+    /// The name of the extension.
+    Name(&'a [u8]),
+    /// The name looked for and the file of the certificate taken.
+    Search(&'a [u8], Option<&'a [u8]>),
+}
+
+pub(crate) struct Session<'a> {
+    pub server_name: Option<&'a [u8]>,
+    pub alpn: &'a [u8],
+    pub version: &'a str,
+    pub cipher: &'a str,
+    pub subject: Option<&'a [u8]>,
+}
+
 /// The connection a line is about.
 #[derive(Clone, Copy)]
 pub(crate) struct Conn<'a> {
@@ -35,6 +56,7 @@ pub(crate) struct Conn<'a> {
     /// `conn->err_code` and what OpenSSL says, which the lines of an error
     /// print.
     pub error: Option<(ErrorCode, Option<(u32, &'a str)>)>,
+    pub detail: Detail<'a>,
 }
 
 /// Writes one line. Ask [`super::Tracer::on`] first.
@@ -68,6 +90,9 @@ pub(crate) fn line(
         if shown.verbosity == 2 || (shown.verbosity == 3 && events & event::ERR == 0) {
             return;
         }
+        if shown.verbosity > 3 {
+            detail(line, conn.detail);
+        }
         if let Some((code, openssl)) = conn.error {
             let _ = write!(
                 line,
@@ -96,4 +121,32 @@ pub(crate) fn step(
         None => level::STATE,
     };
     line(shared, (level, events, at, function), conn, message);
+}
+
+fn detail(line: &mut Vec<u8>, detail: Detail<'_>) {
+    let quoted = |line: &mut Vec<u8>, key: &[u8], value: &[u8]| {
+        line.extend_from_slice(key);
+        line.extend_from_slice(value);
+        line.push(b'"');
+    };
+    match detail {
+        Detail::None => {}
+        Detail::Session(s) => {
+            line.extend_from_slice(b" servername=");
+            line.extend_from_slice(s.server_name.unwrap_or(b"(null)"));
+            line.extend_from_slice(b" alpn=");
+            line.extend_from_slice(s.alpn);
+            let _ = write!(line, " tls_vers={} cipher={}", s.version, s.cipher);
+            if let Some(subject) = s.subject {
+                quoted(line, b" subject=\"", subject);
+            }
+        }
+        Detail::Name(name) => quoted(line, b" : servername=\"", name),
+        Detail::Search(name, file) => {
+            quoted(line, b" : servername=\"", name);
+            if let Some(file) = file {
+                quoted(line, b" crt=\"", file);
+            }
+        }
+    }
 }

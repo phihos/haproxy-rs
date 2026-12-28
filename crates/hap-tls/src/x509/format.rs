@@ -100,7 +100,7 @@ fn print_name(out: &mut Vec<u8>, name: &Name, style: &Style) -> bool {
 }
 
 /// `X509_NAME_oneline()`: `/C=FR/O=...` with what is not printable as `\xHH`.
-pub(crate) fn oneline(out: &mut Vec<u8>, name: &Name) {
+pub fn oneline(out: &mut Vec<u8>, name: &Name) {
     for attribute in &name.attributes {
         out.push(b'/');
         out.extend_from_slice(attribute.name().as_bytes());

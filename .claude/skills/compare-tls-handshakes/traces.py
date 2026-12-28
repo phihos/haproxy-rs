@@ -9,6 +9,7 @@ leaves at once or sends nonsense) and a level and verbosity. Compared are the
 lines of the levels error to state, the connection's address left out.
 """
 import concurrent.futures
+import os
 import random
 import re
 import shutil
@@ -17,6 +18,9 @@ import subprocess
 import sys
 import tempfile
 import time
+
+# `LEVELS=012345` compares the lines of data and developer too.
+LEVELS = os.environ.get("LEVELS", "0123")
 
 
 def case(seed):
@@ -27,8 +31,8 @@ def case(seed):
     client = rng.choice(["-servername a.test", "-servername a.test", "-noservername", "-servername zz.test",
                          "-tls1_2 -servername a.test", "-cert @cl -servername a.test",
                          "-cert @own -servername a.test", "leave", "nonsense"])
-    level = rng.choice(["error", "proto", "state", "state", "developer"])
-    verbosity = rng.choice(["clean", "clean", "simple", "minimal"])
+    level = rng.choice(["error", "proto", "state", "state", "data", "developer"])
+    verbosity = rng.choice(["clean", "clean", "simple", "minimal", "advanced", "complete"])
     return bind, key, client, level, verbosity
 
 
@@ -100,7 +104,7 @@ frontend fe
     for line in out.split("\n"):
         line = re.sub(r"^<\d+>", "", line)
         match = re.match(r"\[\d\d\|ssl\|(\d)\|", line)
-        if match and match[1] in "0123":
+        if match and match[1] in LEVELS:
             found.append(re.sub(r"conn=0x[0-9a-f]+", "conn=P", line))
     return found
 

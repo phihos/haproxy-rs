@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use crate::runtime::Shared;
 use crate::session::Session;
-use crate::trace::ssl::{self as trace, event};
+use crate::trace::ssl::{self as trace, Detail, event};
 
 /// Why a handshake ended the connection.
 #[derive(Debug)]
@@ -471,8 +471,17 @@ pub async fn accept(
         id,
         flags: trace::HANDSHAKING,
         error: None,
+        detail: Detail::None,
     };
     if traced {
+        let function = Some("ssl_sock_init");
+        for (at, flags, message) in [
+            ("src/ssl_sock.c:6443", 0, "entering"),
+            ("src/ssl_sock.c:6576", 0x0880_0000, "leaving"),
+        ] {
+            let conn = trace::Conn { flags, ..during };
+            trace::step(shared, conn, (event::NEW, at), function, message);
+        }
         let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
         trace::step(shared, during, at, Some("ssl_sock_handshake"), "entering");
     }
@@ -492,7 +501,7 @@ pub async fn accept(
             match server.choose_received(hello, name, received) {
                 Ok(found) => {
                     if traced {
-                        picked(shared, during, found.lookup);
+                        picked(shared, during, name, &found);
                     }
                     let choice = Choice {
                         config: found.config.clone(),
@@ -541,6 +550,21 @@ pub async fn accept(
             if let Some((ca, number)) = outcome.and_then(|o| Some((o.refused_ca?, o.result))) {
                 unverified(shared, during, failure.code, ca, number);
             }
+            // OpenSSL refuses a version once a certificate is chosen and
+            // before it has read the extensions.
+            let text = data.error_text.as_deref().unwrap_or_default();
+            let version = text.contains("0A000102");
+            let fallback = server.default_certificate().filter(|_| version);
+            let subject = subject(data.own.as_ref().or(fallback));
+            let mut of = session_of(&data, subject.as_deref());
+            // Nor is there a name after the callback has refused.
+            if version || text.contains("0A0000EA") {
+                of.server_name = None;
+            }
+            let during = trace::Conn {
+                detail: Detail::Session(&of),
+                ..during
+            };
             broke_off(shared, during, failure.code, data.error_text.as_deref());
         }
         session.tls = Some(Rc::new(data));
@@ -578,6 +602,13 @@ pub async fn accept(
         if let Some(outcome) = chosen.as_ref().map(|c| c.verification.outcome()) {
             ignored(shared, during, outcome);
         }
+        let data = session.tls.clone().unwrap_or_default();
+        let subject = subject(data.own.as_ref());
+        let of = session_of(&data, subject.as_deref());
+        let during = trace::Conn {
+            detail: Detail::Session(&of),
+            ..during
+        };
         let at = (event::HANDSHAKE, "src/ssl_sock.c:6972");
         trace::step(shared, during, at, None, "Successful SSL_do_handshake");
         let at = (event::HANDSHAKE, "src/ssl_sock.c:7007");
@@ -586,12 +617,34 @@ pub async fn accept(
     Ok(())
 }
 
+/// The subject of the certificate served, as `X509_NAME_oneline()` has it.
+fn subject(certificate: Option<&Arc<Certificate>>) -> Option<Vec<u8>> {
+    let own = certificate?;
+    let mut subject = Vec::new();
+    hap_tls::x509::oneline(&mut subject, &own.subject);
+    Some(subject)
+}
+
+fn session_of<'a>(data: &'a ConnectionData, subject: Option<&'a [u8]>) -> trace::Session<'a> {
+    trace::Session {
+        server_name: data.server_name.as_deref(),
+        alpn: data.alpn.as_deref().unwrap_or_default(),
+        version: data.version,
+        cipher: data.cipher_name(),
+        subject,
+    }
+}
+
 /// What the callback which chooses the certificate says first.
 fn extension(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
     let function = Some("ssl_sock_switchctx_cbk");
     let entering = (event::SWITCHCTX, "src/ssl_clienthello.c:171");
     trace::step(shared, conn, entering, function, "entering");
-    if name.is_some() {
+    if let Some(name) = name {
+        let conn = trace::Conn {
+            detail: Detail::Name(name),
+            ..conn
+        };
         let at = (event::SWITCHCTX, "src/ssl_clienthello.c:263");
         trace::step(shared, conn, at, None, "Server_name extension parsed");
     } else {
@@ -602,14 +655,24 @@ fn extension(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
 
 /// A turn of `ssl_sock_choose_sni_ctx()`, which has `found` a certificate or
 /// none.
-fn searched(shared: &Shared, conn: trace::Conn<'_>, found: Option<Lookup>) {
+fn searched(
+    shared: &Shared,
+    conn: trace::Conn<'_>,
+    name: &[u8],
+    found: Option<(Lookup, &[u8])>,
+) {
+    let name = name.to_ascii_lowercase();
+    let with = |file| trace::Conn {
+        detail: Detail::Search(&name, file),
+        ..conn
+    };
     let events = event::CHOOSE_SNI;
     let function = Some("ssl_sock_choose_sni_ctx");
     let entering = (events, "src/ssl_clienthello.c:47");
-    trace::step(shared, conn, entering, function, "entering");
+    trace::step(shared, with(None), entering, function, "entering");
     // C says which it falls back to before it has seen that there is none.
     let nothing = ("src/ssl_clienthello.c:124", "RSA node picked (fallback)");
-    let (at, message) = match found.map(|f| (f.kind, f.client)) {
+    let (at, message) = match found.map(|(f, _)| (f.kind, f.client)) {
         None => nothing,
         Some((Kind::Ecdsa, client)) if client.ecdsa => {
             ("src/ssl_clienthello.c:112", "ECDSA node picked")
@@ -624,7 +687,7 @@ fn searched(shared: &Shared, conn: trace::Conn<'_>, found: Option<Lookup>) {
         ),
         Some((Kind::Rsa, _)) => nothing,
     };
-    trace::step(shared, conn, (events, at), None, message);
+    trace::step(shared, with(found.map(|(_, file)| file)), (events, at), None, message);
     if found.is_some() {
         let leaving = (events, "src/ssl_clienthello.c:128");
         trace::step(shared, conn, leaving, function, "leaving");
@@ -635,13 +698,16 @@ fn searched(shared: &Shared, conn: trace::Conn<'_>, found: Option<Lookup>) {
 }
 
 /// The callback has found a certificate.
-fn picked(shared: &Shared, conn: trace::Conn<'_>, lookup: Lookup) {
+fn picked(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>, chosen: &Chosen) {
+    let lookup = chosen.lookup;
+    let mut name = name.unwrap_or_default();
     if lookup.unmatched {
-        searched(shared, conn, None);
+        searched(shared, conn, name, None);
+        name = b"";
         let at = (event::SWITCHCTX, "src/ssl_clienthello.c:524");
         trace::step(shared, conn, at, None, "Looking for matching default cert");
     }
-    searched(shared, conn, Some(lookup));
+    searched(shared, conn, name, Some((lookup, &chosen.name)));
     let leaving = (event::SWITCHCTX, "src/ssl_clienthello.c:566");
     let function = Some("ssl_sock_switchctx_cbk");
     trace::step(shared, conn, leaving, function, "leaving");
@@ -659,7 +725,8 @@ fn refused(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
         let at = (events, "src/ssl_clienthello.c:275");
         trace::step(shared, conn, at, None, message);
     } else {
-        searched(shared, conn, None);
+        let plain = trace::Conn { error: None, ..conn };
+        searched(shared, plain, name.unwrap_or_default(), None);
     }
     let at = (events, "src/ssl_clienthello.c:549");
     trace::step(shared, conn, at, None, "No suitable SSL context found");
