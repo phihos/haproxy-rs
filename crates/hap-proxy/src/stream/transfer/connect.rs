@@ -13,6 +13,7 @@ use crate::server::reuse::{self, Demand, Found};
 use crate::stream::client::{Client, Request, Response};
 use crate::stream::phases;
 use crate::stream::queue::{self, Refusal, Retry};
+use crate::stream::rarely::{Rare, rarely};
 use crate::stream::{Outcome, Stream};
 use crate::tcp::header;
 use hap_config::proxy::options::Flags;
@@ -107,11 +108,13 @@ pub(super) async fn obtain_server<C: Client>(
 
 /// The answer to a client whose time ran out while no server was at hand: the
 /// `400` of the request's analyser, which the log does not show.
-async fn abandon<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
-    count_arrived(stream, client).await;
-    let outcome = refuse(stream, client, 400).await;
-    stream.status = 0;
-    outcome
+fn abandon<'a, C: Client>(stream: &'a mut Stream<'_>, client: &'a mut C) -> Rare<'a, Outcome> {
+    rarely(async move {
+        count_arrived(stream, client).await;
+        let outcome = refuse(stream, client, 400).await;
+        stream.status = 0;
+        outcome
+    })
 }
 
 /// What of the body has come by the time the stream gives up counts as
@@ -321,7 +324,7 @@ pub(super) async fn connected<C: Client>(
         tokio::task::yield_now().await;
     }
     if backend.servers[server].settings.quic {
-        return Box::pin(connected_over_quic(stream, client, lease, tls, &options)).await;
+        return rarely(connected_over_quic(stream, client, lease, tls, &options)).await;
     }
     // HTTP/2 which `proto` asks for, with nothing to agree on first, can be
     // shared from here on.
@@ -527,7 +530,7 @@ pub(super) async fn connected<C: Client>(
     if qmux && let Some(lease) = single.take() {
         let limit = stream.timeouts.connect();
         let limit = limit.map(|limit| limit.saturating_sub(began.elapsed()));
-        return Box::pin(connected_over_qmux(stream, client, lease, transport, limit)).await;
+        return rarely(connected_over_qmux(stream, client, lease, transport, limit)).await;
     }
     let addresses = (stream.record.source_address, stream.record.server_address);
     let probe = transport.probe();
@@ -583,67 +586,71 @@ fn is_websocket(request: &Message) -> bool {
 }
 
 /// Retries, after a moment if the server has refused, or gives up.
-pub(super) async fn connect_failed<C: Client>(
-    stream: &mut Stream<'_>,
-    client: &mut C,
+pub(super) fn connect_failed<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
     failure: server::Failure,
-) -> Connected {
-    let failure = if failure == server::Failure::Aborted {
-        failure
-    } else {
-        match stream.connect_failed(failure) {
-            Retry::GiveUp(first) => first,
-            Retry::Again { delay, choose } => {
-                // The connection which failed is gone.
-                stream.server_conn = None;
-                let Some(delay) = delay else {
-                    return Connected::Again(choose);
-                };
-                let (limit, used) = (stream.timeouts.client(), stream.request.used());
-                let idle = {
-                    let (mut request, _) = client.split();
-                    tokio::select! {
-                        () = sleep(delay) => return Connected::Again(choose),
-                        idle = request.gone_or_idle(limit, used, false) => idle,
+) -> Rare<'a, Connected> {
+    rarely(async move {
+        let failure = if failure == server::Failure::Aborted {
+            failure
+        } else {
+            match stream.connect_failed(failure) {
+                Retry::GiveUp(first) => first,
+                Retry::Again { delay, choose } => {
+                    // The connection which failed is gone.
+                    stream.server_conn = None;
+                    let Some(delay) = delay else {
+                        return Connected::Again(choose);
+                    };
+                    let (limit, used) = (stream.timeouts.client(), stream.request.used());
+                    let idle = {
+                        let (mut request, _) = client.split();
+                        tokio::select! {
+                            () = sleep(delay) => return Connected::Again(choose),
+                            idle = request.gone_or_idle(limit, used, false) => idle,
+                        }
+                    };
+                    if idle {
+                        stream.end(b"cC");
+                        stream.both(|c| c.client_aborts += 1);
+                        return Connected::Ended(abandon(stream, client).await);
                     }
-                };
-                if idle {
-                    stream.end(b"cC");
-                    stream.both(|c| c.client_aborts += 1);
-                    return Connected::Ended(abandon(stream, client).await);
+                    server::Failure::Aborted
                 }
-                server::Failure::Aborted
             }
-        }
-    };
-    // A CONNECT ends with its head, so a client which leaves it is seen among
-    // what would go through the tunnel (`http_request_forward_body`).
-    let connect = stream
-        .request
-        .request_line()
-        .is_some_and(|line| line.method == Method::Connect);
-    let termination = match failure {
-        server::Failure::Timeout => b"sC",
-        server::Failure::Refused | server::Failure::Unreached | server::Failure::WrongName => b"SC",
-        server::Failure::Aborted if connect => b"CD",
-        server::Failure::Aborted => b"CC",
-        server::Failure::Internal => b"IC",
-    };
-    stream.end(termination);
-    count_arrived(stream, client).await;
-    Connected::Ended(if failure == server::Failure::Aborted {
-        Outcome::Close
-    } else if failure == server::Failure::Internal {
-        answer(stream, client, Local::Error(500)).await
-    } else if failure == server::Failure::Timeout && !stream.first {
-        // A request which may be sent again is not answered for a server
-        // which was too slow to reach (`TX_NOT_FIRST`), and to C that is
-        // every stream of HTTP/2.
-        stream.status = 503;
-        client.split().1.failed();
-        Outcome::Close
-    } else {
-        answer(stream, client, Local::Error(503)).await
+        };
+        // A CONNECT ends with its head, so a client which leaves it is seen among
+        // what would go through the tunnel (`http_request_forward_body`).
+        let connect = stream
+            .request
+            .request_line()
+            .is_some_and(|line| line.method == Method::Connect);
+        let termination = match failure {
+            server::Failure::Timeout => b"sC",
+            server::Failure::Refused | server::Failure::Unreached | server::Failure::WrongName => {
+                b"SC"
+            }
+            server::Failure::Aborted if connect => b"CD",
+            server::Failure::Aborted => b"CC",
+            server::Failure::Internal => b"IC",
+        };
+        stream.end(termination);
+        count_arrived(stream, client).await;
+        Connected::Ended(if failure == server::Failure::Aborted {
+            Outcome::Close
+        } else if failure == server::Failure::Internal {
+            answer(stream, client, Local::Error(500)).await
+        } else if failure == server::Failure::Timeout && !stream.first {
+            // A request which may be sent again is not answered for a server
+            // which was too slow to reach (`TX_NOT_FIRST`), and to C that is
+            // every stream of HTTP/2.
+            stream.status = 503;
+            client.split().1.failed();
+            Outcome::Close
+        } else {
+            answer(stream, client, Local::Error(503)).await
+        })
     })
 }
 

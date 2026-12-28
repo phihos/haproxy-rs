@@ -15,6 +15,7 @@ use crate::stream::client::{APPLICATION_KEEPS, Response, SendError};
 use crate::stream::count::Mux;
 use crate::stream::debug;
 use crate::stream::phases::{self, Intercept, ResponseRules};
+use crate::stream::rarely::{Rare, rarely};
 use crate::stream::turns;
 use crate::stream::upstream::{Captured, Source};
 use crate::tcp::content::{Look, ResponseContent};
@@ -26,6 +27,7 @@ use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 use std::cell::RefCell;
+use std::hint::cold_path;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -38,34 +40,36 @@ use super::{Progress, ResponseError, Stage, rest_of_chunk};
 
 /// Waits for what a filter of the response may be asked again for: the server's bytes or end, the request
 /// being through, or its time. True if the server's time has run out.
-async fn filter_wait(
-    source: &mut Source<'_>,
-    closed: &mut bool,
-    progress: &Progress,
+fn filter_wait<'a>(
+    source: &'a mut Source<'_>,
+    closed: &'a mut bool,
+    progress: &'a Progress,
     wake: Option<Instant>,
     (reads, due): (bool, Option<Instant>),
     poke: Option<Rc<Notify>>,
-) -> bool {
-    let turn = async {
-        match wake {
-            Some(at) => sleep_until(at).await,
-            None => std::future::pending().await,
+) -> Rare<'a, bool> {
+    rarely(async move {
+        let turn = async {
+            match wake {
+                Some(at) => sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        if reads {
+            source.read_at_most(usize::MAX);
         }
-    };
-    if reads {
-        source.read_at_most(usize::MAX);
-    }
-    tokio::select! {
-        read = source.fill_before(None, due), if reads => match read {
-            Ok(_) => {}
-            Err(ReadError::TimedOut) => return true,
-            Err(_) => *closed = true,
-        },
-        () = progress.changed.notified() => {}
-        () = turn => {}
-        () = crate::filters::poked(poke) => {}
-    }
-    false
+        tokio::select! {
+            read = source.fill_before(None, due), if reads => match read {
+                Ok(_) => {}
+                Err(ReadError::TimedOut) => return true,
+                Err(_) => *closed = true,
+            },
+            () = progress.changed.notified() => {}
+            () = turn => {}
+            () = crate::filters::poked(poke) => {}
+        }
+        false
+    })
 }
 
 /// Whether the response asks for an authentication which belongs to the
@@ -183,35 +187,37 @@ enum Behind {
 /// while the client's has its whole response with the head. The first bytes of the tunnel fail the
 /// client; returns how many came, none if the server had closed with its head. The wait is that of
 /// a tunnel: it ends with the client's time, and the server is blamed if its own is shorter.
-async fn behind_switch(
-    source: &mut Source<'_>,
+fn behind_switch<'a>(
+    source: &'a mut Source<'_>,
     (client, server): (Option<Duration>, Option<Duration>),
-) -> Result<usize, ResponseError<'static>> {
-    let blamed = server.filter(|server| client.is_none_or(|client| *server < client));
-    let due = client.or(server).map(|limit| crate::clock::now() + limit);
-    let mut first = true;
-    loop {
-        if source.buffered() > 0 {
-            return Ok(source.buffered());
-        }
-        let deadline = if first {
-            Some(crate::clock::now())
-        } else {
-            due
-        };
-        match source.fill_before(None, deadline).await {
-            Ok(_) => {}
-            Err(ReadError::TimedOut) if first => {}
-            Err(ReadError::TimedOut) if blamed.is_some() || client.is_none() => {
-                return Err(ResponseError::ServerTimeout);
+) -> Rare<'a, Result<usize, ResponseError<'static>>> {
+    rarely(async move {
+        let blamed = server.filter(|server| client.is_none_or(|client| *server < client));
+        let due = client.or(server).map(|limit| crate::clock::now() + limit);
+        let mut first = true;
+        loop {
+            if source.buffered() > 0 {
+                return Ok(source.buffered());
             }
-            Err(ReadError::TimedOut) => return Err(ResponseError::ClientTimeout(false)),
-            Err(_) if first => return Ok(0),
-            // One which closes later is left to the client's side.
-            Err(_) => std::future::pending().await,
+            let deadline = if first {
+                Some(crate::clock::now())
+            } else {
+                due
+            };
+            match source.fill_before(None, deadline).await {
+                Ok(_) => {}
+                Err(ReadError::TimedOut) if first => {}
+                Err(ReadError::TimedOut) if blamed.is_some() || client.is_none() => {
+                    return Err(ResponseError::ServerTimeout);
+                }
+                Err(ReadError::TimedOut) => return Err(ResponseError::ClientTimeout(false)),
+                Err(_) if first => return Ok(0),
+                // One which closes later is left to the client's side.
+                Err(_) => std::future::pending().await,
+            }
+            first = false;
         }
-        first = false;
-    }
+    })
 }
 
 /// The head alone out of `message`, which keeps what came behind it.
@@ -332,6 +338,7 @@ pub(super) async fn receive_response<'r>(
         if let Some(filters) = &filters
             && !started
         {
+            cold_path();
             // The request's variables are gone once a server is looked for.
             stream.enter_response_scope();
             match filters.start(Which::Response, stream) {
@@ -375,6 +382,7 @@ pub(super) async fn receive_response<'r>(
             _ => None,
         };
         if let (Some(filters), Some(bit)) = (&filters, due) {
+            cold_path();
             match filters.pre_analyze(bit, stream) {
                 Ok(Step::Done) if bit == ana::RES_INSPECT => inspected = true,
                 Ok(Step::Done) => {
@@ -460,6 +468,7 @@ pub(super) async fn receive_response<'r>(
             .saturating_sub(if portions == 0 { 0 } else { 8 });
         // C takes it whole, so what has arrived is gathered here.
         while lossy && !closed && !source.is_done() && (1..portion).contains(&source.buffered()) {
+            cold_path();
             drop(guard);
             yield_now().await;
             source.read_at_most(portion - source.buffered());
@@ -531,6 +540,7 @@ pub(super) async fn receive_response<'r>(
             stream.record.bytes_out += log::payload(&stream.response).saturating_sub(held);
         }
         if parsed.is_err() && unparsed != 0 {
+            cold_path();
             let mut data = rest_of_chunk(&mut stream.response, unparsed);
             if !data.is_empty() {
                 stream.record.bytes_out += log::payload(&data);
@@ -578,6 +588,7 @@ pub(super) async fn receive_response<'r>(
             && rules.lua.is_none()
             && !source.end_of_input(&mut stream.response)
         {
+            cold_path();
             return Err(ResponseError::ServerClosed);
         }
         while !head_done {
@@ -605,6 +616,7 @@ pub(super) async fn receive_response<'r>(
                 return Err(ResponseError::Invalid);
             }
             if status < 200 && (status == 100 || status >= 102) {
+                cold_path();
                 if let Some(filters) = &filters {
                     filters.reset(Direction::Response);
                 }
@@ -991,6 +1003,7 @@ pub(super) async fn receive_response<'r>(
                         }
                     }
                     if head_alone && message.status_line().is_some() {
+                        cold_path();
                         let mut head = take_head(&mut message);
                         drop(guard);
                         client.send(&mut head, 0, client_timeout).await?;
@@ -1134,6 +1147,7 @@ pub(super) async fn receive_response<'r>(
             continue;
         }
         if let Some(filters) = filters.as_ref().filter(|_| filter_waits) {
+            cold_path();
             if (parsed.consumed != 0 || asks_again) && source.has_more() {
                 rest_only = asks_again;
                 continue;
@@ -1175,6 +1189,7 @@ pub(super) async fn receive_response<'r>(
         }
         // A function waits: for the server's data or end, the client's end, its time or `timeout server`.
         if let Some(wake) = rules.lua.filter(|_| !rules.done) {
+            cold_path();
             if progress.client_left.get().is_some() {
                 woken = true;
                 continue;
@@ -1201,31 +1216,35 @@ pub(super) async fn receive_response<'r>(
             };
             let signal = stream.lua_signal.clone();
             drop(guard);
-            tokio::select! {
-                () = crate::lua::signalled(signal) => woken = true,
-                read = source.fill_before(None, due), if reads => match read {
-                    Ok(_) => {
-                        woken = true;
-                    }
-                    Err(ReadError::TimedOut) => {
-                        woken = true;
-                        late = true;
-                    }
-                    Err(_) => {
-                        closed = true;
-                        woken = true;
-                    }
-                },
-                () = progress.changed.notified() => {}
-                () = timer => woken = true,
-                () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => woken = true,
-            }
+            rarely(async {
+                tokio::select! {
+                    () = crate::lua::signalled(signal) => woken = true,
+                    read = source.fill_before(None, due), if reads => match read {
+                        Ok(_) => {
+                            woken = true;
+                        }
+                        Err(ReadError::TimedOut) => {
+                            woken = true;
+                            late = true;
+                        }
+                        Err(_) => {
+                            closed = true;
+                            woken = true;
+                        }
+                    },
+                    () = progress.changed.notified() => {}
+                    () = timer => woken = true,
+                    () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => woken = true,
+                }
+            })
+            .await;
             guard = cell.borrow_mut();
             stream = &mut guard;
             continue;
         }
         // What the client has not taken stays here, and behind it what else there is room for.
         if std::mem::take(&mut left_behind) {
+            cold_path();
             // Where an HTTP/1 server's data is under way, its multiplexer reads once more, and
             // then only flushes what it holds until the client has it all (C: CO_RFL_BUF_FLUSH).
             let flushes =
@@ -1239,19 +1258,22 @@ pub(super) async fn receive_response<'r>(
             let waiting = !progress.request_done.get();
             drop(guard);
             let done = source.is_done();
-            let read = tokio::select! {
-                biased;
-                writable = client.writable(client_timeout) => {
-                    writable.map_err(|error| match error {
-                        SendError::TimedOut => ResponseError::ClientTimeout(done),
-                        SendError::Gone if done => ResponseError::ClientGoneLast,
-                        error => error.into(),
-                    })?;
-                    None
-                }
-                read = source.fill_before(None, due), if reads => Some(read),
-                () = progress.changed.notified(), if waiting => None,
-            };
+            let read = rarely(async {
+                Ok::<_, ResponseError>(tokio::select! {
+                    biased;
+                    writable = client.writable(client_timeout) => {
+                        writable.map_err(|error| match error {
+                            SendError::TimedOut => ResponseError::ClientTimeout(done),
+                            SendError::Gone if done => ResponseError::ClientGoneLast,
+                            error => error.into(),
+                        })?;
+                        None
+                    }
+                    read = source.fill_before(None, due), if reads => Some(read),
+                    () = progress.changed.notified(), if waiting => None,
+                })
+            })
+            .await?;
             guard = cell.borrow_mut();
             stream = &mut guard;
             match read {
@@ -1307,12 +1329,18 @@ pub(super) async fn receive_response<'r>(
         .flatten();
         let mut timed_out = false;
         if let Some(((from, left), (to, room))) = spliced {
+            cold_path();
             let count = left.min(room);
-            let taken = parked!(tokio::select! {
-                biased;
-                taken = shared.splicing.take_before(&from, count, None, deadline) => Some(taken),
-                () = progress.changed.notified(), if waiting => None,
-            });
+            let taken = parked!(
+                rarely(async {
+                    tokio::select! {
+                        biased;
+                        taken = shared.splicing.take_before(&from, count, None, deadline) => Some(taken),
+                        () = progress.changed.notified(), if waiting => None,
+                    }
+                })
+                .await
+            );
             match taken {
                 None => continue,
                 Some(Some(Taken::Data(pipe))) => {
@@ -1333,7 +1361,8 @@ pub(super) async fn receive_response<'r>(
                         progress.client_took.set(Some(crate::clock::now()));
                     };
                     let done = source.is_done();
-                    let given = parked!(splicing::give(pipe, &to, || client_timeout, sent).await);
+                    let given =
+                        parked!(rarely(splicing::give(pipe, &to, || client_timeout, sent)).await);
                     given.map_err(|stuck| match stuck {
                         Stuck::TimedOut => ResponseError::ClientTimeout(done),
                         Stuck::Failed => ResponseError::ClientGone,
@@ -1400,6 +1429,7 @@ pub(super) async fn receive_response<'r>(
             }
             Some(Err(ReadError::Failed)) => return Err(ResponseError::ServerClosed),
             Some(Err(ReadError::Closed)) => {
+                cold_path();
                 if !head_done {
                     // A head cut short is a bad one.
                     if source.has_more() {

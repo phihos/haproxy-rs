@@ -5,6 +5,7 @@ use crate::log;
 use crate::server::millis;
 use crate::stream::client::{Client, Request, Response};
 use crate::stream::phases;
+use crate::stream::rarely::{Rare, rarely};
 use crate::stream::{Outcome, Stream};
 use hap_config::proxy::http_rules::Reply;
 use hap_http::message::Text;
@@ -126,50 +127,52 @@ pub(super) fn unsent(stream: &mut Stream<'_>, status: u16) {
 
 /// Sends a response of the proxy's own and ends the request
 /// (`http_reply_and_close`).
-pub(in crate::stream) async fn answer<C: Client>(
-    stream: &mut Stream<'_>,
-    client: &mut C,
-    local: Local<'_>,
-) -> Outcome {
-    let Some(mut message) = finished_message(stream, local) else {
-        return Outcome::Close;
-    };
-    if stream.termination[0] != b'-' {
-        client.split().1.failed();
-    }
-    if std::mem::take(&mut stream.challenged) {
-        stream.count_tracked(Event::HttpErr);
-    }
-    // An empty error file answers by closing, at once and whatever is left of
-    // the request (`http_reply_and_close`).
-    if stream.client_left || message.status_line().is_none() {
-        return Outcome::Close;
-    }
-    // C: `http_forward_proxy_resp()`: nothing of the payload goes to a `HEAD`.
-    if stream.request_method.as_ref().map(Text::as_slice) == Some(b"HEAD") {
-        skip_payload(&mut message);
-    }
-    client.notice_early().await;
-    let shared = stream.shared.clone();
-    let timeout = stream.timeouts.client();
-    let drains = client.drains();
-    {
-        let (mut request, mut response) = client.split();
-        stream.sent.res_out += log::payload(&message);
-        if response.send(&mut message, 0, timeout).await.is_err() {
+pub(in crate::stream) fn answer<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
+    local: Local<'a>,
+) -> Rare<'a, Outcome> {
+    rarely(async move {
+        let Some(mut message) = finished_message(stream, local) else {
+            return Outcome::Close;
+        };
+        if stream.termination[0] != b'-' {
+            client.split().1.failed();
+        }
+        if std::mem::take(&mut stream.challenged) {
+            stream.count_tracked(Event::HttpErr);
+        }
+        // An empty error file answers by closing, at once and whatever is left of
+        // the request (`http_reply_and_close`).
+        if stream.client_left || message.status_line().is_none() {
             return Outcome::Close;
         }
-        if drains {
-            stream.unread = !request.complete();
-        } else {
-            stream.record.bytes_in += arrived(&mut request, &shared).await;
+        // C: `http_forward_proxy_resp()`: nothing of the payload goes to a `HEAD`.
+        if stream.request_method.as_ref().map(Text::as_slice) == Some(b"HEAD") {
+            skip_payload(&mut message);
         }
-    }
-    if client.keeps_alive() {
-        Outcome::KeepAlive
-    } else {
-        Outcome::Close
-    }
+        client.notice_early().await;
+        let shared = stream.shared.clone();
+        let timeout = stream.timeouts.client();
+        let drains = client.drains();
+        {
+            let (mut request, mut response) = client.split();
+            stream.sent.res_out += log::payload(&message);
+            if response.send(&mut message, 0, timeout).await.is_err() {
+                return Outcome::Close;
+            }
+            if drains {
+                stream.unread = !request.complete();
+            } else {
+                stream.record.bytes_in += arrived(&mut request, &shared).await;
+            }
+        }
+        if client.keeps_alive() {
+            Outcome::KeepAlive
+        } else {
+            Outcome::Close
+        }
+    })
 }
 
 /// Drops the data blocks of a message (`htx_skip_msg_payload`).
@@ -190,24 +193,26 @@ fn skip_payload(message: &mut Message) {
 
 /// Answers a request which has failed with the error of `status`, after which the connection closes, once
 /// what is left of the request has come or been given up.
-pub(in crate::stream) async fn refuse<C: Client>(
-    stream: &mut Stream<'_>,
-    client: &mut C,
+pub(in crate::stream) fn refuse<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
     status: u16,
-) -> Outcome {
-    client.close_after();
-    if let Some(mut message) = finished_message(stream, Local::Error(status)) {
-        let timeout = millis(
-            stream.shared.proxies[stream.session.frontend]
-                .timeouts
-                .client,
-        );
-        let drains = client.drains();
-        let (request, mut response) = client.split();
-        stream.sent.res_out += log::payload(&message);
-        if response.send(&mut message, 0, timeout).await.is_ok() {
-            stream.unread = drains && !request.complete();
+) -> Rare<'a, Outcome> {
+    rarely(async move {
+        client.close_after();
+        if let Some(mut message) = finished_message(stream, Local::Error(status)) {
+            let timeout = millis(
+                stream.shared.proxies[stream.session.frontend]
+                    .timeouts
+                    .client,
+            );
+            let drains = client.drains();
+            let (request, mut response) = client.split();
+            stream.sent.res_out += log::payload(&message);
+            if response.send(&mut message, 0, timeout).await.is_ok() {
+                stream.unread = drains && !request.complete();
+            }
         }
-    }
-    Outcome::Close
+        Outcome::Close
+    })
 }

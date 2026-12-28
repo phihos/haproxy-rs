@@ -65,6 +65,39 @@ pub(crate) const INFO: u8 = 6;
 /// `MAX_SYSLOG_LEN`
 const DEFAULT_LENGTH: usize = 1024;
 
+/// The id of the process, which the system is asked for once: C keeps `pid` in
+/// a global. 0 until it is asked.
+static PID: AtomicU32 = AtomicU32::new(0);
+
+/// The process is a new one: a `fork()` has returned in the child.
+pub fn forked() {
+    PID.store(0, Ordering::Relaxed);
+}
+
+fn process_id() -> u32 {
+    match PID.load(Ordering::Relaxed) {
+        0 => {
+            let pid = std::process::id();
+            PID.store(pid, Ordering::Relaxed);
+            pid
+        }
+        pid => pid,
+    }
+}
+
+/// `number` in decimal, in `room`.
+fn decimal(mut number: u32, room: &mut [u8; 10]) -> &[u8] {
+    let mut at = room.len();
+    loop {
+        at -= 1;
+        room[at] = b'0' + (number % 10) as u8;
+        number /= 10;
+        if number == 0 {
+            return &room[at..];
+        }
+    }
+}
+
 /// Which of the lines that pass the level are sent (`sample`).
 #[derive(Debug, Default)]
 struct Turn {
@@ -532,11 +565,11 @@ impl Logs {
         local_time: fn(i64) -> LocalTime,
         event: Option<&mut Event<'_>>,
     ) {
-        let pid = std::process::id().to_string();
+        let mut room = [0; 10];
         let meta = Metadata {
             host: self.host.as_deref().unwrap_or_default(),
             tag: line.tag.unwrap_or(&self.tag),
-            pid: pid.as_bytes(),
+            pid: decimal(process_id(), &mut room),
             structured: trimmed_data(line.structured),
             ..Metadata::default()
         };

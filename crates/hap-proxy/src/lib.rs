@@ -56,6 +56,7 @@ mod log;
 mod lua;
 mod ocsp;
 mod peers;
+pub use log::forked as log_forked;
 use lua::StartedFilter;
 pub use lua::boot::PostInitError;
 pub use lua::{Mailers, mailers};

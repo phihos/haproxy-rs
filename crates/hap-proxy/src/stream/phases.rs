@@ -4,6 +4,7 @@
 //! http_process_tarpit, http_wait_for_msg_body, http_process_res_common,
 //! http_eval_after_res_rules; stream.c: process_switching_rules
 
+use crate::stream::rarely::{Rare, rarely};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -273,105 +274,117 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
 }
 
 /// The service takes over once the rules are done (`http_process_req_common`, `back_handle_st_req`).
-async fn service_ready<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
-    if stream.backend == stream.session.frontend {
-        stream.frontend(|c| c.intercepted += 1);
-    }
-    let timeout = stream.timeouts.client();
-    if let Err(intercept) = expect_continue(stream, client, timeout).await {
-        return answer(stream, client, intercept).await;
-    }
-    // Not an error: the response comes from the proxy.
-    stream.end(b"LR");
-    // No server is chosen for it.
-    stream.persist.assigned = true;
-    persistence::request_cookies(stream);
-    stick::request_rules(stream);
-    stream.count_service();
-    stream.record.request = stream.elapsed();
-    // A client which has left does not get as far as the service.
-    if !stream.client_left {
-        stream.record.queue = stream.record.request;
-        stream.record.connect = stream.record.request;
-    }
-    if !log::request_processed(stream) {
-        return answer(stream, client, Intercept::Error(500, *b"PR")).await;
-    }
-    if options::add_addresses(stream).is_err() {
-        stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
-        return answer(stream, client, Intercept::Error(500, *b"PR")).await;
-    }
-    analyse::forwarding(stream);
-    if let Err(intercept) = filtering::headers(stream, client).await {
-        return answer(stream, client, intercept).await;
-    }
-    let Some(service) = stream.service.take() else {
-        return Outcome::Close;
-    };
-    stream.publish_service(service.name());
-    super::service::run(stream, client, service).await
+fn service_ready<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
+) -> Rare<'a, Outcome> {
+    rarely(async move {
+        if stream.backend == stream.session.frontend {
+            stream.frontend(|c| c.intercepted += 1);
+        }
+        let timeout = stream.timeouts.client();
+        if let Err(intercept) = expect_continue(stream, client, timeout).await {
+            return answer(stream, client, intercept).await;
+        }
+        // Not an error: the response comes from the proxy.
+        stream.end(b"LR");
+        // No server is chosen for it.
+        stream.persist.assigned = true;
+        persistence::request_cookies(stream);
+        stick::request_rules(stream);
+        stream.count_service();
+        stream.record.request = stream.elapsed();
+        // A client which has left does not get as far as the service.
+        if !stream.client_left {
+            stream.record.queue = stream.record.request;
+            stream.record.connect = stream.record.request;
+        }
+        if !log::request_processed(stream) {
+            return answer(stream, client, Intercept::Error(500, *b"PR")).await;
+        }
+        if options::add_addresses(stream).is_err() {
+            stream.count_verdict(&Verdict::RewriteFailed, Phase::Request);
+            return answer(stream, client, Intercept::Error(500, *b"PR")).await;
+        }
+        analyse::forwarding(stream);
+        if let Err(intercept) = filtering::headers(stream, client).await {
+            return answer(stream, client, intercept).await;
+        }
+        let Some(service) = stream.service.take() else {
+            return Outcome::Close;
+        };
+        stream.publish_service(service.name());
+        super::service::run(stream, client, service).await
+    })
 }
 
-pub(super) async fn answer<C: Client>(
-    stream: &mut Stream<'_>,
-    client: &mut C,
-    intercept: Intercept<'_>,
-) -> Outcome {
-    // A rule which answers in place of a server ends the request there; one
-    // which drops it, or fails, does not (`request_ts`).
-    if let Intercept::Reply(_, [_, b'R']) | Intercept::Made(_, [_, b'R']) = intercept {
-        stream.record.request = stream.elapsed();
-    }
-    let (local, termination) = match intercept {
-        Intercept::Reply(reply, termination) => (Local::Reply(reply), termination),
-        Intercept::Made(message, termination) => (Local::Made(message), termination),
-        Intercept::Error(status, termination) => (Local::Error(status), termination),
-        Intercept::Tarpit(reply) => {
-            // Not before the end of the wait: a stream which is shut down
-            // meanwhile ends as any other.
-            let held = tarpit(stream, client).await;
-            stream.end(b"PT");
-            stream.record.queue = stream.elapsed();
-            if !held {
-                stream.status = 500;
+pub(super) fn answer<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
+    intercept: Intercept<'a>,
+) -> Rare<'a, Outcome> {
+    rarely(async move {
+        // A rule which answers in place of a server ends the request there; one
+        // which drops it, or fails, does not (`request_ts`).
+        if let Intercept::Reply(_, [_, b'R']) | Intercept::Made(_, [_, b'R']) = intercept {
+            stream.record.request = stream.elapsed();
+        }
+        let (local, termination) = match intercept {
+            Intercept::Reply(reply, termination) => (Local::Reply(reply), termination),
+            Intercept::Made(message, termination) => (Local::Made(message), termination),
+            Intercept::Error(status, termination) => (Local::Error(status), termination),
+            Intercept::Tarpit(reply) => {
+                // Not before the end of the wait: a stream which is shut down
+                // meanwhile ends as any other.
+                let held = tarpit(stream, client).await;
+                stream.end(b"PT");
+                stream.record.queue = stream.elapsed();
+                if !held {
+                    stream.status = 500;
+                    return Outcome::Close;
+                }
+                (Local::Reply(reply), *b"PT")
+            }
+            Intercept::Abort(termination) => {
+                // A stream of HTTP/2 or HTTP/3 has what came with its head.
+                if !client.drains() {
+                    transfer::count_arrived(stream, client).await;
+                }
+                stream.end(&termination);
                 return Outcome::Close;
             }
-            (Local::Reply(reply), *b"PT")
-        }
-        Intercept::Abort(termination) => {
-            // A stream of HTTP/2 or HTTP/3 has what came with its head.
-            if !client.drains() {
-                transfer::count_arrived(stream, client).await;
+            Intercept::Drop(ttl) => {
+                stream.end(b"PR");
+                return Outcome::Drop(ttl);
             }
-            stream.end(&termination);
-            return Outcome::Close;
-        }
-        Intercept::Drop(ttl) => {
-            stream.end(b"PR");
-            return Outcome::Drop(ttl);
-        }
-    };
-    stream.end(&termination);
-    transfer::answer(stream, client, local).await
+        };
+        stream.end(&termination);
+        transfer::answer(stream, client, local).await
+    })
 }
 
 /// The request of a stream whose frontend rules ended with `act.ABORT`: nothing chooses a backend, and what
 /// the frontend cannot serve itself is refused once the client has waited.
-async fn forward_abandoned<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
-    let shared = stream.shared.clone();
-    stream.assign_backend();
-    if !shared.proxies[stream.backend].servers.is_empty() {
-        return transfer::run(stream, client).await;
-    }
-    let timeout = stream.timeouts.client();
-    {
-        let (mut request, _) = client.split();
-        tokio::select! {
-            () = sleep(timeout.unwrap_or(FOREVER)) => {}
-            () = request.gone(None) => return Outcome::Close,
+fn forward_abandoned<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
+) -> Rare<'a, Outcome> {
+    rarely(async move {
+        let shared = stream.shared.clone();
+        stream.assign_backend();
+        if !shared.proxies[stream.backend].servers.is_empty() {
+            return transfer::run(stream, client).await;
         }
-    }
-    answer(stream, client, Intercept::Error(503, *b"PR")).await
+        let timeout = stream.timeouts.client();
+        {
+            let (mut request, _) = client.split();
+            tokio::select! {
+                () = sleep(timeout.unwrap_or(FOREVER)) => {}
+                () = request.gone(None) => return Outcome::Close,
+            }
+        }
+        answer(stream, client, Intercept::Error(503, *b"PR")).await
+    })
 }
 
 /// Holds a request for `timeout tarpit`. False if the client has left.
@@ -515,7 +528,7 @@ async fn buffer_request<'a, C: Client>(
         no_fail: false,
         large_buffer: false,
     };
-    body_of_request(stream, client, wait).await
+    rarely(body_of_request(stream, client, wait)).await
 }
 
 /// The analyser which waits for the request's body, and is known as that
@@ -586,7 +599,7 @@ async fn request_rules<'a, C: Client>(
     loop {
         match http_rules::run(sets, name, Phase::Request, stream, &mut at) {
             Verdict::Wait(Wait::Lua(wake)) => {
-                let woken = lua_wait(stream, client, wake, &mut client_deadline).await?;
+                let woken = rarely(lua_wait(stream, client, wake, &mut client_deadline)).await?;
                 let termination = match woken {
                     Woken::Turn => continue,
                     Woken::Gone => {
@@ -624,7 +637,7 @@ async fn request_rules<'a, C: Client>(
             }
             Verdict::Wait(wait) => {
                 let paused = matches!(wait, Wait::Pause(_));
-                hold_request(stream, client, wait).await?;
+                rarely(hold_request(stream, client, wait)).await?;
                 if paused || !stream.client_left {
                     stream.entities.resume();
                 }
@@ -746,7 +759,7 @@ async fn http_process<'a, C: Client>(
         && !stream.answered()
         && stats::wants(page, &stream.request)
     {
-        return stats_page(stream, client, proxy, page.clone()).await;
+        return rarely(stats_page(stream, client, proxy, page.clone())).await;
     }
     for rule in &proxy.redirects {
         if let Some(condition) = &rule.condition

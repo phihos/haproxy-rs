@@ -1,6 +1,7 @@
 //! The request side of a stream with filters before a server is connected to, and what ends both sides.
 //! C: http_ana.c and stream.c: the filter analysers among the others (`AN_REQ_FLT_*`, `AN_RES_FLT_END`)
 
+use crate::stream::rarely::rarely;
 use hap_http::message::{Block, Message};
 use hap_sample::Direction;
 use tokio::task::{spawn_local, yield_now};
@@ -75,15 +76,21 @@ pub(super) async fn pre_analyze<'a, C: Client>(
     client: &mut C,
     bit: u32,
 ) -> Result<(), Intercept<'a>> {
-    let mut deadline = None;
-    while let Some(filters) = stream.filters.clone() {
-        match filters.pre_analyze(bit, stream) {
-            Ok(Step::Done) => break,
-            Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
-            Err(failed) => return Err(request_failure(stream, failed, b'R')),
-        }
+    if stream.filters.is_none() {
+        return Ok(());
     }
-    Ok(())
+    rarely(async move {
+        let mut deadline = None;
+        while let Some(filters) = stream.filters.clone() {
+            match filters.pre_analyze(bit, stream) {
+                Ok(Step::Done) => break,
+                Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
+                Err(failed) => return Err(request_failure(stream, failed, b'R')),
+            }
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// The frontend's filters come with the stream, and see the request before anything else does
@@ -106,15 +113,21 @@ async fn analyse<'a, C: Client>(
     client: &mut C,
     which: Which,
 ) -> Result<(), Intercept<'a>> {
-    let mut deadline = None;
-    while let Some(filters) = stream.filters.clone() {
-        match filters.start(which, stream) {
-            Ok(Step::Done) => break,
-            Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
-            Err(failed) => return Err(request_failure(stream, failed, b'R')),
-        }
+    if stream.filters.is_none() {
+        return Ok(());
     }
-    Ok(())
+    rarely(async move {
+        let mut deadline = None;
+        while let Some(filters) = stream.filters.clone() {
+            match filters.start(which, stream) {
+                Ok(Step::Done) => break,
+                Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
+                Err(failed) => return Err(request_failure(stream, failed, b'R')),
+            }
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// The backend is chosen: its filters join and see the request (`flt_set_stream_backend`,
@@ -149,25 +162,28 @@ pub(super) async fn headers<'a, C: Client>(
     let Some(filters) = stream.filters.clone() else {
         return Ok(());
     };
-    filters.request_selected(&mut stream.request);
-    let mut deadline = None;
-    loop {
-        let Some(line) = stream.request.request_line() else {
-            return Ok(());
-        };
-        let facts = Facts {
-            method: line.method,
-            request_11: line.flags.has(hap_http::message::LineFlags::VER_11),
-            status: 0,
-            body_size: stream.body_sizes[0],
-            compressing: false,
-        };
-        match filters.headers(Direction::Request, facts, stream) {
-            Ok(Step::Done) => return Ok(()),
-            Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
-            Err(failed) => return Err(request_failure(stream, failed, b'R')),
+    rarely(async move {
+        filters.request_selected(&mut stream.request);
+        let mut deadline = None;
+        loop {
+            let Some(line) = stream.request.request_line() else {
+                return Ok(());
+            };
+            let facts = Facts {
+                method: line.method,
+                request_11: line.flags.has(hap_http::message::LineFlags::VER_11),
+                status: 0,
+                body_size: stream.body_sizes[0],
+                compressing: false,
+            };
+            match filters.headers(Direction::Request, facts, stream) {
+                Ok(Step::Done) => return Ok(()),
+                Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
+                Err(failed) => return Err(request_failure(stream, failed, b'R')),
+            }
         }
-    }
+    })
+    .await
 }
 
 /// Takes what the request has of its body through the filters, before a server is connected to
@@ -179,102 +195,105 @@ pub(super) async fn body<'a, C: Client>(
     let Some(filters) = stream.filters.clone() else {
         return Ok(());
     };
-    let mut message = std::mem::take(&mut stream.request);
-    let filtered = filters.payload(Direction::Request, &mut message, Some(stream), false);
-    match filtered {
-        Ok(Some(filtered)) => stream.request = filtered,
-        Ok(None) => stream.request = message,
-        Err(failed) => {
-            stream.request = message;
-            return Err(body_failure(stream, failed, b'R'));
-        }
-    }
-    // What has been passed on makes room, for which the filters are asked again.
-    let passed = log::payload(&stream.request) > 0;
-    // One which gives more than it takes has filled the room there is.
-    if passed
-        && filters.filters_data(Direction::Request)
-        && !filters.expands(Direction::Request)
-        && !client.split().0.complete()
-        && !filters.sent_end(Direction::Request)
-    {
-        // What has been forwarded no longer counts against `tune.maxrewrite`, so that much more of what has
-        // arrived goes in before they are asked (`channel_recv_limit`).
-        // C fills what the message leaves of its buffer (`channel_recv_max`).
-        let free = stream
-            .shared
-            .message_capacity()
-            .saturating_sub(stream.request.used());
-        let mut more = Message::new(free);
-        // A socket which was read in full says that there is more only once the poller has been asked.
-        if !client.split().0.complete() {
-            poller_asked().await;
-        }
-        loop {
-            let had = more.used();
-            let (mut request, _) = client.split();
-            if request.complete() {
-                break;
-            }
-            request.keep_free(0);
-            tokio::select! {
-                biased;
-                // A fault is met again by whoever waits for the rest.
-                _ = request.receive(&mut more, None) => {}
-                () = std::future::ready(()) => {}
-            }
-            if more.used() == had {
-                break;
+    rarely(async move {
+        let mut message = std::mem::take(&mut stream.request);
+        let filtered = filters.payload(Direction::Request, &mut message, Some(stream), false);
+        match filtered {
+            Ok(Some(filtered)) => stream.request = filtered,
+            Ok(None) => stream.request = message,
+            Err(failed) => {
+                stream.request = message;
+                return Err(body_failure(stream, failed, b'R'));
             }
         }
-        stream.record.bytes_in += log::payload(&more);
-        stream.body_sizes[0] = client.split().0.body_size();
-        // What came in is followed by one more look, at the wake which the writing of it makes.
-        let rounds = if more.is_empty() { 1 } else { 2 };
-        for _ in 0..rounds {
-            match filters.payload(Direction::Request, &mut more, Some(stream), false) {
-                Ok(Some(mut given)) => {
-                    while let Some(block) = given.pop_front() {
-                        // The message has its room: it held this a moment ago. Data joins the block
-                        // which is not written yet.
-                        match block {
-                            Block::Data(data) => {
-                                stream.request.push_data(&data, false);
-                            }
-                            block => {
-                                let _ = stream.request.push(block);
+        // What has been passed on makes room, for which the filters are asked again.
+        let passed = log::payload(&stream.request) > 0;
+        // One which gives more than it takes has filled the room there is.
+        if passed
+            && filters.filters_data(Direction::Request)
+            && !filters.expands(Direction::Request)
+            && !client.split().0.complete()
+            && !filters.sent_end(Direction::Request)
+        {
+            // What has been forwarded no longer counts against `tune.maxrewrite`, so that much more of what has
+            // arrived goes in before they are asked (`channel_recv_limit`).
+            // C fills what the message leaves of its buffer (`channel_recv_max`).
+            let free = stream
+                .shared
+                .message_capacity()
+                .saturating_sub(stream.request.used());
+            let mut more = Message::new(free);
+            // A socket which was read in full says that there is more only once the poller has been asked.
+            if !client.split().0.complete() {
+                poller_asked().await;
+            }
+            loop {
+                let had = more.used();
+                let (mut request, _) = client.split();
+                if request.complete() {
+                    break;
+                }
+                request.keep_free(0);
+                tokio::select! {
+                    biased;
+                    // A fault is met again by whoever waits for the rest.
+                    _ = request.receive(&mut more, None) => {}
+                    () = std::future::ready(()) => {}
+                }
+                if more.used() == had {
+                    break;
+                }
+            }
+            stream.record.bytes_in += log::payload(&more);
+            stream.body_sizes[0] = client.split().0.body_size();
+            // What came in is followed by one more look, at the wake which the writing of it makes.
+            let rounds = if more.is_empty() { 1 } else { 2 };
+            for _ in 0..rounds {
+                match filters.payload(Direction::Request, &mut more, Some(stream), false) {
+                    Ok(Some(mut given)) => {
+                        while let Some(block) = given.pop_front() {
+                            // The message has its room: it held this a moment ago. Data joins the block
+                            // which is not written yet.
+                            match block {
+                                Block::Data(data) => {
+                                    stream.request.push_data(&data, false);
+                                }
+                                block => {
+                                    let _ = stream.request.push(block);
+                                }
                             }
                         }
                     }
-                }
-                // None looks at the body any more: it goes on as it came.
-                Ok(None) => {
-                    while let Some(block) = more.pop_front() {
-                        let _ = stream.request.push(block);
+                    // None looks at the body any more: it goes on as it came.
+                    Ok(None) => {
+                        while let Some(block) = more.pop_front() {
+                            let _ = stream.request.push(block);
+                        }
+                        break;
                     }
-                    break;
-                }
-                // C has written what was passed on before this look (see `send_request`).
-                Err(failed) => {
-                    filters.fail_later(failed);
-                    return Ok(());
+                    // C has written what was passed on before this look (see `send_request`).
+                    Err(failed) => {
+                        filters.fail_later(failed);
+                        return Ok(());
+                    }
                 }
             }
+            // What this gave is written once the server is there, after which they are asked once more.
+            if !filters.moved(Direction::Request) {
+                filters.looked_again();
+            }
         }
-        // What this gave is written once the server is there, after which they are asked once more.
-        if !filters.moved(Direction::Request) {
-            filters.looked_again();
+        let mut deadline = None;
+        while filters.sent_end(Direction::Request) {
+            match filters.http_end(Direction::Request, stream) {
+                Ok(Step::Done) => break,
+                Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
+                Err(failed) => return Err(body_failure(stream, failed, b'H')),
+            }
         }
-    }
-    let mut deadline = None;
-    while filters.sent_end(Direction::Request) {
-        match filters.http_end(Direction::Request, stream) {
-            Ok(Step::Done) => break,
-            Ok(Step::Wait) => wait(stream, client, &mut deadline).await?,
-            Err(failed) => return Err(body_failure(stream, failed, b'H')),
-        }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
 /// A filter's failure over the body, which C has as a bad request (`return_bad_req`).

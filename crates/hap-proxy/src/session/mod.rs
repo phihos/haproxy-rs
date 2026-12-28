@@ -2,8 +2,10 @@
 //! other while it is kept alive.
 //! C: session.c, mux_h1.c: h1_process, h1_timeout_task
 
+use crate::stream::rarely::rarely;
 use std::cell::{Cell, RefCell};
 use std::future::{Future, poll_fn};
+use std::hint::cold_path;
 use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
@@ -881,6 +883,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                 Request::Head(message) => message,
                 Request::Gone => break,
                 Request::Preface => {
+                    cold_path();
                     let received = std::mem::take(&mut front.reader.buffer);
                     count_mux(shared, session, 2);
                     // The stream of the switch makes way, and as its HTTP/1
@@ -903,7 +906,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                     // The connection is HTTP/1's no longer.
                     transport.set_meter(None);
                     session.note(Stands::H2);
-                    Box::pin(h2::run(shared, session, transport, received)).await;
+                    rarely(h2::run(shared, session, transport, received)).await;
                     return;
                 }
                 Request::Refused {
@@ -911,6 +914,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                     termination,
                     received,
                 } => {
+                    cold_path();
                     let proxy = &shared.proxies[session.frontend];
                     let case = proxy
                         .options

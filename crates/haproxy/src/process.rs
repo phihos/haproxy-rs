@@ -441,7 +441,12 @@ pub fn fork() -> nix::Result<ForkResult> {
     let _ = io::stdout().flush();
     // SAFETY: the process has a single thread, so the child may go on as any
     // process.
-    unsafe { nix::unistd::fork() }
+    let forked = unsafe { nix::unistd::fork() };
+    if matches!(forked, Ok(ForkResult::Child)) {
+        // What a log line gives as the process's id is asked anew.
+        hap_proxy::log_forked();
+    }
+    forked
 }
 
 /// `apply_daemon_mode()`. Returns in the new daemon with its `Readiness`; the

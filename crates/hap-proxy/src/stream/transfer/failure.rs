@@ -8,6 +8,7 @@ use crate::filters::Failed;
 use crate::server;
 use crate::stream::client::{Client, Request, RequestError};
 use crate::stream::phases;
+use crate::stream::rarely::{Rare, rarely};
 use crate::stream::{Outcome, Stream};
 use hap_config::proxy::connections::RetryOn;
 use hap_http::h1::Parser;
@@ -91,77 +92,79 @@ pub(super) fn early_refused(stream: &Stream<'_>) -> bool {
 }
 
 /// Ends a stream whose response could not be had or finished.
-pub(super) async fn response_failed<C: Client>(
-    stream: &mut Stream<'_>,
-    client: &mut C,
-    progress: &Progress,
-    error: ResponseError<'_>,
-) -> Outcome {
-    let started = progress.head_sent.get();
-    let phase = if started { b'D' } else { b'H' };
-    // With `empty-response` C leaves it to the end of the stream, which has
-    // no status after an interim response: it logs 0.
-    if !started
-        && matches!(error, ResponseError::ServerClosed)
-        && progress.closed_with_interim.get()
-        && progress
-            .retry_on
-            .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
-    {
-        let (mut request, _) = client.split();
-        request.gone(None).await;
-        stream.close_without_status();
-        stream.end(b"SD");
-        return Outcome::Close;
-    }
-    // What the server has not taken it has not seen: the client may send it
-    // again (425), and no failure of the request is counted.
-    let early = matches!(error, ResponseError::ServerClosed) && early_refused(stream);
-    let (cause, local) = match error {
-        ResponseError::ServerClosed if early => (b'S', Some(Local::Error(425))),
-        ResponseError::ServerClosed => (b'S', Some(Local::Error(502))),
-        ResponseError::ServerTimeout => (b's', Some(Local::Error(504))),
-        ResponseError::Invalid | ResponseError::Truncated => (b'P', Some(Local::Error(502))),
-        ResponseError::Unwritable => (b'I', Some(Local::Error(500))),
-        ResponseError::Short => (b'C', None),
-        ResponseError::ClientGone => (b'C', None),
-        // Not retried after all.
-        ResponseError::Status => return Outcome::Close,
-        ResponseError::ClientGoneLast => {
-            stream.end(b"CL");
+pub(super) fn response_failed<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
+    progress: &'a Progress,
+    error: ResponseError<'a>,
+) -> Rare<'a, Outcome> {
+    rarely(async move {
+        let started = progress.head_sent.get();
+        let phase = if started { b'D' } else { b'H' };
+        // With `empty-response` C leaves it to the end of the stream, which has
+        // no status after an interim response: it logs 0.
+        if !started
+            && matches!(error, ResponseError::ServerClosed)
+            && progress.closed_with_interim.get()
+            && progress
+                .retry_on
+                .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
+        {
+            let (mut request, _) = client.split();
+            request.gone(None).await;
+            stream.close_without_status();
+            stream.end(b"SD");
             return Outcome::Close;
         }
-        ResponseError::ClientTimeout(last) => {
-            stream.end(&[b'c', if last { b'L' } else { phase }]);
-            return Outcome::Close;
-        }
-        ResponseError::Filter(failed, stage) => {
-            return filter_failed(stream, client, started, (failed, stage)).await;
-        }
-        ResponseError::Rule(intercept) => {
-            // Nothing can be said once the response is under way.
-            if started {
+        // What the server has not taken it has not seen: the client may send it
+        // again (425), and no failure of the request is counted.
+        let early = matches!(error, ResponseError::ServerClosed) && early_refused(stream);
+        let (cause, local) = match error {
+            ResponseError::ServerClosed if early => (b'S', Some(Local::Error(425))),
+            ResponseError::ServerClosed => (b'S', Some(Local::Error(502))),
+            ResponseError::ServerTimeout => (b's', Some(Local::Error(504))),
+            ResponseError::Invalid | ResponseError::Truncated => (b'P', Some(Local::Error(502))),
+            ResponseError::Unwritable => (b'I', Some(Local::Error(500))),
+            ResponseError::Short => (b'C', None),
+            ResponseError::ClientGone => (b'C', None),
+            // Not retried after all.
+            ResponseError::Status => return Outcome::Close,
+            ResponseError::ClientGoneLast => {
+                stream.end(b"CL");
                 return Outcome::Close;
             }
-            return phases::answer(stream, client, intercept).await;
+            ResponseError::ClientTimeout(last) => {
+                stream.end(&[b'c', if last { b'L' } else { phase }]);
+                return Outcome::Close;
+            }
+            ResponseError::Filter(failed, stage) => {
+                return filter_failed(stream, client, started, (failed, stage)).await;
+            }
+            ResponseError::Rule(intercept) => {
+                // Nothing can be said once the response is under way.
+                if started {
+                    return Outcome::Close;
+                }
+                return phases::answer(stream, client, intercept).await;
+            }
+        };
+        // The server's doing, before the head or inside the response
+        // (`stream_inc_http_fail_ctr`).
+        if matches!(cause, b'S' | b's' | b'P') && !early {
+            stream.count_tracked(Event::HttpFail);
         }
-    };
-    // The server's doing, before the head or inside the response
-    // (`stream_inc_http_fail_ctr`).
-    if matches!(cause, b'S' | b's' | b'P') && !early {
-        stream.count_tracked(Event::HttpFail);
-    }
-    // C: `http_response_forward_body` counts its own for backend and server;
-    // the frontend's goes by the termination state.
-    if [cause, phase] == *b"ID" && started {
-        stream.both(|c| c.internal_errors += 1);
-    }
-    stream.end(&[cause, phase]);
-    match local {
-        // Nothing can be said once the response is under way.
-        Some(local) if !started => answer(stream, client, local).await,
-        _ => Outcome::Close,
-    }
+        // C: `http_response_forward_body` counts its own for backend and server;
+        // the frontend's goes by the termination state.
+        if [cause, phase] == *b"ID" && started {
+            stream.both(|c| c.internal_errors += 1);
+        }
+        stream.end(&[cause, phase]);
+        match local {
+            // Nothing can be said once the response is under way.
+            Some(local) if !started => answer(stream, client, local).await,
+            _ => Outcome::Close,
+        }
+    })
 }
 
 /// Ends a stream a filter of the response has failed. What can still be said depends on how far the response
@@ -328,63 +331,65 @@ pub(super) fn end_of_upload(
 }
 
 /// Ends a stream whose request has stopped before the response was had.
-pub(super) async fn request_stopped<C: Client>(
-    stream: &mut Stream<'_>,
-    client: &mut C,
+pub(super) fn request_stopped<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
     server: Server,
-    parser: &Parser,
-    progress: &Progress,
+    parser: &'a Parser,
+    progress: &'a Progress,
     upload: Option<Result<(), UploadError>>,
-) -> Outcome {
-    match upload {
-        Some(Err(UploadError::Unwritable { short })) => {
-            server.close(true).await;
-            // The side which was written to is blamed (`SH`), or else the
-            // proxy itself (`IH`).
-            let (cause, status) = if short { (b'S', 502) } else { (b'I', 500) };
-            let started = progress.head_sent.get();
-            stream.end(&[cause, if started { b'D' } else { b'H' }]);
-            if started {
-                Outcome::Close
-            } else {
-                answer(stream, client, Local::Error(status)).await
+) -> Rare<'a, Outcome> {
+    rarely(async move {
+        match upload {
+            Some(Err(UploadError::Unwritable { short })) => {
+                server.close(true).await;
+                // The side which was written to is blamed (`SH`), or else the
+                // proxy itself (`IH`).
+                let (cause, status) = if short { (b'S', 502) } else { (b'I', 500) };
+                let started = progress.head_sent.get();
+                stream.end(&[cause, if started { b'D' } else { b'H' }]);
+                if started {
+                    Outcome::Close
+                } else {
+                    answer(stream, client, Local::Error(status)).await
+                }
             }
-        }
-        Some(Err(UploadError::NotWhole)) => {
-            server.close(true).await;
-            stream.end(b"PH");
-            answer(stream, client, Local::Error(400)).await
-        }
-        Some(Err(UploadError::Client(error))) => {
-            // A multiplexed stream knows that only the client's side is left
-            // once the whole response is in.
-            let last = match &server {
-                Server::H1 { .. } => parser.is_done(),
-                Server::H2(handle) => handle.complete(),
-            } && !client.drains();
-            // The server of a client which is late, or has sent what cannot
-            // be, is closed and not reset.
-            if matches!(error, RequestError::TimedOut | RequestError::Invalid(_)) {
-                server.close(false).await;
+            Some(Err(UploadError::NotWhole)) => {
+                server.close(true).await;
+                stream.end(b"PH");
+                answer(stream, client, Local::Error(400)).await
             }
-            request_failed(stream, client, progress, (error, last)).await
-        }
-        Some(Err(UploadError::ServerStalled)) => {
-            // A server which takes nothing has failed, as a stream of HTTP/2
-            // whose window stays shut has: the log shows its doing.
-            stream.end(match (&server, progress.head_sent.get()) {
-                (_, false) => b"SH",
-                (_, true) => b"sD",
-            });
-            if progress.head_sent.get() {
-                Outcome::Close
-            } else {
-                answer(stream, client, Local::Error(502)).await
+            Some(Err(UploadError::Client(error))) => {
+                // A multiplexed stream knows that only the client's side is left
+                // once the whole response is in.
+                let last = match &server {
+                    Server::H1 { .. } => parser.is_done(),
+                    Server::H2(handle) => handle.complete(),
+                } && !client.drains();
+                // The server of a client which is late, or has sent what cannot
+                // be, is closed and not reset.
+                if matches!(error, RequestError::TimedOut | RequestError::Invalid(_)) {
+                    server.close(false).await;
+                }
+                request_failed(stream, client, progress, (error, last)).await
             }
+            Some(Err(UploadError::ServerStalled)) => {
+                // A server which takes nothing has failed, as a stream of HTTP/2
+                // whose window stays shut has: the log shows its doing.
+                stream.end(match (&server, progress.head_sent.get()) {
+                    (_, false) => b"SH",
+                    (_, true) => b"sD",
+                });
+                if progress.head_sent.get() {
+                    Outcome::Close
+                } else {
+                    answer(stream, client, Local::Error(502)).await
+                }
+            }
+            Some(Err(UploadError::Filter(failed))) => {
+                request_filter_failed(stream, client, progress, failed).await
+            }
+            _ => Outcome::Close,
         }
-        Some(Err(UploadError::Filter(failed))) => {
-            request_filter_failed(stream, client, progress, failed).await
-        }
-        _ => Outcome::Close,
-    }
+    })
 }

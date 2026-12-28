@@ -84,6 +84,7 @@ use client::{Client, Request};
 pub(crate) use filtering::end as end_filters;
 use hap_sample::Measure;
 pub(crate) use phases::switching;
+pub(crate) mod rarely;
 pub(crate) use transfer::connect_options;
 
 /// Whether the client connection goes on after the stream.
@@ -725,7 +726,7 @@ impl<'a> Stream<'a> {
             let _watched = crate::watchdog::Stream::new();
             // A `mode haterm` frontend answers by itself: no analyser, no log.
             if me.shared.proxies[me.session.frontend].haterm {
-                return crate::haterm::serve(me, client).await;
+                return rarely::rarely(crate::haterm::serve(me, client)).await;
             }
             // An upgraded stream has been counted and announced already.
             if !me.upgraded {
@@ -791,7 +792,9 @@ impl<'a> Stream<'a> {
                 }
             };
             client.served_by(me.backend);
-            filtering::end(&mut me).await;
+            if me.filters.is_some() {
+                rarely::rarely(filtering::end(&mut me)).await;
+            }
             // What came for a tunnel which did not stand was still received.
             let early = client.split().0.early().min(me.request.free_data());
             me.record.bytes_in += early as u64;
@@ -819,14 +822,17 @@ impl<'a> Stream<'a> {
             let shared = me.shared.clone();
             let timeout = millis(shared.proxies[me.session.frontend].timeouts.client);
             drop(me);
-            if !transfer::drain_request(&mut client.split().0, &shared, timeout).await {
-                return Outcome::Close;
-            }
-            if transfer::client_has_left(client).await {
-                Outcome::Close
-            } else {
-                outcome
-            }
+            rarely::rarely(async move {
+                if !transfer::drain_request(&mut client.split().0, &shared, timeout).await {
+                    return Outcome::Close;
+                }
+                if transfer::client_has_left(client).await {
+                    Outcome::Close
+                } else {
+                    outcome
+                }
+            })
+            .await
         }
     }
 }

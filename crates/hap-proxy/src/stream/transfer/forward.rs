@@ -8,6 +8,7 @@ use crate::h1::{Exchange, response_options, server_modes, write_all};
 use crate::server::handle::Handle;
 use crate::stream::client::{Client, Request, RequestError, Response};
 use crate::stream::phases::Intercept;
+use crate::stream::rarely::rarely;
 use crate::stream::upstream::{Sink, Source};
 use crate::stream::{Outcome, Stream, options, tunnel};
 use hap_config::proxy::connections::RetryOn;
@@ -17,6 +18,7 @@ use hap_http::message::{LineFlags, Message};
 use hap_http::method::Method;
 use hap_net::ErrorCode;
 use std::cell::{Cell, RefCell};
+use std::hint::cold_path;
 use tokio::io::AsyncWriteExt;
 
 use super::connect::Upstream;
@@ -86,6 +88,7 @@ pub(super) async fn forward<C: Client>(
                     written
                 }
                 Err(head) => {
+                    cold_path();
                     // The server has what preceded the fault.
                     let timeout = stream.timeouts.server(&backend.timeouts);
                     let _ = write_all(writer, &head, timeout).await;
@@ -326,7 +329,7 @@ pub(super) async fn forward<C: Client>(
             Server::H2(handle) => tunnel::Server::H2(handle),
         };
         // Boxed: an upgrade is rare and a tunnel large.
-        return Some(Box::pin(tunnel::run(stream, client_request, client_response, end)).await);
+        return Some(rarely(tunnel::run(stream, client_request, client_response, end)).await);
     }
     drop((client_request, client_response));
     // A connection which closes short of a whole response is a failure of its
@@ -338,6 +341,7 @@ pub(super) async fn forward<C: Client>(
         stream.both(|c| c.failed_responses += 1);
     }
     if let Some(Err(error)) = &response_result {
+        cold_path();
         // Not FastCGI's, whose mux counts no error of its own.
         let multiplexed =
             matches!(&server, Server::H2(handle) if !matches!(**handle, Handle::Fcgi(_)));
@@ -346,6 +350,7 @@ pub(super) async fn forward<C: Client>(
     if let Some(Err(error)) = &response_result
         && sent_again(stream, error, &progress, attempts_left)
     {
+        cold_path();
         // A connection whose response is through serves again.
         if matches!(error, ResponseError::Status)
             && {
@@ -399,7 +404,7 @@ pub(super) async fn forward<C: Client>(
         && !stream.until_close
         && let Server::H1 { reader, .. } = &mut server
     {
-        while reader.fill().await.is_ok() {}
+        rarely(async { while reader.fill().await.is_ok() {} }).await;
         progress.server_closed.set(true);
         server_gone = true;
     }
@@ -414,30 +419,33 @@ pub(super) async fn forward<C: Client>(
             } else {
                 stream.unlogged = true;
             }
-            // A response which the server's close ends is passed on as such.
-            let unsent = !client.split().1.complete();
-            // A response cut short ends the stream with the server, though none of it was passed on.
-            if unsent
-                && !progress.response_whole.get()
-                && let Server::H1 { reader, .. } = &mut server
-            {
-                let (mut reading, _) = client.split();
-                tokio::select! {
-                    () = reading.gone(None) => {}
-                    // `timeout server` still runs: the response is not all there.
-                    () = async {
-                        let limit = progress.server_timeout.get().unwrap_or(std::time::Duration::MAX);
-                        while matches!(tokio::time::timeout(limit, reader.fill()).await, Ok(Ok(_))) {}
-                    } => {}
+            rarely(async move {
+                // A response which the server's close ends is passed on as such.
+                let unsent = !client.split().1.complete();
+                // A response cut short ends the stream with the server, though none of it was passed on.
+                if unsent
+                    && !progress.response_whole.get()
+                    && let Server::H1 { reader, .. } = &mut server
+                {
+                    let (mut reading, _) = client.split();
+                    tokio::select! {
+                        () = reading.gone(None) => {}
+                        // `timeout server` still runs: the response is not all there.
+                        () = async {
+                            let limit = progress.server_timeout.get().unwrap_or(std::time::Duration::MAX);
+                            while matches!(tokio::time::timeout(limit, reader.fill()).await, Ok(Ok(_))) {}
+                        } => {}
+                    }
+                } else if !stream.until_close || unsent {
+                    client.split().0.gone(None).await;
                 }
-            } else if !stream.until_close || unsent {
-                client.split().0.gone(None).await;
-            }
-            // Closed, not reset, as far as this side still can.
-            if let Server::H1 { writer, .. } = &mut server {
-                let _ = writer.shutdown().await;
-            }
-            Outcome::Close
+                // Closed, not reset, as far as this side still can.
+                if let Server::H1 { writer, .. } = &mut server {
+                    let _ = writer.shutdown().await;
+                }
+                Outcome::Close
+            })
+            .await
         }
         (Some(Ok(())), upload) => {
             // The whole response was here when the connection was put in
