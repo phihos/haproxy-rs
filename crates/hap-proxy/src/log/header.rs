@@ -196,6 +196,37 @@ pub(crate) fn cut(
     out.truncate(kept);
 }
 
+/// A field and the space after it, `-` for none.
+fn word(out: &mut Vec<u8>, text: &[u8], mark: &mut impl FnMut(usize)) {
+    if text.is_empty() {
+        out.extend_from_slice(b"- ");
+    } else {
+        out.extend_from_slice(text);
+        mark(out.len());
+        out.push(b' ');
+    }
+    mark(out.len());
+}
+
+/// The tag, the process id in its brackets and the colon, if there is a tag.
+fn tagged(out: &mut Vec<u8>, meta: &Metadata<'_>, mark: &mut impl FnMut(usize)) {
+    if meta.tag.is_empty() {
+        return;
+    }
+    out.extend_from_slice(meta.tag);
+    mark(out.len());
+    if !meta.pid.is_empty() {
+        out.push(b'[');
+        mark(out.len());
+        out.extend_from_slice(meta.pid);
+        mark(out.len());
+        out.push(b']');
+        mark(out.len());
+    }
+    out.extend_from_slice(b": ");
+    mark(out.len());
+}
+
 /// [`build`], which tells `mark` where each of C's parts of the header ends.
 fn build_marked(
     out: &mut Vec<u8>,
@@ -250,33 +281,6 @@ fn build_marked(
         _ => {}
     }
     mark(out.len());
-    let word = |out: &mut Vec<u8>, text: &[u8], mark: &mut dyn FnMut(usize)| {
-        if text.is_empty() {
-            out.extend_from_slice(b"- ");
-        } else {
-            out.extend_from_slice(text);
-            mark(out.len());
-            out.push(b' ');
-        }
-        mark(out.len());
-    };
-    let tagged = |out: &mut Vec<u8>, mark: &mut dyn FnMut(usize)| {
-        if meta.tag.is_empty() {
-            return;
-        }
-        out.extend_from_slice(meta.tag);
-        mark(out.len());
-        if !meta.pid.is_empty() {
-            out.push(b'[');
-            mark(out.len());
-            out.extend_from_slice(meta.pid);
-            mark(out.len());
-            out.push(b']');
-            mark(out.len());
-        }
-        out.extend_from_slice(b": ");
-        mark(out.len());
-    };
     match format {
         WireFormat::Rfc3164 => {
             if meta.host.is_empty() {
@@ -285,9 +289,9 @@ fn build_marked(
             } else {
                 word(out, meta.host, mark);
             }
-            tagged(out, mark);
+            tagged(out, meta, mark);
         }
-        WireFormat::Local => tagged(out, mark),
+        WireFormat::Local => tagged(out, meta, mark),
         WireFormat::Rfc5424 => {
             for text in [meta.host, meta.tag, meta.pid, meta.msgid, meta.structured] {
                 word(out, text, mark);

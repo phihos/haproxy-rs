@@ -60,12 +60,12 @@ def run(binary,d,seed,expr,checked=False):
         p.kill(); return ["no start"]
     u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
     def poll():
-        got=[]; end=time.time()+0.08
+        got=[]; end=time.time()+0.2
         while True:
             ready_,_,_=select.select(socks,[],[],max(0,end-time.time()))
             if not ready_: return got
             for s in ready_: got.append((socks.index(s),mask(s.recv(70000))))
-            if got: end=min(end,time.time()+0.004)
+            if got: end=min(end,time.time()+0.02)
     for step in range(r.randrange(3,9)):
         # Or a busy proxy finds the next datagram in the same read, and takes its chunks on from there.
         time.sleep(0.03)
