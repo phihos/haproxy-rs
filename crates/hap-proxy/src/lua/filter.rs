@@ -94,7 +94,7 @@ fn alert(message: &[u8]) {
 
 /// The lines of the proxies which declare a script's filter: the proxy, the place among its filters, the name
 /// and the arguments.
-fn script_filters(
+pub(super) fn script_filters(
     at: usize,
     proxy: &Proxy,
 ) -> impl Iterator<Item = (usize, usize, &[u8], &[Vec<u8>])> {
@@ -113,7 +113,11 @@ impl Engine {
     /// Gives every `filter` line of a script's filter the copy of its class: those of `lua-load` once, those
     /// of `lua-load-per-thread` for each thread. An error ends the start.
     pub fn init_filters(&self, shared: &Arc<Shared>, threads: usize) -> Result<(), ()> {
-        self.init_filters_of(shared, threads, 0)
+        // C runs these as each thread starts, before the listeners are enabled.
+        self.set_idle(true);
+        let done = self.init_filters_of(shared, threads, 0);
+        self.set_idle(false);
+        done
     }
 
     /// The same for the proxies from `first` on, those `add backend` made.

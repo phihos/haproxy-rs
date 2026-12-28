@@ -36,7 +36,7 @@ use host::StreamHost;
 pub(crate) use host::{FilterView, pipe_side};
 pub(crate) use service::service;
 pub(crate) use socket::STREAM_FRONTEND;
-pub use world::{Mailers, config_world, mailers};
+pub use world::{Mailers, mailers};
 
 use crate::http_rules::Target;
 use crate::log::{ERR, WARNING};
@@ -143,8 +143,11 @@ pub(crate) struct Engine {
     pub(crate) sockets: socket::Sockets,
     /// Subscriptions made before the threads ran, whose tasks they start.
     pending: Mutex<Vec<Subscribed>>,
-    /// The `register_init` functions run: nothing listens yet.
+    /// The process is starting (`MODE_STARTING`): no task runs yet, and C leaves some messages unsaid.
     booting: AtomicBool,
+    /// No task runs yet and no listener takes connections: C ignores `pause` and `resume`, and a change of
+    /// address waits for the threads.
+    idle: AtomicBool,
     /// The addresses a `register_init` function has given to servers, which the first thread applies.
     addresses: Mutex<Vec<((usize, usize), crate::resolvers::Target)>>,
 }
@@ -175,6 +178,14 @@ impl Engine {
 
     pub fn booting(&self) -> bool {
         self.booting.load(Ordering::Relaxed)
+    }
+
+    pub fn idle(&self) -> bool {
+        self.idle.load(Ordering::Relaxed)
+    }
+
+    pub fn set_idle(&self, idle: bool) {
+        self.idle.store(idle, Ordering::Relaxed);
     }
 
     pub fn set_booting(&self, booting: bool) {

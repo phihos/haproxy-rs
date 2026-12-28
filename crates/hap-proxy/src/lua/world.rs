@@ -1,11 +1,10 @@
-//! The proxies and servers as scripts ask about them: from the configuration while the scripts are loaded,
-//! from what the threads share once they run.
+//! The proxies and servers as scripts ask about them, from what the threads share: once the configuration
+//! has been read. While it is, `hap-config` answers.
 
 use std::cell::RefCell;
 use std::net::IpAddr;
 use std::sync::{Arc, Weak};
 
-use hap_config::global::listener_names;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Caps, Proxy, Server};
 use hap_config::sections::mailers::MailerSection;
@@ -107,103 +106,6 @@ fn address_of(settings: state::Settings) -> Vec<u8> {
         Address::Unix(path) => path,
         Address::Abns(_) | Address::Abnsz(_) => Vec::new(),
         _ => b"<unknown>".to_vec(),
-    }
-}
-
-/// What `register_init` reads of a proxy.
-struct Declared {
-    addresses: Vec<Vec<u8>>,
-    listeners: Vec<Vec<u8>>,
-    table: Option<hap_stick::Settings>,
-}
-
-/// The world of `register_init`: the servers as the configuration declares them.
-struct Configured {
-    proxies: Vec<Option<(ProxyInfo, Vec<ServerInfo>)>>,
-    declared: Vec<Declared>,
-    mailers: Mailers,
-}
-
-pub fn config_world(proxies: &[Proxy], mailers: Mailers) -> Arc<dyn World> {
-    let of = |proxy: &Proxy| {
-        let states: Vec<ServerState> = proxy
-            .servers
-            .iter()
-            .map(|server| ServerState::new(server, 1))
-            .collect();
-        let usable = |backup: bool| {
-            let pairs = proxy.servers.iter().zip(&states);
-            let pairs = pairs.filter(|(server, _)| server.settings.backup == backup);
-            pairs.filter(|(_, run)| run.settings().usable()).count() as u32
-        };
-        let info = info(proxy, usable(false), usable(true));
-        let pairs = proxy.servers.iter().zip(&states);
-        let servers = pairs.map(|(server, run)| server_info(server, run, 0));
-        (info, servers.collect())
-    };
-    let declared = |proxy: &Proxy| {
-        let servers = proxy
-            .servers
-            .iter()
-            .map(|server| ServerState::new(server, 1));
-        let table = proxy.table.as_ref();
-        Declared {
-            addresses: servers.map(|run| address_of(run.settings())).collect(),
-            listeners: listener_names(proxy),
-            // Nothing has been put into it, so the size of a buffer bounds no key.
-            table: table.map(|table| table.settings(u32::MAX)),
-        }
-    };
-    Arc::new(Configured {
-        declared: proxies.iter().map(declared).collect(),
-        proxies: proxies.iter().map(|p| listed(p).then(|| of(p))).collect(),
-        mailers,
-    })
-}
-
-impl World for Configured {
-    // C: a proxy which does not listen yet is not paused or resumed, and has no streams. `stop` is refused.
-    fn proxy_command(&self, _: usize, command: ProxyCommand) -> bool {
-        command != ProxyCommand::Stop
-    }
-
-    fn proxies(&self) -> Vec<usize> {
-        let numbered = self.proxies.iter().enumerate();
-        numbered
-            .filter_map(|(at, p)| p.is_some().then_some(at))
-            .collect()
-    }
-
-    fn proxy(&self, proxy: usize) -> Option<ProxyInfo> {
-        Some(self.proxies.get(proxy)?.as_ref()?.0.clone())
-    }
-
-    fn servers(&self, proxy: usize) -> Vec<usize> {
-        let found = self.proxies.get(proxy).and_then(Option::as_ref);
-        (0..found.map_or(0, |p| p.1.len())).collect()
-    }
-
-    fn server(&self, proxy: usize, server: usize) -> Option<ServerInfo> {
-        self.proxies.get(proxy)?.as_ref()?.1.get(server).cloned()
-    }
-
-    fn mailers(&self, proxy: usize) -> Option<Arc<MailersInfo>> {
-        self.mailers.get(proxy)?.clone()
-    }
-
-    fn server_address(&self, proxy: usize, server: usize) -> Option<Vec<u8>> {
-        self.declared.get(proxy)?.addresses.get(server).cloned()
-    }
-
-    fn listeners(&self, proxy: usize) -> Vec<(Vec<u8>, usize)> {
-        let found = self.declared.get(proxy).into_iter();
-        let names = found.flat_map(|p| p.listeners.iter());
-        names.cloned().zip(0..).collect()
-    }
-
-    fn stick_table(&self, proxy: usize) -> Option<(Arc<hap_stick::Table>, u32)> {
-        let settings = self.declared.get(proxy)?.table.clone()?;
-        Some((hap_stick::Table::new(settings), 0))
     }
 }
 
@@ -389,7 +291,7 @@ impl World for Running {
         // listen yet has nothing to pause.
         let gone = proxy.disabled || state.status() == Status::Stopped;
         match command {
-            ProxyCommand::Pause | ProxyCommand::Resume if shared.lua.booting() => {}
+            ProxyCommand::Pause | ProxyCommand::Resume if shared.lua.idle() => {}
             ProxyCommand::Pause if !gone && proxy.caps.contains(Caps::FE) => {
                 proxies::pause(&shared, at);
             }

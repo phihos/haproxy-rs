@@ -55,7 +55,9 @@ mod log;
 mod lua;
 mod ocsp;
 mod peers;
-pub use lua::{Mailers, StartedFilter, config_world, mailers};
+use lua::StartedFilter;
+pub use lua::boot::PostInitError;
+pub use lua::{Mailers, mailers};
 mod persistence;
 mod quic;
 mod resolvers;
@@ -798,18 +800,20 @@ struct Attached {
 }
 
 impl Booting {
-    /// `hlua_post_init()`: the states of the other threads, whose scripts `loader` serves, and the
-    /// `register_init` functions. `aside` takes what the process says meanwhile.
+    /// The `filter` lines of the filters of `lua-load`, then `hlua_post_init()`: the states of the other
+    /// threads, whose scripts `loader` serves, and the `register_init` functions. `aside` takes what the process says meanwhile.
     pub fn post_init(
         &mut self,
         states: hap_lua::api::States,
         loader: &mut hap_config::global::Loader<'_>,
         aside: hap_config::diag::Aside,
-    ) -> Result<(), hap_lua::api::PostInit> {
+    ) -> Result<(), PostInitError> {
         let mailers = self.setup.mailers.clone();
         let threads = self.threads.len();
-        let done = lua::boot::post_init(&self.shared, mailers, states, threads, loader, aside)?;
+        let (done, filters) =
+            lua::boot::post_init(&self.shared, mailers, states, threads, loader, aside)?;
         self.states = Some(done);
+        self.setup.lua_filters = filters;
         Ok(())
     }
 

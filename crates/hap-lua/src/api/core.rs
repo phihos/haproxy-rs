@@ -715,7 +715,11 @@ pub(super) fn open(lua: &mut Lua, data: &Shared, thread: u32) -> Result<(), LuaE
 }
 
 fn use_native_mailers_config(lua: &mut Lua, data: &Shared) -> Outcome {
-    if lock(data).running.is_some() {
+    let over = {
+        let data = lock(data);
+        data.running.is_some() || data.started
+    };
+    if over {
         let message = "use_native_mailers_config: not available outside of body context";
         return Err(lua.error_from_host(message));
     }

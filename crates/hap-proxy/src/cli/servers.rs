@@ -592,7 +592,7 @@ pub(crate) fn update_address(
     let Some(changes) = resolvers::differences(shared, server, target) else {
         return b"nothing changed".to_vec();
     };
-    if later && shared.lua.booting() {
+    if later && shared.lua.idle() {
         // No task runs yet.
         shared.lua.defer_address(server, target);
     } else if later {

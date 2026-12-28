@@ -246,6 +246,11 @@ impl States {
         names
     }
 
+    /// Whether the state of `lua-load` has the filter `name`.
+    pub fn has_shared_filter(&mut self, name: &[u8]) -> bool {
+        self.shared.filter_class(name).is_some()
+    }
+
     /// `new` of the filter `name` as a `filter` line with `args` makes it, if the state of `lua-load` has it:
     /// C sets those up when the configuration has been checked, before `register_init`.
     pub fn init_shared_filter(
@@ -335,6 +340,7 @@ impl States {
         states.insert(0, self.shared);
         for state in &mut states {
             state.threads = threads.max(1) as u32;
+            lock(&state.data).started = true;
         }
         check_references(&states, &mut errors);
         if errors.is_empty() {

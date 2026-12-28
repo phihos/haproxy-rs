@@ -20,7 +20,7 @@ use hap_config::sections::http_errors::HttpErrors;
 use hap_config::text::os_error;
 use hap_config::unserved::Unserved;
 use hap_net::OldSockets;
-use hap_proxy::{Owner, ProcessInfo, Setup, ThreadInfo};
+use hap_proxy::{Owner, PostInitError, ProcessInfo, Setup, ThreadInfo};
 use nix::unistd::Uid;
 
 use crate::cli::Options;
@@ -90,6 +90,13 @@ pub struct Start<'a> {
 
 /// Starts, in C's order, and serves. Returns the exit code.
 pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
+    let code = start_and_serve(start, diag);
+    // What was still waiting when the start ended early.
+    diag.release();
+    code
+}
+
+fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
     let booting = std::time::Instant::now();
     let mut post_mortem = postmortem::Boot::take();
     let Start {
@@ -210,13 +217,15 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
     if let Some(states) = &mut lua {
         crate::lua::set_environment(env);
         states.set_settings(global.lua.settings());
-        states.set_world(hap_proxy::config_world(&proxies.list, mailers.clone()));
     }
-    let patterns = &mut proxies.sample.patterns;
-    let Some(lua_filters) = start_filters(lua.as_mut(), &proxies.list, &global, patterns, diag)
-    else {
-        return 1;
-    };
+    // C runs `new` of the `filter` lines of `lua-load`'s filters before it sets the limits, and here they
+    // need what the threads share, which needs the limits: what these say waits.
+    if lua
+        .as_mut()
+        .is_some_and(|states| has_shared_filters(states, &proxies.list))
+    {
+        diag.hold();
+    }
     let Some(limits) = limits::compute(&input, &mut OpenFiles, verbose, diag) else {
         return 1;
     };
@@ -373,7 +382,7 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         env: env.clone(),
         hostname,
         mailers,
-        lua_filters,
+        lua_filters: Vec::new(),
         threads: places,
         sockets: Vec::new(),
         max_conn,
@@ -403,14 +412,24 @@ pub fn run(start: Start, diag: &mut Diagnostics) -> u8 {
         let aside = diag.aside();
         let patterns = &mut proxies.sample.patterns;
         let mut loader = hap_config::global::Loader::new(diag, &process::Host, &global, patterns);
-        if let Err(failed) = served.post_init(states, &mut loader, aside) {
-            for error in failed.errors {
-                diag.alert(error);
+        match served.post_init(states, &mut loader, aside) {
+            Ok(()) => diag.settle(),
+            Err(PostInitError::Filter { error, proxy }) => {
+                diag.settle();
+                diag.alert_unterminated(error);
+                let name = String::from_utf8_lossy(&proxy);
+                diag.alert(format!("Failed to initialize filters for proxy '{name}'."));
+                return 1;
             }
-            return 1;
+            Err(PostInitError::Scripts(failed)) => {
+                for error in failed.errors {
+                    diag.alert(error);
+                }
+                return 1;
+            }
         }
-        diag.settle();
     }
+    diag.release();
     // What a `register_init` function has stopped never listens.
     plan.stop(|proxy| served.stopped(proxy));
     let unheard: usize = (sockets_by_proxy.iter().enumerate())
@@ -723,40 +742,17 @@ fn no_poller(maxconn: i32, maxsock: i64) -> String {
     )
 }
 
-/// `new` of the `filter` lines whose filters `lua-load` registered, which C runs with the other checks of
-/// the configuration. `None` ends the start.
-fn start_filters(
-    states: Option<&mut hap_lua::api::States>,
+/// Whether a `filter` line names a filter which `lua-load` registered.
+fn has_shared_filters(
+    states: &mut hap_lua::api::States,
     proxies: &[hap_config::proxy::Proxy],
-    global: &Global,
-    patterns: &mut hap_sample::pattern::PatternStore,
-    diag: &mut Diagnostics,
-) -> Option<Vec<hap_proxy::StartedFilter>> {
-    let Some(states) = states else {
-        return Some(Vec::new());
-    };
-    let mut started = Vec::new();
-    for (at, proxy) in proxies.iter().enumerate().filter(|(_, p)| !p.disabled) {
-        for (number, filter) in proxy.filters.all.iter().enumerate() {
-            let FilterConfig::Lua(config) = &filter.config else {
-                continue;
-            };
-            let mut loader =
-                hap_config::global::Loader::new(diag, &process::Host, global, patterns);
-            match states.init_shared_filter(&config.name, &config.args, &mut loader) {
-                None => {}
-                Some(Ok(conf)) => started.push(((at, number), conf)),
-                Some(Err(error)) => {
-                    let text = [b"Lua filter '", &config.name[..], b"' : ", &error].concat();
-                    diag.alert_unterminated(text);
-                    let name = String::from_utf8_lossy(&proxy.name);
-                    diag.alert(format!("Failed to initialize filters for proxy '{name}'."));
-                    return None;
-                }
-            }
-        }
-    }
-    Some(started)
+) -> bool {
+    let mut enabled = proxies.iter().filter(|p| !p.disabled);
+    enabled.any(|proxy| {
+        proxy.filters.all.iter().any(|filter| {
+            matches!(&filter.config, FilterConfig::Lua(c) if states.has_shared_filter(&c.name))
+        })
+    })
 }
 
 /// The content of the `tls-ticket-keys` files.

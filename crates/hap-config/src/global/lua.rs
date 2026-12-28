@@ -19,7 +19,7 @@ use super::lua_world::Parsed;
 use super::ssl::TlsDefaults;
 use super::tune::time;
 use super::{Global, KeywordError, KeywordResult, System, alert, too_many};
-use crate::diag::Diagnostics;
+use crate::diag::{Diagnostics, Held};
 use crate::parse::{Context, Statement};
 
 /// `tune.lua.log.stderr`
@@ -193,6 +193,15 @@ impl<'a> Loader<'a> {
 }
 
 impl Loader<'_> {
+    /// Takes what the diagnostics have kept while they were held, so that what is said from now on comes first.
+    pub fn take_output(&mut self) -> Held {
+        self.diag.take_held()
+    }
+
+    pub fn say_output(&mut self, output: Held) {
+        self.diag.say_held(output);
+    }
+
     /// The lines logged for the loggers since this was last asked.
     pub fn take_held(&mut self) -> Vec<(u8, Vec<u8>)> {
         std::mem::take(&mut self.diag.held_logs)

@@ -121,6 +121,24 @@ pub struct Diagnostics {
     log: StartupLog,
     /// Where messages are copied for other processes to read.
     shared: Option<Box<dyn Write>>,
+    /// What waits for [`Diagnostics::say_held`].
+    held: Option<Vec<One>>,
+}
+
+/// What was said while the diagnostics were held.
+pub struct Held(Vec<One>);
+
+enum One {
+    Message {
+        label: &'static str,
+        prefix: Option<&'static str>,
+        message: Vec<u8>,
+        unterminated: bool,
+        /// C names the executable before it.
+        problem: bool,
+    },
+    Out(Vec<u8>),
+    Err(Vec<u8>),
 }
 
 impl Diagnostics {
@@ -143,7 +161,47 @@ impl Diagnostics {
             warnings: 0,
             log: StartupLog::default(),
             shared: None,
+            held: None,
         }
+    }
+
+    /// Keeps what is said from now on, for what C says in between to come first.
+    pub fn hold(&mut self) {
+        self.held = Some(Vec::new());
+    }
+
+    /// Takes what has been kept since [`Diagnostics::hold`]; from now on messages are said again.
+    pub fn take_held(&mut self) -> Held {
+        Held(self.held.take().unwrap_or_default())
+    }
+
+    /// Says what [`Diagnostics::take_held`] took.
+    pub fn say_held(&mut self, held: Held) {
+        for one in held.0 {
+            match one {
+                One::Message {
+                    label,
+                    prefix,
+                    message,
+                    unterminated,
+                    problem,
+                } => {
+                    if problem {
+                        self.show_exec_path();
+                    }
+                    self.unterminated = unterminated;
+                    self.emit(label, prefix, &message);
+                }
+                One::Out(text) => self.print_out(text),
+                One::Err(text) => self.print_err(text),
+            }
+        }
+    }
+
+    /// Says what is still kept.
+    pub fn release(&mut self) {
+        let held = self.take_held();
+        self.say_held(held);
     }
 
     /// One writing into buffers, and those buffers: stdout, then stderr.
@@ -254,6 +312,10 @@ impl Diagnostics {
 
     /// Plain output to standard output, such as keyword lists.
     pub fn print_out(&mut self, text: impl AsRef<[u8]>) {
+        if let Some(held) = &mut self.held {
+            held.push(One::Out(text.as_ref().to_vec()));
+            return;
+        }
         // A closed pipe is no reason to stop.
         let _ = self.stdout.write_all(text.as_ref());
         let _ = self.stdout.flush();
@@ -261,11 +323,19 @@ impl Diagnostics {
 
     /// Plain output to standard error, such as the usage text.
     pub fn print_err(&mut self, text: impl AsRef<[u8]>) {
+        if let Some(held) = &mut self.held {
+            held.push(One::Err(text.as_ref().to_vec()));
+            return;
+        }
         let _ = self.stderr.write_all(text.as_ref());
         let _ = self.stderr.flush();
     }
 
     fn show_exec_path(&mut self) {
+        // What is kept names it when it is said, unless something came first.
+        if self.held.is_some() {
+            return;
+        }
         if self.exec_path_shown.replace(true) {
             return;
         }
@@ -292,7 +362,7 @@ impl Diagnostics {
         }
     }
 
-    fn print(&mut self, label: &str, message: &[u8]) {
+    fn print(&mut self, label: &'static str, message: &[u8]) {
         match self.context.take() {
             Some(mut all) => {
                 all.extend_from_slice(message);
@@ -302,11 +372,21 @@ impl Diagnostics {
         }
     }
 
-    fn print_bare(&mut self, label: &str, message: &[u8]) {
+    fn print_bare(&mut self, label: &'static str, message: &[u8]) {
         self.emit(label, None, message);
     }
 
-    fn emit(&mut self, label: &str, prefix: Option<&str>, message: &[u8]) {
+    fn emit(&mut self, label: &'static str, prefix: Option<&'static str>, message: &[u8]) {
+        if let Some(held) = &mut self.held {
+            held.push(One::Message {
+                label,
+                prefix,
+                message: message.to_vec(),
+                unterminated: std::mem::take(&mut self.unterminated),
+                problem: !matches!(label, "NOTICE" | "DIAG"),
+            });
+            return;
+        }
         self.settle();
         let tag = format!("[{label}]");
         // Asked each time: daemon mode writes from a forked process.
