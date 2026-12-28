@@ -755,6 +755,13 @@ pub(super) async fn receive_response<'r>(
             if progress.client_left.get().is_some() {
                 return Err(ResponseError::Rule(Intercept::Abort(*b"CL")));
             }
+            // What came behind the head of a tunnel is in the same message
+            // for C, and counts as received when a rule ends the stream.
+            let switched = stream.status == 101
+                || facts.method == Method::Connect && (200..300).contains(&stream.status);
+            if result.is_err() && switched {
+                stream.record.bytes_out += source.buffered() as u64;
+            }
             result.map_err(ResponseError::Rule)?;
             if late {
                 return Err(ResponseError::Rule(Intercept::Abort(*b"sD")));
