@@ -1,7 +1,7 @@
 //! Threads, the state they share and the process's end.
 //!
 //! Each HAProxy thread is an OS thread with its own current-thread tokio
-//! runtime and `LocalSet`; a connection is a task of the thread that accepted
+//! `LocalRuntime`; a connection is a task of the thread that accepted
 //! it. The main thread waits for signals.
 //! C: haproxy.c: run_poll_loop, proxy.c: soft_stop
 
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use hap_net::Receiver;
 use nix::fcntl::{FcntlArg, fcntl};
 use tokio::sync::Notify;
-use tokio::task::{LocalSet, spawn_local};
+use tokio::task::spawn_local;
 
 pub(crate) use shared::NO_CONNECTION;
 pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, Totals, is_untrusted};
@@ -317,17 +317,16 @@ fn run_thread(
                 idle.store(now, std::sync::atomic::Ordering::Relaxed);
             }
         });
-    let runtime = match builder.build() {
+    let runtime = match builder.build_local(Default::default()) {
         Ok(runtime) => runtime,
         Err(error) => {
             eprintln!("Cannot create a runtime for a thread: {error}");
             std::process::exit(1);
         }
     };
-    let local = LocalSet::new();
     filters::trace::thread(shared.proxies.live().map(|(_, p)| p), place.index, true);
     let proxies = shared.clone();
-    local.block_on(&runtime, async move {
+    runtime.block_on(async move {
         crate::cli::engine::dev::register_thread(place.index);
         let _watched = crate::watchdog::watch(&shared, place.index);
         shared.lua.start_tasks(&shared, place.index);

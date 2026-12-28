@@ -3,8 +3,8 @@
 //! `rq_tot_peak`).
 //!
 //! What waits to run here are tasks which have been woken and not yet polled.
-//! The runtime does not say how many those are (its metrics do not see into a
-//! `LocalSet`), so each task notes its own waking. Only where `rq-load` is set.
+//! The runtime does not say how many those are in what it keeps stable, so
+//! each task notes its own waking. Only where `rq-load` is set.
 
 use std::cell::Cell;
 use std::sync::Arc;
