@@ -1,0 +1,15 @@
+title = "Memory of connections and requests: 12.7 kB active, C 5.0; 3.7 kB idle, C 1.3; what slow readers leave"
+status = "ready"
+priority = 7
+depends_on = ["request-state", "h2-server-wakes", "filtered-bodies"]
+touches = ["crates/hap-proxy/src/", "crates/hap-sample/src/", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/stream.c: stream_new()", "src/session.c: session_new()", "src/connection.c", "src/dynbuf.c"]
+vtc = []
+details = """
+Left by request-state; runs alone. Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure. Tools: idle_memory.py (`active`, `connect`), typesize.py, massif_peak.py, haterm_memory.py.
+1. Idle HTTP/1 connections, 3.7 kB: the future of `requests` 1.16, `Connection` 0.52, listener 0.49, `Session` 0.38, message slots 0.38, registry 0.33, lease 0.34. This is what 100,000 idle clients pay: take it first.
+2. An active request: the box of `serve_request` is 7.2 of 12.7 kB: `phases::run` 4864, in it `forward` 4448 (`receive_response` 1528, `send_request` 1000), `Stream` about 1.8 kB (vars and message_vars 240, which needs `Vars` of hap-sample to be one pointer while empty).
+3. After slow readers (`PROXY=1 haterm_memory.py BINARY h1 3000`, release): ours holds 105 MB, C 91; growth over idle 86 and 64. By massif 4.7 kB a connection is response data parsed and not sent (`Message::push_data`), 3.3 the request's future, 0.6 the output of `H1Response::send`; the rest of the growth was not found.
+A change stays when memory gets smaller and instructions (`icount.py keep`, `h2`, `h2up`) and CPU at saturation do not get worse.
+"""

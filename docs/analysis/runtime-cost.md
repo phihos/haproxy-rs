@@ -70,3 +70,9 @@ first-level data misses and 1.4 times the code misses; about 6 kB of values are 
 
 29 December, `active-state`: a future is as large as its largest branch, so boxing a branch pays only where it is larger than the next one: a box around the wait in a queue cost queued requests 1.9 kB and saved nothing. Futures built where they are pinned took the copies from 6.8 kB to 0.7 kB a request and
 first-level misses down by 18%, clock reads from 24 to 19, an active request from 14.1 to 13.3 kB, all without a measurable change of CPU at saturation: neither copies nor clock reads are what keeps it above C's.
+
+29 December, `request-state`: a kept request makes the reference's system calls (two receives, two sends, the same use of `epoll_ctl`); ours costs more in each send, 9.1 us against 6.7 with 40 connections, and the origin falls asleep more often. That seems to follow from speed, not from their number.
+`counting` held its future twice (8 kB a tunnel). A future which makes a new server connection fits beside forwarding once its TLS attempt and lease are boxed: 15.5 kB instead of 20.4 while it waits. A kept `Sleep` for each connection would save under 1% of instructions. CPU at saturation did not move: 20.7 to 20.9 us,
+C 16.9 to 18.6 with 40 connections; ours writes 6.9k words a request, C 5.4k, and misses twice as often on data; no single cause was found.
+
+29 December, `filtered-cost` (CPU us a request, C and ours before and after): Lua filter on a GET 94, 131, 92; on a POST of 60 kB 186, 296, 217; compression 54, 80, 68; `bwlim` on a POST 92, 173, 172 (not cut: boxed futures in stream/filtering.rs, body copies); SPOE 65, 79, 82; `http-request lua` 46, 53, 51.

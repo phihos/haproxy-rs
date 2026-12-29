@@ -1,0 +1,16 @@
+title = "Bodies through filters: bwlim at 1.9 times C's CPU, compression at 1.25; the last differences in rounds and room"
+status = "ready"
+priority = 6
+depends_on = ["filtered-cost", "request-state"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/fcgi/", "crates/hap-core/src/slz/", "crates/hap-http/src/message/"]
+subsystems = []
+upstream = ["src/flt_bwlim.c", "src/flt_http_comp.c", "src/slz.c", "src/htx.c: htx_add_data()", "include/haproxy/sc_strm.h: sc_sync_send()", "src/filters.c: flt_http_payload()"]
+vtc = []
+details = """
+Left by filtered-cost and filters-counts. Performance is rule 5 of docs/ARCHITECTURE.md. Tool: `cost.py` of compare-filters.
+1. `bwlim` on a POST of 60 kB: 172 us of CPU, C 92, 148k instructions, C 91k; on a GET 55 and 40. Known: boxed futures of stream/filtering.rs, `Chain::payload`, copies of the body (`push_data`, `hand_on`, `consume`), `Store` remove and append; the time is more than the instructions explain, so count wakes, timers and writes against C's first. SPOE pays the same boxes.
+2. Compression of a GET: 68 us, C 54: `slz::block::Emitter::text` is on top (41k instructions).
+3. A write wakes the stream once more in C (`CF_WAKE_ONCE`, stconn.c 1658; stream.c 2639, 2749), which calls the filters again: `forward=` counts of random_filters.py differ (61177000/1 and 17). Only if it costs requests without filters nothing.
+4. The hole of a removed header: `htx_add_data` clamps to the free data space before it defrags (htx.c 1313), so 8 bytes for each removed block still count: `room()` in transfer/request.rs and response.rs. 62626200/51 and 84300/72: 15357 bytes in C, 15365 ours.
+5. FastCGI: random_cases.py 71557000/45: C sends chunks `3FC8 1428` in 8 of 8 runs, ours `5B4 3FC8 E74` in 7 of 8: the last 1460 bytes of a record reach the stream alone (fcgi/task.rs, `stdout()` in fcgi/demux.rs).
+"""
