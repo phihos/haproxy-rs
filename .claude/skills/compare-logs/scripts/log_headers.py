@@ -29,7 +29,7 @@ def mask(line, zone_ok=True):
     line = re.sub(rb"t\[\d+\]:", b"t[P]:", line)
     line = re.sub(rb"127\.0\.0\.1:\d+", b"CLIENT", line)
     # a date which `len` has cut
-    line = re.sub(rb"\d\d/(" + MONTHS.encode() + rb")/\d{4}:[\d:.]*(?=\n?$)", b"CUT", line)
+    line = re.sub(rb"\d\d/(" + MONTHS.encode() + rb")/\d{4}:[\d:.]*(?= ?\n?$)", b"CUT", line)
     return line
 
 
