@@ -34,6 +34,14 @@ macro_rules! each {
 }
 
 impl Handle {
+    /// The stream is the only one its client has: an HTTP/2 request may be
+    /// written as soon as it is there.
+    pub fn set_alone(&self) {
+        if let Handle::H2(handle) = self {
+            handle.set_alone();
+        }
+    }
+
     pub fn server(&self) -> &Rc<Server> {
         each!(self, h => h.server())
     }

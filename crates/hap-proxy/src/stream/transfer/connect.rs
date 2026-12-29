@@ -250,6 +250,14 @@ pub(super) async fn connected<C: Client>(
                     client.split().1.failed();
                     return Connected::Ended(Outcome::Close);
                 }
+                let alone = match &stream.session.mux {
+                    crate::session::ClientMux::H1(_) => true,
+                    crate::session::ClientMux::H2(link, _) => link.borrow().streams.len() == 1,
+                    crate::session::ClientMux::Quic(..) => false,
+                };
+                if alone {
+                    handle.set_alone();
+                }
                 // Another stream may still be making the connection.
                 let limit = stream.timeouts.connect();
                 let ready = {

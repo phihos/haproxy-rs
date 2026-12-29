@@ -65,6 +65,9 @@ pub struct Handle {
     refused: Cell<bool>,
     /// The stream of the proxy has left without shutting its end.
     unshut: Cell<bool>,
+    /// Nothing else of its client is on the way, so that its request need
+    /// not wait for others to be written with.
+    alone: Cell<bool>,
     /// The end was shut while the stream of the proxy went on, so what it
     /// says is written before the connection goes.
     heard: Cell<bool>,
@@ -180,6 +183,7 @@ impl Handle {
             awaited: Cell::new(false),
             refused: Cell::new(false),
             unshut: Cell::new(false),
+            alone: Cell::new(false),
             heard: Cell::new(false),
         }
     }
@@ -195,6 +199,11 @@ impl Handle {
     /// stream before it is given up (`do_l7_retry`).
     pub fn shut_before_leaving(&self) {
         self.heard.set(true);
+    }
+
+    /// The stream is the only one its client has.
+    pub fn set_alone(&self) {
+        self.alone.set(true);
     }
 
     pub fn server(&self) -> &Rc<Server> {
@@ -373,7 +382,8 @@ impl Handle {
         take_head(message);
         // A request with nothing behind its head leaves from here. One with a
         // body leaves with what of it is there, in the task's turn.
-        if !(ends && message.is_empty() && task::write_at_once(&self.server, conn)) {
+        let now = ends && message.is_empty() && self.alone.get();
+        if !(now && task::write_at_once(&self.server, conn)) {
             conn.wake.notify_one();
         }
         Ok(None)
