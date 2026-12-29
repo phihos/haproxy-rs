@@ -85,6 +85,9 @@ def run(binary,seed,tag,transport):
             if transport=="tcp" and " addr " in cmd: cmd=f"disable server be/{s}"
             def port(m): return b"port #%d"%(ports+[spare]).index(int(m[1])) if int(m[1]) in ports+[spare] else m[0]
             out=re.sub(rb"port (\d+)",port,cli(d+"/s.sock",cmd))
+            # C moves a log server's target in a task which may run only after
+            # the next message has been read. A second round trip lets it run.
+            if " addr " in cmd: cli(d+"/s.sock","show info")
             out=re.sub(rb"from '(\d+)' to '(\d+)'",lambda m:b"from #%d to #%d"%tuple((ports+[spare]).index(int(x)) for x in m.groups()),out)
             res.append((re.sub(r"port (\d+)",lambda m:f"port #{(ports+[spare]).index(int(m[1]))}",cmd),out))
             continue
