@@ -447,9 +447,7 @@ async fn server_gone(
         forwarding,
     )
     .await?;
-    activity
-        .server_first
-        .set(!activity.client_closed.get());
+    activity.server_first.set(!activity.client_closed.get());
     activity.server_closed.set(true);
     let mut message = Message::new(shared.message_capacity());
     tokio::select! {
@@ -475,9 +473,7 @@ async fn closing(
     down: impl Future<Output = Result<(), Broken>>,
 ) -> Result<(), Broken> {
     let ended = down.await;
-    activity
-        .server_first
-        .set(!activity.client_closed.get());
+    activity.server_first.set(!activity.client_closed.get());
     activity.server_closed.set(true);
     activity.server_ended.notify_one();
     ended

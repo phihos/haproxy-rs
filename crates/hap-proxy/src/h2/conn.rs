@@ -724,7 +724,8 @@ impl Conn {
             stream.state = State::Closed;
             // `h2s_propagate_term_flags` of a stream which is closed.
             if self.config.back {
-                if (stream.flags.end_received || stream.seen.cut) && !stream.seen.unread {
+                if stream.seen.unread {
+                } else if stream.flags.end_received || stream.seen.cut {
                     stream.seen.note(event::SHUTR);
                 } else if (stream.flags.reset_received || stream.flags.reset_sent)
                     && !stream.seen.untaken

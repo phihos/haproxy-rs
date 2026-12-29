@@ -225,10 +225,24 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             || (outline.close_delimited && (server_eos || server_reset)));
     // Whether the client's side is shut before the server's.
     let apart = ends.response_apart == Some(true);
-    let client_first = matches!(cause, b'-' | b'C') && !apart && !refused_request;
+    // A tunnel which the server ended before it reset it: the client's side is
+    // shut before the server's, as if the client had ended the stream.
+    let half_ended = ends.tunnelled
+        && h2.as_ref().is_some_and(|h2| {
+            h2.seen
+                .events
+                .starts_with(true, [event::SHUTR, event::RESET_RECEIVED])
+        });
+    let client_first = half_ended || (cause == b'C' || cause == b'-' && !apart) && !refused_request;
 
     if let Some(server_first) = outline.upgraded {
-        upgraded_ends(&mut ends, &outline, server_first, (eos, server_eos), h2.as_ref());
+        upgraded_ends(
+            &mut ends,
+            &outline,
+            server_first,
+            (eos, server_eos),
+            h2.as_ref(),
+        );
     } else if outline.tcp {
         conclude_tcp(
             &mut ends,
@@ -329,7 +343,9 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             if early.is_none() {
                 shared_server_end(&mut ends, h2, broken);
             }
-            shared_server_shut(&mut ends, h2, outline.request_complete, broken);
+            if !half_ended {
+                shared_server_shut(&mut ends, h2, outline.request_complete, broken);
+            }
             ends.refused = h2.unconnected && h2.failed;
         } else if failed {
             let seen = if answered {
@@ -362,11 +378,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             ends.server_mux.report(Place::Mux, true, mux);
         }
         // A response which the parser refused.
-        if cause == b'P'
-            && state != b'R'
-            && connected
-            && !outline.response_rule
-            && !refused_request
+        if cause == b'P' && state != b'R' && connected && !outline.response_rule && !refused_request
         {
             if h2.is_none() && !(server_eos || server_reset) {
                 ends.stream.report(Place::Stream, true, event::SHUTR);
@@ -391,7 +403,11 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             // Behind a response which came apart from its head the end which
             // closed it does not shut the side.
             let delimited = apart && !server_cut_it && outline.close_delimited;
-            if !server_seen || failed || h2.is_none() && (!outline.request_complete || delimited) {
+            if !server_seen
+                || failed
+                || half_ended
+                || h2.is_none() && (!outline.request_complete || delimited)
+            {
                 ends.stream.report(Place::Stream, true, event::SHUTW);
             }
         };

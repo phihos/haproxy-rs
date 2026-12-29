@@ -87,6 +87,15 @@ impl TermLog {
         TermLog((self.0 & !0xffff) | (low & 0xff) << 8 | low >> 8)
     }
 
+    /// Whether the first two events are `events`, of one side.
+    pub fn starts_with(self, server: bool, events: [u8; 2]) -> bool {
+        let side = if server { 0x80 } else { 0 };
+        let mut logged = self.0.to_be_bytes().into_iter().filter(|&e| e != 0);
+        events
+            .into_iter()
+            .all(|event| logged.next().is_some_and(|e| e & 0x8f == side | event))
+    }
+
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -180,6 +189,11 @@ mod tests {
         log.write_to(&mut text);
         assert_eq!(text, "f2f1F1F5");
         assert!(log.has(event::TRUNCATED_SHUTR) && !log.has(event::RCV_ERR));
+        assert!(log.starts_with(false, [event::SHUTR, event::SHUTW]));
+        assert!(!log.starts_with(true, [event::SHUTR, event::SHUTW]));
+        // Behind the four of a full log nothing more is kept.
+        assert_eq!(log.then(log), log);
+        assert_eq!(TermLog::default().then(log), log);
         assert_eq!(
             format(&[
                 Some(log),

@@ -24,7 +24,8 @@ use tokio::io::AsyncWriteExt;
 use super::connect::Upstream;
 use super::drive::both_directions;
 use super::failure::{
-    early_refused, end_of_upload, note_attempt, observe_failure, request_stopped, response_failed, sent_again,
+    early_refused, end_of_upload, note_attempt, observe_failure, request_stopped, response_failed,
+    sent_again,
 };
 use super::replay::{Replay, Written, outgoing_request, write_head};
 use super::reply::{Local, answer};

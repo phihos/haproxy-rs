@@ -3,6 +3,7 @@
 //! two directions run side by side and share it.
 //! C: mux_h2.c: h2_snd_buf, h2s_snd_bhdrs, h2_rcv_buf, h2_shut, h2_detach
 
+use hap_core::term_events::event;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -590,6 +591,12 @@ impl Handle {
         conn.held = conn.held.saturating_sub(moved);
         let over = stream.state >= StreamState::Error || stream.gone;
         let ended = stream.flags.end_received;
+        // The end of a tunnel is its stream's end as soon as it takes it
+        // (`h2s_propagate_term_flags`, `H2_SF_BODY_TUNNEL`).
+        if ended && stream.flags.tunnel && !stream.seen.unread {
+            stream.seen.note(event::SHUTR);
+            stream.seen.unread = true;
+        }
         if moved != 0 {
             conn.regrant(sid);
         }
