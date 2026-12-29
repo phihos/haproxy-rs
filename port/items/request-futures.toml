@@ -1,5 +1,5 @@
 title = "What an active connection holds: the state of a request apart from its rare parts"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["cold-code"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-http/src/h1/", "crates/hap-http/src/chars.rs", "crates/hap-sample/src/fetch/"]
