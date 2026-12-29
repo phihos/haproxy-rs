@@ -66,6 +66,7 @@ pub(super) fn shown(
     Shown {
         mux: Mux::Quic,
         fd: -1,
+        of: (0, 0),
         stream,
         connection: vec![connection],
     }

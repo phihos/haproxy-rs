@@ -8,9 +8,11 @@
 //! come ([`listed`]). What C keeps of the state of a descriptor is 0. The
 //! pointers are those of what holds a connection here, or 0.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -24,8 +26,9 @@ use hap_net::{Ends, open_descriptors, socket_ends};
 use tokio::time::Instant;
 
 use crate::Owner;
-use crate::cli::command::{Answer, Args, Client, Dump, Reply, error};
-use crate::cli::sessions::{h1_of_stream, mux_name};
+use crate::cli::command::{Answer, Args, Client, Dump, Reply, Wait, error};
+use crate::cli::muxes::{self, Answers, Question, Shown};
+use crate::cli::sessions::{h1_of_stream, mux_name, muxed_of_stream};
 use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
 use crate::server::idle::Waits;
@@ -141,6 +144,9 @@ struct Known {
     contexts: HashMap<RawFd, usize>,
     /// The streams of HTTP/1 by the descriptor of either side.
     streams: HashMap<RawFd, Arc<Entry>>,
+    /// The streams of multiplexed connections by what they are on them, and
+    /// whether that is the server's side.
+    carried: HashMap<(usize, u64), (Arc<Entry>, bool)>,
     /// `<proxy>/<server>`, the thread and whether TLS is spoken, of the
     /// connections of peers and rings.
     internal: Vec<(Vec<u8>, usize, bool)>,
@@ -154,11 +160,17 @@ impl Known {
             muxes: HashMap::new(),
             contexts: HashMap::new(),
             streams: HashMap::new(),
+            carried: HashMap::new(),
             internal: Vec::new(),
         };
         for entry in shared.streams.all() {
             let identity = &entry.identity;
             let context = Arc::as_ptr(&entry).addr();
+            for (of, back) in [(identity.front.carried, false), (entry.server.load(), true)] {
+                if of.0 != 0 {
+                    known.carried.insert(of, (entry.clone(), back));
+                }
+            }
             if let Some(fd) = identity.client_fd {
                 known.contexts.insert(fd, context);
             }
@@ -246,6 +258,26 @@ impl Known {
             }
         }
         known
+    }
+
+    /// Takes up what a multiplexed connection says of its socket: a stream
+    /// keeps neither that nor, where ALPN has chosen it, the protocol.
+    fn adopt(&mut self, fd: RawFd, shown: &Shown) {
+        if !matches!(shown.mux, Mux::H2 | Mux::Fcgi) {
+            return;
+        }
+        self.muxes.insert(fd, shown.mux);
+        let Some((entry, true)) = self.carried.get(&shown.of) else {
+            return;
+        };
+        let identity = &entry.identity;
+        self.contexts.insert(fd, Arc::as_ptr(entry).addr());
+        let doing = entry.doing.lock();
+        let backend = doing.backend.unwrap_or(identity.frontend);
+        if let (false, Some(server)) = (identity.cli, doing.server) {
+            let holder = Holder::Server(backend, server, identity.thread);
+            self.descriptors.insert(fd, holder);
+        }
     }
 
     /// The listener at whose address `local` is.
@@ -627,31 +659,93 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
     let wanted = parse(|at| args.get(at), shared.thread_groups.max(1))
         .map_err(|text| -> Reply { error(text) })?;
     let highest = shared.max_fd.unwrap_or(HIGHEST).max(0);
-    let (mut next, end) = match wanted.one {
+    let (next, end) = match wanted.one {
         Some(fd) if (0..highest).contains(&fd) => (fd, fd + 1),
         Some(_) => (0, 0),
         None => (0, highest),
     };
+    let at = Rc::new(RefCell::new((next, Answers::new())));
+    let ask = {
+        let at = at.clone();
+        move || ask(&at, end)
+    };
     let mut known = None;
-    Ok(Reply::Dump(Dump::new(move |out| {
+    let part = move |out: &mut Vec<u8>| {
         let known = known.get_or_insert_with(|| Known::new(&shared));
         let room = out.len() + shared.global.tune.bufsize as usize;
+        let (next, answers) = &mut *at.borrow_mut();
         let stop = end.min(next.saturating_add(LOOKED_AT));
-        while next < stop && out.len() < room {
+        while *next < stop && out.len() < room {
             let asked = stop.min(next.saturating_add(ASKED));
-            for fd in open_descriptors(next..asked) {
+            for fd in open_descriptors(*next..asked) {
+                let start = out.len();
+                let answer = usize::try_from(fd)
+                    .ok()
+                    .and_then(|fd| answers.get(&(fd, 0)));
+                if let Some(answer) = answer {
+                    known.adopt(fd, answer);
+                }
                 line(&shared, known, wanted.mask, fd, out);
-                next = fd + 1;
+                if let Some(answer) = answer {
+                    muxed(&shared, known, answer, start, out);
+                }
+                *next = fd + 1;
                 if out.len() >= room {
                     break;
                 }
             }
             if out.len() < room {
-                next = asked;
+                *next = asked;
             }
         }
-        next < end
-    })))
+        *next < end
+    };
+    Ok(Reply::Dump(Dump::new(part).asking(ask)))
+}
+
+/// Asks the multiplexed connections about the descriptors of the next part,
+/// for the one which starts at what `at` holds.
+fn ask(at: &Rc<RefCell<(RawFd, Answers)>>, end: RawFd) -> Option<Wait> {
+    let next = at.borrow().0;
+    let range = next..end.min(next.saturating_add(LOOKED_AT));
+    let answered = muxes::ask(&Question::Descriptors(range))?;
+    let at = at.clone();
+    Some(Box::pin(async move {
+        let answers = answered.await;
+        at.borrow_mut().1 = answers;
+    }))
+}
+
+/// Puts what a connection of HTTP/2 or FastCGI says of itself into its line,
+/// which starts at `start`, behind `ctx=`.
+fn muxed(shared: &Shared, known: &Known, shown: &Shown, start: usize, out: &mut Vec<u8>) {
+    let (mux, stream, between) = match shown.mux {
+        Mux::H2 => ("H2", "last_h2s", " "),
+        Mux::Fcgi => ("FCGI", "last_fstrm", ""),
+        _ => return,
+    };
+    let text = String::from_utf8_lossy(&out[start..]);
+    let carried = format!(" mux={mux} ");
+    let under = text.find(&carried).and_then(|found| {
+        let behind = found + text[found..].find(" xprt=")?;
+        Some(start + behind)
+    });
+    let Some(under) = under else {
+        return;
+    };
+    let mut said = format!(" {}", shown.connection.join(between));
+    if let Some(line) = &shown.stream {
+        let held = known.carried.get(&shown.of);
+        let at = held.map_or(shown.of.0, |(entry, _)| Arc::as_ptr(entry).addr());
+        let _ = std::fmt::Write::write_fmt(
+            &mut said,
+            format_args!(" {stream}={:#x} {line}", at + 0x40),
+        );
+        if let Some((entry, back)) = held {
+            said.push_str(&muxed_of_stream(shared, entry, *back, shown.mux));
+        }
+    }
+    out.splice(under..under, said.bytes());
 }
 
 #[cfg(test)]

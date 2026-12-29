@@ -22,6 +22,7 @@ impl Carrier for RefCell<Conn> {
         Some(Shown {
             mux: Mux::Fcgi,
             fd: -1,
+            of: (0, stream.map_or(0, |(&id, _)| id.into())),
             stream: stream.map(|(&id, stream)| line(id, stream)),
             connection: connection(&conn, std::ptr::from_ref(self).addr()),
         })

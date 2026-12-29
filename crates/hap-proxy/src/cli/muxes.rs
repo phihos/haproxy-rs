@@ -25,6 +25,9 @@ pub(crate) struct Shown {
     pub mux: Mux,
     /// -1 where the connection has no socket of its own.
     pub fd: RawFd,
+    /// The connection and the stream `stream` is of, as a stream of the proxy
+    /// knows them.
+    pub of: (usize, u64),
     /// The line of the stream, if there is one, without what the stream of the
     /// proxy knows of it.
     pub stream: Option<String>,
@@ -112,6 +115,7 @@ async fn answer(mut asks: mpsc::UnboundedReceiver<Ask>) {
                 let (fd, link) = here.get(key)?;
                 let mut shown = link.upgrade()?.shown(which)?;
                 shown.fd = *fd;
+                shown.of.0 = *key;
                 Some(shown)
             };
             match question {

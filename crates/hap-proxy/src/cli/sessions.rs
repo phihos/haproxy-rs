@@ -352,6 +352,21 @@ pub(crate) fn h1_of_stream(
     })
 }
 
+/// What `show fd` says of a stream of HTTP/2 or FastCGI behind what the
+/// connection says of it, for the stream of the proxy which `entry` is.
+pub(crate) fn muxed_of_stream(shared: &Shared, entry: &Arc<Entry>, back: bool, mux: Mux) -> String {
+    let doing = entry.doing.lock();
+    let request = Request::default();
+    let described = Described::new(shared, entry, &doing, &request);
+    let view = described.view();
+    let end = if back { &view.server } else { &view.client };
+    let subs = described.subscribed(end, back);
+    match mux {
+        Mux::Fcgi => format!(" {} {subs}", described.plain_endpoints(end, back)),
+        _ => format!(" {} {subs}", described.endpoints(end, back)),
+    }
+}
+
 /// Appends a stream which is still there and asked for.
 fn dump(
     shared: &Shared,

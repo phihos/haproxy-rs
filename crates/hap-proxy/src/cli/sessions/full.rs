@@ -106,17 +106,11 @@ impl Described<'_> {
             let subs = self.subscribed(end, back);
             let _ = match shown.mux {
                 Mux::Quic => write_to(out, format_args!("\n")),
-                Mux::Fcgi => write_to(
-                    out,
-                    format_args!(
-                        " .sc={}\n       .sd.flg=0x{:08x} .sd.evts= .sc.flg=0x{:08x} .sc.app={:#x} \
-                         .sc.evts=\n       {subs}\n",
-                        self.pointer(if back { 5 } else { 1 }),
-                        end.endpoint,
-                        end.flags,
-                        self.entry.id(),
-                    ),
-                ),
+                Mux::Fcgi => {
+                    let both = self.plain_endpoints(end, back);
+                    let apart = both.replacen(" .sd.flg", "\n       .sd.flg", 1);
+                    write_to(out, format_args!(" {apart}\n       {subs}\n"))
+                }
                 _ => write_to(
                     out,
                     format_args!("\n       {}\n       {subs}\n", self.endpoints(end, back)),
@@ -144,6 +138,17 @@ impl Described<'_> {
             self.entry.id(),
             self.pointer(if back { 6 } else { 2 }),
             end.endpoint,
+        )
+    }
+
+    /// `.sc=` and the flags of a stream of FastCGI.
+    pub(super) fn plain_endpoints(&self, end: &End, back: bool) -> String {
+        format!(
+            ".sc={} .sd.flg=0x{:08x} .sd.evts= .sc.flg=0x{:08x} .sc.app={:#x} .sc.evts=",
+            self.pointer(if back { 5 } else { 1 }),
+            end.endpoint,
+            end.flags,
+            self.entry.id(),
         )
     }
 
