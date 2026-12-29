@@ -55,6 +55,7 @@ pub(crate) use count::class;
 use crate::h1::Glitched;
 use hap_lua::api::StreamContext;
 use std::cell::Cell;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -774,13 +775,13 @@ impl<'a> Stream<'a> {
             let mut reset = None;
             let ran = {
                 let mut served = std::pin::pin!(phases::run(&mut me, client));
-                let ran = counted(&kill, async {
+                let told = std::pin::pin!(async {
                     tokio::select! {
                         outcome = &mut served => Ok(outcome),
                         cause = kill.told() => Err(cause),
                     }
-                })
-                .await;
+                });
+                let ran = counted(&kill, told).await;
                 if ran.is_err() {
                     reset = Some(hap_net::ResetDropped::new());
                 }
@@ -891,8 +892,8 @@ fn method_number(method: &[u8]) -> u8 {
 }
 
 /// Runs `task`, counting how often it is run, and timing it if it is timed.
-pub(crate) async fn counted<F: Future>(kill: &Kill, task: F) -> F::Output {
-    let mut task = std::pin::pin!(task);
+/// It is taken where it is pinned: an `async fn` would hold one twice.
+pub(crate) async fn counted<F: Future>(kill: &Kill, mut task: Pin<&mut F>) -> F::Output {
     std::future::poll_fn(|context| {
         kill.ran();
         let timed = kill.timing.get();

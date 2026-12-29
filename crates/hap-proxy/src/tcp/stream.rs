@@ -1034,13 +1034,15 @@ pub(crate) async fn run(
     let mut held = None;
     let kill = stream.kill.clone();
     stream.timed();
-    let ran = crate::stream::counted(&kill, async {
-        tokio::select! {
-            next = serve(&mut stream, &shared, &mut held) => Ok(next),
-            cause = kill.told() => Err(cause),
-        }
-    })
-    .await;
+    let ran = {
+        let served = std::pin::pin!(async {
+            tokio::select! {
+                next = serve(&mut stream, &shared, &mut held) => Ok(next),
+                cause = kill.told() => Err(cause),
+            }
+        });
+        crate::stream::counted(&kill, served).await
+    };
     let next = ran.unwrap_or_else(|cause| {
         stream.shut_down(cause);
         if let Some(pipe) = &mut stream.pipe {

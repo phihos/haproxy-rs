@@ -582,10 +582,7 @@ impl VarScopes<'_> {
         self.account(desc.scope, -(old_size as i64), limits);
         let new_size = data.map_or(0, value_size);
         let fits = new_size == 0 || self.reserve(desc.scope, new_size, limits);
-        if let Some(var) = self
-            .list(desc.scope)
-            .and_then(|l| l.var_mut(desc.hash))
-        {
+        if let Some(var) = self.list(desc.scope).and_then(|l| l.var_mut(desc.hash)) {
             // Without room the variable becomes a boolean, which takes none
             // and reads the bits which were there; a method is stored first.
             var.data = match data {
