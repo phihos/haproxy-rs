@@ -108,7 +108,7 @@ def one(seed, number):
         BIN[name] = BIN[which]
         answers, app, proxy, fe, ap = run(path, name, [("r", request)], wait=0.3)
         app = norm(app, fe, ap)
-        text = [repr(norm(g.decode("latin-1"), fe, ap)) for _, g in answers]
+        text = [repr(g and norm(g.decode("latin-1"), fe, ap)) for _, g in answers]
         said = [x for x in norm(proxy, fe, ap).splitlines() if "NOTICE" not in x and "WARNING" not in x]
         # Which connection of the application a request takes goes by timing.
         # So does how the application's threads see the end of a connection: what it received and logged of requests
