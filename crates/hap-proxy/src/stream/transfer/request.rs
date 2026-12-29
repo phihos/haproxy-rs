@@ -466,7 +466,7 @@ async fn forward_body(
                 // they move for one which has given up is dropped. Short drains are not looked at: the
                 // read which follows them tells.
                 rounds += 1;
-                if rounds % UNWATCHED_ROUNDS == 0 {
+                if rounds.is_multiple_of(UNWATCHED_ROUNDS) {
                     let left = left.get_or_insert_with(|| {
                         watched
                             .take()
