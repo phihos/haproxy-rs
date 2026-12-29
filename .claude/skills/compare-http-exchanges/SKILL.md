@@ -172,6 +172,17 @@ What the reference does, where guessing goes wrong:
 - Trailers are decoded only once the stream has taken the data before them.
 - Empty CONTINUATION frames are joined away and cost nothing; a block which fills the buffer is INTERNAL_ERROR.
 
+## What a byte of a large body costs
+
+Count before changing: a shim in your scratch directory (C, never in the tree) which wraps `memcpy`, `memmove`, `recv*`,
+`send*`, `epoll_wait` and `madvise` through `dlsym(RTLD_NEXT)`, adds calls, bytes and a histogram of sizes into a file
+mapped shared, and is preloaded into either proxy. Snapshot around an `h2load` of a few hundred 1 MB bodies, after a
+warm-up, and divide by the MB: copies per byte, writes per MB and how many are tiny, without the slowdown of `strace`.
+For who copies, let it call `backtrace_symbols_fd` for every 500th large copy of a debug build and resolve the
+`(+0x...)` with `addr2line -f -C`. Page faults are field 10 of `/proc/PID/stat`: 124 a MB was glibc giving memory back
+(`madvise`) between two frames. Seen so: a `Vec` made and dropped for each frame, a `drain` which moves a whole frame
+to take its header off, a window update written by itself after each frame.
+
 ## Sizes of the DATA frames towards a client
 
 - With the client's window closed for a while, the frame sizes show how much the message of the response held: C keeps

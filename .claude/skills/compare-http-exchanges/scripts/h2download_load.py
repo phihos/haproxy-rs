@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Downloads over HTTP/2 from an HTTP/1 server, with every body checked.
 
-    h2download_load.py BINARY SECONDS
+    h2download_load.py BINARY SECONDS        TLS=1: the clients speak TLS with `alpn h2`
 
 30 clients of `proto h2` with windows of 0, 1, 100, 16 kB and 1 MB, window updates of odd sizes, resets and
 closes; the server answers with content-length, chunked and close-delimited bodies in pieces. Watches for wrong
@@ -9,7 +9,7 @@ and stalled answers, a crash, descriptors and VmRSS; on a crash what haproxy sai
 reference too. A stream reset by the proxy is printed with its last frames (type, flags, length); at the end come
 the log lines of those requests (`PD--`: the response was refused) and `show errors`, which has the bytes the
 server's parser stopped at and its state."""
-import asyncio, os, random, resource, struct, subprocess, sys, tempfile, time, socket
+import asyncio, os, random, resource, ssl, struct, subprocess, sys, tempfile, time, socket
 resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
 ours, secs = os.path.abspath(sys.argv[1]), float(sys.argv[2])
 BODY = os.urandom(1 << 20)
@@ -41,10 +41,20 @@ def frame(t, f, sid, p): return struct.pack(">I", len(p))[1:] + bytes([t, f]) + 
 ok = bad = aborted = 0
 seq = 0
 reset_ids = []
+context, bound = None, ""
+if os.environ.get("TLS"):
+    d = tempfile.mkdtemp(prefix="h2dl-")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", d + "/k", "-out", d + "/c",
+                    "-subj", "/CN=a", "-days", "1"], check=True, capture_output=True)
+    open(d + "/pem", "w").write(open(d + "/c").read() + open(d + "/k").read())
+    bound = f" ssl crt {d}/pem alpn h2"
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    context.set_alpn_protocols(["h2"])
 async def client(port, stop):
     global ok, bad, aborted
     while time.time() < stop:
-        r, w = await asyncio.open_connection("127.0.0.1", port)
+        r, w = await asyncio.open_connection("127.0.0.1", port, ssl=context)
         try:
             iw = random.choice((0, 1, 100, 16384, 65535, 1 << 20))
             mfs = random.choice((16384, 16384, 20000, 65536))
@@ -114,7 +124,7 @@ async def main():
     await asyncio.start_server(serve, "127.0.0.1", sp, limit=1 << 22)
     f = tempfile.NamedTemporaryFile("w", delete=False)
     admin = os.path.join(tempfile.mkdtemp(prefix="h2dl-"), "admin")
-    f.write(f"global\n nbthread 4\n stats socket {admin} level admin\ndefaults\n mode http\n log stdout format raw local0\n option httplog\n option dontlog-normal\n timeout client 3s\n timeout server 8s\n timeout connect 2s\nlisten l\n bind 127.0.0.1:{fe} proto h2\n server s 127.0.0.1:{sp}\n"); f.close()
+    f.write(f"global\n nbthread 4\n stats socket {admin} level admin\ndefaults\n mode http\n log stdout format raw local0\n option httplog\n option dontlog-normal\n timeout client 3s\n timeout server 8s\n timeout connect 2s\nlisten l\n bind 127.0.0.1:{fe} {bound or 'proto h2'}\n server s 127.0.0.1:{sp}\n"); f.close()
     err = tempfile.NamedTemporaryFile("w+", delete=False)
     p = subprocess.Popen([ours, "-db", "-f", f.name], stdout=err, stderr=err)
     try:
