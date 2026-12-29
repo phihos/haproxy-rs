@@ -6,7 +6,9 @@
 30 clients of `proto h2` with windows of 0, 1, 100, 16 kB and 1 MB, window updates of odd sizes, resets and
 closes; the server answers with content-length, chunked and close-delimited bodies in pieces. Watches for wrong
 and stalled answers, a crash, descriptors and VmRSS; on a crash what haproxy said is in crash.txt. Run it for the
-reference too."""
+reference too. A stream reset by the proxy is printed with its last frames (type, flags, length); at the end come
+the log lines of those requests (`PD--`: the response was refused) and `show errors`, which has the bytes the
+server's parser stopped at and its state."""
 import asyncio, os, random, resource, struct, subprocess, sys, tempfile, time, socket
 resource.setrlimit(resource.RLIMIT_AS, (2 << 30, 2 << 30))
 ours, secs = os.path.abspath(sys.argv[1]), float(sys.argv[2])
@@ -17,7 +19,7 @@ async def serve(r, w):
     try:
         while True:
             h = await r.readuntil(b"\r\n\r\n")
-            _, n, how = h.split(b" ")[1].split(b"/"); n = int(n)
+            _, n, how, _id = h.split(b" ")[1].split(b"/"); n = int(n)
             body = BODY[:n]
             if how == b"cl": w.write(b"HTTP/1.1 200 OK\r\ncontent-length: %d\r\n\r\n" % n)
             elif how == b"chunked": w.write(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n")
@@ -37,6 +39,8 @@ async def serve(r, w):
         w.close()
 def frame(t, f, sid, p): return struct.pack(">I", len(p))[1:] + bytes([t, f]) + struct.pack(">I", sid) + p
 ok = bad = aborted = 0
+seq = 0
+reset_ids = []
 async def client(port, stop):
     global ok, bad, aborted
     while time.time() < stop:
@@ -46,11 +50,15 @@ async def client(port, stop):
             mfs = random.choice((16384, 16384, 20000, 65536))
             w.write(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0, struct.pack(">HIHI", 4, iw, 5, mfs)))
             streams = {}
+            info = {}
             for k in range(random.randint(1, 8)):
                 sid = 2 * k + 1
                 n = random.choice((0, 1, 100, 15235, 16384, 40000, 65536, 300000, 1 << 20))
                 how = random.choice((b"cl", b"cl", b"chunked", b"close"))
-                path = b"/%d/%s" % (n, how)
+                global seq
+                seq += 1
+                path = b"/%d/%s/r%d" % (n, how, seq)
+                info[sid] = (seq, [])
                 w.write(frame(1, 5, sid, b"\x82\x86\x04" + bytes([len(path)]) + path + b"\x41\x01a"))
                 streams[sid] = [n, bytearray(), False]
             kill = random.random() < 0.15
@@ -61,6 +69,7 @@ async def client(port, stop):
                 h = await asyncio.wait_for(r.readexactly(9), 20)
                 ln = int.from_bytes(h[:3], "big"); t, f = h[3], h[4]; sid = int.from_bytes(h[5:], "big") & 0x7fffffff
                 p = await asyncio.wait_for(r.readexactly(ln), 20)
+                if sid in info: info[sid][1].append((t, f, ln))
                 if t == 4 and not f & 1: w.write(frame(4, 1, 0, b""))
                 elif t == 0:
                     assert ln <= mfs, "frame too large"
@@ -82,7 +91,9 @@ async def client(port, stop):
                         else: ok += 1
                         open_.discard(sid)
                 elif t == 8: pass
-                elif t == 3: bad += 1; print("BAD rst", p, streams[sid][0], len(streams[sid][1]), flush=True); open_.discard(sid)
+                elif t == 3:
+                    bad += 1; reset_ids.append(info[sid][0]); open_.discard(sid)
+                    print("BAD rst", p, streams[sid][0], len(streams[sid][1]), "iw", iw, "mfs", mfs, "r%d" % info[sid][0], info[sid][1][-8:], flush=True)
                 elif t == 7: raise ConnectionError("goaway %r" % p)
                 if t == 8 and sid: pass
                 # a window of nothing is opened after a while
@@ -102,7 +113,8 @@ async def main():
     sp, fe = free(), free()
     await asyncio.start_server(serve, "127.0.0.1", sp, limit=1 << 22)
     f = tempfile.NamedTemporaryFile("w", delete=False)
-    f.write(f"global\n nbthread 4\ndefaults\n mode http\n timeout client 3s\n timeout server 8s\n timeout connect 2s\nlisten l\n bind 127.0.0.1:{fe} proto h2\n server s 127.0.0.1:{sp}\n"); f.close()
+    admin = os.path.join(tempfile.mkdtemp(prefix="h2dl-"), "admin")
+    f.write(f"global\n nbthread 4\n stats socket {admin} level admin\ndefaults\n mode http\n log stdout format raw local0\n option httplog\n option dontlog-normal\n timeout client 3s\n timeout server 8s\n timeout connect 2s\nlisten l\n bind 127.0.0.1:{fe} proto h2\n server s 127.0.0.1:{sp}\n"); f.close()
     err = tempfile.NamedTemporaryFile("w+", delete=False)
     p = subprocess.Popen([ours, "-db", "-f", f.name], stdout=err, stderr=err)
     try:
@@ -114,7 +126,16 @@ async def main():
         except Exception as e: print("exit", p.poll(), e); err.seek(0); open("crash.txt","w").write(err.read()); os._exit(1)
         await asyncio.sleep(9)
         print(f"ok {ok} bad {bad} aborted {aborted} rss {r0} -> {rss(p)} fds {f0} -> {fds()} alive {p.poll() is None}")
-        err.seek(0); print("".join(l for l in err.read().splitlines(True) if "panic" in l)[:500])
+        err.seek(0); said = err.read().splitlines(True)
+        print("".join(l for l in said if "panic" in l)[:500])
+        for i in reset_ids[:20]:
+            print("".join(l for l in said if "/r%d " % i in l)[:400], end="")
+        if reset_ids:
+            u = socket.socket(socket.AF_UNIX); u.connect(admin); u.sendall(b"show errors\n")
+            shown = b""
+            while x := u.recv(65536): shown += x
+            print(shown[:3000].decode("latin1"))
+        os.unlink(admin); os.rmdir(os.path.dirname(admin))
     finally:
         p.kill(); p.wait()
 asyncio.run(main())

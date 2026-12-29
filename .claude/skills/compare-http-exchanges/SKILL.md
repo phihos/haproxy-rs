@@ -208,6 +208,9 @@ of many HTTP/1 and HTTP/2 clients over few server connections while the server r
 `h2download_load.py BIN SECONDS` and `h2upload_load.py BIN SECONDS` check every body in each direction under odd
 windows, splits, resets and closes. Run one of them after any change to who reads how much of a body: the scripted
 cases passed with a download which lost its end and spun, and with one which stalled behind a window.
+A rare reset is the proxy's own answer to something: the download script prints the log line (`PD--` is a response it
+refused) and `show errors`, whose buffer and `msg state` name the parser and the place. A fault of 1 in 30,000 answers
+needs three runs side by side of 100 s or more, on the reference as well.
 
 A body in pieces, how large and by whose read:
 
