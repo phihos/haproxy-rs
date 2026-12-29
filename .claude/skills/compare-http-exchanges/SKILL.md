@@ -503,6 +503,12 @@ says which functions and which callers the instructions are (`sum`). What it has
   `saturate.py HEADERS=browser` and the same memory in `idle_memory.py active`. A `malloc` with its `free` is about
   100 instructions, so count what else a new representation costs where texts are read (`Writer::write`,
   `Store::remove`, the log's sizes) before building it.
+- Where our time over C's goes, before an instruction is saved: `icount.py` of the build we ship (`scripts/release/build.sh`)
+  and not only of a plain one, which has some 10k instructions of a kept request more that the profile removes; `SIM=yes
+  CONNS=100 MAXC=2000 VALGRIND=--LL=2097152,16,64` for the first-level misses of data and code, which one connection does
+  not show (`EVENT=D1mw icount.py sum OUT N self`); `scripts/bigmoves.py BINARY` for the large values moved for each
+  request, with the `await` which holds each. A read of the clock is some 30 ns in this machine and a `Timespec`
+  subtraction 3: count the reads (`sum OUT N calls clock_gettime`), not the sums.
 - `scripts/cases_heads_random.py` (`SEED=`, `CASES_N=300` in under two minutes) draws request and response heads
   with long and short parts, lists in `Connection` and rules which edit them; `scripts/bodies_load.py BINARY SECONDS`
   checks every byte of bodies which go through the message and its writer.
