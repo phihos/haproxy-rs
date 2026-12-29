@@ -12,6 +12,7 @@ use hap_tls::connection::{ConnectionData, Early};
 use hap_tls::finished;
 use hap_tls::hello;
 use hap_tls::server::Kind;
+use hap_tls::server::keyshare;
 use hap_tls::server::{Chosen, Lookup, Outcome, Refusal};
 use hap_tls::x509::Certificate;
 use rustls::{
@@ -147,6 +148,38 @@ fn detail(error: &Error, first: &[u8]) -> Option<String> {
         },
         _ => None,
     }
+}
+
+/// The error OpenSSL names for what was wrong with the client's part of the
+/// key exchange.
+fn exchange_detail(
+    error: &HandshakeError,
+    chosen: Option<&Chosen>,
+    transcript: &Transcript,
+) -> Option<String> {
+    let HandshakeError::Tls { error, .. } = error else {
+        return None;
+    };
+    let empty = match error {
+        Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare) => false,
+        Error::InvalidMessage(_) => true,
+        // The first record a key of TLS 1.2 opens, which is not the client's.
+        Error::DecryptError if hello::exchanged(&transcript.received).is_some() => {
+            let suite = hello::server_hello(&transcript.sent).and_then(|s| s.suite);
+            return Some(if matches!(suite, Some(0xcca8..=0xccaa)) {
+                openssl(0x0A00_0119, "decryption failed or bad record mac")
+            } else {
+                "error:1C800066:Provider routines::cipher operation failed".into()
+            });
+        }
+        _ => return None,
+    };
+    let offered = chosen.map_or(&[][..], |c| &c.config.crypto_provider().kx_groups);
+    let reason = keyshare::reason(&transcript.received, &transcript.sent, offered)?;
+    // A message which cannot be read for another reason has no share at fault.
+    let short = ["length mismatch", "too small", "bad key share"];
+    let at_fault = !empty || short.iter().any(|s| reason.ends_with(s));
+    at_fault.then(|| reason.to_string())
 }
 
 /// What a failure depends on besides the error.
@@ -568,7 +601,9 @@ pub async fn accept(
             count_staple(shared, frontend, socket, stapled);
         }
         let outcome = offer.outcome;
-        let failure = failure(error, offer, transport);
+        let exchange = exchange_detail(&error, chosen.as_ref(), &transcript);
+        let mut failure = failure(error, offer, transport);
+        failure.detail = failure.detail.or(exchange);
         let mut data = data(shared, &transcript, chosen.as_ref(), None, line_tls13);
         // OpenSSL takes the suite of TLS 1.3 before it has read the name.
         let no_suite = failure

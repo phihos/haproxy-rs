@@ -12,6 +12,8 @@ const CLIENT_HELLO: u8 = 1;
 const SERVER_HELLO: u8 = 2;
 const NEW_SESSION_TICKET: u8 = 4;
 const CERTIFICATE: u8 = 11;
+const SERVER_KEY_EXCHANGE: u8 = 12;
+const CLIENT_KEY_EXCHANGE: u8 = 16;
 
 /// The random of a ServerHello which only asks for a second ClientHello.
 const RETRY: [u8; 32] = [
@@ -176,21 +178,38 @@ pub fn offers_below_tls13(hello: &[u8]) -> bool {
         .is_none_or(|list| list.chunks_exact(2).any(|v| v == [3, 3]))
 }
 
-/// The groups of which a ClientHello sends a share (`key_share`), in its
-/// order.
-pub fn key_shares(hello: &[u8]) -> Vec<u16> {
-    let mut shares = client_extension(hello, 51)
+/// The shares of a ClientHello (`key_share`) with their groups, in its order.
+pub fn shares(hello: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
+    let mut rest = client_extension(hello, 51)
         .and_then(|list| vector(list, 2))
         .unwrap_or_default();
-    let mut groups = Vec::new();
-    while let Some((group, rest)) = shares.split_first_chunk::<2>() {
-        let Some(share) = vector(rest, 2) else {
-            break;
-        };
-        groups.push(u16::from_be_bytes(*group));
-        shares = &rest[2 + share.len()..];
-    }
-    groups
+    std::iter::from_fn(move || {
+        let (group, after) = rest.split_first_chunk::<2>()?;
+        let share = vector(after, 2)?;
+        rest = &after[2 + share.len()..];
+        Some((u16::from_be_bytes(*group), share))
+    })
+}
+
+/// The groups of which a ClientHello sends a share, in its order.
+pub fn key_shares(hello: &[u8]) -> Vec<u16> {
+    shares(hello).map(|(group, _)| group).collect()
+}
+
+/// The group of the `ServerKeyExchange` of TLS 1.2, if it names one.
+pub fn exchange_group(sent: &[u8]) -> Option<u16> {
+    let message = first(sent, SERVER_KEY_EXCHANGE)?;
+    // The kind of the curve, `named_curve`, and its number.
+    let [3, high, low] = *message.get(4..7)? else {
+        return None;
+    };
+    Some(u16::from_be_bytes([high, low]))
+}
+
+/// The public value of an elliptic `ClientKeyExchange` of TLS 1.2.
+pub fn exchanged(received: &[u8]) -> Option<Vec<u8>> {
+    let message = first(received, CLIENT_KEY_EXCHANGE)?;
+    vector(message.get(4..)?, 1).map(<[u8]>::to_vec)
 }
 
 /// What a ClientHello offers to take up a session by: its session id, the

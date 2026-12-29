@@ -197,7 +197,9 @@ fn resumed_with_early_data(
             stream.read_exact(&mut got).expect("read");
         });
         transport
-            .accept_tls(&mut Default::default(), false, false, |_, _| Ok(config.clone()))
+            .accept_tls(&mut Default::default(), false, false, |_, _| {
+                Ok(config.clone())
+            })
             .await
             .expect("handshake");
         transport.write_all(b"x").await.expect("write");

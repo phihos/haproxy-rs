@@ -9,6 +9,7 @@ mod crl;
 mod generate;
 pub(crate) mod info;
 mod keys;
+pub mod keyshare;
 pub(crate) mod name;
 pub(crate) mod names;
 mod resources;

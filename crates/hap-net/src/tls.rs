@@ -937,9 +937,9 @@ fn nothing_behind(received: &[u8]) -> bool {
         }
         // The header of the message says how long it is.
         if wanted.is_none() {
-            wanted = received
-                .get(body + 1..body + 4)
-                .map(|n| 4 + usize::from(n[0]) * 65536 + usize::from(n[1]) * 256 + usize::from(n[2]));
+            wanted = received.get(body + 1..body + 4).map(|n| {
+                4 + usize::from(n[0]) * 65536 + usize::from(n[1]) * 256 + usize::from(n[2])
+            });
         }
         message += length;
         if received.len() <= at || wanted.is_some_and(|w| message >= w) {
@@ -955,7 +955,9 @@ fn what_is_behind_a_client_hello() {
     assert!(nothing_behind(&hello));
     assert!(nothing_behind(&hello[..3]));
     assert!(nothing_behind(&hello[..8]));
-    assert!(!nothing_behind(&[&hello[..], &[20, 3, 3, 0, 1, 1]].concat()));
+    assert!(!nothing_behind(
+        &[&hello[..], &[20, 3, 3, 0, 1, 1]].concat()
+    ));
     // In two records.
     let split = [22, 3, 1, 0, 4, 1, 0, 0, 2, 22, 3, 1, 0, 2, 3, 3];
     assert!(nothing_behind(&split));

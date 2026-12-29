@@ -10,6 +10,7 @@ MODE  server  s_client with many group lists against `bind` lines: group, number
       cost    [N] microseconds of processor per handshake of BINARY, as server and as client of PEER (release builds, under
               quiet.sh); CURVES=a,b chooses them
       bad     wrong key shares in either direction, and the alert which answers them
+      bad12   wrong points in the ClientKeyExchange of TLS 1.2
       random  SEED COUNT: random `curves` lines against random s_client lists
 """
 import atexit, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
@@ -453,8 +454,11 @@ EDITS = {
     "flip-last": lambda g, s: s[:-1] + bytes([s[-1] ^ 1]),
     "bad-point": lambda g, s: s[:1] + bytes([s[1] ^ 1]) + s[2:],
     "bad-modulus": lambda g, s: s[:curve_length(g)] + b"\xff\xff\xff" + s[curve_length(g) + 3:],
+    # A coordinate which is no number of the field.
+    "big-x": lambda g, s: s[:1] + b"\xff" * (len(s) // 2) + s[1 + len(s) // 2:],
 }
-KEMS = ["MLKEM512", "MLKEM768", "MLKEM1024", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "X25519MLKEM768", "X25519"]
+KEMS = ["MLKEM512", "MLKEM768", "MLKEM1024", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "X25519MLKEM768", "X25519",
+        "P-256", "P-384", "P-521"]
 
 
 def answer_of(connection):
@@ -479,6 +483,56 @@ def answer_of(connection):
     if data[0] == 21:
         return f"alert {data[6]}"
     return {22: "ServerHello", 23: "encrypted"}.get(data[0], f"record {data[0]}")
+
+
+def bad12():
+    """TLS 1.2: the point of a ClientKeyExchange changed on the way."""
+    ports, config = server_config({"all": f"curves {ALL}"})
+    proxy = Haproxy(BINARY, config)
+    for group in ["X25519", "P-256", "P-384", "P-521"]:
+        for name, edit in EDITS.items():
+            middle = socket.socket()
+            middle.bind(("127.0.0.1", 0))
+            middle.listen(1)
+            client = subprocess.Popen([OPENSSL, "s_client", "-connect", f"127.0.0.1:{middle.getsockname()[1]}", "-tls1_2",
+                                       "-groups", group + ("" if group == "P-256" else ":P-256"),
+                                       *os.environ.get("S_CLIENT", "").split()], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
+            CHILDREN.append(client)
+            down = middle.accept()[0]
+            proxy.take(wait=False)
+            up = socket.create_connection(("127.0.0.1", ports["all"]), timeout=5)
+            down.settimeout(5)
+            up.sendall(record(records(down)))
+            up.settimeout(5)
+            flight = b""
+            # Up to ServerHelloDone, which ends its own record.
+            while b"\x0e\x00\x00\x00" not in flight[-4:]:
+                more = up.recv(65536)
+                if not more:
+                    break
+                flight += more
+            down.sendall(flight)
+            sent = b""
+            while len(sent) < 5 or len(sent) < 5 + struct.unpack(">H", sent[3:5])[0]:
+                more = down.recv(65536)
+                if not more:
+                    break
+                sent += more
+            if len(sent) < 5:
+                print("tls12", group, name, "no answer of the client", flight[:8].hex(), len(flight), sent.hex())
+                sys.exit(1)
+            size = struct.unpack(">H", sent[3:5])[0]
+            message = sent[5:5 + size]
+            share = edit(int(0), message[5:])
+            message = bytes([16]) + (len(share) + 1).to_bytes(3, "big") + bytes([len(share)]) + share
+            up.sendall(record(message) + sent[5 + size:])
+            got = answer_of(up)
+            print("tls12", group, name, got, tidy(proxy.take(wait=True)))
+            client.kill()
+            down.close()
+            up.close()
+            middle.close()
 
 
 def bad():
@@ -542,4 +596,4 @@ def bad():
         served.kill()
 
 
-{"server": server, "client": client, "peer": peer, "bad": bad, "random": rand, "quic": quic, "cost": cost}[MODE]()
+{"server": server, "client": client, "peer": peer, "bad": bad, "bad12": bad12, "random": rand, "quic": quic, "cost": cost}[MODE]()
