@@ -412,9 +412,11 @@ impl Conn {
         // the time, it ends first and the time stands.
         let now = Instant::now();
         let grace = if abandoned { SAME_TICK } else { Duration::ZERO };
+        // With something left to write it is armed anew each time (`spop_conn_update_timeout`).
+        let pending = !state.out.is_empty();
         state.deadline = state
             .deadline
-            .filter(|at| *at + grace > now)
+            .filter(|at| !pending && *at + grace > now)
             .or_else(|| self.timeouts.idle.map(|t| now + t));
         if state.phase == Phase::Closed {
             // It stays open for that long, which nothing but the time bounds.
