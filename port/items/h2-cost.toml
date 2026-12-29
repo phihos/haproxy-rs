@@ -1,5 +1,5 @@
 title = "HTTP/2: the slowest requests and the cost of a request against C"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["body-cuts", "release-pgo"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/h2/"]

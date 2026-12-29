@@ -255,3 +255,4 @@
 {"item": "trace-services-rest", "refusals": {}, "lesson": "Random trace comparisons found real behaviour (a peer session, a check status, a reset answered) that no traffic comparison showed."}
 {"item": "trace-services-last", "refusals": {}, "lesson": "A trace compared line by line is a cheap way to find behaviour: here a peer session cut off while connecting and the pieces of the statistics page."}
 {"item": "cold-code", "refusals": {}, "lesson": "Moving rare code away gained nothing measurable: before a performance item is planned, show that its cause is felt by the clock, not only by a simulated cache."}
+{"item": "h2-cost", "refusals": {}, "lesson": "A fault seen once in 43,000 answers was a real one: raise its rate and have the script keep the log line and show errors of the bad answer."}
