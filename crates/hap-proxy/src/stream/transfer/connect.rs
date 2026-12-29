@@ -514,7 +514,7 @@ fn new_connection<'a, C: Client>(
             // Held only while a connection is made: the stream which waits for
             // its response is the smaller for it.
             Box::pin(server::open(
-                &settings,
+                settings,
                 stream.client.destination,
                 &options,
                 &mut stream.record,

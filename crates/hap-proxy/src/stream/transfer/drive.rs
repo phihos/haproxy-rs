@@ -13,8 +13,8 @@ use std::task::Poll;
 /// Runs the sending of the request and the receiving of the response. Returns
 /// what each has come to, the request's if it has, and whether the response was
 /// through before the request.
-// Not `async fn`, which would hold the arguments twice.
-#[allow(clippy::manual_async_fn)]
+// Not `async fn`, which would hold the arguments twice; the type is its signature written out.
+#[allow(clippy::manual_async_fn, clippy::type_complexity)]
 pub(super) fn both_directions<'r>(
     cell: &RefCell<&mut Stream<'_>>,
     progress: &Progress,
