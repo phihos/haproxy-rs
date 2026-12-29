@@ -1,5 +1,6 @@
 //! What connections carry, for those who count it.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
@@ -54,11 +55,22 @@ thread_local! {
 /// The period of the rate in milliseconds.
 const SECOND: u32 = 1000;
 
+thread_local! {
+    static CLOCK: Cell<fn() -> Instant> = const { Cell::new(Instant::now) };
+}
+
+/// Has this thread take the time of what it sends from `clock`: the runtime's
+/// reads the system's once a turn, as C's `now_ms` does.
+pub fn read_clock_with(clock: fn() -> Instant) {
+    CLOCK.set(clock);
+}
+
 /// The milliseconds of the rate's clock, late enough for the first event to
 /// start a period of its own.
 fn now_ms() -> u32 {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-    (START.elapsed().as_millis() as u32).wrapping_add(2 * SECOND)
+    let elapsed = CLOCK.get()().saturating_duration_since(*START);
+    (elapsed.as_millis() as u32).wrapping_add(2 * SECOND)
 }
 
 /// Counts bytes written to the socket of a stream connection, or of a stream of

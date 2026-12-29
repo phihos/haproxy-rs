@@ -195,9 +195,10 @@ impl Session {
     /// from now (`h2c_frt_stream_new`).
     pub(crate) fn for_stream(&mut self) -> Session {
         let mut stream = self.clone();
-        stream.idle = Some(self.accepted_at.elapsed().as_millis() as i64 - self.handshake);
+        let taken = crate::clock::since(self.accepted_at).as_millis() as i64;
+        stream.idle = Some(taken - self.handshake);
         self.accepted = now();
-        self.accepted_at = Instant::now();
+        self.accepted_at = crate::clock::now();
         self.handshake = 0;
         self.idle = None;
         stream
@@ -233,9 +234,8 @@ enum Request {
 }
 
 pub(crate) fn now() -> (i64, u32) {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_micros()))
+    let date = crate::clock::date();
+    (date.as_secs() as i64, date.subsec_micros())
 }
 
 /// Faults of the client which its multiplexer counts, on the connection and
@@ -709,7 +709,7 @@ async fn accept(
     harden(&shared, &mut options, &session);
     options.accept = client_violations(&shared.proxies[session.frontend], &shared.global);
     session.accepted = now();
-    session.accepted_at = Instant::now();
+    session.accepted_at = crate::clock::now();
     let line = &shared.proxies[session.frontend].binds[bind];
     let (proxy, cip) = (line.accept_proxy, line.netscaler_cip.is_some());
     if proxy || cip || line.tls.enabled {
@@ -892,7 +892,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                     if let Some(switch) = upgrade.take() {
                         switch.0.replaced();
                         session.accepted = now();
-                        session.accepted_at = Instant::now();
+                        session.accepted_at = crate::clock::now();
                         session.handshake = 0;
                         session.idle = None;
                     }
@@ -982,7 +982,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
             }
             let session = &mut conn.session;
             session.accepted = now();
-            session.accepted_at = Instant::now();
+            session.accepted_at = crate::clock::now();
             session.handshake = 0;
             session.idle = None;
             if let ClientMux::H1(before) = &mut session.mux {
@@ -1052,13 +1052,16 @@ fn serve_request(
             true => None,
             false => front.left_already().await,
         };
-        // The stream is made in the future which runs it: it is large.
+        // The stream is made in the future which runs it, and changed there:
+        // it is large.
         let make = {
-            let (shared, front) = (&*shared, &*front);
+            let shared = &*shared;
             let session = &mut *session;
+            move || Stream::numbered(shared.clone(), session, message, first, numbers)
+        };
+        let prepare = {
             let (broken_holds, left) = (broken.then(|| front.holds_request()), left);
-            move || {
-                let mut stream = Stream::numbered(shared.clone(), session, message, first, numbers);
+            move |stream: &mut Stream<'_>| {
                 if let Some(switch) = upgrade.take() {
                     let (
                         pending,
@@ -1084,10 +1087,9 @@ fn serve_request(
                 } else if let Some(complete) = left {
                     stream.abandoned_by_client(complete);
                 }
-                stream
             }
         };
-        let outcome = Stream::run_made(make, front).await;
+        let outcome = Stream::run_prepared(make, prepare, front).await;
         front.counted = None;
         // `h1_report_glitch`
         if let Some(refused) = front.refused_body.take() {

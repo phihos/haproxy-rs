@@ -360,6 +360,7 @@ fn run_thread(
             .store(tid, std::sync::atomic::Ordering::Relaxed);
     }
     crate::h2::load::count_runs(shared.global.h2.fe_rq_load);
+    hap_net::read_clock_with(|| crate::clock::now().into_std());
     builder
         .on_thread_park(|| {
             filters::load::sleeping();

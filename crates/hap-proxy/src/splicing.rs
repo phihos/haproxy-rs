@@ -246,7 +246,7 @@ impl Streamer {
         } else {
             (self.small, self.large) = (0, 0);
         }
-        self.last = Some(Instant::now());
+        self.last = Some(crate::clock::now());
     }
 }
 

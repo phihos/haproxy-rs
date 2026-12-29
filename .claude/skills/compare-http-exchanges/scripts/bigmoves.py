@@ -6,13 +6,18 @@
 BINARY is ours, a release build with symbols (CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_PROFILE_RELEASE_STRIP=none). It
 runs under gdb in front of the reference, which answers 100 bytes; three requests go first, four are counted. A large
 value moved in or out of a future shows here with the `await` which holds it; callgrind only counts its instructions.
-Copies the compiler wrote in place (a fixed small size) are not calls and do not show."""
+Copies the compiler wrote in place (a fixed small size) are not calls and do not show.
+
+    CALLS=clock_gettime bigmoves.py BINARY
+
+lists who calls that function of libc for a request, and how often, with the innermost lines of ours."""
 import collections, os, random, re, socket, subprocess, sys, tempfile, time
 
+CALLS = os.environ.get("CALLS")
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref") + "/haproxy"
 # gdb takes `memcpy` by name for a resolver which is never called again: the address is read from our own table.
 GDB = """
-import gdb
+import gdb, re
 gdb.execute("set pagination off")
 gdb.execute("handle SIGPIPE nostop noprint pass")
 gdb.execute("break main")
@@ -25,14 +30,16 @@ base = min(int(l.split("-")[0], 16) for l in open("/proc/%d/maps" % pid) if l.rs
 class Copy(gdb.Breakpoint):
     def stop(self):
         frame = gdb.newest_frame()
-        size = int(frame.read_register("rdx"))
+        size = 0 if DEPTH > 2 else int(frame.read_register("rdx"))
         if size < MIN:
             return False
         frame, seen = frame.older(), []
-        while frame and len(seen) < 2:
+        while frame and len(seen) < DEPTH:
             line = frame.find_sal()
-            if line.symtab and "/crates/" in line.symtab.fullname():
-                seen.append("%s:%d %s" % (line.symtab.fullname().split("/crates/")[1], line.line, str(frame.name())[:80]))
+            path = line.symtab.fullname() if line.symtab else ""
+            # who reads the clock is often the runtime itself
+            if "/crates/" in path or DEPTH > 2 and "/tokio-" in path:
+                seen.append("%s:%d %s" % (re.split("/crates/|/registry/src/[^/]*/", path)[-1], line.line, str(frame.name())[:80]))
             frame = frame.older()
         print("COPY\\t%d\\t%s" % (size, " <- ".join(seen)), flush=True)
         return False
@@ -57,7 +64,8 @@ def free_port():
 def main(binary, smallest):
     binary = os.path.realpath(binary)
     relocations = subprocess.run(["objdump", "-R", binary], capture_output=True, text=True, check=True).stdout
-    offsets = [int(line.split()[0], 16) for line in relocations.splitlines() if re.search(r" mem(cpy|move)@", line)]
+    symbol = r" %s(@|$)" % re.escape(CALLS) if CALLS else r" mem(cpy|move)@"
+    offsets = [int(line.split()[0], 16) for line in relocations.splitlines() if re.search(symbol, line)]
     with tempfile.TemporaryDirectory(prefix="bigmoves-") as d:
         fe, be = free_port(), free_port()
         head = "global\n  nbthread 1\ndefaults\n  mode http\n  timeout client 30s\n  timeout server 30s\n  timeout connect 5s\n"
@@ -66,7 +74,7 @@ def main(binary, smallest):
         with open(d + "/c.cfg", "w") as f:
             f.write(head + "frontend fe\n  bind 127.0.0.1:%d\n  default_backend b\nbackend b\n  server s 127.0.0.1:%d\n" % (fe, be))
         with open(d + "/g.py", "w") as f:
-            f.write("import os\n" + GDB.replace("OFFSETS", repr(offsets)).replace("MIN", str(smallest)))
+            f.write("import os\n" + GDB.replace("OFFSETS", repr(offsets)).replace("MIN", str(0 if CALLS else smallest)).replace("DEPTH", "4" if CALLS else "2"))
         out = d + "/gdb.out"
         origin = subprocess.Popen([REF, "-db", "-f", d + "/o.cfg"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         debugger = subprocess.Popen(["timeout", "-s", "KILL", "90", "gdb", "-batch", "-nx", "-x", d + "/g.py", "--args", binary, "-db", "-f", d + "/c.cfg"],
@@ -108,6 +116,11 @@ def main(binary, smallest):
             debugger.wait()
         counts = collections.Counter(tuple(l.split("\t")[1:]) for l in text.splitlines() if l.startswith("COPY\t"))
         total = 0
+        if CALLS:
+            for (_, where), n in sorted(counts.items(), key=lambda item: -item[1]):
+                print("%5.2f x  %s" % (n / 4, where))
+            print("calls of %s per request: %.2f" % (CALLS, sum(counts.values()) / 4))
+            return
         for (size, where), n in sorted(counts.items(), key=lambda item: -int(item[0][0])):
             total += int(size) * n
             print("%5.2f x %6s  %s" % (n / 4, size, where))

@@ -5,7 +5,7 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use parking_lot::{Mutex, MutexGuard};
 
@@ -16,9 +16,7 @@ pub const TIME_SAMPLES: u64 = 512;
 
 /// Seconds since the epoch, for the ages of `show stat`.
 pub fn epoch_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    crate::clock::date().as_secs()
 }
 
 /// Events per second, over a window that slides between the current and the

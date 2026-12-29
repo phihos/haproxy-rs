@@ -10,6 +10,7 @@ use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stream::Stream;
 use crate::stream::client::{APPLICATION_KEEPS, Client, Request, RequestError, SendError};
 use crate::stream::count::Mux;
+use crate::stream::rarely::rarely;
 use crate::stream::turns;
 use crate::stream::upstream::Sink;
 use hap_http::message::{BLOCK_OVERHEAD, Message};
@@ -149,7 +150,7 @@ pub(super) async fn send_request(
     client_timeout: Option<Duration>,
 ) -> Result<(), UploadError> {
     let mut server_reads = true;
-    let mut first_chunk = progress.body_follows_head;
+    let first_chunk = progress.body_follows_head;
     let filtered = filters
         .as_ref()
         .filter(|f| f.filters_data(Direction::Request));
@@ -237,10 +238,82 @@ pub(super) async fn send_request(
     if let Some(failed) = filtered.and_then(|f| f.take_failed()) {
         return Err(UploadError::Filter(failed));
     }
+    // Most requests have no body and no filter: what forwards one is several
+    // times as large as all the rest of this, and has a box of its own.
+    if filtered.is_some() || !client.complete() {
+        let (server, server_reads) = (&mut server, &mut server_reads);
+        let client = &mut *client;
+        rarely(async move {
+            forward_body(
+                (shared, backend, filtered, stream),
+                client,
+                server,
+                server_reads,
+                progress,
+                client_timeout,
+                first_chunk,
+            )
+            .await
+        })
+        .await?;
+    }
+    progress.request_done.set(true);
+    progress.changed.notify_one();
+    if progress.response_done.get() {
+        return Ok(());
+    }
+    // abortonclose, which HTTP has unless told otherwise
+    // C reads a client's end which has come with its request before the
+    // server is written to, and passes it on before the connection goes.
+    let at_once = {
+        let mut left = std::pin::pin!(client.gone(Some(&progress.client_sent)));
+        let at_once = poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await;
+        if !at_once {
+            left.await;
+        }
+        at_once
+    };
+    if progress.client_unheard.get() || at_once {
+        // The server is told all the same, unless the client had sent more
+        // which keeps its end from being read, and the response goes on until
+        // it ends or `timeout server` does.
+        if !progress.client_sent.get()
+            && let Sink::H1 { server, .. } = &mut server
+        {
+            let _ = server.shutdown().await;
+        }
+        if progress.client_unheard.get() {
+            std::future::pending::<()>().await;
+        }
+    }
+    if progress.client_over.get() {
+        progress.client_gone.notify_one();
+        std::future::pending::<()>().await;
+    }
+    Err(RequestError::Closed.into())
+}
+
+/// The body of the request, or what the filters make of it: from the head
+/// having gone to the end of the message.
+#[allow(clippy::too_many_arguments)]
+async fn forward_body(
+    (shared, backend, filtered, stream): (
+        &Shared,
+        usize,
+        Option<&Filters>,
+        &RefCell<&mut Stream<'_>>,
+    ),
+    client: &mut impl Request,
+    server: &mut Sink<'_>,
+    server_reads: &mut bool,
+    progress: &Progress,
+    client_timeout: Option<Duration>,
+    mut first_chunk: bool,
+) -> Result<(), UploadError> {
     let mut out = Vec::new();
     // Of the body of an HTTP/1 client (C: h1_fastfwd).
     let mut forwarding = {
-        let server = match &server {
+        let server = match &*server {
             Sink::H1 { .. } => None,
             Sink::H2 { stream, .. } => Some(&**stream),
         };
@@ -313,7 +386,7 @@ pub(super) async fn send_request(
                 // Whether these bytes came after the response was through. What
                 // came with the head goes out with it in the reference.
                 let through = !std::mem::take(&mut first_chunk) && progress.response_done.get();
-                match &mut server {
+                match &mut *server {
                     Sink::H1 {
                         server,
                         writer,
@@ -333,12 +406,12 @@ pub(super) async fn send_request(
                             progress.request_cut.set(true);
                         }
                         // What could be written before a fault still goes out.
-                        forward_to(server, &out, progress, &mut server_reads).await?;
-                        if !server_reads && !progress.response_done.get() {
+                        forward_to(server, &out, progress, server_reads).await?;
+                        if !*server_reads && !progress.response_done.get() {
                             progress.server_failed.set(true);
                         }
                         // With the response through, nothing else would end the stream.
-                        if !server_reads && through {
+                        if !*server_reads && through {
                             progress.request_sent.set(writer.is_done());
                             return Err(UploadError::ServerGone);
                         }
@@ -358,7 +431,7 @@ pub(super) async fn send_request(
                         drop_trailers,
                         ..
                     } => {
-                        if server_reads {
+                        if *server_reads {
                             let some = !body.is_empty() || body.eom();
                             let result = stream
                                 .send_body(
@@ -368,8 +441,8 @@ pub(super) async fn send_request(
                                     progress.server_timeout.get(),
                                 )
                                 .await;
-                            server_reads = written(result)?;
-                            given_up(stream.aborts_request(), server_reads, progress)?;
+                            *server_reads = written(result)?;
+                            given_up(stream.aborts_request(), *server_reads, progress)?;
                             if some {
                                 progress.server_wrote();
                             }
@@ -414,13 +487,13 @@ pub(super) async fn send_request(
             progress.changed.notify_one();
         }
         // Where the body passes to an HTTP/1 server with nothing to look at it.
-        let spliced = match &server {
+        let spliced = match &*server {
             Sink::H1 {
                 writer,
                 exchange,
                 splice,
                 ..
-            } if reads && filtered.is_none() && server_reads && lane.wants() => splice
+            } if reads && filtered.is_none() && *server_reads && lane.wants() => splice
                 .inspect(|_| client.empties(true))
                 .zip(writer.body_room(exchange))
                 .zip(client.splice_from())
@@ -442,7 +515,7 @@ pub(super) async fn send_request(
                 Ok(Taken::Data(pipe)) => {
                     let n = pipe.len();
                     client.pass_body(n as u64);
-                    let Sink::H1 { writer, .. } = &mut server else {
+                    let Sink::H1 { writer, .. } = &mut *server else {
                         unreachable!("only an HTTP/1 server is spliced to");
                     };
                     writer.pass_body(n as u64);
@@ -452,16 +525,16 @@ pub(super) async fn send_request(
                     let at = stream.borrow().session.frontend;
                     shared.states[at].front.lock().spliced[0] += n as u64;
                     shared.states[at].h1_front.received(n as u64);
-                    give_server(shared, backend, pipe, to, progress, &mut server_reads).await?;
-                    if !server_reads && !progress.response_done.get() {
+                    give_server(shared, backend, pipe, to, progress, server_reads).await?;
+                    if !*server_reads && !progress.response_done.get() {
                         progress.server_failed.set(true);
                     }
-                    if let Sink::H1 { writer, .. } = &server
+                    if let Sink::H1 { writer, .. } = &*server
                         && writer.is_done()
                     {
                         progress.request_sent.set(true);
                     }
-                    if !server_reads && through {
+                    if !*server_reads && through {
                         return Err(UploadError::ServerGone);
                     }
                     continue;
@@ -478,10 +551,10 @@ pub(super) async fn send_request(
             // An HTTP/2 server's multiplexer has the body read into its own buffer, as much as it
             // takes in one frame.
             let mut framed = false;
-            if let Sink::H2 { stream, .. } = &server
+            if let Sink::H2 { stream, .. } = &*server
                 && filtered.is_none()
                 && message.is_empty()
-                && server_reads
+                && *server_reads
                 && shared.global.tune.fast_forward
                 && let Some(left) = client.body_left()
             {
@@ -494,8 +567,8 @@ pub(super) async fn send_request(
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        server_reads = written(Err(error))?;
-                        given_up(stream.aborts_request(), server_reads, progress)?;
+                        *server_reads = written(Err(error))?;
+                        given_up(stream.aborts_request(), *server_reads, progress)?;
                     }
                 }
             }
@@ -555,7 +628,7 @@ pub(super) async fn send_request(
                 writer,
                 exchange,
                 ..
-            } = &mut server
+            } = &mut *server
         {
             let mut rest = rest_of_chunk(&mut message, unparsed);
             progress
@@ -563,7 +636,7 @@ pub(super) async fn send_request(
                 .set(progress.received.get() + log::payload(&rest));
             out.clear();
             let _ = writer.write(exchange, &mut rest, 0, false, &mut out);
-            forward_to(server, &out, progress, &mut server_reads).await?;
+            forward_to(server, &out, progress, server_reads).await?;
         }
         received?;
         let bare_end = message.is_empty() && message.eom() && client.counts_bare_end();
@@ -604,40 +677,7 @@ pub(super) async fn send_request(
             }
         }
     }
-    progress.request_done.set(true);
-    progress.changed.notify_one();
-    if progress.response_done.get() {
-        return Ok(());
-    }
-    // abortonclose, which HTTP has unless told otherwise
-    // C reads a client's end which has come with its request before the
-    // server is written to, and passes it on before the connection goes.
-    let at_once = {
-        let mut left = std::pin::pin!(client.gone(Some(&progress.client_sent)));
-        let at_once = poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await;
-        if !at_once {
-            left.await;
-        }
-        at_once
-    };
-    if progress.client_unheard.get() || at_once {
-        // The server is told all the same, unless the client had sent more
-        // which keeps its end from being read, and the response goes on until
-        // it ends or `timeout server` does.
-        if !progress.client_sent.get()
-            && let Sink::H1 { server, .. } = &mut server
-        {
-            let _ = server.shutdown().await;
-        }
-        if progress.client_unheard.get() {
-            std::future::pending::<()>().await;
-        }
-    }
-    if progress.client_over.get() {
-        progress.client_gone.notify_one();
-        std::future::pending::<()>().await;
-    }
-    Err(RequestError::Closed.into())
+    Ok(())
 }
 
 pub(super) fn max_rewrite(shared: &Shared) -> usize {

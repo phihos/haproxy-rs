@@ -17,6 +17,7 @@ use tokio::sync::oneshot;
 use tokio::time::sleep;
 
 use super::Stream;
+use super::rarely::rarely;
 use crate::balance;
 use crate::runtime::{ProxyState, Shared};
 use crate::server::queue::{Grant, Key, Queues};
@@ -412,22 +413,47 @@ impl Stream<'_> {
 /// that the client has given up (`abortonclose`).
 pub(crate) async fn obtain(
     stream: &mut Stream<'_>,
-    mut preferred: Option<usize>,
+    preferred: Option<usize>,
+    abort: impl Future<Output = bool>,
+) -> Result<usize, Refusal> {
+    obtain_made(stream, preferred, || abort).await
+}
+
+/// [`obtain`], with `abort` made only for a stream which has to wait: it is
+/// large, and most find their server at once.
+pub(crate) fn obtain_made<F: Future<Output = bool>>(
+    stream: &mut Stream<'_>,
+    preferred: Option<usize>,
+    abort: impl FnOnce() -> F,
+) -> impl Future<Output = Result<usize, Refusal>> {
+    async move {
+        match assign(stream, preferred) {
+            Assign::Ready(server) => Ok(server),
+            Assign::Refused(why) => Err(why),
+            Assign::Wait(ticket) => rarely(queued(stream, ticket, abort())).await,
+        }
+    }
+}
+
+/// The wait of a stream which has found no server.
+async fn queued(
+    stream: &mut Stream<'_>,
+    mut ticket: Ticket,
     abort: impl Future<Output = bool>,
 ) -> Result<usize, Refusal> {
     let mut abort = std::pin::pin!(abort);
     loop {
-        let ticket = match assign(stream, preferred.take()) {
-            Assign::Ready(server) => return Ok(server),
-            Assign::Refused(why) => return Err(why),
-            Assign::Wait(ticket) => ticket,
-        };
         let waited = ticket.wait(stream.queue_timeout(), abort.as_mut()).await;
         match stream.leave_queue(waited) {
             Step::Connect(server) => return Ok(server),
             Step::Choose => {}
             Step::Refused(why) => return Err(why),
         }
+        ticket = match assign(stream, None) {
+            Assign::Ready(server) => return Ok(server),
+            Assign::Refused(why) => return Err(why),
+            Assign::Wait(ticket) => ticket,
+        };
     }
 }
 

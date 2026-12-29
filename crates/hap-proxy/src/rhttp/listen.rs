@@ -376,7 +376,7 @@ async fn accept(
             .unwrap_or(Err(Failed::Connection)),
         None => admitted.await,
     };
-    session.handshake = session.accepted_at.elapsed().as_millis() as i64;
+    session.handshake = crate::clock::since(session.accepted_at).as_millis() as i64;
     admitted
 }
 

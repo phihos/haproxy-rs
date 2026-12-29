@@ -246,30 +246,24 @@ pub(super) async fn forward<C: Client>(
                 },
             ),
         };
-        let request = send_request(
+        // Each is written where it is pinned: a future which is bound first and
+        // pinned then is copied whole, its kilobytes.
+        let request = std::pin::pin!(send_request(
             (&shared, backend_at, &filters, cell),
             &mut client_request,
             sink,
             &progress,
             client_timeout,
-        );
-        let response = receive_response(
+        ));
+        let response = std::pin::pin!(receive_response(
             &shared,
             cell,
             &mut source,
             &mut exchange,
             &mut client_response,
             (&progress, facts),
-        );
-        tokio::pin!(request, response);
-        both_directions(
-            cell,
-            &progress,
-            contstats,
-            request.as_mut(),
-            response.as_mut(),
-        )
-        .await
+        ));
+        both_directions(cell, &progress, contstats, request, response).await
     };
     drop(uploaded);
     // A head which waits for the connection is the wait for the response

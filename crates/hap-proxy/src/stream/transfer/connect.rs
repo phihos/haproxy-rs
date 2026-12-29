@@ -10,6 +10,7 @@ use crate::server::handle::Handle;
 use crate::server::idle::{Key, Lease, Place};
 use crate::server::mux;
 use crate::server::reuse::{self, Demand, Found};
+use crate::server::state::Settings;
 use crate::stream::client::{Client, Request, Response};
 use crate::stream::phases;
 use crate::stream::queue::{self, Refusal, Retry};
@@ -26,6 +27,7 @@ use hap_net::{ConnectOptions, ErrorCode, Transport};
 use hap_sample::logformat::LogAddress;
 use hap_sample::{SmpType, opt};
 use std::cell::Cell;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
@@ -85,7 +87,11 @@ pub(super) async fn obtain_server<C: Client>(
     let obtained = {
         let (mut request, _) = client.split();
         let (limit, used) = (stream.timeouts.client(), stream.request.used());
-        queue::obtain(stream, preferred, request.gone_or_idle(limit, used, false)).await
+        let request = &mut request;
+        queue::obtain_made(stream, preferred, move || {
+            request.gone_or_idle(limit, used, false)
+        })
+        .await
     };
     let why = match obtained {
         Ok(server) => return Ok(server),
@@ -207,8 +213,6 @@ pub(super) async fn connected<C: Client>(
         mark: stream.bc_mark,
         tos: stream.bc_tos,
     };
-    // What the server is told first, the key aside.
-    let proxy_header = key.proxy.clone();
     let place = Place {
         backend: stream.backend,
         server,
@@ -299,279 +303,312 @@ pub(super) async fn connected<C: Client>(
     if !state.servers[server].may_connect(&backend.servers[server]) {
         return connect_failed(stream, client, server::Failure::Refused).await;
     }
-    let mut tls = server::tls::attempt(&shared, stream, server, &proxy_header);
-    if tls.is_none() && server::tls::lacking(&shared, (stream.backend, server)) {
-        return connect_failed(stream, client, server::Failure::Refused).await;
-    }
-    // What the server of a TLS line agreed to for connections like this one,
-    // if the request is to go before the handshake.
-    let agreed = (!backend.servers[server].settings.quic)
-        .then(|| {
-            let attempt = tls.as_mut()?;
-            server::tls::allow_early(stream, server, &key, attempt)
-        })
-        .flatten();
-    // Without `http-reuse` a connection is the session's own from the start.
-    let private = backend.persistence.reuse == Reuse::Never;
-    let lease = Lease::new(&shared, place, key, private);
-    let header = !proxy_header.is_empty();
-    let options = connect_options(stream, server, source.and_then(|s| s.0), true, header);
-    // C closes a connection nobody keeps at once; here its task does, which
-    // gets its turn before another may need the same source port.
-    if options.source.as_ref().is_some_and(|s| {
-        s.port != 0 || s.port_range.is_some() || s.transparent.is_some_and(|(_, a)| a.port() != 0)
-    }) {
-        tokio::task::yield_now().await;
-    }
-    if backend.servers[server].settings.quic {
-        return rarely(connected_over_quic(stream, client, lease, tls, &options)).await;
-    }
-    // HTTP/2 which `proto` asks for, with nothing to agree on first, can be
-    // shared from here on.
-    let server_line = &backend.servers[server];
-    let ssl = &server_line.settings.ssl;
-    // `set server ... ssl` may have switched it.
-    let tls_on = state.servers[server].use_ssl() == 1;
-    let fcgi = server_line.settings.mux.is_some_and(|m| m.name == "fcgi");
-    let fixed = (fcgi || server_line.settings.mux.is_some_and(|m| m.name == "h2"))
-        && !(tls_on && ssl.negotiates())
-        && !(!fcgi && stream.websocket && server_line.settings.websocket == Websocket::H1);
-    let max_reuse = server_line.settings.max_reuse;
-    let (mut pending, mut single) = (None, None);
-    // FastCGI sends nothing before it is connected: what fails until then is
-    // a connection which failed.
-    // With early data C installs HTTP/2 before the connection is made, and
-    // counts it as made.
-    let early_h2 = tls.as_ref().is_some_and(|tls| tls.early.is_some())
-        && server_line
-            .settings
-            .mux
-            .map_or_else(|| agreed.as_deref() == Some(b"h2"), |mux| mux.name == "h2")
-        && !(stream.websocket && server_line.settings.websocket == Websocket::H1);
-    if fixed && !tls_on && !fcgi || early_h2 {
-        // Without TLS C has no connect stage for it: the request is taken at
-        // once, and what becomes of the connection is learnt as of the
-        // response.
-        let before = stream.count_connection(false);
-        let connecting = hap_net::connect(&lease.key.address, lease.key.port, &options);
-        let connecting = match connecting {
-            Ok(connecting) => connecting,
-            Err(error) => {
-                let (lease_address, lease_port) = (lease.key.address.clone(), lease.key.port);
-                drop(lease);
-                server::connect::report(&shared, backend, error);
-                let failure = server::Failure::of_unbegun(error);
-                stream.count_unbegun(before, failure);
-                stream.record.server_address = Some(match lease_address {
-                    Address::V4(ip) => LogAddress::Ip((ip, lease_port).into()),
-                    Address::V6(ip) => LogAddress::Ip((ip, lease_port).into()),
-                    _ => LogAddress::Unix,
-                });
-                if failure == server::Failure::Unreached {
-                    stream.server_conn = Some(server::ServerConn::unbegun(error.code()));
-                }
-                return connect_failed(stream, client, failure).await;
-            }
+    // What makes a new connection is several times as large as all the rest
+    // of this, and has a box of its own.
+    rarely(new_connection(
+        stream, client, server, settings, key, source,
+    ))
+    .await
+}
+
+/// [`connected`] where no connection kept from before serves.
+fn new_connection<'a, C: Client>(
+    stream: &'a mut Stream<'_>,
+    client: &'a mut C,
+    server: usize,
+    settings: Settings,
+    key: Key,
+    source: Option<server::connect::TakenOver>,
+) -> impl Future<Output = Connected> {
+    async move {
+        let shared = stream.shared.clone();
+        let backend = &shared.proxies[stream.backend];
+        let state = &shared.states[stream.backend];
+        let thread = stream.session.thread;
+        // What the server is told first, the key aside.
+        let proxy_header = key.proxy.clone();
+        let place = Place {
+            backend: stream.backend,
+            server,
         };
-        let server_address = match lease.key.address {
-            Address::V4(ip) => LogAddress::Ip((ip, lease.key.port).into()),
-            Address::V6(ip) => LogAddress::Ip((ip, lease.key.port).into()),
-            _ => LogAddress::Unix,
-        };
-        stream.record.server_address = Some(server_address);
-        if let Ok(local) = connecting.local_address() {
-            stream.record.source_address =
-                Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
+        let mut tls = server::tls::attempt(&shared, stream, server, &proxy_header);
+        if tls.is_none() && server::tls::lacking(&shared, (stream.backend, server)) {
+            return connect_failed(stream, client, server::Failure::Refused).await;
         }
+        // What the server of a TLS line agreed to for connections like this one,
+        // if the request is to go before the handshake.
+        let agreed = (!backend.servers[server].settings.quic)
+            .then(|| {
+                let attempt = tls.as_mut()?;
+                server::tls::allow_early(stream, server, &key, attempt)
+            })
+            .flatten();
+        // Without `http-reuse` a connection is the session's own from the start.
+        let private = backend.persistence.reuse == Reuse::Never;
+        let lease = Lease::new(&shared, place, key, private);
+        let header = !proxy_header.is_empty();
+        let options = connect_options(stream, server, source.and_then(|s| s.0), true, header);
+        // C closes a connection nobody keeps at once; here its task does, which
+        // gets its turn before another may need the same source port.
+        if options.source.as_ref().is_some_and(|s| {
+            s.port != 0
+                || s.port_range.is_some()
+                || s.transparent.is_some_and(|(_, a)| a.port() != 0)
+        }) {
+            tokio::task::yield_now().await;
+        }
+        if backend.servers[server].settings.quic {
+            return rarely(connected_over_quic(stream, client, lease, tls, &options)).await;
+        }
+        // HTTP/2 which `proto` asks for, with nothing to agree on first, can be
+        // shared from here on.
+        let server_line = &backend.servers[server];
+        let ssl = &server_line.settings.ssl;
+        // `set server ... ssl` may have switched it.
+        let tls_on = state.servers[server].use_ssl() == 1;
+        let fcgi = server_line.settings.mux.is_some_and(|m| m.name == "fcgi");
+        let fixed = (fcgi || server_line.settings.mux.is_some_and(|m| m.name == "h2"))
+            && !(tls_on && ssl.negotiates())
+            && !(!fcgi && stream.websocket && server_line.settings.websocket == Websocket::H1);
+        let max_reuse = server_line.settings.max_reuse;
+        let (mut pending, mut single) = (None, None);
+        // FastCGI sends nothing before it is connected: what fails until then is
+        // a connection which failed.
+        // With early data C installs HTTP/2 before the connection is made, and
+        // counts it as made.
+        let early_h2 = tls.as_ref().is_some_and(|tls| tls.early.is_some())
+            && server_line
+                .settings
+                .mux
+                .map_or_else(|| agreed.as_deref() == Some(b"h2"), |mux| mux.name == "h2")
+            && !(stream.websocket && server_line.settings.websocket == Websocket::H1);
+        if fixed && !tls_on && !fcgi || early_h2 {
+            // Without TLS C has no connect stage for it: the request is taken at
+            // once, and what becomes of the connection is learnt as of the
+            // response.
+            let before = stream.count_connection(false);
+            let connecting = hap_net::connect(&lease.key.address, lease.key.port, &options);
+            let connecting = match connecting {
+                Ok(connecting) => connecting,
+                Err(error) => {
+                    let (lease_address, lease_port) = (lease.key.address.clone(), lease.key.port);
+                    drop(lease);
+                    server::connect::report(&shared, backend, error);
+                    let failure = server::Failure::of_unbegun(error);
+                    stream.count_unbegun(before, failure);
+                    stream.record.server_address = Some(match lease_address {
+                        Address::V4(ip) => LogAddress::Ip((ip, lease_port).into()),
+                        Address::V6(ip) => LogAddress::Ip((ip, lease_port).into()),
+                        _ => LogAddress::Unix,
+                    });
+                    if failure == server::Failure::Unreached {
+                        stream.server_conn = Some(server::ServerConn::unbegun(error.code()));
+                    }
+                    return connect_failed(stream, client, failure).await;
+                }
+            };
+            let server_address = match lease.key.address {
+                Address::V4(ip) => LogAddress::Ip((ip, lease.key.port).into()),
+                Address::V6(ip) => LogAddress::Ip((ip, lease.key.port).into()),
+                _ => LogAddress::Unix,
+            };
+            stream.record.server_address = Some(server_address);
+            if let Ok(local) = connecting.local_address() {
+                stream.record.source_address =
+                    Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));
+            }
+            if let Some(taken) = source {
+                stream.record.source_address = Some(taken.logged());
+            }
+            stream.server_established();
+            let mut lease = lease;
+            lease.log_addresses = (stream.record.source_address, stream.record.server_address);
+            let (mut first, mut setup, mut data, mut late) = (proxy_header, None, None, None);
+            if let Some(tls) = tls.filter(|_| early_h2) {
+                data = tls.data_of(None, true).map(Arc::new);
+                late = tls.early.clone();
+                lease.tls = data.clone();
+                lease.late = late.clone();
+                // The handshake sends the header itself.
+                first = Vec::new();
+                setup = Some(tls.behind_connect(stream.timeouts.connect()));
+            }
+            let attached =
+                mux::start_connecting(&shared, lease, max_reuse, connecting, first, setup)
+                    .and_then(|connection| Some((connection.attach(thread)?, connection)));
+            let Some((handle, connection)) = attached else {
+                stream.end(b"SC");
+                return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+            };
+            list(stream, &connection, false);
+            stream.server_conn = Some(server::ServerConn {
+                glitches: None,
+                mux: server::ServerMux::None,
+                probe: None,
+                tls: data,
+                error: Some(ErrorCode::None),
+                late,
+            });
+            stream.observe(Observed::Connected);
+            return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);
+        }
+        if fixed {
+            let attached = mux::Pending::new(fcgi, &shared, lease, max_reuse).and_then(|made| {
+                let connection = made.server()?;
+                let handle = connection.attach(thread)?;
+                list(stream, connection, false);
+                Some((made, handle))
+            });
+            let Some((made, handle)) = attached else {
+                stream.end(b"SC");
+                return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+            };
+            pending = Some((made, handle));
+        } else {
+            single = Some(lease);
+        }
+        let before = stream.count_connection(false);
+        let began = tokio::time::Instant::now();
+        // A client's time which has run out before the server is connected
+        // (`set-timeout client` with what becomes no time at all): the connection
+        // is begun and given up.
+        let expired =
+            stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
+        let mut opening = server::Opening::new(tls);
+        opening.http = true;
+        // What a buffer cannot take is not read, and the close behind it not met.
+        let room = shared
+            .message_capacity()
+            .saturating_sub(max_rewrite(&shared));
+        opening.leaving_seen = client.split().0.body_size() <= room as u64;
+        // C installs HTTP/1 on a connection before it is made, unless a handshake
+        // has to say what it speaks. The request is then forwarded towards it.
+        let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.negotiates());
+        let attached = speaks_h1 && forwards_early(&shared);
+        let idle = Cell::new(false);
+        let (limit, used) = (stream.timeouts.client(), stream.request.used());
+        let opened = {
+            let (mut request, _) = client.split();
+            // Held only while a connection is made: the stream which waits for
+            // its response is the smaller for it.
+            Box::pin(server::open(
+                &settings,
+                stream.client.destination,
+                &options,
+                &mut stream.record,
+                &mut opening,
+                stream.timeouts.connect(),
+                // abortonclose, which HTTP has unless told otherwise
+                async {
+                    if !expired {
+                        idle.set(request.gone_or_idle(limit, used, attached).await);
+                    }
+                },
+            ))
+            .await
+        };
         if let Some(taken) = source {
             stream.record.source_address = Some(taken.logged());
         }
-        stream.server_established();
-        let mut lease = lease;
-        lease.log_addresses = (stream.record.source_address, stream.record.server_address);
-        let (mut first, mut setup, mut data, mut late) = (proxy_header, None, None, None);
-        if let Some(tls) = tls.filter(|_| early_h2) {
-            data = tls.data_of(None, true).map(Arc::new);
-            late = tls.early.clone();
-            lease.tls = data.clone();
-            lease.late = late.clone();
-            // The handshake sends the header itself.
-            first = Vec::new();
-            setup = Some(tls.behind_connect(stream.timeouts.connect()));
+        if expired && matches!(opened, Ok(_) | Err(server::Failure::Aborted))
+            || idle.get() && matches!(opened, Err(server::Failure::Aborted))
+        {
+            stream.end(b"cC");
+            stream.status = 400;
+            stream.both(|c| c.client_aborts += 1);
+            if idle.get() {
+                count_arrived(stream, client).await;
+            }
+            return Connected::Ended(refuse(stream, client, 400).await);
         }
-        let attached = mux::start_connecting(&shared, lease, max_reuse, connecting, first, setup)
-            .and_then(|connection| Some((connection.attach(thread)?, connection)));
+        stream.server_conn = opening.connection(opened.as_ref().ok());
+        let tls_data = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
+        let late = stream.server_conn.as_ref().and_then(|c| c.late.clone());
+        let mut transport = match opened {
+            Ok(transport) => {
+                stream.server_fd = Some(transport.as_raw_fd());
+                transport
+            }
+            Err(failure) => {
+                if let Some(error) = opening.unmade {
+                    stream.count_unbegun(before, failure);
+                    server::connect::report(&shared, backend, error);
+                    if failure == server::Failure::Unreached {
+                        stream.server_conn = Some(server::ServerConn::unbegun(error.code()));
+                    }
+                }
+                // C installs HTTP/1 on a connection before it is made, unless a
+                // handshake has to say what it speaks.
+                let unbegun = [server::Failure::Unreached, server::Failure::Internal];
+                if speaks_h1 && !unbegun.contains(&failure) {
+                    let counted = &shared.states[stream.backend].h1_back;
+                    drop(H1Connection::new(counted));
+                    drop(H1Stream::new(counted));
+                }
+                drop((pending, single));
+                return connect_failed(stream, client, failure).await;
+            }
+        };
+        let qmux = crate::quic::backend::speaks_qmux(backend, server_line, &transport);
+        if !qmux {
+            stream.server_established();
+        }
+        if opening.tls.is_none() && !proxy_header.is_empty() {
+            let limit = stream.timeouts.connect();
+            if write_all(&mut transport, &proxy_header, limit)
+                .await
+                .is_err()
+            {
+                stream.end(b"SC");
+                return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+            }
+        }
+        if qmux && let Some(lease) = single.take() {
+            let limit = stream.timeouts.connect();
+            let limit = limit.map(|limit| limit.saturating_sub(began.elapsed()));
+            return rarely(connected_over_qmux(stream, client, lease, transport, limit)).await;
+        }
+        let addresses = (stream.record.source_address, stream.record.server_address);
+        let probe = transport.probe();
+        let learn = |lease: &mut Lease| {
+            lease.probe = Some(probe);
+            lease.tls = tls_data;
+            lease.late = late;
+            lease.log_addresses = addresses;
+        };
+        stream.observe(Observed::Connected);
+        if let Some((made, handle)) = pending {
+            if made.established(transport, learn).is_none() {
+                stream.end(b"SC");
+                return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+            }
+            return opened_stream(stream, client, handle).await;
+        }
+        let Some(mut lease) = single else {
+            stream.end(b"SC");
+            return Connected::Ended(answer(stream, client, Local::Error(503)).await);
+        };
+        let agreed = agreed.as_deref();
+        if !fcgi && !server::speaks_h2(backend, server_line, stream.websocket, &transport, agreed) {
+            learn(&mut lease);
+            let counted = &shared.states[stream.backend].h1_back;
+            transport.set_meter(Some(H1Connection::new(counted)));
+            let upstream = Upstream::Single(Box::new(transport), Box::new(lease));
+            return Connected::To(upstream, false);
+        }
+        // With ALPN the protocol is only known now, and C's lists differ then.
+        let made = mux::Pending::new(fcgi, &shared, lease, max_reuse);
+        let connection = made.and_then(|made| made.established(transport, learn));
+        let attached = connection.and_then(|c| Some((c.attach(thread)?, c)));
         let Some((handle, connection)) = attached else {
             stream.end(b"SC");
             return Connected::Ended(answer(stream, client, Local::Error(503)).await);
         };
-        list(stream, &connection, false);
-        stream.server_conn = Some(server::ServerConn {
-            glitches: None,
-            mux: server::ServerMux::None,
-            probe: None,
-            tls: data,
-            error: Some(ErrorCode::None),
-            late,
-        });
-        stream.observe(Observed::Connected);
-        return Connected::To(Upstream::Multiplexed(Box::new(handle)), false);
+        // With early data the multiplexer is there before the handshake.
+        let negotiated = tls_on && ssl.negotiates() && agreed.is_none();
+        list(stream, &connection, negotiated);
+        opened_stream(stream, client, handle).await
     }
-    if fixed {
-        let attached = mux::Pending::new(fcgi, &shared, lease, max_reuse).and_then(|made| {
-            let connection = made.server()?;
-            let handle = connection.attach(thread)?;
-            list(stream, connection, false);
-            Some((made, handle))
-        });
-        let Some((made, handle)) = attached else {
-            stream.end(b"SC");
-            return Connected::Ended(answer(stream, client, Local::Error(503)).await);
-        };
-        pending = Some((made, handle));
-    } else {
-        single = Some(lease);
-    }
-    let before = stream.count_connection(false);
-    let began = tokio::time::Instant::now();
-    // A client's time which has run out before the server is connected
-    // (`set-timeout client` with what becomes no time at all): the connection
-    // is begun and given up.
-    let expired = stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
-    let mut opening = server::Opening::new(tls);
-    opening.http = true;
-    // What a buffer cannot take is not read, and the close behind it not met.
-    let room = shared
-        .message_capacity()
-        .saturating_sub(max_rewrite(&shared));
-    opening.leaving_seen = client.split().0.body_size() <= room as u64;
-    // C installs HTTP/1 on a connection before it is made, unless a handshake
-    // has to say what it speaks. The request is then forwarded towards it.
-    let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.negotiates());
-    let attached = speaks_h1 && forwards_early(&shared);
-    let idle = Cell::new(false);
-    let (limit, used) = (stream.timeouts.client(), stream.request.used());
-    let opened = {
-        let (mut request, _) = client.split();
-        // Held only while a connection is made: the stream which waits for
-        // its response is the smaller for it.
-        Box::pin(server::open(
-            &settings,
-            stream.client.destination,
-            &options,
-            &mut stream.record,
-            &mut opening,
-            stream.timeouts.connect(),
-            // abortonclose, which HTTP has unless told otherwise
-            async {
-                if !expired {
-                    idle.set(request.gone_or_idle(limit, used, attached).await);
-                }
-            },
-        ))
-        .await
-    };
-    if let Some(taken) = source {
-        stream.record.source_address = Some(taken.logged());
-    }
-    if expired && matches!(opened, Ok(_) | Err(server::Failure::Aborted))
-        || idle.get() && matches!(opened, Err(server::Failure::Aborted))
-    {
-        stream.end(b"cC");
-        stream.status = 400;
-        stream.both(|c| c.client_aborts += 1);
-        if idle.get() {
-            count_arrived(stream, client).await;
-        }
-        return Connected::Ended(refuse(stream, client, 400).await);
-    }
-    stream.server_conn = opening.connection(opened.as_ref().ok());
-    let tls_data = stream.server_conn.as_ref().and_then(|c| c.tls.clone());
-    let late = stream.server_conn.as_ref().and_then(|c| c.late.clone());
-    let mut transport = match opened {
-        Ok(transport) => {
-            stream.server_fd = Some(transport.as_raw_fd());
-            transport
-        }
-        Err(failure) => {
-            if let Some(error) = opening.unmade {
-                stream.count_unbegun(before, failure);
-                server::connect::report(&shared, backend, error);
-                if failure == server::Failure::Unreached {
-                    stream.server_conn = Some(server::ServerConn::unbegun(error.code()));
-                }
-            }
-            // C installs HTTP/1 on a connection before it is made, unless a
-            // handshake has to say what it speaks.
-            let unbegun = [server::Failure::Unreached, server::Failure::Internal];
-            if speaks_h1 && !unbegun.contains(&failure) {
-                let counted = &shared.states[stream.backend].h1_back;
-                drop(H1Connection::new(counted));
-                drop(H1Stream::new(counted));
-            }
-            drop((pending, single));
-            return connect_failed(stream, client, failure).await;
-        }
-    };
-    let qmux = crate::quic::backend::speaks_qmux(backend, server_line, &transport);
-    if !qmux {
-        stream.server_established();
-    }
-    if opening.tls.is_none() && !proxy_header.is_empty() {
-        let limit = stream.timeouts.connect();
-        if write_all(&mut transport, &proxy_header, limit)
-            .await
-            .is_err()
-        {
-            stream.end(b"SC");
-            return Connected::Ended(answer(stream, client, Local::Error(503)).await);
-        }
-    }
-    if qmux && let Some(lease) = single.take() {
-        let limit = stream.timeouts.connect();
-        let limit = limit.map(|limit| limit.saturating_sub(began.elapsed()));
-        return rarely(connected_over_qmux(stream, client, lease, transport, limit)).await;
-    }
-    let addresses = (stream.record.source_address, stream.record.server_address);
-    let probe = transport.probe();
-    let learn = |lease: &mut Lease| {
-        lease.probe = Some(probe);
-        lease.tls = tls_data;
-        lease.late = late;
-        lease.log_addresses = addresses;
-    };
-    stream.observe(Observed::Connected);
-    if let Some((made, handle)) = pending {
-        if made.established(transport, learn).is_none() {
-            stream.end(b"SC");
-            return Connected::Ended(answer(stream, client, Local::Error(503)).await);
-        }
-        return opened_stream(stream, client, handle).await;
-    }
-    let Some(mut lease) = single else {
-        stream.end(b"SC");
-        return Connected::Ended(answer(stream, client, Local::Error(503)).await);
-    };
-    let agreed = agreed.as_deref();
-    if !fcgi && !server::speaks_h2(backend, server_line, stream.websocket, &transport, agreed) {
-        learn(&mut lease);
-        let counted = &shared.states[stream.backend].h1_back;
-        transport.set_meter(Some(H1Connection::new(counted)));
-        let upstream = Upstream::Single(Box::new(transport), Box::new(lease));
-        return Connected::To(upstream, false);
-    }
-    // With ALPN the protocol is only known now, and C's lists differ then.
-    let made = mux::Pending::new(fcgi, &shared, lease, max_reuse);
-    let connection = made.and_then(|made| made.established(transport, learn));
-    let attached = connection.and_then(|c| Some((c.attach(thread)?, c)));
-    let Some((handle, connection)) = attached else {
-        stream.end(b"SC");
-        return Connected::Ended(answer(stream, client, Local::Error(503)).await);
-    };
-    // With early data the multiplexer is there before the handshake.
-    let negotiated = tls_on && ssl.negotiates() && agreed.is_none();
-    list(stream, &connection, negotiated);
-    opened_stream(stream, client, handle).await
 }
 
 /// Whether a request asks for a WebSocket.
