@@ -104,15 +104,16 @@ async fn take_in(client: &mut impl Request, message: &mut Message) {
 pub(super) async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut Message) {
     loop {
         let had = message.used();
-        let left = client.split().0.fill_for_application();
-        // A body which does not fit fills the buffer to its end.
+        let (mut request, _) = client.split();
+        let left = request.fill_for_application();
+        // C's buffer is filled up only if what is left of the body, or of
+        // the chunk, goes into it.
         let room = message.capacity().saturating_sub(had + APPLICATION_KEEPS);
-        let keep = if left > room as u64 {
-            0
-        } else {
-            APPLICATION_KEEPS
-        };
-        receive_arrived(client, message, keep).await;
+        if left > room as u64 {
+            return;
+        }
+        drop(request);
+        receive_arrived(client, message, APPLICATION_KEEPS).await;
         if message.used() == had {
             return;
         }
