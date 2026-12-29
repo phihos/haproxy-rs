@@ -23,6 +23,7 @@ enum Repr {
         start: u32,
     },
     /// Bytes of its own which have been edited, or came as a vector.
+    #[expect(clippy::box_collection, reason = "a `Vec` here would widen every text")]
     Own(Box<Vec<u8>>),
 }
 
