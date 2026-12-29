@@ -1,5 +1,5 @@
 title = "Requests to HTTP/2 servers: from 69k instructions to C's 44k; what a tunnel loses at the server's end"
-status = "active"
+status = "done"
 priority = 5
 depends_on = ["term-events-rest", "active-state"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-net/src/tls/"]
