@@ -150,6 +150,11 @@ any change of who reads the body: a proxy whose filters look at no body takes an
 
 ## Reading what differs in the random cases
 
+- `random_filters.py` drops `in=`, `out=` and the data from the callbacks' lines. For the room a filter is given, copy
+  this directory, take that `re.sub` out of the copy's `run` and write from `bodies.lua` with `io.stderr:write`: a
+  Lua filter of the reference cannot open files here.
+- 150 cases take about five minutes a binary: run them in the background.
+
 - A `forward` script shows C's sending: one run of `process_stream` sends at most twice, the third time it wakes
   itself instead (`sc_sync_send`, `include/haproxy/sc_strm.h`). So `msg:output()` is 6 every third call, and behind a
   forwarded part comes one more round of `forward=0`. Ours writes each time: a known difference.
@@ -167,6 +172,11 @@ python3 -B .claude/skills/compare-filters/cost.py ir new=target/release/haproxy 
 python3 -B .claude/skills/compare-filters/cost.py dump target/release/haproxy lua-post OUT.cg 1000   # for icount.py sum
 python3 -B .claude/skills/compare-filters/cost.py strace new=target/release/haproxy   # system calls per request
 ```
+
+`time` prints CPU us, the median and the minor page faults of a request. `dump` wants a binary with its symbols (copy
+`target/quick/haproxy` without stripping it); then `icount.py sum OUT 1000 diff NONE_OUT` against the dump of `none-get`
+or `none-post` is what the filter costs, and `calls '__rust_alloc$|grow_one|do_reserve'` who allocates for it. The
+reference has no `clock_gettime` in the vDSO's place on this machine, so its count of system calls includes them.
 
 A check which looks cheap may not filter at all, in both binaries: a Lua filter is attached to an HTTP stream only
 with `flags = filter.FLT_CFG_FL_HTX`, and `http-request return` calls no payload callback (put a backend behind it).
