@@ -71,6 +71,12 @@ struct Activity {
     server_limit: Option<Duration>,
     /// It has run out.
     server_silent: Cell<bool>,
+    /// `timeout client` has run out: the client is read no further, the
+    /// server is told there is no more, and what it says still goes to the
+    /// client. C: stream_handle_timeouts, sc_abort on the front side only.
+    client_silent: Cell<bool>,
+    /// Told so.
+    cut: Notify,
 }
 
 impl Activity {
@@ -86,6 +92,8 @@ impl Activity {
             server_ended: Notify::new(),
             server_limit: None,
             server_silent: Cell::new(false),
+            client_silent: Cell::new(false),
+            cut: Notify::new(),
         }
     }
 
@@ -121,6 +129,14 @@ impl Activity {
                 None
             }
         }
+    }
+
+    /// Whether the client's silence ends only its own direction: the server
+    /// has a timeout of its own to run, and neither side is closed.
+    fn cut_client(&self) {
+        self.client_silent.set(true);
+        self.client_closed.set(true);
+        self.cut.notify_one();
     }
 
     /// Ends when nothing has passed for `tunnel`, or after the client's close
@@ -233,7 +249,12 @@ async fn up(
             && let Some(to) = splice.server
             && let Some((from, count)) = client.splice_from()
         {
-            match shared.splicing.take(&from, count).await {
+            let taken = tokio::select! {
+                biased;
+                taken = shared.splicing.take(&from, count) => taken,
+                () = activity.cut.notified() => break,
+            };
+            match taken {
                 Spliced::Data(pipe) => {
                     let n = pipe.len();
                     client.pass_body(n as u64);
@@ -260,7 +281,11 @@ async fn up(
             continue;
         }
         let left = client.unbuffered_body_left();
-        let received = client.receive(&mut message, None).await;
+        let received = tokio::select! {
+            biased;
+            received = client.receive(&mut message, None) => received,
+            () = activity.cut.notified() => break,
+        };
         let read = client.take_read();
         if let Some(forwarding) = &mut forwarding {
             forwarding.read(read, left);
@@ -292,6 +317,8 @@ async fn up(
             }
         }
     }
+    server.finish().await;
+    Ok(())
 }
 
 /// Server to client, then a half-close.
@@ -520,6 +547,10 @@ pub(super) async fn run(
         },
     };
     let half_closed = stream.timeouts.tunnel(&timeouts).or(server_limit);
+    // `timeout client` is the shorter of the two, and no tunnel timeout.
+    let client_alone = stream.timeouts.tunnel(&timeouts).is_none()
+        && client_limit
+            .is_some_and(|client| server_limit.is_none_or(|server| client < server));
     let fin = millis(timeouts.server_fin).or_else(|| stream.timeouts.server(&timeouts));
     client_request.tunnel();
     let proxies = (stream.session.frontend, stream.backend);
@@ -662,11 +693,18 @@ pub(super) async fn run(
         tokio::select! {
             biased;
             ended = both => ended,
-            idle = activity.expired(
-                limit,
-                half_closed,
-                fin
-            ) => Err(idle),
+            idle = async {
+                loop {
+                    let idle = activity.expired(limit, half_closed, fin).await;
+                    if !client_alone
+                        || activity.client_closed.get()
+                        || activity.server_closed.get()
+                    {
+                        break idle;
+                    }
+                    activity.cut_client();
+                }
+            } => Err(idle),
         }
     };
     let ended = counting(ended, contstats, || {
@@ -695,6 +733,8 @@ pub(super) async fn run(
         stream.both(|c| c.failed_responses += 1);
     }
     match ended {
+        // The client ran out first, whatever ended the rest.
+        _ if activity.client_silent.get() => stream.end(b"cD"),
         Ok(()) | Err(Broken::Idle) if activity.server_silent.get() => stream.end(b"sD"),
         Ok(()) => {}
         Err(Broken::Client) => stream.end(b"CD"),
