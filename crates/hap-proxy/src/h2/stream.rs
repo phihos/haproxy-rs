@@ -511,6 +511,20 @@ impl Request for H2Request<'_> {
     }
 }
 
+/// Takes the head, which has been sent, off the start of `message`.
+pub(super) fn take_head(message: &mut Message) {
+    if message.blocks().last() == Some(&Block::EndOfHeaders) {
+        // Nothing follows it: all at once.
+        message.drain().for_each(drop);
+        return;
+    }
+    while let Some(block) = message.pop_front() {
+        if block == Block::EndOfHeaders {
+            break;
+        }
+    }
+}
+
 /// Sends `data` of the stream `sid` as DATA frames, as much at a time as the
 /// windows allow, and ends the stream with `end`.
 pub(super) async fn send_data(
@@ -974,11 +988,7 @@ impl H2Response<'_> {
                 conn.trace_head(&h2t::SENT_RESPONSE, Some(self.sid), head);
             }
         }
-        while let Some(block) = message.pop_front() {
-            if block == Block::EndOfHeaders {
-                break;
-            }
-        }
+        take_head(message);
         self.queue(&frames);
         self.said_table_size();
         let mut conn = self.link.borrow_mut();

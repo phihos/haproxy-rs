@@ -54,6 +54,8 @@ pub struct State {
     pub accepted: bool,
     /// Told when the server's first SETTINGS are in, or cannot come.
     pub settled: Arc<Notify>,
+    /// A stream has waited for them.
+    pub awaited: bool,
 }
 
 impl std::fmt::Debug for State {
@@ -84,6 +86,7 @@ impl State {
             failure: None,
             accepted: false,
             settled: Arc::new(Notify::new()),
+            awaited: false,
         }
     }
 

@@ -23,7 +23,7 @@ use tokio::time::timeout;
 use super::super::conn::{
     Conn, ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,
 };
-use super::super::stream::{frame_room, send_data, turn};
+use super::super::stream::{frame_room, send_data, take_head, turn};
 use super::task;
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
@@ -53,6 +53,8 @@ pub struct Handle {
     seen: Rc<Cell<Seen>>,
     /// Told when it has, or will not.
     sent: Notify,
+    /// Somebody has waited for that.
+    awaited: Cell<bool>,
     /// The request cannot go out any more.
     refused: Cell<bool>,
     /// The stream of the proxy has left without shutting its end.
@@ -93,7 +95,7 @@ pub(super) fn drain(
         // The head, then the data and what ends the message: the table of
         // blocks is made once.
         message.expect_blocks(head.blocks().count() + 2);
-        while let Some(block) = head.pop_front() {
+        for (block, _) in head.drain() {
             message.push(block).map_err(|_| ())?;
         }
         stream.rx.heads.pop_front();
@@ -162,6 +164,7 @@ impl Handle {
             abort: Rc::default(),
             seen: Rc::default(),
             sent: Notify::new(),
+            awaited: Cell::new(false),
             refused: Cell::new(false),
             unshut: Cell::new(false),
             heard: Cell::new(false),
@@ -241,7 +244,9 @@ impl Handle {
         if result.is_err() {
             self.refused.set(true);
         }
-        self.sent.notify_waiters();
+        if self.awaited.get() {
+            self.sent.notify_waiters();
+        }
         result
     }
 
@@ -299,7 +304,10 @@ impl Handle {
         );
         let head = match head {
             Ok(head) => head,
-            Err(Unsendable::AwaitSettings) => return Ok(Some(state.settled.clone())),
+            Err(Unsendable::AwaitSettings) => {
+                state.awaited = true;
+                return Ok(Some(state.settled.clone()));
+            }
             Err(_) => return Err(SendError::Unwritable),
         };
         let tunnel = head.tunnel();
@@ -345,11 +353,7 @@ impl Handle {
         if ends {
             conn.trace(&h2t::SETTING_ES_ON_HEADERS_FRAME_7702, Some(id));
         }
-        while let Some(block) = message.pop_front() {
-            if block == Block::EndOfHeaders {
-                break;
-            }
-        }
+        take_head(message);
         Ok(None)
     }
 
@@ -546,6 +550,7 @@ impl Handle {
             if self.sid.get() != 0 || self.refused.get() {
                 return;
             }
+            self.awaited.set(true);
             sent.await;
         }
     }

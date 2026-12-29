@@ -597,6 +597,7 @@ async fn run(
             }
             if (conn.phase != Phase::Settings || aborted)
                 && let Some(state) = conn.server.as_ref()
+                && state.awaited
             {
                 state.settled.notify_waiters();
             }
@@ -610,6 +611,25 @@ async fn run(
             (parked, closed)
         };
         flush_counts(&shared, &link);
+        // What the socket takes at once is written here: the loop goes round
+        // again only for what waits, or for frames which waited for room.
+        let mut failed = false;
+        if written < output.len() && !demux.held_up {
+            match write_now(&mut writer, &output[written..]).await {
+                Some(Ok(n)) if n > 0 => {
+                    active = true;
+                    wrote(&link, n, &mut output, &mut written);
+                    stalled = None;
+                }
+                Some(result) => {
+                    failed = true;
+                    if let Err(error) = result {
+                        note_error(&link, &error);
+                    }
+                }
+                None => {}
+            }
+        }
         let (done, attached) = {
             let conn = link.borrow();
             let closing = conn.server.as_ref().is_none_or(|s| s.closing);
@@ -660,6 +680,7 @@ async fn run(
         let deadline = deadline.into_iter().chain(ping_at).min();
         let event = tokio::select! {
             biased;
+            () = std::future::ready(()), if failed => Event::Wrote(0),
             claimed = claimed(&mut parked) => Event::Claimed(claimed),
             wrote = writer.write(&output[written..]), if writing => {
                 Event::Wrote(wrote.unwrap_or_else(|error| {
@@ -691,6 +712,13 @@ async fn run(
         if reclaimed {
             parked = None;
             if matches!(event, Event::Claimed(_)) {
+                // Who took it back has woken the task as well, which would be
+                // one more round for nothing.
+                tokio::select! {
+                    biased;
+                    () = wake.notified() => {}
+                    () = std::future::ready(()) => {}
+                }
                 continue;
             }
         }
@@ -741,15 +769,8 @@ async fn run(
             }
             Event::Wrote(n) => {
                 active = true;
-                written += n;
+                wrote(&link, n, &mut output, &mut written);
                 stalled = None;
-                let mut conn = link.borrow_mut();
-                conn.writing = output.len() - written;
-                if written == output.len() {
-                    output.clear();
-                    written = 0;
-                }
-                conn.wake_sender();
             }
             // Purged or cleared.
             Event::Claimed(None) => break,
@@ -827,6 +848,31 @@ async fn run(
     let _ = claim
         .reply
         .send(Handed::Multiplexed(Box::new(mux::Parked::H2(parked))));
+}
+
+/// One try to write, which does not wait; `None` if the socket takes nothing
+/// now.
+async fn write_now<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    data: &[u8],
+) -> Option<std::io::Result<usize>> {
+    tokio::select! {
+        biased;
+        result = writer.write(data) => Some(result),
+        () = std::future::ready(()) => None,
+    }
+}
+
+/// `n` bytes of `output` have gone: the streams which wait for room are told.
+fn wrote(link: &Link, n: usize, output: &mut Vec<u8>, written: &mut usize) {
+    let mut conn = link.borrow_mut();
+    *written += n;
+    conn.writing = output.len() - *written;
+    if *written == output.len() {
+        output.clear();
+        *written = 0;
+    }
+    conn.wake_sender();
 }
 
 /// Takes the name of a parked connection off the lists.
