@@ -48,17 +48,25 @@ fn utf8_sequence(text: &[u8]) -> Option<(usize, u32)> {
     (!matches!(c, '\u{fffe}' | '\u{ffff}')).then_some((len, u32::from(c)))
 }
 
+/// Appends the few digits of a number, byte by byte: a call to copy them
+/// costs more than they do.
+fn push_digits(out: &mut Vec<u8>, digits: &[u8]) {
+    out.reserve(digits.len());
+    for &digit in digits {
+        out.push(digit);
+    }
+}
+
 /// The bytes before the first zero.
 pub(super) fn c_str(text: &[u8]) -> &[u8] {
     text.split(|&c| c == 0).next().unwrap_or_default()
 }
 
 impl Line {
-    pub fn new(size: usize, options: u32) -> Line {
+    pub fn new(size: usize, options: u32, mut out: Vec<u8>) -> Line {
+        out.clear();
         Line {
-            // What most lines and values stay under, so that they do not grow
-            // a few bytes at a time.
-            out: Vec::with_capacity(size.min(256)),
+            out,
             size: size.max(1),
             options,
             typecast: Typecast::Same,
@@ -160,6 +168,7 @@ impl Line {
         }
     }
 
+    #[inline]
     pub fn end_text(&mut self) -> Written {
         if !self.in_text {
             return Ok(());
@@ -177,7 +186,11 @@ impl Line {
     /// Text of the format itself: as much of it as fits, but not nothing.
     pub fn literal(&mut self, text: &[u8]) -> Written {
         let n = text.len().min(self.room().saturating_sub(1));
-        self.out.extend_from_slice(&text[..n]);
+        match text[..n] {
+            // The separators of a format, mostly: no call to copy one byte.
+            [byte] => self.out.push(byte),
+            ref text => self.out.extend_from_slice(text),
+        }
         if n == 0 { Err(Full) } else { Ok(()) }
     }
 
@@ -343,8 +356,10 @@ impl Line {
         if self.out.len() + sign.len() + digits.len() >= self.size {
             return Err(Full);
         }
-        self.out.extend_from_slice(sign);
-        self.out.extend_from_slice(digits);
+        if !sign.is_empty() {
+            self.out.extend_from_slice(sign);
+        }
+        push_digits(&mut self.out, digits);
         Ok(())
     }
 
@@ -352,6 +367,11 @@ impl Line {
     pub fn int(&mut self, value: i64) -> Written {
         if self.has(options::ENCODE) {
             return self.encoded_int(value);
+        }
+        // Most numbers of a line are one digit.
+        if (0..10).contains(&value) && self.out.len() + 1 < self.size {
+            self.out.push(b'0' + value as u8);
+            return Ok(());
         }
         let mut room = [0; 20];
         let digits = number::digits(&mut room, value.unsigned_abs(), 1);

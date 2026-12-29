@@ -4,10 +4,10 @@
 use super::alias::Field;
 use super::options;
 use super::render::Builder;
-use super::stream::{Endpoint, LogAddress, LogContext};
+use super::stream::{Counts, Endpoint, LogAddress, LogContext};
 use super::write::{Full, Line, Written, c_str};
 use hap_core::encode::{HEADER_MAP, URL_MAP};
-use hap_core::ip::format_ip;
+use hap_core::ip::{dotted_quad_bytes, format_ip};
 use hap_core::time::{self, Tm, gmt_offset, gmtime};
 use std::net::IpAddr;
 
@@ -23,7 +23,10 @@ fn ip(line: &mut Line, address: Option<LogAddress>) -> Written {
             };
             line.formatted(&text)
         }
-        Some(LogAddress::Ip(a)) => line.string(Some(format_ip(a.ip()).as_bytes())),
+        Some(LogAddress::Ip(a)) => match a.ip() {
+            IpAddr::V4(a) => line.string(Some(dotted_quad_bytes(a, &mut [0; 15]))),
+            a => line.string(Some(format_ip(a).as_bytes())),
+        },
         // there are no bytes to write in hexadecimal
         Some(LogAddress::Unix) if line.has(options::HEXA) => Err(Full),
         Some(LogAddress::Unix) => line.string(Some(b"unix")),
@@ -84,23 +87,31 @@ fn date(
     }
     // What C converts for a line fills its caches.
     crate::conv::date_converted(!matches!(zone, Zone::Utc), seconds);
-    let (text, needed) = match zone {
+    match zone {
         Zone::Millis => {
             let tm = ctx.local_time(seconds).tm;
-            (time::log_date_millis(&tm, micros), 25)
+            let text = time::log_date_millis_bytes(&tm, micros).ok_or(Full)?;
+            made_date(line, &text, 25)
         }
-        Zone::Utc => (time::log_date_utc(&gmtime(seconds)), 27),
+        Zone::Utc => {
+            let text = time::log_date_utc_bytes(&gmtime(seconds)).ok_or(Full)?;
+            made_date(line, &text, 27)
+        }
         Zone::Local => {
             let tm = ctx.local_time(seconds).tm;
-            (time::log_date_local(&tm, &local(&tm)), 27)
+            let text = time::log_date_local(&tm, &local(&tm)).ok_or(Full)?;
+            made_date(line, text.as_bytes(), 27)
         }
-    };
-    let text = text.ok_or(Full)?;
+    }
+}
+
+/// Writes a date which needs `needed` bytes of room.
+fn made_date(line: &mut Line, text: &[u8], needed: usize) -> Written {
     if line.has(options::ENCODE) {
-        line.raw_string(text.as_bytes())
+        line.raw_string(text)
     } else if needed <= line.room() {
         // written as it is, without the quotes `+Q` asks for
-        line.put(text.as_bytes())
+        line.put(text)
     } else {
         Err(Full)
     }
@@ -279,7 +290,28 @@ impl Builder {
         Ok(())
     }
 
+    /// The counters, read once for a line: nothing changes them while it is
+    /// built.
+    fn counts(&mut self, ctx: &dyn LogContext) -> Counts {
+        *self.counts.get_or_insert_with(|| ctx.counts())
+    }
+
     pub(super) fn field(&mut self, field: Field, ctx: &mut dyn LogContext) -> Written {
+        // Read before `line` is borrowed.
+        let counts = match field {
+            Field::BytesDown
+            | Field::BytesUp
+            | Field::ActiveConns
+            | Field::FrontendConns
+            | Field::BackendConns
+            | Field::ServerConns
+            | Field::Retries
+            | Field::ServerQueue
+            | Field::BackendQueue
+            | Field::RequestCount
+            | Field::LogCount => self.counts(ctx),
+            _ => Counts::default(),
+        };
         let line = &mut self.line;
         match field {
             // handled when compiling
@@ -355,9 +387,9 @@ impl Builder {
                 if ctx.logs_early() {
                     line.meta_char(b'+')?;
                 }
-                line.int(ctx.counts().bytes_from_server)
+                line.int(counts.bytes_from_server)
             }
-            Field::BytesUp => line.int(ctx.counts().bytes_from_client),
+            Field::BytesUp => line.int(counts.bytes_from_client),
             Field::ClientCookie => line.string(ctx.client_cookie()),
             Field::ServerCookie => line.string(ctx.server_cookie()),
             Field::TermState => line.raw_string(&ctx.termination()),
@@ -366,18 +398,18 @@ impl Builder {
                 let [request, response] = ctx.cookie_state().unwrap_or(*b"--");
                 line.raw_string(&[cause, state, request, response])
             }
-            Field::ActiveConns => line.int(ctx.counts().connections),
-            Field::FrontendConns => line.int(ctx.counts().frontend),
-            Field::BackendConns => line.int(ctx.counts().backend),
-            Field::ServerConns => line.int(ctx.counts().server),
+            Field::ActiveConns => line.int(counts.connections),
+            Field::FrontendConns => line.int(counts.frontend),
+            Field::BackendConns => line.int(counts.backend),
+            Field::ServerConns => line.int(counts.server),
             Field::Retries => {
-                if ctx.counts().redispatched {
+                if counts.redispatched {
                     line.meta_char(b'+')?;
                 }
-                line.int(ctx.counts().retries)
+                line.int(counts.retries)
             }
-            Field::ServerQueue => line.int(ctx.counts().server_queue),
-            Field::BackendQueue => line.int(ctx.counts().backend_queue),
+            Field::ServerQueue => line.int(counts.server_queue),
+            Field::BackendQueue => line.int(counts.backend_queue),
             Field::RequestCaptures => self.captures(ctx.request_captures()),
             Field::RequestCaptureList => self.capture_list(ctx.request_captures()),
             Field::ResponseCaptures => self.captures(ctx.response_captures()),
@@ -397,8 +429,8 @@ impl Builder {
                 let part = self.request_part(field, ctx.request_line());
                 self.line.encode_chunk(part, b'#', &URL_MAP)
             }
-            Field::RequestCount => hex_int(line, i64::from(ctx.counts().request), 4),
-            Field::LogCount => hex_int(line, i64::from(ctx.counts().logs), 4),
+            Field::RequestCount => hex_int(line, i64::from(counts.request), 4),
+            Field::LogCount => hex_int(line, i64::from(counts.logs), 4),
             Field::Hostname => line.string(Some(ctx.hostname())),
             Field::Pid => hex_int(line, ctx.pid(), 4),
             Field::UniqueId => {

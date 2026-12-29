@@ -732,7 +732,7 @@ fn broken_down_local(seconds: i64) -> LocalTime {
         tm: hap_core::time::gmtime(seconds + offset),
         seconds,
         offset: offset as i32,
-        zone,
+        zone: zone.into(),
     }
 }
 

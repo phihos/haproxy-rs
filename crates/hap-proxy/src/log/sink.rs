@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use hap_config::proxy::logging::WireFormat;
 use hap_config::sections::ring::{Ring as Section, SinkKind, Sinks as Declared};
 
+use super::Scratch;
 use super::header::{self, Clock, Metadata};
 use crate::ring::Ring;
 
@@ -74,7 +75,8 @@ impl Sink {
 
     /// `__sink_write()`: false if the message is lost.
     fn emit(&self, header: &Header<'_>, longest: usize, message: &[u8]) -> bool {
-        let mut front = Vec::new();
+        let mut front = super::EMITTED.with(Scratch::take);
+        front.clear();
         if self.format != WireFormat::Raw {
             let format = match self.format {
                 WireFormat::Unset => header.format,
@@ -84,15 +86,17 @@ impl Sink {
             header::build(&mut front, format, priority, &header.meta, &header.clock);
         }
         let longest = longest.min(self.max_len);
-        match &self.out {
+        let written = match &self.out {
             Out::Ring(ring) => ring.write(&[&front, message], longest),
             Out::Fd(fd) => {
-                let mut line = [&front[..], message].concat();
-                line.truncate(longest);
-                line.push(b'\n');
-                hap_net::write_line(*fd, &line).is_ok()
+                front.extend_from_slice(message);
+                front.truncate(longest);
+                front.push(b'\n');
+                hap_net::write_line(*fd, &front).is_ok()
             }
-        }
+        };
+        super::EMITTED.with(|room| room.put(front));
+        written
     }
 
     /// Says how many messages were lost, ahead of the next one

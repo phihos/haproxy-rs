@@ -1,9 +1,10 @@
 //! The headers of the syslog formats. C: log.c: build_log_header
 
+use std::cell::Cell;
 use std::io::Write as _;
 
 use hap_config::proxy::logging::WireFormat;
-use hap_core::time::gmt_offset;
+use hap_core::time::gmt_offset_bytes;
 use hap_sample::LocalTime;
 
 const MONTHS: [&str; 12] = [
@@ -58,20 +59,30 @@ fn iso(out: &mut Vec<u8>, date: &Clock) {
     let local = (date.local)(date.seconds);
     let tm = &local.tm;
     let utc = hap_core::time::gmtime(local.seconds);
-    let offset = gmt_offset(tm, &utc);
-    let (hours, minutes) = offset.split_at(offset.len().min(3));
-    // writing to a `Vec` cannot fail
-    let _ = write!(
-        out,
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}{hours}:{minutes} ",
-        tm.year,
-        tm.month + 1,
-        tm.day,
-        tm.hour,
-        tm.minute,
-        tm.second,
-        date.micros
-    );
+    let offset = gmt_offset_bytes(tm, &utc);
+    match u32::try_from(tm.year) {
+        Ok(year) => number(out, year, 4, b'0'),
+        // writing to a `Vec` cannot fail
+        Err(_) => {
+            let _ = write!(out, "{:04}", tm.year);
+        }
+    }
+    for (before, value) in [
+        (b'-', tm.month + 1),
+        (b'-', tm.day),
+        (b'T', tm.hour),
+        (b':', tm.minute),
+        (b':', tm.second),
+    ] {
+        out.push(before);
+        number(out, value, 2, b'0');
+    }
+    out.push(b'.');
+    number(out, date.micros, 6, b'0');
+    out.extend_from_slice(&offset[..3]);
+    out.push(b':');
+    out.extend_from_slice(&offset[3..]);
+    out.push(b' ');
 }
 
 /// `value` in at least `width` digits, filled up with `fill`. Once or more for
@@ -88,10 +99,14 @@ fn number(out: &mut Vec<u8>, value: u32, width: usize, fill: u8) {
             break;
         }
     }
+    out.reserve(width.max(room.len() - at));
     for _ in room.len() - at..width {
         out.push(fill);
     }
-    out.extend_from_slice(&room[at..]);
+    // a call to copy a few bytes costs more than they do
+    for &digit in &room[at..] {
+        out.push(digit);
+    }
 }
 
 fn month_name(month: u32) -> &'static str {
@@ -123,6 +138,31 @@ fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock, mark: &mut impl FnMut(us
         }
     }
     hap_sample::date_converted(true, date.seconds);
+    now_legacy(out, date);
+}
+
+/// The last date [`now_legacy`] has made on this thread, and for when.
+#[derive(Clone, Copy)]
+struct Made {
+    seconds: i64,
+    local: fn(i64) -> LocalTime,
+    text: [u8; LEGACY_TIME + 1],
+}
+
+thread_local! {
+    static MADE: Cell<Option<Made>> = const { Cell::new(None) };
+}
+
+/// The date of `date` as `Jan  1 00:00:00 `, made once a second.
+fn now_legacy(out: &mut Vec<u8>, date: &Clock) {
+    let made = MADE.get().filter(|made| {
+        made.seconds == date.seconds && std::ptr::fn_addr_eq(made.local, date.local)
+    });
+    if let Some(made) = made {
+        out.extend_from_slice(&made.text);
+        return;
+    }
+    let from = out.len();
     let local = (date.local)(date.seconds);
     let tm = &local.tm;
     out.extend_from_slice(month_name(tm.month).as_bytes());
@@ -133,6 +173,14 @@ fn legacy(out: &mut Vec<u8>, time: &[u8], date: &Clock, mark: &mut impl FnMut(us
         number(out, value, 2, b'0');
     }
     out.push(b' ');
+    // A day of three digits would not be one.
+    if let Ok(text) = out[from..].try_into() {
+        MADE.set(Some(Made {
+            seconds: date.seconds,
+            local: date.local,
+            text,
+        }));
+    }
 }
 
 /// The date of RFC 5424, from the date of the message if it has one.
@@ -377,6 +425,19 @@ mod tests {
         assert_eq!(cut_to(21), "<134>");
         assert_eq!(cut_to(22), "<134>Nov  6 08:49:37 ");
         assert_eq!(cut_to(40), "<134>Nov  6 08:49:37 localhost haproxy[");
+    }
+
+    #[test]
+    fn a_date_is_made_anew_each_second() {
+        let at = |seconds| {
+            let mut out = Vec::new();
+            now_legacy(&mut out, &Clock { seconds, ..date() });
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(at(784_111_777), "Nov  6 08:49:37 ");
+        assert_eq!(at(784_111_777), "Nov  6 08:49:37 ");
+        assert_eq!(at(784_111_778), "Nov  6 08:49:38 ");
+        assert_eq!(at(784_111_777), "Nov  6 08:49:37 ");
     }
 
     #[test]

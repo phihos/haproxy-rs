@@ -196,7 +196,7 @@ fn broken_down(seconds: i64) -> Tm {
         yday: days,
         isdst: 0,
         offset: local.offset.into(),
-        zone: local.zone,
+        zone: local.zone.to_string(),
     }
 }
 

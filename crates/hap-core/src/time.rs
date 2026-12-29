@@ -3,7 +3,6 @@
 //! Local time depends on the system's time zone database, so it is converted
 //! by the caller; everything here takes broken down times.
 
-use crate::number::decimal;
 use std::fmt::Write;
 
 pub const MONTHS: [&str; 12] = [
@@ -94,55 +93,83 @@ pub fn gmtime(seconds: i64) -> Tm {
 /// The offset of local time from UTC as `+hhmm`, from both forms of the same
 /// instant (`get_gmt_offset()`).
 pub fn gmt_offset(local: &Tm, utc: &Tm) -> String {
-    let diff = seconds_since_epoch(local) - seconds_since_epoch(utc);
-    let minutes = diff.unsigned_abs() % 86400 / 60;
-    let sign = if diff < 0 { '-' } else { '+' };
-    format!("{sign}{:02}{:02}", minutes / 60, minutes % 60)
+    String::from_utf8_lossy(&gmt_offset_bytes(local, utc)).into_owned()
 }
 
-/// The `dd/Mon/yyyy:hh:mm:ss` of the log dates. `None` for a year that does
-/// not have four digits.
-fn log_date(tm: &Tm) -> Option<String> {
+/// [`gmt_offset`] without allocating, for the headers of the log lines.
+pub fn gmt_offset_bytes(local: &Tm, utc: &Tm) -> [u8; 5] {
+    let diff = seconds_since_epoch(local) - seconds_since_epoch(utc);
+    let minutes = (diff.unsigned_abs() % 86400 / 60) as u32;
+    let mut offset = [if diff < 0 { b'-' } else { b'+' }; 5];
+    two_digits(&mut offset, 1, minutes / 60);
+    two_digits(&mut offset, 3, minutes % 60);
+    offset
+}
+
+/// Writes `n`'s last two digits at `at`.
+fn two_digits(out: &mut [u8], at: usize, n: u32) {
+    out[at] = b'0' + (n / 10 % 10) as u8;
+    out[at + 1] = b'0' + (n % 10) as u8;
+}
+
+/// The `dd/Mon/yyyy:hh:mm:ss` of the log dates at the start of `N` bytes, the
+/// others zero. `None` for a year that does not have four digits. Once or
+/// more for every log line: without the formatter and without allocating.
+fn log_date<const N: usize>(tm: &Tm) -> Option<[u8; N]> {
     let month = MONTHS.get(tm.month as usize)?;
-    (0..=9999).contains(&tm.year).then(|| {
-        // Once for every log line: without the formatter. Room for what
-        // follows the date too.
-        let mut date = String::with_capacity(32);
-        let two = |date: &mut String, n: u32| {
-            date.push(char::from(b'0' + (n / 10 % 10) as u8));
-            date.push(char::from(b'0' + (n % 10) as u8));
-        };
-        two(&mut date, tm.day);
-        date.push('/');
-        date.push_str(month);
-        date.push('/');
-        two(&mut date, (tm.year / 100) as u32);
-        two(&mut date, (tm.year % 100) as u32);
-        for part in [tm.hour, tm.minute, tm.second] {
-            date.push(':');
-            two(&mut date, part);
-        }
-        date
-    })
+    if !(0..=9999).contains(&tm.year) {
+        return None;
+    }
+    let mut date = [0; N];
+    two_digits(&mut date, 0, tm.day);
+    date[2] = b'/';
+    date[3..6].copy_from_slice(month.as_bytes());
+    date[6] = b'/';
+    two_digits(&mut date, 7, (tm.year / 100) as u32);
+    two_digits(&mut date, 9, (tm.year % 100) as u32);
+    for (at, part) in [(11, tm.hour), (14, tm.minute), (17, tm.second)] {
+        date[at] = b':';
+        two_digits(&mut date, at + 1, part);
+    }
+    Some(date)
+}
+
+/// [`log_date_millis`] as bytes, for the log lines.
+pub fn log_date_millis_bytes(tm: &Tm, micros: u32) -> Option<[u8; 24]> {
+    let mut date: [u8; 24] = log_date(tm)?;
+    let millis = micros / 1000 % 1000;
+    date[20] = b'.';
+    date[21] = b'0' + (millis / 100) as u8;
+    two_digits(&mut date, 22, millis);
+    Some(date)
+}
+
+/// [`log_date_utc`] as bytes, for the log lines.
+pub fn log_date_utc_bytes(tm: &Tm) -> Option<[u8; 26]> {
+    let mut date: [u8; 26] = log_date(tm)?;
+    date[20..].copy_from_slice(b" +0000");
+    Some(date)
+}
+
+/// A date made above, which is ASCII.
+fn text(date: &[u8]) -> Option<String> {
+    String::from_utf8(date.to_vec()).ok()
 }
 
 /// `date2str_log()`: the date of `%t`, with milliseconds.
 pub fn log_date_millis(tm: &Tm, micros: u32) -> Option<String> {
-    let mut date = log_date(tm)?;
-    let mut room = [0; 20];
-    date.push('.');
-    date.push_str(decimal(&mut room, u64::from(micros / 1000 % 1000), 3));
-    Some(date)
+    text(&log_date_millis_bytes(tm, micros)?)
 }
 
 /// `gmt2str_log()`: the date of `%T`.
 pub fn log_date_utc(tm: &Tm) -> Option<String> {
-    Some(log_date(tm)? + " +0000")
+    text(&log_date_utc_bytes(tm)?)
 }
 
 /// `localdate2str_log()`: the date of `%Tl`, with the zone's offset.
 pub fn log_date_local(tm: &Tm, offset: &str) -> Option<String> {
-    Some(format!("{} {offset}", log_date(tm)?))
+    let date = text(&log_date::<20>(tm)?)?;
+    Some(format!("{date} {offset}"))
 }
 
 /// What is left of a date being parsed.

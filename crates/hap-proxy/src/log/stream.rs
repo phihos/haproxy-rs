@@ -23,7 +23,7 @@ use hap_sample::{
 use hap_tls::connection::ConnectionData;
 
 use super::profile::Event;
-use super::{Counted, DoLog, ERR, INFO, Line, Needs, Target};
+use super::{Counted, DoLog, ERR, INFO, Line, Needs, Scratch, Target};
 use crate::balance::info::{Asking, proxy_value};
 use crate::runtime::Shared;
 use crate::session::Session;
@@ -375,14 +375,18 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
     let structured = compiled(&proxy.logging.structured)
         .map(|f| render(f, stream, size))
         .unwrap_or_default();
-    let line = format.map(|f| render(f, stream, size)).unwrap_or_default();
+    let room = RENDERED.with(Scratch::take);
+    let message = match format {
+        Some(format) => render_into(format, stream, size, room),
+        None => Vec::new(),
+    };
     shared.logs.proxies[at]
         .count
         .fetch_add(1, Ordering::Relaxed);
     let line = Line {
         level,
         tag: proxy.logging.tag.as_deref(),
-        message: &line,
+        message: &message,
         structured: &structured,
     };
     let mut event = Event {
@@ -394,15 +398,27 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
     shared
         .logs
         .send_to(targets, line, shared.local_time, Some(&mut event));
+    RENDERED.with(|room| room.put(message));
     stream.record.pending = false;
 }
 
 /// One line of `strm_log`, which looks for the transaction once, as it begins.
 fn render(format: &LogFormat, stream: &mut Stream<'_>, size: usize) -> Vec<u8> {
+    let room = Vec::with_capacity(size.min(256));
+    render_into(format, stream, size, room)
+}
+
+/// [`render`] into the room of `room`.
+fn render_into(format: &LogFormat, stream: &mut Stream<'_>, size: usize, room: Vec<u8>) -> Vec<u8> {
     if stream.record.accepting {
         stream.no_status = !stream.record.prefetched.get();
     }
-    format.render(stream, size)
+    format.render_into(stream, size, room)
+}
+
+thread_local! {
+    /// The line of a stream as its format makes it.
+    static RENDERED: Scratch = const { Scratch::new() };
 }
 
 /// Makes the unique id of the stream from `unique-id-format`, if it was not

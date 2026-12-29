@@ -22,6 +22,7 @@ pub(crate) use target::set_send_buffer;
 
 use hap_core::slots::Slots;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -83,6 +84,33 @@ fn process_id() -> u32 {
         }
         pid => pid,
     }
+}
+
+/// A buffer which one line after the other is built in on this thread, so
+/// that a line allocates none.
+pub(super) struct Scratch(Cell<Vec<u8>>);
+
+impl Scratch {
+    pub const fn new() -> Scratch {
+        Scratch(Cell::new(Vec::new()))
+    }
+
+    /// The buffer, which is a new one while another has it.
+    pub fn take(&self) -> Vec<u8> {
+        self.0.take()
+    }
+
+    pub fn put(&self, buffer: Vec<u8>) {
+        // Not the room of a line far longer than usual.
+        if buffer.capacity() <= 16 * DEFAULT_LENGTH {
+            self.0.set(buffer);
+        }
+    }
+}
+
+thread_local! {
+    /// The line as it goes to a target.
+    static EMITTED: Scratch = const { Scratch::new() };
 }
 
 /// `number` in decimal, in `room`.
@@ -721,8 +749,10 @@ impl Logs {
             }
             return;
         }
-        // Room for the header too, so that the line is allocated once.
-        let mut line = Vec::with_capacity(message.len() + 128);
+        let mut line = EMITTED.with(Scratch::take);
+        line.clear();
+        // Room for the header too.
+        line.reserve(message.len() + 128);
         header::build(&mut line, logger.format, priority, meta, &clock);
         let limit = (logger.max_len as usize).saturating_sub(1);
         // A descriptor gets the first bytes; a datagram loses the whole of a
@@ -737,6 +767,7 @@ impl Logs {
         if let Err(error) = target::send(destination, &line) {
             self.failed(number, &error);
         }
+        EMITTED.with(|room| room.put(line));
     }
 
     fn failed(&self, number: usize, error: &target::SendError) {

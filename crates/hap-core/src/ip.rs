@@ -4,7 +4,7 @@
 use std::fmt::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use crate::number::{decimal, read_uint, strtol};
+use crate::number::{read_uint, strtol};
 
 /// `inet_pton(AF_INET)`: a dotted quad without leading zeros.
 pub fn parse_ipv4(text: &[u8]) -> Option<Ipv4Addr> {
@@ -18,15 +18,32 @@ pub fn parse_ipv6(text: &[u8]) -> Option<Ipv6Addr> {
 
 /// `Ipv4Addr::to_string`, without the formatter.
 fn dotted_quad(address: Ipv4Addr) -> String {
-    let mut text = String::with_capacity(15);
-    let mut room = [0; 20];
+    let mut room = [0; 15];
+    let text = dotted_quad_bytes(address, &mut room);
+    String::from_utf8_lossy(text).into_owned()
+}
+
+/// [`format_ip`] of an IPv4 address in `room`, without allocating: for every
+/// log line.
+pub fn dotted_quad_bytes(address: Ipv4Addr, room: &mut [u8; 15]) -> &[u8] {
+    let mut len = 0;
+    let mut push = |byte| {
+        room[len] = byte;
+        len += 1;
+    };
     for (at, octet) in address.octets().into_iter().enumerate() {
         if at > 0 {
-            text.push('.');
+            push(b'.');
         }
-        text.push_str(decimal(&mut room, octet.into(), 1));
+        if octet >= 100 {
+            push(b'0' + octet / 100);
+        }
+        if octet >= 10 {
+            push(b'0' + octet / 10 % 10);
+        }
+        push(b'0' + octet % 10);
     }
-    text
+    &room[..len]
 }
 
 /// `inet_ntop()`. Unlike `Ipv6Addr`'s `Display`, glibc also writes the old
@@ -343,6 +360,16 @@ pub fn parse_ipv4_unchecked(text: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dotted_quads_are_those_of_display() {
+        for octet in [0, 1, 9, 10, 99, 100, 199, 200, 255] {
+            let address = Ipv4Addr::new(octet, 255 - octet, octet / 10, 255);
+            let mut room = [0; 15];
+            let text = super::dotted_quad_bytes(address, &mut room);
+            assert_eq!(text, address.to_string().as_bytes());
+        }
+    }
 
     #[test]
     fn ntop_like_glibc() {

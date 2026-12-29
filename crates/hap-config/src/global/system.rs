@@ -33,7 +33,7 @@ pub trait System {
             tm: hap_core::time::gmtime(seconds),
             seconds,
             offset: 0,
-            zone: "UTC".to_string(),
+            zone: "UTC".into(),
         }
     }
     /// 32 random bits.

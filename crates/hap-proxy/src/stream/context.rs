@@ -1010,7 +1010,7 @@ pub fn utc(seconds: i64) -> LocalTime {
         tm,
         seconds,
         offset: 0,
-        zone: "UTC".to_string(),
+        zone: "UTC".into(),
     }
 }
 

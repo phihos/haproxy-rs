@@ -39,8 +39,8 @@ pub struct LocalTime {
     pub seconds: i64,
     /// Seconds east of UTC.
     pub offset: i32,
-    /// The abbreviation of the zone.
-    pub zone: String,
+    /// The abbreviation of the zone, shared: every log line copies the whole.
+    pub zone: std::sync::Arc<str>,
 }
 
 /// What the payload fetches see of a channel.

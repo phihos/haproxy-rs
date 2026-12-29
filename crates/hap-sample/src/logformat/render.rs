@@ -3,7 +3,7 @@
 
 use super::compile::{Format, LogFormat, Node, Typecast};
 use super::options;
-use super::stream::LogContext;
+use super::stream::{Counts, LogContext};
 use super::write::{Line, Written};
 use crate::expr::Expr;
 use crate::sample::{Data, Sample, SmpType, opt};
@@ -15,8 +15,16 @@ impl LogFormat {
     ///
     /// The format must have been through [`LogFormat::check`].
     pub fn render(&self, ctx: &mut dyn LogContext, size: usize) -> Vec<u8> {
+        // What most lines and values stay under, so that they do not grow a
+        // few bytes at a time.
+        self.render_into(ctx, size, Vec::with_capacity(size.min(256)))
+    }
+
+    /// [`LogFormat::render`] into the room of `out`, whatever is in it.
+    pub fn render_into(&self, ctx: &mut dyn LogContext, size: usize, out: Vec<u8>) -> Vec<u8> {
         let mut builder = Builder {
-            line: Line::new(size, self.options),
+            line: Line::new(size, self.options, out),
+            counts: None,
             global: self.options,
             space_done: true,
             first_name: true,
@@ -30,6 +38,8 @@ impl LogFormat {
 
 pub(super) struct Builder {
     pub line: Line,
+    /// The counters, once a field has asked for them.
+    pub counts: Option<Counts>,
     /// The options of the whole format.
     global: u32,
     /// The last thing written was a separator, or nothing yet.
