@@ -145,3 +145,4 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - `res.ver`, `resp_ver`, `req.ver` and `capture.res.ver` in a line built before there is a message, such as that of `log-steps accept`, are `-`; in C they are not defined there.
 - `tune.bufsize` below 40 bytes (rounded from what is written): C aborts at the start since 3.6-dev2-10; ours prints the errors about the default messages, as C did before, and exits with 1.
 - A client which closes its side while a Lua filter passes its request on in small pieces (`filters-counts`): both end the request once the rest has been read, but after another number of bytes, as C reads in larger steps.
+- A TLS server which sends a bad ML-KEM key share gets alert 47 (`illegal_parameter`), which rustls chooses; C sends 80 or 20 (`h2-server-requests`).

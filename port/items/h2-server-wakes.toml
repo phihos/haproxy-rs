@@ -1,0 +1,16 @@
+title = "HTTP/2 to servers: one wake where C has one, no reference counts and notifications made for each stream"
+status = "ready"
+priority = 5
+depends_on = ["h2-server-requests", "request-state"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/server/", "crates/hap-http/src/h2/", "crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/stream/phases.rs"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_snd_buf(), h2_send(), h2_io_cb(), h2_rcv_buf(), h2_detach()"]
+vtc = []
+details = """
+Left by h2-server-requests. Performance is rule 5 of docs/ARCHITECTURE.md. `icount.py BINARY h2up` (release): ours 64.1k instructions a request, C 48.1k; the part behind the stream about 17k, C 7.8k. CPU at 40 connections 28.9 to 29.3 us, C 24.9.
+1. The connection's task wakes four times a request: taken back, head written, answer read, stream gone. In C the stream writes into the connection's buffer and `h2_send` runs in the same call (h2_snd_buf), and h2_detach leaves an idle connection without a wake. Let the stream which adds a head write it out itself when the connection's task does not, and let a stream leave without waking it when nothing is to be sent.
+2. For each stream: three `Rc` of a handle, two `Arc<Notify>`, the growth of the frame and field vectors, the decoder's concat (hap-http). Keep them with the connection and use them again.
+3. Copies (`bigmoves.py`), misses (`SIM=yes`) and latency with an HTTP/2 server behind (`h2latency.py` has only HTTP/1 servers: add it) were never looked at.
+4. Small differences: a tunnel which `timeout client` or `timeout tunnel` ends logs `{f1,m1,e1,...}` in C, `{,,e1,...}` in ours (cases_h2b_tunnel_end.py, es-after-data quiet); silent-drop with TLS logs `x1f4f1` in C as close_notify fails on the muted socket (tcp_act.c 325; ours reports the close before session/mod.rs mutes it); DATA frames split 15312+1054 where C sends 16375 (es-after-data big); `h2frames.py` seed 80533000 r006: one RST_STREAM(5) fewer than C for DATA on a stream which was reset.
+Each change stays only if instructions or CPU get better and `keep`, `h2` and idle memory do not get worse. The order on the wire stays.
+"""
