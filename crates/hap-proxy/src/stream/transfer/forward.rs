@@ -558,14 +558,15 @@ pub(super) async fn forward<C: Client>(
             // A response of the proxy's own in place of one which is here as
             // a whole leaves the connection to serve again, and so does a
             // response rule which ends the stream.
-            let replaced = progress.ruled_out.get() || matches!(
-                error,
-                ResponseError::Rule(
+            let replaced = progress.ruled_out.get()
+                || matches!(
+                    error,
+                    ResponseError::Rule(
                     Intercept::Reply(..) | Intercept::Made(..) | Intercept::Error(..)
                 )
                 // A made-up `101` closes the client's side only.
                 | ResponseError::Rule(Intercept::Abort([b'-', b'-']))
-            );
+                );
             if replaced
                 && server.serves_again(&parser, exchange.want)
                 && progress.request_done.get()
