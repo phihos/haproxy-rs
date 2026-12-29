@@ -3,12 +3,12 @@
 //! C: tcpcheck.c: tcpcheck_main(), tcpcheck_eval_connect(), _send(), _recv(),
 //! check.c: chk_report_conn_err()
 
+use std::future::{Future as _, poll_fn};
 use std::io;
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::future::{Future as _, poll_fn};
-use std::pin::pin;
 use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;

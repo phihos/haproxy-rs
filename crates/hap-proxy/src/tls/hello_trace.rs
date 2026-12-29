@@ -27,14 +27,28 @@ pub(super) fn lists(shared: &Shared, conn: trace::Conn<'_>, received: &[u8]) {
             Some(name) => name.to_string(),
             None => format!("UNKNOWN({id:04x})"),
         });
-        data(shared, conn, event::CIPHERS_EXT, "src/ssl_clienthello.c:360", "Ciphers value", &value);
+        data(
+            shared,
+            conn,
+            event::CIPHERS_EXT,
+            "src/ssl_clienthello.c:360",
+            "Ciphers value",
+            &value,
+        );
     }
     if let Some(groups) = hap_tls::hello::client_extension(&hello, SUPPORTED_GROUPS)
         && !groups.is_empty()
     {
         // C counts the two bytes of the list's length in.
         let value = named(groups, ":", |id| numbered(curve_name(id), id));
-        data(shared, conn, event::CURVES_EXT, "src/ssl_clienthello.c:375", "Elliptic curves", &value);
+        data(
+            shared,
+            conn,
+            event::CURVES_EXT,
+            "src/ssl_clienthello.c:375",
+            "Elliptic curves",
+            &value,
+        );
     }
 }
 
@@ -53,7 +67,14 @@ fn signature_algorithms(shared: &Shared, conn: trace::Conn<'_>, hello: &[u8]) {
         return;
     };
     let value = named(list, ":", |id| numbered(signature_scheme_name(id), id));
-    data(shared, conn, event::SIGALG_EXT, "src/ssl_clienthello.c:310", "Sigalg extension value", &value);
+    data(
+        shared,
+        conn,
+        event::SIGALG_EXT,
+        "src/ssl_clienthello.c:310",
+        "Sigalg extension value",
+        &value,
+    );
     let (mut rsa, mut ecdsa) = (false, false);
     for &[hash, sign] in list.as_chunks::<2>().0 {
         match sign {

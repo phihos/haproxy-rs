@@ -859,7 +859,10 @@ fn stapling(shared: &Shared, conn: trace::Conn<'_>, chosen: &Chosen) {
     } else {
         ("src/ssl_ocsp.c:210", "Missing OCSP response")
     };
-    for (at, message) in [(at, message), ("src/ssl_ocsp.c:249", "Stapling callback error")] {
+    for (at, message) in [
+        (at, message),
+        ("src/ssl_ocsp.c:249", "Stapling callback error"),
+    ] {
         let at = (level::ERROR, event::STAPLING, at, None);
         trace::line(shared, at, conn, message);
     }

@@ -296,11 +296,7 @@ fn exchange(
                         }
                         let outcome = learn::table_message(section, peer, kind, body, now, later);
                         if kind == wire::ACK && peer.flags & flag::TEACH_PROCESS == 0 {
-                            acked(
-                                Of::peer(shared, section, at, peer, flags),
-                                section,
-                                body,
-                            );
+                            acked(Of::peer(shared, section, at, peer, flags), section, body);
                         }
                         let table = peer.remote_table.map(|t| &peer.tables[t]);
                         let of = Of::peer(shared, section, at, peer, flags);

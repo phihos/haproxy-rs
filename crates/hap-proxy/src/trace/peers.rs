@@ -199,12 +199,7 @@ impl<'a> Of<'a> {
 
     /// A run of the applet starts (`peer_io_handler()`).
     pub fn run_starts(&self) {
-        self.devel(
-            event::IO,
-            "peer_io_handler",
-            "src/peers.c:3140",
-            "entering",
-        );
+        self.devel(event::IO, "peer_io_handler", "src/peers.c:3140", "entering");
     }
 
     /// And is over.
