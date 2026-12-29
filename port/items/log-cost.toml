@@ -1,5 +1,5 @@
 title = "The CPU cost of a log line"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = []
 touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/ring/", "crates/hap-core/src/"]
