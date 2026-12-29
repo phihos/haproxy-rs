@@ -415,7 +415,17 @@ a request in `target/debug` (rustc splits its codegen units along modules, which
 after a change of files is not yet the change's doing.
 
 A build from before comes from a `git worktree` of the older commit with a target directory of its own: two
-checkouts of this workspace which share one take each other's crates for fresh.
+checkouts of this workspace which share one take each other's crates for fresh. The same holds for `git archive COMMIT
+| tar -x` with a copy of `target/` to save building the dependencies: the files have the commit's time, older than the
+copy, so `find SRC -type f -exec touch {} +` first, or the "build from before" is the one of now. A release build which
+is running when you start editing compiles your edits too: note a text which only the change has, and `grep -c` the binary.
+
+What an HTTP/2 server costs: `icount.py BINARY h2up` less `keep`, `saturate.py` with `H2=1`, `h2latency.py --server-h2`.
+A stream which has something to say writes it itself where the connection's task has nothing in hand
+(`h2/backend/task.rs`, `write_at_once`), and a stream of the thread takes an idle connection back without a word to its task
+(`Listing::spare`): `icount.py sum OUT N calls 'h2::backend::task::run'` counts the task's polls per request.
+Under `h2bload.py` a debug build looks to lose a fifth of the requests of a release one: compare like with like, its CPU
+seconds over its answers.
 
 `scripts/icount.py` counts the same with callgrind for one proxy before an origin of its own, without pipelining, and
 says which functions and which callers the instructions are (`sum`). What it has found:
