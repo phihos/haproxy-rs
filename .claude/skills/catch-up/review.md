@@ -97,3 +97,4 @@ After a change to filters, services or anything that holds a stream, look at res
 
 No gate looks for `unsafe` outside `hap-net` and the binary's process module (docs/ARCHITECTURE.md, Code): `git diff main... | grep '^+.*unsafe'` before each merge. It came in once with a checksum, where the crate crc32fast did as well.
 Retrospective of 29 December, afternoon (term-events-rest to filtered-cost): one refusal in six merges. Reviews found what gates cannot: `unsafe` in the wrong crate. A merge deletes the worktree, so never stand in one.
+A race that fails 4 of 100 against 1 is not noise until 2000 runs a side say so (`repeat_test.py BINARY TEST 40 12`), and it is repeated with an optimised build as well: new_del_ssl_crlfile over QUIC was 2% against 1% in debug, 4.9% against 0.9% optimised, a real fault.

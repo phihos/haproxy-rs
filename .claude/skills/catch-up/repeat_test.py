@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Is a reference test that sometimes fails broken, or does it fail as often with the reference?
 
-    python3 -B .claude/skills/catch-up/repeat_test.py <our binary> reg-tests/connection/http_reuse_safe.vtc [rounds of 50] [jobs]
+    python3 -B .claude/skills/catch-up/repeat_test.py <our binary> reg-tests/connection/http_reuse_safe.vtc [rounds of 50, default 3] [jobs]
 
-Runs it with both binaries in turns under the same load, with the time limit of the gates, and counts. Many jobs bring out races: a test
+Runs it with both binaries in turns under the same load, with the time limit of the gates, and counts. The number is of rounds: 40 are 2000 runs a side,
+some two minutes for a short test. Many jobs bring out races: a test
 that passes 40 times alone may fail once in 50 with 8 jobs. Only counts far apart say something: 5 against 9 of 450 is no difference.
 """
 import sys
