@@ -421,7 +421,10 @@ copy, so `find SRC -type f -exec touch {} +` first, or the "build from before" i
 is running when you start editing compiles your edits too: note a text which only the change has, and `grep -c` the binary.
 
 What an HTTP/2 server costs: `icount.py BINARY h2up` less `keep`, `saturate.py` with `H2=1`, `h2latency.py --server-h2`.
-A stream which has something to say writes it itself where the connection's task has nothing in hand
+With several
+streams each must not write for itself (1.1 writes a request where the task made 0.2): count with `strace -yy` and
+`h2load -m10`, which one request at a time does not show. A stream which alone uses the connection and its client writes
+itself where the task has nothing in hand
 (`h2/backend/task.rs`, `write_at_once`), and a stream of the thread takes an idle connection back without a word to its task
 (`Listing::spare`): `icount.py sum OUT N calls 'h2::backend::task::run'` counts the task's polls per request.
 Under `h2bload.py` a debug build looks to lose a fifth of the requests of a release one: compare like with like, its CPU
