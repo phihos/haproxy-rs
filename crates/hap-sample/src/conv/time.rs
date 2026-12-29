@@ -152,3 +152,22 @@ fn ms_utime(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 fn us_utime(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     fraction(args, smp, ctx, 1_000_000, false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_zero_is_all_zeros_until_four_other_instants_are_held() {
+        // Each test has a thread of its own, so its caches are empty.
+        assert!(converted(false, 0));
+        for seconds in [1, 2, 3, 3, 1] {
+            assert!(!converted(false, seconds));
+        }
+        assert!(converted(false, 0));
+        assert!(!converted(false, 4));
+        assert!(!converted(false, 0));
+        // Local time has a cache of its own.
+        assert!(converted(true, 0));
+    }
+}
