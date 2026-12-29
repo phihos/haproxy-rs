@@ -269,3 +269,4 @@
 {"item": "filters-counts", "refusals": {"cargo test failed": 1}, "lesson": "Measure the reference under the reviewer's own case before aiming at a target: what looked like a fault of ours was what C does by default, in another amount."}
 {"item": "h2-server-requests", "refusals": {}, "lesson": "Take the client's side out of the count (h2up less keep) before ranking a server's: the largest share was the connection's task looping seven times a request."}
 {"item": "request-state", "refusals": {}, "lesson": "A combinator which takes a future by value holds it twice: look for async functions with a future among their arguments (typesize.py) before boxing states."}
+{"item": "filtered-cost", "refusals": {}, "lesson": "Count each kind of filter against C first: allocation, collection and one clock read made up most of a Lua filter's cost, not the script."}
