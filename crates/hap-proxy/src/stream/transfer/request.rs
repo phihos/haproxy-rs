@@ -413,6 +413,9 @@ async fn forward_body(
     };
     let mut unparsed = 0;
     let mut narrowed = false;
+    // What the reference forwards past its stream (C: h1_fastfwd) goes out as the head did,
+    // which is at once. Only the body of an HTTP/1 client does that.
+    let corks = progress.body_follows_head || forwarding.is_none();
     loop {
         if std::mem::take(&mut due) {
             let more = match filtered {
@@ -472,6 +475,7 @@ async fn forward_body(
                         // Part of an unfinished request is not sent off by itself
                         // (C: h1_snd_buf, H1C_F_CO_MSG_MORE).
                         let wait = !std::mem::take(&mut with_head)
+                            && corks
                             && !progress.no_delay.get()
                             && writer.expects_more(exchange);
                         corked.store(wait, Ordering::Relaxed);
