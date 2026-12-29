@@ -348,3 +348,9 @@ thread; `dumps_load.py` needs a binary with symbols (not a stripped copy) or its
   reference never closes).
 - A connection to a peer which the peer's own replaces: a script which accepts it, answers `200`, then connects with the
   hello of that peer. The reference resets the one it made.
+
+## Sizes of the chunks
+
+The statistics page and the Prometheus answer are chunked, and where C cuts is what its applet held after each turn:
+print the chunk sizes of both (with 3, 60 and 300 backends; a smaller first chunk is the room the head's buffer keeps for
+rules). JSON of the page still cuts some boundaries elsewhere.
