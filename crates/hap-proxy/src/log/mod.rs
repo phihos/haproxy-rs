@@ -101,8 +101,9 @@ impl Scratch {
     }
 
     pub fn put(&self, buffer: Vec<u8>) {
-        // Not the room of a line far longer than usual.
-        if buffer.capacity() <= 16 * DEFAULT_LENGTH {
+        // Not the room of a line far longer than usual, and not nothing in
+        // place of some.
+        if (1..=16 * DEFAULT_LENGTH).contains(&buffer.capacity()) {
             self.0.set(buffer);
         }
     }

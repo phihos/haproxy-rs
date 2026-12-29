@@ -15,9 +15,7 @@ impl LogFormat {
     ///
     /// The format must have been through [`LogFormat::check`].
     pub fn render(&self, ctx: &mut dyn LogContext, size: usize) -> Vec<u8> {
-        // What most lines and values stay under, so that they do not grow a
-        // few bytes at a time.
-        self.render_into(ctx, size, Vec::with_capacity(size.min(256)))
+        self.render_into(ctx, size, Vec::new())
     }
 
     /// [`LogFormat::render`] into the room of `out`, whatever is in it.

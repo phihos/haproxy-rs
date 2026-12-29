@@ -65,6 +65,9 @@ pub(super) fn c_str(text: &[u8]) -> &[u8] {
 impl Line {
     pub fn new(size: usize, options: u32, mut out: Vec<u8>) -> Line {
         out.clear();
+        // What most lines and values stay under, so that they do not grow a
+        // few bytes at a time.
+        out.reserve(size.min(256));
         Line {
             out,
             size: size.max(1),

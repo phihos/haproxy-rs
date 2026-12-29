@@ -404,8 +404,7 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
 
 /// One line of `strm_log`, which looks for the transaction once, as it begins.
 fn render(format: &LogFormat, stream: &mut Stream<'_>, size: usize) -> Vec<u8> {
-    let room = Vec::with_capacity(size.min(256));
-    render_into(format, stream, size, room)
+    render_into(format, stream, size, Vec::new())
 }
 
 /// [`render`] into the room of `room`.
