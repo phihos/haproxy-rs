@@ -36,9 +36,6 @@ pub(crate) const NAME: &[u8] = b"<PROMEX>";
 /// show nothing.
 const PIECES_A_TURN: usize = 4096;
 
-/// How much is made before it is handed on.
-const AT_ONCE: usize = 4096;
-
 /// The states of a check which has failed or passed, by which its status is given
 /// (`get_check_status_result() >= CHK_RES_FAILED`).
 const CHECK_STATES: [CheckStatus; 16] = [
@@ -77,7 +74,6 @@ pub(crate) fn service(stream: &mut dyn Target) -> Box<dyn Service> {
         },
         dump: None,
         pending: Vec::new(),
-        written: 0,
     })
 }
 
@@ -176,7 +172,6 @@ struct Exporter {
     dump: Option<Dump>,
     /// What has been made and not yet found room.
     pending: Vec<u8>,
-    written: usize,
 }
 
 /// `promex_ts_val_to_str`
@@ -962,7 +957,8 @@ impl Service for Exporter {
     fn run(&mut self, io: &mut Io, _: &mut dyn Target) -> Step {
         // The whole request is eaten.
         io.consume(io.input().len());
-        if self.dump.is_none() {
+        let first = self.dump.is_none();
+        if first {
             if self.start(io).is_err() {
                 // The built-in one, whatever `errorfile` says.
                 let message = crate::errors::default_message(400, self.shared.limits);
@@ -976,6 +972,14 @@ impl Service for Exporter {
         let Some(dump) = &mut self.dump else {
             return Step::Done;
         };
+        // What C's applet makes may fill a buffer, of which the one with the
+        // head takes less while rules may still write into it: the rest then
+        // leaves with what the next turn makes.
+        io.reserve = if first { io.reserve } else { 0 };
+        let free = io.response.free_data();
+        if self.pending.len() + ROOM_WANTED > free && !io.response.is_empty() {
+            return Step::Wait(None);
+        }
         for _ in 0..PIECES_A_TURN {
             let mut output = Output {
                 text: &mut self.pending,
@@ -984,29 +988,30 @@ impl Service for Exporter {
             };
             let more = !output.stuck && dump.produce(&self.shared, &mut output);
             dump.stuck = output.stuck;
-            let more = more && !dump.stuck;
-            if !more || self.pending.len() - self.written >= AT_ONCE {
-                self.written += io.write(&self.pending[self.written..]);
-                if self.written < self.pending.len() {
-                    return Step::Wait(None);
-                }
-                self.pending.clear();
-                self.written = 0;
-                if dump.stuck {
-                    return Step::Wait(None);
-                }
-                if !more {
-                    return Step::Done;
-                }
+            let (more, stuck) = (more && !dump.stuck, dump.stuck);
+            // C ends a turn before a series which may not fit.
+            if !more || self.pending.len() + ROOM_WANTED > free {
+                return match self.hand_on(io) {
+                    Step::Yield if stuck => Step::Wait(None),
+                    Step::Yield if !more => Step::Done,
+                    Step::Yield => Step::Wait(None),
+                    step => step,
+                };
             }
         }
-        self.written += io.write(&self.pending[self.written..]);
-        if self.written < self.pending.len() {
-            return Step::Wait(None);
+        self.hand_on(io)
+    }
+}
+
+impl Exporter {
+    /// Gives what has been made to the response, and keeps what finds no room.
+    fn hand_on(&mut self, io: &mut Io) -> Step {
+        let written = io.write(&self.pending);
+        self.pending.drain(..written);
+        match self.pending.is_empty() {
+            true => Step::Yield,
+            false => Step::Wait(None),
         }
-        self.pending.clear();
-        self.written = 0;
-        Step::Yield
     }
 }
 
