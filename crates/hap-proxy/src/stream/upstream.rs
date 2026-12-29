@@ -386,26 +386,30 @@ impl Source<'_> {
     }
 
     /// Waits for more, for `inactivity` and until `deadline` at most.
-    pub async fn fill_before(
+    // Not `async fn`, which would hold the arguments twice in the future of every response.
+    #[expect(clippy::manual_async_fn)]
+    pub fn fill_before(
         &mut self,
         inactivity: Option<Duration>,
         deadline: Option<Instant>,
-    ) -> Result<usize, ReadError> {
-        match self {
-            Source::H1 { reader, .. } => reader.fill_before(inactivity, deadline).await,
-            Source::H2 { stream, failed, .. } => {
-                if *failed {
-                    return Err(ReadError::Failed);
+    ) -> impl Future<Output = Result<usize, ReadError>> {
+        async move {
+            match self {
+                Source::H1 { reader, .. } => reader.fill_before(inactivity, deadline).await,
+                Source::H2 { stream, failed, .. } => {
+                    if *failed {
+                        return Err(ReadError::Failed);
+                    }
+                    let idle = inactivity.map(|t| Instant::now() + t);
+                    let wait = stream.readable();
+                    match deadline.into_iter().chain(idle).min() {
+                        Some(at) => timeout_at(at, wait)
+                            .await
+                            .map_err(|_| ReadError::TimedOut)?,
+                        None => wait.await,
+                    }
+                    Ok(1)
                 }
-                let idle = inactivity.map(|t| Instant::now() + t);
-                let wait = stream.readable();
-                match deadline.into_iter().chain(idle).min() {
-                    Some(at) => timeout_at(at, wait)
-                        .await
-                        .map_err(|_| ReadError::TimedOut)?,
-                    None => wait.await,
-                }
-                Ok(1)
             }
         }
     }

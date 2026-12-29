@@ -754,15 +754,18 @@ impl Stream<'_> {
     pub(crate) fn woken(&mut self, events: u8, raw: bool) -> (bool, Instant) {
         let now = Instant::now();
         let events = events | WOKEN_ONCE;
-        let changed = std::mem::replace(&mut self.wakes.seen, events) != events;
+        // Boxed: only a stream which is counted while it runs has any.
+        let mut wakes = self.wakes.take().unwrap_or_default();
+        let changed = std::mem::replace(&mut wakes.seen, events) != events;
         let due = |at: Option<Instant>| at.is_none_or(|at| at <= now);
         let filtered = self.filters.as_ref().is_some_and(|chain| {
             chain.filters_data(Direction::Request) || chain.filters_data(Direction::Response)
         });
         if !changed
             && !filtered
-            && let Some(next) = self.wakes.next.filter(|&at| at > now)
+            && let Some(next) = wakes.next.filter(|&at| at > now)
         {
+            self.wakes = Some(wakes);
             return (false, next);
         }
         let backend = &self.shared.proxies[self.backend].timeouts;
@@ -771,24 +774,25 @@ impl Stream<'_> {
             .flatten()
             .fold(REFRESH, Duration::min)
             .max(Duration::from_millis(1));
-        let analyser = match self.wakes.analyser {
+        let analyser = match wakes.analyser {
             Some(at) if !raw && at > now => at,
             _ => now + REFRESH,
         };
-        self.wakes.analyser = Some(analyser);
+        wakes.analyser = Some(analyser);
         let mut next = analyser.min(now + io);
         // The timer of `connect` is among the task's expiries at first.
-        if self.wakes.next.is_none()
+        if wakes.next.is_none()
             && let Some(limit) = self.timeouts.connect()
         {
             next = next.min(now + limit.max(Duration::from_millis(1)));
         }
-        if let Some(before) = self.wakes.next
+        if let Some(before) = wakes.next
             && !due(Some(before))
         {
             next = next.min(before);
         }
-        self.wakes.next = Some(next);
+        wakes.next = Some(next);
+        self.wakes = Some(wakes);
         (true, next)
     }
 

@@ -1193,7 +1193,7 @@ async fn finish(mut conn: Box<Connection>, end: Request) {
 )]
 fn serve_request(
     mut conn: Box<Connection>,
-    message: Message,
+    mut message: Message,
     first: bool,
 ) -> impl Future<Output = (Box<Connection>, Outcome)> {
     async move {
@@ -1256,7 +1256,14 @@ fn serve_request(
         let make = {
             let shared = &*shared;
             let session = &mut *session;
-            move || Stream::numbered(shared.clone(), session, message, first, numbers)
+            // Taken from here: the closure would hold the message a second time.
+            let message = &mut message;
+            move || {
+                let message = std::mem::replace(message, Message::new(0));
+                // Given away rather than lent on, which makes this run once.
+                let session = std::convert::identity(session);
+                Stream::numbered(shared.clone(), session, message, first, numbers)
+            }
         };
         let prepare = {
             let (broken_holds, left) = (broken.then(|| front.holds_request()), left);

@@ -17,7 +17,7 @@ mod signal;
 
 use connect::{Connected, connected, describe, obtain_server, preferred_server};
 use forward::forward;
-use signal::Signal;
+use signal::{Signal, Signals};
 
 pub(super) use connect::count_arrived;
 pub(super) use reply::{Local, answer, refuse};
@@ -116,6 +116,8 @@ impl From<RequestError> for UploadError {
 /// What both directions tell each other.
 #[derive(Default)]
 struct Progress {
+    /// What [`Signal`] tells of.
+    signals: Signals,
     request_done: Cell<bool>,
     /// The end of a chunk of the request has been forwarded past the stream. C's multiplexer then
     /// takes the client to wait for the server, whose time runs from there on although the request
@@ -134,8 +136,6 @@ struct Progress {
     ruled_out: Cell<bool>,
     /// The response's filters are full and have no time of their own: only the client can end it.
     response_stuck: Cell<bool>,
-    /// Told when either of these has become true.
-    answered: Signal,
     /// The response's head waits for its turn to be sent. It is here, and goes
     /// out before anything more is looked for of the client: its end, seen
     /// meanwhile, must not take the response's place.
@@ -188,7 +188,6 @@ struct Progress {
     /// `timeout server` as it applies to what is sent to the server, which a
     /// response rule may change while the upload goes on.
     server_timeout: Cell<Option<Duration>>,
-    server_timeout_changed: Signal,
     /// A Lua function of the response rules waits: it is told when the client fails, and has one more turn.
     script_waits: Cell<bool>,
     /// Why the client's side ended while a function waited: `C` or `c`.
@@ -196,15 +195,13 @@ struct Progress {
     /// The end of the client's side does not end the exchange any more.
     client_unheard: Cell<bool>,
     /// The client has its whole response while the server's side stays a tunnel: its leaving ends
-    /// the exchange without an abort. Told through `client_gone`.
+    /// the exchange without an abort. Told through [`Signal::ClientGone`].
     client_over: Cell<bool>,
-    client_gone: Signal,
     /// A filter waits with the whole head of the response here: it goes on without what it waits for when the
     /// client leaves, and the response's status is the server's.
     filter_holds_head: Cell<bool>,
     /// When the client last took something.
     client_took: Cell<Option<Instant>>,
-    changed: Signal,
     /// What `retry-on` may still send the request again for.
     retry_on: Option<RetryOn>,
 }

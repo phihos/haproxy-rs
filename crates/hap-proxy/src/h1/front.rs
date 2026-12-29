@@ -764,34 +764,38 @@ impl Drop for H1Response<'_> {
 
 /// [`write_all`] of what `buffer` holds. One which has to wait for its peer
 /// keeps no more room than the rest needs: a slow reader holds it for long.
-async fn write_out<W: AsyncWrite + Unpin>(
+// Not `async fn`, which would hold the arguments twice in the future of every response.
+#[expect(clippy::manual_async_fn)]
+fn write_out<W: AsyncWrite + Unpin>(
     io: &mut W,
     buffer: &mut Vec<u8>,
     inactivity: Option<Duration>,
-) -> io::Result<()> {
-    let mut sent = 0;
-    poll_fn(|context| {
-        while sent < buffer.len() {
-            match Pin::new(&mut *io).poll_write(context, &buffer[sent..]) {
-                Poll::Ready(Ok(0)) => {
-                    return Poll::Ready(Err(io::Error::from(ErrorKind::WriteZero)));
+) -> impl Future<Output = io::Result<()>> {
+    async move {
+        let mut sent = 0;
+        poll_fn(|context| {
+            while sent < buffer.len() {
+                match Pin::new(&mut *io).poll_write(context, &buffer[sent..]) {
+                    Poll::Ready(Ok(0)) => {
+                        return Poll::Ready(Err(io::Error::from(ErrorKind::WriteZero)));
+                    }
+                    Poll::Ready(Ok(written)) => sent += written,
+                    Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+                    Poll::Pending => break,
                 }
-                Poll::Ready(Ok(written)) => sent += written,
-                Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
-                Poll::Pending => break,
             }
+            Poll::Ready(Ok(()))
+        })
+        .await?;
+        if sent == buffer.len() {
+            return Ok(());
         }
-        Poll::Ready(Ok(()))
-    })
-    .await?;
-    if sent == buffer.len() {
-        return Ok(());
+        buffer.drain(..sent);
+        if buffer.capacity() > buffer.len() + buffer.len() / 4 + 4096 {
+            buffer.shrink_to_fit();
+        }
+        write_all(io, buffer, inactivity).await
     }
-    buffer.drain(..sent);
-    if buffer.capacity() > buffer.len() + buffer.len() / 4 + 4096 {
-        buffer.shrink_to_fit();
-    }
-    write_all(io, buffer, inactivity).await
 }
 
 impl H1Response<'_> {
@@ -818,61 +822,65 @@ impl Response for H1Response<'_> {
         self.writer.pass_body(n);
     }
 
-    async fn send(
+    // Not `async fn`, which would hold the arguments twice in the future of every response.
+    #[expect(clippy::manual_async_fn)]
+    fn send(
         &mut self,
         message: &mut Message,
         announced: u64,
         inactivity: Option<Duration>,
-    ) -> Result<(), SendError> {
-        // Taken here: most `split`s write nothing.
-        if self.buffer.capacity() == 0 {
-            self.buffer = spare::take(spare::Use::Head);
-        }
-        self.buffer.clear();
-        self.note_stop();
-        let stopping = self
-            .closing
-            .is_some_and(|(shared, proxy)| shared.closes(*proxy));
-        if message.status_line().is_some() && streams_events(message) {
-            *self.no_delay = true;
-        }
-        let written = self.writer.write(
-            self.exchange,
-            message,
-            announced,
-            stopping,
-            &mut self.buffer,
-        );
-        // A response of which something was left out leaves the client with a
-        // connection which carries nothing more.
-        if self.writer.cut {
-            self.exchange.want = Want::Close;
-        }
-        // What could be formatted before an error still goes out.
-        if let Some(more) = self.more {
-            let follows = std::mem::take(&mut self.follows);
-            let wait = follows || !*self.no_delay && self.writer.expects_more(self.exchange);
-            more.store(wait, Ordering::Relaxed);
-        }
-        if !self.refused.get() {
-            self.sent_flags.set(self.writer.stream_flags(self.exchange));
-        }
-        // `h1_send` drops what a connection in error has to send.
-        if self.broken.get() {
+    ) -> impl Future<Output = Result<(), SendError>> {
+        async move {
+            // Taken here: most `split`s write nothing.
+            if self.buffer.capacity() == 0 {
+                self.buffer = spare::take(spare::Use::Head);
+            }
             self.buffer.clear();
+            self.note_stop();
+            let stopping = self
+                .closing
+                .is_some_and(|(shared, proxy)| shared.closes(*proxy));
+            if message.status_line().is_some() && streams_events(message) {
+                *self.no_delay = true;
+            }
+            let written = self.writer.write(
+                self.exchange,
+                message,
+                announced,
+                stopping,
+                &mut self.buffer,
+            );
+            // A response of which something was left out leaves the client with a
+            // connection which carries nothing more.
+            if self.writer.cut {
+                self.exchange.want = Want::Close;
+            }
+            // What could be formatted before an error still goes out.
+            if let Some(more) = self.more {
+                let follows = std::mem::take(&mut self.follows);
+                let wait = follows || !*self.no_delay && self.writer.expects_more(self.exchange);
+                more.store(wait, Ordering::Relaxed);
+            }
+            if !self.refused.get() {
+                self.sent_flags.set(self.writer.stream_flags(self.exchange));
+            }
+            // `h1_send` drops what a connection in error has to send.
+            if self.broken.get() {
+                self.buffer.clear();
+            }
+            let sent = write_out(self.io, &mut self.buffer, inactivity).await;
+            if let Some(more) = self.more {
+                more.store(false, Ordering::Relaxed);
+            }
+            sent.map_err(|error| match error.kind() {
+                ErrorKind::TimedOut => SendError::TimedOut,
+                _ => SendError::Gone,
+            })?;
+            written.map_err(|error| match error {
+                WriteError::Unwritable => SendError::Unwritable,
+                WriteError::Short => SendError::Short,
+            })
         }
-        let sent = write_out(self.io, &mut self.buffer, inactivity).await;
-        if let Some(more) = self.more {
-            more.store(false, Ordering::Relaxed);
-        }
-        sent.map_err(|error| match error.kind() {
-            ErrorKind::TimedOut => SendError::TimedOut,
-            _ => SendError::Gone,
-        })?;
-        written.map_err(|error| match error {
-            WriteError::Unwritable => SendError::Unwritable,
-            WriteError::Short => SendError::Short,
-        })
     }
 
     fn complete(&self) -> bool {

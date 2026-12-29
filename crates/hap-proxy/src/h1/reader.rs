@@ -251,17 +251,21 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     }
 
     /// [`Reader::fill`] with a limit of inactivity and a deadline.
-    pub async fn fill_before(
+    // Not `async fn`, which would hold the arguments twice in the future of every response.
+    #[expect(clippy::manual_async_fn)]
+    pub fn fill_before(
         &mut self,
         inactivity: Option<Duration>,
         deadline: Option<Instant>,
-    ) -> Result<usize, ReadError> {
-        let idle = inactivity.map(|t| crate::clock::now() + t);
-        match deadline.into_iter().chain(idle).min() {
-            Some(at) => timeout_at(at, self.fill())
-                .await
-                .unwrap_or(Err(ReadError::TimedOut)),
-            None => self.fill().await,
+    ) -> impl Future<Output = Result<usize, ReadError>> {
+        async move {
+            let idle = inactivity.map(|t| crate::clock::now() + t);
+            match deadline.into_iter().chain(idle).min() {
+                Some(at) => timeout_at(at, self.fill())
+                    .await
+                    .unwrap_or(Err(ReadError::TimedOut)),
+                None => self.fill().await,
+            }
         }
     }
 }
@@ -336,25 +340,29 @@ pub(crate) async fn back_of_queue() {
 }
 
 /// Writes all of `data`, failing when the peer takes nothing for `inactivity`.
-pub async fn write_all<W: AsyncWrite + Unpin>(
+// Not `async fn`, which would hold the arguments twice.
+#[expect(clippy::manual_async_fn)]
+pub fn write_all<W: AsyncWrite + Unpin>(
     io: &mut W,
     mut data: &[u8],
     inactivity: Option<Duration>,
-) -> io::Result<()> {
-    while !data.is_empty() {
-        let write = io.write(data);
-        let written = match inactivity {
-            Some(limit) => timeout(limit, write)
-                .await
-                .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??,
-            None => write.await?,
-        };
-        if written == 0 {
-            return Err(io::ErrorKind::WriteZero.into());
+) -> impl Future<Output = io::Result<()>> {
+    async move {
+        while !data.is_empty() {
+            let write = io.write(data);
+            let written = match inactivity {
+                Some(limit) => timeout(limit, write)
+                    .await
+                    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??,
+                None => write.await?,
+            };
+            if written == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            data = &data[written..];
         }
-        data = &data[written..];
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

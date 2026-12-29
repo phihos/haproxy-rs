@@ -252,7 +252,7 @@ pub struct Stream<'a> {
     /// the like).
     counted: counters::Bytes,
     /// When a running one is counted (`option contstats`).
-    wakes: count::Wakes,
+    wakes: Option<Box<count::Wakes>>,
     /// Whether the server counts a connection of the stream.
     connected: bool,
     /// The server's response ties its connection to this session.

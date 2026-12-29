@@ -1,32 +1,57 @@
 //! What one side of an exchange tells the other. Both are parts of one task,
-//! so a flag and the task's waker do what [`tokio::sync::Notify`] would, whose
+//! so flags and the task's waker do what [`tokio::sync::Notify`] would, whose
 //! list of waiters costs a lock at each wait which is begun and dropped, and
-//! each request has several.
+//! each request has several. One waker serves every signal of an exchange: it
+//! is the same task whichever is waited for.
 
 use std::cell::Cell;
 use std::future::{Future, poll_fn};
 use std::task::{Poll, Waker};
 
-/// A permit for one waiter. One which was given while nothing waited is taken
-/// by the next wait, as with [`tokio::sync::Notify::notify_one`].
+/// What may be told, each to one waiter.
+#[derive(Clone, Copy)]
+pub(super) enum Signal {
+    /// The response is through, or has nothing left which would end it.
+    Answered,
+    ServerTimeoutChanged,
+    /// The client's leaving, where it has its whole response.
+    ClientGone,
+    /// Anything the response's side looks at.
+    Changed,
+}
+
+/// The signals of one exchange. A permit which was given while nothing waited
+/// is taken by the next wait, as with [`tokio::sync::Notify::notify_one`].
 #[derive(Default)]
-pub(super) struct Signal {
-    given: Cell<bool>,
+pub(super) struct Signals {
+    /// A bit for each [`Signal`] which has a permit.
+    given: Cell<u8>,
+    /// A bit for each which has been waited for and not told since.
+    waited: Cell<u8>,
     waiter: Cell<Option<Waker>>,
 }
 
-impl Signal {
-    pub(super) fn notify_one(&self) {
-        self.given.set(true);
-        if let Some(waiter) = self.waiter.take() {
-            waiter.wake();
+impl Signals {
+    pub(super) fn notify_one(&self, signal: Signal) {
+        let bit = 1 << signal as u8;
+        self.given.set(self.given.get() | bit);
+        if self.waited.get() & bit != 0 {
+            self.waited.set(self.waited.get() & !bit);
+            // The waker stays for the other signals' waits.
+            let waiter = self.waiter.take();
+            if let Some(waiter) = &waiter {
+                waiter.wake_by_ref();
+            }
+            self.waiter.set(waiter);
         }
     }
 
-    /// Waits for the permit and takes it. One wait at a time.
-    pub(super) fn notified(&self) -> impl Future<Output = ()> + '_ {
-        poll_fn(|context| {
-            if self.given.replace(false) {
+    /// Waits for the permit and takes it. One wait for a signal at a time.
+    pub(super) fn notified(&self, signal: Signal) -> impl Future<Output = ()> + '_ {
+        let bit = 1 << signal as u8;
+        poll_fn(move |context| {
+            if self.given.get() & bit != 0 {
+                self.given.set(self.given.get() & !bit);
                 return Poll::Ready(());
             }
             let waiter = match self.waiter.take() {
@@ -34,6 +59,7 @@ impl Signal {
                 _ => context.waker().clone(),
             };
             self.waiter.set(Some(waiter));
+            self.waited.set(self.waited.get() | bit);
             Poll::Pending
         })
     }
@@ -60,18 +86,33 @@ mod tests {
         let woken = Arc::new(Woken(AtomicUsize::new(0)));
         let waker = Waker::from(woken.clone());
         let mut context = Context::from_waker(&waker);
-        let signal = Signal::default();
+        let signals = Signals::default();
         {
-            let mut wait = pin!(signal.notified());
+            let mut wait = pin!(signals.notified(Signal::Changed));
+            let mut other = pin!(signals.notified(Signal::Answered));
             assert!(wait.as_mut().poll(&mut context).is_pending());
-            signal.notify_one();
+            assert!(other.as_mut().poll(&mut context).is_pending());
+            signals.notify_one(Signal::Changed);
             assert_eq!(woken.0.load(Ordering::Relaxed), 1);
             assert!(wait.as_mut().poll(&mut context).is_ready());
+            assert!(other.as_mut().poll(&mut context).is_pending());
+            signals.notify_one(Signal::Answered);
+            assert_eq!(woken.0.load(Ordering::Relaxed), 2);
+            assert!(other.as_mut().poll(&mut context).is_ready());
         }
         // Given to nobody, and once.
-        signal.notify_one();
-        signal.notify_one();
-        assert!(pin!(signal.notified()).poll(&mut context).is_ready());
-        assert!(pin!(signal.notified()).poll(&mut context).is_pending());
+        signals.notify_one(Signal::Changed);
+        signals.notify_one(Signal::Changed);
+        assert_eq!(woken.0.load(Ordering::Relaxed), 2);
+        assert!(
+            pin!(signals.notified(Signal::Changed))
+                .poll(&mut context)
+                .is_ready()
+        );
+        assert!(
+            pin!(signals.notified(Signal::Changed))
+                .poll(&mut context)
+                .is_pending()
+        );
     }
 }

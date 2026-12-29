@@ -11,7 +11,7 @@ use hap_sample::Direction;
 
 /// One direction's slots, as many as were declared.
 #[derive(Debug, Default)]
-pub struct Slots(Vec<Option<Vec<u8>>>);
+pub struct Slots(Box<[Option<Vec<u8>>]>);
 
 /// The values a stream has captured.
 #[derive(Debug, Default)]
@@ -55,6 +55,15 @@ fn length(frontend: &Proxy, direction: Direction, index: usize) -> Option<u32> {
 }
 
 impl Slots {
+    /// As many slots as `count` says, which an upgrade may change.
+    fn resize(&mut self, count: usize) {
+        if self.0.len() != count {
+            let mut slots = std::mem::take(&mut self.0).into_vec();
+            slots.resize(count, None);
+            self.0 = slots.into_boxed_slice();
+        }
+    }
+
     pub fn values(&self) -> Option<&[Option<Vec<u8>>]> {
         (!self.0.is_empty()).then_some(&self.0)
     }
@@ -63,7 +72,7 @@ impl Slots {
 impl Captured {
     /// All slots of `frontend`, empty.
     pub fn new(frontend: &Proxy) -> Captured {
-        let slots = |n: u32| Slots(vec![None; n as usize]);
+        let slots = |n: u32| Slots(vec![None; n as usize].into_boxed_slice());
         Captured {
             request: slots(frontend.request_captures),
             response: slots(frontend.response_captures),
@@ -91,10 +100,10 @@ impl Captured {
         let Some(length) = length(frontend, direction, index) else {
             return false;
         };
-        let slots = &mut self.slots(direction).0;
-        slots.resize(count as usize, None);
+        let slots = self.slots(direction);
+        slots.resize(count as usize);
         let kept = value.len().min(length as usize);
-        match slots.get_mut(index) {
+        match slots.0.get_mut(index) {
             Some(slot) => {
                 *slot = Some(value[..kept].to_vec());
                 true
@@ -110,7 +119,7 @@ impl Captured {
         if headers.iter().all(|h| h.name.is_empty()) {
             return;
         }
-        self.slots(direction).0.resize(count as usize, None);
+        self.slots(direction).resize(count as usize);
         for block in message.blocks() {
             match block {
                 Block::EndOfHeaders => break,

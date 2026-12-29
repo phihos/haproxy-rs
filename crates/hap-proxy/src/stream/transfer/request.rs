@@ -1,5 +1,6 @@
 //! Sending the request and its body, and reading it from the client.
 
+use super::Signal;
 use crate::filters::{Filters, Step};
 use crate::h1::WriteError;
 use crate::h1::spare;
@@ -251,7 +252,7 @@ pub(super) async fn send_request(
         .await?;
     }
     progress.request_done.set(true);
-    progress.changed.notify_one();
+    progress.signals.notify_one(Signal::Changed);
     if progress.response_done.get() {
         return Ok(());
     }
@@ -280,7 +281,7 @@ pub(super) async fn send_request(
         }
     }
     if progress.client_over.get() {
-        progress.client_gone.notify_one();
+        progress.signals.notify_one(Signal::ClientGone);
         std::future::pending::<()>().await;
     }
     Err(RequestError::Closed.into())
@@ -549,7 +550,7 @@ async fn forward_body(
             }
         };
         if complete && !progress.request_held.replace(true) {
-            progress.changed.notify_one();
+            progress.signals.notify_one(Signal::Changed);
         }
         // Where the body passes to an HTTP/1 server with nothing to look at it.
         let spliced = match &*server {
@@ -674,7 +675,7 @@ async fn forward_body(
                     }
                 } => return Err(UploadError::ServerStalled),
                 // The response can be through meanwhile, or stuck.
-                () = progress.answered.notified(), if !ends_alone => Ok(()),
+                () = progress.signals.notified(Signal::Answered), if !ends_alone => Ok(()),
                 () = left, if ends_alone || progress.server_timeout.get().is_none() => {
                     Err(RequestError::Closed)
                 }
@@ -713,7 +714,7 @@ async fn forward_body(
             && (forwarding.read(read, left) | ended_data)
             && !progress.server_expected.replace(true)
         {
-            progress.changed.notify_one();
+            progress.signals.notify_one(Signal::Changed);
         }
         lane.streamer.received(read, size, filled);
         due = true;
@@ -830,7 +831,7 @@ async fn write_before(
         biased;
         written = server.write(data) => Ok(Some(written)),
         () = expired => Err(UploadError::ServerStalled),
-        () = progress.server_timeout_changed.notified() => Ok(None),
+        () = progress.signals.notified(Signal::ServerTimeoutChanged) => Ok(None),
     }
 }
 

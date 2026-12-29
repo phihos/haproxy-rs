@@ -209,13 +209,13 @@ pub trait Response {
     /// [`Response::send`], except that a multiplexed client may leave in `message` what of the
     /// data it takes no now: the caller goes on reading behind it (C: the response's channel
     /// holds what `h2_snd_buf` has not taken).
-    async fn send_available(
+    fn send_available(
         &mut self,
         message: &mut Message,
         announced: u64,
         inactivity: Option<Duration>,
-    ) -> Result<(), SendError> {
-        self.send(message, announced, inactivity).await
+    ) -> impl Future<Output = Result<(), SendError>> {
+        self.send(message, announced, inactivity)
     }
 
     /// Waits until what was left is wanted, `inactivity` from when it was left at most.

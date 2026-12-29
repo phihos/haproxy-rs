@@ -1,5 +1,6 @@
 //! Both directions of one exchange at once, until the response is over.
 
+use super::Signal;
 use super::{Progress, ResponseError, UploadError};
 use crate::stream::Stream;
 use crate::stream::client::RequestError;
@@ -64,7 +65,7 @@ pub(super) async fn both_directions<'r>(
                             || cause == b'C' && progress.filter_holds_head.get())
                     {
                         progress.client_left.set(Some(cause));
-                        progress.changed.notify_one();
+                        progress.signals.notify_one(Signal::Changed);
                         request_result = Some(result);
                         continue;
                     }
@@ -80,7 +81,7 @@ pub(super) async fn both_directions<'r>(
     let response_result = counting(response_result, contstats, running).await;
     if matches!(response_result, Some(Ok(()))) {
         progress.response_done.set(true);
-        progress.answered.notify_one();
+        progress.signals.notify_one(Signal::Answered);
         if !progress.request_done.get() && request_result.is_none() {
             answered_early = true;
             request_result = Some(if progress.server_failed.get() {
