@@ -36,4 +36,5 @@ m. Short or bad trailers in a later read: `eresp` 1 and 2 in C, 0 and 1 in ours 
 n. 103, then a reset 0.1 s later with `retry-on empty-response junk-response`: C closes the client's connection, ours leaves it open until its timeout (transfer/response.rs near 600). observe_random 9012 --only 80, 3317 --only 59.
 o. timeline.py seed 65071 case 4 (okchunk, option nolinger) differed once: repeat it first. sample_runtime.py seed 65071, http2 r001 and r023, every time.
 p. The size of decompressed chunks towards HTTP/2 servers was not compared.
+From a sample of 29 December: `timeouts.py` seed 71556000 case r003 differs in four of five runs, on builds before and after cold-code: a request given up at 4 s (`400 0/0/0/-1/4001 cH--`), the client has 291 bytes from C, 278 from ours.
 """
