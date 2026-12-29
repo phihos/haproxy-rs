@@ -14,7 +14,7 @@ use tokio::time::Instant;
 
 use hap_config::proxy::Caps;
 use hap_config::proxy::stats::{DEFAULT_REALM, Show, StatsPage};
-use hap_http::message::{Block, LineFlags, Message, StatusLine};
+use hap_http::message::{BLOCK_OVERHEAD, BUFFER_HEADER_SIZE, Block, LineFlags, Message, StatusLine};
 use hap_http::method::Method;
 use hap_http::uri;
 use hap_sample::{Context, opt};
@@ -391,6 +391,27 @@ impl Page {
         Step::Wait(self.form_deadline)
     }
 
+    /// How much data may still go with the head of the response. The stream
+    /// takes no more of the first buffer than leaves `tune.maxrewrite` free
+    /// (`appctx_htx_rcv_buf`), so that the rest is sent behind it.
+    fn first_room(&self, io: &Io) -> usize {
+        let response = &io.response;
+        if !io.http || response.status_line().is_none() {
+            return usize::MAX;
+        }
+        let max_rewrite = self.shared.global.tune.max_rewrite.max(0) as usize;
+        let used = response.capacity().saturating_sub(response.free());
+        // The data's block costs its metadata too.
+        let block = match response.blocks().any(|b| matches!(b, Block::Data(_))) {
+            true => 0,
+            false => BLOCK_OVERHEAD,
+        };
+        let limit = response
+            .capacity()
+            .saturating_sub(BUFFER_HEADER_SIZE + max_rewrite);
+        limit.saturating_sub(used + block)
+    }
+
     /// Writes as much of the page as there is room for, so that no more than a
     /// buffer of it is held whatever its length and however slow the client.
     fn dump(&mut self, io: &mut Io) -> Step {
@@ -401,13 +422,24 @@ impl Page {
                     // there unless it has to wait for the next turn.
                     let response = &io.response;
                     if io.http && self.written == 0 && !response.is_empty() {
-                        let full = self.may_wait && response.free() < response.capacity() / 4;
-                        if full || self.chunk.data.len() > response.free_data() {
+                        // With the head, C's applet writes to a message, whose
+                        // buffer has a header too; then to the multiplexer's.
+                        let header = match response.status_line() {
+                            Some(_) => BUFFER_HEADER_SIZE,
+                            None => 0,
+                        };
+                        let capacity = response.capacity().saturating_sub(header);
+                        let free = response.free().saturating_sub(header);
+                        let full = self.may_wait && free < capacity / 4;
+                        let data = response.free_data().saturating_sub(header);
+                        if full || self.chunk.data.len() > data {
                             self.chunk.data.drain(..std::mem::take(&mut self.carried));
                             return Step::Wait(None);
                         }
                     }
-                    self.written += io.write(&self.chunk.data[self.written..]);
+                    let rest = &self.chunk.data[self.written..];
+                    let count = rest.len().min(self.first_room(io));
+                    self.written += io.write(&rest[..count]);
                     if self.written < self.chunk.data.len() {
                         return Step::Wait(None);
                     }
