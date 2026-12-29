@@ -780,7 +780,11 @@ impl Drop for Handle {
                 .as_ref()
                 .and_then(|s| s.lease.as_ref())
                 .is_some_and(|l| l.private);
-            let leaving = !private && conn.attached == 1 && conn.done_for();
+            // A server which has only closed its side still reads what is
+            // queued for it (`h2c_is_dead` waits for the buffer to empty).
+            let half_closed =
+                conn.phase < Phase::Error && conn.server.as_ref().is_some_and(|s| s.closed);
+            let leaving = !private && conn.attached == 1 && conn.done_for() && !half_closed;
             // A connection of the session's own which has failed for what the
             // server said still writes what a stream which was woken for it
             // says on leaving.
