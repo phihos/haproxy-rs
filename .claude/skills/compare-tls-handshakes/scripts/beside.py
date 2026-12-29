@@ -8,6 +8,8 @@
     --key ec|rsa            --runs 3  --seconds 4  --threads 1
     --quic                  the new connections are QUIC ones, which the reference makes for requests sent to it at that rate
                             (`http-reuse never`); a "connect" is then the time of such a request
+    --to-server             the handshakes are the proxy's own, to the origin: the new load is clear requests to a
+                            backend which makes a connection with a full handshake for each; a "connect" is such a request
 
 The origin is the reference. A line: p50/p99/p999/max of the requests of the established connections in microseconds, only
 those sent while connections arrive; the rate of handshakes reached; mean and max time of a connect (h2load's, TCP and TLS);
@@ -37,6 +39,7 @@ p.add_argument("--runs", type=int, default=3)
 p.add_argument("--seconds", type=float, default=4)
 p.add_argument("--threads", type=int, default=1)
 p.add_argument("--quic", action="store_true")
+p.add_argument("--to-server", action="store_true")
 a = p.parse_args()
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref")
 work = Path(tempfile.mkdtemp(prefix="beside-"))
@@ -56,9 +59,10 @@ subprocess.run(f"openssl req -x509 {key} -nodes -days 30 -subj /CN=localhost -ke
                f"cat {work}/c {work}/k >{work}/pem", shell=True, check=True)
 BASE = 24000 + os.getpid() % 1000 * 6
 SERVER, TLS, H1, H2, QUIC, RELAY = range(BASE, BASE + 6)
+SERVER_TLS, NEW = SERVER + 9000, SERVER + 9001
 TICK = os.sysconf("SC_CLK_TCK")
 COMMON = "global\n  expose-experimental-directives\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeout client 60s\n  timeout server 60s\n  timeout connect 5s\n"
-(work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}\n  http-request return status 200 content-type text/plain string {'x' * 100}\n")
+(work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}\n  bind 127.0.0.1:{SERVER_TLS} ssl crt {work}/pem\n  http-request return status 200 content-type text/plain string {'x' * 100}\n")
 (work / "proxy.cfg").write_text(COMMON % a.threads + f"""frontend tls
   bind 127.0.0.1:{TLS} ssl crt {work}/pem alpn h2,http/1.1
   default_backend b
@@ -73,6 +77,12 @@ frontend quic
   default_backend b
 backend b
   server s 127.0.0.1:{SERVER}
+frontend new
+  bind 127.0.0.1:{NEW}
+  default_backend n
+backend n
+  http-reuse never
+  server s 127.0.0.1:{SERVER_TLS} ssl verify none no-ssl-reuse max-reuse 0
 """)
 (work / "relay.cfg").write_text(COMMON % 1 + f"""frontend r
   bind 127.0.0.1:{RELAY}
@@ -131,10 +141,10 @@ def one(binary, kind, rate):
         time.sleep(1.5)
         before, at = cpu(proxy), time.time()
         connect = None
-        if rate and a.quic:
+        if rate and (a.quic or a.to_server):
             n = int(rate * a.seconds)
             new = subprocess.run(["timeout", "60", "h2load", "--h1", "-c40", f"-n{n}", f"--rps={rate / 40}",
-                                  f"http://127.0.0.1:{RELAY}/"], capture_output=True, text=True).stdout
+                                  f"http://127.0.0.1:{NEW if a.to_server else RELAY}/"], capture_output=True, text=True).stdout
             found = re.search(r"time for request:\s+(\S+)\s+(\S+)\s+(\S+)", new)
             done = re.search(r"(\d+) succeeded", new)
             elapsed = re.search(r"finished in (\S+),", new)
