@@ -136,6 +136,8 @@ def dechunk(data):
         except ValueError:
             return data
         if not size:
+            if not rest.endswith(b"\r\n"):  # an end which is cut: shown as it came
+                return data
             return head + end + out + rest
         out, body = out + rest[:size], rest[size + 2:]
 

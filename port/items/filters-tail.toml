@@ -22,4 +22,6 @@ system calls as C or fewer, latency not judged on a quiet machine.
 From the running-proxy sample (seed 40720), each seen in several runs and not yet looked into: `random_cases.py` of compare-fastcgi, seed 40720000 case 15: the body
 goes to the application in records of 16215 + 4801 bytes in C, 15191 + 5825 in ours (1024 less in the first), four of four runs; C differs from itself in case 2. `compare.py` of
 compare-spoe, seed 40720000 case rnd003, three of four runs.
+From request-futures (random_filters.py; also on the build before it): 62626000/4 (`forward both`) and 62626100/109 (`limit 1 req`), a chunked body of one byte whose filter stops taking: ours sends the line `0` of the last chunk, C does not; the message stays open in both. 62626100/16 (`upper_hold both`, HEAD with 20000 bytes): C holds the
+request for good as the buffer is full, ours sends it. 62626200/110 (`forward req`, PUT): C passes the 204 of the server on, ours answers 500. 62626100/45 and 62626200/45 are point 1, 62626200/51 is point 4. Look at 110 and 16 first: the client sees them.
 """
