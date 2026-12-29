@@ -55,3 +55,7 @@ A build with a profile (`scripts/release/build.sh`) takes a kept request from 49
 0.80 to 0.92 of the plain build's; TLS and mode tcp then cost what they do in C. No setting of the plain build gained as much. `panic = "abort"`
 gained a few per cent, but a panic in one connection would then end the process. No profile is kept in the tree: a stale one matches nothing and
 says nothing, and training takes a minute.
+
+29 December: moving the rare waits of a stream into boxes of their own (`stream/rarely.rs`) took a third off the code of `connected` and `forward`,
+0.5% off the instructions and 1 to 3% off the misses of the instruction cache, and nothing measurable off CPU or latency at saturation. The
+misses are in lines every request runs; the build with a profile removes a quarter of them.

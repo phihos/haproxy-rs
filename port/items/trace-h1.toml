@@ -1,8 +1,8 @@
 title = "Traces of h1, pt, stream and filter"
 status = "ready"
 priority = 12
-depends_on = ["traces"]
-touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/trace/h1.rs", "crates/hap-proxy/src/trace/stream.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/h2/"]
+depends_on = ["traces", "trace-services-last"]
+touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/trace/h1.rs", "crates/hap-proxy/src/trace/stream.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/h2/", "crates/hap-net/", "crates/hap-proxy/src/trace/ssl.rs"]
 subsystems = []
 upstream = ["src/mux_h1.c (338 calls), src/mux_pt.c (52), src/stream.c (137), src/filters.c (39)"]
 vtc = []
@@ -22,4 +22,9 @@ From log-steps-accept (scripts of compare-logs):
 - `capture.res.ver` after `http-request return`: `HTTP/1.1` in C, `-` in ours (hap-sample/src/fetch/txn.rs `response_version`, http_fetch.c:1707; `every_fetch.py steps`).
 - An HTTP/3 connection closed for the internal error of a stream that could not be made: our SETTINGS still arrive, C's are not counted by the client.
 - `timeline.py` seed 424243 case 19: an idle server connection closes at 7.5 s in ours only (now and then). `fs.hdng.*` at the accept with a count above 0 was not tried.
+From trace-services-last:
+- `trace ssl`, developer level: the lines of recv, send, shutw, close and io_cb (ssl_sock.c 7536, 7698, 7716-7897, 7938-8115, 8132-8258), which every TLS connection has in C; early data (6740, 6744, 6752, 7737, 8019, 6983,
+  flags 0x4000 and 0x8000; bind with allow-0rtt, `s_client -sess_out`, then `-sess_in -early_data`). They need an observer in hap-net's tls.rs which costs nothing when off. Counts which follow the pattern of reads: have the lines and their order, not their number.
+- applet.c 577 "report EOS to SE" of a Lua TCP service, 684, 720 and 750 of the fast forward (stream/service.rs); 562 "waiting for more room" (12 in C for 2 MB of `show stat` read slowly, none in ours).
+Finish this area: the feature TRACE of `-vv` is set once this item is in.
 """

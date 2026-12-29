@@ -2,7 +2,7 @@ title = "show sess all: lines of the multiplexers, slow readers, byte counts"
 status = "ready"
 priority = 10
 depends_on = ["show-fd-rest", "show-sess-rest", "request-cost-last", "trace-h2"]
-touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-proxy/src/h1/", "crates/haproxy/src/master/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-proxy/src/h1/", "crates/haproxy/src/master/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/services/stats/"]
 subsystems = []
 upstream = ["src/stream.c: strm_dump_to_buffer()", "src/mux_h2.c h2_show_sd(), src/mux_quic.c, src/mux_fcgi.c"]
 vtc = []
@@ -18,5 +18,7 @@ Left by show-fd-rest (show_fd.py and tasks.py of compare-cli; cli/engine/descrip
 6. Master `show fd`: the socket pairs to workers, two more `fe=MASTER` rows (LIS, RDY), the poller pipes as rows of zeros (`-W -S`, `mcli-debug-mode on; show fd`; haproxy/src/master/mod.rs).
 7. `tasks.py httpclient-lua httpclient-cli`: one task less (88/87, 89/88); `quic-closed` 87 or 83 in C, 83 in ours.
 8. `current_rule` of rules which are not Lua (stream.c 3981) only if it costs a rule nothing. A command outside debug.c on a caught thread: C names file and line of its registration, a table for each command.
+9. The statistics page of a small `tune.bufsize` (1024, 2048, 4096) with 3 or 150 backends, in HTML: C leaves out what does not fit in one buffer (40, 57 and 65 lines of 179 with 3 backends; 1249, 1380 and 1388 of 1502), ours sends all. CSV with 1024: 11 lines
+   of 12, 452 of 453. From 16384 on both are alike. Copy which pieces go missing (services/stats/, cli/stats/). JSON: a few chunks end elsewhere (C 16222 bytes on the border of an object, ours 16336).
 Finish this area: no further item is planned for it.
 """
