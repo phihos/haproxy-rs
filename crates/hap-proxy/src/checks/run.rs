@@ -7,7 +7,10 @@ use std::io;
 use std::net::SocketAddr;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::future::{Future as _, poll_fn};
+use std::pin::pin;
 use std::sync::atomic::Ordering;
+use std::task::Poll;
 use std::time::Duration;
 
 use hap_config::proxy::checks::{
@@ -227,6 +230,9 @@ pub struct Run<'a, R: Recorder> {
     stage: Stage,
     /// The connection is encrypted.
     secure: bool,
+    /// Traced, over TLS and not HTTP, whose multiplexer reads for itself: the
+    /// server's ticket has yet to come, which wakes C's check once more.
+    ticket: Option<Box<hap_tls::client::Connect>>,
     deadline: Instant,
     /// The step under way, which messages name.
     at: Option<usize>,
@@ -340,6 +346,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             hangup: None,
             stage: Stage::Connecting,
             secure: false,
+            ticket: None,
             deadline: Instant::now(),
             at: None,
             code: 0,
@@ -1211,6 +1218,8 @@ impl<'a, R: Recorder> Run<'a, R> {
                     if !offered {
                         self.handshake_ended();
                     }
+                    let awaited = self.tracing() && !self.http() && !with.has_new_ticket();
+                    self.ticket = awaited.then(|| Box::new(with.clone()));
                     // For the expressions of the rules which follow.
                     self.ctx.server_tls = Some(with.data(Handshake {
                         sent: &transcript.sent,
@@ -1636,7 +1645,29 @@ impl<'a, R: Recorder> Run<'a, R> {
         // Read into as it is: zeroing it was more than the rest of a check.
         let mut got = Vec::with_capacity(block);
         let mut fault = None;
-        match timeout_at(self.deadline, connection.read_buf(&mut got)).await {
+        let ticket = self.ticket.as_deref();
+        let woken = {
+            let mut reading = pin!(connection.read_buf(&mut got));
+            let ticketed = poll_fn(|cx| match reading.as_mut().poll(cx) {
+                Poll::Pending if ticket.is_some_and(|with| with.has_new_ticket()) => {
+                    Poll::Ready(None)
+                }
+                read => read.map(Some),
+            });
+            timeout_at(self.deadline, ticketed).await
+        };
+        let read = match woken {
+            Ok(Some(read)) => Ok(read),
+            Err(late) => Err(late),
+            // Only the ticket has come.
+            Ok(None) => {
+                self.ticket = None;
+                self.read_lines(false, false, true, true);
+                self.pause();
+                return Box::pin(self.receive()).await;
+            }
+        };
+        match read {
             Err(_) => return Err(self.expired()),
             Ok(Ok(0)) => {
                 connection.set_linger_risk(false);
@@ -1688,7 +1719,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             let broken = fault.is_some() && nothing;
             let ended = if self.http() { self.ctx.ended } else { broken };
             self.before = nothing.then(hap_net::lines_written);
-            self.read_lines(self.http() && broken, ended, nothing);
+            self.read_lines(self.http() && broken, ended, nothing, false);
         }
         // Without anything, a failed connection says why. An HTTP response
         // which stops in its head is a failed connection too.
@@ -1908,13 +1939,13 @@ impl<'a, R: Recorder> Run<'a, R> {
         let received = self.receive().await;
         // Its reading says nothing of what has come.
         if h2 && received.is_ok() {
-            self.read_lines(false, false, false);
+            self.read_lines(false, false, false, false);
         }
         received
     }
 
     /// The lines of a wake which has read, `failed` where the connection did.
-    fn read_lines(&mut self, failed: bool, ended: bool, nothing: bool) {
+    fn read_lines(&mut self, failed: bool, ended: bool, nothing: bool, ticket: bool) {
         self.resume();
         // C sees an error of the connection before it looks at the rules.
         if failed {
@@ -1940,7 +1971,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 "src/tcpcheck.c:2326",
                 "connection error during recv",
             );
-        } else if nothing && self.http() {
+        } else if nothing && (self.http() || ticket) {
             self.devel(
                 events,
                 "src/tcpcheck.c:2331",

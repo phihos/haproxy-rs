@@ -250,6 +250,8 @@ impl ClientSessionStore for Eraser {
 
     fn insert_tls13_ticket(&self, _: ServerName<'static>, _: Tls13ClientSessionValue) {
         self.sessions.erase(self.thread);
+        // Counted, for one who watches for a ticket to come.
+        self.sessions.lock().slot(self.thread).tickets += 1;
     }
 
     fn take_tls13_ticket(&self, _: &ServerName<'static>) -> Option<Tls13ClientSessionValue> {
