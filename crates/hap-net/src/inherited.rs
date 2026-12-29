@@ -101,6 +101,8 @@ pub struct Carried {
     pub full: bool,
     /// Milliseconds since data last left.
     pub sent_ago: u32,
+    /// Milliseconds since data last arrived.
+    pub received_ago: u32,
 }
 
 /// [`Carried`] of socket `fd`. `connected` is for one which this process has connected, of which
@@ -132,8 +134,9 @@ pub fn carried(fd: RawFd, connected: bool) -> Carried {
         return carried;
     }
     let wide = |at: usize| u64::from_ne_bytes(info[at..at + 8].try_into().unwrap_or_default());
-    // `tcpi_last_data_sent`, `tcpi_bytes_acked` and `tcpi_bytes_received`
+    // `tcpi_last_data_sent`, `tcpi_last_data_recv`, `tcpi_bytes_acked` and `tcpi_bytes_received`
     carried.sent_ago = u32::from_ne_bytes(info[44..48].try_into().unwrap_or_default());
+    carried.received_ago = u32::from_ne_bytes(info[52..56].try_into().unwrap_or_default());
     let queued = |request: libc::Ioctl| {
         let mut bytes: libc::c_int = 0;
         // SAFETY: FIONREAD and TIOCOUTQ write one `int`.
@@ -185,6 +188,21 @@ mod tests {
     use std::os::unix::net::UnixDatagram;
 
     use super::*;
+
+    #[test]
+    fn what_a_connection_has_carried() {
+        use std::io::{Read as _, Write as _};
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let mut client =
+            std::net::TcpStream::connect(listener.local_addr().expect("name")).expect("connect");
+        let (mut accepted, _) = listener.accept().expect("accept");
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        client.write_all(b"abc").expect("write");
+        accepted.read_exact(&mut [0; 3]).expect("read");
+        let carried = carried(accepted.as_raw_fd(), false);
+        assert_eq!((carried.read, carried.written), (3, 0));
+        assert!(carried.received_ago < 40, "{}", carried.received_ago);
+    }
 
     #[test]
     fn inspection() {

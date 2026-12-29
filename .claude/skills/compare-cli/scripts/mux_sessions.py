@@ -4,12 +4,13 @@
     mux_sessions.py REF OURS [SCENARIO...]     one process per scenario and binary; prints the diff of each
 
 Scenarios: h2 h2part h2upload h2two (client over HTTP/2, server over HTTP/1), h2srv h2srvpart h2h2 alpn (server over
-HTTP/2, by `proto` or by ALPN), fcgi fcgipart h2fcgi, quic quicpart quicsrv. The other ends of HTTP/2 and QUIC are a
+HTTP/2, by `proto` or by ALPN), fcgi fcgipart h2fcgi, quic quicpart quicsrv; also fcgiconn fcgiqueue fcgiupload fcgitarpit (a FastCGI stream that waits) and chunked chunkpart
+(chunked uploads to an HTTP/1 server). The other ends of HTTP/2 and QUIC are a
 reference haproxy (REF) of the script's own. RAW=1 prints both, CMD replaces the command (`show fd`: the lines of the
 connections), WAIT=seconds, GLOBAL adds a line. Needs openssl."""
 import difflib, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
-SCENARIOS = "h2 h2part h2upload h2two h2srv h2srvpart h2h2 alpn fcgi fcgipart h2fcgi quic quicpart quicsrv".split()
+SCENARIOS = "h2 h2part h2upload h2two h2srv h2srvpart h2h2 alpn fcgi fcgipart h2fcgi fcgiconn fcgiqueue fcgiupload fcgitarpit chunked chunkpart quic quicpart quicsrv".split()
 BASE = int(os.environ.get("BASE", "21300"))
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + b"\0\0\0\x04\0\0\0\0\0"
 
@@ -21,6 +22,8 @@ def mask(text):
             continue
         line = re.sub(r"(?<![=x0-9a-f])0x[0-9a-f]{7,}", "PTR", line)
         line = re.sub(r"(=|@)(0x[0-9a-f]{7,}|\(nil\))", r"\1P", line)
+        # Ours has 0x0 where C has an address of the TLS layer's.
+        line = re.sub(r"(\.subs|tl|tl\.ctx)=0x0\b", r"\1=P", line)
         line = re.sub(r"(127\.0\.0\.1):\d+", r"\1:PORT", line)
         line = re.sub(r"\[\d+/\w+/\d+:[\d:.]+\]", "[DATE]", line)
         line = re.sub(r"(fd=1?/?)\d+\b", r"\1N", line)
@@ -97,6 +100,10 @@ def one(binary, scenario, ref):
                    "-out c.pem -days 2 -subj /CN=a && cat c.pem k.pem > s.pem",
                    shell=True, cwd=d, check=True, capture_output=True)
     listen(P + 50, stall); listen(P + 51, part); listen(P + 52, stall); listen(P + 53, fcgipart)
+    # A listener whose backlog is full: connects to it hang.
+    hole = socket.socket(); hole.bind(("127.0.0.1", P + 60)); hole.listen(0); fill = []
+    for _ in range(3):
+        f = socket.socket(); f.setblocking(False); f.connect_ex(("127.0.0.1", P + 60)); fill.append(f)
     other = P + 51 if scenario.endswith("part") else P + 50
     common = "defaults\n mode http\n timeout client 20s\n timeout server 25s\n timeout connect 15s\n"
     open(d + "/h.cfg", "w").write(f"""global
@@ -117,6 +124,12 @@ backend quic
     if scenario.startswith("fcgi") or scenario == "h2fcgi":
         server = f"127.0.0.1:{P+53 if scenario.endswith('part') else P+52} proto fcgi"
         use = " use-fcgi-app x\n"
+        if scenario == "fcgiconn":
+            server = f"127.0.0.1:{P+60} proto fcgi"
+        elif scenario == "fcgiqueue":
+            server += " maxconn 1"
+        elif scenario == "fcgitarpit":
+            use += " http-request tarpit\n timeout tarpit 11s\n"
     elif scenario in ("h2srv", "h2srvpart", "h2h2"):
         server, use = f"127.0.0.1:{P+10} proto h2", ""
     elif scenario == "alpn":
@@ -171,8 +184,15 @@ fcgi-app x
                 time.sleep(0.1); c.sendall(request(3, b"/b"))
         elif scenario.startswith("quic") and scenario != "quicsrv":
             conn(P + 12).sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+        elif scenario == "fcgiupload":
+            conn(P).sendall(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\nabc")
+        elif scenario.startswith("chunk"):
+            tail = b"5\r\nde" if scenario == "chunkpart" else b""
+            conn(P).sendall(b"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n" + tail)
         else:
             conn(P).sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+            if scenario == "fcgiqueue":
+                time.sleep(0.2); conn(P).sendall(b"GET /2 HTTP/1.1\r\nHost: a\r\n\r\n")
         time.sleep(float(os.environ.get("WAIT", "1")))
         cmd = os.environ.get("CMD", "show sess all")
         out = cli(cmd)

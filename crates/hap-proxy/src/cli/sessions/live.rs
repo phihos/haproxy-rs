@@ -96,6 +96,13 @@ impl Described<'_> {
         let answered = server.map_or(client.written, |server| server.read);
         (view.client.input, view.client.output) = (read, client.written);
         (view.server.input, view.server.output) = (answered, passed);
+        // What was there when the connection was made went out in that pass, which cleared its
+        // event. The kernel's clock is one of a few milliseconds.
+        let age = self.entry.identity.begun.elapsed().as_millis();
+        let last = age.saturating_sub(u128::from(client.received_ago));
+        if read != 0 && last <= u128::from(self.doing.connected_at) + 8 {
+            view.request.flags = 0x0084_8000;
+        }
         // A direction which has carried nothing shows no event and nothing written.
         if let Some(server) = server {
             if read == 0 {

@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use hap_config::filters::FilterConfig;
 use hap_config::proxy::{Mode, Proxy};
 use hap_core::time::human_time;
 use tokio::time::Instant;
@@ -117,6 +118,8 @@ pub(super) struct View {
     pub server: End,
     pub connect_expiry: Option<i64>,
     pub task_expiry: Option<i64>,
+    /// The calls of the filter of an `fcgi-app`, of a stream which has that one alone.
+    pub fcgi_filter: Option<u32>,
 }
 
 pub(super) struct Source<'a> {
@@ -286,6 +289,7 @@ impl Source<'_> {
             client,
             server,
             connect_expiry: None,
+            fcgi_filter: None,
             task_expiry: match role {
                 Role::Sink => None,
                 _ => read,
@@ -429,6 +433,19 @@ impl Source<'_> {
                 response.analysers = self.response_analysers();
             }
             Stage::Before | Stage::Internal(_) => {}
+        }
+
+        let fcgi_filter = self.fcgi_filter(stage);
+        if fcgi_filter.is_some() {
+            // CF_FLT_ANALYZE, AN_REQ_FLT_END and AN_RES_FLT_END
+            request.flags |= 0x2000_0000;
+            request.analysers |= 0x0004_0000;
+            response.flags |= 0x2000_0000;
+            response.analysers |= 0x2000_0000;
+            if stage == Stage::Awaiting {
+                // AN_RES_FLT_START_BE
+                response.analysers |= 0x1000_0000;
+            }
         }
 
         let own = |at: usize, proxy| {
@@ -604,7 +621,27 @@ impl Source<'_> {
             server,
             connect_expiry,
             task_expiry,
+            fcgi_filter,
         }
+    }
+
+    /// Whether the stream has the filter of an `fcgi-app` and no other, and how often C has
+    /// called it: for the head of the request, and for that of the response.
+    fn fcgi_filter(&self, stage: Stage) -> Option<u32> {
+        let calls = match stage {
+            Stage::Tarpit => 0,
+            Stage::Queued | Stage::Connecting | Stage::Awaiting => 1,
+            Stage::Answering => 2,
+            _ => return None,
+        };
+        let filters = &self.backend.filters;
+        let fcgi = matches!(filters.request[..], [at] if matches!(
+            filters.all.get(at).map(|f| &f.config),
+            Some(FilterConfig::Fcgi(_))
+        ));
+        let alone = fcgi
+            && (std::ptr::eq(self.frontend, self.backend) || self.frontend.filters.all.is_empty());
+        (alone && self.doing.http && self.doing.backend.is_some()).then_some(calls)
     }
 }
 

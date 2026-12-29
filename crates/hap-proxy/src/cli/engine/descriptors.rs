@@ -22,7 +22,7 @@ use hap_config::proxy::persistence::Reuse;
 use hap_core::addr::Address;
 use hap_core::number::atol;
 use hap_core::time::human_time;
-use hap_net::{Ends, open_descriptors, socket_ends};
+use hap_net::{Ends, open_descriptors, socket_ends, socket_info};
 use tokio::time::Instant;
 
 use crate::Owner;
@@ -137,7 +137,8 @@ enum Holder {
 /// What is known by its number, and where the listeners are.
 struct Known {
     descriptors: HashMap<RawFd, Holder>,
-    listening: Vec<(usize, (Address, u16))>,
+    /// With whether it is one of datagrams.
+    listening: Vec<(usize, (Address, u16), bool)>,
     /// The multiplexers of the connections streams hold.
     muxes: HashMap<RawFd, Mux>,
     /// An address of what holds each of these connections.
@@ -254,7 +255,9 @@ impl Known {
             };
             known.descriptors.insert(fd, Holder::Listener(at));
             if let Some(ends) = socket_ends(fd) {
-                known.listening.push((at, ends.local));
+                known
+                    .listening
+                    .push((at, ends.local, listener.endpoint.datagram));
             }
         }
         known
@@ -280,30 +283,43 @@ impl Known {
         }
     }
 
-    /// The listener at whose address `local` is.
-    fn accepted_by(&self, local: &(Address, u16)) -> Option<usize> {
+    /// The listener at whose address `local` is: a QUIC listener shares its
+    /// port with a TCP one as a rule, so the kind of socket counts too.
+    fn accepted_by(&self, local: &(Address, u16), datagram: bool) -> Option<usize> {
         let any = |address: &Address| match address {
             Address::V4(ip) => ip.is_unspecified(),
             Address::V6(ip) => ip.is_unspecified(),
             _ => false,
         };
-        let exact = self.listening.iter().find(|(_, at)| at == local);
+        let kind = |of: bool| of == datagram;
+        let exact = self
+            .listening
+            .iter()
+            .find(|(_, at, of)| at == local && kind(*of));
         let wildcard = || {
-            self.listening.iter().find(|(_, (address, port))| {
-                any(address)
+            self.listening.iter().find(|(_, (address, port), of)| {
+                kind(*of)
+                    && any(address)
                     && *port == local.1
                     && std::mem::discriminant(address) == std::mem::discriminant(&local.0)
             })
         };
-        exact.or_else(wildcard).map(|&(at, _)| at)
+        exact.or_else(wildcard).map(|&(at, ..)| at)
     }
 
     fn holder(&self, fd: RawFd, ends: &Ends) -> Option<Holder> {
         self.descriptors.get(&fd).copied().or_else(|| {
             ends.peer.as_ref()?;
-            Some(Holder::Front(self.accepted_by(&ends.local)?, None))
+            Some(Holder::Front(
+                self.accepted_by(&ends.local, is_datagram(fd))?,
+                None,
+            ))
         })
     }
+}
+
+fn is_datagram(fd: RawFd) -> bool {
+    socket_info(fd).is_ok_and(|info| info.stream == Some(false))
 }
 
 fn family(out: &mut Vec<u8>, ends: &Ends, peer: bool) {
@@ -339,6 +355,12 @@ fn frontend(shared: &Shared, at: usize) -> (&[u8], bool, bool) {
             (&section.name, false, tls)
         }
     }
+}
+
+/// A connection of the listener at `at` is one of QUIC.
+fn quic_client(shared: &Shared, at: usize) -> bool {
+    let listener = &shared.listeners[at];
+    listener.endpoint.datagram && matches!(listener.owner, Owner::Frontend { .. })
 }
 
 /// The line of descriptor `fd`, if it is of the kinds `mask` asks for.
@@ -396,6 +418,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
     let handler = match holder {
         Holder::Listener(_) if quic => "quic_lstnr_sock_fd_iocb",
         Holder::Listener(_) => "sock_accept_iocb",
+        Holder::Front(at, _) if quic_client(shared, at) => "quic_conn_sock_fd_iocb",
         _ => "sock_conn_iocb",
     };
     let _ = write!(
@@ -428,6 +451,16 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             family(out, &ends, true);
             out.extend_from_slice(b" sv=LUA-SOCKET/(null)");
             transport(out, Some("PASS"), tls, true, context);
+        }
+        // C: a `quic_conn` with a socket of its own, whose connection has no
+        // flags and no multiplexer context.
+        Holder::Front(at, _) if quic_client(shared, at) => {
+            out.extend_from_slice(b" back=0 cflg=0x00000000 cerr=0");
+            family(out, &ends, true);
+            out.extend_from_slice(b" fe=");
+            out.extend_from_slice(frontend(shared, at).0);
+            let context = context.unwrap_or(0);
+            let _ = write!(out, " mux=QUIC ctx=(nil) xprt=QUIC xprt_ctx={context:#x}");
         }
         Holder::Front(at, _) => {
             let (name, raw, tls) = frontend(shared, at);

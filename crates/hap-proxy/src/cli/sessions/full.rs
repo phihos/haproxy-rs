@@ -177,7 +177,7 @@ impl Described<'_> {
     pub(super) fn h1s(&self, view: &View, end: &End, back: bool, apart: &str) -> String {
         let connecting = view.stage == Stage::Connecting;
         let unfinished = view.request_state == "MSG_DATA";
-        let flags: u32 = match (back, view.stage) {
+        let mut flags: u32 = match (back, view.stage) {
             (false, Stage::Answering) => 0x0011_4010,
             (false, _) if unfinished => 0x10,
             (false, _) => 0x0010_0010,
@@ -193,13 +193,22 @@ impl Described<'_> {
         } else {
             0
         };
+        // A chunked message stands between its chunks, the client's and the one which goes to
+        // the server without a `content-length`. `HTTP_MSGF_CNT_LEN`, `HTTP_MSGF_TE_CHNK`.
+        let framing = self.entry.identity.front.flags;
+        let chunked = framing & 0x2 != 0 || back && unfinished && framing & 0x1 == 0;
         // The mux has all of a request whose processing waits.
         let tarpit = view.stage == Stage::Tarpit;
         let (request, response) = match (back && connecting, tarpit) {
             (true, _) => ("MSG_RQBEFORE", "MSG_RPBEFORE"),
             (_, true) => ("MSG_DONE", "MSG_RPBEFORE"),
+            _ if unfinished && chunked => ("MSG_CHUNK_SIZE", view.response_state),
             _ => (view.request_state, view.response_state),
         };
+        // H1S_F_HAVE_CHNK for H1S_F_HAVE_CLEN
+        if back && chunked && !connecting {
+            flags ^= 0x0003_0000;
+        }
         let method = match back && connecting {
             true => &"UNKNOWN",
             false => METHODS
@@ -642,6 +651,15 @@ impl Described<'_> {
         }
         self.side(out, view, false);
         self.side(out, view, true);
+        if let Some(calls) = view.fcgi_filter {
+            let _ = write_to(
+                out,
+                format_args!(
+                    "  filters={{{}=\"FCGI filter\" [{calls}]}}\n",
+                    self.pointer(23)
+                ),
+            );
+        }
         self.channel(out, view, false);
         self.channel(out, view, true);
     }
