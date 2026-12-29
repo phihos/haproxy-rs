@@ -18,6 +18,7 @@ use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Mode, Proxy};
 use hap_http::message::{Block, Field, Message};
 use hap_sample::Direction;
+use smallvec::SmallVec;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -551,9 +552,14 @@ impl Chain {
             .any(|f| f.borrow().receives_first())
     }
 
+    /// Whether any filter has analysers of its own, for [`Chain::pre_analyze`].
+    pub fn hooked(&self) -> bool {
+        self.hooked.get()
+    }
+
     /// `flt_pre_analyze`: what the filters do before the analyser `bit`.
     pub fn pre_analyze(&self, bit: u32, target: &mut dyn Target) -> Result<Step, Failed> {
-        if !self.hooked.get() {
+        if !self.hooked() {
             return Ok(Step::Done);
         }
         let direction = match ana::side_of(bit) {
@@ -637,37 +643,44 @@ impl Chain {
         Ok(())
     }
 
+    /// Whether the body of `direction` passes the filter `at`.
+    fn wants_body(&self, at: usize, direction: Direction) -> bool {
+        self.filter(at)
+            .is_some_and(|f| f.borrow().wants_body(direction))
+    }
+
+    /// Whether one of those which see the body of `direction` is as `test` says.
+    fn any_data_filter(&self, direction: Direction, test: impl Fn(&dyn Filter) -> bool) -> bool {
+        self.order(direction).iter().any(|&at| {
+            self.filter(at).is_some_and(|f| {
+                let f = f.borrow();
+                f.wants_body(direction) && test(f.as_ref())
+            })
+        })
+    }
+
     /// Whether a data filter of `direction` may give more than it takes.
     pub fn expands(&self, direction: Direction) -> bool {
-        self.data_filters(direction).iter().any(|&at| {
-            self.filter(at)
-                .is_some_and(|f| f.borrow().expands(direction))
-        })
+        self.any_data_filter(direction, |f| f.expands(direction))
     }
 
     /// Whether a filter of `direction` still has something of its body.
     pub fn holds_end(&self, direction: Direction) -> bool {
-        self.data_filters(direction).iter().any(|&at| {
-            self.filter(at)
-                .is_some_and(|f| f.borrow().holds_end(direction))
-        })
+        self.any_data_filter(direction, |f| f.holds_end(direction))
     }
 
-    /// Those which see the body of `direction`, in its order.
-    fn data_filters(&self, direction: Direction) -> Rc<[usize]> {
+    /// Those which see the body of `direction`, in its order. Asked several times for each piece of a body.
+    fn data_filters(&self, direction: Direction) -> SmallVec<[usize; 4]> {
         let order = self.order(direction);
-        let wants = |&at: &usize| {
-            self.filter(at)
-                .is_some_and(|f| f.borrow().wants_body(direction))
-        };
-        if order.iter().all(wants) {
-            return order;
-        }
-        order.iter().copied().filter(wants).collect()
+        order
+            .iter()
+            .copied()
+            .filter(|&at| self.wants_body(at, direction))
+            .collect()
     }
 
     pub fn filters_data(&self, direction: Direction) -> bool {
-        !self.data_filters(direction).is_empty()
+        self.any_data_filter(direction, |_| true)
     }
 
     /// The bytes of the body which are held back.
@@ -761,8 +774,6 @@ impl Chain {
         if self.sent_end(direction) {
             return Ok(Some(std::mem::replace(message, Message::new(0))));
         }
-        // Nothing but the writer takes it, which has no limit.
-        let mut out = Message::new(u32::MAX as usize);
         let ended = message.eom();
         let (mut body, mut passed, first) = {
             let mut state = self.state.borrow_mut();
@@ -778,16 +789,26 @@ impl Chain {
         };
         // The head goes on at once; the first call of a filter has it in front of what it sees.
         let mut headers = 0;
+        let mut head = None;
         while let Some(block) = message.pop_front() {
             match block {
                 Block::Data(data) => body.push_data(data),
                 Block::Trailer(_) | Block::EndOfTrailers => body.push_trailer(block),
                 block => {
                     headers += block.size() - hap_http::message::BLOCK_OVERHEAD;
-                    out.push(block).map_err(|_| Failed::Error)?;
+                    head.get_or_insert_with(|| Message::new(u32::MAX as usize))
+                        .push(block)
+                        .map_err(|_| Failed::Error)?;
                 }
             }
         }
+        // Nothing but the writer takes what is given, which has no limit. Where no head had to be kept
+        // apart, the emptied message serves, with the room it has for blocks.
+        let mut out = head.unwrap_or_else(|| {
+            let mut emptied = std::mem::replace(message, Message::new(0));
+            emptied.lift_limit();
+            emptied
+        });
         body.ended |= ended;
         let headers = if first { headers } else { 0 };
         // How far the last filter had come.

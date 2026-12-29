@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What a filter costs a request: one kept connection through a proxy with one thread.
-  quiet.sh python3 -B cost.py time ROUNDS NAME=BINARY... [-- CASE...]    CPU us of the proxy and median us, a request
+  quiet.sh python3 -B cost.py time ROUNDS NAME=BINARY... [-- CASE...]    CPU us of the proxy, median us and its page faults, a request
   python3 -B cost.py ir NAME=BINARY... [-- CASE...]                      instructions a request (callgrind)
   python3 -B cost.py strace NAME=BINARY... [-- CASE...]                  system calls a request
   python3 -B cost.py dump BINARY CASE OUT [N]                            keeps the dump for `icount.py sum OUT N`
@@ -73,6 +73,9 @@ def cpu_us(p):
     tasks = "/proc/%d/task" % p.pid
     return sum(int(open(os.path.join(tasks, t, "schedstat")).read().split()[0]) for t in os.listdir(tasks)) / 1000
 
+def faults(p):
+    return int(open("/proc/%d/stat" % p.pid).read().rsplit(")", 1)[1].split()[7])
+
 def run(tools, binary, case, mode, out=None, n=None):
     kind, method = case.rsplit("-", 1)
     body = 60000 if method == "post" else 0
@@ -132,10 +135,10 @@ def run(tools, binary, case, mode, out=None, n=None):
             rows = [line.split() for line in open(d + "/st")]
             return " ".join("%s=%.1f" % (x[-1], int(x[3]) / n) for x in rows
                             if len(x) >= 5 and x[3].isdigit() and (int(x[3]) >= n // 2 or x[-1] == "total"))
-        before = cpu_us(p)
+        before, faulted = cpu_us(p), faults(p)
         n = n or 20000
         median = load(n)
-        return (cpu_us(p) - before) / n, median
+        return (cpu_us(p) - before) / n, median, (faults(p) - faulted) / n
     finally:
         for q in procs:
             q.kill()
@@ -173,13 +176,13 @@ def main():
         else:
             rounds = int(args.pop(0))
             bins = dict(a.split("=", 1) for a in args)
-            print("%-12s" % "cpu/p50 us" + "".join("%16s" % b for b in bins))
+            print("%-12s" % "cpu/p50 us" + "".join("%22s" % b for b in bins))
             for c in cases:
                 got = {b: [] for b in bins}
                 for i in range(rounds):
                     for b in list(bins)[::1 if i % 2 == 0 else -1]:
                         got[b].append(run(tools, bins[b], c, "time"))
-                print("%-12s" % c + "".join("%8.1f /%6.1f" % tuple(map(statistics.median, zip(*got[b]))) for b in bins))
+                print("%-12s" % c + "".join("%8.1f /%6.1f /%5.1f" % tuple(map(statistics.median, zip(*got[b]))) for b in bins))
     finally:
         shutil.rmtree(tools, ignore_errors=True)
 

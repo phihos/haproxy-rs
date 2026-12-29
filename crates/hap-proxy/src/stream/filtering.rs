@@ -76,7 +76,7 @@ pub(super) async fn pre_analyze<'a, C: Client>(
     client: &mut C,
     bit: u32,
 ) -> Result<(), Intercept<'a>> {
-    if stream.filters.is_none() {
+    if stream.filters.as_ref().is_none_or(|f| !f.hooked()) {
         return Ok(());
     }
     rarely(async move {

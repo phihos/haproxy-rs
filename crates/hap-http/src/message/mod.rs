@@ -203,6 +203,12 @@ impl Message {
         }
     }
 
+    /// Removes the limit of an empty message which a writer is to take.
+    pub fn lift_limit(&mut self) {
+        self.store.set_capacity(u32::MAX as usize);
+        self.grown = 0;
+    }
+
     /// What [`Message::grow`] has added to the room.
     pub fn grown(&self) -> usize {
         self.grown
