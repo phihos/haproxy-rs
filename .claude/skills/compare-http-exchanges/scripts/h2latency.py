@@ -26,7 +26,8 @@ p = argparse.ArgumentParser()
 p.add_argument("binaries", nargs="+")
 p.add_argument("--rates", default="8000")
 p.add_argument("--streams", default="1,10,100")
-p.add_argument("--proto", default="tls")
+p.add_argument("--proto", default="tls", help="tls, clear (HTTP/2), h1, h1tls")
+p.add_argument("--cert", help="certificate and key in one file; ECDSA ones make all connections send at once")
 p.add_argument("--runs", type=int, default=5)
 p.add_argument("--seconds", type=float, default=5)
 p.add_argument("--conns", type=int, default=40)
@@ -34,10 +35,11 @@ p.add_argument("--threads", type=int, default=1)
 p.add_argument("--max", action="store_true")
 a = p.parse_args()
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref")
-CERT = REF + "/reg-tests/ssl/certs/common.pem"
+CERT = os.path.abspath(a.cert) if a.cert else REF + "/reg-tests/ssl/certs/common.pem"
 work = Path(tempfile.mkdtemp(prefix="h2latency-"))
 BASE = 24000 + os.getpid() % 900 * 4
-SERVER, TLS, CLEAR = BASE, BASE + 1, BASE + 2
+SERVER, TLS, CLEAR, H1 = BASE, BASE + 1, BASE + 2, BASE + 3
+H1TLS = BASE - 1
 TICK = os.sysconf("SC_CLK_TCK")
 COMMON = "global\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeout client 60s\n  timeout server 60s\n  timeout connect 5s\n"
 (work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}\n  http-request return status 200 content-type text/plain string {'x' * 100}\n")
@@ -46,6 +48,12 @@ COMMON = "global\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeou
   default_backend b
 frontend clear
   bind 127.0.0.1:{CLEAR} proto h2
+  default_backend b
+frontend h1
+  bind 127.0.0.1:{H1}
+  default_backend b
+frontend h1tls
+  bind 127.0.0.1:{H1TLS} ssl crt {CERT} alpn http/1.1
   default_backend b
 backend b
   server s 127.0.0.1:{SERVER}
@@ -75,10 +83,13 @@ def cpu(process):
 
 
 def load(proto, streams, rate, n):
-    url = f"https://127.0.0.1:{TLS}/" if proto == "tls" else f"http://127.0.0.1:{CLEAR}/"
+    url = {"tls": f"https://127.0.0.1:{TLS}/", "clear": f"http://127.0.0.1:{CLEAR}/",
+           "h1": f"http://127.0.0.1:{H1}/", "h1tls": f"https://127.0.0.1:{H1TLS}/"}[proto]
     log = work / "log"
     log.unlink(missing_ok=True)
-    extra = [f"--rps={rate // a.conns}"] if rate else []
+    extra = [f"--rps={rate / a.conns:g}"] if rate else []
+    if proto.startswith("h1"):
+        extra.append("--h1")
     out = subprocess.run(["timeout", "60", "h2load", f"-c{a.conns}", f"-m{streams}", f"-n{n}", f"--log-file={log}", *extra, url],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
     rows = [line.split("\t") for line in log.read_text().splitlines()]
