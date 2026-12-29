@@ -208,6 +208,8 @@ struct Pending {
     done: Option<Completion>,
     read: Option<Waker>,
     write: Option<Waker>,
+    /// The place in the line of the step which is next.
+    turn: turn::Turn,
     /// A client's, which may send early data.
     client: Option<Sending>,
 }
@@ -520,6 +522,16 @@ impl Tls {
         }
     }
 
+    /// Waits, while the handshake goes on, for its turn to compute what has
+    /// arrived: C keeps all of it among the heavy tasks, the part behind early
+    /// data too.
+    fn poll_step(&mut self, cx: &mut Context<'_>, socket: &Socket) -> Poll<()> {
+        match &mut self.pending {
+            Some(pending) if arrived(socket) => pending.turn.poll_turn(cx),
+            _ => Poll::Ready(()),
+        }
+    }
+
     fn exchange_rest(
         &mut self,
         cx: &mut Context<'_>,
@@ -528,6 +540,7 @@ impl Tls {
         while let Some(pending) = &mut self.pending {
             pending.write = Some(cx.waker().clone());
             ready!(self.poll_flush(cx, io, false))?;
+            ready!(self.poll_step(cx, io.get_ref()));
             // What has arrived is taken without asking the runtime, which
             // may not have looked yet.
             let read = self.conn.read_tls(&mut Recorded {
@@ -612,6 +625,7 @@ impl Tls {
                 }
             }
             let mut guard = ready!(io.poll_read_ready(cx))?;
+            ready!(self.poll_step(cx, io.get_ref()));
             let conn = &mut self.conn;
             let into = Self::record(&mut self.pending).map(|t| &mut t.received);
             let frame = self.kernel.as_mut().map(|k| &mut k.frame);
@@ -883,6 +897,13 @@ fn what_is_no_hello() {
     assert_eq!(not_hello(&[22, 3, 1, 0, 4, 2, 0]), Some(3));
     assert_eq!(not_hello(&[22, 3, 1, 0, 4, 1, 0]), None);
     assert_eq!(not_hello(b"GET / HTTP"), None);
+}
+
+/// Whether there is something to read, the peer's end included.
+fn arrived(socket: &Socket) -> bool {
+    let mut byte = [std::mem::MaybeUninit::uninit(); 1];
+    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+    socket.recv_with_flags(&mut byte, flags).is_ok()
 }
 
 /// Whether the peer has sent its end.

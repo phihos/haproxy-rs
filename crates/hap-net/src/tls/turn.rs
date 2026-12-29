@@ -45,6 +45,31 @@ thread_local! {
 /// step before it waits for anything else. The line goes on whether or not the
 /// caller ever runs again.
 pub async fn turn() {
+    let mut turn = Turn::default();
+    poll_fn(|cx| turn.poll_turn(cx)).await;
+}
+
+/// [`turn`] for a step taken from a poll, which keeps its place from one call
+/// to the next.
+#[derive(Default)]
+pub(crate) struct Turn(Option<Arc<Place>>);
+
+impl Turn {
+    /// Ready once it is the caller's turn, which it then has for this poll:
+    /// the next call asks for another one.
+    pub(crate) fn poll_turn(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let place = self.0.get_or_insert_with(join);
+        if place.called.load(Ordering::Relaxed) {
+            self.0 = None;
+            return Poll::Ready(());
+        }
+        *place.waker.lock() = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+/// A new place at the end of the line.
+fn join() -> Arc<Place> {
     let place = Arc::new(Place::default());
     LINE.with(|line| {
         let mut queue = line.0.lock();
@@ -53,14 +78,7 @@ pub async fn turn() {
             drop(tokio::spawn(pace(Paced(line.clone()))));
         }
     });
-    poll_fn(|cx| {
-        if place.called.load(Ordering::Relaxed) {
-            return Poll::Ready(());
-        }
-        *place.waker.lock() = Some(cx.waker().clone());
-        Poll::Pending
-    })
-    .await;
+    place
 }
 
 /// The line as the task which calls has it: the next to wait makes another one
