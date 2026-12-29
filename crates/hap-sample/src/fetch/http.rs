@@ -184,6 +184,11 @@ fn method(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let Some(first) = ctx.transaction_method() else {
         return false;
     };
+    // A method the transaction does not have yet takes a look at the request,
+    // which only its own side may (`smp_prefetch_htx`).
+    if first.is_none() && Direction::of(smp.opt) != Q && !ctx.one_sided() {
+        return false;
+    }
     let line = ctx.message(Q).and_then(Message::request_line);
     let Some(name) = first.or_else(|| line.map(|l| l.name.as_slice())) else {
         return false;

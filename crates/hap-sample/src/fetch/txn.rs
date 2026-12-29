@@ -11,7 +11,6 @@ use crate::place::{use_, val};
 use crate::registry::{Fetch, FetchFn, new_fetch as fetch};
 use crate::sample::{Sample, SmpType as T, flag};
 use hap_core::number::str2ui_unchecked;
-use hap_http::message::Message;
 use hap_http::uri;
 
 const INDEX: Spec = Spec {
@@ -220,9 +219,11 @@ fn captured_version(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool 
     version(smp, kept.as_deref())
 }
 
+/// Of `txn->rsp.vsn` alone, not of the message: the server's version, and the
+/// request's once the proxy has answered.
 fn response_version(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    let line = ctx.message(S).and_then(Message::status_line);
-    version(smp, line.map(|l| &l.version[..]))
+    let kept = ctx.response_version().map(<[u8]>::to_vec);
+    version(smp, kept.as_deref())
 }
 
 fn hardening(smp: &mut Sample, ctx: &mut dyn Context, client: bool, fixed: bool) -> bool {

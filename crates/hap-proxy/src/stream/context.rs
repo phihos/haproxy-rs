@@ -530,13 +530,24 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn transaction_method(&self) -> Option<Option<&[u8]>> {
-        let transaction = !self.session_rules && (self.pipe.is_none() || self.http_seen.get());
+        let seen = self.pipe.is_none() || self.http_seen.get();
+        // Where formats or rules need HTTP a `mode tcp` stream has it from the
+        // start (`frontend_accept`), with the method still to be looked for.
+        let transaction = !self.session_rules
+            && (seen || self.shared.logs.proxies[self.session.frontend].transaction);
         // The line of `log-steps accept` is built before there is one, and before
         // anything of the request.
         if self.record.accepting {
             return self.record.prefetched.get().then_some(None);
         }
-        transaction.then_some(self.request_method.as_ref().map(Text::as_slice))
+        let method = self.request_method.as_ref().map(Text::as_slice);
+        // What has been looked at in a `mode tcp` stream stays known.
+        let parsed = || {
+            let looked = self.pipe.is_some() && self.http_seen.get();
+            let line = looked.then(|| self.request.request_line()).flatten()?;
+            Some(line.name.as_slice())
+        };
+        transaction.then(|| method.or_else(parsed))
     }
 
     fn mux_method(&self) -> Option<&[u8]> {

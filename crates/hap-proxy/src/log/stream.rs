@@ -12,7 +12,7 @@ use hap_config::proxy::{Caps, Mode, Proxy};
 use hap_core::ip::format_ip;
 use hap_core::term_events::{Place, TermLog, event};
 use hap_core::time::log_date_millis;
-use hap_http::message::{Block, Message, RequestLine};
+use hap_http::message::Message;
 use hap_net::ErrorCode;
 use hap_sample::Measure;
 use hap_sample::logformat::{Counts, Endpoint, LogAddress, LogContext, LogFormat, Timing};
@@ -421,22 +421,14 @@ pub(crate) fn unique_id(stream: &mut Stream<'_>) -> Option<Vec<u8>> {
 }
 
 /// The unique id of a request the proxy answered before it got as far as a
-/// server, made when it is logged: the reply has wiped all of the request but
-/// its method.
+/// server, made when it is logged: the reply has wiped the request, and only
+/// what the transaction keeps of it is left, the method if it is a known one.
 fn late_unique_id(stream: &mut Stream<'_>) {
     if stream.record.unique_id.is_some() {
         return;
     }
-    let mut method = Message::new(stream.shared.message_capacity());
-    if let Some(line) = stream.request.request_line() {
-        let line = RequestLine {
-            uri: Vec::new().into(),
-            ..line.clone()
-        };
-        // An empty message has room for a start line.
-        let _ = method.push(Block::Request(line));
-    }
-    let request = std::mem::replace(&mut stream.request, method);
+    let wiped = Message::new(stream.shared.message_capacity());
+    let request = std::mem::replace(&mut stream.request, wiped);
     unique_id(stream);
     stream.request = request;
 }
@@ -461,6 +453,23 @@ pub(crate) fn session_error(
         code,
         "sess_error",
         None,
+        0,
+    );
+}
+
+/// [`session_error`] of a stream which could not be made (`h2s_new`): the
+/// multiplexer has let go of it by then, and does not count it.
+pub(crate) fn unmade_stream(shared: &Shared, session: &mut Session) {
+    failed_session(
+        shared,
+        session,
+        0,
+        *b"PR",
+        true,
+        ErrorCode::None,
+        "sess_error",
+        None,
+        1,
     );
 }
 
@@ -477,6 +486,7 @@ pub(crate) fn mux_error(shared: &Shared, session: &mut Session, mux: TermLog, re
         code,
         "sess_error",
         Some(mux),
+        0,
     );
 }
 
@@ -502,6 +512,7 @@ pub(crate) fn session_rule_log(shared: &Shared, session: &mut Session, rule: &Do
         origin: rule.origin,
         received: false,
         mux: None,
+        unmade: 0,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -550,6 +561,7 @@ fn failed_session(
     code: ErrorCode,
     origin: &'static str,
     mux: Option<TermLog>,
+    unmade: u32,
 ) {
     let at = session.frontend;
     let proxy = &shared.proxies[at];
@@ -578,6 +590,7 @@ fn failed_session(
         origin,
         received,
         mux,
+        unmade,
     };
     let structured = compiled(&proxy.logging.structured)
         .map(|f| f.render(&mut context, size))
@@ -661,7 +674,17 @@ pub(crate) fn handshake_error(
         return;
     }
     if compiled(&proxy.logging.error).is_some() {
-        failed_session(shared, session, 0, *b"PR", true, code, "sess_killed", None);
+        failed_session(
+            shared,
+            session,
+            0,
+            *b"PR",
+            true,
+            code,
+            "sess_killed",
+            None,
+            0,
+        );
         return;
     }
     let level = if proxy.options.on.contains(Flags::LOG_SEPARATE_ERRORS) {
@@ -717,6 +740,7 @@ pub(crate) fn handshake_error(
         origin: "sess_killed",
         received: false,
         mux: None,
+        unmade: 0,
     };
     let mut event = Event {
         origin: "sess_killed",
@@ -742,6 +766,8 @@ struct Failed<'a> {
     received: bool,
     /// The multiplexer's own account, where it keeps one.
     mux: Option<TermLog>,
+    /// Streams the multiplexer still counts and C's has destroyed.
+    unmade: u32,
 }
 
 impl Context for Failed<'_> {
@@ -789,7 +815,7 @@ impl Context for Failed<'_> {
         (!server && self.origin == "sess_error").then(|| {
             self.session.mux.facts().map(|facts| Mux {
                 http: facts.http,
-                streams: facts.streams,
+                streams: facts.streams.saturating_sub(self.unmade),
                 limit: facts.limit,
             })
         })

@@ -703,7 +703,7 @@ impl<'a> Stream<'a> {
         } else if multiplexed {
             // The stream is refused (`h2c_frt_stream_new`), which `h2_sess_log_strm` tells of.
             if self.shared.global.h2.log_errors == H2LogErrors::Stream {
-                log::session_error(&self.shared, self.session, 0, *b"PR", true);
+                log::unmade_stream(&self.shared, self.session);
             }
         } else {
             return Outcome::Unmade;
