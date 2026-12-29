@@ -1,5 +1,5 @@
 title = "term_events of shared connections, the fetches of debug strings, TCP_INFO of QUIC clients"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["term-events"]
 touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/tls.rs", "crates/hap-net/src/tls/", "crates/hap-net/src/transport.rs", "crates/hap-net/src/sys.rs"]
