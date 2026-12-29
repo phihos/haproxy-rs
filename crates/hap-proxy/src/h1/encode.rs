@@ -144,6 +144,19 @@ pub enum WriteError {
 /// What most heads fit, so that one is not allocated piece by piece.
 const HEAD_ROOM: usize = 256;
 
+/// As long as this, a piece of a body which nothing precedes is handed on as
+/// the buffer it is in, not copied.
+const HANDED_ON: usize = 4096;
+
+/// Appends `data` to `out`. C: h1_make_data, its zero-copy case
+fn hand_on(out: &mut Vec<u8>, data: Vec<u8>) {
+    if out.is_empty() && data.len() >= HANDED_ON {
+        *out = data;
+    } else {
+        out.extend_from_slice(&data);
+    }
+}
+
 /// The writer of one message (C's output `struct h1m`).
 #[derive(Debug)]
 pub struct Writer {
@@ -355,7 +368,7 @@ impl Writer {
                 Block::EndOfHeaders => self.end_of_headers(ex, last, stopping, out),
                 Block::Data(data) => {
                     let start = *data_at.get_or_insert(out.len());
-                    self.data(ex, &data, announced, (last, later), out)
+                    self.data(ex, data, announced, (last, later), out)
                         .inspect_err(|&error| {
                             if error == WriteError::Unwritable {
                                 out.truncate(start);
@@ -381,7 +394,7 @@ impl Writer {
                     }
                     self.progress = Progress::Done;
                 }
-                Block::Tunnel(data) => out.extend_from_slice(&data),
+                Block::Tunnel(data) => hand_on(out, data),
             }
         }
         // The end came with nothing to carry it.
@@ -731,7 +744,7 @@ impl Writer {
     fn data(
         &mut self,
         ex: &mut Exchange,
-        data: &[u8],
+        data: Vec<u8>,
         announced: u64,
         (last, later): (bool, bool),
         out: &mut Vec<u8>,
@@ -757,16 +770,16 @@ impl Writer {
                     if !(later && self.fast_forward) {
                         return Err(WriteError::Unwritable);
                     }
-                    out.extend_from_slice(data);
+                    hand_on(out, data);
                     return Err(WriteError::Short);
                 }
                 self.remaining -= sent;
                 self.exhausted = later && !last && sent != 0 && self.remaining == 0;
             }
             if self.chunked() {
-                self.chunk(data, announced, out);
+                self.chunk(&data, announced, out);
             } else {
-                out.extend_from_slice(data);
+                hand_on(out, data);
             }
         }
         if last {
