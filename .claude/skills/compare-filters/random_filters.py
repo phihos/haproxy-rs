@@ -3,8 +3,10 @@
 
 usage: random_filters.py REFERENCE OURS SEED COUNT
        random_filters.py REFERENCE OURS SEED --show NUMBER...
+       random_filters.py BINARY BINARY SEED --one NUMBER
 
---show runs single cases again and prints the request and the diff of all that was compared.
+--one prints all that the first binary did in one case, which may be a wrapper script which adds `-dt ...` or runs
+strace. --show runs single cases again and prints the request and the diff of all that was compared.
 
 A case is a filter (an operation and a direction), a mode, a request and a response, each cut into pieces. Compared:
 what the client and the server got, the log line and, with probe.lua, the callbacks in order (their byte counts left
@@ -212,6 +214,9 @@ def main():
     seed = int(sys.argv[3])
     if sys.argv[4] == "--show":
         return show(reference, ours, seed, [int(n) for n in sys.argv[5:]])
+    if sys.argv[4] == "--one":
+        with tempfile.TemporaryDirectory() as directory:
+            return print("\n".join(run(reference, case(seed, int(sys.argv[5])), directory)[0]))
     count = int(sys.argv[4])
     result = {"cases": list(range(count)), "reached": [], "differ": [], "crashed": []}
 

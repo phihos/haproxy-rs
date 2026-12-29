@@ -46,6 +46,16 @@ differs, run the reference on the case's configuration with `-dt stream:develope
   puts it, not where the filter did: `-dt h1:developer` says why.
 - A pause of 20 ms between pieces is too short for the first request of a process: C has two at its first read.
 
+To see one side in full, `random_filters.py BIN BIN SEED --one N`; give it a wrapper script to add `-dt
+h1:developer,stream:developer` or to run the binary under `strace -f -e trace=sendto,sendmsg,recvmsg -s 100` (chunk
+sizes then show which analyses were written together). A wrapper under strace leaves the proxy running when the
+script kills it: look with `pgrep -af` afterwards.
+
+What a trailer field, a last chunk or the end of a message becomes goes by the whole write (`h1_snd_buf`), not by
+one payload call: what an earlier analysis left for this write counts too, a write which takes nothing sends
+nothing, and an HTX message which the multiplexer empties loses its end. Room is C's free data space: what filters
+hold takes it up, and `tune.maxrewrite` stays free only of what does not wait to be written.
+
 ## What does not come to rest
 
 `load.py BINARY "OP - DIR"` runs hundreds of clients and servers which complete, abort, half-close, stall or never
