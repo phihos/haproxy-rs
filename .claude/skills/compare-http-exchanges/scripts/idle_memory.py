@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """VmRSS per connection of a proxy before a server, in kB: connections which wait, or whose request waits.
 
-    idle_memory.py HAPROXY [KIND,...] [CONNECTIONS]     KIND: h1 h2 tls1 tls2 active  (default: all, 2000)
+    idle_memory.py HAPROXY [KIND,...] [CONNECTIONS]     KIND: h1 h2 tls1 tls2 active connect  (default: all but the last, 2000)
 
 h1, h2 (`proto h2`), tls1, tls2 (ALPN): each client sends one request, reads the answer and stays. `active`: HTTP/1
 clients whose request reaches a server which never answers, so that every stream and server connection is held.
+`connect`: the request waits for its server connection, whose SYN is never answered.
 `h1-new`: connections which have sent nothing; `h1-part`: a part of a request. One process for each kind, one thread. Memory is stable to about 0.1 kB
 at 2000 connections; run reference and ours side by side.
 `MASSIF=FILE` runs the proxy under massif, which writes FILE as the proxy is ended (use one kind and 500 connections);
@@ -75,11 +76,28 @@ def connect(kind, port):
             got += s.recv(65536) or sys.exit("closed: %r" % got)
     else:
         s.sendall(REQUEST)
-        if kind != "active":
+        if kind not in ("active", "connect"):
             got = b""
             while b"y" * 100 not in got:
                 got += s.recv(65536) or sys.exit("closed: %r" % got)
     return s
+
+
+def unanswering():
+    """A port whose queue of connections is full, so that a SYN to it is dropped."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(0)
+    for _ in range(3):
+        s = socket.socket()
+        s.setblocking(False)
+        s.connect_ex(listener.getsockname())
+        HELD.append(s)
+    HELD.append(listener)
+    return listener.getsockname()[1]
+
+
+HELD = []
 
 
 def measure(binary, kind, count):
@@ -88,6 +106,8 @@ def measure(binary, kind, count):
     server = None
     if kind == "active":
         origin = silent()
+    elif kind == "connect":
+        origin = unanswering()
     else:
         with open(work + "/s.cfg", "w") as f:
             f.write("global\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\nfrontend s\n"
@@ -98,7 +118,7 @@ def measure(binary, kind, count):
             "tls2": " ssl crt %s alpn h2" % CERT}.get(kind, "")
     with open(work + "/p.cfg", "w") as f:
         f.write("global\n" + ("  chroot /\n" if MASSIF else "") + "  nbthread 1\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\n"
-                "  timeout server 300s\n  timeout connect 5s\n  timeout http-request 300s\nfrontend f\n"
+                "  timeout server 300s\n  timeout connect 60s\n  timeout http-request 300s\nfrontend f\n"
                 "  bind 127.0.0.1:%d%s\n  default_backend b\nbackend b\n  server s 127.0.0.1:%d\n" % (front, bind, origin))
     run = [binary]
     if MASSIF:
