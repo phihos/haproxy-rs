@@ -594,7 +594,8 @@ fn read_request(
                 let idle = inactivity.map(|limit| front.reader.heard + limit);
                 let own = deadline.into_iter().chain(idle).min();
                 if std::mem::take(&mut draw) && spreads && shared.stops_proxies() {
-                    leave_by = spread_deadline(shared, own);
+                    let end = shared.close_spread_end.lock().map(Instant::from_std);
+                    leave_by = end.and_then(|end| spread_deadline(end, own));
                 }
                 // It takes the place of the deadline: what it ends is timed out.
                 let own = leave_by.into_iter().chain(own).min();
@@ -679,10 +680,9 @@ fn read_request(
     }
 }
 
-/// A moment within the window of `close-spread-time` for a connection which
-/// waits, unless its own deadline comes before the window ends.
-fn spread_deadline(shared: &Shared, own: Option<Instant>) -> Option<Instant> {
-    let end = Instant::from_std((*shared.close_spread_end.lock())?);
+/// A moment within the window of `close-spread-time`, which ends at `end`, for
+/// a connection which waits, unless its own deadline comes before that.
+fn spread_deadline(end: Instant, own: Option<Instant>) -> Option<Instant> {
     let now = Instant::now();
     (now < end && own.is_none_or(|own| end <= own)).then(|| now + h2::within(end - now))
 }
@@ -1301,5 +1301,24 @@ fn serve_request(
             session.counters.count(Event::Glitches(1), shared.clock);
         }
         (conn, outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_takes_the_place_of_a_deadline_which_lies_behind_it() {
+        let now = Instant::now();
+        let end = now + Duration::from_secs(60);
+        let later = end + Duration::from_secs(1);
+        assert!(spread_deadline(end, Some(later)).is_some_and(|at| at >= now));
+        assert!(spread_deadline(end, None).is_some());
+        assert_eq!(
+            spread_deadline(end, Some(now + Duration::from_secs(30))),
+            None
+        );
+        assert_eq!(spread_deadline(now, Some(later)), None);
     }
 }
