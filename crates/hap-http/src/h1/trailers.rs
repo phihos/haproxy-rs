@@ -69,7 +69,9 @@ pub(super) fn parse(
             return Trailers::NeedMore;
         }
     };
-    if headers_size(&tlr.head) > room {
+    // C's `max` is never more than the free room of the message, which the
+    // caller's limit may be.
+    if headers_size(&tlr.head) > room.min(out.free()) {
         if out.is_empty() && !held {
             Trailers::Invalid(tlr.ctx.captured)
         } else {

@@ -364,3 +364,24 @@ fn a_close_asked_by_an_interim_response_holds() {
         .expect("accepted");
     assert!(parser.interim_close());
 }
+
+#[test]
+fn the_end_of_a_chunked_body_waits_for_room_behind_its_last_data() {
+    let mut parser = Parser::response(Options::default(), Method::Get, None);
+    run(
+        &mut parser,
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+    )
+    .expect("head");
+    let mut buffer = b"5\r\nhello\r\n0\r\n\r\n".to_vec();
+    // Room for the data block and its descriptor, and 8 bytes: a block for
+    // the end takes 9.
+    let mut msg = Message::new(8 + 5 + 8);
+    let parsed = parser.parse(&mut buffer, &mut msg, LIMIT).expect("data");
+    assert!(parsed.congested && !msg.eom());
+    assert_eq!(parsed.consumed, buffer.len() - 2);
+    buffer.drain(..parsed.consumed);
+    let mut msg = Message::new(CAPACITY);
+    parser.parse(&mut buffer, &mut msg, LIMIT).expect("end");
+    assert!(parser.is_done() && msg.eom());
+}
