@@ -1,0 +1,19 @@
+title = "A burst of requests is answered in C's order: the wait of a typical request"
+status = "ready"
+priority = 4
+depends_on = ["handshake-order", "request-futures"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/"]
+subsystems = []
+upstream = ["src/task.c: run_tasks_from_lists(), process_runnable_tasks() (budgets of the queues, tune.runqueue-depth)", "src/mux_h2.c: h2_io_cb(), h2_send()", "src/mux_h1.c"]
+vtc = []
+details = """
+Measured by the coordinator on a quiet machine, 29 December: `h2latency.py`, 40 connections of 10 streams over TLS, 12000 requests/s, one thread, release builds, 9 runs, the first second left out.
+- With an RSA certificate the handshakes spread the connections out: p50/p99/p999 390/767/1012 us in C, 394/798/1257 in ours, CPU 23.2 and 29.2 us. As good as C.
+- With an ECDSA certificate all 40 send at the same moment (400 requests at once): 1278/2182/2685 in C, 2051/3834/4585 in ours, CPU only 21.9 and 25.0 us. The wait of a typical request is 1.6 times C's for 1.15 times the work.
+So it is the order in which a burst is worked off: a mean wait is short when requests are finished one after another, long when all take each step together.
+1. See it first: 400 requests at once on 40 connections (HTTP/2), and 40 and 400 connections of HTTP/1 with one each, clear and TLS; for each answer when the proxy read the request, sent it on, read the response and wrote the answer (strace -ttt or a server which notes times), C beside ours. Draw the order.
+2. Compare with C's: how many tasks a round of the scheduler runs before it polls again, who comes first (woken by I/O, by another task), when the answers of one connection are written: at once or once for all.
+3. Change the order where it differs. Look at stream/turns.rs, which lets others read before a head is sent (saves wake-ups of the server: 0.41 to 0.04 a request) and may be what costs here: keep its gain or show which is better by latency and CPU at saturation.
+Judge by p50, p99 and p999 at 30, 60 and 90% of what the proxy can do, HTTP/1 and HTTP/2, and by saturate.py. `performance.py` keep-alive had p50 1.37 of C's on 28 December: see whether it is the same cause.
+Bounds: no timer, no sleep; instructions of a kept request (icount.py keep) do not rise; the order of events in timeline.py stays.
+"""
