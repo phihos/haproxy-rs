@@ -514,6 +514,12 @@ impl Chain {
                 let list = order.iter().copied().filter(|&at| at >= frontend).collect();
                 (list, 0, ana::REQ_FLT_END)
             }
+            // Without filters of the backend's own the two passes are one.
+            Which::Response if frontend > 0 && order.iter().all(|&at| at < frontend) => {
+                self.connected();
+                let first = order.len();
+                (order, first, ana::RES_FLT_END)
+            }
             Which::Response => {
                 self.connected();
                 let backend = order.iter().copied().filter(|&at| at >= frontend);

@@ -247,7 +247,19 @@ pub(super) async fn send_request(
     }
     // Most requests have no body and no filter: what forwards one is several
     // times as large as all the rest of this, and has a box of its own.
-    if filtered.is_some() || !client.complete() {
+    let mut through = client.complete() && filtered.is_none();
+    // So has one whose filters have seen the end already, and of which none can make the end wait.
+    if let Some(filters) = filtered
+        && client.complete()
+        && !filters.scripted()
+        && filters.sent_end(Direction::Request)
+    {
+        let mut stream = stream.borrow_mut();
+        let stream: &mut Stream<'_> = &mut stream;
+        let step = filters.http_end(Direction::Request, stream);
+        through = step.map_err(UploadError::Filter)? == Step::Done;
+    }
+    if !through {
         let (server, server_reads) = (&mut *server, &mut server_reads);
         let client = &mut *client;
         rarely(async move {
