@@ -2,7 +2,7 @@ title = "term_events of shared connections, the fetches of debug strings, TCP_IN
 status = "ready"
 priority = 8
 depends_on = ["term-events"]
-touches = ["crates/hap-proxy/src/tls/handshake.rs", "crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/"]
+touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/"]
 subsystems = []
 upstream = ["src/connection.c, src/mux_h2.c, src/mux_quic.c, src/ssl_sock.c: report_term_evt", "docs/DEVIATIONS.md"]
 vtc = []
@@ -12,14 +12,6 @@ Compare what was not: servers over TLS, HTTP/2, FastCGI and QUIC, QUIC clients, 
 The events above the socket are told from how the stream ended (stream/ends.rs). Where that stops matching C, note the event where it happens instead of adding another special case.
 Seen by h1-glitches.py of compare-http-exchanges, also without a threshold: term_events differ for chunked bodies and for a refused request body.
 From h2-servers-tail: a tunnel which the server ends first, C `{f1f2,m1m2m1,e1e2,S2s1s2S1,E2E1}`, ours `{f2f1,m1,e1,S2S1s1,E2E1}`, HTTP/1 too (ends.rs `conclude` wants a branch like "Both closed" of conclude_tcp); `es-rst8` 100 ms later E2E8 and E8E2; `http-response deny` or `return` with head and body in one read `S2S8s1`, ours `S8S2s1` and `s8S2s1`; a response over several reads S2S1s1, ours S2s1; the server closes during an upload E5E1, ours E5E1E5; the client half-closes in its body `CH--`, ours `CR--`; the missing S7S1 of a request sent again.
-From tls-more-groups: a client whose key share is wrong (any group, X25519 too) gives a reason in C's log, `SSL handshake failure (error:1C80009E:Provider
-routines::invalid key)` and similar; ours gives none (hap-proxy/src/tls/handshake.rs; `groups.py bad` of compare-tls-handshakes, `to server ...`).
-From the running-proxy sample (seed 40720): `handshakes.py`, seed 40720000, case r004-crlroot, three of four runs: the log of the refused handshake has
-times in C and `-1/-1/-1/-1/-1` in ours. Find out first which of C's times differ from -1 and when (C may hang on what arrived in one piece).
 From h2-cost: the task of an idle HTTP/2 server connection is polled once more than C's when its only stream leaves (h2/backend/handle.rs, `Drop`), as it owns its deadline; C arms its timer in place. An h2up request: 70.3k instructions, C 43.5k,
 of which the task (`h2/backend/task.rs` run) 3.7k.
-From handshake-order (hap-net tls.rs, tls/turn.rs):
-- Early data: what follows the first flight takes no turn among the handshakes (`exchange_rest`); C keeps the whole handshake in the heavy queue (ssl_sock.c 7539-7543). Our client with 0-RTT verifies the server's certificate there.
-- C looks at the flags of the connection before each step (ssl_sock.c 6688), ours only at SO_ERROR: do the same for one which was shut down while it waited; a half-close which comes with the ClientHello to an idle proxy gets its answer in both.
-- Requests beside TLS handshakes to servers were not timed (`beside.py` of compare-tls-handshakes has only the client's side).
 """

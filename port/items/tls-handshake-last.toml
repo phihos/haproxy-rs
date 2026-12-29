@@ -1,0 +1,22 @@
+title = "TLS handshakes: reasons and times in the log, early data in turn, clients which leave"
+status = "ready"
+priority = 6
+depends_on = ["handshake-order"]
+touches = ["crates/hap-proxy/src/tls/", "crates/hap-proxy/src/tcp/handshake.rs", "crates/hap-proxy/src/server/tls.rs", "crates/hap-net/src/", "crates/hap-tls/src/"]
+subsystems = []
+upstream = ["src/ssl_sock.c: 6464, 6688, 7539", "src/log.c: sess_log of an embryonic session"]
+vtc = []
+details = """
+Split off term-events-rest.
+From tls-more-groups: a client whose key share is wrong (any group, X25519 too) gives a reason in C's log, `SSL handshake failure (error:1C80009E:Provider
+routines::invalid key)` and similar; ours gives none (hap-proxy/src/tls/handshake.rs; `groups.py bad` of compare-tls-handshakes, `to server ...`).
+From the running-proxy sample (seed 40720): `handshakes.py`, seed 40720000, case r004-crlroot, three of four runs: the log of the refused handshake has
+times in C and `-1/-1/-1/-1/-1` in ours. Find out first which of C's times differ from -1 and when (C may hang on what arrived in one piece).
+From handshake-order (hap-net tls.rs, tls/turn.rs):
+- Early data: what follows the first flight takes no turn among the handshakes (`exchange_rest`); C keeps the whole handshake in the heavy queue (ssl_sock.c 7539-7543). Our client with 0-RTT verifies the server's certificate there.
+- C looks at the flags of the connection before each step (ssl_sock.c 6688), ours only at SO_ERROR: do the same for one which was shut down while it waited; a half-close which comes with the ClientHello to an idle proxy gets its answer in both.
+- Requests beside TLS handshakes to servers were not timed (`beside.py` of compare-tls-handshakes has only the client's side).
+- RSA: a full handshake costs 1003 us of CPU, C 892 (`hscost.py`); it decides the first second of `h2latency.py` (p999 13.6 ms, C 7.4; with an ECDSA key 5.0 and 2.8). graviola signs without AVX-512, OpenSSL with it. See whether anything around the signature
+  itself can go (hashes, copies, a key prepared for each signature, blinding done twice), and whether a released version of the library is faster. No arithmetic of our own on private keys.
+Finish this area: no further item is planned for it.
+"""
