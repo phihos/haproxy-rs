@@ -48,6 +48,9 @@ the agents' backend and what is between proxy and agent. C disagrees with itself
 still there; run C twice before reading a difference as ours. A case which ends a stream while the filter waits needs
 `abort` on a step (cases `abort-*`), one which gives up before `HELLO` cases `noready*`.
 
+Which connection stays idle under `pool-max-conn 1`, and whether `noread` opens a second one, move from run to run:
+count over eight runs of each (`drive.py BINARY noread`, the `connect=` of `agents/a`) instead of reading one diff.
+
 ## Behaviour of the reference worth knowing
 
 - An exchange's stream runs the agents' backend's `tcp-request content`, `use-server`, stick and `tcp-response content`

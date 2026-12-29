@@ -56,6 +56,16 @@ one payload call: what an earlier analysis left for this write counts too, a wri
 nothing, and an HTX message which the multiplexer empties loses its end. Room is C's free data space: what filters
 hold takes it up, and `tune.maxrewrite` stays free only of what does not wait to be written.
 
+## How many callbacks a peer's pieces give
+
+A read which adds nothing to the message (a part of a chunk's size or of the trailers) wakes no stream in C, so no
+`payload` call. To see it, give a scripted server a list of pieces with 30 ms between them and have `http_payload`
+log `msg:input()`, `msg:output()` and `msg:eom()`: split after each byte of the framing. `msg:may_recv()` and the
+windows need the head's blocks in front at the first call (bodies of 16,000 bytes and more).
+
+A client which half-closes: C learns of it only once it has read what was sent before, however slowly the filters pass
+it on (`crates/haproxy/tests/leaving.rs`). Do not look for a hang-up ahead of unread data.
+
 ## What does not come to rest
 
 `load.py BINARY "OP - DIR"` runs hundreds of clients and servers which complete, abort, half-close, stall or never

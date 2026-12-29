@@ -65,6 +65,14 @@ chosen differs, so compare statuses and log fields with sorted lines then.
   small ones between: small ones in ours mean that a read's rest went on alone. To see it, post bodies of a few sizes
   and compare the `len=` of the `t=5` records in the application's log.
 
+## When a long request body reaches the application
+
+The request waits for the body (`fcgi-app` adds `AN_REQ_HTTP_BODY`) until it is complete or the buffer is full up to
+`tune.maxrewrite`. After the connect, that reserve is filled before `fcgi_snd_buf` only if the client's multiplexer had
+read the socket empty or had had to wait for the body; and a read stops short where a removed header's block still
+takes its 8 bytes (`htx_add_data` clamps before it defrags). Both show as the sizes of the first `STDIN` records: vary
+the body around 16 kB and 32 kB, and send it at once and in two parts.
+
 ## The random cases
 
 `random_cases.py SEED COUNT` runs both at once. Run it first with `OURS` set to the reference: those which differ there
