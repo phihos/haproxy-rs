@@ -7,7 +7,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 
 | Script | What it compares |
 | --- | --- |
-| `traces.py` | `trace peers` of one traced instance, the script its peer: `<ref> <ours> <lo> <hi>` or `show <seed>`. Ours writes `peer session stopping` earlier after an error of ours (C waits for the peer's close), and the lines of the session it makes itself come at other places. |
+| `traces.py` | `trace peers` of one traced instance at all levels, developer lines included, the script its peer: `<ref> <ours> <lo> <hi>` or `show <seed>`. Handler runs which only come and go are left out, the lines of the session it makes itself are compared apart, and whether C makes such a session anew after an error is random: a case or two of 40. |
 | `peers.py` | Random `set table`/`clear table` on two instances, a recording proxy between them: tables and the decoded streams, per pairing CC, CR, RC, RR (`--bytes`). |
 | `features.py` | Teaching a newcomer, shards, recv-only, write-to, the dictionary of server keys, `show peers dict`, and many changes while they are sent (`busy`). |
 | `reload.py` | A process replaced with `-sf`/`-st` teaches its successor; `--remote` with a peer besides. |
@@ -40,6 +40,9 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 
 ## Facts which cost time
 
+- An accepted session which ends for an error of its own is released only when its peer is next heard from or its
+  applet woken (the heartbeat, 3 s); one the process connected is released at once. A session which has been made and
+  not yet run (`CONNECT`) is left alone by `peer_session_forceshutdown()` and goes on beside its successor.
 - Read the last local number of a table before looking in the order of its updates, never after: a change made between the two
   would count as sent. Only `busy` shows it.
 - A connect refused at start makes the reference try three times, a second apart, and an outgoing session which is replaced meanwhile

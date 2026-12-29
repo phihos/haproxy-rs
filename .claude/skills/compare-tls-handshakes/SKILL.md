@@ -249,6 +249,11 @@ to see with raw bytes from a socket; a `-curves` list without a group of TLS 1.3
 
 `traces.py <ref> <ours> <lo> <hi>` (or `show <seed>`) compares the lines of `trace ssl` over random handshakes of a bind
 line. An unmatched SNI differs: C then says three more lines about the fallback.
+`LEVELS=012345` includes data and developer. `io_cb`, recv, send, shutw and close lines are not written by ours, nor
+those of early data. A version refused by the bind line shows the flag `0x40000` in about one run of three of the
+reference itself (the client closes before C has drained). A certificate and an OCSP response for the stapling lines:
+`openssl ocsp -reqin .. -ndays 2` on a one-line `index.txt`, next to the PEM as `<pem>.ocsp` and `<pem>.issuer`; a
+response without `-ndays` or `-nmin` of at least 5 is dropped at load.
 
 ## Which error OpenSSL names when several apply
 
