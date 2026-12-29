@@ -11,6 +11,7 @@ use crate::stream::phases::Intercept;
 use crate::stream::rarely::rarely;
 use crate::stream::upstream::{Sink, Source};
 use crate::stream::{Outcome, Stream, options, tunnel};
+use hap_config::proxy::Proxy;
 use hap_config::proxy::connections::RetryOn;
 use hap_config::proxy::options::Flags;
 use hap_http::h1::{MsgFlags, Parser};
@@ -164,17 +165,6 @@ pub(super) async fn forward<C: Client>(
     let server_timeout = stream
         .timeouts
         .server(&shared.proxies[stream.backend].timeouts);
-    let server_name = backend
-        .connections
-        .server_name_header
-        .as_deref()
-        .zip(stream.server)
-        .map(|(header, at)| {
-            (
-                header.to_ascii_lowercase(),
-                backend.servers[at].name.to_vec(),
-            )
-        });
     let max_headers = shared.client_parser.max_headers;
     let (mut client_request, mut client_response) = client.split();
     let fast_forward = shared.global.tune.fast_forward && filters.is_none();
@@ -201,6 +191,14 @@ pub(super) async fn forward<C: Client>(
         progress: &progress,
     };
     let cell = &uploaded.stream;
+    // Taken whole where it is wanted: left behind, it would be held for every request.
+    let first = match &server {
+        Server::H2(_) => Some(Box::new(message)),
+        Server::H1 { .. } => {
+            drop(message);
+            None
+        }
+    };
     let (mut request_result, mut response_result, answered_early) = {
         let facts = Facts {
             method,
@@ -235,8 +233,8 @@ pub(super) async fn forward<C: Client>(
             Server::H2(handle) => (
                 Sink::H2 {
                     stream: handle,
-                    first: Box::new(message),
-                    name: server_name,
+                    first: first.unwrap_or_else(|| Box::new(Message::new(0))),
+                    name: server_name(backend, cell.borrow().server),
                     max_headers,
                     drop_trailers,
                 },
@@ -585,6 +583,13 @@ pub(super) async fn forward<C: Client>(
         }
         (None, upload) => request_stopped(stream, client, server, &parser, &progress, upload).await,
     })
+}
+
+/// `http-send-name-header`: the header and the server's name.
+fn server_name(backend: &Proxy, server: Option<usize>) -> Option<(Vec<u8>, Vec<u8>)> {
+    let header = backend.connections.server_name_header.as_deref()?;
+    let server = &backend.servers[server?];
+    Some((header.to_ascii_lowercase(), server.name.to_vec()))
 }
 
 /// Adds what has come of the request to the stream's count, also where the

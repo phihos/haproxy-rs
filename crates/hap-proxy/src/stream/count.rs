@@ -936,7 +936,8 @@ pub(crate) async fn counting<F: Future>(
     if !on {
         return work.await;
     }
-    let mut timer = std::pin::pin!(tokio::time::sleep(REFRESH));
+    // In a box: few proxies count while the exchange runs, and every one would hold the timer's place.
+    let mut timer = Box::pin(tokio::time::sleep(REFRESH));
     std::future::poll_fn(|cx| {
         let done = work.as_mut().poll(cx);
         while let Some(next) = count() {

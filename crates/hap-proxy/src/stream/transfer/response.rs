@@ -2,7 +2,7 @@
 
 use crate::checks::Observed;
 use crate::cli::errors as show_errors;
-use crate::filters::{Facts, Step, Which, analysers as ana};
+use crate::filters::{Facts, Filters, Step, Which, analysers as ana};
 use crate::h1::{Exchange, ReadError, Want};
 use crate::h1::{GlitchLimit, Glitched};
 use crate::log;
@@ -26,7 +26,7 @@ use hap_http::h1::{MsgFlags, Violations};
 use hap_http::message::{BLOCK_OVERHEAD, Block, LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hint::cold_path;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -266,6 +266,104 @@ fn behind_switch<'a>(
             first = false;
         }
     })
+}
+
+/// One more look at the server, behind a turn of the others: what has arrived by now, `most` bytes
+/// of it at most.
+async fn look_again(source: &mut Source<'_>, most: Option<usize>) -> Result<usize, ReadError> {
+    yield_now().await;
+    if let Some(most) = most {
+        source.read_at_most(most);
+    }
+    source.fill_before(None, Some(Instant::now())).await
+}
+
+/// [`look_again`] of a response which has something to pass on: the message goes into the box with
+/// the wait and comes back, so that the wait of every response keeps no place for it.
+fn look_with<'a>(
+    source: &'a mut Source<'_>,
+    message: Message,
+) -> Rare<'a, (Result<usize, ReadError>, Message)> {
+    rarely(async move { (look_again(source, None).await, message) })
+}
+
+/// Hands `message` to the client's side, behind the turn of the others where the head asks for one.
+/// `leaves`: what the client has no room for stays.
+// Not `async fn`, which would hold the arguments twice in the future of every response.
+#[allow(clippy::manual_async_fn)]
+fn pass_on(
+    client: &mut impl Response,
+    message: &mut Message,
+    (more, timeout): (u64, Option<Duration>),
+    turn: Option<&Cell<bool>>,
+    leaves: bool,
+) -> impl Future<Output = Result<(), SendError>> {
+    async move {
+        if let Some(waits) = turn {
+            turns::after_the_others(waits).await;
+        }
+        if leaves {
+            client.send_available(message, more, timeout).await
+        } else {
+            client.send(message, more, timeout).await
+        }
+    }
+}
+
+/// Passes on an interim response, `100` or one from `102`, or drops it with the response which is to
+/// send the request again.
+async fn pass_interim(
+    (shared, cell, progress): (&Shared, &RefCell<&mut Stream<'_>>, &Progress),
+    source: &mut Source<'_>,
+    client: &mut impl Response,
+    filters: &Option<Filters>,
+    (status, client_timeout): (u16, Option<Duration>),
+    closed: &mut bool,
+) -> Result<(), ResponseError<'static>> {
+    let mut interim = Message::new(shared.message_capacity());
+    {
+        let mut guard = cell.borrow_mut();
+        let stream: &mut Stream<'_> = &mut guard;
+        if let Some(filters) = filters {
+            filters.reset(Direction::Response);
+        }
+        while let Some(block) = stream.response.pop_front() {
+            let end = block == Block::EndOfHeaders;
+            interim.push(block).map_err(|_| ResponseError::Invalid)?;
+            if end {
+                break;
+            }
+        }
+        stream.count_answer(status);
+        // One which came with a status to send the request again for goes with that response.
+        if stream.response.status_line().is_some_and(|next| {
+            progress
+                .retry_on
+                .is_some_and(|on| retried_status(on, next.status))
+                && stream.record.retries < stream.max_retries()
+        }) {
+            return Ok(());
+        }
+    }
+    let disconnected = progress
+        .retry_on
+        .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
+        && cell.borrow().response.status_line().is_none();
+    if disconnected {
+        // Whether the close is there already, as far as one more look at the server tells.
+        yield_now().await;
+        if !*closed && source.buffered() == 0 {
+            let read = source.fill_before(None, Some(Instant::now())).await;
+            *closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
+        }
+        progress
+            .closed_with_interim
+            .set(*closed || source.in_error());
+    }
+    cell.borrow_mut().sent.res_out += log::payload(&interim);
+    client.send(&mut interim, 0, client_timeout).await?;
+    progress.client_took.set(Some(crate::clock::now()));
+    Ok(())
 }
 
 /// The head alone out of `message`, which keeps what came behind it.
@@ -520,9 +618,8 @@ pub(super) async fn receive_response<'r>(
         while lossy && !closed && !source.is_done() && (1..portion).contains(&source.buffered()) {
             cold_path();
             drop(guard);
-            yield_now().await;
-            source.read_at_most(portion - source.buffered());
-            let read = source.fill_before(None, Some(Instant::now())).await;
+            let most = portion - source.buffered();
+            let read = rarely(look_again(source, Some(most))).await;
             guard = cell.borrow_mut();
             stream = &mut guard;
             match read {
@@ -607,7 +704,10 @@ pub(super) async fn receive_response<'r>(
             if !data.is_empty() {
                 stream.record.bytes_out += log::payload(&data);
                 stream.sent.res_out += log::payload(&data);
-                parked!(client.send(&mut data, 0, client_timeout).await)?;
+                let client = &mut *client;
+                parked!(
+                    rarely(async move { client.send(&mut data, 0, client_timeout).await }).await
+                )?;
             }
         }
         let parsed = parsed.map_err(|()| ResponseError::Invalid)?;
@@ -681,47 +781,18 @@ pub(super) async fn receive_response<'r>(
             }
             if status < 200 && (status == 100 || status >= 102) {
                 cold_path();
-                if let Some(filters) = &filters {
-                    filters.reset(Direction::Response);
-                }
-                let mut interim = Message::new(shared.message_capacity());
-                while let Some(block) = stream.response.pop_front() {
-                    let end = block == Block::EndOfHeaders;
-                    interim.push(block).map_err(|_| ResponseError::Invalid)?;
-                    if end {
-                        break;
-                    }
-                }
-                stream.count_answer(status);
-                // One which came with a status to send the request again
-                // for goes with that response.
-                if stream.response.status_line().is_some_and(|next| {
-                    progress
-                        .retry_on
-                        .is_some_and(|on| retried_status(on, next.status))
-                        && stream.record.retries < stream.max_retries()
-                }) {
-                    continue;
-                }
-                if progress
-                    .retry_on
-                    .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
-                    && stream.response.status_line().is_none()
-                {
-                    // Whether the close is there already, as far as one more
-                    // look at the server tells.
-                    parked!(yield_now().await);
-                    if !closed && source.buffered() == 0 {
-                        let read = parked!(source.fill_before(None, Some(Instant::now())).await);
-                        closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
-                    }
-                    progress
-                        .closed_with_interim
-                        .set(closed || source.in_error());
-                }
-                stream.sent.res_out += log::payload(&interim);
-                parked!(client.send(&mut interim, 0, client_timeout).await)?;
-                progress.client_took.set(Some(crate::clock::now()));
+                drop(guard);
+                let came = pass_interim(
+                    (shared, cell, progress),
+                    source,
+                    client,
+                    &filters,
+                    (status, client_timeout),
+                    &mut closed,
+                );
+                rarely(came).await?;
+                guard = cell.borrow_mut();
+                stream = &mut guard;
                 continue;
             }
             if status == 101 && !(progress.upgrade_asked && flags.has(LineFlags::CONN_UPG)) {
@@ -1059,14 +1130,18 @@ pub(super) async fn receive_response<'r>(
                     let switched = stream.status == 101
                         || facts.method == Method::Connect && (200..300).contains(&stream.status);
                     let done = source.is_done();
-                    let mut message = std::mem::replace(message, Message::new(0));
+                    // Moved, not borrowed: what is left of it is held only where it lives.
+                    let passed_through = filtered.is_none();
+                    let mut message = filtered.unwrap_or_else(|| {
+                        std::mem::replace(&mut stream.response, Message::new(0))
+                    });
                     if lossy && parsed.consumed != 0 {
                         portions += 1;
                         // All that has arrived: is the close there too?
                         if !closed && source.buffered() == 0 {
                             drop(guard);
-                            yield_now().await;
-                            let read = source.fill_before(None, Some(Instant::now())).await;
+                            let read;
+                            (read, message) = look_with(source, message).await;
                             guard = cell.borrow_mut();
                             closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
                         }
@@ -1077,9 +1152,12 @@ pub(super) async fn receive_response<'r>(
                     if head_alone && message.status_line().is_some() {
                         cold_path();
                         let mut head = take_head(&mut message);
-                        drop(guard);
-                        client.send(&mut head, 0, client_timeout).await?;
-                        return Err(ResponseError::Rule(Intercept::Abort(*b"--")));
+                        drop((message, guard));
+                        return rarely(async move {
+                            client.send(&mut head, 0, client_timeout).await?;
+                            Err(ResponseError::Rule(Intercept::Abort(*b"--")))
+                        })
+                        .await;
                     }
                     if behind == Some(Behind::Ended) {
                     } else if behind.is_some() && message.status_line().is_some() {
@@ -1088,9 +1166,12 @@ pub(super) async fn receive_response<'r>(
                             message = head;
                         } else {
                             // What came with the head is refused.
-                            drop(guard);
-                            let _ = client.send(&mut head, 0, client_timeout).await;
-                            return Err(ResponseError::ClientGone);
+                            drop((message, guard));
+                            return rarely(async move {
+                                let _ = client.send(&mut head, 0, client_timeout).await;
+                                Err(ResponseError::ClientGone)
+                            })
+                            .await;
                         }
                     } else if let Some(behind) = behind
                         && !message.is_empty()
@@ -1107,8 +1188,8 @@ pub(super) async fn receive_response<'r>(
                             // Nothing looks at the stream before the send
                             // below has taken it again.
                             drop(guard);
-                            yield_now().await;
-                            let read = source.fill_before(None, Some(Instant::now())).await;
+                            let read;
+                            (read, message) = look_with(source, message).await;
                             guard = cell.borrow_mut();
                             closed = matches!(read, Err(ReadError::Closed | ReadError::Failed));
                         }
@@ -1117,7 +1198,7 @@ pub(super) async fn receive_response<'r>(
                         }
                         as_tunnel(&mut message);
                     }
-                    if filtered.is_none()
+                    if passed_through
                         && behind.is_none()
                         && source.buffered() != 0
                         && message.status_line().is_some()
@@ -1127,23 +1208,15 @@ pub(super) async fn receive_response<'r>(
                     }
                     // What no filter stands before may stay for as long as the client is full.
                     let leaves = multiplexed && data_filters.is_none() && !head_alone;
-                    let sent = parked!({
-                        // The heads of the answers go out in a run, as the requests do.
-                        if !head_before && !multiplexed {
-                            turns::after_the_others(&progress.head_waits).await;
-                        }
-                        if leaves {
-                            client
-                                .send_available(&mut message, more, client_timeout)
-                                .await
-                        } else {
-                            client.send(&mut message, more, client_timeout).await
-                        }
-                    });
+                    // The heads of the answers go out in a run, as the requests do.
+                    let turn = (!head_before && !multiplexed).then_some(&progress.head_waits);
+                    let sent = parked!(
+                        pass_on(client, &mut message, (more, client_timeout), turn, leaves).await
+                    );
                     left_behind = leaves && !message.is_empty() && sent.is_ok();
                     read_behind &= left_behind;
                     narrowed |= left_behind;
-                    if filtered.is_none() {
+                    if passed_through {
                         stream.response = message;
                     }
                     let unsendable = multiplexed && stream.status == 101 && stream.until_close;
@@ -1462,17 +1535,34 @@ pub(super) async fn receive_response<'r>(
             .as_ref()
             .and_then(|_| source.unbuffered_body_left());
         let signal = stream.lua_signal.clone().filter(|_| !content.done());
-        let read = parked!(tokio::select! {
-            biased;
-            () = std::future::ready(()), if expired || timed_out => Some(Err(ReadError::TimedOut)),
-            () = crate::lua::signalled(signal) => {
-                content.rouse();
-                None
-            }
-            read = source.fill_before(None, deadline) => Some(read),
-            () = progress.changed.notified(), if waiting => None,
-            () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => None,
-        });
+        let poke = filters.as_ref().map(|f| f.poke());
+        let at_once = (expired || timed_out).then_some(ReadError::TimedOut);
+        let read = if signal.is_none() && poke.is_none() {
+            parked!(tokio::select! {
+                biased;
+                () = std::future::ready(()), if at_once.is_some() => at_once.map(Err),
+                read = source.fill_before(None, deadline) => Some(read),
+                () = progress.changed.notified(), if waiting => None,
+            })
+        } else {
+            // Content rules with a function, and filters, have more to wait for.
+            parked!(
+                rarely(async {
+                    tokio::select! {
+                        biased;
+                        () = std::future::ready(()), if at_once.is_some() => at_once.map(Err),
+                        () = crate::lua::signalled(signal) => {
+                            content.rouse();
+                            None
+                        }
+                        read = source.fill_before(None, deadline) => Some(read),
+                        () = progress.changed.notified(), if waiting => None,
+                        () = crate::filters::poked(poke) => None,
+                    }
+                })
+                .await
+            )
+        };
         from_read = matches!(read, Some(Ok(_)));
         match read {
             Some(Ok(n)) => {

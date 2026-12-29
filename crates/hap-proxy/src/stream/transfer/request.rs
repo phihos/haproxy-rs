@@ -187,10 +187,13 @@ pub(super) async fn send_request(
                 // The writer writes the last chunk and fails on the field.
                 let _ = writer.write(exchange, &mut rest, 0, shared.closes(backend), &mut out);
                 progress.request_cut.set(true);
-                forward_to(server, &out, progress, &mut server_reads).await?;
+                let server_reads = &mut server_reads;
+                rarely(async move { forward_to(server, &out, progress, server_reads).await })
+                    .await?;
                 return Err(UploadError::Unwritable { short: false });
             }
         }
+        // A multiplexed server's waits are several times as large as HTTP/1's: they have a box.
         Sink::H2 {
             stream,
             first,
@@ -198,51 +201,18 @@ pub(super) async fn send_request(
             max_headers,
             drop_trailers,
         } => {
-            let name = name.as_ref().map(|(n, v)| (&n[..], &v[..]));
-            // C's mux takes the head only once its connection is ready, and what has been read
-            // of the body by then goes into the buffer behind it.
-            if let server::handle::Handle::Fcgi(request) = &**stream
-                && (request.waited() || client.all_taken().await)
-            {
-                take_in(client, first).await;
-            }
-            if let server::handle::Handle::Fcgi(request) = &**stream
-                && filtered.is_some()
-                && client.complete()
-            {
-                request.request_is_whole();
-            }
-            let mut result = stream
-                .send_head(first, name, *max_headers, progress.server_timeout.get())
-                .await;
-            if let Ok(stream) = proxied.try_borrow() {
-                stream.note_carried();
-            }
-            progress
-                .head_unsent
-                .set(matches!(result, Err(SendError::TimedOut)));
-            if result.is_ok() {
-                result = stream
-                    .send_body(
-                        first,
-                        *drop_trailers,
-                        *max_headers,
-                        progress.server_timeout.get(),
-                    )
-                    .await;
-            }
-            server_reads = written(result)?;
-            progress.server_wrote();
-            given_up(stream.aborts_request(), server_reads, progress)?;
-            if let server::handle::Handle::Fcgi(request) = &**stream {
-                match request.refusal() {
-                    Some(crate::fcgi::Refusal::NotWhole) => return Err(UploadError::NotWhole),
-                    Some(crate::fcgi::Refusal::Params) => {
-                        return Err(UploadError::Unwritable { short: false });
-                    }
-                    Some(crate::fcgi::Refusal::Gone) | None => {}
-                }
-            }
+            let message = (
+                &**stream,
+                &mut **first,
+                name.as_ref(),
+                (*max_headers, *drop_trailers),
+            );
+            let request = &mut *client;
+            let reads = &mut server_reads;
+            rarely(async move {
+                send_multiplexed(message, (filtered, proxied), request, reads, progress).await
+            })
+            .await?;
         }
     }
     // The head is out: what the second look met before there was a server counts now.
@@ -314,6 +284,67 @@ pub(super) async fn send_request(
         std::future::pending::<()>().await;
     }
     Err(RequestError::Closed.into())
+}
+
+/// The head, and what of the body came with it, to a server whose multiplexer takes messages.
+async fn send_multiplexed(
+    (stream, first, name, (max_headers, drop_trailers)): (
+        &server::handle::Handle,
+        &mut Message,
+        Option<&(Vec<u8>, Vec<u8>)>,
+        (usize, bool),
+    ),
+    (filtered, proxied): (Option<&Filters>, &RefCell<&mut Stream<'_>>),
+    client: &mut impl Request,
+    server_reads: &mut bool,
+    progress: &Progress,
+) -> Result<(), UploadError> {
+    let name = name.map(|(n, v)| (&n[..], &v[..]));
+    // C's mux takes the head only once its connection is ready, and what has been read
+    // of the body by then goes into the buffer behind it.
+    if let server::handle::Handle::Fcgi(request) = stream
+        && (request.waited() || client.all_taken().await)
+    {
+        take_in(client, first).await;
+    }
+    if let server::handle::Handle::Fcgi(request) = stream
+        && filtered.is_some()
+        && client.complete()
+    {
+        request.request_is_whole();
+    }
+    let mut result = stream
+        .send_head(first, name, max_headers, progress.server_timeout.get())
+        .await;
+    if let Ok(stream) = proxied.try_borrow() {
+        stream.note_carried();
+    }
+    progress
+        .head_unsent
+        .set(matches!(result, Err(SendError::TimedOut)));
+    if result.is_ok() {
+        result = stream
+            .send_body(
+                first,
+                drop_trailers,
+                max_headers,
+                progress.server_timeout.get(),
+            )
+            .await;
+    }
+    *server_reads = written(result)?;
+    progress.server_wrote();
+    given_up(stream.aborts_request(), *server_reads, progress)?;
+    if let server::handle::Handle::Fcgi(request) = stream {
+        match request.refusal() {
+            Some(crate::fcgi::Refusal::NotWhole) => return Err(UploadError::NotWhole),
+            Some(crate::fcgi::Refusal::Params) => {
+                return Err(UploadError::Unwritable { short: false });
+            }
+            Some(crate::fcgi::Refusal::Gone) | None => {}
+        }
+    }
+    Ok(())
 }
 
 /// The body of the request, or what the filters make of it: from the head
@@ -756,28 +787,52 @@ async fn forward_to(
     // When the server last took something.
     let mut since = crate::clock::now();
     while *reads && !data.is_empty() {
-        let limit = progress.server_timeout.get();
-        let expired = async {
-            match limit {
-                Some(limit) => sleep_until(since + limit).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
+        let at_once = tokio::select! {
             biased;
-            written = server.write(data) => match written {
-                Ok(0) | Err(_) => *reads = false,
-                Ok(written) => {
-                    data = &data[written..];
-                    since = crate::clock::now();
-                    progress.server_wrote();
-                }
+            written = server.write(data) => Some(written),
+            () = std::future::ready(()) => None,
+        };
+        // Only a server which is full has the timer set, in a box.
+        let written = match at_once {
+            Some(written) => written,
+            None => match rarely(write_before(server, data, progress, since)).await? {
+                Some(written) => written,
+                None => continue,
             },
-            () = expired => return Err(UploadError::ServerStalled),
-            () = progress.server_timeout_changed.notified() => {}
+        };
+        match written {
+            Ok(0) | Err(_) => *reads = false,
+            Ok(written) => {
+                data = &data[written..];
+                since = crate::clock::now();
+                progress.server_wrote();
+            }
         }
     }
     Ok(())
+}
+
+/// One write to a server which is full, until `timeout server` from `since`. `None` if that has
+/// been changed meanwhile.
+async fn write_before(
+    server: &mut WriteHalf<Transport>,
+    data: &[u8],
+    progress: &Progress,
+    since: tokio::time::Instant,
+) -> Result<Option<std::io::Result<usize>>, UploadError> {
+    let limit = progress.server_timeout.get();
+    let expired = async {
+        match limit {
+            Some(limit) => sleep_until(since + limit).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        written = server.write(data) => Ok(Some(written)),
+        () = expired => Err(UploadError::ServerStalled),
+        () = progress.server_timeout_changed.notified() => Ok(None),
+    }
 }
 
 /// [`Request::receive`] with `timeout client`, which what the client takes of
