@@ -349,8 +349,8 @@ impl Writer {
         // Where the headers and the data of this call began: C gives up all
         // of either on a fault (`h1_make_headers`, `h1_make_data`).
         let (mut headers_at, mut data_at) = (None, None);
-        while let Some(block) = message.pop_front() {
-            let last = ended && message.is_empty();
+        for (block, is_last) in message.drain() {
+            let last = ended && is_last;
             match block {
                 Block::Request(line) => {
                     out.reserve(HEAD_ROOM);

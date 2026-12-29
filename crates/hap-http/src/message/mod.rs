@@ -250,6 +250,14 @@ impl Message {
         block
     }
 
+    /// Takes all the blocks out in order, as [`Message::pop_front`] until the
+    /// message is empty does, each with whether none follows. Blocks which are
+    /// not asked for are dropped. The end of message goes with them.
+    pub fn drain(&mut self) -> impl Iterator<Item = (Block, bool)> + '_ {
+        self.eom = false;
+        self.store.drain()
+    }
+
     /// Makes room for `count` blocks to come.
     pub fn expect_blocks(&mut self, count: usize) {
         self.store.expect(count);

@@ -154,3 +154,32 @@ fn names_can_be_matched_in_part() {
     assert_eq!(first(NameMatch::Matching(&regex)), Some(b"2".to_vec()));
     assert_eq!(first(NameMatch::Prefix(b"one")), None);
 }
+
+#[test]
+fn draining_leaves_what_popping_does() {
+    let mut popped = Message::new(1000);
+    for name in [b"a", b"b", b"c"] {
+        popped.add_header(name, b"value", false).unwrap();
+    }
+    popped.push(Block::EndOfHeaders).unwrap();
+    popped.push_data(b"data", false);
+    // a removed block in the middle stays behind as a descriptor
+    let at = popped.find_header(b"b", None, true).unwrap();
+    popped.remove_header_value(&mut at.clone());
+    popped.set_eom();
+    let mut drained = popped.clone();
+
+    let mut blocks = Vec::new();
+    while let Some(block) = popped.pop_front() {
+        blocks.push((block, popped.is_empty()));
+    }
+    assert_eq!(drained.drain().collect::<Vec<_>>(), blocks);
+    assert_eq!(blocks.len(), 4);
+    assert!(!drained.eom() && !popped.eom());
+    assert_eq!(drained.positions(), popped.positions());
+    assert_eq!(
+        (drained.used(), drained.data_len()),
+        (popped.used(), popped.data_len())
+    );
+    assert_eq!(drained.push_data(&[b'x'; 2000], false), popped.push_data(&[b'x'; 2000], false));
+}

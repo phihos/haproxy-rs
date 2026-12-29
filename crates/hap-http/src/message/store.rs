@@ -379,6 +379,24 @@ impl Store {
         (Some(block), next)
     }
 
+    /// Takes all the blocks out in order, each with whether none follows. It
+    /// leaves what removing the first one until there is none would, without
+    /// the sums of each removal. Blocks which are not asked for go too.
+    pub fn drain(&mut self) -> impl Iterator<Item = (Block, bool)> + '_ {
+        (self.head, self.data, self.fragmented) = (0, 0, false);
+        (self.tail_addr, self.head_addr, self.end_addr) = (0, 0, 0);
+        let mut slots = self.slots.drain(..);
+        std::iter::from_fn(move || {
+            loop {
+                let slot = slots.next()?;
+                if let Some(block) = slot.block {
+                    // the last descriptor is always in use
+                    return Some((block, slots.len() == 0));
+                }
+            }
+        })
+    }
+
     /// Exchanges the contents of two descriptors.
     pub fn swap(&mut self, a: usize, b: usize) {
         self.slots.swap(a, b);
