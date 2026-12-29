@@ -1,0 +1,15 @@
+title = "The CPU cost of a log line"
+status = "ready"
+priority = 6
+depends_on = []
+touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/ring/", "crates/hap-core/src/"]
+subsystems = []
+upstream = ["src/log.c: sess_build_logline_orig(), process_send_log(), __send_log()", "src/ring.c", "src/sink.c"]
+vtc = []
+details = """
+Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure. A kept-alive request with a log line is the dearest HTTP/1 case: 1.14 to 1.26 times C's CPU, where one without is at 1.06 to 1.15 (performance.py, 29 December). In instructions (`icount.py BINARY keep|log ir 2000`): C 40280 and 48521, so 8.2k for the line; ours 52594 and 64748 (quick build), 12.2k.
+1. Say first where the 12.2k go (icount.py's output by function, both sides), and in time too: system calls per line, a wake of another task or thread, allocations.
+2. The largest first: what is formatted, copied or looked up more than once per line, fields made though the format does not have them, numbers and dates written through `fmt`, the date made anew within one second, the send.
+3. The same for `option httplog` in its variants, `log-format` with a dozen fields, tcplog, several `log` lines, a ring as target (`log ring@`), and stdout.
+Every byte of every line stays, its order and what is dropped when a target is full too. compare-logs has the comparisons; record-reference-samples those of log formats.
+"""

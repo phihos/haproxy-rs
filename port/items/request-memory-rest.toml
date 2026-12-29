@@ -2,7 +2,7 @@ title = "Memory of an active request, second part: one state for both directions
 status = "ready"
 priority = 7
 depends_on = ["request-memory", "idle-memory"]
-touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/session/", "crates/hap-net/src/"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/"]
 subsystems = []
 upstream = ["include/haproxy/stream-t.h: struct stream", "include/haproxy/stconn-t.h", "src/stream.c: process_stream()"]
 vtc = []
@@ -12,6 +12,5 @@ Read what request-memory and idle-memory say in docs/analysis/runtime-cost.md, a
 1. `phases::run` is 3944 bytes, of it `forward` 3520: the client's halves 136+120 (h1/front.rs), `Progress` 208 (four `Signal`s of 24 which could share one waker), `Parser` 152, `server` 144, the request's future 536 (of it `client.gone` 192), the response's 1360 (`send_available` 392 and `write_out` 288 of h1/front.rs; rules 128, forwarding 48, lane 32, a message 80; arguments held twice 60 to 90 in both).
 2. `Stream` 1416: `record` 240, `captured` 96, `server_conn` 80, `client` 64, `slot` 48, `cache` 48, `wakes` 40. What few requests need goes behind one box made on demand.
 3. `connect`: 13.6 kB where C has 9.2, though no server is there yet. Say what it holds (dhat_live.py).
-4. The idle connection: the wait's future 400, `Session` 328, `Connection` 200, the listener task's future 152, tokio's split 104 (owned halves of our own), `Ending` 72, small boxes 104.
 The largest first; steps which each build and pass. The order of polls and writes stays. Requests get no dearer: `icount.py keep`, `h2`, `h2up`, saturate.py at 40 and 400.
 """
