@@ -72,22 +72,16 @@ pub(crate) fn changes(shared: &Shared) -> Changes {
     })
 }
 
-/// Wakes all who wait.
+/// Wakes all who wait. Waking only queues a task: none of them looks here before this is done.
 fn tell() {
-    let woken: Vec<Waker> = STOPS.with_borrow_mut(|stops| {
+    STOPS.with_borrow_mut(|stops| {
         stops.changes = stops.changes.wrapping_add(1);
-        stops
-            .places
-            .iter()
-            .filter_map(|place| match place {
-                Place::Waiting(waker) => Some(waker.clone()),
-                Place::Free(_) => None,
-            })
-            .collect()
+        for place in &stops.places {
+            if let Place::Waiting(waker) = place {
+                waker.wake_by_ref();
+            }
+        }
     });
-    for waker in woken {
-        waker.wake();
-    }
 }
 
 #[derive(Clone, Copy)]
