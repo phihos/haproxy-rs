@@ -210,9 +210,10 @@ impl Field {
     }
 }
 
-/// A piece of the statistics as C builds it in a trash chunk of `size` bytes,
-/// always less than that: what does not fit is left out piece by piece
-/// (`chunk_appendf`, `chunk_strcat`), so the size says what goes missing.
+/// A piece of the statistics as C builds it in a trash chunk of `size` bytes:
+/// what does not fit is left out piece by piece (`chunk_appendf`,
+/// `chunk_strcat`, which keep a byte for a zero), so the size says what goes
+/// missing.
 pub(crate) struct Chunk {
     pub(crate) data: Vec<u8>,
     size: usize,
