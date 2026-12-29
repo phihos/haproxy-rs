@@ -471,11 +471,12 @@ mod tests {
         field.typed(&mut out);
         assert_eq!(out, b"\"a,b\" KNSV:str:a,b");
         out.clear();
-        field.json(&mut out);
+        field.json_tags(&mut out);
+        field.json_value(&mut out);
         assert_eq!(
             String::from_utf8_lossy(&out),
-            "\"tags\":{\"origin\":\"Key\",\"nature\":\"Name\",\"scope\":\"Service\"},\
-             \"value\":{\"type\":\"str\",\"value\":\"a,b\"}"
+            "\"tags\":{\"origin\":\"Key\",\"nature\":\"Name\",\"scope\":\"Service\"}\
+             ,\"value\":{\"type\":\"str\",\"value\":\"a,b\"}"
         );
     }
 
@@ -484,5 +485,23 @@ mod tests {
         assert_eq!(float(1.5), "1.5");
         assert_eq!(float(2.0), "2");
         assert_eq!(float(0.000001), "0.000001");
+    }
+
+    #[test]
+    fn a_chunk_leaves_out_what_does_not_fit() {
+        let mut chunk = Chunk::new(8);
+        assert!(chunk.append(b"abcd"));
+        // As much as the size would leave no room for the zero of C.
+        assert!(!chunk.append(b"efgh"));
+        assert!(chunk.append(b"efg"));
+        assert!(!chunk.append(b"h"));
+        assert_eq!(chunk.data, b"abcdefg");
+        // The encoded form may fill it up, or goes as a whole.
+        let mut chunk = Chunk::new(8);
+        chunk.encoded(b"abcd<");
+        assert_eq!(chunk.data, b"");
+        chunk.encoded(b"abcdefgh");
+        assert_eq!(chunk.data, b"abcdefgh");
+        assert!(!chunk.append(b"i"));
     }
 }

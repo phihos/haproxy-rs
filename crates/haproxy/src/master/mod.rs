@@ -467,8 +467,14 @@ impl Master {
                 asking: seen.number == asker,
             })
             .collect();
+        // The ends which C accepts on: of each worker's socket pair and of
+        // the one for reloads.
+        let pairs: Vec<RawFd> = (self.procs.borrow().iter())
+            .map(|p| p.ipc[usize::from(!p.is_worker())])
+            .filter(|&fd| fd >= 0)
+            .collect();
         self.debug_state()
-            .list(what, &self.listening.borrow(), &clients, out);
+            .list(what, &self.listening.borrow(), &pairs, &clients, out);
     }
 
     pub(super) fn connected(&self) -> u32 {

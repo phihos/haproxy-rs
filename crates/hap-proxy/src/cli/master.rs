@@ -210,8 +210,16 @@ impl Listed {
 
 impl State {
     /// Writes what `show sess`, `show sess all` or `show fd` say of the
-    /// master, whose listeners and clients these are.
-    pub fn list(&self, what: Listing, listening: &[i32], clients: &[Listed], out: &mut Vec<u8>) {
+    /// master, whose `-S` sockets, accepting socket pair ends and clients
+    /// these are.
+    pub fn list(
+        &self,
+        what: Listing,
+        listening: &[i32],
+        pairs: &[i32],
+        clients: &[Listed],
+        out: &mut Vec<u8>,
+    ) {
         let mut text = String::new();
         match what {
             Listing::Sessions => clients.iter().for_each(|client| client.line(&mut text)),
@@ -220,7 +228,7 @@ impl State {
                 Some(client) => self.full(client, &mut text),
                 None => text.push_str("Session not found.\n"),
             },
-            Listing::Descriptors => descriptors(listening, clients, &mut text),
+            Listing::Descriptors => descriptors(listening, pairs, clients, &mut text),
         }
         out.extend_from_slice(text.as_bytes());
     }
@@ -338,7 +346,32 @@ impl State {
 
 /// `show fd` of the master: its `-S` sockets and its clients. The socket
 /// pairs to its workers and to the program which follows are not listed.
-fn descriptors(listening: &[i32], clients: &[Listed], out: &mut String) {
+/// What a line of the master's `show fd` is about.
+#[derive(Clone, Copy)]
+enum Descriptor<'a> {
+    /// A `-S` socket.
+    Line,
+    /// An end of a socket pair.
+    Pair,
+    /// What wakes the loop, which in C is a pipe of each thread.
+    Waker,
+    Client(&'a Listed),
+}
+
+/// The descriptors which wake the loop: tokio's and the signals'. None where
+/// `/proc` cannot be read.
+fn wakers() -> impl Iterator<Item = i32> {
+    let entries = std::fs::read_dir("/proc/self/fd").into_iter().flatten();
+    entries.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let target = std::fs::read_link(entry.path()).ok()?;
+        let target = target.to_str()?;
+        let wakes = target == "anon_inode:[eventfd]" || target == "anon_inode:[signalfd]";
+        wakes.then(|| entry.file_name().to_str()?.parse().ok())?
+    })
+}
+
+fn descriptors(listening: &[i32], pairs: &[i32], clients: &[Listed], out: &mut String) {
     let start = |out: &mut String, fd: i32, handler: &str| {
         let _ = write!(
             out,
@@ -351,10 +384,19 @@ fn descriptors(listening: &[i32], clients: &[Listed], out: &mut String) {
         Address::V6(_) => "ipv6",
         _ => "unix",
     };
-    let mut lines: Vec<(i32, Option<&Listed>)> = listening.iter().map(|&fd| (fd, None)).collect();
-    lines.extend(clients.iter().map(|client| (client.fd, Some(client))));
+    let lines = listening.iter().map(|&fd| (fd, Descriptor::Line));
+    let pairs = pairs.iter().map(|&fd| (fd, Descriptor::Pair));
+    let clients = clients.iter().map(|c| (c.fd, Descriptor::Client(c)));
+    let wakers = wakers().map(|fd| (fd, Descriptor::Waker));
+    let mut lines: Vec<(i32, Descriptor<'_>)> =
+        lines.chain(pairs).chain(clients).chain(wakers).collect();
     lines.sort_by_key(|&(fd, _)| fd);
-    for (fd, client) in lines {
+    for (fd, what) in lines {
+        if let Descriptor::Waker = what {
+            start(out, fd, "poller_pipe_io_handler");
+            out.push('\n');
+            continue;
+        }
         let Some(ends) = socket_ends(fd) else {
             continue;
         };
@@ -363,12 +405,8 @@ fn descriptors(listening: &[i32], clients: &[Listed], out: &mut String) {
             "unix" => String::new(),
             _ => format!(" lport={}", ends.local.1),
         };
-        match client {
-            None => {
-                start(out, fd, "sock_accept_iocb");
-                let _ = writeln!(out, " l.st=RDY fe=MASTER fam={name}{port}");
-            }
-            Some(client) => {
+        match what {
+            Descriptor::Client(client) => {
                 start(out, fd, "sock_conn_iocb");
                 let remote = match ends.peer {
                     Some((_, port)) if name != "unix" => format!(" rport={port}"),
@@ -380,6 +418,14 @@ fn descriptors(listening: &[i32], clients: &[Listed], out: &mut String) {
                      ctx={:#x} xprt=RAW",
                     client.address
                 );
+            }
+            _ => {
+                start(out, fd, "sock_accept_iocb");
+                let state = match what {
+                    Descriptor::Line => "LIS",
+                    _ => "RDY",
+                };
+                let _ = writeln!(out, " l.st={state} fe=MASTER fam={name}{port}");
             }
         }
     }
