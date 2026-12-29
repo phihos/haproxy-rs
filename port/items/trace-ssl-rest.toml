@@ -1,0 +1,23 @@
+title = "trace ssl at the developer level, fetches of refused streams in the log, last points of the statistics"
+status = "ready"
+priority = 7
+depends_on = ["tls-handshake-last", "trace-services-last"]
+touches = ["crates/hap-net/", "crates/hap-proxy/src/trace/ssl.rs", "crates/hap-proxy/src/tls/", "crates/hap-proxy/src/log/", "crates/hap-sample/src/fetch/txn.rs", "crates/hap-proxy/src/cli/stats/", "crates/hap-proxy/src/services/stats/", "crates/haproxy/src/master/"]
+subsystems = []
+upstream = ["src/ssl_sock.c", "src/log.c", "src/stats-html.c, src/stats-json.c", "src/http_fetch.c 1707"]
+vtc = []
+details = """
+Split off trace-h1 and show-sess-streams, whose other points need files of h1, h2 and stream.
+- `trace ssl`, developer level: the lines of recv, send, shutw, close and io_cb (ssl_sock.c 7536, 7698, 7716-7897, 7938-8115, 8132-8258), which every TLS connection has in C; early data (6740, 6744, 6752, 7737, 8019, 6983,
+  flags 0x4000 and 0x8000; bind with allow-0rtt, `s_client -sess_out`, then `-sess_in -early_data`). They need an observer in hap-net's tls.rs which costs nothing when off. Counts which follow the pattern of reads: have the lines and their order, not their number.
+From log-steps-accept (scripts of compare-logs):
+- `fc_nb_streams` in the line of a refused HTTP/2 stream: 0 in C, 1 in ours (log/stream.rs, `Failed::mux`; `log_steps_accept.py` seed 1228).
+- `%ID` with a fetch in `unique-id-format` and `log-steps close`: h2 `-` against `0`, tcp a value against `-` (seeds 7058, 7172, 1317; the lines of C were not read).
+- `capture.res.ver` after `http-request return`: `HTTP/1.1` in C, `-` in ours (hap-sample/src/fetch/txn.rs `response_version`, http_fetch.c:1707; `every_fetch.py steps`).
+From stats-small-buffers (small_buffers.py, tasks.py of compare-cli):
+- `tasks.py BIN quic-closed`: 87 in C every time, 87 or 83 in ours: cli/stats/tasks.rs counts by `listener.connections`, a closing QUIC connection has its tasks in C until it is gone.
+- The first chunk of the statistics page with a small bufsize: at 4096 2884 bytes in C, 3325 in ours, and `[` alone first in JSON; the bytes of the body are alike (services/stats/mod.rs `dump`; perhaps the room for rules in the buffer of the head).
+- Not run: a POST of the page's form with a small buffer, `show stat resolvers`, `show fd` of a master after a reload. The caller of the master's `show fd` has cflg 0x00000300, 0x00040300 in C.
+Bounds: a trace source which is off costs one load at most: `icount.py keep` clear and TLS before and after, idle memory of TLS connections unchanged.
+Finish this area: no further item is planned for it.
+"""

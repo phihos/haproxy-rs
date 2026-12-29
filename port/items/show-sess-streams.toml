@@ -2,7 +2,7 @@ title = "show sess all: lines of the multiplexers, slow readers, byte counts"
 status = "ready"
 priority = 10
 depends_on = ["show-fd-rest", "show-sess-rest", "request-cost-last", "trace-h2"]
-touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/services/stats/"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/"]
 subsystems = []
 upstream = ["src/stream.c: strm_dump_to_buffer()", "src/mux_h2.c h2_show_sd(), src/mux_quic.c, src/mux_fcgi.c"]
 vtc = []
@@ -18,7 +18,4 @@ Left by show-fd-rest (show_fd.py and tasks.py of compare-cli; cli/engine/descrip
 Finish this area: no further item is planned for it.
 From stats-small-buffers (small_buffers.py, tasks.py of compare-cli):
 - `current_rule` of rules which are not Lua in the dump of a caught thread (stream.c 3981), only if noting it costs a rule nothing.
-- `tasks.py BIN quic-closed`: 87 in C every time, 87 or 83 in ours: cli/stats/tasks.rs counts by `listener.connections`, a closing QUIC connection has its tasks in C until it is gone.
-- The first chunk of the statistics page with a small bufsize: at 4096 2884 bytes in C, 3325 in ours, and `[` alone first in JSON; the bytes of the body are alike (services/stats/mod.rs `dump`; perhaps the room for rules in the buffer of the head).
-- Not run: a POST of the page's form with a small buffer, `show stat resolvers`, `show fd` of a master after a reload. The caller of the master's `show fd` has cflg 0x00000300, 0x00040300 in C.
 """
