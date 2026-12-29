@@ -262,3 +262,4 @@
 {"item": "tls-handshake-last", "refusals": {}, "lesson": "Compare growing memory with a small limit set (tune.ssl.cachesize 200): in minutes it tells a cache which fills from a leak."}
 {"item": "burst-latency", "refusals": {}, "lesson": "Prototypes behind environment switches settled four ideas in one build each: try before designing, and commit only what the clock confirms."}
 {"item": "trace-ssl-rest", "refusals": {}, "lesson": "Two worktrees with one CARGO_TARGET_DIR give the same binary twice without a word: compare the checksums before the figures."}
+{"item": "filters-tail", "refusals": {}, "lesson": "Look at streams and descriptors at rest after clients which leave in every way, for each filter: load tests of finished requests showed nothing."}

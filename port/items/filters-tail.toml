@@ -1,5 +1,5 @@
 title = "Filters: how often C sends, small responses, what was not compared"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["filters-last", "body-cuts"]
 touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/tcp/content.rs", "crates/hap-proxy/src/tcp/filtering.rs", "crates/hap-proxy/src/tcp/header.rs", "crates/hap-proxy/src/tcp/mod.rs", "crates/hap-proxy/src/tcp/pipe.rs", "crates/hap-proxy/src/tcp/prefetch.rs", "crates/hap-proxy/src/tcp/rules.rs", "crates/hap-proxy/src/tcp/service.rs", "crates/hap-proxy/src/tcp/stream.rs", "crates/hap-proxy/src/tcp/tests.rs", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/server/idle.rs"]
