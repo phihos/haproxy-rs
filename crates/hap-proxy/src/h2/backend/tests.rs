@@ -48,7 +48,7 @@ fn connection(max_reuse: i32) -> (Conn, Demux) {
 /// A stream whose whole request has gone out.
 fn request(conn: &mut Conn, sid: u32) {
     let stream = H2s::sent(conn.config.initial_window);
-    conn.streams.insert(sid, stream);
+    conn.streams.insert(sid, Box::new(stream));
     conn.max_id = sid;
     conn.open += 1;
     conn.attached += 1;

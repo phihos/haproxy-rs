@@ -3,6 +3,8 @@
 //! C: mux_h2.c: h2s_snd_fhdrs, h2s_snd_bhdrs, h2s_make_trailers,
 //! h2_fragment_headers
 
+use smallvec::SmallVec;
+
 use super::{FRAME_HEADER_SIZE, FrameHeader, flag, frame_type};
 use crate::chars::trim_lws;
 use crate::hpack::encode::Block as HeaderBlock;
@@ -130,7 +132,10 @@ fn start_block(room: Room) -> Result<HeaderBlock, Unsendable> {
     if room.capacity < FRAME_HEADER_SIZE {
         return Err(Unsendable::NoRoom);
     }
-    let mut block = HeaderBlock::new(vec![0; FRAME_HEADER_SIZE], room.capacity);
+    // Room for a usual head at once, instead of growing with each string.
+    let mut bytes = Vec::with_capacity(256.min(room.capacity));
+    bytes.resize(FRAME_HEADER_SIZE, 0);
+    let mut block = HeaderBlock::new(bytes, room.capacity);
     if room.table_size_update && !block.byte(0x20) {
         return Err(Unsendable::NoRoom);
     }
@@ -203,7 +208,8 @@ pub fn response_frames(
     max_headers: usize,
     room: Room,
 ) -> Result<Vec<u8>, Unsendable> {
-    let fields: Vec<_> = headers(msg, max_headers).collect::<Result<_, _>>()?;
+    // All of them are looked at before any is encoded.
+    let fields: SmallVec<[_; 16]> = headers(msg, max_headers).collect::<Result<_, _>>()?;
     let mut block = start_block(room)?;
     ok(block.status(status))?;
     for (name, value) in fields {

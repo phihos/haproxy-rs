@@ -32,7 +32,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::Owner;
 use crate::h1::{back_of_queue, read_lent};
 use crate::log;
-use crate::runtime::counters::h2;
+use crate::runtime::counters::{H2_COUNTERS, h2};
 use crate::runtime::{Shared, State};
 use crate::server::millis;
 use crate::session::{ClientMux, MuxFacts, Session};
@@ -760,10 +760,13 @@ fn bind_ping(shared: &Shared, session: &Session) -> Ping {
 
 /// Adds what the connection has counted to its frontend's statistics.
 fn flush_counts(shared: &Shared, frontend: usize, link: &Link) {
-    let counts = std::mem::take(&mut link.borrow_mut().counts);
-    if counts.iter().all(|&n| n == 0) {
+    // Looked at before it is taken out: most turns have counted nothing.
+    let mut conn = link.borrow_mut();
+    if conn.counts == [0; H2_COUNTERS] {
         return;
     }
+    let counts = std::mem::take(&mut conn.counts);
+    drop(conn);
     let mut counters = shared.states[frontend].front.lock();
     for (total, n) in counters.h2.iter_mut().zip(counts) {
         // A gauge goes below zero after `clear counters`, as C's does.

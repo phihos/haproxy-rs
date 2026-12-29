@@ -321,7 +321,7 @@ impl Handle {
         stream.flags.extended_connect = head.extended_connect;
         stream.flags.bodyless_response = head.bodyless_response();
         stream.upgrade = head.upgrade_protocol.to_vec();
-        conn.streams.insert(id, stream);
+        conn.streams.insert(id, Box::new(stream));
         conn.open += 1;
         state.reserved = state.reserved.saturating_sub(1);
         conn.max_id = id;

@@ -1306,7 +1306,7 @@ impl Demux {
             readable: Default::default(),
             writable: Default::default(),
         };
-        conn.streams.insert(sid, stream);
+        conn.streams.insert(sid, Box::new(stream));
         conn.open += 1;
         conn.count(h2::OPEN_STREAMS);
         conn.count(h2::STREAMS);

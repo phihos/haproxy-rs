@@ -71,6 +71,9 @@ def h2_client(p, n, q, batch=20):
     # :method GET, :scheme http and :path / of the static table, then :authority.
     block = bytes([0x82, 0x86, 0x84, 0x01, 0x01]) + b"a"
     s = socket.create_connection(("127.0.0.1", p))
+    # Without this the next request waits behind the window update until that is acknowledged: 40 ms a time where the
+    # proxy has nothing to say in between (`h2ret`).
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0))
     got, sid, data = 0, 1, b""
     while got < n:

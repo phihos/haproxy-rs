@@ -342,7 +342,8 @@ pub struct Conn {
     pub peer_frame_size: u32,
     /// The send window of the connection.
     pub window: i64,
-    pub streams: BTreeMap<u32, H2s>,
+    /// Boxed: the map moves its entries about as streams come and go.
+    pub streams: BTreeMap<u32, Box<H2s>>,
     /// Streams not closed yet.
     pub open: u32,
     /// Streams whose task has not finished (`nb_sc`).
@@ -568,6 +569,12 @@ impl Conn {
 
     /// Notes that `length` bytes are about to be added to the output.
     pub fn filling(&mut self, length: usize) {
+        // Room at once for what several streams are about to say, instead of growing by doubling. Not past what
+        // an idle connection keeps.
+        if self.out.capacity() == 0 {
+            self.out
+                .reserve(length.saturating_mul((self.attached as usize).clamp(1, 12)));
+        }
         if length <= self.tail_room() {
             self.tail = if self.pending() == 0 { 0 } else { self.tail } + length;
         } else {

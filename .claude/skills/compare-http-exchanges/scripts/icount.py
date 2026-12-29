@@ -9,7 +9,7 @@ instructions go.
 `ir` runs the proxy under callgrind, warms it up, zeroes the counts and dumps them after N requests (OUT keeps the
 dump): stable to 0.1% on a loaded machine. CONNS=1 (default) keeps one client connection, MAXC the `maxconn`
 (default 100; `SIM=yes VALGRIND=--LL=2097152,16,64` simulates a cache of 2 MB behind the first one; give 2000 with more than a few connections, or descriptors run short and idle server connections are
-closed), SIM=yes adds cache and branch misses. CLIENT=plain or CLIENT=tls (mode `keep` or `tcp`) makes the client of
+closed), SIM=yes adds cache and branch misses. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS over 1 20). BATCH: the streams at a time of the `h2` modes (default 1, with CONNS 20). CLIENT=plain or CLIENT=tls (mode `keep` or `tcp`) makes the client of
 the kept connection Python's (HEADERS=browser gives its requests those of a browser), for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
 import sys, os, subprocess, time, socket, signal, tempfile, glob, re, collections, shutil, random
 sys.dont_write_bytecode = True
@@ -102,7 +102,7 @@ def close_client(fe, n, conns=1):
 
 def drive(mode, fe, n, conns):
     if mode in ("close", "retclose", "closelog"): close_client(fe, n)
-    elif mode.startswith("h2") and mode != "h2up": h2_client(fe, n, mp.Queue(), 1 if conns == 1 else 20)
+    elif mode.startswith("h2") and mode != "h2up": h2_client(fe, n, mp.Queue(), int(os.environ.get("BATCH", 1 if conns == 1 else 20)))
     elif os.environ.get("CLIENT"): py_client(fe, n)
     else: keep_client(fe, n, conns)
 

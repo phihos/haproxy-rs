@@ -19,7 +19,7 @@ use super::super::demux::{Demux, Events, Parsing};
 use super::super::ping::{Expiry, Ping};
 use super::State;
 use crate::h1::back_of_queue;
-use crate::runtime::counters::h2;
+use crate::runtime::counters::{H2_COUNTERS, h2};
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
@@ -511,6 +511,10 @@ fn spawn(
 pub(super) fn flush_counts(shared: &Shared, link: &Link) {
     let (counts, backend) = {
         let mut conn = link.borrow_mut();
+        // Looked at before it is taken out: most turns have counted nothing.
+        if conn.counts == [0; H2_COUNTERS] {
+            return;
+        }
         let counts = std::mem::take(&mut conn.counts);
         let backend = conn.server.as_ref().map(|s| s.place.backend);
         (counts, backend)
@@ -518,9 +522,6 @@ pub(super) fn flush_counts(shared: &Shared, link: &Link) {
     let Some(backend) = backend else {
         return;
     };
-    if counts.iter().all(|&n| n == 0) {
-        return;
-    }
     let mut counters = shared.states[backend].back.lock();
     for (total, n) in counters.h2.iter_mut().zip(counts) {
         // A gauge goes below zero after `clear counters`, as C's does.
