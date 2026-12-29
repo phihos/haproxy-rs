@@ -498,8 +498,11 @@ says which functions and which callers the instructions are (`sum`). What it has
 - `--profile quick` is no base for instruction counts: its 16 codegen units inline differently from one build to the
   next, which moved a kept request by 5k (6%) both ways. Count with `release` builds of both (`strip -g` at most), and
   before that believe only the calls (`malloc`, `memcpy`).
-- Fewer allocations are not fewer instructions: copying each short header value in place cost more than the
-  allocations saved (`saturate.py` with `HEADERS=browser` says what a change of how headers are held is worth).
+- Fewer allocations are not fewer instructions. Holding the values of a parsed head in one shared copy was tried:
+  with a browser's headers 9 instead of 20 `malloc` a request, 75.6k instead of 73.9k instructions, the same CPU in
+  `saturate.py HEADERS=browser` and the same memory in `idle_memory.py active`. A `malloc` with its `free` is about
+  100 instructions, so count what else a new representation costs where texts are read (`Writer::write`,
+  `Store::remove`, the log's sizes) before building it.
 - `scripts/cases_heads_random.py` (`SEED=`, `CASES_N=300` in under two minutes) draws request and response heads
   with long and short parts, lists in `Connection` and rules which edit them; `scripts/bodies_load.py BINARY SECONDS`
   checks every byte of bodies which go through the message and its writer.

@@ -71,21 +71,21 @@ pub(super) fn parse(
     };
     // C's `max` is never more than the free room of the message, which the
     // caller's limit may be.
-    if headers_size(&tlr.head, input) > room.min(out.free()) {
+    if headers_size(&tlr.head) > room.min(out.free()) {
         if out.is_empty() && !held {
             Trailers::Invalid(tlr.ctx.captured)
         } else {
             // read it all again once there is room
             Trailers::NoRoom
         }
-    } else if add(ctx, input, &tlr.head.fields, out).is_some() {
+    } else if add(ctx, &tlr.head.fields, out).is_some() {
         Trailers::Added(len)
     } else {
         Trailers::Invalid(tlr.ctx.captured)
     }
 }
 
-fn add(ctx: &mut Context, buf: &[u8], fields: &[RawField], out: &mut Message) -> Option<()> {
+fn add(ctx: &mut Context, fields: &[RawField], out: &mut Message) -> Option<()> {
     // fields that change framing or routing
     const FORBIDDEN: [&[u8]; 8] = [
         b"host",
@@ -98,7 +98,7 @@ fn add(ctx: &mut Context, buf: &[u8], fields: &[RawField], out: &mut Message) ->
         b"transfer-encoding",
     ];
     for field in fields {
-        let (name, value) = (field.name(buf), &buf[field.value.clone()]);
+        let name = &field.name;
         for &c in name.iter() {
             if !is_token(c) || (c == b'_' && ctx.harden(Hardening::REJ_USCORE_TLR_NAM)) {
                 return None;
@@ -107,7 +107,7 @@ fn add(ctx: &mut Context, buf: &[u8], fields: &[RawField], out: &mut Message) ->
         if FORBIDDEN.iter().any(|f| name.eq_ignore_ascii_case(f)) {
             return None;
         }
-        for &c in value {
+        for &c in field.value.iter() {
             let control = (c < 0x20 && c != b'\t') || c == 0x7f;
             // C does not even note a control character when the check is off
             let refused = control
@@ -127,14 +127,14 @@ fn add(ctx: &mut Context, buf: &[u8], fields: &[RawField], out: &mut Message) ->
             continue;
         }
         if ctx.options.hardening.has(Hardening::DEL_UNREG_TLR)
-            && matches!(name, [b'x' | b'X', b'-', ..])
+            && matches!(name.as_slice(), [b'x' | b'X', b'-', ..])
             && ctx.harden(Hardening::DEL_UNREG_TLR)
         {
             continue;
         }
         out.push(Block::Trailer(Field {
             name: Text::lowercased(name),
-            value: trim_lws(value).into(),
+            value: trim_lws(&field.value).into(),
         }))
         .ok()?;
     }

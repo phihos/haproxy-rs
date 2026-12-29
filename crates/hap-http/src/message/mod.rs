@@ -10,7 +10,6 @@ mod store;
 mod text;
 
 pub use headers::{HeaderPos, NameMatch};
-pub(crate) use text::Kept;
 pub use text::Text;
 
 use crate::method::Method;
@@ -122,7 +121,6 @@ pub enum Block {
 }
 
 impl Block {
-    #[inline]
     fn payload_len(&self) -> usize {
         match self {
             Block::Request(l) => START_LINE_SIZE + l.name.len() + l.uri.len() + l.version.len(),
@@ -134,7 +132,6 @@ impl Block {
     }
 
     /// What the block costs in the message.
-    #[inline]
     pub fn size(&self) -> usize {
         BLOCK_OVERHEAD + self.payload_len()
     }

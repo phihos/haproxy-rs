@@ -317,7 +317,7 @@ impl Message {
             return false;
         };
         if let Some(Block::Header(f)) = self.store.get_mut(block) {
-            f.value.remove(start..start + len + 1);
+            f.value.drain(start..start + len + 1);
         }
         *pos = HeaderPos::at(block, start..start);
         true

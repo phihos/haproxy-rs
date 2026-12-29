@@ -1,11 +1,11 @@
 //! A whole response written out by hand, as error files hold them.
 //! C: http_htx.c: http_str_to_htx
 
-use super::convert;
 use super::head::Head;
 use super::options::Options;
 use super::scan::{Context, Cursor, Scanned, scan};
 use super::state::{MsgFlags, State};
+use crate::message::Text;
 use crate::message::{BUFFER_HEADER_SIZE, Block, Field, LineFlags, Message, StatusLine};
 
 /// Converts `raw`, status line to the last body byte, into a message of at most
@@ -112,11 +112,12 @@ pub fn parse_raw_response(
         reason: buf[head.line.third.clone()].into(),
     }))
     .map_err(no_room)?;
-    let kept = convert::keep(&head, &buf);
-    for field in &head.fields {
-        let (name, value) = field.texts(&kept);
-        msg.push(Block::Header(Field { name, value }))
-            .map_err(no_room)?;
+    for field in head.fields {
+        msg.push(Block::Header(Field {
+            name: Text::lowercased(&field.name),
+            value: field.value,
+        }))
+        .map_err(no_room)?;
     }
     msg.push(Block::EndOfHeaders).map_err(no_room)?;
 
