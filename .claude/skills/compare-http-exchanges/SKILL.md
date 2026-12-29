@@ -1017,3 +1017,13 @@ and with `idle-ping`: 20 cases, 15 s.
    `select!` takes 96 to 120 bytes, also where its guard is false: one timer for the earliest of several deadlines.
 3. Under load `arena_chunks.py PID` tells what is held. Slow readers looked like 4.7 kB of parsed data a connection in
    massif and was in truth one buffer a connection, as in C; the difference to C was the future of the request.
+
+- Kinds of `idle_memory.py` for a connection which waits: `h1-new`, `h1-part` (half a head, which holds what a request needs and a read
+  buffer), `h1` and `h1-100`. A change for the fresh one must not be measured on it alone.
+- `dhat_live.py`'s threshold keeps the system's certificates too (2.3 blocks a connection with 500): take the sites with about one block.
+- `typesize.py`: an `async move` block is named `{async block@path:line:column: line:column}`, pass `mod.rs:874`. The output needs the
+  crate compiled anew (`touch` its lib.rs), more than two minutes: run it in the background. A local which lives across an `.await`
+  and can be asked for again (a proxy's timeouts, references into the connection) costs as much as one which cannot.
+- `icount.py sum A N diff B` needs symbols: keep an unstripped copy of the build from before as well. A change in `h1` alone moves `h2`
+  by some hundred instructions, by what the compiler inlines.
+- Behaviour of idle connections: `softstop_clients.py REF OURS` (compare-master-worker; only its `spread` cases may differ).

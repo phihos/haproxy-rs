@@ -62,10 +62,14 @@ pub struct Front {
 
 /// The `h1s` of `slot`: every request has one from its first byte on, so the empty one made here
 /// is never used.
+#[inline]
 fn h1s_of(slot: &mut Option<Box<H1s>>) -> &mut H1s {
-    slot.get_or_insert_with(|| {
-        H1s::take(Parser::request(Options::default()), Message::new(0), None)
-    })
+    slot.get_or_insert_with(no_h1s)
+}
+
+#[cold]
+fn no_h1s() -> Box<H1s> {
+    H1s::take(Parser::request(Options::default()), Message::new(0), None)
 }
 
 impl Front {

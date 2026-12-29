@@ -195,6 +195,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     }
 
     /// [`Reader::fill_now`] for a future written by hand.
+    #[inline]
     pub(crate) fn poll_fill_now(
         &mut self,
         context: &mut Context<'_>,
@@ -279,6 +280,7 @@ pub(crate) async fn read_lent<R: AsyncRead + Unpin>(
     poll_fn(|context| poll_read_lent(context, io, buffer, room, size)).await
 }
 
+#[inline]
 fn poll_read_lent<R: AsyncRead + Unpin>(
     context: &mut Context<'_>,
     io: &mut R,
