@@ -6,6 +6,9 @@
 `held`: all connections ask for 1 MB and read nothing. `timeout`: after `timeout client` (2 s; C's HTTP/2 mux keeps
 such a stream). `reset`, `close`: the clients go. Then 15 seconds of one client doing each. Run the reference and
 ours side by side and compare the growth over `idle`.
+
+`DHAT=FILE` runs the proxy under dhat, holds the connections once and ends: `dhat_live.py FILE CONNECTIONS`
+says what each holds (500 are enough).
 """
 import os
 import resource
@@ -52,10 +55,18 @@ def main():
     origin = None
     if os.environ.get("PROXY"):
         origin, kept, text = behind(port, bind)
+    if os.environ.get("DHAT"):
+        # Held long enough to be looked at under valgrind.
+        text = text.replace(" 2s\n", " 60s\n")
     with tempfile.NamedTemporaryFile("w", suffix=".cfg") as f:
-        f.write("global\n  nbthread 2\n  maxconn %d\n" % (2 * count + 100) + text)
+        # Without `chroot /` dhat cannot write its file at the end.
+        chroot = "  chroot /\n" if os.environ.get("DHAT") else ""
+        f.write("global\n" + chroot + "  nbthread 2\n  maxconn %d\n" % (2 * count + 100) + text)
         f.flush()
-        proc = subprocess.Popen([binary, "-db", "-q", "-f", f.name])
+        under = []
+        if dhat := os.environ.get("DHAT"):
+            under = ["valgrind", "--tool=dhat", "--num-callers=40", "--dhat-out-file=" + os.path.abspath(dhat)]
+        proc = subprocess.Popen(under + [binary, "-db", "-q", "-f", f.name])
 
         def ask():
             s = socket.socket()
@@ -76,6 +87,18 @@ def main():
 
         try:
             time.sleep(0.5)
+            if under:
+                # Under valgrind the start takes long.
+                for _ in range(1000):
+                    with socket.socket() as probe:
+                        if probe.connect_ex(("127.0.0.1", port)) == 0:
+                            break
+                    time.sleep(0.1)
+                held = [ask() for _ in range(count)]
+                time.sleep(8)
+                proc.terminate()
+                proc.wait()
+                return
             report("idle")
             for how, end in (("reset", reset), ("close", socket.socket.close)):
                 held = [ask() for _ in range(count)]
