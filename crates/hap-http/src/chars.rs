@@ -1,10 +1,25 @@
 //! Character classes of HTTP.
 //! C: http.c: http_char_classes, http-t.h: HTTP_IS_*
 
+/// Which bytes are a `tchar`: every byte of every header name is looked up
+/// (C: `http_char_classes`).
+const TOKEN: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut c = 0u8;
+    loop {
+        table[c as usize] = matches!(c, b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9'
+            | b'A'..=b'Z' | b'^'..=b'z' | b'|' | b'~');
+        if c == u8::MAX {
+            break table;
+        }
+        c += 1;
+    }
+};
+
 /// `tchar` of RFC 9110. Note that `{` and `}` are not part of it, `|` and `~` are.
+#[inline]
 pub fn is_token(c: u8) -> bool {
-    matches!(c, b'!' | b'#'..=b'\'' | b'*' | b'+' | b'-' | b'.' | b'0'..=b'9'
-        | b'A'..=b'Z' | b'^'..=b'z' | b'|' | b'~')
+    TOKEN[usize::from(c)]
 }
 
 /// Space or horizontal tab.
