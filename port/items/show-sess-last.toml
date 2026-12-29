@@ -1,0 +1,18 @@
+title = "show sess and show fd, the last lines: FastCGI filters, byte counts behind TLS, message lengths, random cases of the multiplexers"
+status = "ready"
+priority = 13
+depends_on = ["show-sess-muxes", "stream-memory"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/quic/shown.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-net/src/"]
+subsystems = []
+upstream = ["src/stream.c: strm_dump_to_buffer()", "src/mux_h1.c: h1_dump_h1c_info(), h1_dump_h1s_info()", "src/mux_fcgi.c", "src/cli.c: cli_io_handler_show_fd()"]
+vtc = []
+details = """
+Left by show-sess-muxes. Scripts of compare-cli: mux_sessions.py, sessions.py, show_fd.py. A request must not pay for any of it (0.1%, `icount.py keep`, release builds): what costs more is reported with its price and goes to docs/DEVIATIONS.md.
+1. FastCGI streams (`fcgi`, `h2fcgi`): C has `filters={... "FCGI filter" [n]}` and other `f=`, `an=` of `req`. `.send_cnt` and `.evts=` of `fconn` are always empty in ours.
+2. Chunked upload of an HTTP/2 client to an HTTP/1 server (`h2upload`): `h1s.flg=0x24010 MSG_CHUNK_SIZE`, `in=50` in C, `0x14010 MSG_DATA`, 47 in ours.
+3. `show fd`: a QUIC client has one line more in ours (`back=0 ... fe=fe xprt=SSL`); `.subs` of the TLS layer to an HTTP/2 server is 0x0 (`alpn`); `sd.kop=10` against 0 (`body`).
+4. Byte counts of TLS clients, answers of applets, inspection behind accept-proxy: plaintext bytes and the length of the PROXY header, which nothing keeps.
+5. tcp: `req f=` 0x848000 in C, 0x848101 in ours.
+6. `cpu=`, and the order of `clicls` and `srvcls`, which follow the passes of process_stream (stream.c 2141 to 2189): not reproduced.
+7. Not compared: `.glitches` of HTTP/1 server connections; streams which were reset, failed or are tunnels; GOAWAY; buffers which are not empty; several streams of a connection. Make random cases of these for mux_sessions.py.
+"""
