@@ -126,3 +126,8 @@ ended by the server, as no script had one: list the ways an exchange can end and
 29 December, after filters-last, show-fd-rest, quic-download, tls-more-groups, body-cuts, log-steps-accept and trace-services-rest: 60 to 180 minutes an item, one merge refused (a conflict). Builds took 5 to 45 minutes of each, half of the
 figures for copies were an artefact of callgrind (a figure which contradicts the clock is checked before it is planned with). The sample of the running proxy found in one run what no scripted case had: a client without an end after an
 interim response. A case of it which differs is run three more times, then cut down to one server and one request before it is handed on: that took ten minutes and gave the line.
+
+29 December, after trace-services-last, cold-code, h2-cost, stats-small-buffers, handshake-order and request-futures: 50 to 130 minutes an item, nothing refused, builds 20 to 30%; 38 items done for 26 new ones in a day. Two of three performance items
+named a cause which was wrong (rare code in the cache, allocations): the implementer who counted it first lost an hour, the one who built first lost two. So the first point of a performance item is to show the cause with a figure, and one that is not shown
+ends the item early. A gap is looked for with another shape of load before it is called closed: connections which send in step showed a latency 1.6 times C's which spread out ones had hidden.
+A comparison script which tidies what it prints (joined chunks) had a sound answer look malformed: look at the raw bytes before planning, and let the script print what it cannot tidy as it came.
