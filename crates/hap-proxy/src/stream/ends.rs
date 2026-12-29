@@ -21,6 +21,8 @@ pub(crate) struct Ends {
     server_mux: TermLog,
     /// The server connection was never there (`SC`), but C shows its `F7`.
     refused: bool,
+    /// A connection given up before it was established, whose close C shows.
+    abandoned: bool,
     /// The connection whose events C has the other way round: the one which
     /// was told of the other side's close before it read its own.
     swapped: Option<bool>,
@@ -230,7 +232,12 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     let server_reset = server_socket.has(event::RCV_ERR);
     let timeout = matches!(cause, b'c' | b's');
     // A connection which other streams share stays.
-    let shared = server.is_some_and(|c| matches!(c.mux, ServerMux::H2(..) | ServerMux::Quic(..)));
+    let shared = server.is_some_and(|c| {
+        matches!(
+            c.mux,
+            ServerMux::H2(..) | ServerMux::Quic(..) | ServerMux::Fcgi(..)
+        )
+    });
     let (glitched, answered) = stream.server_glitched;
     // In error for its glitches, with a receive error of the mux's own.
     let failed = connected && glitched == Glitched::Fails;
@@ -376,7 +383,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         if let Some(h2) = early {
             shared_server_end(&mut ends, h2, false);
         }
-        if timeout && !unreached {
+        if timeout && !unreached && state != b'Q' {
             ends.stream
                 .report(Place::Stream, cause == b's', event::TIMEOUT);
         }
@@ -525,7 +532,10 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         !outline.multiplexed
     } else {
         // The connection of a multiplexed stream outlives it.
-        outline.closes && cause != b'c' && !outline.multiplexed && !refused_request
+        // Nothing keeps a connection whose client has ended and which only
+        // has an error to take.
+        let done = eos && outline.termination != *b"--";
+        (outline.closes || done) && cause != b'c' && !outline.multiplexed && !refused_request
     };
     if closes {
         if !outline.tcp && outline.upgraded.is_none() {
@@ -543,6 +553,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     } else {
         killed
     };
+    ends.abandoned = kills && server_probe.is_none() && cause == b'C' && state == b'C';
     ends.stream = ends.attempts.then(ends.stream);
     if let Some(probe) = &server_probe
         && kills
@@ -685,6 +696,11 @@ pub(super) fn places(stream: &Stream<'_>) -> [Option<TermLog>; 7] {
         _ if ends.refused => {
             let mut log = TermLog::default();
             log.report(Place::Fd, true, event::CONNECT_ERR);
+            Some(log)
+        }
+        _ if ends.abandoned => {
+            let mut log = TermLog::default();
+            log.report(Place::Fd, true, event::SHUTW);
             Some(log)
         }
         None if server.is_some() => Some(TermLog::default()),
