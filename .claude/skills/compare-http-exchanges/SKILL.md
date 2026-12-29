@@ -165,6 +165,8 @@ What the reference does, where guessing goes wrong:
   end; the reference agrees with itself on all of it).
 - C reads 16337 bytes into an empty buffer and what is free into one with something in it: a frame of 16000 bytes
   behind a head is cut in two, and a stream which is gone answers each part.
+- A comparison case of `cases_h2_random.py` is repeated alone with its name as argument (`h2frames.py cases_h2_random.py r352`,
+  same `SEED` and `N`); `SHOW=1` runs the reference only, whatever `OURS` says.
 - A client which takes nothing gets RST_STREAM CANCEL after `timeout client`, `cL--` with the response all in.
 - `reject` rules send RST ENHANCE_YOUR_CALM and GOAWAY; `silent-drop` keeps the connection, mute.
 - Trailers are decoded only once the stream has taken the data before them.
