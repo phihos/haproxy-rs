@@ -995,3 +995,12 @@ between two runs of one binary: compare two runs of C first.
 
 **HTTP/2 clients which send nothing**: `scripts/h2_silent.py <ref> <ours>` tells when each side closes, by the kind of handshake (TLS, PROXY header, none)
 and with `idle-ping`: 20 cases, 15 s.
+## Where the memory of a connection goes
+
+1. `DHAT=FILE idle_memory.py target/debug/haproxy h1 500`, then `dhat_live.py FILE 520 500`: every block a connection holds,
+   with its size and allocating line. The debug build has the lines; its futures are a little larger than a release's.
+2. `typesize.py` for what a future holds. An `async fn` keeps its arguments beside the locals it moves them to: where
+   every connection holds the future, write `fn -> impl Future { async move }`. Each `at()`, `Sleep` or `Notified` in a
+   `select!` takes 96 to 120 bytes, also where its guard is false: one timer for the earliest of several deadlines.
+3. Under load `arena_chunks.py PID` tells what is held. Slow readers looked like 4.7 kB of parsed data a connection in
+   massif and was in truth one buffer a connection, as in C; the difference to C was the future of the request.
