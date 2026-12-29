@@ -50,6 +50,9 @@ python3 -B .claude/skills/compare-logs/scripts/log_headers.py $R target/debug/ha
   still reach the old address in the reference (almost half of them with client and proxy on one CPU, `taskset -c 0`;
   none of 2,000 for `set weight` or `disable server`). Make a second CLI round trip before the message. A comparison
   which differs from run to run only under load: run the reference against itself, both pinned to one CPU each.
+- Over TCP the moment a ring server's connection delivers is chance. `log_backend.py` compares what each server has had
+  at the end, not after each message; what a small ring (`log-bufsize 250`) drops still goes by timing, in the reference
+  against itself too.
 - UDP receivers in one Python thread lose datagrams under load: compare line counts only at a few hundred requests.
 
 ## What a line says depends on what exists when it is built

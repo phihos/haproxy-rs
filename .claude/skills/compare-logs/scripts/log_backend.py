@@ -13,6 +13,16 @@ def unframed(data):
     n,_,rest=data.partition(b" ")
     return rest if n.isdigit() and int(n)==len(rest) else data.rstrip(b"\n")
 
+def messages_of(data, counted):
+    """The messages of one server's stream."""
+    if not counted: return data.split(b"\n")[:-1]
+    out=[]
+    while b" " in data:
+        n,_,data=data.partition(b" ")
+        if not n.isdigit(): return out+[n+b" "+data]
+        out.append(data[:int(n)]); data=data[int(n):]
+    return out
+
 def gen_cfg(r,d,transport,ports,spare):
     algo=r.choice(["roundrobin","sticky","log-hash","random",None,"roundrobin","log-hash","sticky"])
     lines=["mode log"]
@@ -53,6 +63,7 @@ def run(binary,seed,tag,transport):
          f"backend be\n    "+"\n    ".join(lines)+"\n    timeout connect 1s\n    timeout server 5s\n")
     p=Proxy(binary,cfg,d)
     res=[]
+    streams=collections.defaultdict(bytes)
     if not ready(d+"/s.sock"):
         p.kill(); return [b"\n".join(re.sub(rb"\(\d+\)",b"",l) for l in open(d+"/h.err","rb").read().replace(d.encode(),b"D").split(b"\n") if b"NOTICE" not in l)],algo
     conns={}; buffers=collections.defaultdict(bytes)
@@ -65,13 +76,13 @@ def run(binary,seed,tag,transport):
             if not ready_: return got
             for s in ready_:
                 if kind==socket.SOCK_DGRAM:
-                    got.append((socks.index(s),mask(s.recv(70000))))
+                    got.append((socks.index(s),s.recv(70000)))
                 elif s in socks:
                     c,_=s.accept(); conns[c]=socks.index(s)
                 else:
                     b=s.recv(70000)
                     if not b: s.close(); buffers.pop(s,None); del conns[s]; continue
-                    got.append((conns[s],mask(b)))
+                    got.append((conns[s],b))
             if got: end=min(end,time.time()+0.004)
     if kind==socket.SOCK_STREAM: poll(0.3)
     u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
@@ -94,9 +105,21 @@ def run(binary,seed,tag,transport):
         m=" ".join(r.choice(words) for _ in range(r.randrange(1,6))).encode()
         u.sendto(b"<13>Jan  1 00:00:00 h t: "+m+r.choice([b"",b"",b"\n"]),("127.0.0.1",hp))
         got=poll(0.15 if kind==socket.SOCK_DGRAM else 0.25)
+        if kind==socket.SOCK_STREAM:
+            # When a connection delivers is chance: what each server has had is compared at the end.
+            for to,b in got: streams[to]+=b
+            res.append((step,m))
+            continue
         # the framing is the server's, which chance decides here
         if algo in ("random",None): got=[("any",unframed(g[1])) for g in got]
+        # only now: the octet count is that of the unmasked message
+        got=[(to,mask(b)) for to,b in got]
         res.append((step,m,got))
+    if kind==socket.SOCK_STREAM:
+        for to,b in poll(1.5): streams[to]+=b
+        had={to:[mask(x) for x in messages_of(b,any(l.startswith(f"server s{to} ") and "octet-count" in l for l in lines))] for to,b in streams.items()}
+        if algo in ("random",None): had={"any":sorted(x for v in had.values() for x in v)}
+        res.append(("delivered",sorted(had.items())))
     for cmd in ["show info","show events","show stat be"]:
         out=cli(d+"/s.sock",cmd)
         if cmd=="show info": out=b"\n".join(l for l in out.split(b"\n") if l.startswith(b"DroppedLogs"))
@@ -118,10 +141,11 @@ if __name__=="__main__":
     while True:
         t=transports[seed%len(transports)]
         a,algo=run(ref,seed,f"a{seed}",t); b,_=run(ours,seed,f"b{seed}",t)
-        messages=[x for x in a if len(x)==3]
+        messages=[x for x in a if len(x)==3 or isinstance(x[0],int)]
+        had=[x[2] for x in messages if len(x)==3]+[v for x in a if x[0]=="delivered" for _,v in x[1]]
         # The point: a server of the reference got a message.
-        sample.add(seed, any(x[2] for x in messages), a!=b)
-        count[(t,algo,"sent")]+=len(messages); count[(t,algo,"arrived")]+=sum(1 for x in messages if x[2])
+        sample.add(seed, any(had), a!=b)
+        count[(t,algo,"sent")]+=len(messages); count[(t,algo,"arrived")]+=sum(len(v) if t=="tcp" else bool(v) for v in had)
         if a!=b:
             bad+=1
             print("seed",seed,t,algo,"DIFFERS")
