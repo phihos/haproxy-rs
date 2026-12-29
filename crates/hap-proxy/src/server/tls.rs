@@ -810,7 +810,8 @@ impl Attempt {
         if crate::trace::armed(ssl::SOURCE) {
             let name = self.shared.proxies[self.backend].name.clone();
             let id = std::ptr::from_ref(transport).addr();
-            transport.watch_tls(ssl::watch(self.shared.clone(), true, name, id, false));
+            let watch = ssl::watch(self.shared.clone(), true, name, id, ssl::READY, false);
+            transport.watch_tls(watch);
         }
         let resumed = transport
             .tls()

@@ -39,6 +39,9 @@ pub(crate) mod event {
 pub(crate) const HANDSHAKING: u32 = 0x0880_0300;
 pub(crate) const BROKEN: u32 = 0x0884_0300;
 pub(crate) const ERRED: u32 = 0x0010_0000;
+/// Early data is looked for, and has arrived.
+pub(crate) const EARLY_HANDSHAKE: u32 = 0x0000_4000;
+pub(crate) const EARLY_DATA: u32 = 0x0000_8000;
 
 /// The connection's flags once its handshake is over, and what the peer's end
 /// and ours add.
@@ -59,9 +62,9 @@ pub(crate) fn watch(
     back: bool,
     frontend: Vec<u8>,
     id: usize,
+    mut flags: u32,
     mut in_turn: bool,
 ) -> Watch {
-    let mut flags = READY;
     // C's I/O callback runs for who has subscribed: after a read which wanted
     // more than there was.
     let mut subscribed = false;
@@ -87,7 +90,10 @@ pub(crate) fn watch(
                 error: None,
                 detail: Detail::None,
             };
-            let reads = matches!(step, Step::Read { .. } | Step::Empty | Step::Woken);
+            let reads = matches!(
+                step,
+                Step::Read { .. } | Step::EarlyRead(_) | Step::Empty | Step::Woken
+            );
             if in_turn && !reads {
                 turn(&shared, conn, true);
                 in_turn = false;

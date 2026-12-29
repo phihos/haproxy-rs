@@ -524,11 +524,18 @@ pub async fn accept(
     let mut transcript = Transcript::default();
     let traced = shared.logs.trace.on(trace::SOURCE);
     let id = std::ptr::from_ref(transport).addr();
+    // A line with `allow-0rtt` has C look for early data first.
+    let looks_for_early = shared.proxies[session.frontend].binds[bind].tls.early_data;
+    let flag = if looks_for_early {
+        trace::EARLY_HANDSHAKE
+    } else {
+        0
+    };
     let during = trace::Conn {
         back: false,
         frontend: &shared.proxies[session.frontend].name,
         id,
-        flags: trace::HANDSHAKING,
+        flags: trace::HANDSHAKING | flag,
         error: None,
         detail: Detail::None,
     };
@@ -536,7 +543,7 @@ pub async fn accept(
         let function = Some("ssl_sock_init");
         for (at, flags, message) in [
             ("src/ssl_sock.c:6443", 0, "entering"),
-            ("src/ssl_sock.c:6576", 0x0880_0000, "leaving"),
+            ("src/ssl_sock.c:6576", 0x0880_0000 | flag, "leaving"),
         ] {
             let conn = trace::Conn { flags, ..during };
             trace::step(shared, conn, (event::NEW, at), function, message);
@@ -680,28 +687,41 @@ pub async fn accept(
         let data = session.tls.clone().unwrap_or_default();
         let subject = subject(data.own.as_ref());
         let of = session_of(&data, subject.as_deref());
-        let during = trace::Conn {
+        let mut during = trace::Conn {
             detail: Detail::Session(&of),
             ..during
         };
-        // The answer has gone out, and C waits for the client's last words.
         let function = Some("ssl_sock_handshake");
-        let at = (event::HANDSHAKE, "src/ssl_sock.c:6888");
-        let waited = trace::Session { alpn: b"", ..of };
-        let before = trace::Conn {
-            detail: Detail::Session(&waited),
-            ..during
-        };
-        let message = "Want read (post SSL_do_handshake)";
-        trace::step(shared, before, at, function, message);
-        trace::turn(shared, during, true);
-        trace::turn(shared, during, false);
-        let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
-        let entered = trace::Conn {
-            detail: Detail::None,
-            ..during
-        };
-        trace::step(shared, entered, at, function, "entering");
+        if looks_for_early {
+            if session.early.is_some() {
+                let at = (event::HANDSHAKE, "src/ssl_sock.c:6744");
+                trace::step(shared, during, at, function, "Early data read");
+                during.flags |= trace::EARLY_DATA;
+            }
+            during.flags &= !trace::EARLY_HANDSHAKE;
+            let at = (event::HANDSHAKE, "src/ssl_sock.c:6752");
+            trace::step(shared, during, at, None, "Read early data finish");
+        }
+        // Without early data, which comes with the client's last words here,
+        // the answer has gone out and C waits for them.
+        if session.early.is_none() {
+            let at = (event::HANDSHAKE, "src/ssl_sock.c:6888");
+            let waited = trace::Session { alpn: b"", ..of };
+            let before = trace::Conn {
+                detail: Detail::Session(&waited),
+                ..during
+            };
+            let message = "Want read (post SSL_do_handshake)";
+            trace::step(shared, before, at, function, message);
+            trace::turn(shared, during, true);
+            trace::turn(shared, during, false);
+            let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
+            let entered = trace::Conn {
+                detail: Detail::None,
+                ..during
+            };
+            trace::step(shared, entered, at, function, "entering");
+        }
         let at = (event::HANDSHAKE, "src/ssl_sock.c:6972");
         trace::step(shared, during, at, None, "Successful SSL_do_handshake");
         let at = (event::HANDSHAKE, "src/ssl_sock.c:7007");
@@ -709,7 +729,13 @@ pub async fn accept(
     }
     if crate::trace::armed(trace::SOURCE) {
         let name = shared.proxies[frontend].name.clone();
-        transport.watch_tls(trace::watch(shared.clone(), false, name, id, traced));
+        let early = if session.early.is_some() {
+            trace::EARLY_DATA
+        } else {
+            0
+        };
+        let flags = trace::READY | early;
+        transport.watch_tls(trace::watch(shared.clone(), false, name, id, flags, traced));
     }
     Ok(())
 }
