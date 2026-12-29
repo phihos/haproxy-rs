@@ -1,5 +1,5 @@
 title = "Why the same instructions take longer: code and data placement"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = []
 touches = ["scripts/release/", "crates/haproxy/src/main.rs", "Cargo.toml", ".cargo/"]
