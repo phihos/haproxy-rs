@@ -534,6 +534,10 @@ says which functions and which callers the instructions are (`sum`). What it has
   An object made before an `await` and then moved into another future is held twice too: hand that future a closure which
   makes it (`Stream::run_made`). A large future needed for each request and not between them keeps its box per thread
   (`session/recycled.rs`): freeing and allocating 14 kB per request cost 3.5% more instructions.
+- The build of main to count against: `git archive main | tar -x -C DIR`, then `cargo build --release` there with
+  `CARGO_TARGET_DIR` set to yours. Path packages get the same file names as yours, so `touch` all `.rs` files before
+  each of the two builds, or cargo calls the second one fresh and you copy the first binary twice (`cmp` them). Both in
+  one background command took 16 minutes.
 - `--profile quick` is no base for instruction counts: its 16 codegen units inline differently from one build to the
   next, which moved a kept request by 5k (6%) both ways. Count with `release` builds of both (`strip -g` at most), and
   before that believe only the calls (`malloc`, `memcpy`).
