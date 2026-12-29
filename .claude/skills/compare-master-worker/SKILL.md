@@ -45,8 +45,11 @@ which looks without accepting must notice it, or one thread spins and the watchd
 ## When does the old process end
 
 `scripts/softstop_clients.py <reference haproxy> <ours>` shows what HTTP/1, HTTP/2, TCP and TLS clients see around
-`SIGUSR1` (kept or closed, GOAWAY, `hard-stop-after`). C closes only what is idle as the stop begins; a connection
-which becomes idle later is kept. In a unit test, close the client before the stop.
+`SIGUSR1` (kept or closed, GOAWAY, `hard-stop-after`). C closes at once only what is idle as the stop begins; a
+connection which becomes idle later is kept. In a unit test, close the client before the stop.
+`scripts/softstop_waiting.py REF OURS` adds what is logged and counted, for `close-spread-time`, which C applies
+at each look of a mux at its timer: also to half a head, to one idle after the stop and after a late handshake.
+`grace` is a `global` keyword.
 
     python3 -B scripts/softstop.py <reference haproxy> <ours> [case.lua...]
 

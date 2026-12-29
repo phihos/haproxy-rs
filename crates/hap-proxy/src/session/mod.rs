@@ -432,10 +432,14 @@ fn read_request(
         if shared.logs.trace.on(h1t::SOURCE) && front.reader.trace.is_none() {
             front.traced(traced_client(shared, session));
         }
-        // When a soft stop wants this idle connection gone, and whether that has
-        // been decided. C wakes once those which are idle as it stops: one which
-        // becomes idle later is kept as any other (`h1_process`).
+        // When a soft stop wants this connection gone, if it waits for a request
+        // or for the rest of a head. C draws that at each look at its timer
+        // (`h1_refresh_timeout`): as the wait begins, as bytes come, and as the
+        // proxies stop, which it wakes all for once.
         let mut leave_by = None;
+        let mut draw = true;
+        // Whether C has had that one wake, which closes some of the idle ones
+        // at once; one which is idle later is kept as any other (`h1_process`).
         let mut looked = stopped;
         loop {
             let Connection {
@@ -550,19 +554,18 @@ fn read_request(
             // `option idle-close-on-response` leaves that to the next response.
             // With `close-spread-time` it takes them one by one.
             let closes_idle = !proxy.options.on.contains(Flags::IDLE_CLOSE_ON_RESPONSE);
-            let changes = (waiting && closes_idle).then(|| wait::changes(shared));
-            if waiting && closes_idle && !looked && shared.stopping() {
+            // With half a head the connection goes whatever the option says.
+            let spreads = closes_idle || front.h1s.is_some() || !front.reader.buffer.is_empty();
+            let changes = spreads.then(|| wait::changes(shared));
+            if spreads && !looked && shared.stopping() {
                 looked = true;
                 // With `grace` no proxy is stopped as C looks, so nothing goes.
-                if !shared.stops_proxies() {
-                } else if shared.closes_now() {
-                    return Request::Gone;
+                if shared.stops_proxies() {
+                    if waiting && shared.closes_now() {
+                        return Request::Gone;
+                    }
+                    draw = true;
                 }
-                let end = shared.close_spread_end.lock().map(Instant::from_std);
-                leave_by = end.filter(|_| shared.stops_proxies()).map(|end| {
-                    let now = Instant::now();
-                    now + h2::within(end.saturating_duration_since(now))
-                });
             }
             // Without a deadline of its own an idle connection has that of the
             // client.
@@ -577,6 +580,11 @@ fn read_request(
             // to: a wait which something else has ended does not begin it anew.
             let idle = inactivity.map(|limit| front.reader.heard + limit);
             let own = deadline.into_iter().chain(idle).min();
+            if std::mem::take(&mut draw) && spreads && shared.stops_proxies() {
+                leave_by = spread_deadline(shared, own);
+            }
+            // It takes the place of the deadline: what it ends is timed out.
+            let own = leave_by.into_iter().chain(own).min();
             // For `show fd`, which has no stream to ask.
             let held = front.reader.buffer.len();
             if held != 0
@@ -596,12 +604,10 @@ fn read_request(
             });
             let give_up = upgrade.as_ref().and_then(|switch| switch.1);
             let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
-            // These two end the wait in silence where they come first. One timer
-            // serves them and the deadline: every waiting connection holds it.
-            let silent = give_up.into_iter().chain(leave_by).min();
-            let silent = silent.filter(|&at| own.is_none_or(|own| at <= own));
-            let until = silent.or(own);
-            let silent = silent.is_some();
+            // This ends the wait in silence where it comes first. One timer
+            // serves it and the deadline: every waiting connection holds it.
+            let until = give_up.or(own);
+            let silent = give_up.is_some();
             if held == 0
                 && let Some(side) = &front.reader.trace
             {
@@ -632,6 +638,7 @@ fn read_request(
             let nothing = front.reader.buffer.is_empty();
             match read {
                 Ok(_) => {
+                    draw = true;
                     if !std::mem::replace(&mut begun, true) {
                         waiting = false;
                         deadline = after(millis(proxy.timeouts.http_request));
@@ -661,6 +668,14 @@ fn read_request(
             }
         }
     }
+}
+
+/// A moment within the window of `close-spread-time` for a connection which
+/// waits, unless its own deadline comes before the window ends.
+fn spread_deadline(shared: &Shared, own: Option<Instant>) -> Option<Instant> {
+    let end = Instant::from_std((*shared.close_spread_end.lock())?);
+    let now = Instant::now();
+    (now < end && own.is_none_or(|own| end <= own)).then(|| now + h2::within(end - now))
 }
 
 /// The side of `session`'s connection, for the source `h1`.
