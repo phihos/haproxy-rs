@@ -1,8 +1,8 @@
 title = "What an active connection holds: the state of a request apart from its rare parts"
 status = "ready"
 priority = 4
-depends_on = ["cold-code", "h2-cost"]
-touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-http/src/h1/", "crates/hap-http/src/message/", "crates/hap-http/src/chars.rs", "crates/hap-sample/src/fetch/"]
+depends_on = ["cold-code"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-http/src/h1/", "crates/hap-http/src/chars.rs", "crates/hap-sample/src/fetch/"]
 subsystems = []
 upstream = ["include/haproxy/stream-t.h: struct stream", "src/h1.c: h1_headers_to_hdr_list()", "src/http_fetch.c: 1135"]
 vtc = []
