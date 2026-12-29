@@ -2,6 +2,7 @@
 //! with it while it has no stream.
 
 use std::cell::RefCell;
+use std::os::fd::AsRawFd;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -266,6 +267,7 @@ async fn run(
     };
     let write_limit = millis(shared.proxies[place.backend].timeouts.server);
     let log = shared.logs.own(&app.loggers);
+    let descriptor = transport.as_raw_fd();
     let (mut reader, mut writer) = tokio::io::split(transport);
     let mut written = 0;
     // Since when what is left to write has not moved, with no stream to wait
@@ -275,6 +277,7 @@ async fn run(
     let mut claim: Option<Claim> = None;
     // Something has been read or written since the last turn.
     let mut active = false;
+    let _listed = crate::cli::muxes::list(descriptor, &link);
     loop {
         let mut errors = Vec::new();
         // A stream which has made room gets what the socket has, too, before
@@ -341,6 +344,10 @@ async fn run(
         input.reserve(bufsize.saturating_sub(input.len()));
         let mut limited = (&mut reader).take(bufsize.saturating_sub(input.len()) as u64);
         let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
+        {
+            let mut conn = link.borrow_mut();
+            (conn.unread, conn.expires) = (input.len(), deadline);
+        }
         let event = tokio::select! {
             biased;
             claimed = claimed(&mut parked) => Event::Claimed(claimed),

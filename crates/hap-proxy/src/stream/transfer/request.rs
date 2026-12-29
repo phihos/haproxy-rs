@@ -161,6 +161,7 @@ pub(super) async fn send_request(
     {
         let _ = client.fill_for_application();
     }
+    let proxied = stream;
     match &mut *server {
         Sink::H1 {
             server,
@@ -214,6 +215,9 @@ pub(super) async fn send_request(
             let mut result = stream
                 .send_head(first, name, *max_headers, progress.server_timeout.get())
                 .await;
+            if let Ok(stream) = proxied.try_borrow() {
+                stream.note_carried();
+            }
             progress
                 .head_unsent
                 .set(matches!(result, Err(SendError::TimedOut)));

@@ -168,6 +168,18 @@ impl ClientMux {
     }
 }
 
+impl ClientMux {
+    /// What `show sess` asks the connection by: none for HTTP/1.
+    pub(crate) fn carried(&self) -> (usize, u64) {
+        use crate::cli::muxes::carrier;
+        match self {
+            ClientMux::H1(_) => (0, 0),
+            ClientMux::H2(link, sid) => (carrier(link), (*sid).into()),
+            ClientMux::Quic(link, id) => (carrier(link), *id),
+        }
+    }
+}
+
 impl std::fmt::Debug for ClientMux {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

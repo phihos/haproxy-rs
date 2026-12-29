@@ -168,6 +168,17 @@ pub(crate) enum ServerMux {
 }
 
 impl ServerMux {
+    /// What `show sess` asks a multiplexed connection by.
+    pub(crate) fn carried(&self) -> Option<(usize, u64)> {
+        use crate::cli::muxes::carrier;
+        match self {
+            ServerMux::H2(link, ties) => Some((carrier(link), ties.sid.get().into())),
+            ServerMux::Quic(link, id, _) => Some((carrier(link), *id)),
+            ServerMux::Fcgi(link, sid) => Some((carrier(link), sid.get().into())),
+            _ => None,
+        }
+    }
+
     /// To ask the system about a multiplexed connection.
     pub fn probe(&self) -> Option<hap_net::Probe> {
         match self {

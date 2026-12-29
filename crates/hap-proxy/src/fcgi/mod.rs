@@ -8,6 +8,7 @@
 mod demux;
 mod filter;
 mod handle;
+mod show;
 mod task;
 #[cfg(test)]
 mod tests;
@@ -147,6 +148,12 @@ pub struct Conn {
     max_reuse: i32,
     /// The answer to GET_VALUES made no sense.
     garbled: bool,
+    /// The stream of the last record (`dsi`), -1 before the first.
+    current: i32,
+    /// What `show sess` and `show fd` say which the task of the connection
+    /// has at hand: the bytes not yet demultiplexed and its timer.
+    unread: usize,
+    expires: Option<tokio::time::Instant>,
     /// Records waiting to be written, and the bytes of those on their way.
     out: Vec<u8>,
     writing: usize,
@@ -207,6 +214,9 @@ impl Conn {
             streams: BTreeMap::new(),
             attached: 0,
             stream_count: 0,
+            current: -1,
+            unread: 0,
+            expires: None,
             max_reuse,
             garbled: false,
             out,

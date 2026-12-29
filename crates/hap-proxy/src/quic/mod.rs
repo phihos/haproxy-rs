@@ -39,6 +39,7 @@ mod rules;
 mod stats;
 pub(crate) use stats::Totals;
 pub(crate) mod show;
+mod shown;
 mod stream;
 mod streams;
 

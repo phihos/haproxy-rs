@@ -86,6 +86,7 @@ impl Conn {
                         content: usize::from(header.len),
                         padding: usize::from(header.padding),
                     };
+                    self.current = header.id.into();
                     self.record = Some(record);
                     if self.phase == Phase::Values {
                         let answer =

@@ -2,6 +2,7 @@
 //! waits with it while it has no stream.
 
 use std::cell::RefCell;
+use std::os::fd::AsRawFd;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -639,6 +640,7 @@ async fn run(
     let parsing = Parsing::server(&shared, place);
     let wake = link.borrow().wake.clone();
     let plain = !transport.is_tls();
+    let descriptor = transport.as_raw_fd();
     let (mut reader, writer) = tokio::io::split(transport);
     let mut writer = Writer(Rc::new(RefCell::new(writer)));
     // What TLS has of its own to wait for is the task's.
@@ -658,6 +660,7 @@ async fn run(
     let mut ping_at: Option<Instant> = None;
     let mut active = true;
     let mut reads = ReadTurn::default();
+    let _listed = crate::cli::muxes::list(descriptor, &link);
     loop {
         let mut events = Events::default();
         // A stream's write has failed: as one of the task's own.
@@ -770,6 +773,12 @@ async fn run(
         let mut limited = (&mut reader).take(room);
         let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
         let deadline = deadline.into_iter().chain(ping_at).min();
+        {
+            let mut conn = link.borrow_mut();
+            conn.in_frame = demux.in_progress();
+            conn.unread = demux.buffer.len();
+            conn.expires = deadline;
+        }
         let event = tokio::select! {
             biased;
             () = std::future::ready(()), if failed => Event::Wrote(0),

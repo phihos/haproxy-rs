@@ -367,6 +367,12 @@ pub struct Conn {
     pub glitches: Arc<AtomicU32>,
     /// Frames to be written.
     pub out: Vec<u8>,
+    /// What `show sess` and `show fd` say which the task of the connection has
+    /// at hand: the demultiplexer is within a frame, the bytes it holds, and
+    /// the connection's own timer.
+    pub in_frame: bool,
+    pub unread: usize,
+    pub expires: Option<Instant>,
     /// Bytes handed to the writer and not written yet.
     pub writing: usize,
     /// What the last of C's output buffers holds (`br_tail(h2c->mbuf)`), where anything waits.
@@ -468,6 +474,9 @@ impl Conn {
             haterm: false,
             wake: Arc::new(Notify::new()),
             closed_streams: false,
+            in_frame: false,
+            unread: 0,
+            expires: None,
             stream_output: false,
             counts: [0; H2_COUNTERS],
             server: None,

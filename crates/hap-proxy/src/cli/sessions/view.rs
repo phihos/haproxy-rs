@@ -128,6 +128,8 @@ pub(super) struct Source<'a> {
     /// `timeout client` of the command line's `stats timeout`.
     pub cli_timeout: u32,
     pub now: Instant,
+    /// The connection to the server is one of HTTP/2.
+    pub server_h2: bool,
 }
 
 fn left(by: Instant, now: Instant) -> i64 {
@@ -494,8 +496,8 @@ impl Source<'_> {
             transaction_flags |= 0x0004_0000;
             client.endpoint |= 0x1000;
         }
-        // C has every stream of HTTP/2 as one which is not the first.
-        if front.mux == Mux::H2 && http {
+        // C has every stream of HTTP/2 and 3 as one which is not the first.
+        if matches!(front.mux, Mux::H2 | Mux::Quic) && http {
             transaction_flags |= 0x0004_0000;
         }
         // RCV_ONCE is for what has not come through TLS.
@@ -580,7 +582,8 @@ impl Source<'_> {
             request.expiry,
             doing
                 .connect_deadline
-                .filter(|_| established && http || stage == Stage::Tunnel)
+                // Over HTTP/2 the server's SETTINGS wake it.
+                .filter(|_| established && http && !self.server_h2 || stage == Stage::Tunnel)
                 .map(|by| left(by.at(begun), self.now)),
         ]
         .into_iter()

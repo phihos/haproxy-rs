@@ -6,8 +6,11 @@
 //! times of their reads and writes, the multiplexers' state) is derived from
 //! what a stream has said it is doing: [`view`].
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,7 +30,8 @@ mod view;
 pub(crate) use view::mux_name;
 use view::{Channel, End, Kind, Source, Stage, View, mode_word as word, state_word, time};
 
-use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
+use super::command::{Answer, Args, Client, Command, Dump, Reply, Wait, error};
+use super::muxes::{self, Answers, Question, Shown};
 use super::proxies::find;
 use crate::Owner;
 use crate::lua::STREAM_FRONTEND;
@@ -218,31 +222,83 @@ fn show(client: &mut Client, args: &Args<'_>) -> Answer {
     let shared = client.shared.clone();
     let mut request = parse(&shared, args)?;
     request.anon_key = client.anon_key;
-    let mut listed = shared
-        .streams
-        .snapshot(client.stream.as_deref())
-        .into_iter();
+    let listed = shared.streams.snapshot(client.stream.as_deref());
+    let next = Rc::new(RefCell::new(Next {
+        listed: listed.into_iter(),
+        asked: VecDeque::new(),
+        answers: Answers::new(),
+    }));
+    let ask = {
+        let next = next.clone();
+        let which = request.which;
+        move || Next::ask(&next, which)
+    };
     let mut found = false;
     // What the parts before have written (the asking stream's `out=`).
     let mut written = 0;
-    Ok(Reply::Dump(Dump::new(move |out| {
+    let part = move |out: &mut Vec<u8>| {
         let start = out.len();
         let room = out.len() + shared.global.tune.bufsize as usize;
+        let next = &mut *next.borrow_mut();
         while out.len() < room {
-            let Some(listed) = listed.next() else {
+            let Some(listed) = next.asked.pop_front() else {
+                if next.listed.len() != 0 {
+                    break;
+                }
                 if matches!(request.which, Which::One(_)) && !found {
                     out.extend_from_slice(b"Session not found.\n");
                 }
                 return false;
             };
-            found |= dump(&shared, &request, &listed, out, written);
+            found |= dump(&shared, &request, &listed, &next.answers, out, written);
             if found && matches!(request.which, Which::One(_)) {
                 return false;
             }
         }
         written += (out.len() - start) as u64;
         true
-    })))
+    };
+    Ok(Reply::Dump(Dump::new(part).asking(ask)))
+}
+
+/// The streams `show sess` has yet to describe.
+struct Next {
+    listed: std::vec::IntoIter<Weak<Entry>>,
+    /// Those the multiplexed connections have been asked about, and what they
+    /// have said.
+    asked: VecDeque<Weak<Entry>>,
+    answers: Answers,
+}
+
+impl Next {
+    const AT_ONCE: usize = 64;
+
+    fn ask(next: &Rc<RefCell<Next>>, which: Which) -> Option<Wait> {
+        let mut now = next.borrow_mut();
+        if !now.asked.is_empty() {
+            return None;
+        }
+        let now = &mut *now;
+        now.asked.extend(now.listed.by_ref().take(Self::AT_ONCE));
+        now.answers.clear();
+        let carried: Vec<_> = now
+            .asked
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|entry| !matches!(which, Which::One(id) if id != entry.id()))
+            .flat_map(|entry| [entry.identity.front.carried, entry.server.load()])
+            .filter(|&(connection, _)| connection != 0)
+            .collect();
+        if carried.is_empty() {
+            return None;
+        }
+        let answered = muxes::ask(&Question::Streams(carried))?;
+        let next = next.clone();
+        Some(Box::pin(async move {
+            let answers = answered.await;
+            next.borrow_mut().answers = answers;
+        }))
+    }
 }
 
 /// `enum http_meth_t`
@@ -301,6 +357,7 @@ fn dump(
     shared: &Shared,
     request: &Request,
     listed: &Weak<Entry>,
+    answers: &Answers,
     out: &mut Vec<u8>,
     written: u64,
 ) -> bool {
@@ -313,6 +370,12 @@ fn dump(
     }
     let mut described = Described::new(shared, &entry, &doing, request);
     described.written = written;
+    described.carried =
+        [entry.identity.front.carried, entry.server.load()].map(|carried| answers.get(&carried));
+    // One which the request has left behind, as after a retry over HTTP/1.
+    let multiplexed = matches!(doing.server_mux, Mux::H2 | Mux::Quic | Mux::Fcgi);
+    described.carried[1] =
+        described.carried[1].filter(|shown| shown.stream.is_some() || multiplexed);
     match request.which {
         Which::Lines => described.line(out),
         Which::All | Which::One(_) => described.full(out),
@@ -331,6 +394,9 @@ struct Described<'a> {
     handler: bool,
     /// The bytes of the dump which have left.
     written: u64,
+    /// What the multiplexed connections say, of the client's side and of the
+    /// server's.
+    carried: [Option<&'a Shown>; 2],
 }
 
 impl<'a> Described<'a> {
@@ -343,6 +409,18 @@ impl<'a> Described<'a> {
             anon_key: request.anon_key,
             handler: false,
             written: 0,
+            carried: [None; 2],
+        }
+    }
+
+    /// The socket of the connection to the server: that of a multiplexed one
+    /// is not the stream's to know.
+    fn server_fd(&self) -> Option<std::os::fd::RawFd> {
+        let known = self.doing.server_fd;
+        let carried = self.carried[1].map(|shown| shown.fd).filter(|&fd| fd >= 0);
+        match known {
+            Some(fd) if fd > 0 => known,
+            _ => carried.or(known),
         }
     }
 
@@ -471,7 +549,7 @@ impl<'a> Described<'a> {
     /// The descriptors of the two connections.
     fn descriptors(&self) -> (i32, i32) {
         let client = self.entry.identity.client_fd.unwrap_or(-1);
-        (client, self.doing.server_fd.unwrap_or(-1))
+        (client, self.server_fd().unwrap_or(-1))
     }
 
     fn view(&self) -> View {
@@ -492,6 +570,7 @@ impl<'a> Described<'a> {
             backend,
             cli_timeout: self.shared.global.stats.client_timeout_ms,
             now: Instant::now(),
+            server_h2: self.carried[1].is_some_and(|shown| shown.mux == Mux::H2),
         }
         .view();
         self.ask_sockets(&mut view);

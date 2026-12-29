@@ -8,6 +8,7 @@
 
 mod host;
 mod qmux;
+mod shown;
 mod stream;
 
 use super::conn::{Origin, Traced};
@@ -1378,6 +1379,8 @@ async fn run(
     (mut member, mut asks): Member,
     mut after: After,
 ) {
+    // For the addresses of `show sess`: C's connection has none either.
+    let _listed = crate::cli::muxes::list(socket.descriptor(), &link);
     let shared = server.shared().clone();
     let (place, peer, wake) = {
         let conn = link.borrow();

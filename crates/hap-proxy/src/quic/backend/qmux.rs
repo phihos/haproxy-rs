@@ -238,6 +238,7 @@ async fn run(
     mut input: Vec<u8>,
     control: Option<u64>,
 ) {
+    let _listed = crate::cli::muxes::list(-1, &link);
     let shared = server.shared().clone();
     let (place, wake) = {
         let conn = link.borrow();

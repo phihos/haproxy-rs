@@ -1369,6 +1369,7 @@ pub(super) async fn run(
         paced: 0,
         account: Some(Account::new(new.frontend.clone())),
     }));
+    let _listed = crate::cli::muxes::list(-1, &link);
     let (mut member, mut asks) = Membership::new(&shared, new.thread.index);
     member.belong(Some(List::Frontend));
     let mut half_open = Gauge::new(new.frontend.clone(), |f| &f.half_open);

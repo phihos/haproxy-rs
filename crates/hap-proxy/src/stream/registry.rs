@@ -4,7 +4,7 @@
 //! C: stream.c: the `streams` list of each thread, `back_refs`
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use tokio::time::Instant;
 
@@ -60,6 +60,9 @@ pub(crate) struct Front {
     pub flags: u8,
     /// The request was not all there when the stream began.
     pub unfinished: bool,
+    /// The multiplexed connection ([`crate::cli::muxes::carrier`]) and the
+    /// request's stream of it, or zeroes.
+    pub carried: (usize, u64),
 }
 
 /// What C has a stream for, and ours a task of its own.
@@ -173,9 +176,31 @@ pub(crate) struct Doing {
     pub response_flags: u8,
 }
 
+/// Which stream of a multiplexed connection to a server a request is, once
+/// its head has gone out.
+#[derive(Debug, Default)]
+pub(crate) struct Carried {
+    connection: AtomicUsize,
+    stream: AtomicU64,
+}
+
+impl Carried {
+    pub fn store(&self, (connection, stream): (usize, u64)) {
+        self.connection.store(connection, Ordering::Relaxed);
+        self.stream.store(stream, Ordering::Relaxed);
+    }
+
+    /// As [`Front::carried`].
+    pub fn load(&self) -> (usize, u64) {
+        let connection = self.connection.load(Ordering::Relaxed);
+        (connection, self.stream.load(Ordering::Relaxed))
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Entry {
     pub identity: Identity,
+    pub server: Carried,
     pub kill: Arc<Kill>,
     /// Which `show sess` was the last before it.
     epoch: AtomicU32,
@@ -246,6 +271,7 @@ impl Registry {
         identity.thread %= self.threads.len();
         let entry = Arc::new(Entry {
             identity,
+            server: Carried::default(),
             kill,
             epoch: AtomicU32::new(self.epoch.load(Ordering::Relaxed)),
             doing: Mutex::new(doing),

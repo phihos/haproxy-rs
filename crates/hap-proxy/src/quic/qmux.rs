@@ -462,6 +462,7 @@ pub(crate) async fn serve(
         paced: 0,
         account: None,
     }));
+    let _listed = crate::cli::muxes::list(-1, &link);
     let sending = conn::sending(&shared, proxy);
     // Unsent data is not waited for with more.
     let _ = transport.more_flag();

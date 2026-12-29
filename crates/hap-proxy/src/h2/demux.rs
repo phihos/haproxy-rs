@@ -537,7 +537,9 @@ impl Demux {
                                 conn.trace(&h2t::NEGATIVE_INITIAL_WINDOW_SIZE, None);
                                 return self.fail(conn, ErrorCode::FlowControlError, events);
                             }
-                            if conn.phase != Phase::Settings
+                            // C: a connection to a server does not wait for its SETTINGS
+                            // in a state of its own.
+                            if (conn.phase != Phase::Settings || conn.config.back)
                                 && value < conn.peer_window
                                 && conn.glitch(1)
                             {

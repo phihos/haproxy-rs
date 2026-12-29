@@ -22,6 +22,7 @@ mod hardening;
 mod httpclient;
 pub(crate) mod input;
 pub mod master;
+pub(crate) mod muxes;
 mod order;
 mod patterns;
 mod peers;
@@ -291,6 +292,9 @@ async fn serve(
                         Reply::Output(out) => out,
                         Reply::Dump(mut dump) => loop {
                             let mut part = Vec::new();
+                            if let Some(wait) = dump.wait() {
+                                wait.await;
+                            }
                             let more = {
                                 let _warned = crate::watchdog::Command::new(&[]);
                                 dump.next(&mut part)

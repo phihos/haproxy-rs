@@ -7,6 +7,7 @@ mod conn;
 mod demux;
 pub(crate) mod load;
 mod ping;
+mod show;
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,7 @@ pub(crate) use ping::{Expiry, Ping};
 use stream::Sending;
 
 pub use hap_http::h2::PREFACE;
+pub(crate) use show::left;
 
 /// What the fetches ask of the connection and of its stream `sid`, unless it
 /// is being worked on (`h2_ctl`, `h2_sctl`).
@@ -328,6 +330,7 @@ async fn serve(
     let mut made = made;
     made.haterm = frontend.haterm;
     let link: Link = Rc::new(RefCell::new(made));
+    let _listed = crate::cli::muxes::list(session.client_fd.unwrap_or(-1), &link);
     // `session_add_glitch_ctr`: what has been counted of them.
     let mut glitches_counted = 0;
     session.glitches = link.borrow().glitches.clone();
@@ -527,6 +530,9 @@ async fn serve(
                 if !std::mem::take(&mut pinged) {
                     timers.update(conn, demux.in_frame());
                 }
+                conn.in_frame = demux.in_progress();
+                conn.unread = demux.buffer.len();
+                conn.expires = timers.deadline;
             }
             flush_counts(&shared, session.frontend, &link);
             let reading = !closed

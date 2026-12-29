@@ -309,6 +309,7 @@ impl Stream<'_> {
             tls: self.session.tls.is_some(),
             flags,
             unfinished: flags & 0x40 == 0 && !self.request.eom(),
+            carried: self.session.mux.carried(),
         }
     }
 

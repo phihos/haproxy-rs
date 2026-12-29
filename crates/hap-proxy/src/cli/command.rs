@@ -55,18 +55,37 @@ pub(super) enum Reply {
 }
 
 /// What makes a long answer a part at a time.
-pub(super) struct Dump(Box<Part>);
+pub(super) struct Dump {
+    part: Box<Part>,
+    ask: Option<Box<Ask>>,
+}
 
 type Part = dyn FnMut(&mut Vec<u8>) -> bool;
+type Ask = dyn FnMut() -> Option<Wait>;
+/// What is waited for before a part can be made.
+pub(super) type Wait = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
 
 impl Dump {
     /// `part` appends the next part and says whether more follows.
     pub fn new(part: impl FnMut(&mut Vec<u8>) -> bool + 'static) -> Dump {
-        Dump(Box::new(part))
+        Dump {
+            part: Box::new(part),
+            ask: None,
+        }
+    }
+
+    /// `ask` is called before each part, and says what to wait for.
+    pub fn asking(mut self, ask: impl FnMut() -> Option<Wait> + 'static) -> Dump {
+        self.ask = Some(Box::new(ask));
+        self
+    }
+
+    pub fn wait(&mut self) -> Option<Wait> {
+        self.ask.as_mut().and_then(|ask| ask())
     }
 
     pub fn next(&mut self, out: &mut Vec<u8>) -> bool {
-        (self.0)(out)
+        (self.part)(out)
     }
 }
 

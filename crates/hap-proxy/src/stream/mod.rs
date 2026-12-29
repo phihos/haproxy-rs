@@ -658,6 +658,16 @@ impl<'a> Stream<'a> {
         }
     }
 
+    /// Says for `show sess` which stream of a multiplexed connection the
+    /// request is, once its head has gone to the server.
+    pub(crate) fn note_carried(&self) {
+        let conn = self.server_conn.as_ref();
+        let carried = conn.and_then(|conn| conn.mux.carried());
+        if let (Some(listing), Some(carried)) = (&self.listing, carried) {
+            listing.entry.server.store(carried);
+        }
+    }
+
     /// Says for `show sess` that `name` answers in a server's place.
     pub(crate) fn publish_service(&self, name: &[u8]) {
         let Some(listing) = &self.listing else {

@@ -75,11 +75,89 @@ impl Described<'_> {
             Kind::Nothing => {}
             Kind::Applet => self.applet(out, view),
             Kind::Connection(mux) => {
+                let shown = self.carried[usize::from(back)];
+                // What ALPN agreed on is the connection's to say.
+                let mux = shown.map_or(mux, |shown| shown.mux);
                 if mux == Mux::H1 {
                     self.h1(out, view, end, back);
+                } else if let Some(shown) = shown {
+                    self.muxed(out, end, back, shown);
                 }
                 self.connection(out, view, mux, back);
             }
+        }
+    }
+
+    /// The lines of a stream of a multiplexed connection and of the
+    /// connection itself.
+    fn muxed(&self, out: &mut Vec<u8>, end: &End, back: bool, shown: &Shown) {
+        let at = if back { 9 } else { 13 };
+        let stream = shown.stream.as_deref();
+        let (name, connection) = match shown.mux {
+            Mux::Quic => ("qcs", "qcc"),
+            Mux::Fcgi => ("fstrm", "fconn"),
+            _ => ("h2s", "h2c"),
+        };
+        if let Some(stream) = stream {
+            let _ = write_to(
+                out,
+                format_args!("      {name}={} {stream}", self.pointer(at)),
+            );
+            let subs = self.subscribed(end, back);
+            let _ = match shown.mux {
+                Mux::Quic => write_to(out, format_args!("\n")),
+                Mux::Fcgi => write_to(
+                    out,
+                    format_args!(
+                        " .sc={}\n       .sd.flg=0x{:08x} .sd.evts= .sc.flg=0x{:08x} .sc.app={:#x} \
+                         .sc.evts=\n       {subs}\n",
+                        self.pointer(if back { 5 } else { 1 }),
+                        end.endpoint,
+                        end.flags,
+                        self.entry.id(),
+                    ),
+                ),
+                _ => write_to(
+                    out,
+                    format_args!("\n       {}\n       {subs}\n", self.endpoints(end, back)),
+                ),
+            };
+        }
+        for (part, line) in shown.connection.iter().enumerate() {
+            let _ = match (part, shown.mux) {
+                (0, _) => write_to(
+                    out,
+                    format_args!("       {connection}={} {line}\n", self.pointer(at + 3)),
+                ),
+                (_, Mux::Fcgi) => write_to(out, format_args!("      {line}\n")),
+                _ => write_to(out, format_args!("       {line}\n")),
+            };
+        }
+    }
+
+    /// `.sc=` and `.sd=` of a stream of HTTP/2.
+    pub(super) fn endpoints(&self, end: &End, back: bool) -> String {
+        format!(
+            ".sc={}(.flg=0x{:08x} .app={:#x}) .sd={}(.flg=0x{:08x} .evts=)",
+            self.pointer(if back { 5 } else { 1 }),
+            end.flags,
+            self.entry.id(),
+            self.pointer(if back { 6 } else { 2 }),
+            end.endpoint,
+        )
+    }
+
+    /// `.subs=` of a multiplexer's stream.
+    pub(super) fn subscribed(&self, end: &End, back: bool) -> String {
+        let at = if back { 9 } else { 13 };
+        match end.sub {
+            0 => ".subs=(nil)".to_owned(),
+            events => format!(
+                ".subs={}(ev={events} tl={} tl.calls=0 tl.ctx={} tl.fct=sc_conn_io_cb)",
+                self.pointer(at + 1),
+                self.pointer(at + 2),
+                self.pointer(if back { 5 } else { 1 }),
+            ),
         }
     }
 
@@ -177,7 +255,12 @@ impl Described<'_> {
     /// The `co0` and `co1` lines.
     fn connection(&self, out: &mut Vec<u8>, view: &View, mux: Mux, back: bool) {
         let (client, server) = self.descriptors();
-        let fd = if back { server } else { client };
+        // A QUIC connection has no socket of its own, whatever it sends from.
+        let fd = match mux {
+            Mux::Quic => -1,
+            _ if back => server,
+            _ => client,
+        };
         let (control, secure, target) = match back {
             false => (self.proto(), self.entry.identity.front.tls, {
                 let listener = self.shared.listeners.get(self.entry.identity.socket);
@@ -185,8 +268,10 @@ impl Described<'_> {
                 format!("LISTENER:{at:#x}")
             }),
             true => {
-                let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
+                let ends = self.server_fd().and_then(hap_net::socket_ends);
                 let control = match ends.map(|ends| ends.local.0) {
+                    Some(Address::V6(_)) if mux == Mux::Quic => "quic6",
+                    _ if mux == Mux::Quic => "quic4",
                     Some(Address::V6(_)) => "tcpv6",
                     Some(Address::Unix(_) | Address::Abns(_) | Address::Abnsz(_)) => "unix_stream",
                     _ => "tcpv4",
@@ -216,6 +301,19 @@ impl Described<'_> {
             Stage::Internal(Role::Sink) => 0x1000_0300,
             _ => 0x300,
         };
+        let mut state = (
+            if back { "10421" } else { "21" },
+            u8::from(view.stage == Stage::Cli),
+            1u64 << (thread % 64),
+        );
+        // The socket is the listener's, or not the connection's to poll.
+        let flags = match mux {
+            Mux::Quic => {
+                state = ("00", 0, 0);
+                0x0020_0300
+            }
+            _ => flags,
+        };
         let _ = write_to(
             out,
             format_args!(
@@ -224,9 +322,9 @@ impl Described<'_> {
                 u8::from(back),
                 self.pointer(if back { 8 } else { 4 }),
                 mux_name(mux),
-                if back { "10421" } else { "21" },
-                u8::from(view.stage == Stage::Cli),
-                1u64 << (thread % 64),
+                state.0,
+                state.1,
+                state.2,
             ),
         );
     }
@@ -317,7 +415,7 @@ impl Described<'_> {
 
     /// The backend and the server of a script's socket, with the two ends of its connection once it has one.
     fn script_ends(&self, out: &mut Vec<u8>) {
-        let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
+        let ends = self.server_fd().and_then(hap_net::socket_ends);
         out.extend_from_slice(b"\n  backend=LUA-SOCKET (id=4294967295 mode=tcp)");
         let address = |out: &mut Vec<u8>, at: Option<&(Address, u16)>| match at {
             Some((Address::V4(ip), port)) => {
@@ -361,7 +459,7 @@ impl Described<'_> {
             out,
             format_args!(" (id={} mode={})", internal.frontend_id, internal.mode),
         );
-        let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
+        let ends = self.server_fd().and_then(hap_net::socket_ends);
         self.end(out, ends.as_ref().map(|ends| &ends.local));
         out.extend_from_slice(b"\n  server=");
         match &internal.server {
@@ -456,7 +554,7 @@ impl Described<'_> {
                 let mode = word(backend.mode);
                 let _ = write_to(out, format_args!(" (id={} mode={mode})", backend.uuid));
                 // The two ends of the connection to the server.
-                let ends = self.doing.server_fd.and_then(hap_net::socket_ends);
+                let ends = self.server_fd().and_then(hap_net::socket_ends);
                 self.end(out, ends.as_ref().map(|ends| &ends.local));
                 out.extend_from_slice(b"\n  server=");
                 let id = match self.server() {
