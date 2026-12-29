@@ -407,6 +407,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
                     0x300
                         | u32::from(proxy) << 25
                         | u32::from(cip) << 26
+                        | u32::from(noted.is_some_and(|n| n.rcvd_proxy)) << 29
                         | if tls { 0x0880_0000 } else { 0 }
                 }
                 _ => 0x300 | u32::from(noted.is_some_and(|n| n.rcvd_proxy)) << 29,

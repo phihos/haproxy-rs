@@ -260,6 +260,11 @@ pub async fn accept(
             log::handshake_error(shared, session, code, None, line.name.as_deref());
             return None;
         }
+        // For `show fd`: the header has come.
+        if line.tls.enabled {
+            let (proxy, cip) = (false, false);
+            session.note(crate::session::listed::Stands::Shaking { proxy, cip });
+        }
     }
     if line.tls.enabled {
         let shaken = Box::pin(tls::accept(shared, session, bind, &mut transport));

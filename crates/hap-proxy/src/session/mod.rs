@@ -179,7 +179,7 @@ impl std::fmt::Debug for ClientMux {
 
 impl Session {
     /// Notes where the connection stands, for `show fd`.
-    fn note(&self, stands: Stands) {
+    pub(crate) fn note(&self, stands: Stands) {
         listed::note(
             self.client_fd,
             Noted {
