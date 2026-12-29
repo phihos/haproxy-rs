@@ -545,10 +545,8 @@ async fn serve(
             }
             flush_counts(&shared, session.frontend, &link);
             let room = read_room(config.bufsize, demux.buffer.len());
-            let reading = !closed
-                && !reads.spent
-                && room != 0
-                && link.borrow().phase < Phase::Error;
+            let reading =
+                !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
             let writing = written < output.len();
             let deadline = timers.deadline;
             let event = tokio::select! {

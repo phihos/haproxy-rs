@@ -983,8 +983,7 @@ impl Conn {
     ///
     /// A `GOAWAY` of the client is no error of its streams.
     pub fn gone_seen(&self, stream: &H2s, room: usize) -> bool {
-        let failed =
-            stream.errored || stream.state != State::Closed && self.connection_failed();
+        let failed = stream.errored || stream.state != State::Closed && self.connection_failed();
         stream.gone && (failed || !stream.unparsed && stream.rx.length <= room)
     }
 

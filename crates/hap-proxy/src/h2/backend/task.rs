@@ -16,10 +16,10 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, WriteHalf};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::super::{ReadTurn, read_room};
 use super::super::conn::{Config, Conn, ErrorCode, Link, Phase};
 use super::super::demux::{Demux, Events, Parsing};
 use super::super::ping::{Expiry, Ping};
+use super::super::{ReadTurn, read_room};
 use super::State;
 use crate::h1::back_of_queue;
 use crate::runtime::counters::{H2_COUNTERS, h2};
@@ -763,8 +763,7 @@ async fn run(
             stalled = None;
         }
         let room = read_room(config.bufsize, demux.buffer.len());
-        let reading =
-            !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
+        let reading = !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
         demux
             .buffer
             .reserve(limit.saturating_sub(demux.buffer.len()));
