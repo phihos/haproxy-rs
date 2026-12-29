@@ -254,7 +254,9 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
                 .events
                 .starts_with(true, [event::SHUTR, event::RESET_RECEIVED])
         });
-    let client_first = half_ended || (cause == b'C' || cause == b'-' && !apart) && !refused_request;
+    let client_first = half_ended
+        || refused_stream
+        || (cause == b'C' || cause == b'-' && !apart) && !refused_request;
 
     if let Some(server_first) = outline.upgraded {
         upgraded_ends(
@@ -312,6 +314,10 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             } else if eos {
                 client(Place::Mux, event::TRUNCATED_SHUTR, &mut ends);
             }
+        } else if refused_stream {
+            client(Place::Endpoint, event::PROTO_ERR, &mut ends);
+            client(Place::Endpoint, event::TRUNCATED_SHUTR, &mut ends);
+            client(Place::Stream, event::TRUNCATED_SHUTR, &mut ends);
         } else if refused_request {
             client(Place::Endpoint, event::PROTO_ERR, &mut ends);
             client(Place::Stream, event::SHUTR, &mut ends);
@@ -452,6 +458,9 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         };
         if client_first {
             ends.stream.report(Place::Stream, false, event::SHUTW);
+            if refused_stream {
+                ends.stream.report(Place::Stream, false, event::PROTO_ERR);
+            }
             shut_server(&mut ends);
         } else {
             shut_server(&mut ends);
