@@ -30,10 +30,11 @@ pub struct Probe {
     pub(crate) ending: std::sync::Arc<Ending>,
 }
 
-/// `None` while the connection is open.
+/// What [`Probe`]s share with their connection. Every client connection has one.
 #[derive(Debug, Default)]
 pub(crate) struct Ending {
-    info: Mutex<Option<Option<TcpInfo>>>,
+    /// `None` while the connection is open. In a box: few are asked once it is closed.
+    info: Mutex<Option<Option<Box<TcpInfo>>>>,
     /// What happened to the connection (`conn->term_evts_log`).
     pub(crate) events: SharedTermLog,
     /// The `errno` of the first read or write which failed, 0 for none.
@@ -45,7 +46,7 @@ pub(crate) struct Ending {
 impl Ending {
     /// Keeps what the system says of the connection, which is about to close.
     pub(crate) fn keep(&self, info: Option<TcpInfo>) {
-        *self.info.lock().unwrap_or_else(PoisonError::into_inner) = Some(info);
+        *self.info.lock().unwrap_or_else(PoisonError::into_inner) = Some(info.map(Box::new));
     }
 }
 
@@ -106,7 +107,10 @@ impl Probe {
             .info
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        ending.unwrap_or_else(|| self.options.tcp_info())
+        match &*ending {
+            Some(kept) => kept.as_deref().copied(),
+            None => self.options.tcp_info(),
+        }
     }
 }
 

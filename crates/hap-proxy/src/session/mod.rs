@@ -567,56 +567,65 @@ fn read_request(
                     draw = true;
                 }
             }
-            // Without a deadline of its own an idle connection has that of the
-            // client.
-            let inactivity = if waiting && deadline.is_some() {
-                None
-            } else {
-                millis(proxy.timeouts.client)
-            };
-            // The stream's deadline ends the wait in silence where it comes before
-            // the mux's own; both armed at the same moment, the mux's is first.
-            // It counts from the last bytes, or from when the request was turned
-            // to: a wait which something else has ended does not begin it anew.
-            let idle = inactivity.map(|limit| front.reader.heard + limit);
-            let own = deadline.into_iter().chain(idle).min();
-            if std::mem::take(&mut draw) && spreads && shared.stops_proxies() {
-                leave_by = spread_deadline(shared, own);
-            }
-            // It takes the place of the deadline: what it ends is timed out.
-            let own = leave_by.into_iter().chain(own).min();
-            // For `show fd`, which has no stream to ask.
-            let held = front.reader.buffer.len();
-            if held != 0
-                && let Some(h1s) = &front.h1s
-            {
-                let part = listed::Part {
-                    held,
-                    head: front.reader.head(),
-                    state: h1s.parser.state(),
-                };
-                listed::note_part(session.client_fd, part);
-            }
-            session.note(Stands::H1 {
-                next: waiting,
-                expires: own,
-                partial: held != 0,
-            });
-            let give_up = upgrade.as_ref().and_then(|switch| switch.1);
-            let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
-            // This ends the wait in silence where it comes first. One timer
-            // serves it and the deadline: every waiting connection holds it.
-            let until = give_up.or(own);
-            let silent = give_up.is_some();
-            if held == 0
-                && let Some(side) = &front.reader.trace
-            {
-                side.awaits();
-            }
             if front.reader.owes_turn() {
                 tokio::task::yield_now().await;
                 conn.front.reader.turn_had();
             }
+            let Connection {
+                shared,
+                session,
+                front,
+                upgrade,
+            } = &mut *conn;
+            let proxy = &shared.proxies[session.frontend];
+            // What the deadlines are made of is not kept over the wait.
+            let (until, silent) = {
+                // Without a deadline of its own an idle connection has that of the
+                // client.
+                let inactivity = if waiting && deadline.is_some() {
+                    None
+                } else {
+                    millis(proxy.timeouts.client)
+                };
+                // The stream's deadline ends the wait in silence where it comes before
+                // the mux's own; both armed at the same moment, the mux's is first.
+                // It counts from the last bytes, or from when the request was turned
+                // to: a wait which something else has ended does not begin it anew.
+                let idle = inactivity.map(|limit| front.reader.heard + limit);
+                let own = deadline.into_iter().chain(idle).min();
+                if std::mem::take(&mut draw) && spreads && shared.stops_proxies() {
+                    leave_by = spread_deadline(shared, own);
+                }
+                // It takes the place of the deadline: what it ends is timed out.
+                let own = leave_by.into_iter().chain(own).min();
+                // For `show fd`, which has no stream to ask.
+                let held = front.reader.buffer.len();
+                if held != 0
+                    && let Some(h1s) = &front.h1s
+                {
+                    let part = listed::Part {
+                        held,
+                        head: front.reader.head(),
+                        state: h1s.parser.state(),
+                    };
+                    listed::note_part(session.client_fd, part);
+                }
+                session.note(Stands::H1 {
+                    next: waiting,
+                    expires: own,
+                    partial: held != 0,
+                });
+                let give_up = upgrade.as_ref().and_then(|switch| switch.1);
+                let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
+                // This ends the wait in silence where it comes first. One timer
+                // serves it and the deadline: every waiting connection holds it.
+                if held == 0
+                    && let Some(side) = &front.reader.trace
+                {
+                    side.awaits();
+                }
+                (give_up.or(own), give_up.is_some())
+            };
             let waited = {
                 let mut listening = changes.map(wait::Listening::new);
                 let mut timer = pin!(until.map(tokio::time::sleep_until));
@@ -1027,99 +1036,13 @@ fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
             conn.front
                 .reader
                 .read_at_most(conn.shared.head_read_limit());
-            let request = read_request(&mut conn, first, mux, stopped).await;
-            let Connection {
-                shared,
-                session,
-                front,
-                upgrade,
-            } = &mut *conn;
-            front.reader.read_at_most(usize::MAX);
-            let message = match request {
+            // Nothing of the end is held by the wait for a request, or the request
+            // beside its head.
+            let message = match read_request(&mut conn, first, mux, stopped).await {
                 Request::Head(message) => message,
-                Request::Gone => {
-                    if let Some(side) = &front.reader.trace {
-                        side.ends_idle();
-                    }
-                    break;
-                }
-                Request::Preface => {
-                    cold_path();
-                    let received = std::mem::take(&mut front.reader.buffer);
-                    count_mux(shared, session, 2);
-                    // The stream of the switch makes way, and as its HTTP/1
-                    // stream is destroyed the session's times start again
-                    // (`h1s_destroy`).
-                    if let Some(switch) = upgrade.take() {
-                        switch.0.replaced();
-                        session.accepted = now();
-                        session.accepted_at = crate::clock::now();
-                        session.handshake = 0;
-                        session.idle = None;
-                    }
-                    let Connection {
-                        shared,
-                        session,
-                        front,
-                        ..
-                    } = *conn;
-                    let mut transport = front.into_transport();
-                    // The connection is HTTP/1's no longer.
-                    transport.set_meter(None);
-                    session.note(Stands::H2);
-                    rarely(h2::run(shared, session, transport, (received, false))).await;
-                    return;
-                }
-                Request::Refused {
-                    status,
-                    termination,
-                    received,
-                } => {
-                    cold_path();
-                    if let Some(side) = &front.reader.trace {
-                        side.refused(status != 408);
-                    }
-                    let proxy = &shared.proxies[session.frontend];
-                    let case = proxy
-                        .options
-                        .on
-                        .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
-                        .then_some(&*shared.case_map);
-                    let reply = errors::raw(status, proxy, shared.limits, case);
-                    // `h1_report_glitch`: the parser has refused something. At
-                    // the threshold the connection gets no answer.
-                    let refused_by_parser = termination == *b"PR";
-                    let mut verdict = Glitched::Tolerated;
-                    if refused_by_parser {
-                        let total = session.glitches.fetch_add(1, Ordering::Relaxed) + 1;
-                        verdict = glitch_limit(shared).judge(total);
-                    }
-                    let timeout = millis(shared.proxies[session.frontend].timeouts.client);
-                    if verdict != Glitched::Fails {
-                        let _ = write_all(&mut front.writer, &reply, timeout).await;
-                    }
-                    count_refused(shared, session, status);
-                    // `session_inc_http_req_ctr` and, for what the client got
-                    // wrong, `session_inc_http_err_ctr`.
-                    session.counters.count(Event::HttpReq, shared.clock);
-                    if !matches!(status, 408 | 500 | 501) {
-                        session.counters.count(Event::HttpErr, shared.clock);
-                    }
-                    // A frontend of `mode tcp` asks its mux for no status.
-                    let (status, termination) =
-                        if shared.proxies[session.frontend].mode == Mode::Tcp {
-                            (0, *b"PR")
-                        } else {
-                            (status, termination)
-                        };
-                    log::session_error(shared, session, status, termination, received);
-                    if refused_by_parser {
-                        // Only now: the line above does not see it in the table.
-                        session.counters.count(Event::Glitches(1), shared.clock);
-                    }
-                    break;
-                }
+                end => return rarely(finish(conn, end)).await,
             };
+            conn.front.reader.read_at_most(usize::MAX);
             // All a request needs is made with it and goes with its response.
             let (served, outcome) = recycled(|| serve_request(conn, message, first)).await;
             conn = served;
@@ -1132,7 +1055,8 @@ fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
                 Outcome::KeepAlive => {}
                 Outcome::Close => break,
                 Outcome::Unmade => {
-                    refuse_unmade(&conn.shared, &mut conn.session, &mut conn.front.writer).await;
+                    let writer = &mut conn.front.writer;
+                    rarely(refuse_unmade(&conn.shared, &mut conn.session, writer)).await;
                     break;
                 }
                 Outcome::Drop(ttl) => {
@@ -1157,11 +1081,109 @@ fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
                 *before += 1;
             }
         }
-        // What the client has sent and nobody has read stays where it is, so that
-        // the close resets the connection, and what is still to be sent is lost
-        // (C: h1_shutw_conn, no `CO_FL_WANT_DRAIN`).
-        let _ = conn.front.writer.shutdown().await;
+        close(&mut conn).await;
     }
+}
+
+/// What the client has sent and nobody has read stays where it is, so that the
+/// close resets the connection, and what is still to be sent is lost
+/// (C: h1_shutw_conn, no `CO_FL_WANT_DRAIN`).
+async fn close(conn: &mut Connection) {
+    let _ = conn.front.writer.shutdown().await;
+}
+
+/// Ends a connection whose wait has brought no request: it closes, is refused,
+/// or speaks HTTP/2.
+async fn finish(mut conn: Box<Connection>, end: Request) {
+    conn.front.reader.read_at_most(usize::MAX);
+    let Connection {
+        shared,
+        session,
+        front,
+        upgrade,
+    } = &mut *conn;
+    match end {
+        Request::Head(_) => {}
+        Request::Gone => {
+            if let Some(side) = &front.reader.trace {
+                side.ends_idle();
+            }
+        }
+        Request::Preface => {
+            cold_path();
+            let received = std::mem::take(&mut front.reader.buffer);
+            count_mux(shared, session, 2);
+            // The stream of the switch makes way, and as its HTTP/1 stream is
+            // destroyed the session's times start again (`h1s_destroy`).
+            if let Some(switch) = upgrade.take() {
+                switch.0.replaced();
+                session.accepted = now();
+                session.accepted_at = crate::clock::now();
+                session.handshake = 0;
+                session.idle = None;
+            }
+            let Connection {
+                shared,
+                session,
+                front,
+                ..
+            } = *conn;
+            let mut transport = front.into_transport();
+            // The connection is HTTP/1's no longer.
+            transport.set_meter(None);
+            session.note(Stands::H2);
+            rarely(h2::run(shared, session, transport, (received, false))).await;
+            return;
+        }
+        Request::Refused {
+            status,
+            termination,
+            received,
+        } => {
+            cold_path();
+            if let Some(side) = &front.reader.trace {
+                side.refused(status != 408);
+            }
+            let proxy = &shared.proxies[session.frontend];
+            let case = proxy
+                .options
+                .on
+                .contains(Flags::H1_CASE_ADJUST_BOGUS_CLIENT)
+                .then_some(&*shared.case_map);
+            let reply = errors::raw(status, proxy, shared.limits, case);
+            // `h1_report_glitch`: the parser has refused something. At the
+            // threshold the connection gets no answer.
+            let refused_by_parser = termination == *b"PR";
+            let mut verdict = Glitched::Tolerated;
+            if refused_by_parser {
+                let total = session.glitches.fetch_add(1, Ordering::Relaxed) + 1;
+                verdict = glitch_limit(shared).judge(total);
+            }
+            let timeout = millis(shared.proxies[session.frontend].timeouts.client);
+            if verdict != Glitched::Fails {
+                let _ = write_all(&mut front.writer, &reply, timeout).await;
+            }
+            count_refused(shared, session, status);
+            // `session_inc_http_req_ctr` and, for what the client got wrong,
+            // `session_inc_http_err_ctr`.
+            session.counters.count(Event::HttpReq, shared.clock);
+            if !matches!(status, 408 | 500 | 501) {
+                session.counters.count(Event::HttpErr, shared.clock);
+            }
+            // A frontend of `mode tcp` asks its mux for no status.
+            let (status, termination) = if shared.proxies[session.frontend].mode == Mode::Tcp {
+                (0, *b"PR")
+            } else {
+                (status, termination)
+            };
+            log::session_error(shared, session, status, termination, received);
+            if refused_by_parser {
+                // Only now: the line above does not see it in the table.
+                session.counters.count(Event::Glitches(1), shared.clock);
+            }
+        }
+    }
+    close(&mut conn).await;
 }
 
 /// Serves the request whose head is `message`, and hands the connection back.

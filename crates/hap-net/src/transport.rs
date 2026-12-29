@@ -902,8 +902,10 @@ impl Drop for Transport {
         if self.linger_risk || RESET_DROPPED.get() {
             let _ = sys::set_linger(self.as_raw_fd(), 1, 0);
         }
-        // The descriptor is closed after this.
-        if let Some(ending) = &self.alive {
+        // The descriptor is closed after this. Where no probe is left, nobody asks.
+        if let Some(ending) = &self.alive
+            && Arc::strong_count(ending) > 1
+        {
             let asked = !TCP_INFO_UNASKED.load(Ordering::Relaxed);
             ending.keep(asked.then(|| self.options().tcp_info()).flatten());
         }
