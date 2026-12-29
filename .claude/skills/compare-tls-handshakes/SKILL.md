@@ -283,11 +283,14 @@ handshake where C picks a CBC or static RSA suite (`-cipher AES128-SHA`, `ECDHE-
 offers nothing else). Sort these out first. What the server says to a first record which is no ClientHello is easiest
 to see with raw bytes from a socket; a `-curves` list without a group of TLS 1.3 makes `s_client` send only an alert.
 
-`traces.py <ref> <ours> <lo> <hi>` (or `show <seed>`) compares the lines of `trace ssl` over random handshakes of a bind
-line. An unmatched SNI differs: C then says three more lines about the fallback.
-`LEVELS=012345` includes data and developer. `io_cb`, recv, send, shutw and close lines are not written by ours, nor
-those of early data. A version refused by the bind line shows the flag `0x40000` in about one run of three of the
-reference itself (the client closes before C has drained). A certificate and an OCSP response for the stapling lines:
+`traces.py <ref> <ours> <lo> <hi>` (or `show <seed>`) compares the lines of `trace ssl` over random connections, on a
+bind line and to a TLS server: handshake, reads, writes, `close_notify`, errors, close. It leaves out what follows the
+pattern of reads (reads which found nothing, turns of the I/O callback, repeated waits of a handshake); `STRICT=1` keeps
+them. A large body is read and written in other pieces than C's. `LEVELS=012345` of `handshakes.py` includes data and
+developer. Not written by ours: the first turn of a handshake which finds no ClientHello yet (and its `Read early data
+error`), and anything of a connection accepted before `trace ssl` was first started. A version refused by the bind line
+shows the flag `0x40000` in about one run of three of the reference itself (the client closes before C has drained).
+A certificate and an OCSP response for the stapling lines:
 `openssl ocsp -reqin .. -ndays 2` on a one-line `index.txt`, next to the PEM as `<pem>.ocsp` and `<pem>.issuer`; a
 response without `-ndays` or `-nmin` of at least 5 is dropped at load.
 
