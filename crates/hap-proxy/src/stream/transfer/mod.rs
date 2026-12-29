@@ -258,7 +258,14 @@ pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> O
                 stream.server_fd.get_or_insert(0);
                 describe(stream, &mut upstream);
                 let reused = reused || stream.record.reused;
-                match forward(stream, client, upstream, reused, &mut replay).await {
+                // Built where it is pinned: moved there, the whole of the span its
+                // arguments lie in would be copied, over a kilobyte.
+                let outcome = {
+                    let forwarded =
+                        std::pin::pin!(forward(stream, client, upstream, reused, &mut replay));
+                    forwarded.await
+                };
+                match outcome {
                     Some(outcome) => return outcome,
                     None => stream.l7_retry(),
                 }
