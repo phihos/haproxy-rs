@@ -15,7 +15,7 @@ const NEED_ROOM: u32 = 0x200;
 const STREAMING: u32 = 0x0003_0001;
 
 impl Described<'_> {
-    pub(super) fn from_sockets(&self, view: &mut View) {
+    pub(super) fn ask_sockets(&self, view: &mut View) {
         match view.stage {
             Stage::Cli => self.asking(view),
             Stage::Inspect if !self.doing.http => self.inspected(view),
@@ -85,7 +85,9 @@ impl Described<'_> {
             false => client.read,
             true => server.filter(|_| !sent).map_or(0, |server| server.written),
         };
-        let passed = server.filter(|_| !sent).map_or(read, |server| server.written);
+        let passed = server
+            .filter(|_| !sent)
+            .map_or(read, |server| server.written);
         let answered = server.map_or(client.written, |server| server.read);
         (view.client.input, view.client.output) = (read, client.written);
         (view.server.input, view.server.output) = (answered, passed);

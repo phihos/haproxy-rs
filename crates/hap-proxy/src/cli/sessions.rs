@@ -278,7 +278,11 @@ pub(crate) fn of_thread(shared: &Shared, stream: usize, prefix: &str) -> Option<
 
 /// What `show fd` says of the HTTP/1 connection which `entry` holds on the client's or, `back`,
 /// the server's side: the connection and its stream.
-pub(crate) fn h1_of_stream(shared: &Shared, entry: &Arc<Entry>, back: bool) -> Option<(String, String)> {
+pub(crate) fn h1_of_stream(
+    shared: &Shared,
+    entry: &Arc<Entry>,
+    back: bool,
+) -> Option<(String, String)> {
     let doing = entry.doing.lock();
     let request = Request::default();
     let described = Described::new(shared, entry, &doing, &request);
@@ -490,7 +494,7 @@ impl<'a> Described<'a> {
             now: Instant::now(),
         }
         .view();
-        self.from_sockets(&mut view);
+        self.ask_sockets(&mut view);
         view
     }
 
