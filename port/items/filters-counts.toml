@@ -14,5 +14,7 @@ Left by filters-tail; random_filters.py of compare-filters (seed/case; `--one N`
 4. SPOE (compare-spoe): `back-filter` server `smax` 2, C 1; `noread` in some runs; `pool-max-conn 1` under load.
 5. `msg:may_recv()` at the first call for a response whose head is still in the buffer: true in ours, false in C.
 6. Not compared: held bytes on HTTP/3, latency of a filtered POST of 60 kB. `upload-big` of h2backend.py (last frames 14275+5565 in C, 15344+4496 in ours); a client which does not read over HTTP/1: C takes 5.8 MB from the server, ours 4.7 to 5.1.
+7. Silent clients behind `limit 3 req` and `forward - req` (72 combinations of origin, body, cut and size): the log says `----` where C has `sD` or `SL`, `IH` where C has `sH`; half-closing ones differ in 37 log lines. They end after up to 14 s, C after 2 to 6, on a debug build under load: a Lua call for every 3 bytes; measure a release build.
+8. No unit test or VTC covers a filtered request whose client leaves: add one (hap-proxy tests).
 Finish this area: no further item is planned for it.
 """

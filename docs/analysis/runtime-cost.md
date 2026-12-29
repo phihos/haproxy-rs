@@ -63,3 +63,7 @@ misses are in lines every request runs; the build with a profile removes a quart
 29 December, a burst of 400 requests at once (`burst.py`, `burstorder.py` of compare-http-exchanges): ours works it off in phases, as tokio has one queue: all requests read, all sent, all responses read, then all answers written. C runs its I/O
 tasklets first, about 200 a round, and writes each HTTP/2 answer as it is processed. Changing the order did not pay: fewer events for each poll cost 2 us a request, writes from the stream's own task gained a tenth of the median in bursts and nothing
 under h2load, and without the turns of `stream/turns.rs` throughput fell by 8 to 30%. The wait of a typical request follows the CPU for each request (`kept-request-cpu`, `active-state`).
+
+29 December, `kept-request-cpu`: parsing, the header store and the HTTP/1 writer cost about what C's do. In the build with a profile a kept request with 100 connections runs no more instructions than C's (38.5k and 39.1k), but has 2.6 times the
+first-level data misses and 1.4 times the code misses; about 6 kB of values are moved for each request (`bigmoves.py`), and 23 clock reads of 29 ns stand against 8. At saturation with 40 connections it takes 20.5 us of CPU, C 15.7; system time there is
+2.4 us more, with 400 connections nearly the same. The event loop, timers and clock take 10.8k instructions, C's 5.6k.

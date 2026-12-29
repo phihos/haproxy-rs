@@ -21,5 +21,10 @@ From log-steps-accept (scripts of compare-logs):
 - `timeline.py` seed 424243 case 19: an idle server connection closes at 7.5 s in ours only (now and then). `fs.hdng.*` at the accept with a count above 0 was not tried.
 From trace-services-last:
 - applet.c 577 "report EOS to SE" of a Lua TCP service, 684, 720 and 750 of the fast forward (stream/service.rs); 562 "waiting for more room" (12 in C for 2 MB of `show stat` read slowly, none in ours).
+From trace-ssl-rest (server/tls.rs, tls/handshake.rs; traces.py of compare-tls-handshakes):
+- A server connection which sends early data: the lines of the handshake's end are missing (ssl_sock.c 6888, 6972, 7007, 7749) and the flags differ (C 0x10000000 throughout, 0x8000 after the write, 0x40000000 at shutw). `server ... allow-0rtt` with `retry-on 0rtt-rejected` to an origin with `allow-0rtt`.
+- Not compared: the close lines (8132, 8206) after a failed handshake, of which ours writes none; `tx fatal error` (8109); the last `leaving` of io_cb without a connection after a bad record.
+- `method` in the `txn_close` line of a `mode tcp` frontend with `log-steps accept,close` whose server refuses: `-` in C, `GET` in ours (stream/context.rs `transaction_method`, `parsed`; `log_steps_accept.py` seed 96170). `res.ver` at `accept` (`every_fetch.py steps`).
+- `%B` of the 408 after a POST of the statistics form whose body never comes: 0 in C, 232 in ours with some timeouts (stream/service.rs; small_buffers.py).
 Finish this area: the feature TRACE of `-vv` is set once this item is in.
 """
