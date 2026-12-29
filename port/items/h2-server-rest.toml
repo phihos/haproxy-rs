@@ -1,16 +1,15 @@
-title = "HTTP/2 to servers, the rest: TLS writes, ends of tunnels, sizes of DATA, silent-drop"
+title = "HTTP/2 to servers, the rest: ends of tunnels, sizes of DATA, silent-drop"
 status = "ready"
 priority = 9
 depends_on = ["h2-server-wakes", "stream-memory"]
-touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/session/"]
+touches = ["crates/hap-proxy/src/server/", "crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/session/"]
 subsystems = []
 upstream = ["src/mux_h2.c: h2_recv(), h2_snd_buf(), h2_detach()", "src/tcp_act.c 325"]
 vtc = []
 details = """
 Left by h2-server-wakes. `icount.py h2up` 57.6k instructions, C 48.1k (over `keep`: 10.7k and 7.8k); CPU 32 us, C 26 at 40 connections; I1 misses 4413 and 2170, D1 reads 734 and 265.
-1. A request to a server over TLS still goes through the task (h2/backend/task.rs `write_at_once` is for plain TCP): never measured. Writes per request must stay gathered with several streams (`strace -yy` with `h2load -m10`: 0.2 a request, C 1.1).
 2. A tunnel ended by `timeout client` or `timeout tunnel` (cases_h2b_tunnel_end.py, es-after-data quiet; stream/tunnel.rs, stream/ends.rs): C logs `{f1,m1,..}` and S1,S2, E1,E2 in that order, ours `{,,..}` and the pairs reversed; in the `sends` cases `f1fB` in C, `f1f2` ours. 48 of 102 cases differ. In C the server's ES follows the client's timeout, and the client's close is seen after it.
 3. silent-drop with TLS logs `x1f4f1` in C, as close_notify fails on the muted socket; ours reports the close before session/mod.rs mutes it.
-4. Sizes: a tunnel's DATA is 16328 then 16375 in C, 15312 and 1054 in ours (`up()` of stream/tunnel.rs; cases_h2b_split.py upload-big). C's first read into an empty buffer is smaller (`h2_recv`, 5131), so it cuts a frame of 16000 bytes in two and answers each part of a stream which is gone: h2frames.py seed 80533000 r006 has one RST_STREAM(5) more.
+4. Sizes: a tunnel's DATA is 16328 then 16375 in C, 15312 and 1054 in ours (`up()` of stream/tunnel.rs; cases_h2b_split.py upload-big).
 5. `timeline.py` SEED=52207000 N=7 "5 okchunk" (`set-timeout client 700ms`, chunked POST, then a GET; HTTP/1 on both sides): C closes the second, idle server connection at 6.5 s, ours sometimes not within the case; 1 of 5 on a debug build of main, 2 of 4 on another. Seed 424243 case 19 is of the same kind.
 """
