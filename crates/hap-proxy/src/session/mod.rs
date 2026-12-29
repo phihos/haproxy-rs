@@ -820,7 +820,7 @@ async fn accept(
             drop((next.record, next.captured, next.listing));
             return Some(if next.h2 {
                 session.note(Stands::H2);
-                Box::pin(h2::run(shared, session, transport, received))
+                Box::pin(h2::run(shared, session, transport, (received, handshaken)))
             } else {
                 Box::pin(crate::quic::qmux::upgraded(
                     shared, *session, transport, received,
@@ -862,7 +862,12 @@ async fn accept(
         if mux == Mux::Http2 {
             count_mux(&shared, &session, 2);
             session.note(Stands::H2);
-            return Some(Box::pin(h2::run(shared, session, transport, Vec::new())));
+            return Some(Box::pin(h2::run(
+                shared,
+                session,
+                transport,
+                (Vec::new(), handshaken),
+            )));
         }
         count_mux(&shared, &session, 1);
     }
@@ -965,7 +970,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                     // The connection is HTTP/1's no longer.
                     transport.set_meter(None);
                     session.note(Stands::H2);
-                    rarely(h2::run(shared, session, transport, received)).await;
+                    rarely(h2::run(shared, session, transport, (received, false))).await;
                     return;
                 }
                 Request::Refused {

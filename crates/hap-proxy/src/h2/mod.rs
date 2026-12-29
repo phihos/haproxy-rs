@@ -117,6 +117,8 @@ struct Timers {
     spread_end: Option<Instant>,
     /// The frontend is stopped.
     stopped: bool,
+    /// The connection has had a handshake to do, TLS or a PROXY header.
+    handshaken: bool,
 }
 
 impl Timers {
@@ -124,8 +126,9 @@ impl Timers {
         let now = Instant::now();
         let after = |limit: Option<Duration>| limit.map(|l| now + l);
         conn.ping.disarm();
-        // Nothing has arrived: the timer of `h2_init` runs on.
-        let untouched = !conn.preface_seen && !buffered;
+        // Nothing has arrived: the timer of `h2_init` runs on, unless the end
+        // of a handshake wakes the connection, which has C look at it.
+        let untouched = !conn.preface_seen && !buffered && !self.handshaken;
         self.deadline = if conn.attached != 0 {
             None
         } else if conn.pending() != 0 || !conn.senders.is_empty() {
@@ -206,23 +209,24 @@ pub(crate) fn within(limit: Duration) -> Duration {
 
 /// Where a connection stands when it is taken up.
 enum Start {
-    /// Nothing but what has been read is known.
-    New(Vec<u8>),
+    /// Nothing is known but what has been read and whether there was a
+    /// handshake.
+    New(Vec<u8>, bool),
     /// It has been a connection to a server until the two SETTINGS were
     /// exchanged ([`crate::rhttp`]).
     Turned(Box<(Conn, Demux, Vec<u8>)>),
 }
 
 /// Serves the connection `transport` of `session`, of which `received` has
-/// been read already.
+/// been read already. `handshaken` says that it had a handshake to do.
 pub(crate) async fn run(
     shared: Arc<Shared>,
     session: Box<Session>,
     transport: Transport,
-    received: Vec<u8>,
+    (received, handshaken): (Vec<u8>, bool),
 ) {
     if shared.global.tune.h2_frontend {
-        serve(shared, session, transport, Start::New(received)).await;
+        serve(shared, session, transport, Start::New(received, handshaken)).await;
     } else if shared.logs.trace.on(h2t::SOURCE) {
         h2t::bare(&shared, &h2t::DISABLED_ON_FRONTENDS);
     }
@@ -259,8 +263,9 @@ async fn serve(
 ) {
     let frontend = &shared.proxies[session.frontend];
     let turned_round = matches!(start, Start::Turned(_));
+    let handshaken = matches!(start, Start::New(_, true));
     let (made, mut demux, mut output) = match start {
-        Start::New(received) => {
+        Start::New(received, _) => {
             let mut conn = Conn::new(Config::new(&shared));
             let elasticity = crate::quic::elasticity(&shared, session.thread);
             conn.limit_concurrency(&shared, elasticity);
@@ -318,13 +323,17 @@ async fn serve(
         blocked: false,
         spread_end: None,
         stopped: false,
+        handshaken,
     };
     let ping = bind_ping(&shared, &session);
-    // C: without `timeout client` the timer of a new connection with
-    // `idle-ping` ends at once, which leaves a connection that can say nothing
+    // C: without `timeout client` and a handshake the timer of a new connection
+    // with `idle-ping` ends at once, which leaves a connection that can say nothing
     // and is closed when something arrives.
-    let mute =
-        ping.interval.is_some() && client.is_none() && output.is_empty() && demux.buffer.is_empty();
+    let mute = ping.interval.is_some()
+        && client.is_none()
+        && !handshaken
+        && output.is_empty()
+        && demux.buffer.is_empty();
     // Unsent data is not waited for with more.
     let _ = transport.more_flag();
     let mut made = made;

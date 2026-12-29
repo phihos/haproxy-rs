@@ -992,3 +992,6 @@ between two runs of one binary: compare two runs of C first.
   connections there are many idle server connections and streams under way, and what grows with their number appears:
   compare the dump with one of `h2 CONNS=20 BATCH=100`, function by function. callgrind cannot run our TLS (graviola
   refuses valgrind's CPU), so this is clear HTTP/2.
+
+**HTTP/2 clients which send nothing**: `scripts/h2_silent.py <ref> <ours>` tells when each side closes, by the kind of handshake (TLS, PROXY header, none)
+and with `idle-ping`: 20 cases, 15 s.
