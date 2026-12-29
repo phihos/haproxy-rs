@@ -150,8 +150,10 @@ thread_local! {
     static CONNS: RefCell<Vec<Rc<Conn>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// How far apart two timers of one time may be seen to fire.
-const SAME_TICK: Duration = Duration::from_millis(20);
+/// How far apart two timers of one time may be seen to fire: C's ticks are milliseconds. An
+/// exchange which an agent never answers takes a few tens of them, so more would let a time
+/// which passed long before the stream left stand, where C has cleared it (`spop_timeout_task`).
+const SAME_TICK: Duration = Duration::from_millis(2);
 
 /// A stream of a connection, which leaves it when dropped.
 pub(crate) struct Stream {
