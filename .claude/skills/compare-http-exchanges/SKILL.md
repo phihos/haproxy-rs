@@ -1021,7 +1021,8 @@ between two runs of one binary: compare two runs of C first.
 and with `idle-ping`: 20 cases, 15 s.
 ## Where the memory of a connection goes
 
-1. `DHAT=FILE idle_memory.py target/debug/haproxy h1 500`, then `dhat_live.py FILE 520 500`: every block a connection holds,
+1. `DHAT=FILE idle_memory.py target/debug/haproxy h1 500`, then `dhat_live.py FILE 520 500` (`active` and `connect`
+   hold 400 and 100: `dhat_live.py FILE 520 400 3`; `idle_memory.py` waits 20 s under valgrind, or half are not yet taken): every block a connection holds,
    with its size and allocating line. The debug build has the lines; its futures are a little larger than a release's.
 2. `typesize.py` for what a future holds. An `async fn` keeps its arguments beside the locals it moves them to: where
    every connection holds the future, write `fn -> impl Future { async move }`. Each `at()`, `Sleep` or `Notified` in a
@@ -1037,6 +1038,12 @@ and with `idle-ping`: 20 cases, 15 s.
      give the rest, with the connection, to one boxed `async fn` which ends it (`session::finish`).
    - What a closure has borrowed counts as borrowed: deadlines made of one another before a wait go into a block which
      returns the two values the wait needs.
+   - A future which takes another future by value holds it twice as well: `std::pin::pin!` it where it is made and pass the
+     pin (`server::open`'s abort and attempt).
+   - `if let Err(end) = phase().await { return answer(end).await }` after each of many phases gives each `end` a place of
+     its own: let the phases return `Result` with `?` and answer in one function around them (`phases::run`).
+   - A call of an `async fn` in a `match` arm or after another is rarely what is left: look at the layout again after
+     each step, the largest wait changes.
    - The build for `-Zprint-type-sizes` prints nothing for what incremental compilation reuses: `CARGO_INCREMENTAL=0
      RUSTC_BOOTSTRAP=1`, and keep `RUSTC_BOOTSTRAP=1` on the other dev builds, or every change of it rebuilds the libraries.
 3. Under load `arena_chunks.py PID` tells what is held. Slow readers looked like 4.7 kB of parsed data a connection in
