@@ -181,5 +181,8 @@ fn draining_leaves_what_popping_does() {
         (drained.used(), drained.data_len()),
         (popped.used(), popped.data_len())
     );
-    assert_eq!(drained.push_data(&[b'x'; 2000], false), popped.push_data(&[b'x'; 2000], false));
+    assert_eq!(
+        drained.push_data(&[b'x'; 2000], false),
+        popped.push_data(&[b'x'; 2000], false)
+    );
 }
