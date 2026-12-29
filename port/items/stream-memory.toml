@@ -11,5 +11,6 @@ Left by request-state; runs alone. Performance is rule 5 of docs/ARCHITECTURE.md
 1. Idle HTTP/1 connections, 3.7 kB: the future of `requests` 1.16, `Connection` 0.52, listener 0.49, `Session` 0.38, message slots 0.38, registry 0.33, lease 0.34. This is what 100,000 idle clients pay: take it first.
 2. An active request: the box of `serve_request` is 7.2 of 12.7 kB: `phases::run` 4864, in it `forward` 4448 (`receive_response` 1528, `send_request` 1000), `Stream` about 1.8 kB (vars and message_vars 240, which needs `Vars` of hap-sample to be one pointer while empty).
 3. After slow readers (`PROXY=1 haterm_memory.py BINARY h1 3000`, release): ours holds 105 MB, C 91; growth over idle 86 and 64. By massif 4.7 kB a connection is response data parsed and not sent (`Message::push_data`), 3.3 the request's future, 0.6 the output of `H1Response::send`; the rest of the growth was not found.
+0. First, small: show-sess-streams added 230 instructions to a kept request (quick build 52950 to 53180, `icount.py keep`; commits a9b65b4 and 698c61f), more than its few lines explain: session/mod.rs `note`, `listed::note_part`, transfer/connect.rs `server_fd` and `listed`. Compare unstripped builds by function and take it back.
 A change stays when memory gets smaller and instructions (`icount.py keep`, `h2`, `h2up`) and CPU at saturation do not get worse.
 """
