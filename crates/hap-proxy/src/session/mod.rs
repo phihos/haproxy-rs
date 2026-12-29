@@ -512,9 +512,9 @@ fn read_request<'a>(
             // The stream's deadline ends the wait in silence where it comes before
             // the mux's own; both armed at the same moment, the mux's is first.
             // It counts from the last bytes, or from when the request was turned
-        // to: a wait which something else has ended does not begin it anew.
-        let idle = inactivity.map(|limit| front.reader.heard + limit);
-        let own = deadline.into_iter().chain(idle).min();
+            // to: a wait which something else has ended does not begin it anew.
+            let idle = inactivity.map(|limit| front.reader.heard + limit);
+            let own = deadline.into_iter().chain(idle).min();
             // For `show fd`, which has no stream to ask.
             let held = front.reader.buffer.len();
             if held != 0 {
