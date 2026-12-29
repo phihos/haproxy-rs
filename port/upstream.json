@@ -1,4 +1,51 @@
 {
- "commits": {},
+ "commits": {
+  "06131b006c8b64e3764bda4eb24719526481dd13": {
+   "decision": "not-applicable",
+   "reason": "Stores a signature in every cached pool object and aborts when it was overwritten. It hardens C against memory corruption, which safe Rust rules out, and changes neither an option nor an output."
+  },
+  "0668e9c195780e07452ce9e683bc46dd130857e5": {
+   "decision": "not-affected",
+   "evidence": "reg-tests/sample_fetches/tlvs.vtc as changed by this commit (echo7) passes with ours and fails with the reference before the fix; crates/hap-sample/src/fetch/stream.rs, fetch fc_pp_tlv",
+   "fix": true,
+   "reason": "In C an ACL that goes through several TLVs of one type took the second one for a writable string, so a trailing zero was written behind it and converters such as lower changed the stored value. Here every value a fetch returns is a copy or a shared read-only slice with its length, so a converter cannot reach the TLV stored with the connection.",
+   "subject": "BUG/MEDIUM: connection: make fc_pp_tlv() return a const sample",
+   "subsystems": [
+    "connection-layer"
+   ]
+  },
+  "19023b5b5ce1cbbfd4110957b670223fea79f5da": {
+   "decision": "not-applicable",
+   "reason": "Calls the HTX layout assertion wherever a buffer becomes an HTX message or back; ours has no such conversion, and only a corrupted C buffer would show a difference."
+  },
+  "2c86652a93f8fec7b8a1be570e9dc31b4de8c418": {
+   "decision": "not-applicable",
+   "reason": "Gives each of C's memory pools random keys for pointer signatures; ours has no pools of raw memory to sign."
+  },
+  "42184b6a86d5a1cbaa8d8f4c78e0c92a97bc2b35": {
+   "decision": "not-applicable",
+   "reason": "Adds assertions that the ring buffer handed to or taken from a mux has consistent pointers; ours passes owned byte buffers whose bounds the language keeps, and no answer, log or message changes."
+  },
+  "544b0021aad8ecefde2e6accf2c9e35f4c275335": {
+   "decision": "not-applicable",
+   "reason": "Adds a keyed hash of a pointer that only the signatures in C's memory pools use; nothing of it can be seen from outside."
+  },
+  "6bebe9a00c0f3ca601b71e51ad257bab71c9a53b": {
+   "decision": "not-applicable",
+   "reason": "A faster x86_64 form of the pointer hash for the signatures in C's memory pools, which ours does not have."
+  },
+  "6eca2c16b639c6f2623fd23837d233fba13a449f": {
+   "decision": "not-applicable",
+   "reason": "Adds the functions that store and check a pointer signature in a cached pool object, not yet used; ours has no such objects."
+  },
+  "c76e1c4c0d058b8c21ca48802d7379ff94a21d61": {
+   "decision": "not-applicable",
+   "reason": "The aarch64 form of the pointer hash for the signatures in C's memory pools, which ours does not have."
+  },
+  "e333405e5e1a0f13b27781b0b4b5ddff161a5432": {
+   "decision": "not-applicable",
+   "reason": "Adds an assertion function for the memory layout of an HTX buffer, not yet used; ours has no HTX, messages are typed values in hap-http."
+  }
+ },
  "pinned": "322d49792958f9bbd15cb8b1cca36e2160df635c"
 }
