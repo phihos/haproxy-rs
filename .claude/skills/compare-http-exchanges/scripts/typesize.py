@@ -6,7 +6,13 @@
 
 The second argument is a part of the type's name; of several which have it, the first `async fn` is taken. DEPTH (default
 6) awaits deep, fields of MIN bytes and more (default 100). A field which is as large as two of what it names is a
-future taken by value in an `async fn`, which holds it twice."""
+future taken by value in an `async fn`, which holds it twice.
+
+    typesize.py --layout sizes 'receive_response<h1::' [MIN]
+
+Every wait of one future with what it awaits, and where its fields of MIN bytes and more lie: `[N]` of one is the number of
+waits which have it. A field of several waits has a place of its own in front of all of them (mostly at the low offsets),
+which every wait pays for, also those long after it is gone."""
 import re
 import sys
 
@@ -49,7 +55,40 @@ def show(types, names, name, depth, least, indent):
             show(types, names, found, depth - 1, least, indent + 4)
 
 
+def layout(path, wanted, least):
+    """The waits of the first `async fn` or block whose name has `wanted`, and the places of their fields."""
+    on, wait, at, found, places = False, None, 0, {}, {}
+    for line in open(path):
+        if m := HEAD.match(line.rstrip("\n")):
+            if found:
+                break
+            on = wanted in m[1] and m[1].startswith("{async")
+            if on:
+                print(m[2], m[1])
+        elif not on:
+            continue
+        elif m := re.match(r"print-type-size     variant `(.*)`: (\d+)", line):
+            wait, at = m[1], 1
+            found[wait] = [int(m[2]), ""]
+        elif m := re.match(r"print-type-size +padding: (\d+)", line):
+            at += int(m[1])
+        elif (m := re.match(r"print-type-size +(?:upvar|local|field) `(.*?)`: (\d+) bytes(?:, offset: (\d+))?(?:.*, type: (.*))?", line)) and wait:
+            start = at if m[3] is None else int(m[3])
+            at = start + int(m[2])
+            places.setdefault((start, int(m[2]), m[1]), []).append(wait)
+            if m[1] == ".__awaitee":
+                found[wait][1] = m[4] or ""
+    for name, (size, awaits) in found.items():
+        print("  %-10s %5d %s" % (name, size, awaits[:120]))
+    print("offset  size field [waits]")
+    for (start, size, name), waits in sorted(places.items()):
+        if size >= least:
+            print("%6d %5d %s [%d] %s..%s" % (start, size, name, len(waits), waits[0], waits[-1]))
+
+
 def main():
+    if sys.argv[1] == "--layout":
+        return layout(sys.argv[2], sys.argv[3], int(sys.argv[4]) if len(sys.argv) > 4 else 16)
     types = read(sys.argv[1])
     wanted = sys.argv[2]
     depth = int(sys.argv[3]) if len(sys.argv) > 3 else 6

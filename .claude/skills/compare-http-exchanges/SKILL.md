@@ -1015,6 +1015,14 @@ and with `idle-ping`: 20 cases, 15 s.
 2. `typesize.py` for what a future holds. An `async fn` keeps its arguments beside the locals it moves them to: where
    every connection holds the future, write `fn -> impl Future { async move }`. Each `at()`, `Sleep` or `Notified` in a
    `select!` takes 96 to 120 bytes, also where its guard is false: one timer for the earliest of several deadlines.
+
+   What makes a future large besides its largest wait, seen with `typesize.py --layout`:
+   - A local which lives across two or more waits gets a place of its own that every wait pays for. A wait which few
+     requests make goes into a box (`rarely`) with the values it needs moved in and handed back.
+   - A local which has been borrowed keeps its place until its scope ends, moved or not: give it a scope, or move it
+     into a new one before anything borrows it (`forward`'s request message, `receive_response`'s filtered one).
+   - The build for `-Zprint-type-sizes` prints nothing for what incremental compilation reuses: `CARGO_INCREMENTAL=0
+     RUSTC_BOOTSTRAP=1`, and keep `RUSTC_BOOTSTRAP=1` on the other dev builds, or every change of it rebuilds the libraries.
 3. Under load `arena_chunks.py PID` tells what is held. Slow readers looked like 4.7 kB of parsed data a connection in
    massif and was in truth one buffer a connection, as in C; the difference to C was the future of the request.
 
