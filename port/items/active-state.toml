@@ -1,5 +1,5 @@
 title = "The state of an active request: from 14.1 kB to below 9, less work for each header"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["request-futures", "burst-latency", "filters-tail", "kept-request-cpu"]
 touches = ["crates/hap-proxy/src/stream/analyse.rs", "crates/hap-proxy/src/stream/captures.rs", "crates/hap-proxy/src/stream/client.rs", "crates/hap-proxy/src/stream/context.rs", "crates/hap-proxy/src/stream/count.rs", "crates/hap-proxy/src/stream/debug.rs", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/monitor.rs", "crates/hap-proxy/src/stream/options/", "crates/hap-proxy/src/stream/options.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/stream/rarely.rs", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/timeouts.rs", "crates/hap-proxy/src/stream/timing.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/stream/turns.rs", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/session/", "crates/hap-sample/src/", "crates/hap-net/src/meter.rs", "crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/rhttp/listen.rs"]
