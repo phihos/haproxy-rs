@@ -87,6 +87,8 @@ struct Outline {
     client_failed: bool,
     /// The stream was reset for a protocol error of its own.
     client_refused: bool,
+    /// HTTP/3, whose reset of a request still being sent is not an end.
+    client_quic: bool,
     /// Of a tunnel over HTTP, which went through.
     upgraded: Option<bool>,
     /// Of a tunnel.
@@ -177,6 +179,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             ClientMux::H2(link, sid) if multiplexed => crate::h2::refused_stream(link, *sid),
             _ => false,
         },
+        client_quic: matches!(stream.session.mux, ClientMux::Quic(..)),
         server_first: stream.pipe.as_ref().is_some_and(|p| p.server_left_first()),
     };
     let socket = stream.session.probe.as_ref();
@@ -298,6 +301,17 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
                 let endpoint = match (eos, reset) {
                     (_, true) => Some(rcv_err),
                     (true, _) => Some(shutr),
+                    // `STOP_SENDING` of a whole request is its end;
+                    // `RESET_STREAM` of one which is not says only that.
+                    _ if outline.client_reset && outline.client_quic => {
+                        if whole {
+                            Some(shutr)
+                        } else {
+                            client(Place::Endpoint, event::RESET_RECEIVED, &mut ends);
+                            client(Place::Stream, rcv_err, &mut ends);
+                            None
+                        }
+                    }
                     _ if outline.client_reset => {
                         client(Place::Endpoint, event::RESET_RECEIVED, &mut ends);
                         Some(shutr)
@@ -471,6 +485,16 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         if connected {
             ends.server_endpoint
                 .report(Place::Endpoint, true, event::SHUTW);
+        }
+        // A request given up while it is being sent to a QUIC server has its
+        // stream cancelled.
+        if matches!(server.map(|c| &c.mux), Some(ServerMux::Quic(..)))
+            && connected
+            && cause == b'C'
+            && !outline.request_complete
+        {
+            ends.server_endpoint
+                .report(Place::Endpoint, true, event::CANCELLED);
         }
         // A connection whose end has been read tells its stream once more,
         // but not behind a `GOAWAY`.
