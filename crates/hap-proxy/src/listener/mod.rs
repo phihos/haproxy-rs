@@ -870,6 +870,9 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             };
             // Every future on the way down would hold a copy of it.
             let session = Box::new(session);
+            // For the traces of the close: every connection holds what says it,
+            // so less than the `Traced` of it.
+            let (fd, proxy_number, at) = (transport.as_raw_fd(), proxy as u32, socket.at as u32);
             spawn_local(watched_in_place(|| {
                 let mut run = session::run(shared, session, bind, transport);
                 async move {
@@ -878,10 +881,15 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                     let first =
                         poll_fn(|context| Poll::Ready(Pin::new(&mut run).poll(context))).await;
                     drop(arriving);
+                    // Not `run.await`, which would hold it a second time.
                     if first.is_pending() {
-                        run.await;
+                        poll_fn(|context| Pin::new(&mut run).poll(context)).await;
                     }
-                    trace::closed(&slot.shared, || traced);
+                    trace::closed(&slot.shared, || trace::Traced {
+                        session: fd as usize + 1,
+                        frontend: proxy_number as usize + 1,
+                        listener: at as usize + 1,
+                    });
                     drop(slot);
                 }
             }));
