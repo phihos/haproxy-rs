@@ -5,7 +5,7 @@ use super::head::Head;
 use super::options::Options;
 use super::scan::{Context, Cursor, Scanned, scan};
 use super::state::{MsgFlags, State};
-use crate::message::Text;
+use crate::message::Kept;
 use crate::message::{BUFFER_HEADER_SIZE, Block, Field, LineFlags, Message, StatusLine};
 
 /// Converts `raw`, status line to the last body byte, into a message of at most
@@ -112,11 +112,10 @@ pub fn parse_raw_response(
         reason: buf[head.line.third.clone()].into(),
     }))
     .map_err(no_room)?;
-    for field in head.fields {
-        msg.push(Block::Header(Field {
-            name: Text::lowercased(&field.name),
-            value: field.value,
-        }))
+    let kept = Kept::new(&buf, head.long.clone());
+    for field in &head.fields {
+        let (name, value) = field.texts(&kept);
+        msg.push(Block::Header(Field { name, value }))
         .map_err(no_room)?;
     }
     msg.push(Block::EndOfHeaders).map_err(no_room)?;

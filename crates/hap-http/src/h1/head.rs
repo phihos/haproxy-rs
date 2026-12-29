@@ -8,23 +8,47 @@ use super::scan::{Context, Invalid, StartLine};
 use super::state::{MsgFlags, State};
 use crate::chars::{is_lws, is_token, trim_lws};
 use crate::header::{LengthCheck, parse_content_length};
-use crate::message::Text;
+use crate::message::{Kept, Span, Text};
 use crate::method::Method;
 use crate::uri::{self, Form};
 use std::ops::Range;
 
-/// A header as received, after cleaning. `at` is where its value starts.
+/// A header as received, after cleaning: where its parts are in the input.
 #[derive(Debug, Clone)]
 pub(super) struct RawField {
-    pub name: Text,
-    pub value: Text,
-    pub at: usize,
+    /// Empty for the `Host` which the request target gives.
+    name: Range<usize>,
+    pub value: Range<usize>,
+    /// The `upgrade` of this `Connection` is to be left out.
+    pub without_upgrade: bool,
+}
+
+impl RawField {
+    pub fn name<'a>(&self, buf: &'a [u8]) -> &'a [u8] {
+        if self.name.is_empty() {
+            b"host"
+        } else {
+            &buf[self.name.clone()]
+        }
+    }
+
+    /// The field as texts, the name in lower case.
+    pub fn texts(&self, kept: &Kept<'_>) -> (Text, Text) {
+        let name = if self.name.is_empty() {
+            Text::from(b"host")
+        } else {
+            kept.name(self.name.clone())
+        };
+        (name, kept.text(self.value.clone()))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Head {
     pub line: StartLine,
     pub fields: Vec<RawField>,
+    /// What the fields hold that is long.
+    pub long: Span,
     host: Option<usize>,
 }
 
@@ -141,7 +165,7 @@ impl Head {
                     }
                 }
                 Some(first) => {
-                    if !v.eq_ignore_ascii_case(&self.fields[first].value)
+                    if !v.eq_ignore_ascii_case(&buf[self.fields[first].value.clone()])
                         || ctx.harden(Hardening::REJ_DUP_HOST_HDR)
                     {
                         return Err(bad_value(value.start));
@@ -152,10 +176,12 @@ impl Head {
         }
 
         self.expect_fields();
+        self.long.add(&name);
+        self.long.add(&value);
         self.fields.push(RawField {
-            name: Text::from(&buf[name]),
-            value: Text::from(&buf[value.clone()]),
-            at: value.start,
+            name,
+            value,
+            without_upgrade: false,
         });
         Ok(())
     }
@@ -173,8 +199,9 @@ impl Head {
         self.has_room(ctx, State::LastLf, position)
     }
 
-    fn remove(&mut self, name: &[u8]) {
-        self.fields.retain(|f| !f.name.eq_ignore_ascii_case(name));
+    fn remove(&mut self, buf: &[u8], name: &[u8]) {
+        self.fields
+            .retain(|f| !f.name(buf).eq_ignore_ascii_case(name));
     }
 
     /// The checks that need the whole head. `label` is the state reported by
@@ -206,7 +233,7 @@ impl Head {
                 ctx.flags.clear(MsgFlags::CLEN);
                 ctx.body_len = 0;
                 ctx.curr_len = 0;
-                self.remove(b"content-length");
+                self.remove(buf, b"content-length");
             } else if !ctx.flags.has(MsgFlags::VER_11) {
                 ctx.flags.set(MsgFlags::CONN_CLO);
             }
@@ -249,19 +276,23 @@ impl Head {
                 Ok(())
             }
             Form::Empty => Err(unset),
-            Form::AbsoluteOrAuthority => self.check_authority(ctx, method, target, at, label, end),
+            Form::AbsoluteOrAuthority => {
+                self.check_authority(ctx, buf, method, at..at + target.len(), label, end)
+            }
         }
     }
 
     fn check_authority(
         &mut self,
         ctx: &mut Context,
+        buf: &[u8],
         method: Method,
-        target: &[u8],
-        at: usize,
+        target: Range<usize>,
         label: State,
         end: usize,
     ) -> Result<(), Invalid> {
+        let at = target.start;
+        let target = &buf[target];
         // accepts a violation or fails at `position`
         let tolerate = |ctx: &mut Context, violation, position| {
             if ctx.tolerate(violation, position) {
@@ -290,11 +321,12 @@ impl Head {
                     return Err(unset);
                 }
                 let mut fault = None;
-                match check_connect_authority(authority, self.host_value()) {
+                match check_connect_authority(authority, self.host_value(buf)) {
                     // the default port is dropped even if the target is refused below
                     Ok(cut) => {
                         if let (Some(len), Some(i)) = (cut, self.host) {
-                            self.fields[i].value.truncate(len);
+                            let value = &mut self.fields[i].value;
+                            value.end = value.end.min(value.start + len);
                         }
                         // nothing but the authority may be there, the target
                         // is forwarded as is
@@ -306,7 +338,7 @@ impl Head {
                 }
                 if let Some(fault) = fault {
                     let position = match (fault, self.host) {
-                        (ConnectFault::Host, Some(i)) => self.fields[i].at,
+                        (ConnectFault::Host, Some(i)) => self.fields[i].value.start,
                         _ => at,
                     };
                     tolerate(ctx, Violations::CONNECT_AUTHORITY, position)?;
@@ -325,11 +357,12 @@ impl Head {
                     tolerate(ctx, Violations::AUTHORITY_EMPTY_HOST, at)?;
                 }
                 if let Some(i) = self.host {
-                    let host = &self.fields[i];
-                    if !authority.eq_ignore_ascii_case(&host.value)
-                        && !same_host_but_default_port(scheme, authority, &host.value)
+                    let at = self.fields[i].value.start;
+                    let host = &buf[self.fields[i].value.clone()];
+                    if !authority.eq_ignore_ascii_case(host)
+                        && !same_host_but_default_port(scheme, authority, host)
                     {
-                        tolerate(ctx, Violations::AUTHORITY_HOST_MISMATCH, host.at)?;
+                        tolerate(ctx, Violations::AUTHORITY_HOST_MISMATCH, at)?;
                         valid = false;
                     }
                 }
@@ -351,17 +384,20 @@ impl Head {
             };
             self.host = Some(self.fields.len());
             self.expect_fields();
+            // the value is the start of the authority
+            let from = at + parts.authority_at;
+            self.long.add(&(from..from + value.len()));
             self.fields.push(RawField {
-                name: Text::from(b"host"),
-                value: Text::from(value),
-                at,
+                name: 0..0,
+                value: from..from + value.len(),
+                without_upgrade: false,
             });
         }
         Ok(())
     }
 
-    fn host_value(&self) -> Option<&[u8]> {
-        self.host.map(|i| self.fields[i].value.as_slice())
+    fn host_value<'a>(&self, buf: &'a [u8]) -> Option<&'a [u8]> {
+        self.host.map(|i| &buf[self.fields[i].value.clone()])
     }
 }
 

@@ -3,15 +3,16 @@
 //! C: h1_htx.c: h1_process_req_vsn, h1_process_res_vsn, h1m_htx_sl_flags,
 //! h1_postparse_req_hdrs, h1_postparse_res_hdrs
 
-use super::head::Head;
+use super::head::{Head, RawField};
 use super::options::{Hardening, Violations};
 use super::scan::Context;
 use super::state::{MsgFlags, State};
 use crate::chars::is_token;
 use crate::header::remove_value;
-use crate::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
+use crate::message::{Block, Field, Kept, LineFlags, Message, RequestLine, StatusLine, Text};
 use crate::method::Method;
 use hap_core::number::str2ui_unchecked;
+use std::ops::Range;
 
 /// The head cannot be turned into a message; the status is for a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,11 +91,11 @@ fn line_flags(flags: MsgFlags, body_len: u64) -> LineFlags {
 }
 
 /// What the message will take, counted before anything is removed from it.
-pub(super) fn headers_size(head: &Head) -> usize {
+pub(super) fn headers_size(head: &Head, buf: &[u8]) -> usize {
     let fields: usize = head
         .fields
         .iter()
-        .map(|f| 8 + f.name.len() + f.value.len())
+        .map(|f| 8 + f.name(buf).len() + f.value.len())
         .sum();
     fields + 8 + 1
 }
@@ -116,8 +117,16 @@ fn is_empty_body(ctx: &Context) -> bool {
     (ctx.flags.has(MsgFlags::CLEN) && ctx.body_len == 0) || ctx.flags.0 & mask == MsgFlags::XFER_LEN
 }
 
-/// Moves the fields of a parsed head, which goes with this, into the message.
-fn add_headers(out: &mut Message, fields: &mut [super::head::RawField]) -> Result<(), Refused> {
+/// Copies what a head has that is too long to be kept in place, once. `line`
+/// is the part of the start line which may be.
+fn keep<'a>(head: &Head, buf: &'a [u8], line: Range<usize>) -> Kept<'a> {
+    let mut long = head.long.clone();
+    long.add(&line);
+    Kept::new(buf, long)
+}
+
+/// Puts the fields of a parsed head into the message.
+fn add_headers(out: &mut Message, fields: &[RawField], kept: &Kept<'_>) -> Result<(), Refused> {
     // Room for the headers, what ends them and the few which rules and the body
     // add: the table is not moved again and again as they come.
     // Where the first four hold them there is nothing to move.
@@ -125,17 +134,19 @@ fn add_headers(out: &mut Message, fields: &mut [super::head::RawField]) -> Resul
         out.expect_blocks(fields.len() + 4);
     }
     for f in fields {
-        let mut name = std::mem::take(&mut f.name);
-        name.make_ascii_lowercase();
-        let value = std::mem::take(&mut f.value);
+        let (name, mut value) = f.texts(kept);
+        if f.without_upgrade {
+            let len = remove_value(&mut value, b"upgrade");
+            value.truncate(len);
+        }
         let field = Field { name, value };
         out.push(Block::Header(field)).map_err(|_| Refused(400))?;
     }
     out.push(Block::EndOfHeaders).map_err(|_| Refused(400))
 }
 
-fn is_name(field: &super::head::RawField, name: &str) -> bool {
-    field.name.eq_ignore_ascii_case(name.as_bytes())
+fn is_name(field: &RawField, buf: &[u8], name: &str) -> bool {
+    field.name(buf).eq_ignore_ascii_case(name.as_bytes())
 }
 
 pub(super) fn request(
@@ -150,7 +161,7 @@ pub(super) fn request(
     let name = &buf[head.line.first.clone()];
     let uri = &buf[head.line.second.clone()];
     let method = Method::from_bytes(name);
-    if start_line_size([name, uri, version]) + headers_size(head) > room {
+    if start_line_size([name, uri, version]) + headers_size(head, buf) > room {
         if out.is_empty() {
             return Err(Refused(431));
         }
@@ -194,16 +205,16 @@ pub(super) fn request(
     // Upgrade needs "Connection: upgrade" and the reverse
     let upgrade = ctx.flags.0 & (MsgFlags::CONN_UPG | MsgFlags::UPG_HDR);
     if upgrade == MsgFlags::UPG_HDR {
-        head.fields.retain(|f| !is_name(f, "upgrade"));
+        head.fields.retain(|f| !is_name(f, buf, "upgrade"));
         ctx.flags.clear(MsgFlags::CONN_UPG | MsgFlags::UPG_HDR);
     } else if upgrade == MsgFlags::CONN_UPG {
         head.fields.retain_mut(|f| {
-            if !is_name(f, "connection") {
+            if !is_name(f, buf, "connection") {
                 return true;
             }
-            let len = remove_value(&mut f.value, b"upgrade");
-            f.value.truncate(len);
-            len > 0
+            f.without_upgrade = true;
+            let mut value = Text::from(&buf[f.value.clone()]);
+            remove_value(&mut value, b"upgrade") > 0
         });
         ctx.flags.clear(MsgFlags::CONN_UPG | MsgFlags::UPG_HDR);
     }
@@ -223,15 +234,16 @@ pub(super) fn request(
             });
         }
     }
+    let kept = keep(head, buf, head.line.second.clone());
     out.push(Block::Request(RequestLine {
         flags,
         method,
         name: name.into(),
-        uri: uri.into(),
+        uri: kept.text(head.line.second.clone()),
         version: version.into(),
     }))
     .map_err(|_| Refused(400))?;
-    add_headers(out, &mut head.fields)?;
+    add_headers(out, &head.fields, &kept)?;
     if method != Method::Connect && absolute {
         // as C, a message without room keeps its form
         let _ = out.normalize_scheme_based();
@@ -257,7 +269,7 @@ pub(super) fn response(
     if !(100..=599).contains(&status) && ctx.harden(Hardening::REJ_OOR_STATUS) {
         return Err(Refused(400));
     }
-    if start_line_size([version, code_text, reason]) + headers_size(head) > room {
+    if start_line_size([version, code_text, reason]) + headers_size(head, buf) > room {
         if out.is_empty() {
             return Err(Refused(400));
         }
@@ -272,7 +284,7 @@ pub(super) fn response(
     let mut extra = 0;
     let informational = (100..200).contains(&status);
     if (ctx.flags.has(MsgFlags::METH_CONNECT) && (200..300).contains(&status)) || status == 101 {
-        drop_framing(ctx, head);
+        drop_framing(ctx, head, buf);
         ctx.flags.clear(MsgFlags::CLEN | MsgFlags::CHNK);
         ctx.flags.set(MsgFlags::XFER_LEN);
         no_body(ctx, done);
@@ -284,7 +296,7 @@ pub(super) fn response(
             {
                 return Err(Refused(400));
             }
-            drop_framing(ctx, head);
+            drop_framing(ctx, head, buf);
             ctx.flags.clear(MsgFlags::CLEN | MsgFlags::CHNK);
         }
         ctx.flags.set(MsgFlags::XFER_LEN);
@@ -301,15 +313,16 @@ pub(super) fn response(
 
     let mut flags = line_flags(ctx.flags, ctx.body_len);
     flags.set(extra);
+    let kept = keep(head, buf, head.line.third.clone());
     out.push(Block::Response(StatusLine {
         flags,
         status,
         version: version.into(),
         code: code_text.into(),
-        reason: reason.into(),
+        reason: kept.text(head.line.third.clone()),
     }))
     .map_err(|_| Refused(400))?;
-    add_headers(out, &mut head.fields)?;
+    add_headers(out, &head.fields, &kept)?;
     // interim responses do not end the message
     // Below 100 there is no interim response either: nothing follows.
     if *done && (status >= 200 || status == 101 || status < 100) {
@@ -344,17 +357,17 @@ pub(super) fn fcgi_response(
     ctx: &mut Context,
     head: &mut Head,
     done: &mut bool,
-    _buf: &[u8],
+    buf: &[u8],
     version: &[u8],
     out: &mut Message,
     room: usize,
 ) -> Result<Converted, Refused> {
     let (mut status, mut code_text, mut reason) = (0, Vec::new(), Vec::new());
     for field in &head.fields {
-        if is_name(field, "status") {
-            let (code, text, why) = status_value(&field.value);
+        if is_name(field, buf, "status") {
+            let (code, text, why) = status_value(&buf[field.value.clone()]);
             (status, code_text, reason) = (code, text.to_vec(), why.to_vec());
-        } else if is_name(field, "location") && status == 0 {
+        } else if is_name(field, buf, "location") && status == 0 {
             (status, code_text, reason) = (302, b"302".to_vec(), b"Found".to_vec());
         }
     }
@@ -366,7 +379,7 @@ pub(super) fn fcgi_response(
         return Err(Refused(400));
     }
     head.line.status = status;
-    if start_line_size([version, &code_text, &reason]) + headers_size(head) > room {
+    if start_line_size([version, &code_text, &reason]) + headers_size(head, buf) > room {
         if out.is_empty() {
             return Err(Refused(400));
         }
@@ -378,7 +391,7 @@ pub(super) fn fcgi_response(
     let connect = ctx.flags.has(MsgFlags::METH_CONNECT) && status < 300;
     if connect || ctx.flags.has(MsgFlags::METH_HEAD) || matches!(status, 204 | 304) {
         if connect || status == 204 {
-            drop_framing(ctx, head);
+            drop_framing(ctx, head, buf);
             ctx.flags.clear(MsgFlags::CLEN | MsgFlags::CHNK);
         }
         ctx.flags.set(MsgFlags::XFER_LEN);
@@ -406,7 +419,8 @@ pub(super) fn fcgi_response(
         reason: reason.into(),
     }))
     .map_err(|_| Refused(400))?;
-    add_headers(out, &mut head.fields)?;
+    let kept = keep(head, buf, 0..0);
+    add_headers(out, &head.fields, &kept)?;
     if *done {
         out.set_eom();
     }
@@ -414,12 +428,13 @@ pub(super) fn fcgi_response(
 }
 
 /// Removes the headers which frame a body, where there is none.
-fn drop_framing(ctx: &Context, head: &mut Head) {
+fn drop_framing(ctx: &Context, head: &mut Head, buf: &[u8]) {
     if ctx.flags.has(MsgFlags::XFER_ENC) {
-        head.fields.retain(|f| !is_name(f, "transfer-encoding"));
+        head.fields
+            .retain(|f| !is_name(f, buf, "transfer-encoding"));
     }
     if ctx.flags.has(MsgFlags::CLEN) {
-        head.fields.retain(|f| !is_name(f, "content-length"));
+        head.fields.retain(|f| !is_name(f, buf, "content-length"));
     }
 }
 
