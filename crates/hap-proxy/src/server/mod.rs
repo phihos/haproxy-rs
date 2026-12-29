@@ -243,7 +243,7 @@ impl Drop for Quit {
 /// One attempt at a connection, and what is learned of it even if it is
 /// cancelled.
 pub struct Opening {
-    pub tls: Option<tls::Attempt>,
+    pub tls: Option<Box<tls::Attempt>>,
     /// The stream is HTTP's, whose connection is closed for writing before it
     /// is given up.
     pub http: bool,
@@ -257,7 +257,7 @@ pub struct Opening {
 }
 
 impl Opening {
-    pub fn new(tls: Option<tls::Attempt>) -> Opening {
+    pub fn new(tls: Option<Box<tls::Attempt>>) -> Opening {
         Opening {
             tls,
             http: false,

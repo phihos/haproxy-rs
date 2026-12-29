@@ -523,7 +523,7 @@ pub fn attempt(
     stream: &mut Stream<'_>,
     server: usize,
     header: &[u8],
-) -> Option<Attempt> {
+) -> Option<Box<Attempt>> {
     let backend = stream.backend;
     let clients = &shared.tls.servers;
     let at = (backend, server);
@@ -541,13 +541,14 @@ pub fn attempt(
         .as_ref()
         .and_then(|expr| expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, stream))
         .map(|sample| sample.data.bytes().to_vec());
-    Some(Attempt::new(
+    // Boxed: the future of a new connection holds it, TLS or not.
+    Some(Box::new(Attempt::new(
         shared,
         (backend, server),
         &client,
         name.as_deref(),
         header,
-    ))
+    )))
 }
 
 /// Has the first data of `attempt` go as early data if C would

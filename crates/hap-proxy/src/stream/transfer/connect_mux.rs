@@ -65,7 +65,7 @@ pub(super) async fn connected_over_quic<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     lease: Lease,
-    tls: Option<server::tls::Attempt>,
+    tls: Option<Box<server::tls::Attempt>>,
     options: &ConnectOptions,
 ) -> Connected {
     let shared = stream.shared.clone();
