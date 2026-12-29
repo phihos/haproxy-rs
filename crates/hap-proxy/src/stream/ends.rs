@@ -205,8 +205,8 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     ends.refused = outline.termination == *b"SC" && tried;
     // Before anything else: what its own connection tells the stream.
     let h2 = match server.map(|c| &c.mux) {
-        Some(ServerMux::H2(link, sid, _, left)) if connected && !outline.tcp => {
-            crate::h2::backend::server_stream(link, sid.get(), left)
+        Some(ServerMux::H2(link, ties)) if connected && !outline.tcp => {
+            crate::h2::backend::server_stream(link, ties.sid.get(), &ties.seen)
         }
         _ => None,
     };

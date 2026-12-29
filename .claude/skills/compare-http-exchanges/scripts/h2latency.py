@@ -6,7 +6,7 @@
     --proto tls,clear,h1,h1tls (HTTP/1: give --streams 1)   --cert FILE   --runs 5   --seconds 5   --conns 40   --threads 1
     --max                only measure what each can do (no rate), to choose the rates from
 
-The server behind is the reference. The handshakes of the default certificate (RSA) spread the connections out; with an
+The server behind is the reference, over HTTP/2 with `--server-h2`. The handshakes of the default certificate (RSA) spread the connections out; with an
 ECDSA one (`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost`, certificate
 and key in one file) all send at the same moment, which is a burst at every period of `--rps`. Times are those of h2load's log, from the request's submission. `all` counts every request;
 `later` leaves out what was sent in the first second, where 40 handshakes are made while the first requests of the connections
@@ -34,6 +34,7 @@ p.add_argument("--runs", type=int, default=5)
 p.add_argument("--seconds", type=float, default=5)
 p.add_argument("--conns", type=int, default=40)
 p.add_argument("--threads", type=int, default=1)
+p.add_argument("--server-h2", action="store_true", help="HTTP/2 to the server")
 p.add_argument("--max", action="store_true")
 a = p.parse_args()
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref")
@@ -43,8 +44,9 @@ BASE = 24000 + os.getpid() % 900 * 4
 SERVER, TLS, CLEAR, H1 = BASE, BASE + 1, BASE + 2, BASE + 3
 H1TLS = BASE - 1
 TICK = os.sysconf("SC_CLK_TCK")
+H2 = " proto h2" if a.server_h2 else ""
 COMMON = "global\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeout client 60s\n  timeout server 60s\n  timeout connect 5s\n"
-(work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}\n  http-request return status 200 content-type text/plain string {'x' * 100}\n")
+(work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}{H2}\n  http-request return status 200 content-type text/plain string {'x' * 100}\n")
 (work / "proxy.cfg").write_text(COMMON % a.threads + f"""frontend tls
   bind 127.0.0.1:{TLS} ssl crt {CERT} alpn h2
   default_backend b
@@ -58,7 +60,7 @@ frontend h1tls
   bind 127.0.0.1:{H1TLS} ssl crt {CERT} alpn http/1.1
   default_backend b
 backend b
-  server s 127.0.0.1:{SERVER}
+  server s 127.0.0.1:{SERVER}{H2}
 """)
 
 

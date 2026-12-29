@@ -154,13 +154,9 @@ pub(crate) enum ServerMux {
     None,
     /// HTTP/1: the requests before this one on the connection.
     H1(u32),
-    /// The stream's number is 0 until the request head has gone out.
-    H2(
-        crate::h2::Link,
-        Rc<Cell<u32>>,
-        Rc<Cell<Option<u64>>>,
-        Rc<Cell<crate::h2::Seen>>,
-    ),
+    /// What the stream and this know of it, the number 0 until the request
+    /// head has gone out.
+    H2(crate::h2::Link, Rc<crate::h2::Ties>),
     Quic(crate::quic::backend::Link, u64, Rc<Cell<Option<u64>>>),
     /// The request's number is 0 until its head has gone out.
     Fcgi(crate::fcgi::Link, Rc<Cell<u32>>),
@@ -186,8 +182,8 @@ impl ServerMux {
         match self {
             ServerMux::None => None,
             ServerMux::H1(before) => Some(MuxFacts::h1(*before)),
-            ServerMux::H2(link, sid, left, _) => {
-                crate::h2::facts(link, sid.get()).map(|facts| facts.or_abort(left))
+            ServerMux::H2(link, ties) => {
+                crate::h2::facts(link, ties.sid.get()).map(|facts| facts.or_abort(&ties.abort))
             }
             ServerMux::Quic(link, id, left) => {
                 crate::quic::backend::facts(link, *id).map(|facts| facts.or_abort(left))

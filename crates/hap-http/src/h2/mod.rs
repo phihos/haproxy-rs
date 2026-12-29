@@ -8,8 +8,8 @@ mod send;
 pub use receive::{MsgFlags, Received, Refused, request, response};
 pub use send::{
     RequestHead, ResponseState, ResponseStatus, Room, ServerName, Unsendable, fragment_headers,
-    head_ends_message, request_frames, request_head, response_frames, response_status,
-    trailer_frames,
+    head_ends_message, request_frames, request_frames_in, request_head, response_frames,
+    response_status, trailer_frames,
 };
 
 /// What a client sends before its first frame.

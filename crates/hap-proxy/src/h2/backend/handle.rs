@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use hap_http::h2::{
     MAX_STREAM_ID, Room, ServerName, Unsendable, flag, frame_type, head_ends_message,
-    request_frames, request_head, trailer_frames,
+    request_frames_in, request_head, trailer_frames,
 };
 use hap_http::message::{Block, Message};
 use hap_sample::logformat::LogAddress;
@@ -39,18 +39,24 @@ impl Handle {
     }
 }
 
+/// What of a stream the proxy's stream keeps beside its [`Handle`].
+#[derive(Default)]
+pub struct Ties {
+    /// 0 until the request head has gone out.
+    pub sid: Cell<u32>,
+    /// The code of the server's RST_STREAM, kept when the stream goes.
+    pub abort: Cell<Option<u64>>,
+    /// What the endpoint was told, likewise.
+    pub seen: Cell<Seen>,
+}
+
 pub struct Handle {
     server: Rc<Server>,
     /// The connection, which `server` holds too.
     link: Link,
     /// That of the stream and of the connection.
     thread: ThreadInfo,
-    /// 0 until the request head has gone out.
-    sid: Rc<Cell<u32>>,
-    /// The code of the server's RST_STREAM, kept when the stream goes.
-    abort: Rc<Cell<Option<u64>>>,
-    /// What the endpoint was told, likewise.
-    seen: Rc<Cell<Seen>>,
+    ties: Rc<Ties>,
     /// Told when it has, or will not.
     sent: Notify,
     /// Somebody has waited for that.
@@ -169,9 +175,7 @@ impl Handle {
             server,
             link,
             thread,
-            sid: Rc::default(),
-            abort: Rc::default(),
-            seen: Rc::default(),
+            ties: Rc::default(),
             sent: Notify::new(),
             awaited: Cell::new(false),
             refused: Cell::new(false),
@@ -198,12 +202,7 @@ impl Handle {
     }
 
     pub(crate) fn mux(&self) -> ServerMux {
-        ServerMux::H2(
-            self.link.clone(),
-            self.sid.clone(),
-            self.abort.clone(),
-            self.seen.clone(),
-        )
+        ServerMux::H2(self.link.clone(), self.ties.clone())
     }
 
     pub(crate) fn probe(&self) -> Option<hap_net::Probe> {
@@ -301,7 +300,7 @@ impl Handle {
             return Err(SendError::Gone);
         }
         let settled = conn.phase != Phase::Settings;
-        let head = request_head(
+        let head = match request_head(
             message,
             server_name.map(|(header, server)| ServerName {
                 header,
@@ -310,8 +309,7 @@ impl Handle {
             settled,
             conn.peer_connect,
             max_headers,
-        );
-        let head = match head {
+        ) {
             Ok(head) => head,
             Err(Unsendable::AwaitSettings) => {
                 state.awaited = true;
@@ -328,11 +326,17 @@ impl Handle {
             capacity: conn.config.bufsize,
             max_frame_size: conn.peer_frame_size as usize,
         };
-        let Ok(frames) = request_frames(&head, room) else {
+        // Into the output where it is empty, which keeps its memory.
+        let into = if conn.out.is_empty() {
+            std::mem::take(&mut conn.out)
+        } else {
+            Vec::new()
+        };
+        let Ok(frames) = request_frames_in(into, &head, room) else {
             conn.trace(&h2t::HEADERS_TOO_LARGE_TO_FIT_IN_AN_EMPTY_BUFFER_7715, None);
             return Err(SendError::Unwritable);
         };
-        let mut stream = H2s::sent(conn.config.initial_window);
+        let mut stream = state.new_stream(conn.config.initial_window);
         if !ends {
             stream.state = StreamState::Open;
         }
@@ -342,12 +346,16 @@ impl Handle {
         stream.flags.extended_connect = head.extended_connect;
         stream.flags.bodyless_response = head.bodyless_response();
         stream.upgrade = head.upgrade_protocol.to_vec();
-        conn.streams.insert(id, Box::new(stream));
+        conn.streams.insert(id, stream);
         conn.open += 1;
         state.reserved = state.reserved.saturating_sub(1);
         conn.max_id = id;
-        self.sid.set(id);
-        conn.out.extend_from_slice(&frames);
+        self.ties.sid.set(id);
+        if conn.out.is_empty() {
+            conn.out = frames;
+        } else {
+            conn.out.extend_from_slice(&frames);
+        }
         if conn.table_size_update {
             conn.table_size_said = true;
         }
@@ -361,6 +369,7 @@ impl Handle {
         if ends {
             conn.trace(&h2t::SETTING_ES_ON_HEADERS_FRAME_7702, Some(id));
         }
+        drop(head);
         take_head(message);
         // A request with nothing behind its head leaves from here. One with a
         // body leaves with what of it is there, in the task's turn.
@@ -373,7 +382,7 @@ impl Handle {
     /// Waits until the response says whether the tunnel is there. True if it
     /// was refused.
     async fn tunnel_answer(&self, inactivity: Option<Duration>) -> Result<(), SendError> {
-        let sid = self.sid.get();
+        let sid = self.ties.sid.get();
         loop {
             let notify = {
                 let conn = self.link.borrow();
@@ -416,7 +425,7 @@ impl Handle {
         max_headers: usize,
         inactivity: Option<Duration>,
     ) -> Result<(), SendError> {
-        let sid = self.sid.get();
+        let sid = self.ties.sid.get();
         let link = &self.link;
         let ended = message.eom();
         enum Next {
@@ -512,7 +521,7 @@ impl Handle {
         left: u64,
         inactivity: Option<Duration>,
     ) -> Result<Option<usize>, SendError> {
-        let sid = self.sid.get();
+        let sid = self.ties.sid.get();
         let takes = self
             .link
             .borrow()
@@ -529,7 +538,7 @@ impl Handle {
 
     /// Closes our side with an empty DATA frame.
     pub fn finish_writing(&self) {
-        let sid = self.sid.get();
+        let sid = self.ties.sid.get();
         let mut conn = self.link.borrow_mut();
         if conn.streams.get(&sid).is_some_and(|s| {
             !s.flags.end_sent && !matches!(s.state, StreamState::Closed | StreamState::Error)
@@ -543,7 +552,7 @@ impl Handle {
 
     /// Gives the stream up with RST_STREAM.
     fn reset(&self, code: ErrorCode) {
-        let sid = self.sid.get();
+        let sid = self.ties.sid.get();
         let mut conn = self.link.borrow_mut();
         if super::open_stream(&conn, sid) {
             conn.end_reset(sid, code);
@@ -560,7 +569,7 @@ impl Handle {
     pub async fn head_sent(&self) {
         loop {
             let sent = self.sent.notified();
-            if self.sid.get() != 0 || self.refused.get() {
+            if self.ties.sid.get() != 0 || self.refused.get() {
                 return;
             }
             self.awaited.set(true);
@@ -571,7 +580,7 @@ impl Handle {
     /// Moves what has arrived of the response into `message`, `limit` bytes
     /// of its body at most: the rules which follow need room in it.
     pub fn take(&self, message: &mut Message, tunnel: bool, limit: usize) -> Taken {
-        let sid = self.sid.get();
+        let sid = self.ties.sid.get();
         if sid == 0 {
             // No response can come before the request has gone.
             return if self.refused.get() {
@@ -640,7 +649,7 @@ impl Handle {
     /// will come.
     fn arrived(&self) -> Option<Arc<Notify>> {
         let conn = self.link.borrow();
-        let stream = conn.streams.get(&self.sid.get())?;
+        let stream = conn.streams.get(&self.ties.sid.get())?;
         // What happens to the whole connection reaches every stream.
         let unheard = stream.unheard
             && conn.phase < Phase::Error
@@ -663,9 +672,9 @@ impl Handle {
 
     /// Waits until there is something to take.
     pub async fn readable(&self) {
-        if self.sid.get() == 0 {
+        if self.ties.sid.get() == 0 {
             self.head_sent().await;
-            if self.sid.get() == 0 {
+            if self.ties.sid.get() == 0 {
                 return;
             }
         }
@@ -687,13 +696,13 @@ impl Handle {
     fn stream_notify(&self) -> Option<Arc<Notify>> {
         let conn = self.link.borrow();
         conn.streams
-            .get(&self.sid.get())
+            .get(&self.ties.sid.get())
             .map(|s| s.readable.clone())
     }
 
     pub fn has_more(&self) -> bool {
         let conn = self.link.borrow();
-        conn.streams.get(&self.sid.get()).is_some_and(|s| {
+        conn.streams.get(&self.ties.sid.get()).is_some_and(|s| {
             !s.asked && (!s.rx.heads.is_empty() || !s.rx.data.is_empty() || s.rx.trailers.is_some())
         })
     }
@@ -701,7 +710,7 @@ impl Handle {
     /// Whether the server has said all it will and it was all taken.
     pub fn complete(&self) -> bool {
         let conn = self.link.borrow();
-        conn.streams.get(&self.sid.get()).is_some_and(|s| {
+        conn.streams.get(&self.ties.sid.get()).is_some_and(|s| {
             s.flags.end_received
                 && s.rx.heads.is_empty()
                 && s.rx.data.is_empty()
@@ -713,7 +722,7 @@ impl Handle {
     pub fn cut_short(&self) -> bool {
         let conn = self.link.borrow();
         conn.streams
-            .get(&self.sid.get())
+            .get(&self.ties.sid.get())
             .is_some_and(|s| s.seen.cut)
     }
 
@@ -721,7 +730,7 @@ impl Handle {
     /// response (`SE_FL_ERROR`).
     pub fn in_error(&self) -> bool {
         let conn = self.link.borrow();
-        conn.streams.get(&self.sid.get()).is_some_and(|s| {
+        conn.streams.get(&self.ties.sid.get()).is_some_and(|s| {
             !s.flags.end_received
                 && (s.abort.is_some()
                     || s.state == StreamState::Error
@@ -741,21 +750,23 @@ impl Handle {
         self.link
             .borrow()
             .streams
-            .get(&self.sid.get())
+            .get(&self.ties.sid.get())
             .is_some_and(|s| s.flags.end_received && !s.malformed && s.abort.is_none())
     }
 
     /// The server named the length of its body.
     pub fn content_length(&self) -> Option<u64> {
         let conn = self.link.borrow();
-        conn.streams.get(&self.sid.get()).and_then(|s| s.declared)
+        conn.streams
+            .get(&self.ties.sid.get())
+            .and_then(|s| s.declared)
     }
 
     /// The hardening conditions met in the response.
     pub fn hardening(&self) -> (hap_http::h1::Hardening, hap_http::h1::Hardening) {
         let conn = self.link.borrow();
         conn.streams
-            .get(&self.sid.get())
+            .get(&self.ties.sid.get())
             .map_or_else(Default::default, |s| s.hardening)
     }
 }
@@ -771,7 +782,7 @@ impl Drop for Handle {
     /// The stream of the proxy is over: the server is told how, if it does
     /// not know (`h2_shut`, `h2_detach`).
     fn drop(&mut self) {
-        let sid = self.sid.get();
+        let sid = self.ties.sid.get();
         {
             let mut conn = self.link.borrow_mut();
             let conn = &mut *conn;
@@ -796,8 +807,8 @@ impl Drop for Handle {
             let told = private && conn.goaway_sent;
             let usable = (!leaving || self.heard.get()) && !broken && (!failed || told);
             if let Some(stream) = conn.streams.get(&sid) {
-                self.abort.set(stream.abort.map(u64::from));
-                self.seen.set(stream.seen);
+                self.ties.abort.set(stream.abort.map(u64::from));
+                self.ties.seen.set(stream.seen);
                 let flags = stream.flags;
                 // C says which way it gives the stream up whether or not the
                 // peer can still be told (`h2_do_shutw`).
@@ -853,6 +864,9 @@ impl Drop for Handle {
                 conn.close(sid);
                 if let Some(stream) = conn.streams.remove(&sid) {
                     conn.held = conn.held.saturating_sub(stream.rx.length);
+                    if let Some(state) = conn.server.as_mut() {
+                        state.keep_stream(stream);
+                    }
                 }
                 conn.senders.retain(|&s| s != sid);
             } else if sid == 0

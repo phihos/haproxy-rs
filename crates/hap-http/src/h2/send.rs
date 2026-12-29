@@ -3,6 +3,8 @@
 //! C: mux_h2.c: h2s_snd_fhdrs, h2s_snd_bhdrs, h2s_make_trailers,
 //! h2_fragment_headers
 
+use std::borrow::Cow;
+
 use smallvec::SmallVec;
 
 use super::{FRAME_HEADER_SIZE, FrameHeader, flag, frame_type};
@@ -129,11 +131,16 @@ fn frame(sid: u32, ft: u8, flags: u8, block: Vec<u8>) -> Vec<u8> {
 }
 
 fn start_block(room: Room) -> Result<HeaderBlock, Unsendable> {
+    start_block_in(Vec::new(), room)
+}
+
+/// [`start_block`] in `bytes`, which is empty.
+fn start_block_in(mut bytes: Vec<u8>, room: Room) -> Result<HeaderBlock, Unsendable> {
     if room.capacity < FRAME_HEADER_SIZE {
         return Err(Unsendable::NoRoom);
     }
     // Room for a usual head at once, instead of growing with each string.
-    let mut bytes = Vec::with_capacity(256.min(room.capacity));
+    bytes.reserve(256.min(room.capacity));
     bytes.resize(FRAME_HEADER_SIZE, 0);
     let mut block = HeaderBlock::new(bytes, room.capacity);
     if room.table_size_update && !block.byte(0x20) {
@@ -233,7 +240,7 @@ pub struct ServerName<'a> {
 #[derive(Debug, Clone)]
 pub struct RequestHead<'a> {
     line: &'a RequestLine,
-    fields: Vec<(&'a [u8], &'a [u8])>,
+    fields: SmallVec<[(&'a [u8], &'a [u8]); 16]>,
     host: Option<&'a [u8]>,
     /// An HTTP/1 upgrade turned into an extended CONNECT.
     pub extended_connect: bool,
@@ -274,7 +281,7 @@ pub fn request_head<'a>(
     let upgrade = line.flags.has(LineFlags::CONN_UPG);
     let mut head = RequestHead {
         line,
-        fields: Vec::new(),
+        fields: SmallVec::new(),
         host: None,
         extended_connect: false,
         upgrade_protocol: b"",
@@ -331,14 +338,14 @@ pub fn request_head<'a>(
 struct Parts<'a> {
     scheme: &'a [u8],
     authority: &'a [u8],
-    path: Vec<u8>,
+    path: Cow<'a, [u8]>,
 }
 
 fn split_target(target: &[u8]) -> Parts<'_> {
     let mut parts = Parts {
         scheme: b"",
         authority: b"",
-        path: target.to_vec(),
+        path: Cow::Borrowed(target),
     };
     if matches!(target.first(), Some(b'/' | b'*')) {
         return parts;
@@ -365,21 +372,31 @@ fn split_target(target: &[u8]) -> Parts<'_> {
     };
     let path = &rest[end..];
     parts.path = match path.first() {
-        None | Some(b'/') => path.to_vec(),
-        Some(_) => [b"/", path].concat(),
+        None | Some(b'/') => Cow::Borrowed(path),
+        Some(_) => Cow::Owned([b"/", path].concat()),
     };
     parts
 }
 
 /// The HEADERS frames of a request.
 pub fn request_frames(head: &RequestHead<'_>, room: Room) -> Result<Vec<u8>, Unsendable> {
+    request_frames_in(Vec::new(), head, room)
+}
+
+/// [`request_frames`] in `buffer`, which is empty and is lost if they cannot
+/// be made.
+pub fn request_frames_in(
+    buffer: Vec<u8>,
+    head: &RequestHead<'_>,
+    room: Room,
+) -> Result<Vec<u8>, Unsendable> {
     let line = head.line;
     let (method, method_name): (Method, &[u8]) = if head.extended_connect {
         (Method::Connect, b"CONNECT")
     } else {
         (line.method, &line.name)
     };
-    let mut block = start_block(room)?;
+    let mut block = start_block_in(buffer, room)?;
     ok(block.method(method, method_name))?;
     let parts = split_target(&line.uri);
     let authority: &[u8];

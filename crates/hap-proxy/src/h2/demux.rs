@@ -1169,8 +1169,15 @@ impl Demux {
             Some(sid),
         );
         // Many fragments of little data each are suspicious.
+        let length = block.len();
+        drop(list);
+        // The next block of the connection takes its memory, a usual one's.
+        if block.capacity() <= 1024 {
+            self.block = block;
+            self.block.clear();
+        }
         if fragments > 4
-            && fragments as usize > block.len() / 1024
+            && fragments as usize > length / 1024
             && conn.glitch(fragments.div_ceil(16))
         {
             return Step::Stop;

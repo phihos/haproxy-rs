@@ -18,7 +18,7 @@ use std::sync::Arc;
 use hap_net::Transport;
 use tokio::sync::Notify;
 
-use super::conn::{Config, Conn, Phase, State as StreamState};
+use super::conn::{Config, Conn, H2s, Phase, State as StreamState};
 use crate::runtime::ThreadInfo;
 use crate::runtime::counters::h2;
 use crate::server::idle::{Lease, Place};
@@ -26,7 +26,7 @@ use crate::server::mux::{Listing, Multiplexed, Server};
 use crate::trace::h2 as h2t;
 
 pub use super::conn::Link;
-pub use handle::{Handle, Taken};
+pub use handle::{Handle, Taken, Ties};
 pub(crate) use handle::{ServerStream, client_leaves, probe, server_stream};
 pub use task::{Parked, Pending, Sending, Setup, resume, reversed, start_check, start_connecting};
 
@@ -58,6 +58,8 @@ pub struct State {
     pub awaited: bool,
     /// A write by a stream has failed: the task is to take it as its own.
     pub write_failed: bool,
+    /// The last stream to leave, whose memory the next one takes.
+    spare: Option<Box<H2s>>,
 }
 
 impl std::fmt::Debug for State {
@@ -90,7 +92,48 @@ impl State {
             settled: Arc::new(Notify::new()),
             awaited: false,
             write_failed: false,
+            spare: None,
         }
+    }
+
+    /// A stream whose HEADERS has gone out and ended the request.
+    fn new_stream(&mut self, initial_window: u32) -> Box<H2s> {
+        let Some(mut stream) = self.spare.take() else {
+            return Box::new(H2s::sent(initial_window));
+        };
+        let waits = (stream.readable.clone(), stream.writable.clone());
+        let mut rx = std::mem::take(&mut stream.rx);
+        rx.data.clear();
+        rx.heads.clear();
+        rx.length = 0;
+        rx.trailers = None;
+        *stream = H2s {
+            rx,
+            readable: waits.0,
+            writable: waits.1,
+            ..H2s::sent(initial_window)
+        };
+        stream
+    }
+
+    /// Keeps the memory of a stream which has left, unless something still
+    /// waits for it.
+    fn keep_stream(&mut self, mut stream: Box<H2s>) {
+        if self.spare.is_some()
+            || std::sync::Arc::strong_count(&stream.readable) != 1
+            || std::sync::Arc::strong_count(&stream.writable) != 1
+        {
+            return;
+        }
+        // Nothing which was said for this stream is left for the next.
+        for notify in [&stream.readable, &stream.writable] {
+            std::pin::pin!(notify.notified()).enable();
+        }
+        stream.rx.data.clear();
+        stream.rx.heads.clear();
+        stream.rx.trailers = None;
+        stream.upgrade = Vec::new();
+        self.spare = Some(stream);
     }
 
     /// `SETTINGS_MAX_CONCURRENT_STREAMS` of the server.

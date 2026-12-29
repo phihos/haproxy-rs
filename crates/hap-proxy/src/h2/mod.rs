@@ -39,9 +39,10 @@ use crate::session::{ClientMux, MuxFacts, Session};
 use crate::trace::h2 as h2t;
 use crate::watchdog::watched_in_place;
 
+pub(crate) use backend::Ties;
 use conn::ErrorCode;
 pub(crate) use conn::State as StreamState;
-pub(crate) use conn::{Config, Conn, Link, OTHER_ERR, Phase, Seen, Turn};
+pub(crate) use conn::{Config, Conn, Link, OTHER_ERR, Phase, Turn};
 pub(crate) use demux::{Demux, Events, Parsing};
 pub(crate) use ping::{Expiry, Ping};
 use stream::Sending;
