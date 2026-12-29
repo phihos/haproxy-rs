@@ -536,6 +536,15 @@ async fn run<Q: Request, R: Response>(
             return stuck(request).await;
         };
         sleep_until(exchange.begun + timeout).await;
+        // It has not listened to the client since, so the stream gives it up
+        // there. The multiplexer goes on with the connection.
+        if !exchange.drained {
+            hs.enter(&shared);
+            hs.timed_out(&shared);
+            hs.flags |= flag::CONN_ERROR;
+            hs.over(&shared);
+            hs.released = true;
+        }
     }
 
     // What is left of the request is read after the response.

@@ -74,6 +74,8 @@ pub(crate) struct Hs {
     window: u32,
     /// A turn has been entered and not left.
     open: bool,
+    /// The stream is gone, though ours still reads for its connection.
+    pub released: bool,
 }
 
 impl Hs {
@@ -84,7 +86,7 @@ impl Hs {
 
     /// Writes one line; `of` says whether it is about this stream or none.
     fn line(&self, shared: &Shared, at: At, of: bool, message: &str) {
-        if !Self::on(shared) {
+        if !Self::on(shared) || self.released {
             return;
         }
         let (level, events, at, function) = at;
