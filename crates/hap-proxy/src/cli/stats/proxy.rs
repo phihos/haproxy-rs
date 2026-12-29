@@ -34,7 +34,7 @@ const STATUS: Tags = *b"SGP";
 /// `STATS_TYPE_*`
 pub(crate) const TYPE_FE: i32 = 0;
 pub(crate) const TYPE_BE: i32 = 1;
-const TYPE_SV: i32 = 2;
+pub(crate) const TYPE_SV: i32 = 2;
 pub(crate) const TYPE_SO: i32 = 3;
 
 /// The groups of columns which protocols register, in that order: who has

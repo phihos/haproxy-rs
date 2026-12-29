@@ -19,7 +19,7 @@ use hap_http::method::Method;
 use hap_http::uri;
 use hap_sample::{Context, opt};
 
-use crate::cli::stats::proxy::{next_line, prologue, write_line};
+use crate::cli::stats::proxy::{TYPE_SO, TYPE_SV, next_line, prologue, write_line};
 use crate::cli::stats::{Form, Format, SCHEMA, Selection};
 use crate::http_rules::{Target, challenge};
 use crate::runtime::Shared;
@@ -129,6 +129,9 @@ struct Page {
     /// What has been made and not yet found room.
     pending: Vec<u8>,
     written: usize,
+    /// It is a listener, a server or the head of a proxy, before which C looks
+    /// whether what it holds is almost full (`stats_is_full`).
+    may_wait: bool,
 }
 
 /// The service for a request which [`wants`] the page of the proxy at `owner`,
@@ -176,6 +179,7 @@ pub(crate) fn service(
         form_deadline: None,
         pending: Vec::new(),
         written: 0,
+        may_wait: false,
     })
 }
 
@@ -283,6 +287,7 @@ impl Page {
                 self.at = self.proxy_from(0);
             }
             At::Proxy(at) => {
+                self.may_wait = true;
                 if html {
                     let proxy = &shared.proxies[at];
                     html::proxy_header(out, proxy, self.page.show, self.admin);
@@ -296,7 +301,11 @@ impl Page {
                     hide_down: self.view.hide_down,
                     legends: self.page.show.contains(Show::LEGENDS),
                 };
-                match next_line(&shared, at, &selection, &mut cursor) {
+                let line = next_line(&shared, at, &selection, &mut cursor);
+                self.may_wait = line
+                    .as_ref()
+                    .is_some_and(|l| matches!(l.kind, TYPE_SV | TYPE_SO));
+                match line {
                     Some(line) if html => {
                         html::row(out, &line, self.page.show, self.admin);
                         self.at = At::Rows(at, cursor);
@@ -353,6 +362,15 @@ impl Page {
     fn dump(&mut self, io: &mut Io) -> Step {
         for _ in 0..PIECES_A_TURN {
             if self.written < self.pending.len() {
+                // C adds a piece as a whole, to be sent with what is there
+                // unless it has to wait for the next turn.
+                let response = &io.response;
+                if io.http && self.written == 0 && !response.is_empty() {
+                    let full = self.may_wait && response.free() < response.capacity() / 4;
+                    if full || self.pending.len() > response.free_data() {
+                        return Step::Wait(None);
+                    }
+                }
                 self.written += io.write(&self.pending[self.written..]);
                 if self.written < self.pending.len() {
                     return Step::Wait(None);
@@ -360,6 +378,7 @@ impl Page {
             }
             self.pending.clear();
             self.written = 0;
+            self.may_wait = false;
             if !self.produce() {
                 return Step::Done;
             }
@@ -431,7 +450,11 @@ impl Service for Page {
             }
         }
         match self.task {
-            Task::Dump => self.dump(io),
+            Task::Dump => {
+                // The body is forwarded as it is, with no room kept in it.
+                io.reserve = 0;
+                self.dump(io)
+            }
             _ => Step::Done,
         }
     }
