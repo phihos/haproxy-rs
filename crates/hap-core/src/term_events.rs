@@ -80,6 +80,10 @@ impl TermLog {
 
     /// The last two events the other way round.
     pub fn swapped(self) -> TermLog {
+        // Four are the two ends of a connection and of its TLS layer.
+        if self.0 >> 24 != 0 {
+            return TermLog(self.0.rotate_left(16));
+        }
         let low = self.0 & 0xffff;
         if low >> 8 == 0 {
             return self;
@@ -192,6 +196,18 @@ mod tests {
         assert!(log.starts_with(false, [event::SHUTR, event::SHUTW]));
         assert!(!log.starts_with(true, [event::SHUTR, event::SHUTW]));
         // Behind the four of a full log nothing more is kept.
+        // Two ends of two layers change places as wholes.
+        let mut four = TermLog::default();
+        for (place, seen) in [
+            (Place::Fd, event::SHUTR),
+            (Place::Transport, event::SHUTR),
+            (Place::Transport, event::SHUTW),
+            (Place::Fd, event::SHUTW),
+        ] {
+            four.report(place, false, seen);
+        }
+        assert_ne!(four.swapped(), four);
+        assert_eq!(four.swapped().swapped(), four);
         assert_eq!(log.then(log), log);
         assert_eq!(TermLog::default().then(log), log);
         assert_eq!(
