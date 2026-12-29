@@ -79,7 +79,7 @@ backend b
   default_backend q
 backend q
   http-reuse never
-  server s quic4@127.0.0.1:{QUIC} ssl verify none alpn h3 no-ssl-reuse
+  server s quic4@127.0.0.1:{QUIC} ssl verify none alpn h3 no-ssl-reuse max-reuse 0
 """)
 
 
