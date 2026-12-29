@@ -458,12 +458,8 @@ pub(crate) fn too_many(shared: &Shared, frontend: &[u8], transport: &Transport) 
     let at = (event::NEW, "src/ssl_sock.c:6443");
     trace::step(shared, conn, at, Some("ssl_sock_init"), "entering");
     let events = event::NEW | event::ERR | event::END;
-    let refused = trace::Conn {
-        error: Some((ErrorCode::SslTooMany, None)),
-        ..conn
-    };
     let at = (events, "src/ssl_sock.c:6486");
-    trace::step(shared, refused, at, None, "Too many SSL connections");
+    trace::step(shared, conn, at, None, "Too many SSL connections");
     // Of which C is told no connection.
     let at = (level::DEVELOPER, events, "src/ssl_sock.c:6587");
     trace::bare(shared, at, Some("ssl_sock_init"), "leaving in error");
