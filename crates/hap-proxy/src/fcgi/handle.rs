@@ -664,6 +664,12 @@ impl Handle {
         }
     }
 
+    /// Whether the buffer is about to be filled up again, after which there may be more to take.
+    pub fn refills(&self) -> bool {
+        let conn = self.link.borrow();
+        !conn.over() && conn.streams.get(&self.id()).is_some_and(|s| s.refill)
+    }
+
     pub fn has_more(&self) -> bool {
         let conn = self.link.borrow();
         conn.streams

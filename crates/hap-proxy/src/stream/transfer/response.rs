@@ -580,7 +580,15 @@ pub(super) async fn receive_response<'r>(
         } else {
             0
         };
-        let parsed = source.parse(&mut stream.response, room, record);
+        let used_before = stream.response.used();
+        let mut parsed = source.parse(&mut stream.response, room, record);
+        // C's multiplexer reads again before the stream sends what it was given, and that goes with it.
+        if parsed.is_ok() && source.refills() {
+            parked!(yield_now().await);
+            let left = room.saturating_sub(stream.response.used().saturating_sub(used_before));
+            let record = errors_of_response(stream, progress, back);
+            parsed = source.parse(&mut stream.response, left, record);
+        }
         if stream.response.used() > before || source.is_done() && !was_done {
             progress.server_read();
         }

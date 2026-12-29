@@ -150,6 +150,12 @@ impl Source<'_> {
         matches!(self, Source::H2 { stream, .. } if matches!(stream, Handle::Fcgi(_)))
     }
 
+    /// Whether the multiplexer of a FastCGI application is about to hand over more, for the room which what
+    /// was just parsed has made.
+    pub fn refills(&self) -> bool {
+        matches!(self, Source::H2 { stream: Handle::Fcgi(stream), .. } if stream.refills())
+    }
+
     /// What counts as received and is no part of the message.
     pub fn take_uncounted(&self) -> u64 {
         match self {

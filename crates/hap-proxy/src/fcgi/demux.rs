@@ -1,6 +1,7 @@
 //! The records an application sends.
 //! C: mux_fcgi.c: fcgi_process_demux and the handlers of each type
 
+use crate::cli::errors::BUFFER_OVERHEAD;
 use hap_http::fcgi::{HEADER, Header, decode_param, end_request_status, kind};
 
 use hap_core::number::str2ui_unchecked;
@@ -16,10 +17,6 @@ pub(super) struct Record {
     content: usize,
     padding: usize,
 }
-
-/// What C keeps of a buffer for its own use, which a stream's input does not
-/// get (`HTX_BUF_OVERHEAD`).
-const OVERHEAD: usize = 56;
 
 /// What one STDERR record, or a part of it, says for the logs.
 fn line(bytes: &[u8]) -> Vec<u8> {
@@ -240,7 +237,7 @@ impl Conn {
 
     fn stdout(&mut self, record: Record, input: &mut Vec<u8>, whole: bool) -> bool {
         let id = record.header.id;
-        let capacity = self.bufsize.saturating_sub(OVERHEAD);
+        let capacity = self.bufsize.saturating_sub(BUFFER_OVERHEAD);
         let Some(stream) = self.streams.get_mut(&record.header.id) else {
             return self.skip(record, input);
         };
