@@ -1,5 +1,5 @@
 title = "Large bodies over HTTP/2: twice C's CPU in both directions"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["h2-frames"]
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/h2/", "crates/hap-http/src/message/"]
