@@ -14,7 +14,9 @@ use tokio::time::Instant;
 
 use hap_config::proxy::Caps;
 use hap_config::proxy::stats::{DEFAULT_REALM, Show, StatsPage};
-use hap_http::message::{BLOCK_OVERHEAD, BUFFER_HEADER_SIZE, Block, LineFlags, Message, StatusLine};
+use hap_http::message::{
+    BLOCK_OVERHEAD, BUFFER_HEADER_SIZE, Block, LineFlags, Message, StatusLine,
+};
 use hap_http::method::Method;
 use hap_http::uri;
 use hap_sample::{Context, opt};

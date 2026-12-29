@@ -22,6 +22,16 @@ pub fn error_text(error: &io::Error) -> String {
     }
 }
 
+/// Whether the peer of the socket `fd` has ended its side and all it sent has
+/// been read. Takes nothing from the socket.
+pub fn read_ended(fd: RawFd) -> bool {
+    let mut byte = 0u8;
+    let flags = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+    // SAFETY: the buffer is one byte of this frame.
+    let got = unsafe { libc::recv(fd, (&raw mut byte).cast(), 1, flags) };
+    got == 0
+}
+
 /// Gives the free memory of the heap back to the system (`trim_all_pools`).
 pub fn trim_heap() {
     #[cfg(target_env = "gnu")]

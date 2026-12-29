@@ -48,7 +48,8 @@ pub use sockaddr::{Peer, to_sockaddr};
 pub use sockpair::{recv_fd, send_fd};
 pub use splice::{Filled, HangUp, Pipe, Pipes, SpliceHandle};
 pub use sys::{
-    error_text, first_line_left_enotty, lines_written, md5sig_works, trim_heap, write_line,
+    error_text, first_line_left_enotty, lines_written, md5sig_works, read_ended, trim_heap,
+    write_line,
 };
 pub use takeover::{OldSockets, send_sockets};
 pub use tls::turn::turn as handshake_turn;

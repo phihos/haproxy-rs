@@ -412,9 +412,11 @@ fn descriptors(listening: &[i32], pairs: &[i32], clients: &[Listed], out: &mut S
                     Some((_, port)) if name != "unix" => format!(" rport={port}"),
                     _ => String::new(),
                 };
+                // `CO_FL_SOCK_RD_SH`, of a caller which has ended its side.
+                let flags = 0x300 | u32::from(hap_net::read_ended(client.fd)) << 18;
                 let _ = writeln!(
                     out,
-                    " back=0 cflg=0x00000300 cerr=0 fam={name}{port}{remote} fe=MASTER mux=PASS \
+                    " back=0 cflg=0x{flags:08x} cerr=0 fam={name}{port}{remote} fe=MASTER mux=PASS \
                      ctx={:#x} xprt=RAW",
                     client.address
                 );
