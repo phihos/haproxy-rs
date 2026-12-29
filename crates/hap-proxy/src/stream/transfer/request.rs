@@ -20,7 +20,6 @@ use hap_net::Transport;
 use hap_sample::Direction;
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};
-use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, WriteHalf};
@@ -457,7 +456,6 @@ async fn forward_body(
                         server,
                         writer,
                         exchange,
-                        more: corked,
                         ..
                     } => {
                         out.clear();
@@ -478,10 +476,10 @@ async fn forward_body(
                             && corks
                             && !progress.no_delay.get()
                             && writer.expects_more(exchange);
-                        corked.store(wait, Ordering::Relaxed);
+                        writer.cork(wait);
                         // What could be written before a fault still goes out.
                         let sent = forward_to(server, &out, progress, server_reads).await;
-                        corked.store(false, Ordering::Relaxed);
+                        writer.cork(false);
                         sent?;
                         if !*server_reads && !progress.response_done.get() {
                             progress.server_failed.set(true);

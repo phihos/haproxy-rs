@@ -4,6 +4,7 @@
 //! h1_make_data, h1_make_trailers, h1_set_cli_conn_mode, h1_set_srv_conn_mode
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hap_http::h1::serialize::{self, CaseMap};
 use hap_http::h1::{Hardening, MsgFlags, State, parse_connection, parse_upgrade, websocket};
@@ -197,6 +198,8 @@ pub struct Writer {
     exhausted: bool,
     /// Of a connection whose lines the source `h1` writes.
     pub(crate) trace: crate::trace::h1::Traced,
+    /// The flag of the socket to a server for `MSG_MORE` ([`Writer::cork`]).
+    pub more: Option<Arc<AtomicBool>>,
 }
 
 impl Writer {
@@ -226,6 +229,14 @@ impl Writer {
             cut: false,
             exhausted: false,
             trace: None,
+            more: None,
+        }
+    }
+
+    /// Has the system hold back what is written from now on, until more follows (`MSG_MORE`).
+    pub fn cork(&self, wait: bool) {
+        if let Some(more) = &self.more {
+            more.store(wait, Ordering::Relaxed);
         }
     }
 

@@ -228,7 +228,6 @@ pub(super) fn forward<C: Client>(
                     reader,
                     writer,
                     splice,
-                    more,
                     request_writer,
                     ..
                 } => {
@@ -241,7 +240,6 @@ pub(super) fn forward<C: Client>(
                             exchange: exchange.clone(),
                             head,
                             splice: splice.as_ref(),
-                            more,
                         },
                         Source::H1 {
                             reader,

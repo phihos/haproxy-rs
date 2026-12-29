@@ -16,8 +16,6 @@ use hap_http::h1::Parser;
 use hap_http::message::Message;
 use hap_net::SpliceHandle;
 use hap_net::Transport;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 
 /// The server's side of one exchange.
@@ -29,8 +27,6 @@ pub(super) enum Server {
         writer: WriteHalf<Transport>,
         /// The socket of both, where it can be spliced.
         splice: Option<SpliceHandle>,
-        /// Set while what is written is part of an unfinished request.
-        more: Arc<AtomicBool>,
         request_writer: Box<Writer>,
         lease: Box<Lease>,
     },
@@ -66,6 +62,7 @@ impl Server {
                 let (read, writer) = tokio::io::split(*transport);
                 let mut request_writer = Writer::new(false);
                 request_writer.drop_trailers = drop_trailers;
+                request_writer.more = Some(more);
                 if backend
                     .options
                     .on
@@ -83,7 +80,6 @@ impl Server {
                     reader: Reader::new(read, shared.global.tune.bufsize as usize),
                     writer,
                     splice,
-                    more,
                     request_writer: Box::new(request_writer),
                     lease,
                 }

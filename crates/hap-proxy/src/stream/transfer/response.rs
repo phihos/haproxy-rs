@@ -1227,7 +1227,7 @@ pub(super) fn receive_response<'r>(
                         {
                             client.more_follows();
                         }
-                        if !progress.request_sent.get()
+                        if !progress.request_done.get()
                             && message.status_line().is_some()
                             && streams_events(&message)
                         {
