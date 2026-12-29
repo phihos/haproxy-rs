@@ -25,12 +25,12 @@ use tokio::time::Instant;
 
 use crate::Owner;
 use crate::cli::command::{Answer, Args, Client, Dump, Reply, error};
-use crate::cli::sessions::mux_name;
+use crate::cli::sessions::{h1_of_stream, mux_name};
 use crate::lua::STREAM_FRONTEND;
 use crate::runtime::Shared;
 use crate::server::idle::Waits;
 use crate::session::listed::{self, Stands};
-use crate::stream::registry::Mux;
+use crate::stream::registry::{Entry, Mux};
 
 /// `CLI_SHOWFD_F_*`
 mod kind {
@@ -139,6 +139,8 @@ struct Known {
     muxes: HashMap<RawFd, Mux>,
     /// An address of what holds each of these connections.
     contexts: HashMap<RawFd, usize>,
+    /// The streams of HTTP/1 by the descriptor of either side.
+    streams: HashMap<RawFd, Arc<Entry>>,
     /// `<proxy>/<server>`, the thread and whether TLS is spoken, of the
     /// connections of peers and rings.
     internal: Vec<(Vec<u8>, usize, bool)>,
@@ -151,6 +153,7 @@ impl Known {
             listening: Vec::new(),
             muxes: HashMap::new(),
             contexts: HashMap::new(),
+            streams: HashMap::new(),
             internal: Vec::new(),
         };
         for entry in shared.streams.all() {
@@ -187,6 +190,9 @@ impl Known {
             let front = identity.front.mux;
             if let Some(fd) = identity.client_fd.filter(|_| front != Mux::Pass) {
                 known.muxes.insert(fd, front);
+            }
+            for fd in [identity.client_fd, doing.server_fd].into_iter().flatten() {
+                known.streams.insert(fd, entry.clone());
             }
             if let Some(fd) = doing.server_fd {
                 // An HTTP/1 connection is not told of by the stream.
@@ -411,17 +417,23 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             out.extend_from_slice(name);
             match stands {
                 Some(Stands::Shaking { proxy, cip }) => handshaking(out, tls, proxy || cip),
-                Some(Stands::H1 { next, expires }) => {
+                Some(Stands::H1 {
+                    next,
+                    expires,
+                    partial,
+                }) => {
                     // `H1C_F_WAIT_NEXT_REQ`
                     let h1c = u32::from(next) << 15;
                     carried(out, "H1", context);
-                    h1_state(out, h1c, expires);
+                    let part = partial.then(|| listed::part(fd)).flatten();
+                    h1_state(out, h1c, expires, part.map(|p| (shared, p)));
                     layers(out, "H1", tls, false, context);
                 }
                 Some(Stands::H2) => transport(out, Some("H2"), tls, false, context),
                 None => {
                     let mux = known.muxes.get(&fd).map(|&mux| mux_name(mux));
-                    transport(out, mux.or(raw.then_some("PASS")), tls, false, context);
+                    let mux = mux.or(raw.then_some("PASS"));
+                    of_stream(out, shared, known, fd, (mux, tls, false, context));
                 }
             }
         }
@@ -440,7 +452,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             let tls = server.settings.ssl.enabled == 1;
             let mux = known.muxes.get(&fd).map(|&mux| mux_name(mux));
             let mux = mux.or((proxy.mode != Mode::Http).then_some("PASS"));
-            transport(out, mux, tls, true, context);
+            of_stream(out, shared, known, fd, (mux, tls, true, context));
         }
         Holder::Waiting {
             backend,
@@ -469,7 +481,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             if single {
                 // `H1C_F_IS_BACK`, `H1C_F_WAIT_NEXT_REQ`,
                 // `H1C_F_SILENT_SHUT`
-                h1_state(out, 0x8000_8800, None);
+                h1_state(out, 0x8000_8800, None, None);
             }
             layers(out, mux, tls, true, None);
         }
@@ -492,12 +504,44 @@ fn carried(out: &mut Vec<u8>, mux: &str, context: Option<usize>) {
     let _ = write!(out, " mux={mux} ctx={context:#x}");
 }
 
-/// What an HTTP/1 connection which has no stream says of itself
-/// (`h1_dump_h1c_info`): it holds no buffer.
-fn h1_state(out: &mut Vec<u8>, flags: u32, expires: Option<Instant>) {
+/// [`transport`] of a connection a stream holds: that of HTTP/1 says what it and its stream do.
+fn of_stream(
+    out: &mut Vec<u8>,
+    shared: &Shared,
+    known: &Known,
+    fd: RawFd,
+    (mux, tls, back, context): (Option<&str>, bool, bool, Option<usize>),
+) {
+    let entry = known.streams.get(&fd).filter(|_| mux == Some("H1"));
+    let Some((h1c, h1s)) = entry.and_then(|entry| h1_of_stream(shared, entry, back)) else {
+        return transport(out, mux, tls, back, context);
+    };
+    carried(out, "H1", context);
+    // Its address is `ctx=`.
+    let h1c = h1c.split_once(' ').map_or("", |(_, rest)| rest);
+    let _ = write!(out, " {h1c} {h1s}");
+    layers(out, "H1", tls, back, context);
+}
+
+/// What an HTTP/1 connection which has no stream says of itself (`h1_dump_h1c_info`,
+/// `h1_dump_h1s_info`): it holds a buffer only where a request head has come in part, and then
+/// a stream of the multiplexer's too.
+fn h1_state(
+    out: &mut Vec<u8>,
+    flags: u32,
+    expires: Option<Instant>,
+    part: Option<(&Shared, listed::Part)>,
+) {
+    let held = match &part {
+        Some((shared, part)) => format!(
+            "{}@0x0+{}/{}",
+            part.held, part.head, shared.global.tune.bufsize
+        ),
+        None => "0@(nil)+0/0".to_owned(),
+    };
     let _ = write!(
         out,
-        " h1c.flg=0x{flags:x} .sub=1 .ibuf=0@(nil)+0/0 .obuf=0@(nil)+0/0 .evts= .glitches=0 \
+        " h1c.flg=0x{flags:x} .sub=1 .ibuf={held} .obuf=0@(nil)+0/0 .evts= .glitches=0 \
          .task=0x0 .exp="
     );
     match expires.map(|at| at.saturating_duration_since(Instant::now())) {
@@ -507,6 +551,14 @@ fn h1_state(out: &mut Vec<u8>, flags: u32, expires: Option<Instant>) {
             let left = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
             out.extend_from_slice(human_time(left, 1000).as_bytes());
         }
+    }
+    if let Some((_, part)) = part {
+        let _ = write!(
+            out,
+            " h1s=0x0 h1s.flg=0x0 .req.state={} .res.state=MSG_RPBEFORE .meth=UNKNOWN status=0 \
+             .sd.flg=0x00010001 .sd.evts= .sd.kip=0 sd.kop=0 .subs=(nil)",
+            part.state.name()
+        );
     }
 }
 

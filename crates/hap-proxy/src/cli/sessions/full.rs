@@ -83,8 +83,15 @@ impl Described<'_> {
         }
     }
 
-    /// C: h1_dump_h1s_info, h1_dump_h1c_info
     fn h1(&self, out: &mut Vec<u8>, view: &View, end: &End, back: bool) {
+        let h1s = self.h1s(view, end, back, "\n       ");
+        let h1c = self.h1c(view, end, back);
+        let _ = write_to(out, format_args!("      {h1s}\n       {h1c}\n"));
+    }
+
+    /// The stream of the multiplexer of HTTP/1. `apart` separates the parts which `show sess`
+    /// puts on lines of their own. C: h1_dump_h1s_info
+    pub(super) fn h1s(&self, view: &View, end: &End, back: bool, apart: &str) -> String {
         let connecting = view.stage == Stage::Connecting;
         let unfinished = view.request_state == "MSG_DATA";
         let flags: u32 = match (back, view.stage) {
@@ -114,27 +121,25 @@ impl Described<'_> {
                 .unwrap_or(&"UNKNOWN"),
         };
         let at = if back { 9 } else { 13 };
-        let _ = write_to(
-            out,
-            format_args!(
-                "      h1s={} h1s.flg=0x{flags:x} .req.state={request} .res.state={response}\n       \
-                 .meth={method} status={} .sd.flg=0x{:08x} .sd.evts= .sd.kip=0 sd.kop=0 \
-                 .sc.flg=0x{:08x} .sc.app={:#x} .sc.evts={}{}",
-                self.pointer(at),
-                if tarpit { 0 } else { view.status.max(0) },
-                end.endpoint,
-                end.flags,
-                self.entry.id(),
-                // The stream has noted that it holds the request back (`tevt` of `tarpit`).
-                if tarpit && !back { "s8" } else { "" },
-                if end.sub == 0 { " .subs=(nil)\n" } else { "\n" },
-            ),
+        let mut text = format!(
+            "h1s={} h1s.flg=0x{flags:x} .req.state={request} .res.state={response}{apart}\
+             .meth={method} status={} .sd.flg=0x{:08x} .sd.evts= .sd.kip=0 sd.kop=0 \
+             .sc.flg=0x{:08x} .sc.app={:#x} .sc.evts={}",
+            self.pointer(at),
+            if tarpit { 0 } else { view.status.max(0) },
+            end.endpoint,
+            end.flags,
+            self.entry.id(),
+            // The stream has noted that it holds the request back (`tevt` of `tarpit`).
+            if tarpit && !back { "s8" } else { "" },
         );
-        if end.sub != 0 {
-            let _ = write_to(
-                out,
+        if end.sub == 0 {
+            text.push_str(" .subs=(nil)");
+        } else {
+            let _ = std::fmt::Write::write_fmt(
+                &mut text,
                 format_args!(
-                    "       .subs={}(ev={} tl={} tl.calls=0 tl.ctx={} tl.fct=sc_conn_io_cb)\n",
+                    "{apart}.subs={}(ev={} tl={} tl.calls=0 tl.ctx={} tl.fct=sc_conn_io_cb)",
                     self.pointer(at + 1),
                     end.sub,
                     self.pointer(at + 2),
@@ -142,6 +147,12 @@ impl Described<'_> {
                 ),
             );
         }
+        text
+    }
+
+    /// The multiplexer's connection. C: h1_dump_h1c_info
+    pub(super) fn h1c(&self, view: &View, end: &End, back: bool) -> String {
+        let at = if back { 9 } else { 13 };
         // H1C_F_OUT_FULL, and H1C_F_IN_FULL of the side which waits for it.
         let held = view.client.sub & 2 != 0;
         let connection: u32 = match (back, view.stage) {
@@ -149,17 +160,14 @@ impl Described<'_> {
             (false, Stage::Answering) => 0x20000 | if held { 0x2 } else { 0 },
             (false, _) => 0,
         };
-        let _ = write_to(
-            out,
-            format_args!(
-                "       h1c={} h1c.flg=0x{connection:x} .sub={} .ibuf=0@(nil)+0/0 \
-                 .obuf=0@(nil)+0/0 .evts= .glitches=0 .task={} .exp={}\n",
-                self.pointer(at + 3),
-                end.sub,
-                self.pointer(at + 2),
-                end.task.map_or_else(|| "<NEVER>".to_owned(), time),
-            ),
-        );
+        format!(
+            "h1c={} h1c.flg=0x{connection:x} .sub={} .ibuf=0@(nil)+0/0 \
+             .obuf=0@(nil)+0/0 .evts= .glitches=0 .task={} .exp={}",
+            self.pointer(at + 3),
+            end.sub,
+            self.pointer(at + 2),
+            end.task.map_or_else(|| "<NEVER>".to_owned(), time),
+        )
     }
 
     /// The `co0` and `co1` lines.

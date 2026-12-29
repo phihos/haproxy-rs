@@ -6,12 +6,38 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use hap_http::h1::State;
+
 use tokio::time::Instant;
 
 const PER_BLOCK: usize = 4096;
 type Block = Box<[AtomicU64]>;
 /// Room for sixteen million descriptors.
 static BLOCKS: [OnceLock<Block>; 4096] = [const { OnceLock::new() }; 4096];
+/// What a connection holds of a request head which is not all there: made only where one comes
+/// in parts.
+static PARTS: [OnceLock<Block>; 4096] = [const { OnceLock::new() }; 4096];
+
+/// The states a request head can be waited for in.
+const STATES: [State; 17] = [
+    State::RqBefore,
+    State::RqBeforeCr,
+    State::RqMeth,
+    State::RqMethSp,
+    State::RqUri,
+    State::RqUriSp,
+    State::RqVer,
+    State::RqLineEnd,
+    State::HdrFirst,
+    State::HdrName,
+    State::HdrCol,
+    State::HdrL1Sp,
+    State::HdrL1Lf,
+    State::HdrL1Lws,
+    State::HdrVal,
+    State::HdrL2Lf,
+    State::HdrL2Lws,
+];
 /// What the deadlines count from, in milliseconds.
 static BASE: OnceLock<Instant> = OnceLock::new();
 
@@ -24,6 +50,8 @@ pub(crate) enum Stands {
     H1 {
         next: bool,
         expires: Option<Instant>,
+        /// A part of a request head is held ([`part`]).
+        partial: bool,
     },
     /// HTTP/2 has no stream.
     H2,
@@ -40,7 +68,11 @@ pub(crate) struct Noted {
 fn pack(noted: Noted, base: Instant) -> u64 {
     let (state, a, b, expires) = match noted.stands {
         Stands::Shaking { proxy, cip } => (1, proxy, cip, None),
-        Stands::H1 { next, expires } => (2, next, false, expires),
+        Stands::H1 {
+            next,
+            expires,
+            partial,
+        } => (2, next, partial, expires),
         Stands::H2 => (3, false, false, None),
     };
     // 0 for never; the clock wraps after 49 days, as C's ticks do.
@@ -62,7 +94,11 @@ fn unpack(word: u64, base: Instant) -> Option<Noted> {
         (expires != 0).then(|| base + std::time::Duration::from_millis(u64::from(expires)));
     let stands = match word & 3 {
         1 => Stands::Shaking { proxy: a, cip: b },
-        2 => Stands::H1 { next: a, expires },
+        2 => Stands::H1 {
+            next: a,
+            expires,
+            partial: b,
+        },
         3 => Stands::H2,
         _ => return None,
     };
@@ -86,6 +122,42 @@ pub(crate) fn note(fd: Option<i32>, noted: Noted) {
     block[fd % PER_BLOCK].store(pack(noted, base), Ordering::Relaxed);
 }
 
+/// A part of a request head: how many bytes of it are held, where they begin in the buffer C
+/// would hold them in, and how far the parser has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub held: usize,
+    pub head: usize,
+    pub state: State,
+}
+
+/// Notes what descriptor `fd` holds; a [`Stands::H1`] with `partial` says that it is current.
+pub(crate) fn note_part(fd: Option<i32>, part: Part) {
+    let Some(fd) = fd.and_then(|fd| usize::try_from(fd).ok()) else {
+        return;
+    };
+    let Some(block) = PARTS.get(fd / PER_BLOCK) else {
+        return;
+    };
+    let block = block.get_or_init(|| (0..PER_BLOCK).map(|_| AtomicU64::new(0)).collect());
+    let state = STATES.iter().position(|&s| s == part.state).unwrap_or(0);
+    let held = u32::try_from(part.held).unwrap_or(u32::MAX);
+    let head = (part.head as u64).min(0x00ff_ffff);
+    let word = u64::from(held) | head << 32 | (state as u64) << 56;
+    block[fd % PER_BLOCK].store(word, Ordering::Relaxed);
+}
+
+/// What [`note_part`] last noted of descriptor `fd`.
+pub(crate) fn part(fd: i32) -> Option<Part> {
+    let fd = usize::try_from(fd).ok()?;
+    let word = PARTS.get(fd / PER_BLOCK)?.get()?[fd % PER_BLOCK].load(Ordering::Relaxed);
+    Some(Part {
+        held: word as u32 as usize,
+        head: (word >> 32) as usize & 0x00ff_ffff,
+        state: *STATES.get((word >> 56) as usize)?,
+    })
+}
+
 /// What was last noted of descriptor `fd`.
 pub(crate) fn noted(fd: i32) -> Option<Noted> {
     let fd = usize::try_from(fd).ok()?;
@@ -104,7 +176,15 @@ mod tests {
         let next = Stands::H1 {
             next: true,
             expires: Some(at),
+            partial: true,
         };
+        let read = Part {
+            held: 8,
+            head: 67,
+            state: State::RqVer,
+        };
+        note_part(Some(70_000), read);
+        assert_eq!(part(70_000), Some(read));
         let shaking = Stands::Shaking {
             proxy: true,
             cip: false,

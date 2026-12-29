@@ -472,9 +472,19 @@ async fn read_request(
         // the mux's own; both armed at the same moment, the mux's is first.
         let own = deadline.into_iter().chain(after(inactivity)).min();
         // For `show fd`, which has no stream to ask.
+        let held = front.reader.buffer.len();
+        if held != 0 {
+            let part = listed::Part {
+                held,
+                head: front.reader.head(),
+                state: front.parser.state(),
+            };
+            listed::note_part(session.client_fd, part);
+        }
         session.note(Stands::H1 {
             next: waiting,
             expires: own,
+            partial: held != 0,
         });
         let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
         let read = tokio::select! {

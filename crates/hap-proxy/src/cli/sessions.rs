@@ -276,6 +276,22 @@ pub(crate) fn of_thread(shared: &Shared, stream: usize, prefix: &str) -> Option<
     Some((entry.kill.calls(), out))
 }
 
+/// What `show fd` says of the HTTP/1 connection which `entry` holds on the client's or, `back`,
+/// the server's side: the connection and its stream.
+pub(crate) fn h1_of_stream(shared: &Shared, entry: &Arc<Entry>, back: bool) -> Option<(String, String)> {
+    let doing = entry.doing.lock();
+    let request = Request::default();
+    let described = Described::new(shared, entry, &doing, &request);
+    let view = described.view();
+    let end = if back { &view.server } else { &view.client };
+    (end.kind == Kind::Connection(Mux::H1)).then(|| {
+        (
+            described.h1c(&view, end, back),
+            described.h1s(&view, end, back, " "),
+        )
+    })
+}
+
 /// Appends a stream which is still there and asked for.
 fn dump(
     shared: &Shared,
