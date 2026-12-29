@@ -48,8 +48,12 @@ The reference's answers shift with timing for a client which closes at once afte
 soft stop) print what differs from the reference. A server which has not been connected to shows three ways: no
 attempt `-,-` (server mux, socket), `connect()` failing at once `-,` with `bc_err`, refused `,F7`.
 
-Known to differ, with why:
+Which call of C is behind an event: run the reference under `strace -D -f -tt` (a wrapper script which `ONLY=`
+of `h2backend.py`/`exchange.py` takes as the binary; without `-D` the script's `terminate()` leaves haproxy
+running) with `-dt h1:state:advanced -dt stream:state:advanced`.
 
-- `silent-drop` of a TLS client as root: C's `x1f4f1` is the `close_notify` failing on the socket in repair mode. Ours
-  concludes the stream before `session` mutes the socket, so `conclude` cannot know whether repair will work.
-- A tunnel which `timeout client` or `timeout tunnel` ends: C has `f1` and `m1` in front of the client's `e1`.
+A tunnel over HTTP which a timeout had a part in records what each side did in order (`Steps` of `stream/ends.rs`,
+pushed by `stream/tunnel.rs`), with the shutdowns of HTTP/1 sockets noted as they are made. Cases:
+`cases_h2b_tunnel_end.py`, `cases_tunnel_client_silent.py` (with `LOG=1` and a `log-format` with `te=`). The
+`sends` cases of the former differ between two runs of the reference too: data and the client's end in one frame
+or two, `fB` or `f2`.

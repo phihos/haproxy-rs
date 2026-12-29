@@ -391,8 +391,10 @@ async fn inspect_response(stream: &mut Stream<'_>, lists: Lists<'_>, proxy: &Pro
             }
             Verdict::Drop(ttl) => {
                 stream.count_response_refusal(true);
+                stream.response_refused = true;
+                stream.ends.server_dropped = true;
                 silent_drop(stream, ttl);
-                end(stream, b'P', b'D');
+                end(stream, b'P', b'R');
                 return Next::End;
             }
             Verdict::Wait => {
@@ -476,6 +478,8 @@ impl ServiceRules {
             // C logs this one as refused at the request.
             Verdict::Drop(ttl) => {
                 stream.count_response_refusal(true);
+                stream.response_refused = true;
+                stream.ends.server_dropped = true;
                 silent_drop(stream, ttl);
                 end(stream, b'P', b'R');
                 return false;

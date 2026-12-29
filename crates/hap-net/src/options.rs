@@ -84,6 +84,22 @@ impl Probe {
         self.report(Place::Fd, server, event::SHUTW);
     }
 
+    /// `silent-drop` of the socket, ahead of its close: whether it is in
+    /// repair mode now, so that nothing leaves it any more.
+    pub fn repair(&self, ttl: u8) -> bool {
+        self.options.inet && crate::transport::repair(self.options.fd, ttl)
+    }
+
+    /// [`Probe::report_close`] of a socket in repair mode: what TLS would
+    /// say of its end does not leave.
+    pub fn report_muted_close(&self) {
+        if self.ending.tls.load(Ordering::Relaxed) {
+            self.report(Place::Transport, false, event::SHUTW);
+            self.report(Place::Fd, false, event::SND_ERR);
+        }
+        self.report(Place::Fd, false, event::SHUTW);
+    }
+
     /// `TCP_SAVED_SYN`: the headers of the SYN, which the system gives once
     /// and only with `TCP_SAVE_SYN` on the listener. Nothing for a connection
     /// which is over or not of TCP.

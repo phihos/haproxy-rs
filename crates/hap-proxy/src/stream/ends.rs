@@ -42,6 +42,8 @@ pub(crate) struct Ends {
     /// A tunnel over HTTP ended by both sides closing; `true` if the server
     /// did so first.
     pub(crate) tunnel: Option<bool>,
+    /// `silent-drop` has put the client's socket into repair mode.
+    pub(crate) muted: bool,
     /// What happened to a tunnel over HTTP with an HTTP/1 client, in order.
     pub(crate) steps: Steps,
 }
@@ -658,7 +660,11 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             && !reset
             && !client_socket.has(event::SND_ERR)
         {
-            probe.report_close(false);
+            if ends.muted {
+                probe.report_muted_close();
+            } else {
+                probe.report_close(false);
+            }
         }
     }
     // The tunnel has noted the shutdowns as it made them.
@@ -849,4 +855,47 @@ pub(super) fn places(stream: &Stream<'_>) -> [Option<TermLog>; 7] {
             .map(|_| server_mux.unwrap_or(ends.server_mux)),
         server_socket,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn written(log: TermLog) -> String {
+        let mut out = String::new();
+        log.write_to(&mut out);
+        out
+    }
+
+    #[test]
+    fn timed_out_tunnels_are_told_in_the_order_of_their_steps() {
+        let ran = |steps: &[Step], http1| {
+            let mut ends = Ends::default();
+            steps.iter().for_each(|&step| ends.steps.push(step));
+            timed_out_ends(&mut ends, http1);
+            [
+                written(ends.client_mux),
+                written(ends.client_endpoint),
+                written(ends.stream),
+                written(ends.server_endpoint),
+                written(ends.server_mux),
+            ]
+        };
+        // The client runs out, then the server closes.
+        assert_eq!(
+            ran(&[Step::ClientSilent, Step::ServerEnd(false)], true),
+            ["m1", "e1", "s7S1S2s1", "E1E2", "M1M2M1"]
+        );
+        // The server runs out, then the client closes in answer.
+        assert_eq!(
+            ran(&[Step::ServerSilent, Step::ClientEnd], false),
+            ["m1m2m1", "e1e2", "S7s1s2S1", "E1", ""]
+        );
+        // The client closes, then the server is silent.
+        assert_eq!(
+            ran(&[Step::ClientEnd, Step::ServerSilent], false),
+            ["m2m1", "e2e1", "s2S1S7s1", "E1", ""]
+        );
+        assert_eq!(ran(&[Step::Silent], false)[2], "s7S7S1s1");
+    }
 }

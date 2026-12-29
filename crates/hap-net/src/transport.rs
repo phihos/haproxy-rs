@@ -110,6 +110,15 @@ pub struct Transport {
     read_all: bool,
 }
 
+/// Puts a socket which `silent-drop` closes into repair mode, where `ttl` is 0
+/// and that is allowed. What has arrived is acknowledged first, so that the
+/// peer does not send it again to a closed socket
+/// (C: tcp_exec_action_silent_drop).
+pub(crate) fn repair(fd: std::os::fd::RawFd, ttl: u8) -> bool {
+    let _ = sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_QUICKACK, 1);
+    ttl == 0 && sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_REPAIR, 1).is_ok()
+}
+
 impl Transport {
     /// Takes a non-blocking socket. Must be called within a runtime.
     pub(crate) fn new(socket: Socket, inet: bool) -> io::Result<Self> {
@@ -492,10 +501,7 @@ impl Transport {
         if !self.inet {
             return false;
         }
-        // C: tcp_exec_action_silent_drop: what has arrived is acknowledged at
-        // once, so that the peer does not send it again to a closed socket.
-        let _ = sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_QUICKACK, 1);
-        if ttl == 0 && sys::set_int(fd, libc::IPPROTO_TCP, libc::TCP_REPAIR, 1).is_ok() {
+        if repair(fd, ttl) {
             self.linger_risk = false;
             return true;
         }

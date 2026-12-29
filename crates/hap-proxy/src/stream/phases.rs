@@ -340,6 +340,9 @@ pub(super) async fn answer<C: Client>(
         }
         Intercept::Drop(ttl) => {
             stream.end(b"PR");
+            // Muted now: the log tells what the close will find.
+            let socket = stream.session.probe.as_ref();
+            stream.ends.muted = socket.is_some_and(|probe| probe.repair(ttl));
             return Outcome::Drop(ttl);
         }
     };
