@@ -263,7 +263,8 @@ fn proto_http(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
 }
 
 fn first_req(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
-    if ctx.message(Q).is_none() || ctx.transaction_method().is_none() {
+    // The transaction is all it takes, parsed or not.
+    if ctx.transaction_method().is_none() {
         return false;
     }
     smp.set_bool(ctx.first_request());
