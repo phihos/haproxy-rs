@@ -503,6 +503,13 @@ fn new_connection<'a, C: Client>(
         let (limit, used) = (stream.timeouts.client(), stream.request.used());
         let opened = {
             let (mut request, _) = client.split();
+            // abortonclose, which HTTP has unless told otherwise. Pinned here: `open` would
+            // hold it twice, as an argument and as what it polls.
+            let abort = std::pin::pin!(async {
+                if !expired {
+                    idle.set(request.gone_or_idle(limit, used, attached).await);
+                }
+            });
             // Held only while a connection is made: the stream which waits for
             // its response is the smaller for it.
             Box::pin(server::open(
@@ -512,12 +519,7 @@ fn new_connection<'a, C: Client>(
                 &mut stream.record,
                 &mut opening,
                 stream.timeouts.connect(),
-                // abortonclose, which HTTP has unless told otherwise
-                async {
-                    if !expired {
-                        idle.set(request.gone_or_idle(limit, used, attached).await);
-                    }
-                },
+                abort,
             ))
             .await
         };

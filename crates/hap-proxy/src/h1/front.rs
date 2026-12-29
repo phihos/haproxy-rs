@@ -632,31 +632,39 @@ impl Request for H1Request<'_> {
             self.gone(None).await;
             return false;
         };
-        // How far what is buffered takes the request, parsed on a copy.
-        let mut parser = self.parser.clone();
-        let mut body = Message::new(self.limit);
+        // How far what is buffered takes the request, parsed on a copy, which is made only
+        // for what the request's own parser has not taken: most have nothing left.
+        let mut ahead: Option<Box<(Parser, Message)>> = None;
         let (mut scanned, mut read) = (0, false);
         // What a read brought is heard of only once it adds to the message.
         let (mut had, mut heard) = (0, self.reader.heard);
         loop {
-            while !parser.is_done() && scanned < self.reader.buffer.len() {
+            while scanned < self.reader.buffer.len()
+                && !ahead.as_ref().map_or(&*self.parser, |a| &a.0).is_done()
+            {
+                let (parser, body) = &mut **ahead.get_or_insert_with(|| {
+                    Box::new((self.parser.clone(), Message::new(self.limit)))
+                });
                 let mut rest = self.reader.buffer[scanned..].to_vec();
-                match parser.parse(&mut rest, &mut body, self.limit) {
+                match parser.parse(&mut rest, body, self.limit) {
                     Ok(parsed) if parsed.consumed != 0 => scanned += parsed.consumed,
                     _ => break,
                 }
             }
-            if read && payload(&body) == had {
+            let now = ahead.as_ref().map_or(0, |a| payload(&a.1));
+            if read && now == had {
                 self.reader.heard = heard;
             }
-            (had, heard) = (payload(&body), self.reader.heard);
-            if read && attached && parser.body_left().is_some() && payload(&body) != 0 {
+            (had, heard) = (now, self.reader.heard);
+            let parser = ahead.as_ref().map_or(&*self.parser, |a| &a.0);
+            if read && attached && parser.body_left().is_some() && now != 0 {
                 *self.unclocked = true;
             }
-            if *self.unclocked || !parser.is_done() && self.reader.full(used) {
+            let done = parser.is_done();
+            if *self.unclocked || !done && self.reader.full(used) {
                 std::future::pending::<()>().await;
             }
-            let filled = if !parser.is_done() {
+            let filled = if !done {
                 match timeout_at(self.reader.heard + limit, self.reader.fill()).await {
                     Ok(filled) => filled,
                     Err(_) => return true,

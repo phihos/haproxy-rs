@@ -144,7 +144,8 @@ def measure(binary, kind, count):
         time.sleep(0.5)
         first = rss(proxy.pid)
         kept = [connect(kind, front) for _ in range(count)]
-        time.sleep(1.5)
+        # Under valgrind the connections are still being taken long after the clients have them.
+        time.sleep(20 if MASSIF or DHAT else 1.5)
         each = (rss(proxy.pid) - first) / count
         if DHAT:
             proxy.terminate()
