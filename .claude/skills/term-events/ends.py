@@ -2,17 +2,20 @@ import socket, subprocess, sys, time, threading, os, struct, resource
 # usage: ends.py HAPROXY http|tcp [case...]
 # Prints term_events of each way a connection can end; diff the reference with ours.
 # Writes its configuration and stderr next to itself: copy it to a scratch directory first.
+# `TLS=1` puts TLS on the client's side and on the server's lines (needs s.pem beside it): the `x` events.
 BIN=sys.argv[1]; MODE=sys.argv[2]
 D=os.path.dirname(os.path.abspath(__file__))
 def free():
     s=socket.socket(); s.bind(('127.0.0.1',0)); p=s.getsockname()[1]; s.close(); return p
 def rst(c):
     c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii',1,0)); c.close()
+def wrapped(c):
+    return sx.wrap_socket(c,server_side=True) if TLS else c
 def server(behaviour):
     s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR,1); s.bind(('127.0.0.1',0)); s.listen(50)
     def one(c):
         try:
-            c.settimeout(3)
+            c.settimeout(3); c=wrapped(c)
             d=b''
             if behaviour=='close-now': c.close(); return
             if behaviour=='rst-now': rst(c); return
@@ -42,6 +45,11 @@ SRV=['ok','ok-close','close','close-now','rst','rst-now','silent','junk','short'
 ports={b:server(b) for b in SRV}
 dead=free()
 fe=free()
+TLS=os.environ.get('TLS')
+if TLS:
+    import ssl
+    sx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); sx.load_cert_chain(D+'/s.pem')
+    cx=ssl.create_default_context(); cx.check_hostname=False; cx.verify_mode=ssl.CERT_NONE
 tports={}
 lg=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); lg.bind(('127.0.0.1',0))
 cfg=f"""global
@@ -55,7 +63,7 @@ defaults
   timeout server 700ms
   timeout http-keep-alive 700ms
 frontend fe
-  bind 127.0.0.1:{fe}
+  bind 127.0.0.1:{fe}{' ssl crt '+D+'/s.pem' if TLS else ''}
 """
 if MODE=='http':
     cfg+='''  log-format "%[capture.req.uri] %ts %[term_events]"
@@ -73,7 +81,7 @@ if MODE=='http':
     cfg+="  use_backend be_dead if { path_beg /s/dead }\n  default_backend be_ok\n"
 else:
     cfg+='  log-format "%ts %[term_events]"\n  tcp-request connection reject if { src 127.0.0.9 }\n  default_backend be_ok\n'
-for b in SRV: cfg+=f"backend be_{b}\n  server s 127.0.0.1:{ports[b]}\n"
+for b in SRV: cfg+=f"backend be_{b}\n  server s 127.0.0.1:{ports[b]}{' ssl verify none' if TLS else ''}\n"
 if MODE=='tcp':
     for b in SRV+['dead']: tports[b]=free(); cfg+=f'frontend fe_{b}\n  bind 127.0.0.1:{tports[b]}\n  log-format "%ts %[term_events]"\n  default_backend be_{b}\n'
 cfg+=f"backend be_dead\n  server s 127.0.0.1:{dead}\n  retries 1\n"
@@ -92,7 +100,7 @@ def logs(wait):
         out.append(d.split(']: ',1)[-1].strip())
     return out
 def conn():
-    c=socket.create_connection(('127.0.0.1',fe)); c.settimeout(3); return c
+    c=socket.create_connection(('127.0.0.1',fe)); c.settimeout(3); return cx.wrap_socket(c) if TLS else c
 def rd(c):
     try: return c.recv(65536)
     except Exception: return b''

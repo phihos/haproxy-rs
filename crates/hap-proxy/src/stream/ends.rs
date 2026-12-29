@@ -535,7 +535,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             && !reset
             && !client_socket.has(event::SND_ERR)
         {
-            probe.report(Place::Fd, false, event::SHUTW);
+            probe.report_close(false);
         }
     }
     let kills = if outline.tcp || outline.upgraded.is_some() {
@@ -549,7 +549,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         && !server_reset
         && !server_socket.has(event::SND_ERR)
     {
-        probe.report(Place::Fd, false, event::SHUTW);
+        probe.report_close(false);
     }
     stream.ends = ends;
 }

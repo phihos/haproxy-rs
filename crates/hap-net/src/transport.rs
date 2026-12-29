@@ -237,7 +237,15 @@ impl Transport {
         };
         let tls = tls::accept(&self.io, transcript, reading, choose).await?;
         self.tls = Some(Box::new(Layer::User(tls)));
+        self.note_tls();
         Ok(())
+    }
+
+    /// For those who ask about the connection from outside.
+    fn note_tls(&self) {
+        if let Some(ending) = &self.alive {
+            ending.tls.store(self.tls.is_some(), Ordering::Relaxed);
+        }
     }
 
     /// Tells `watch` what the TLS of the connection does from now on.
@@ -257,6 +265,7 @@ impl Transport {
     ) -> Result<(), HandshakeError> {
         let tls = tls::connect(&self.io, config, name, transcript).await?;
         self.tls = Some(Box::new(Layer::User(tls)));
+        self.note_tls();
         Ok(())
     }
 
@@ -276,6 +285,7 @@ impl Transport {
         let (tls, early) =
             tls::connect_early(&self.io, config, name, transcript, without, done).await?;
         self.tls = Some(Box::new(Layer::User(tls)));
+        self.note_tls();
         Ok(early)
     }
 
@@ -458,6 +468,7 @@ impl Transport {
     pub fn probe(&mut self) -> Probe {
         let options = self.options();
         let ending = self.alive.get_or_insert_default().clone();
+        self.note_tls();
         Probe { options, ending }
     }
 
@@ -655,8 +666,9 @@ impl Transport {
             && !(event == event::SND_ERR && ending.events.get().has(event::RCV_ERR))
         {
             ending.events.report(Place::Fd, false, event);
-            // `ssl_sock` notes the error which the socket under it had.
-            if self.tls.is_some() && event == event::RCV_ERR {
+            // `ssl_sock` notes the end and the error which the socket under
+            // it had.
+            if self.tls.is_some() && matches!(event, event::SHUTR | event::RCV_ERR) {
                 ending.events.report(Place::Transport, false, event);
             }
         }

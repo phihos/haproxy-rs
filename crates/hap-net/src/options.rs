@@ -2,7 +2,7 @@
 //! served. C: connection.h: conn_set_tos, conn_set_mark; sock.h
 
 use hap_core::netns::Netns;
-use hap_core::term_events::{Place, SharedTermLog, TermLog};
+use hap_core::term_events::{Place, SharedTermLog, TermLog, event};
 use std::net::IpAddr;
 use std::os::fd::RawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -38,6 +38,8 @@ pub(crate) struct Ending {
     pub(crate) events: SharedTermLog,
     /// The `errno` of the first read or write which failed, 0 for none.
     pub(crate) errno: AtomicI32,
+    /// Whether TLS lies over the socket.
+    pub(crate) tls: std::sync::atomic::AtomicBool,
 }
 
 impl Ending {
@@ -66,6 +68,19 @@ impl Probe {
     /// Notes what a layer above the socket has seen.
     pub fn report(&self, place: Place, server: bool, event: u8) {
         self.ending.events.report(place, server, event);
+    }
+
+    /// Notes that the connection is being closed: the TLS over it first.
+    pub fn report_close(&self, server: bool) {
+        // A layer which has failed is not shut down.
+        let events = self.events();
+        if self.ending.tls.load(Ordering::Relaxed)
+            && !events.has(event::RCV_ERR)
+            && !events.has(event::SND_ERR)
+        {
+            self.report(Place::Transport, server, event::SHUTW);
+        }
+        self.report(Place::Fd, server, event::SHUTW);
     }
 
     /// `TCP_SAVED_SYN`: the headers of the SYN, which the system gives once
