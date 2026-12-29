@@ -266,6 +266,21 @@ impl std::fmt::Debug for Side {
     }
 }
 
+/// A client's connection which goes without its stream having ended takes
+/// what waits for that with it.
+impl Drop for Side {
+    fn drop(&mut self) {
+        if !self.back {
+            // The thread may be ending.
+            let _ = LEAVING.try_with(|leaving| {
+                leaving
+                    .borrow_mut()
+                    .retain(|(session, _)| *session != self.session);
+            });
+        }
+    }
+}
+
 /// What a connection keeps for its traces: the client's, or that of the
 /// server which has its stream.
 pub(crate) type Traced = Option<Arc<Side>>;
@@ -1010,6 +1025,11 @@ pub(crate) fn detached(server: &Arc<Side>, kept: bool) {
         server.detach();
     } else {
         // C keeps the `h1s` of one which is closed until the stream ends.
+        // Only a client of HTTP/1 says when that is.
+        if client_of(server.session).is_none() {
+            server.detach();
+            return;
+        }
         LEAVING.with_borrow_mut(|leaving| leaving.push((server.session, server.clone())));
     }
 }
@@ -1026,4 +1046,39 @@ pub(crate) fn finished(side: &Side, keeps: bool) {
         server.detach();
     }
     side.detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn head_states() {
+        for state in [
+            State::RqBefore,
+            State::RpBefore,
+            State::HdrName,
+            State::LastLf,
+        ] {
+            assert!(in_head(state), "{state:?}");
+        }
+        for state in [
+            State::Data,
+            State::ChunkSize,
+            State::Trailers,
+            State::Done,
+            State::Tunnel,
+        ] {
+            assert!(!in_head(state), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn sites_name_the_file() {
+        for site in [&CREATED_FRONT, &SHUT_CONNECTION, &PARSING_ERROR] {
+            assert!(site.at.starts_with("src/mux_h1.c:"), "{}", site.at);
+        }
+        assert_eq!(Conn::Embryonic.name(), "EMB");
+        assert!(Msg::new(State::Done, 0).done());
+    }
 }

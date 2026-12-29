@@ -86,6 +86,11 @@ another item), its syslog expectations fail, with the reference too. Run it alon
 - **Where to see them**: C's `TRACE_ENTER`, `TRACE_LEAVE` and `TRACE_POINT` are level `developer` and get the call's
   arguments only if it has them. `-dt <source>:developer` on the reference shows the order; a source without
   verbosities (`session`) refuses `verbosity clean`.
+- **One exchange at a time** (how `trace h1` was written): start each binary with `-db -dt h1:state:simple`, run one
+  scripted client and server, give it 0.3 s, kill it, and diff standard error with addresses replaced, lines beginning
+  with a tab (C's `htx=` dumps) and the ` - h1c=..` tail removed. Do one kept-alive request first, then a case for each
+  way of failing, the server closing at once and only after a pause (C forwards a late body by other lines). Levels
+  `error simple`, `user` and `proto clean` follow from `state` and are worth a run of their own.
 - **`trace haterm`**: `scripts/haterm_traces.py <ref> <ours> <first> <end>` (`--ref-twice` first).
 - **Comparisons with traffic**: compare-checks, compare-peers and compare-tls-handshakes have a `traces.py`;
   `ACME_TRACE=clean` in front of compare-acme's `run.py`. For a multiplexer, no script of its own is needed: every
