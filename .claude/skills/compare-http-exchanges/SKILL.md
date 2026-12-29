@@ -285,6 +285,11 @@ picks one of three queues by chance.
   bt 45'`, while the driver sends it SIGINT every 0.1 s. Count the frames of the stacks; samples lean towards the
   ends of system calls. `strace -f -c` of both, stopped by a signal to haproxy and not to strace, shows first
   whether the calls differ at all.
+- `strace` slows a loaded proxy so much that every wait brings a full batch. To count and time the calls at saturation,
+  preload a shim from your scratch directory (never the tree) which wraps libc's `recv`, `sendmsg`, `epoll_wait` and so
+  on and counts in a file mapped shared: the reference takes over the signals, so it cannot be asked to dump. Kept
+  requests, 40 and 400 connections, December 2026: both receive twice and send twice a request and touch `epoll_ctl`
+  alike; ours has 0.07 polls with no timeout a request, and each of its sends costs more where it wakes a slower peer.
 - Started as root haproxy chroots into an empty directory: what a file of the system is read for late (time zones)
   is not found, though the same run as another user finds it.
 
@@ -471,6 +476,13 @@ says which functions and which callers the instructions are (`sum`). What it has
   `RUSTC_BOOTSTRAP=1 cargo rustc -p hap-proxy --lib -- -Zprint-type-sizes` lists what every future holds.
   With `--profile quick` and a `CARGO_TARGET_DIR` of its own it runs beside a build (3 minutes); the sizes of the
   variants of one future come in the lines after its name, and a box is as large as the largest.
+  `scripts/typesize.py SIZES 'phases::run<h1::front::Front>'` prints the tree of the largest waits below one future.
+- An `async fn` holds a future it takes by value twice, also where it returns it at once (`if !on { return work.await }`):
+  `counting` did, and every tunnel was 8 kB the larger. Take `Pin<&mut F>` and let the caller pin.
+- A change of what a future holds can make the compiler build a neighbouring one on the stack and copy it in, kilobytes a
+  request, with no line of that code changed (the arguments of `forward` lie 1.3 kB apart, and all between is copied).
+  Run `bigmoves.py` after each step on state; a `pin!` of the call where it is awaited cured it. Without debug
+  information it names no function: take the filter on `/crates/` out of its GDB script.
 - A wait which few streams make goes through `stream/rarely.rs`: its state leaves the caller's future and its code the
   caller's function. Do not expect time from it: it took a third off the code of `connected` and `forward`, 2 % off the
   I1mr, 0.5 % off the instructions and nothing off the CPU at saturation (`nm -C --print-size` for code sizes). The
@@ -493,7 +505,7 @@ says which functions and which callers the instructions are (`sum`). What it has
   directory of its own.
 - A future which is waited for in every turn of a loop (`notified()`, `watch::changed()`) is made once outside and
   pinned: making it anew registers and unregisters a waiter behind a lock each time.
-- `scripts/idle_memory.py BINARY [h1-new,h1,h2,tls1,tls2,active] [N]` says in kB what one waiting connection costs, of
+- `scripts/idle_memory.py BINARY [h1-new,h1,h2,tls1,tls2,active,connect] [N]` says in kB what one waiting connection costs, of
   the reference and of ours alike: the first thing to run for a memory item. `side.py` runs it for several binaries at once.
 - Where the memory of a connection is: `MASSIF=out quiet.sh python3 -B scripts/idle_memory.py BINARY active 500` (a
   release build with symbols or a debug build), then `scripts/massif_peak.py out`. By hand: haproxy needs `chroot /` in
