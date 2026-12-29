@@ -931,6 +931,14 @@ between two runs of one binary: compare two runs of C first.
 - Tail latency of HTTP/2, TLS or clear, at a chosen rate and number of streams: `scripts/h2latency.py C=REF base=A new=B`
   under quiet.sh (`--max` first, to choose the rates). Read `all` and `later` apart: a p999 over every request of a
   short run is that of the first second, where the handshakes of all connections are made while requests wait.
+- The order in which requests which are there at once are answered: `scripts/burst.py C=REF old=A new=B [--proto clear|tls|h1|h1tls]`
+  stops the proxy, writes every connection's requests and lets it go on, so neither handshakes nor a load generator's timers
+  decide what arrives together (`first` and `last` answer of a burst: a proxy which works each step off for all requests
+  has `first` close to `last`). `--strace DIR`, then `scripts/burstorder.py DIR/LABEL.PROTO.strace` shows the reads and
+  writes of one burst round by round. Read `cpu` first: a burst's `p50` follows it, and `user`/`sys` say whether it is
+  writes or our own work. What was tried against the order and did not pay is in the history of item burst-latency.
+  Temporary environment switches in one `--profile quick` build, each behind a wrapper script named `haproxy`
+  (`exec env X=1 binary "$@"`), compare several ideas with one build.
 - What one client connection does not show: `H2CONNS=40 BATCH=100 MAXC=9000 icount.py BINARY h2 ir 40000 OUT`. With many
   connections there are many idle server connections and streams under way, and what grows with their number appears:
   compare the dump with one of `h2 CONNS=20 BATCH=100`, function by function. callgrind cannot run our TLS (graviola

@@ -3,10 +3,12 @@
 
     .claude/skills/catch-up/quiet.sh python3 -B h2latency.py LABEL=BINARY [LABEL=BINARY...] [options]
     --rates 8000,14000   requests per second in all     --streams 1,10,100   per connection
-    --proto tls,clear    --runs 5   --seconds 5   --conns 40   --threads 1
+    --proto tls,clear,h1,h1tls (HTTP/1: give --streams 1)   --cert FILE   --runs 5   --seconds 5   --conns 40   --threads 1
     --max                only measure what each can do (no rate), to choose the rates from
 
-The server behind is the reference. Times are those of h2load's log, from the request's submission. `all` counts every request;
+The server behind is the reference. The handshakes of the default certificate (RSA) spread the connections out; with an
+ECDSA one (`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost`, certificate
+and key in one file) all send at the same moment, which is a burst at every period of `--rps`. Times are those of h2load's log, from the request's submission. `all` counts every request;
 `later` leaves out what was sent in the first second, where 40 handshakes are made while the first requests of the connections
 wait: with a few thousand requests that alone decides the p999. Per run and, at the end, the median of the runs; `max` of
 `later` shows a stall. A line: p50/p99/p999/max in microseconds, the rate reached, the proxy's CPU per request.
