@@ -1,0 +1,16 @@
+title = "Why the same instructions take longer: code and data placement"
+status = "ready"
+priority = 6
+depends_on = []
+touches = ["scripts/release/", "crates/haproxy/src/main.rs", "Cargo.toml", ".cargo/"]
+subsystems = []
+upstream = ["src/pool.c", "include/haproxy/pool-t.h: pool_cache_head"]
+vtc = []
+details = """
+Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure. At saturation user time a request is about twice C's at 1.16 times its instructions (docs/analysis/runtime-cost.md); a log line of C's instructions takes 4.4 us, C 2.5. Fewer copies, clock reads and instructions have not changed that. Not tried, or not separately:
+1. The address translation of code: the binary has 30 MB, C's far less, and what a request runs is spread over it. Count pages of code a request touches (callgrind's addresses, both binaries), then try: hot functions together (the linker's order file from the profile), `.text` aligned to 2 MB and advised as huge pages, no debug or unwinding tables between. If the machine gives performance counters say so; if not, only the time counts.
+2. The placement of data: distinct cache lines and pages of data a request reads and writes, ours and C's (cachegrind or lackey). Which of ours are cold each time because the allocator hands out the least recently freed block? C's pools give the last one first. Try with an unchanged binary first: glibc's tunables (tcache count and size, `M_TOP_PAD`, one arena), then a small free list in front of the largest blocks of a request.
+3. Relocations and indirect calls through the PLT/GOT: static-pie or non-pie, `-z now`, prelinked calls.
+One experiment each, at most 20 minutes, on the optimised build or a release one: `saturate.py 5` with 1, 40 and 400 connections, before twice, with nothing else running (`quiet.sh`), and `LOG=1`. What gives less than 2% is written down and dropped. What stays must hold on other machines: no option which a kernel or CPU may lack without a way back, no C dependency, `unsafe` only where docs/ARCHITECTURE.md has it.
+The result is a table of what was tried and what it gave, for docs/analysis/runtime-cost.md, whether or not anything stays.
+"""
