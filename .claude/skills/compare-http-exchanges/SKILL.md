@@ -495,6 +495,14 @@ says which functions and which callers the instructions are (`sum`). What it has
   An object made before an `await` and then moved into another future is held twice too: hand that future a closure which
   makes it (`Stream::run_made`). A large future needed for each request and not between them keeps its box per thread
   (`session/recycled.rs`): freeing and allocating 14 kB per request cost 3.5% more instructions.
+- `--profile quick` is no base for instruction counts: its 16 codegen units inline differently from one build to the
+  next, which moved a kept request by 5k (6%) both ways. Count with `release` builds of both (`strip -g` at most), and
+  before that believe only the calls (`malloc`, `memcpy`).
+- Fewer allocations are not fewer instructions: copying each short header value in place cost more than the
+  allocations saved (`saturate.py` with `HEADERS=browser` says what a change of how headers are held is worth).
+- `scripts/cases_heads_random.py` (`SEED=`, `CASES_N=300` in under two minutes) draws request and response heads
+  with long and short parts, lists in `Connection` and rules which edit them; `scripts/bodies_load.py BINARY SECONDS`
+  checks every byte of bodies which go through the message and its writer.
 - `icount.py h2` and `h2ret` take about two minutes for their default count, more than `side.py` waits: use 2000 and 1000.
 - A build of an older commit beside the work: `git archive REV | tar -x -C DIR`, then `find DIR -type f -exec touch {} +`
   before `cargo build` with a `CARGO_TARGET_DIR` which has built another copy: the files carry the commit's time and

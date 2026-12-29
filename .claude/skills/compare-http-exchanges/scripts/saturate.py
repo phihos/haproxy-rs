@@ -3,7 +3,8 @@
 a second, median and 99th percentile of the latency, and how often the origin slept per request.
   quiet.sh python3 -B saturate.py ROUNDS NAME=BINARY...
 THREADS=4 gives the proxy four threads on all cores (else one, on core 0), H2=1 speaks HTTP/2 to the origin,
-CONNS=1,40 picks the loads. The origin (the reference, `return`) is on core 1, h2load on 2 and 3; the builds take
+CONNS=1,40 picks the loads, HEADERS=browser the
+headers of a browser. The origin (the reference, `return`) is on core 1, h2load on 2 and 3; the builds take
 turns within each round."""
 import os, statistics, subprocess, sys, time, socket, resource, tempfile, shutil
 from pathlib import Path
@@ -33,6 +34,11 @@ def ticks(p):
     return int(f[11]) * 1e6 / os.sysconf("SC_CLK_TCK"), int(f[12]) * 1e6 / os.sysconf("SC_CLK_TCK")
 def load(conns, n, log=None):
     extra = ["--log-file", str(log)] if log else []
+    # HEADERS=browser gives each request those of a browser, as icount.py does.
+    if os.environ.get("HEADERS") == "browser":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from icount import BROWSER
+        extra += [x for line in BROWSER.decode().split("\r\n") if line for x in ("-H", line)]
     out = subprocess.run(["taskset", "-c", "2,3", "h2load", "--h1", f"-c{conns}", f"-t{min(conns, 2)}", f"-n{n}", *extra,
                           f"http://127.0.0.1:{KEEP}/"], capture_output=True, text=True, timeout=300).stdout
     assert " 0 failed" in out, out

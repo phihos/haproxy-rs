@@ -228,7 +228,9 @@ def summary(path, n, what, arguments):
 
 
 a = sys.argv
-if a[1] == "sum":
+if __name__ != "__main__":
+    shutil.rmtree(D)  # imported for BROWSER
+elif a[1] == "sum":
     summary(a[2], int(a[3]), a[4], a[5:])
 else:
     subprocess.run(["rustc", "-O", "--edition", "2021", "-o", LOAD, HERE + "/../../compare-quic-interop/runtime/load.rs"], check=True)
