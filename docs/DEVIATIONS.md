@@ -143,3 +143,5 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - Peers (`peers-last`): a lesson asked for in the middle of a burst of more than 400 messages can hold more of the entries of that burst than C's, which places what it learns 100 at a time.
 - `res.ver` in `tcp-response content` of an HTTP proxy is empty; C gives numbers which change from run to run, read from the inside of its message (`rhttp-details`).
 - `res.ver`, `resp_ver`, `req.ver` and `capture.res.ver` in a line built before there is a message, such as that of `log-steps accept`, are `-`; in C they are not defined there.
+- `tune.bufsize` below 40 bytes (rounded from what is written): C aborts at the start since 3.6-dev2-10; ours prints the errors about the default messages, as C did before, and exits with 1.
+- A client which closes its side while a Lua filter passes its request on in small pieces (`filters-counts`): both end the request once the rest has been read, but after another number of bytes, as C reads in larger steps.
