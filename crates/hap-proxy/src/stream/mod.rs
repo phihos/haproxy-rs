@@ -893,28 +893,35 @@ fn method_number(method: &[u8]) -> u8 {
 
 /// Runs `task`, counting how often it is run, and timing it if it is timed.
 /// It is taken where it is pinned: an `async fn` would hold one twice.
-pub(crate) async fn counted<F: Future>(kill: &Kill, mut task: Pin<&mut F>) -> F::Output {
-    std::future::poll_fn(|context| {
-        kill.ran();
-        let timed = kill.timing.get();
-        let waker = match timed {
-            Some((timing, own)) => {
-                timing.begin(context.waker());
-                own
+// Not `async fn`, which would hold the arguments twice.
+#[allow(clippy::manual_async_fn)]
+pub(crate) fn counted<F: Future>(
+    kill: &Kill,
+    mut task: Pin<&mut F>,
+) -> impl Future<Output = F::Output> {
+    async move {
+        std::future::poll_fn(|context| {
+            kill.ran();
+            let timed = kill.timing.get();
+            let waker = match timed {
+                Some((timing, own)) => {
+                    timing.begin(context.waker());
+                    own
+                }
+                None => context.waker(),
+            };
+            // What a dump of the thread describes.
+            let before = crate::watchdog::at_stream(std::ptr::from_ref(kill).addr());
+            // One place which polls, so that the task's code stays inlined in it.
+            let polled = task
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(waker));
+            crate::watchdog::at_stream(before);
+            if let Some((timing, _)) = timed {
+                timing.account();
             }
-            None => context.waker(),
-        };
-        // What a dump of the thread describes.
-        let before = crate::watchdog::at_stream(std::ptr::from_ref(kill).addr());
-        // One place which polls, so that the task's code stays inlined in it.
-        let polled = task
-            .as_mut()
-            .poll(&mut std::task::Context::from_waker(waker));
-        crate::watchdog::at_stream(before);
-        if let Some((timing, _)) = timed {
-            timing.account();
-        }
-        polled
-    })
-    .await
+            polled
+        })
+        .await
+    }
 }
