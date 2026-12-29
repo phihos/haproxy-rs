@@ -100,6 +100,9 @@ async fn take_in(client: &mut impl Request, message: &mut Message) {
     }
 }
 
+/// How often the filters are asked again before the client's leaving is watched for.
+const UNWATCHED_ROUNDS: u32 = 16;
+
 /// Takes in all of the request which has arrived and fits a whole buffer.
 pub(super) async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut Message) {
     loop {
@@ -281,6 +284,9 @@ pub(super) async fn send_request(
                 None if shared.global.tune.fast_forward => client.announced(),
                 _ => 0,
             };
+            // Kept over the rounds: the socket's end is told only to one which stays.
+            let mut left = std::pin::pin!(client.gone_unread());
+            let mut rounds = 0_u32;
             loop {
                 let mut given = match filtered {
                     Some(filters) => {
@@ -373,6 +379,14 @@ pub(super) async fn send_request(
                 }
                 if !again {
                     break;
+                }
+                // What the filters still move for a client which has left is dropped with it. Short
+                // drains are not looked at: the read which follows them tells.
+                rounds += 1;
+                if rounds > UNWATCHED_ROUNDS
+                    && poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await
+                {
+                    return Err(RequestError::Closed.into());
                 }
                 yield_now().await;
             }
