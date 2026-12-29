@@ -211,7 +211,7 @@ pub(super) fn info(out: &mut Chunk, shared: &Shared, page: &StatsPage, view: &Vi
             ids.extend_from_slice(b"; ");
         }
         ids.extend_from_slice(b"<b>worker-id = </b> ");
-        ids.extend_from_slice(&worker);
+        ids.extend_from_slice(worker);
         ids.extend_from_slice(b"<br>\n");
     }
     let memory = match process.memory_mb {
