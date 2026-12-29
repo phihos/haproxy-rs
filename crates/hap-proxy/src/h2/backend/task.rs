@@ -16,7 +16,7 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, WriteHalf};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::super::ReadTurn;
+use super::super::{ReadTurn, read_room};
 use super::super::conn::{Config, Conn, ErrorCode, Link, Phase};
 use super::super::demux::{Demux, Events, Parsing};
 use super::super::ping::{Expiry, Ping};
@@ -762,15 +762,13 @@ async fn run(
         } else {
             stalled = None;
         }
-        let reading = !closed
-            && !reads.spent
-            && demux.buffer.len() < limit
-            && link.borrow().phase < Phase::Error;
+        let room = read_room(config.bufsize, demux.buffer.len());
+        let reading =
+            !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
         demux
             .buffer
             .reserve(limit.saturating_sub(demux.buffer.len()));
-        let room = limit.saturating_sub(demux.buffer.len()) as u64;
-        let mut limited = (&mut reader).take(room);
+        let mut limited = (&mut reader).take(room as u64);
         let deadline = stalled.zip(write_limit).map(|(since, limit)| since + limit);
         let deadline = deadline.into_iter().chain(ping_at).min();
         {
@@ -847,7 +845,7 @@ async fn run(
             }
             Event::Read(n) => {
                 active = true;
-                reads.read(n, link.borrow().config.bufsize);
+                reads.read(n, room, config.bufsize);
             }
             Event::Turn => reads = ReadTurn::default(),
             Event::Woken => {}

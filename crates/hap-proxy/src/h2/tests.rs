@@ -467,3 +467,11 @@ fn frames_are_cut_where_a_buffer_ends() {
     conn.out.clear();
     assert_eq!(conn.tail_room(), size);
 }
+
+#[test]
+fn a_frame_as_large_as_a_buffer_takes_two_reads() {
+    // C: buf_room_for_htx_data of 16384 bytes, and a frame header more.
+    assert_eq!(super::read_room(16384, 0), 16337);
+    assert_eq!(super::read_room(16384, 100), 16284);
+    assert_eq!(super::read_room(16384, 16384), 0);
+}

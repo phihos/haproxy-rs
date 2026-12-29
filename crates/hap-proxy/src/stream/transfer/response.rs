@@ -558,6 +558,10 @@ pub(super) async fn receive_response<'r>(
             room
         } else if forwarded || passed {
             stream.response.free_data()
+        } else if head_done && rules.done && filters.is_none() && client.multiplexed() {
+            // C keeps nothing free for rules in front of a body which it forwards: what the client has
+            // left grows by all there is room for, behind its last block.
+            stream.response.free()
         } else if lossy {
             portion.saturating_sub(used)
         } else {
@@ -1323,7 +1327,9 @@ pub(super) async fn receive_response<'r>(
             let reads = !closed
                 && !source.is_done()
                 && !flushes
-                && stream.response.free_data() > max_rewrite;
+                // C keeps nothing free for rules in front of a body which it forwards.
+                && stream.response.free_data()
+                    > if rules.done && filters.is_none() { 0 } else { max_rewrite };
             let due = progress.server_due(server_timeout.filter(|_| progress.server_waited_for()));
             source.read_at_most(usize::MAX);
             let waiting = !progress.request_done.get();

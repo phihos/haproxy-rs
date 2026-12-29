@@ -544,12 +544,12 @@ async fn serve(
                 conn.expires = timers.deadline;
             }
             flush_counts(&shared, session.frontend, &link);
+            let room = read_room(config.bufsize, demux.buffer.len());
             let reading = !closed
                 && !reads.spent
-                && demux.buffer.len() < limit
+                && room != 0
                 && link.borrow().phase < Phase::Error;
             let writing = written < output.len();
-            let room = limit.saturating_sub(demux.buffer.len());
             let deadline = timers.deadline;
             let event = tokio::select! {
                 biased;
@@ -589,7 +589,7 @@ async fn serve(
                 }
                 Event::Read(n) => {
                     looks = true;
-                    reads.read(n, config.bufsize);
+                    reads.read(n, room, config.bufsize);
                 }
                 Event::Turn => reads = ReadTurn::default(),
                 // A stream has something to say, which C's connection is at
@@ -724,6 +724,19 @@ async fn serve(
     }
 }
 
+/// What one read takes beside the `held` bytes of the buffer. Into an empty
+/// one C reads less than it holds, so that what follows is aligned for the
+/// streams' buffers: a frame as large as a buffer arrives in two reads.
+/// C: h2_recv, buf_room_for_htx_data
+fn read_room(bufsize: usize, held: usize) -> usize {
+    // `struct htx` and two `struct htx_blk`, but for a frame's header.
+    const ASIDE: usize = 56 - 9;
+    match held {
+        0 => bufsize.saturating_sub(ASIDE),
+        held => bufsize.saturating_sub(held),
+    }
+}
+
 /// The reads of one turn of a connection's task. C's `h2_io_cb` reads once per
 /// wakeup, and again while that ends within a frame (`h2_process`,
 /// `extra_reads`): what has arrived since waits until the others had their turn.
@@ -752,10 +765,10 @@ impl Default for ReadTurn {
 }
 
 impl ReadTurn {
-    /// `n` bytes have been read, of buffers of `size`.
-    fn read(&mut self, n: usize, size: usize) {
+    /// `n` bytes of `room` have been read, of buffers of `size`.
+    fn read(&mut self, n: usize, room: usize, size: usize) {
         self.held += n;
-        self.fresh = self.held >= size;
+        self.fresh = n >= room || self.held >= size;
     }
 
     /// The demultiplexer has been over what there is, and is `within` a frame
