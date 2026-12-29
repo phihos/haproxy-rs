@@ -607,6 +607,7 @@ impl<'a, R: Recorder> Run<'a, R> {
             key,
             thread: self.ctx.thread,
             first: true,
+            unlooked: true,
         };
         let inet = |address: Option<hap_sample::logformat::LogAddress>| match address {
             Some(hap_sample::logformat::LogAddress::Ip(at)) => Some(at),

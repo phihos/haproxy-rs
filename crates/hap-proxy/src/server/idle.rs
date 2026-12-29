@@ -684,7 +684,11 @@ async fn claim(place: Place, entry: Entry, thread: usize) -> Option<Taken> {
     match handed.await.ok()? {
         Handed::Moved(moved) => {
             let (detached, lease) = *moved;
-            quiet(detached.attach().ok()?, lease)
+            // Nothing has been heard of it on this thread yet.
+            let mut transport = detached.attach().ok()?;
+            transport
+                .is_quiet_now()
+                .then_some(Taken::Single(transport, lease))
         }
         Handed::Multiplexed(parked) => Some(Taken::Multiplexed(parked)),
         Handed::Offloaded(moving) => Some(Taken::Offloaded(moving)),

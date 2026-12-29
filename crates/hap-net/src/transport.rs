@@ -411,9 +411,21 @@ impl Transport {
         // which has used up its turn is told to wait whatever there is.
         let mut nobody = Context::from_waker(std::task::Waker::noop());
         let heard = std::pin::pin!(tokio::task::unconstrained(self.io.readable()));
-        if heard.poll(&mut nobody).is_pending() {
-            return true;
+        heard.poll(&mut nobody).is_pending() || self.asked_quiet()
+    }
+
+    /// [`Transport::is_quiet`], asked of the system also where the runtime has
+    /// heard nothing: for who comes without the sockets having been looked at
+    /// since the peer may have closed.
+    pub fn is_quiet_now(&mut self) -> bool {
+        match self.tls {
+            // TLS asks in any case.
+            Some(_) => self.is_quiet(),
+            None => self.asked_quiet(),
         }
+    }
+
+    fn asked_quiet(&self) -> bool {
         let mut byte = [std::mem::MaybeUninit::uninit()];
         matches!(
             self.socket().peek(&mut byte),

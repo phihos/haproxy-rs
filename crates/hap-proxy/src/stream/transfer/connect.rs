@@ -222,6 +222,7 @@ pub(super) async fn connected<C: Client>(
         key: &key,
         thread,
         first: stream.first,
+        unlooked: !matches!(stream.session.mux, crate::session::ClientMux::H1(_)),
     };
     stream.websocket = is_websocket(&stream.request);
     let found = if !stream.websocket

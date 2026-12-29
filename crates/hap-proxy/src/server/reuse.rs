@@ -22,6 +22,19 @@ pub struct Demand<'a> {
     /// The first of its client's connection, which cannot be sent again by the
     /// client if a connection turns out to be closed.
     pub first: bool,
+    /// It did not come straight out of a look at the sockets, so one which the
+    /// server has closed meanwhile may not have been heard of: a stream of
+    /// HTTP/2 or HTTP/3, or a health check. C looks in each round of its loop.
+    pub unlooked: bool,
+}
+
+/// Whether the connection can be used: one which the server has closed is
+/// dropped here, where the system has to be asked for it.
+fn still_open(taken: &mut Taken, unlooked: bool) -> bool {
+    match taken {
+        Taken::Single(transport, _) if unlooked => transport.is_quiet_now(),
+        _ => true,
+    }
 }
 
 /// A connection which serves already.
@@ -51,7 +64,13 @@ async fn own(shared: &Arc<Shared>, private: &mut Private, demand: Demand<'_>) ->
     if let Some(server) = private.multiplexed(demand.place, demand.key) {
         return server.attach(demand.thread).map(stream);
     }
-    match private.take(demand.place, demand.key).await? {
+    let taken = loop {
+        let mut taken = private.take(demand.place, demand.key).await?;
+        if still_open(&mut taken, demand.unlooked) {
+            break taken;
+        }
+    };
+    match taken {
         Taken::Single(transport, lease) => Some(Found::Single(transport, lease)),
         Taken::Live(server) => {
             server.give_to(private);
@@ -91,6 +110,7 @@ async fn shared_one(
         key,
         thread,
         first,
+        unlooked,
     } = demand;
     let proxy = &shared.proxies[place.backend];
     let settings = &proxy.servers[place.server].settings;
@@ -111,7 +131,14 @@ async fn shared_one(
         return None;
     }
     let low = settings.pool_low_conn;
-    let take = |wanted| idle::take(shared, place, low, key, wanted, thread);
+    let take = |wanted| async move {
+        loop {
+            let mut taken = idle::take(shared, place, low, key, wanted, thread).await?;
+            if still_open(&mut taken, unlooked) {
+                return Some(taken);
+            }
+        }
+    };
     // Whatever goes wrong can be tried again.
     let retried = proxy
         .connections
