@@ -437,7 +437,11 @@ impl Txn for StreamHost<'_> {
         // entry of the data and the one kept for another block.
         let rewrite = self.target.shared().global.tune.max_rewrite.max(0) as usize;
         // The head is still in the buffer at the first call.
-        let head = if running && view.payload { view.headers } else { 0 };
+        let head = if running && view.payload {
+            view.headers
+        } else {
+            0
+        };
         let may_recv = room.saturating_sub(head) > rewrite + 2 * hap_http::message::BLOCK_OVERHEAD;
         MessageState {
             in_body,

@@ -220,7 +220,8 @@ pub(super) async fn body<'a, C: Client>(
             // C fills what the message leaves of its buffer (`channel_recv_max`), less what is left of
             // `tune.maxrewrite` once what waits to be written is counted against it.
             let used = stream.request.used();
-            let reserve = (stream.shared.global.tune.max_rewrite.max(0) as usize).saturating_sub(used);
+            let reserve =
+                (stream.shared.global.tune.max_rewrite.max(0) as usize).saturating_sub(used);
             let free = stream
                 .shared
                 .message_capacity()

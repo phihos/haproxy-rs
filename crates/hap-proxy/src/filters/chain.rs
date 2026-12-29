@@ -843,8 +843,7 @@ impl Chain {
         let moved = failed.is_none() && (upto > before || again);
         // The request's alone.
         body.unending &= direction == Direction::Request;
-        let complete =
-            ends && !held_end && body.len() == 0 && failed.is_none() && !body.unending;
+        let complete = ends && !held_end && body.len() == 0 && failed.is_none() && !body.unending;
         let already = {
             let mut state = self.state.borrow_mut();
             let flow = &mut state.flows[side];
