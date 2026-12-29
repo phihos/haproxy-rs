@@ -14,6 +14,7 @@ a.add_argument("-g", type=float, default=2)
 a.add_argument("-t", type=int, default=1)
 a.add_argument("--tls", default="")
 a.add_argument("--case", action="append", default=[])
+a.add_argument("--clear", action="store_true", help="HTTP/2 in the clear (`proto h2`), the h2 cases only")
 args = a.parse_args()
 work = tempfile.mkdtemp(prefix="bulk-", dir="/dev/shm")
 atexit.register(shutil.rmtree, work, True)
@@ -75,6 +76,10 @@ cases = [("h1-down", "http", "--http1.1", False), ("h2-down", "http", "--http2",
          ("tcp-down", "tcp", "--http1.1", False), ("h1-up", "http", "--http1.1", True),
          ("h2-up", "http", "--http2", True)]
 for name, mode, version, up in cases:
+    if args.clear:
+        if not name.startswith("h2"):
+            continue
+        version = "--http2-prior-knowledge"
     if args.case and not any(p in name for p in args.case):
         continue
     for binary in args.binary:
@@ -91,6 +96,8 @@ listen l
     bind 127.0.0.1:%d ssl crt %s/both.pem alpn h2,http/1.1 %s
     server s 127.0.0.1:%d
 """ % (args.t, mode, port, work, args.tls, listener.getsockname()[1])
+        if args.clear:
+            config = config.replace("ssl crt %s/both.pem alpn h2,http/1.1" % work, "proto h2")
         open(work + "/h.cfg", "w").write(config)
         proxy = subprocess.Popen([binary, "-db", "-f", work + "/h.cfg"], stdout=subprocess.DEVNULL)
         try:
@@ -104,7 +111,7 @@ listen l
                             open("/proc/%d/stat" % proxy.pid).read().rsplit(") ")[1].split()[11:13]]
             before = used()
             command = ["curl", "-sk", version, "-o", "/dev/null", "-w", "%{http_code} %{size_download} %{size_upload} %{time_total}",
-                       "https://127.0.0.1:%d/" % port]
+                       "%s://127.0.0.1:%d/" % ("http" if args.clear else "https", port)]
             if up:
                 command[1:1] = ["-T", work + "/up", "-H", "Expect:"]
             out = subprocess.run(command, capture_output=True, timeout=900).stdout.split()
