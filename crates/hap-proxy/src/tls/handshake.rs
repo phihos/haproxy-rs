@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use hap_config::proxy::Mode;
+use hap_config::proxy::options::Flags;
 use hap_net::{Choice, Ended, ErrorCode, HandshakeError, Transcript, Transport};
 use hap_tls::client::Reason;
 use hap_tls::connection::{ConnectionData, Early};
@@ -512,8 +513,11 @@ pub async fn accept(
     }
     // With `proto` on the line C does not wait for ALPN to serve early data.
     let fixed = shared.proxies[session.frontend].binds[bind].mux.is_some();
+    // Which a frontend of either mode has unless told otherwise.
+    let off = shared.proxies[session.frontend].options.off;
+    let abort = !off.contains(Flags::ABORTONCLOSE);
     let result = transport
-        .accept_tls(&mut transcript, fixed, |hello, received| {
+        .accept_tls(&mut transcript, fixed, abort, |hello, received| {
             offer.tls13 = line_tls13
                 && hello
                     .cipher_suites()

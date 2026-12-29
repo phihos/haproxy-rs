@@ -906,6 +906,64 @@ fn no_certificate_before_13(error: &rustls::Error, conn: &Connection) -> bool {
         && conn.protocol_version() != Some(ProtocolVersion::TLSv1_3)
 }
 
+/// What the server side of a handshake takes from the line it serves.
+#[derive(Clone, Copy)]
+pub(crate) struct Reading {
+    /// The caller does not ask which protocol ALPN gave.
+    pub fixed_protocol: bool,
+    /// A client which has closed its side by the time the last of what it sent
+    /// is read gets nothing more computed (`option abortonclose`).
+    pub abort_on_close: bool,
+}
+
+/// Whether `received` goes no further than what OpenSSL reads before it first
+/// acts on it: the ClientHello, or else one record. `false` too for what is
+/// no record, of which only the header is read.
+fn nothing_behind(received: &[u8]) -> bool {
+    let (mut at, mut message, mut wanted) = (0, 0, None);
+    loop {
+        let Some(&[kind, major, _, high, low]) = received.get(at..at + 5) else {
+            // Less than a header: more has to come.
+            return at >= received.len() || received.get(at + 1).is_none_or(|&m| m == 3);
+        };
+        if major != 3 {
+            return false;
+        }
+        let length = usize::from(u16::from_be_bytes([high, low]));
+        let body = at + 5;
+        at = body + length;
+        if kind != 22 {
+            return received.len() <= at;
+        }
+        // The header of the message says how long it is.
+        if wanted.is_none() {
+            wanted = received
+                .get(body + 1..body + 4)
+                .map(|n| 4 + usize::from(n[0]) * 65536 + usize::from(n[1]) * 256 + usize::from(n[2]));
+        }
+        message += length;
+        if received.len() <= at || wanted.is_some_and(|w| message >= w) {
+            return received.len() <= at;
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn what_is_behind_a_client_hello() {
+    let hello = [22, 3, 1, 0, 6, 1, 0, 0, 2, 3, 3];
+    assert!(nothing_behind(&hello));
+    assert!(nothing_behind(&hello[..3]));
+    assert!(nothing_behind(&hello[..8]));
+    assert!(!nothing_behind(&[&hello[..], &[20, 3, 3, 0, 1, 1]].concat()));
+    // In two records.
+    let split = [22, 3, 1, 0, 4, 1, 0, 0, 2, 22, 3, 1, 0, 2, 3, 3];
+    assert!(nothing_behind(&split));
+    assert!(!nothing_behind(&[&split[..], &[23]].concat()));
+    assert!(nothing_behind(&[21, 3, 3, 0, 2, 2, 48]));
+    assert!(!nothing_behind(b"GET / HTTP/1.1\r\n"));
+}
+
 /// The server side of a handshake on `io`. `choose` gives the configuration
 /// for the ClientHello, which it also sees as it arrived, or the number of the
 /// alert that refuses it. Cancelling it leaves the connection unusable.
@@ -913,11 +971,11 @@ fn no_certificate_before_13(error: &rustls::Error, conn: &Connection) -> bool {
 /// With early data the connection is handed over as soon as some of it has
 /// arrived and the protocol is known, by ALPN or because `fixed_protocol` says
 /// that the caller does not ask: the handshake then ends with the reads and
-/// writes that follow. C: ssl_sock_io_cb()
+/// writes that follow. C: ssl_sock_io_cb(), ha_ssl_read()
 pub(crate) async fn accept<C: Into<Choice>>(
     io: &AsyncFd<Socket>,
     transcript: &mut Transcript,
-    fixed_protocol: bool,
+    reading: Reading,
     choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<C, u8>,
 ) -> Result<Tls, HandshakeError> {
     let socket = io.get_ref();
@@ -960,6 +1018,15 @@ pub(crate) async fn accept<C: Into<Choice>>(
                 Err(_would_block) => {}
             }
         };
+        // C looks behind each read for the peer's end, and takes what it has
+        // read with it for nothing.
+        if reading.abort_on_close
+            && read > 0
+            && nothing_behind(&transcript.received)
+            && ended(socket)
+        {
+            return Err(HandshakeError::Closed { hello: false });
+        }
         let first = transcript
             .received
             .get(..FIRST)
@@ -1049,7 +1116,7 @@ pub(crate) async fn accept<C: Into<Choice>>(
         return Err(HandshakeError::Abandoned);
     }
     tls.take_early();
-    finish(io, &mut tls, first, transcript, Some(fixed_protocol)).await?;
+    finish(io, &mut tls, first, transcript, Some(reading)).await?;
     Ok(tls)
 }
 
@@ -1153,7 +1220,7 @@ async fn finish(
     tls: &mut Tls,
     first: Vec<u8>,
     transcript: &mut Transcript,
-    early: Option<bool>,
+    server: Option<Reading>,
 ) -> Result<(), HandshakeError> {
     let io_error = |error| HandshakeError::Io { error, hello: true };
     loop {
@@ -1167,9 +1234,9 @@ async fn finish(
             }
             return Ok(());
         }
-        let read = if let Some(fixed_protocol) = early
+        let read = if let Some(reading) = server
             && !tls.early.is_empty()
-            && (fixed_protocol || tls.conn.alpn_protocol().is_some())
+            && (reading.fixed_protocol || tls.conn.alpn_protocol().is_some())
         {
             // What has arrived already is read first: early data above the
             // limit, or an end behind it, leaves nothing to hand over.
@@ -1183,20 +1250,42 @@ async fn finish(
         } else {
             let mut guard = io.readable().await.map_err(io_error)?;
             turn::turn().await;
+            // Before each step, as before the first: a connection which is
+            // reset by now has only failed its handshake.
+            if let Ok(Some(_)) = io.get_ref().take_error() {
+                return Err(HandshakeError::Closed { hello: true });
+            }
             guard.try_io(|io| read_handshake(tls, io.get_ref(), transcript))
         };
         match read {
             Ok(Ok(0)) => return Err(HandshakeError::Closed { hello: true }),
             Ok(Ok(_)) => {
-                if let Err(error) = tls.conn.process_new_packets() {
-                    if no_certificate_before_13(&error, &tls.conn) {
-                        plain_alert(io.get_ref(), 40);
-                    } else {
-                        let _ = tls.try_flush(io.get_ref());
+                // The last of what came with the peer's end is not looked at
+                // (`Reading::abort_on_close`): an alert, or the rest of the
+                // handshake with no data behind it.
+                let behind = server.is_some_and(|r| r.abort_on_close) && ended(io.get_ref());
+                let closed = HandshakeError::Closed { hello: true };
+                match tls.conn.process_new_packets() {
+                    Err(rustls::Error::AlertReceived(_)) if behind => return Err(closed),
+                    Err(error) => {
+                        if no_certificate_before_13(&error, &tls.conn) {
+                            plain_alert(io.get_ref(), 40);
+                        } else {
+                            let _ = tls.try_flush(io.get_ref());
+                        }
+                        return Err(HandshakeError::Tls { error, first });
                     }
-                    return Err(HandshakeError::Tls { error, first });
+                    Ok(state) => {
+                        tls.take_early();
+                        if behind
+                            && state.plaintext_bytes_to_read() == 0
+                            && !state.peer_has_closed()
+                            && tls.early.is_empty()
+                        {
+                            return Err(closed);
+                        }
+                    }
                 }
-                tls.take_early();
             }
             Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
             Ok(Err(error)) => return Err(io_error(error)),

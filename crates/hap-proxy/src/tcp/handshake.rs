@@ -303,7 +303,9 @@ pub async fn accept(
     }
     let handshakes = handshakes || framed;
     if handshakes {
-        session.handshake = session.accepted_at.elapsed().as_millis() as i64;
+        // By the clock of the turn, as `t_close` is: C reads one `now_ns` a
+        // turn of its loop, and `%Ta` is the one less the other.
+        session.handshake = crate::clock::since(session.accepted_at).as_millis() as i64;
     }
     let rules = lists(frontend, |p| &p.tcp.session);
     if !apply(shared, session, rules, &mut expect, &mut drop, None) {

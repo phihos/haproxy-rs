@@ -228,9 +228,14 @@ impl Transport {
         &mut self,
         transcript: &mut tls::Transcript,
         fixed_protocol: bool,
+        abort_on_close: bool,
         choose: impl FnOnce(&ClientHello<'_>, &[u8]) -> Result<C, u8>,
     ) -> Result<(), HandshakeError> {
-        let tls = tls::accept(&self.io, transcript, fixed_protocol, choose).await?;
+        let reading = tls::Reading {
+            fixed_protocol,
+            abort_on_close,
+        };
+        let tls = tls::accept(&self.io, transcript, reading, choose).await?;
         self.tls = Some(Box::new(Layer::User(tls)));
         Ok(())
     }

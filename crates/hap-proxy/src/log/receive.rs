@@ -502,7 +502,7 @@ pub(crate) async fn handshakes(
             let server = shared.tls.forward_line(at, bind)?;
             let mut transcript = hap_net::Transcript::default();
             transport
-                .accept_tls(&mut transcript, false, |hello, received| {
+                .accept_tls(&mut transcript, false, true, |hello, received| {
                     let name = hello.server_name().map(str::as_bytes);
                     match server.choose_received(hello, name, received) {
                         Ok(found) => Ok(found.config),
