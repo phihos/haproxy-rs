@@ -1,0 +1,18 @@
+title = "Large bodies: the copies and sends which are left"
+status = "ready"
+priority = 8
+depends_on = ["h2-bulk", "request-memory-rest"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/stream/transfer/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_rcv_buf(), h2_frt_transfer_data(), h2s_make_data()", "src/mux_h1.c: h1_process_demux(), h1_make_data()", "src/htx.c: htx_xfer()"]
+vtc = []
+details = """
+Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure. Release builds, one thread, 1 MB bodies, user + system ms per MB, C and ours (h2-bulk, 29 December): upload of an HTTP/2 client .18+.93 and .49+1.51; download to an HTTP/2 client in clear .09+.72 and .30+.58, over TLS .31+.69 and .54+.61; HTTP/1 on both sides .06+.59 and .14+.42; response of an HTTP/2 server .17+.42 and .24+.43. compare-http-exchanges says how to count copies, writes and faults per byte.
+1. Upload: 196 sends a MB to the server, C 132: ours sends 16336 bytes and then 48, C 16328 each time, the rest going with the next frame (`H2Request::take` in h2/stream.rs and the request's loop). A turn of the others before the rest is taken did nothing.
+2. Upload: 1 MB of memmove a MB. `Demux::run` drains the frame's header from in front of a payload which is not whole (demux.rs); C keeps an offset.
+3. Download to HTTP/2 clients: two copies a byte, C none (one over TLS). C gives the buffer away in `h2s_make_data`; ours copies in `send_data`, `Conn::frame` and from the read into the message. Output of several parts (`writev`), or room for the frame's header in front of a block.
+4. HTTP/1 on both sides: one copy a byte, C none.
+5. Response of an HTTP/2 server: 2.04 copies a byte, C 1.03 (`to_vec` where the next frame came with the same read, `push_data` where the payload limit cuts a frame: backend/handle.rs `drain`).
+First what gives most time per MB, not what copies most. Frame sizes and their order stay C's; small requests cost no more (icount.py keep, h2, h2up). Memory with stalled peers stays (100 stalled: downloads 160 MB, C 184; uploads 7.5, C 5.4). Measure many streams a connection and four threads too, which h2-bulk did not.
+Checked and no difference: both wait for a whole DATA frame before passing it on.
+"""
