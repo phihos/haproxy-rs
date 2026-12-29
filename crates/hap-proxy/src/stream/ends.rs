@@ -82,6 +82,11 @@ struct Outline {
     multiplexed: bool,
     /// The client gave the stream up (`RST_STREAM`, `STOP_SENDING`).
     client_reset: bool,
+    /// The connection of HTTP/2 has been given up for an error, which its
+    /// `GOAWAY` said.
+    client_failed: bool,
+    /// The stream was reset for a protocol error of its own.
+    client_refused: bool,
     /// Of a tunnel over HTTP, which went through.
     upgraded: Option<bool>,
     /// Of a tunnel.
@@ -160,6 +165,18 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
                 .facts()
                 .is_some_and(|f| f.abort.is_some()),
         upgraded,
+        client_failed: multiplexed
+            && match &stream.session.mux {
+                ClientMux::H2(link, _) => crate::h2::term_log(link).is_some_and(|log| {
+                    let errors = [event::PROTO_ERR, event::INTERNAL_ERR, crate::h2::OTHER_ERR];
+                    errors.iter().any(|&e| log.has(e))
+                }),
+                _ => false,
+            },
+        client_refused: match &stream.session.mux {
+            ClientMux::H2(link, sid) if multiplexed => crate::h2::refused_stream(link, *sid),
+            _ => false,
+        },
         server_first: stream.pipe.as_ref().is_some_and(|p| p.server_left_first()),
     };
     let socket = stream.session.probe.as_ref();
@@ -224,6 +241,10 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             || (outline.response_rule && ends.server_dropped)
             || (outline.close_delimited && (server_eos || server_reset)));
     // Whether the client's side is shut before the server's.
+    // A request refused on its stream of HTTP/2 while it was being sent: the
+    // stream has been told of the end before the analyser says why.
+    let refused_stream = outline.client_refused && cause == b'P';
+    let refused_request = refused_request || refused_stream;
     let apart = ends.response_apart == Some(true);
     // A tunnel which the server ended before it reset it: the client's side is
     // shut before the server's, as if the client had ended the stream.
@@ -255,18 +276,36 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         // What the client did, if that is what ended the stream. A stream
         // of HTTP/2 or HTTP/3 is told of its own end by the connection.
         if cause == b'C' && outline.multiplexed {
-            let endpoint = match (eos, reset) {
-                (_, true) => Some(event::RCV_ERR),
-                (true, _) => Some(event::SHUTR),
-                _ if outline.client_reset => {
-                    client(Place::Endpoint, event::RESET_RECEIVED, &mut ends);
-                    Some(event::SHUTR)
-                }
-                _ => None,
+            let whole = outline.request_complete;
+            let shutr = if whole {
+                event::SHUTR
+            } else {
+                event::TRUNCATED_SHUTR
             };
-            if let Some(endpoint) = endpoint {
-                client(Place::Endpoint, endpoint, &mut ends);
-                client(Place::Stream, event::SHUTR, &mut ends);
+            let rcv_err = if whole {
+                event::RCV_ERR
+            } else {
+                event::TRUNCATED_RCV_ERR
+            };
+            if outline.client_failed && !eos && !reset {
+                client(Place::Stream, rcv_err, &mut ends);
+            } else {
+                if outline.client_refused {
+                    client(Place::Endpoint, event::PROTO_ERR, &mut ends);
+                }
+                let endpoint = match (eos, reset) {
+                    (_, true) => Some(rcv_err),
+                    (true, _) => Some(shutr),
+                    _ if outline.client_reset => {
+                        client(Place::Endpoint, event::RESET_RECEIVED, &mut ends);
+                        Some(shutr)
+                    }
+                    _ => outline.client_refused.then_some(shutr),
+                };
+                if let Some(endpoint) = endpoint {
+                    client(Place::Endpoint, endpoint, &mut ends);
+                    client(Place::Stream, shutr, &mut ends);
+                }
             }
             if reset {
                 client(Place::Mux, event::TRUNCATED_RCV_ERR, &mut ends);

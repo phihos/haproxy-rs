@@ -41,7 +41,7 @@ use crate::watchdog::watched_in_place;
 
 use conn::ErrorCode;
 pub(crate) use conn::State as StreamState;
-pub(crate) use conn::{Config, Conn, Link, Phase, Seen, Turn};
+pub(crate) use conn::{Config, Conn, Link, OTHER_ERR, Phase, Seen, Turn};
 pub(crate) use demux::{Demux, Events, Parsing};
 pub(crate) use ping::{Expiry, Ping};
 use stream::Sending;
@@ -68,6 +68,14 @@ pub(crate) fn facts(link: &Link, sid: u32) -> Option<MuxFacts> {
 pub(crate) fn term_log(link: &Link) -> Option<TermLog> {
     let log = link.try_borrow().ok()?.term;
     (log != TermLog::default()).then_some(log)
+}
+
+/// Whether a protocol error of its stream `sid` has had it reset.
+pub(crate) fn refused_stream(link: &Link, sid: u32) -> bool {
+    let conn = link.try_borrow().ok();
+    conn.as_ref()
+        .and_then(|c| c.streams.get(&sid))
+        .is_some_and(|s| s.seen.events.has(event::PROTO_ERR))
 }
 
 /// Whether what a client of an HTTP/1 connection sent first is the preface of
