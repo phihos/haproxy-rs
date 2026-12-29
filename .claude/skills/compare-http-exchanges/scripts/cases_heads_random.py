@@ -28,6 +28,8 @@ def fields(request):
             for _ in range(R.randrange(1, 5))))
     if R.random() < 0.2:
         out.append(b"Upgrade: " + R.choice([b"websocket", b"foo/2, bar", b"h2c" + b"q" * 40]))
+        # without one each proxy makes up a key of its own
+        out.append(b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==")
     return out
 
 
