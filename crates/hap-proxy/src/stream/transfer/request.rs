@@ -145,7 +145,8 @@ pub(super) async fn send_request(
         &RefCell<&mut Stream<'_>>,
     ),
     client: &mut impl Request,
-    mut server: Sink<'_>,
+    // Borrowed: one taken by value is held twice.
+    server: &mut Sink<'_>,
     progress: &Progress,
     client_timeout: Option<Duration>,
 ) -> Result<(), UploadError> {
@@ -154,11 +155,11 @@ pub(super) async fn send_request(
     let filtered = filters
         .as_ref()
         .filter(|f| f.filters_data(Direction::Request));
-    if matches!(&server, Sink::H2 { stream, .. } if matches!(**stream, server::handle::Handle::Fcgi(_)))
+    if matches!(&*server, Sink::H2 { stream, .. } if matches!(**stream, server::handle::Handle::Fcgi(_)))
     {
         let _ = client.fill_for_application();
     }
-    match &mut server {
+    match &mut *server {
         Sink::H1 {
             server,
             head,
@@ -241,7 +242,7 @@ pub(super) async fn send_request(
     // Most requests have no body and no filter: what forwards one is several
     // times as large as all the rest of this, and has a box of its own.
     if filtered.is_some() || !client.complete() {
-        let (server, server_reads) = (&mut server, &mut server_reads);
+        let (server, server_reads) = (&mut *server, &mut server_reads);
         let client = &mut *client;
         rarely(async move {
             forward_body(
@@ -278,7 +279,7 @@ pub(super) async fn send_request(
         // which keeps its end from being read, and the response goes on until
         // it ends or `timeout server` does.
         if !progress.client_sent.get()
-            && let Sink::H1 { server, .. } = &mut server
+            && let Sink::H1 { server, .. } = &mut *server
         {
             let _ = server.shutdown().await;
         }

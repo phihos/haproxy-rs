@@ -246,12 +246,13 @@ pub(super) async fn forward<C: Client>(
                 },
             ),
         };
+        let mut sink = sink;
         // Each is written where it is pinned: a future which is bound first and
         // pinned then is copied whole, its kilobytes.
         let request = std::pin::pin!(send_request(
             (&shared, backend_at, &filters, cell),
             &mut client_request,
-            sink,
+            &mut sink,
             &progress,
             client_timeout,
         ));
