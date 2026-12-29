@@ -1,5 +1,5 @@
 title = "show sess all and show fd: slow readers, byte counts, HTTP/1"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["show-fd-rest", "show-sess-rest", "request-cost-last", "trace-h2"]
 touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-proxy/src/h1/"]
