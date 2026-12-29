@@ -242,8 +242,8 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
 
 `scripts/show_fd.py <reference haproxy> target/debug/haproxy [case...]` holds one sort of connection per case (client
 connections before, between and after requests, handshakes, PROXY headers, idle connections to HTTP/1, TLS, HTTP/2 and
-FastCGI servers) and diffs the lines of the connections. Run it also with `BINDOPT="accept-proxy ssl crt <pem>"` and the `pp*` cases, for what a PROXY
-header leaves while the TLS handshake waits.
+FastCGI servers) and diffs the lines of the connections. Run it also with `BINDOPT="accept-proxy ssl crt <pem>"`
+and the `pp*` cases, for what a PROXY header leaves while the TLS handshake waits.
 
 ## The dumps of the engine
 
