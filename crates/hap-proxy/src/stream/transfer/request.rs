@@ -203,8 +203,8 @@ pub(super) async fn send_request(
         } => {
             let message = (
                 &**stream,
-                &mut **first,
-                name.as_ref(),
+                first,
+                name.as_deref(),
                 (*max_headers, *drop_trailers),
             );
             let request = &mut *client;

@@ -28,9 +28,9 @@ pub(super) enum Sink<'a> {
     H2 {
         stream: &'a Handle,
         /// The head and what of the body came with it.
-        first: Box<Message>,
+        first: Message,
         /// `http-send-name-header`: the header and the server's name.
-        name: Option<(Vec<u8>, Vec<u8>)>,
+        name: Option<Box<(Vec<u8>, Vec<u8>)>>,
         max_headers: usize,
         drop_trailers: bool,
     },

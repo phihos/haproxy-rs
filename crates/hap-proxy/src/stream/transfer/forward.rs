@@ -104,7 +104,7 @@ pub(super) async fn forward<C: Client>(
                 })
             }
         };
-        let first = matches!(server, Server::H2(_)).then(|| Box::new(message));
+        let first = matches!(server, Server::H2(_)).then_some(message);
         (written, first)
     };
     let written = match written {
@@ -220,25 +220,29 @@ pub(super) async fn forward<C: Client>(
                 splice,
                 request_writer,
                 ..
-            } => (
-                Sink::H1 {
-                    server: writer,
-                    writer: request_writer,
-                    exchange: exchange.clone(),
-                    head,
-                    splice: splice.as_ref(),
-                },
-                Source::H1 {
-                    reader,
-                    parser: &mut parser,
-                    splice: splice.as_ref(),
-                },
-            ),
+            } => {
+                // Only a multiplexed server is given it.
+                drop(first);
+                (
+                    Sink::H1 {
+                        server: writer,
+                        writer: request_writer,
+                        exchange: exchange.clone(),
+                        head,
+                        splice: splice.as_ref(),
+                    },
+                    Source::H1 {
+                        reader,
+                        parser: &mut parser,
+                        splice: splice.as_ref(),
+                    },
+                )
+            }
             Server::H2(handle) => (
                 Sink::H2 {
                     stream: handle,
-                    first: first.unwrap_or_else(|| Box::new(Message::new(0))),
-                    name: server_name(backend, cell.borrow().server),
+                    first: first.unwrap_or_else(|| Message::new(0)),
+                    name: server_name(backend, cell.borrow().server).map(Box::new),
                     max_headers,
                     drop_trailers,
                 },
