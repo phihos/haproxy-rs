@@ -457,6 +457,18 @@ says which functions and which callers the instructions are (`sum`). What it has
   connection. `watched_in_place` (`Box::write` of an `async` block, which only stores what it took along) does not copy;
   the future of an `async fn` is materialised first wherever it is boxed. Box what is rare where it is called.
   `RUSTC_BOOTSTRAP=1 cargo rustc -p hap-proxy --lib -- -Zprint-type-sizes` lists what every future holds.
+  With `--profile quick` and a `CARGO_TARGET_DIR` of its own it runs beside a build (3 minutes); the sizes of the
+  variants of one future come in the lines after its name, and a box is as large as the largest.
+- A wait which few streams make goes through `stream/rarely.rs`: its state leaves the caller's future and its code the
+  caller's function. Do not expect time from it: it took a third off the code of `connected` and `forward`, 2 % off the
+  I1mr, 0.5 % off the instructions and nothing off the CPU at saturation (`nm -C --print-size` for code sizes). The
+  misses are of the lines every request runs. An `answer` which a `return` rule runs stays in its caller: a box there is
+  one more allocation for each request.
+- Heap by owner for one kind of waiting connection: `valgrind --tool=massif` on a release build with line tables
+  (`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`), the proxy ended with `SIGTERM` (a soft stop with `SIGUSR1` waits
+  for the connections), then the entries of the peak which start with `->`, each with its first frames of `hap_`.
+- `haterm_memory.py` with `PROXY=1 .. h1 3000` moves by 10 MB and more between two runs of one binary: three runs
+  before a difference under that is believed.
 - `ReadBuf::initialize_unfilled` zeroes all the room of each read.
 - An origin which writes a response's head and body apart makes every response wait for a delayed ACK and take two
   reads, so that the figures are those of the origin.
