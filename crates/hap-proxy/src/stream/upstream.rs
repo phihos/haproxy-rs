@@ -85,7 +85,18 @@ impl Source<'_> {
     ) -> Result<Parsed, ()> {
         match self {
             Source::H1 { reader, parser, .. } => {
+                let trace = reader.trace.as_deref();
+                let headed = message.status_line().is_some() || parser.is_done();
+                if let Some(side) = trace
+                    && !headed
+                    && !reader.buffer.is_empty()
+                {
+                    side.parses_head();
+                }
                 let parsed = parser.parse(&mut reader.buffer, message, limit);
+                if let Some(side) = reader.trace.as_deref() {
+                    side.response(parser, message, headed, parsed.is_ok());
+                }
                 let (at, error, overtaken, glitches) = match &parsed {
                     Ok(parsed) => (parsed.capture, None, parsed.overtaken, parsed.glitches),
                     Err(error) => (Some(error.at), Some(*error), error.overtaken, 1),

@@ -9,6 +9,7 @@ pub(crate) mod acme;
 pub(crate) mod applet;
 pub(crate) mod check;
 pub(crate) mod fcgi;
+pub(crate) mod h1;
 pub(crate) mod h2;
 pub(crate) mod haterm;
 pub(crate) mod peers;
@@ -46,6 +47,7 @@ pub(crate) mod source {
     pub const APPLET: usize = 12;
     pub const SSL: usize = 4;
     pub const H3: usize = 5;
+    pub const H1: usize = 8;
     pub const QUIC: usize = 6;
     pub const QCM: usize = 7;
     pub const PEERS: usize = 10;
@@ -373,6 +375,7 @@ mod tests {
     fn the_sources_are_where_they_say() {
         for (at, name) in [
             (source::H2, "h2"),
+            (source::H1, "h1"),
             (source::FCGI, "fcgi"),
             (source::SPOP, "spop"),
             (source::ACME, "acme"),

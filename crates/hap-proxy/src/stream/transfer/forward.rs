@@ -50,6 +50,7 @@ pub(super) async fn forward<C: Client>(
         .on
         .contains(Flags::HTTP_DROP_REQUEST_TRAILERS);
     let mut server = Server::of(stream, upstream, drop_trailers);
+    server.traced(stream, reused);
     let mut exchange = Exchange::default();
     exchange.modes = server_modes(
         &shared.proxies[stream.session.frontend],

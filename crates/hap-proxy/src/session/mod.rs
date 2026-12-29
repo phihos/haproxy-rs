@@ -38,6 +38,7 @@ use crate::server::{idle, millis};
 use crate::stick;
 use crate::stream::{Outcome, Stream};
 use crate::tcp::{self, handshake};
+use crate::trace::h1 as h1t;
 use hap_stick::Event;
 
 pub(crate) mod listed;
@@ -340,7 +341,7 @@ fn capture_request(
 /// Waits for a request head, with `timeout http-request`, `http-keep-alive`
 /// and `client` as C arms them.
 async fn read_request(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     front: &mut Front,
     session: &mut Session,
     (first, upgraded): (bool, Option<usize>),
@@ -371,6 +372,9 @@ async fn read_request(
         .options
         .on
         .contains(Flags::IDLE_CLOSE_ON_RESPONSE);
+    if shared.logs.trace.on(h1t::SOURCE) && front.reader.trace.is_none() {
+        front.traced(traced_client(shared, session));
+    }
     let mut message = Message::new(shared.message_capacity());
     let mut state = shared.state.subscribe();
     // When a soft stop wants this idle connection gone, and whether that has
@@ -408,6 +412,10 @@ async fn read_request(
             session.idle.get_or_insert_with(|| {
                 crate::clock::since(session.accepted_at).as_millis() as i64 - session.handshake
             });
+            if let Some(side) = &front.reader.trace {
+                side.begins();
+                side.parses_head();
+            }
             let parsed = front.parser.parse(
                 &mut front.reader.buffer,
                 &mut message,
@@ -426,8 +434,18 @@ async fn read_request(
                         front.head_glitched = glitch_limit(shared).judge(total);
                     }
                     front.reader.consume(parsed.consumed);
+                    if let Some(side) = &front.reader.trace {
+                        if message.request_line().is_some() {
+                            side.head(&front.parser, &message);
+                        } else {
+                            side.incomplete(&front.parser);
+                        }
+                    }
                 }
                 Err(error @ ParseError { status, .. }) => {
+                    if let Some(side) = &front.reader.trace {
+                        side.refuses(&front.parser);
+                    }
                     capture_request(
                         shared,
                         session,
@@ -489,6 +507,11 @@ async fn read_request(
             partial: held != 0,
         });
         let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
+        if held == 0
+            && let Some(side) = &front.reader.trace
+        {
+            side.awaits();
+        }
         let read = tokio::select! {
             () = at(give_up), if give_up.is_some() => {
                 return Request::Gone;
@@ -533,6 +556,13 @@ async fn read_request(
             }
         }
     }
+}
+
+/// The side of `session`'s connection, for the source `h1`.
+#[cold]
+fn traced_client(shared: &Arc<Shared>, session: &Session) -> Arc<h1t::Side> {
+    let number = session.client_fd.map_or(0, |fd| fd as usize + 1);
+    h1t::client(shared, number, session.frontend, session.socket + 1)
 }
 
 /// Sleeps until `deadline`, for ever without one. Nothing is made or asked
@@ -893,7 +923,12 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
             front.reader.read_at_most(usize::MAX);
             let message = match request {
                 Request::Head(message) => message,
-                Request::Gone => break,
+                Request::Gone => {
+                    if let Some(side) = &front.reader.trace {
+                        side.ends_idle();
+                    }
+                    break;
+                }
                 Request::Preface => {
                     cold_path();
                     let received = std::mem::take(&mut front.reader.buffer);
@@ -927,6 +962,9 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                     received,
                 } => {
                     cold_path();
+                    if let Some(side) = &front.reader.trace {
+                        side.refused(status != 408);
+                    }
                     let proxy = &shared.proxies[session.frontend];
                     let case = proxy
                         .options
@@ -972,6 +1010,9 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
             let (served, outcome) = recycled(|| serve_request(conn, message, first)).await;
             conn = served;
             stopped = conn.front.stopped;
+            if let Some(side) = &conn.front.reader.trace {
+                h1t::finished(side, matches!(outcome, Outcome::KeepAlive));
+            }
             match outcome {
                 Outcome::KeepAlive => {}
                 Outcome::Close => break,

@@ -168,6 +168,7 @@ impl Front {
         self.parser = parser;
         self.exchange = Exchange::default();
         self.output = Writer::new(true);
+        self.output.trace.clone_from(&self.reader.trace);
         self.no_delay = false;
         self.unclocked = false;
         self.reader.body_awaited = false;
@@ -211,6 +212,12 @@ impl Front {
             }
         }
         parser.is_done()
+    }
+
+    /// Has the source `h1` write the connection's lines from here on.
+    pub(crate) fn traced(&mut self, side: std::sync::Arc<crate::trace::h1::Side>) {
+        self.output.trace = Some(side.clone());
+        self.reader.trace = Some(side);
     }
 
     /// The connection, for what only the transport can do.
@@ -494,6 +501,9 @@ impl Request for H1Request<'_> {
                         RequestError::Invalid(error.status)
                     })?;
                 self.reader.consume(parsed.consumed);
+                if let Some(side) = &self.reader.trace {
+                    side.more_body(self.parser, message);
+                }
                 // The framing of a chunk alone is nothing the client has
                 // been heard to send (C: sc_ep_report_read_activity): the
                 // caller's time for it goes on.

@@ -57,6 +57,8 @@ pub struct Reader<R> {
     pub glitched: Glitched,
     /// When bytes last came, or the request now awaited was turned to.
     pub heard: Instant,
+    /// Of a connection whose lines the source `h1` writes.
+    pub(crate) trace: crate::trace::h1::Traced,
 }
 
 impl<R: AsyncRead + Unpin> Reader<R> {
@@ -74,6 +76,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             ended: false,
             glitched: Glitched::Tolerated,
             heard: crate::clock::now(),
+            trace: None,
         }
     }
 
@@ -209,6 +212,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         match read {
             Ok(0) => {
                 self.ended = true;
+                if let Some(side) = &self.trace {
+                    side.input_ended(false);
+                }
                 Err(ReadError::Closed)
             }
             Ok(n) => {
@@ -222,6 +228,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             }
             Err(error) => {
                 self.errno = error.raw_os_error();
+                if let Some(side) = &self.trace {
+                    side.input_ended(true);
+                }
                 Err(ReadError::Failed)
             }
         }

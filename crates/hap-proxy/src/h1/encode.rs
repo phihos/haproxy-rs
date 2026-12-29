@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use hap_http::h1::serialize::{self, CaseMap};
-use hap_http::h1::{Hardening, MsgFlags, parse_connection, parse_upgrade, websocket};
+use hap_http::h1::{Hardening, MsgFlags, State, parse_connection, parse_upgrade, websocket};
 use hap_http::header::parse_content_length;
 use hap_http::message::{Block, Field, LineFlags, Message, RequestLine, StatusLine};
 use hap_http::method::Method;
@@ -195,6 +195,8 @@ pub struct Writer {
     /// The announced length went out in a later part of the message than the
     /// head, after which C's mux drops whatever else comes (`H1_MSG_TRAILERS`).
     exhausted: bool,
+    /// Of a connection whose lines the source `h1` writes.
+    pub(crate) trace: crate::trace::h1::Traced,
 }
 
 impl Writer {
@@ -223,6 +225,7 @@ impl Writer {
             fast_forward: true,
             cut: false,
             exhausted: false,
+            trace: None,
         }
     }
 
@@ -328,11 +331,46 @@ impl Writer {
         has(self.flags, MsgFlags::CHNK)
     }
 
+    /// The state C's `h1m` has for what has been written.
+    pub(crate) fn message_state(&self) -> State {
+        match self.progress {
+            Progress::Start if self.response() => State::RpBefore,
+            Progress::Start => State::RqBefore,
+            Progress::Headers => State::HdrName,
+            Progress::Body if self.chunked() => State::ChunkSize,
+            Progress::Body => State::Data,
+            Progress::Trailers => State::Trailers,
+            Progress::Done => State::Done,
+            Progress::Tunnel => State::Tunnel,
+        }
+    }
+
+    pub(crate) fn flags(&self) -> MsgFlags {
+        MsgFlags(self.flags)
+    }
+
     /// Appends to `out` everything `message` holds, which is left empty.
     /// `stopping` is the soft stop, seen when the connection mode is decided.
     /// `announced` is how many bytes the sender has said will follow those in
     /// `message`, so that a chunk keeps the size it came with (C's `kop`).
     pub fn write(
+        &mut self,
+        ex: &mut Exchange,
+        message: &mut Message,
+        announced: u64,
+        stopping: bool,
+        out: &mut Vec<u8>,
+    ) -> Result<(), WriteError> {
+        let Some(side) = self.trace.clone() else {
+            return self.encode(ex, message, announced, stopping, out);
+        };
+        let sending = side.sending(self, message);
+        let written = self.encode(ex, message, announced, stopping, out);
+        side.sent(sending, self, ex);
+        written
+    }
+
+    fn encode(
         &mut self,
         ex: &mut Exchange,
         message: &mut Message,
@@ -724,8 +762,10 @@ impl Writer {
             // Another head follows. A response a rule gave such a status has
             // none, and what it carries cannot be written.
             let case_map = self.case_map.take();
+            let trace = self.trace.take();
             *self = Writer::new(true);
             self.case_map = case_map;
+            self.trace = trace;
         } else if last {
             // C's mux still waits for the next head and so shuts the
             // connection.

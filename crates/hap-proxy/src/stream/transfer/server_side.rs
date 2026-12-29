@@ -9,6 +9,7 @@ use crate::server::handle::Handle;
 use crate::server::idle::Lease;
 use crate::server::reuse;
 use crate::stream::Stream;
+use crate::trace::h1 as h1t;
 use hap_config::proxy::options::Flags;
 
 use hap_http::h1::Parser;
@@ -84,6 +85,22 @@ impl Server {
         }
     }
 
+    /// Has the source `h1` write the lines of a connection of HTTP/1.
+    pub(super) fn traced(&mut self, stream: &Stream<'_>, reused: bool) {
+        if let Server::H1 {
+            reader,
+            request_writer,
+            ..
+        } = self
+            && stream.shared.logs.trace.on(h1t::SOURCE)
+        {
+            let session = stream.session.client_fd.map_or(0, |fd| fd as usize + 1);
+            let side = h1t::server(&stream.shared, session, stream.backend, reused);
+            reader.trace = Some(side.clone());
+            request_writer.trace = Some(side);
+        }
+    }
+
     /// Whether its connection is through with the response and may take
     /// another request.
     pub(super) fn serves_again(&self, parser: &Parser, want: Want) -> bool {
@@ -127,6 +144,9 @@ impl Server {
                 mut lease,
                 ..
             } => {
+                if let Some(side) = &reader.trace {
+                    h1t::detached(side, true);
+                }
                 if stream.server_private {
                     lease.set_private();
                 }
@@ -155,6 +175,9 @@ impl Server {
     /// read the end. A stream of HTTP/2 only ends.
     pub(super) async fn close(self, reset: bool) {
         if let Server::H1 { reader, writer, .. } = self {
+            if let Some(side) = &reader.trace {
+                h1t::detached(side, false);
+            }
             let reset = reset && !reader.ended;
             let mut transport = reader.into_inner().unsplit(writer);
             if reset {
