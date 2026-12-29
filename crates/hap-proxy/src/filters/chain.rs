@@ -16,7 +16,7 @@ use std::sync::Arc;
 use hap_config::filters::FilterConfig;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Mode, Proxy};
-use hap_http::message::{Block, Field, Message};
+use hap_http::message::{BLOCK_OVERHEAD, Block, Field, Message};
 use hap_sample::Direction;
 use smallvec::SmallVec;
 use tokio::sync::Notify;
@@ -77,6 +77,9 @@ pub(crate) enum Which {
 #[derive(Default)]
 struct Flow {
     body: Body,
+    /// What the removed blocks of a head still take of C's buffer while data which came with that head is
+    /// held: C clamps to the free space before it packs the message (`htx_add_data`).
+    holes: usize,
     /// How far each filter has passed the body on.
     passed: Vec<usize>,
     /// The filter a callback which is to be asked again stopped at.
@@ -683,9 +686,11 @@ impl Chain {
         self.any_data_filter(direction, |_| true)
     }
 
-    /// The bytes of the body which are held back.
+    /// The bytes of the buffer which what is held back takes: those of the body, and what a head which
+    /// came with it has left there.
     pub fn held(&self, direction: Direction) -> usize {
-        self.state.borrow().flows[side(direction)].body.len()
+        let flow = &self.state.borrow().flows[side(direction)];
+        flow.body.len() + flow.holes
     }
 
     /// Whether the last [`Chain::payload`] passed anything on, for which C forwards and then calls the
@@ -790,12 +795,18 @@ impl Chain {
         // The head goes on at once; the first call of a filter has it in front of what it sees.
         let mut headers = 0;
         let mut head = None;
+        // Of the head, if there is one: what its removed blocks leave behind.
+        let removed = if first {
+            message.positions().len() - message.blocks().count()
+        } else {
+            0
+        };
         while let Some(block) = message.pop_front() {
             match block {
                 Block::Data(data) => body.push_data(data),
                 Block::Trailer(_) | Block::EndOfTrailers => body.push_trailer(block),
                 block => {
-                    headers += block.size() - hap_http::message::BLOCK_OVERHEAD;
+                    headers += block.size() - BLOCK_OVERHEAD;
                     head.get_or_insert_with(|| Message::new(u32::MAX as usize))
                         .push(block)
                         .map_err(|_| Failed::Error)?;
@@ -810,6 +821,9 @@ impl Chain {
             emptied
         });
         body.ended |= ended;
+        if headers > 0 && first && body.len() > 0 {
+            self.state.borrow_mut().flows[side].holes = removed * BLOCK_OVERHEAD;
+        }
         let headers = if first { headers } else { 0 };
         // How far the last filter had come.
         let before = list.last().map_or(0, |&at| passed[at]);
@@ -893,6 +907,9 @@ impl Chain {
         let already = {
             let mut state = self.state.borrow_mut();
             let flow = &mut state.flows[side];
+            if body.len() == 0 {
+                flow.holes = 0;
+            }
             flow.body = body;
             flow.passed = passed;
             flow.moved = moved;
