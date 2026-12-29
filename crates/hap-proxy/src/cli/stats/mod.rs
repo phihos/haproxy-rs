@@ -5,10 +5,10 @@
 pub(crate) mod columns;
 pub(crate) mod info;
 pub(crate) mod proxy;
-mod tasks;
+pub(crate) mod tasks;
 
 use hap_config::bind::AccessLevel;
-use hap_core::encode::{CsvLines, CsvQuote, csv_encode};
+use hap_core::encode::{CsvLines, CsvQuote, csv_encode, html_encode};
 
 use super::command::{Answer, Args, Client, Command, Reply, Severity, error};
 use super::proxies::find;
@@ -147,8 +147,8 @@ impl Field {
         out.push(b':');
     }
 
-    /// `"tags":{...},"value":{...}}`
-    fn json(&self, out: &mut Vec<u8>) {
+    /// `"tags":{...}`
+    fn json_tags(&self, out: &mut Vec<u8>) {
         let [origin, nature, scope] = self.tags;
         let origin = match origin {
             b'M' => "Metric",
@@ -183,10 +183,14 @@ impl Field {
         out.extend_from_slice(
             format!(
                 "\"tags\":{{\"origin\":\"{origin}\",\"nature\":\"{nature}\",\
-                 \"scope\":\"{scope}\"}},\"value\":{{\"type\":"
+                 \"scope\":\"{scope}\"}}"
             )
             .as_bytes(),
         );
+    }
+
+    /// `,"value":{...}`
+    fn json_value(&self, out: &mut Vec<u8>) {
         let (kind, quote) = match self.value {
             Value::S32(_) => ("s32", ""),
             Value::U32(_) => ("u32", ""),
@@ -194,7 +198,8 @@ impl Field {
             Value::Float(_) => ("flt", ""),
             Value::Str(_) => ("str", "\""),
         };
-        out.extend_from_slice(format!("\"{kind}\",\"value\":{quote}").as_bytes());
+        let start = format!(",\"value\":{{\"type\":\"{kind}\",\"value\":{quote}");
+        out.extend_from_slice(start.as_bytes());
         // C escapes nothing.
         match &self.value {
             Value::Str(v) => out.extend_from_slice(v),
@@ -205,36 +210,58 @@ impl Field {
     }
 }
 
-/// A row of CSV or typed output as C builds it in a buffer of
-/// `tune.bufsize`: what does not fit is left out piece by piece
-/// (`chunk_appendf`), and a fixed string that does not fit ends the row
-/// (`chunk_strcat`).
-struct Row {
-    data: Vec<u8>,
+/// A piece of the statistics as C builds it in a trash chunk of `size` bytes,
+/// always less than that: what does not fit is left out piece by piece
+/// (`chunk_appendf`, `chunk_strcat`), so the size says what goes missing.
+pub(crate) struct Chunk {
+    pub(crate) data: Vec<u8>,
     size: usize,
 }
 
-impl Row {
-    fn new(size: usize) -> Row {
-        Row {
+impl Chunk {
+    pub(crate) fn new(size: usize) -> Chunk {
+        Chunk {
             data: Vec::new(),
             size,
         }
     }
 
-    fn append(&mut self, piece: &[u8]) {
-        if piece.len() < self.size - self.data.len() {
-            self.data.extend_from_slice(piece);
+    /// Adds what `write` puts at the end as a whole, or nothing.
+    pub(crate) fn add(&mut self, write: impl FnOnce(&mut Vec<u8>)) -> bool {
+        let start = self.data.len();
+        write(&mut self.data);
+        let fits = self.data.len() < self.size || self.data.len() == start;
+        if !fits {
+            self.data.truncate(start);
+        }
+        fits
+    }
+
+    pub(crate) fn append(&mut self, piece: &[u8]) -> bool {
+        self.add(|data| data.extend_from_slice(piece))
+    }
+
+    /// `chunk_htmlencode()`
+    pub(crate) fn encoded(&mut self, text: &[u8]) {
+        html_encode(&mut self.data, text, self.size);
+    }
+
+    /// The value of a field as CSV and `show info` write it: text is cut and
+    /// anything else left out as a whole (`stats_emit_raw_data_field`).
+    fn value(&mut self, field: &Field, piece: &mut Vec<u8>) {
+        if let Value::Str(text) = field.value() {
+            self.csv(text);
+        } else {
+            piece.clear();
+            field.raw(piece);
+            self.append(piece);
         }
     }
 
-    #[must_use]
-    fn end(&mut self, text: &[u8]) -> bool {
-        let fits = self.data.len() + text.len() < self.size;
-        if fits {
-            self.data.extend_from_slice(text);
-        }
-        fits
+    /// `csv_enc_append()`, which cuts instead of leaving out.
+    fn csv(&mut self, text: &[u8]) {
+        let (quote, lines) = (CsvQuote::IfNeeded, CsvLines::JoinAndTrim);
+        csv_encode(&mut self.data, text, quote, lines, self.size);
     }
 }
 
@@ -348,10 +375,22 @@ fn dump_stats_file(client: &mut Client, _: &Args<'_>) -> Answer {
 }
 
 /// `show schema json`
-pub(crate) const SCHEMA: &[u8] = include_bytes!("schema.json");
+const SCHEMA: &[u8] = include_bytes!("schema.json");
 
-fn show_schema(_: &mut Client, _: &Args<'_>) -> Answer {
-    Ok(Reply::Output(SCHEMA.to_vec()))
+/// The schema as a chunk of `size` bytes takes it (`stats_dump_json_schema`).
+pub(crate) fn schema(size: usize) -> Vec<u8> {
+    let text = SCHEMA.strip_suffix(b"\n").unwrap_or(SCHEMA);
+    let mut chunk = Chunk::new(size);
+    if !chunk.append(text) {
+        chunk.append(b"{\"errorStr\":\"output buffer too short\"}");
+    }
+    chunk.append(b"\n");
+    chunk.data
+}
+
+fn show_schema(client: &mut Client, _: &Args<'_>) -> Answer {
+    let size = client.shared.global.tune.bufsize as usize;
+    Ok(Reply::Output(schema(size)))
 }
 
 fn clear_counters(client: &mut Client, args: &Args<'_>) -> Answer {

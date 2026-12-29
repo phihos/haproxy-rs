@@ -19,8 +19,8 @@ use hap_http::method::Method;
 use hap_http::uri;
 use hap_sample::{Context, opt};
 
-use crate::cli::stats::proxy::{TYPE_SO, TYPE_SV, next_line, prologue, write_line};
-use crate::cli::stats::{Form, Format, SCHEMA, Selection};
+use crate::cli::stats::proxy::{TYPE_SO, TYPE_SV, Writing, next_line, prologue, write_line};
+use crate::cli::stats::{Chunk, Format, Selection, schema};
 use crate::http_rules::{Target, challenge};
 use crate::runtime::Shared;
 use crate::server::millis;
@@ -35,6 +35,10 @@ pub(crate) const NAME: &[u8] = b"<STATS>";
 const PIECES_A_TURN: usize = 4096;
 
 const APPLET_SLACK: usize = 48;
+
+/// What C keeps of a buffer for the message which the pieces go into
+/// (`HTX_BUF_OVERHEAD`); its chunk has the rest.
+const BUFFER_OVERHEAD: usize = 56;
 
 /// Whether the request is one for the page (`http_stats_check_uri`).
 pub(crate) fn wants(page: &StatsPage, request: &Message) -> bool {
@@ -122,13 +126,20 @@ struct Page {
     task: Task,
     started: bool,
     at: At,
-    /// A line has been written, which JSON separates the next one from.
-    listed: bool,
+    writing: Writing,
     /// Until when the form may take (`timeout http-request`), once awaited.
     form_deadline: Option<Instant>,
     /// What has been made and not yet found room.
-    pending: Vec<u8>,
+    chunk: Chunk,
     written: usize,
+    /// The chunk is to be sent.
+    ready: bool,
+    /// How much of it C would drop should it have to wait: what stayed of
+    /// lines which did not fit.
+    carried: usize,
+    /// Proxies which show nothing follow the last one shown, which in C
+    /// empties the chunk.
+    emptied: bool,
     /// It is a listener, a server or the head of a proxy, before which C looks
     /// whether what it holds is almost full (`stats_is_full`).
     may_wait: bool,
@@ -165,6 +176,7 @@ pub(crate) fn service(
         }
         _ => Task::Dump,
     };
+    let size = (shared.global.tune.bufsize as usize).saturating_sub(BUFFER_OVERHEAD);
     Box::new(Page {
         shared,
         page,
@@ -175,10 +187,13 @@ pub(crate) fn service(
         task,
         started: false,
         at: At::Head,
-        listed: false,
+        writing: Writing::default(),
         form_deadline: None,
-        pending: Vec::new(),
+        chunk: Chunk::new(size),
         written: 0,
+        ready: false,
+        carried: 0,
+        emptied: false,
         may_wait: false,
     })
 }
@@ -248,10 +263,16 @@ impl Page {
     }
 
     /// The first proxy from `at` on which is shown.
-    fn proxy_from(&self, at: usize) -> At {
+    fn proxy_from(&mut self, at: usize) -> At {
         match (at..self.shared.proxies.len()).find(|&at| self.shows(at)) {
             Some(at) => At::Proxy(at),
-            None => At::End,
+            None => {
+                self.emptied = (at..self.shared.proxies.len()).any(|at| {
+                    let proxy = &self.shared.proxies[at];
+                    !(proxy.disabled || proxy.uuid == 0 || proxy.caps.contains(Caps::INT))
+                });
+                At::End
+            }
         }
     }
 
@@ -260,78 +281,91 @@ impl Page {
         let shared = self.shared.clone();
         let size = shared.global.tune.bufsize as usize;
         let html = self.view.kind == Kind::Html;
-        let form = Form {
-            format: match self.view.kind {
-                Kind::Rows(format) => format,
-                Kind::Html | Kind::Schema => Format::Plain,
-            },
-            descriptions: false,
+        let format = match self.view.kind {
+            Kind::Rows(format) => format,
+            Kind::Html | Kind::Schema => Format::Plain,
         };
-        let out = &mut self.pending;
+        self.ready = true;
         match self.at {
             At::Head => {
                 self.at = At::Info;
                 match self.view.kind {
-                    Kind::Html => html::head(out, &shared, &self.page),
+                    Kind::Html => html::head(&mut self.chunk, &shared, &self.page),
                     Kind::Schema => {
-                        out.extend_from_slice(SCHEMA);
+                        let room = size.saturating_sub(BUFFER_OVERHEAD);
+                        self.chunk.data = schema(room);
                         self.at = At::Done;
                     }
-                    Kind::Rows(_) => *out = prologue(form, size),
+                    Kind::Rows(_) => prologue(&mut self.chunk, format),
                 }
             }
             At::Info => {
                 if html {
-                    html::info(out, &shared, &self.page, &self.view);
+                    html::info(&mut self.chunk, &shared, &self.page, &self.view);
                 }
                 self.at = self.proxy_from(0);
             }
             At::Proxy(at) => {
                 self.may_wait = true;
+                self.chunk.data.clear();
                 if html {
                     let proxy = &shared.proxies[at];
-                    html::proxy_header(out, proxy, self.page.show, self.admin);
+                    html::proxy_header(&mut self.chunk, proxy, self.page.show, self.admin);
                 }
                 self.at = At::Rows(at, 0);
             }
-            At::Rows(at, mut cursor) => {
+            At::Rows(at, cursor) => {
                 let selection = Selection {
                     bound: None,
                     hide_maintenance: self.view.hide_maintenance,
                     hide_down: self.view.hide_down,
                     legends: self.page.show.contains(Show::LEGENDS),
                 };
-                let line = next_line(&shared, at, &selection, &mut cursor);
+                let mut after = cursor;
+                let line = next_line(&shared, at, &selection, &mut after);
                 self.may_wait = line
                     .as_ref()
                     .is_some_and(|l| matches!(l.kind, TYPE_SV | TYPE_SO));
                 match line {
                     Some(line) if html => {
-                        html::row(out, &line, self.page.show, self.admin);
-                        self.at = At::Rows(at, cursor);
+                        html::row(&mut self.chunk, &line, self.page.show, self.admin);
+                        self.at = At::Rows(at, after);
                     }
                     Some(line) => {
-                        if form.format == Format::Json && self.listed {
-                            out.push(b',');
+                        self.ready =
+                            write_line(&mut self.chunk, &line, format, false, &mut self.writing);
+                        if self.ready {
+                            self.writing.listed = true;
+                        } else {
+                            self.carried = self.chunk.data.len();
                         }
-                        self.listed = true;
-                        write_line(out, &line, form, size);
-                        self.at = At::Rows(at, cursor);
+                        // A line which goes on is made again.
+                        let goes_on = self.ready && self.writing.field != 0;
+                        self.at = At::Rows(at, if goes_on { cursor } else { after });
                     }
-                    None => self.at = At::ProxyEnd(at),
+                    None => {
+                        self.ready = false;
+                        self.at = At::ProxyEnd(at);
+                    }
                 }
             }
             At::ProxyEnd(at) => {
+                self.ready = html;
                 if html {
-                    html::proxy_end(out, &shared.proxies[at], self.admin);
+                    html::proxy_end(&mut self.chunk, &shared.proxies[at], self.admin);
                 }
                 self.at = self.proxy_from(at + 1);
             }
             At::End => {
+                if self.emptied && !html {
+                    self.chunk.data.clear();
+                }
                 if html {
-                    html::end(out);
-                } else if form.format == Format::Json {
-                    out.extend_from_slice(b"]\n");
+                    html::end(&mut self.chunk);
+                } else if format == Format::Json {
+                    self.chunk.append(b"]\n");
+                } else {
+                    self.ready = false;
                 }
                 self.at = At::Done;
             }
@@ -361,23 +395,28 @@ impl Page {
     /// buffer of it is held whatever its length and however slow the client.
     fn dump(&mut self, io: &mut Io) -> Step {
         for _ in 0..PIECES_A_TURN {
-            if self.written < self.pending.len() {
-                // C adds a piece as a whole, to be sent with what is there
-                // unless it has to wait for the next turn.
-                let response = &io.response;
-                if io.http && self.written == 0 && !response.is_empty() {
-                    let full = self.may_wait && response.free() < response.capacity() / 4;
-                    if full || self.pending.len() > response.free_data() {
+            if self.ready {
+                if self.written < self.chunk.data.len() {
+                    // C adds a piece as a whole, to be sent with what is
+                    // there unless it has to wait for the next turn.
+                    let response = &io.response;
+                    if io.http && self.written == 0 && !response.is_empty() {
+                        let full = self.may_wait && response.free() < response.capacity() / 4;
+                        if full || self.chunk.data.len() > response.free_data() {
+                            self.chunk.data.drain(..std::mem::take(&mut self.carried));
+                            return Step::Wait(None);
+                        }
+                    }
+                    self.written += io.write(&self.chunk.data[self.written..]);
+                    if self.written < self.chunk.data.len() {
                         return Step::Wait(None);
                     }
                 }
-                self.written += io.write(&self.pending[self.written..]);
-                if self.written < self.pending.len() {
-                    return Step::Wait(None);
-                }
+                self.chunk.data.clear();
+                self.written = 0;
+                self.carried = 0;
+                self.ready = false;
             }
-            self.pending.clear();
-            self.written = 0;
             self.may_wait = false;
             if !self.produce() {
                 return Step::Done;

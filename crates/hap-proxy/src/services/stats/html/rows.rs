@@ -4,12 +4,13 @@
 use hap_config::proxy::stats::Show;
 use hap_core::time::human_time;
 
-use super::{Encoded, Grouped, Piece, Plain, percent};
+use super::{Grouped, Piece, Plain, percent};
+use crate::cli::stats::Chunk;
 use crate::cli::stats::columns::{self, BE, FE, LI, SV, px};
 use crate::cli::stats::proxy::{EXTRA, Line, TYPE_BE, TYPE_FE, TYPE_SO};
 
 /// One line of a table.
-pub(in super::super) fn row(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
+pub(in super::super) fn row(out: &mut Chunk, line: &Line, show: Show, admin: bool) {
     match line.kind {
         TYPE_FE => frontend(out, line, admin),
         TYPE_SO => listener(out, line, show, admin),
@@ -28,18 +29,22 @@ pub(in super::super) fn row(out: &mut Vec<u8>, line: &Line, show: Show, admin: b
 }
 
 /// The columns of `show-modules`.
-fn modules(out: &mut Vec<u8>, line: &Line, object: u8) {
+fn modules(out: &mut Chunk, line: &Line, object: u8) {
     let mut at = columns::PROXY.len();
     for (group, objects, name) in EXTRA {
         put!(out, "<td>");
         if objects & object != 0 {
             put!(out, "<u>", name, "<div class=tips><table class=det>");
             for &(_, description, _) in group {
-                put!(out, "<tr><th>", description, "</th><td>");
-                if line.has(at) {
-                    put!(out, Grouped(line.number(at)));
-                }
-                put!(out, "</td></tr>");
+                let value = line.has(at).then(|| Grouped(line.number(at)));
+                put!(
+                    out,
+                    "<tr><th>",
+                    description,
+                    "</th><td>",
+                    value,
+                    "</td></tr>"
+                );
                 at += 1;
             }
             put!(out, "</table></div></u>");
@@ -51,36 +56,57 @@ fn modules(out: &mut Vec<u8>, line: &Line, object: u8) {
 }
 
 /// `<tr><th>label</th><td>value</td></tr>`
-fn detail(out: &mut Vec<u8>, label: &str, value: u64) {
-    put!(
-        out,
-        "<tr><th>",
-        label,
-        "</th><td>",
-        Grouped(value),
-        "</td></tr>"
-    );
+struct Detail<'a>(&'a str, u64);
+
+impl Piece for Detail<'_> {
+    fn put(&self, out: &mut Vec<u8>) {
+        for piece in ["<tr><th>", self.0, "</th><td>"] {
+            piece.put(out);
+        }
+        Grouped(self.1).put(out);
+        "</td></tr>".put(out);
+    }
 }
 
-/// The same with the share of `value` in `whole`.
-fn detail_share(out: &mut Vec<u8>, label: &str, value: u64, whole: u64) {
-    put!(
-        out,
-        "<tr><th>",
-        label,
-        "</th><td>",
-        Grouped(value),
-        "</td><td>(",
-        percent(value, whole),
-        "%)</td></tr>"
-    );
+/// The same with the share of the first number in the second.
+struct Share<'a>(&'a str, u64, u64);
+
+impl Piece for Share<'_> {
+    fn put(&self, out: &mut Vec<u8>) {
+        for piece in ["<tr><th>", self.0, "</th><td>"] {
+            piece.put(out);
+        }
+        Grouped(self.1).put(out);
+        "</td><td>(".put(out);
+        percent(self.1, self.2).put(out);
+        "%)</td></tr>".put(out);
+    }
 }
 
-fn cell(out: &mut Vec<u8>, value: u64) {
-    put!(out, "<td>", Grouped(value), "</td>");
+/// `<td>value</td>`
+struct Cell(u64);
+
+impl Piece for Cell {
+    fn put(&self, out: &mut Vec<u8>) {
+        "<td>".put(out);
+        Grouped(self.0).put(out);
+        "</td>".put(out);
+    }
 }
 
-fn frontend(out: &mut Vec<u8>, line: &Line, admin: bool) {
+/// A limit, `-` for none.
+struct Limit(u64);
+
+impl Piece for Limit {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self.0 {
+            0 => "-".put(out),
+            limit => Plain(limit as i64).put(out),
+        }
+    }
+}
+
+fn frontend(out: &mut Chunk, line: &Line, admin: bool) {
     let n = |at| line.number(at);
     let name = line.text(px::PXNAME);
     let http = line.text(px::MODE) == b"http";
@@ -97,12 +123,19 @@ fn frontend(out: &mut Vec<u8>, line: &Line, admin: bool) {
         "/Frontend\">Frontend</a></td><td colspan=3></td>"
     );
     // Sessions a second: now, at most and the limit.
-    for (label, shown, conn, request) in [
-        ("Current", px::RATE, px::CONN_RATE, px::REQ_RATE),
-        ("Max", px::RATE_MAX, px::CONN_RATE_MAX, px::REQ_RATE_MAX),
+    for (end, label, shown, conn, request) in [
+        ("", "Current", px::RATE, px::CONN_RATE, px::REQ_RATE),
+        (
+            "</table></div></u></td>",
+            "Max",
+            px::RATE_MAX,
+            px::CONN_RATE_MAX,
+            px::REQ_RATE_MAX,
+        ),
     ] {
         put!(
             out,
+            end,
             "<td><u>",
             Grouped(n(shown)),
             "<div class=tips><table class=det><tr><th>",
@@ -125,70 +158,72 @@ fn frontend(out: &mut Vec<u8>, line: &Line, admin: bool) {
                 "/s</td></tr>"
             );
         }
-        put!(out, "</table></div></u></td>");
-    }
-    put!(out, "<td>");
-    match n(px::RATE_LIM) {
-        0 => put!(out, "-"),
-        limit => put!(out, Plain(limit as i64)),
-    }
-    put!(out, "</td>");
-    for at in [px::SCUR, px::SMAX, px::SLIM] {
-        cell(out, n(at));
     }
     put!(
         out,
+        "</table></div></u></td><td>",
+        Limit(n(px::RATE_LIM)),
+        "</td>"
+    );
+    put!(
+        out,
+        Cell(n(px::SCUR)),
+        Cell(n(px::SMAX)),
+        Cell(n(px::SLIM)),
         "<td><u>",
         Grouped(n(px::STOT)),
-        "<div class=tips><table class=det>"
+        "<div class=tips><table class=det>",
+        Detail("Cum. connections:", n(px::CONN_TOT)),
+        Detail("Cum. sessions:", n(px::STOT))
     );
-    detail(out, "Cum. connections:", n(px::CONN_TOT));
-    detail(out, "Cum. sessions:", n(px::STOT));
     if http {
-        for (label, at) in [
-            ("- HTTP/1 sessions:", px::H1SESS),
-            ("- HTTP/2 sessions:", px::H2SESS),
-            ("- HTTP/3 sessions:", px::H3SESS),
-            ("- other sessions:", px::SESS_OTHER),
-            ("Cum. HTTP requests:", px::REQ_TOT),
-            ("- HTTP/1 requests:", px::H1REQ),
-            ("- HTTP/2 requests:", px::H2REQ),
-            ("- HTTP/3 requests:", px::H3REQ),
-            ("- other requests:", px::REQ_OTHER),
-            ("- HTTP 1xx responses:", px::HRSP_1XX),
-            ("- HTTP 2xx responses:", px::HRSP_2XX),
-        ] {
-            detail(out, label, n(at));
-        }
-        detail_share(
+        put!(
             out,
-            "&nbsp;&nbsp;Compressed 2xx:",
-            n(px::COMP_RSP),
-            n(px::HRSP_2XX),
+            Detail("- HTTP/1 sessions:", n(px::H1SESS)),
+            Detail("- HTTP/2 sessions:", n(px::H2SESS)),
+            Detail("- HTTP/3 sessions:", n(px::H3SESS)),
+            Detail("- other sessions:", n(px::SESS_OTHER)),
+            Detail("Cum. HTTP requests:", n(px::REQ_TOT)),
+            Detail("- HTTP/1 requests:", n(px::H1REQ)),
+            Detail("- HTTP/2 requests:", n(px::H2REQ)),
+            Detail("- HTTP/3 requests:", n(px::H3REQ)),
+            Detail("- other requests:", n(px::REQ_OTHER))
         );
-        for (label, at) in [
-            ("- HTTP 3xx responses:", px::HRSP_3XX),
-            ("- HTTP 4xx responses:", px::HRSP_4XX),
-            ("- HTTP 5xx responses:", px::HRSP_5XX),
-            ("- other responses:", px::HRSP_OTHER),
-            ("Intercepted requests:", px::INTERCEPTED),
-            ("Cache lookups:", px::CACHE_LOOKUPS),
-        ] {
-            detail(out, label, n(at));
-        }
-        detail_share(out, "Cache hits:", n(px::CACHE_HITS), n(px::CACHE_LOOKUPS));
-        detail(out, "Cache hint hits:", n(px::CACHE_HINT_HITS));
-        detail(out, "Failed hdr rewrites:", n(px::WREW));
-        detail(out, "Internal errors:", n(px::EINT));
+        put!(
+            out,
+            Detail("- HTTP 1xx responses:", n(px::HRSP_1XX)),
+            Detail("- HTTP 2xx responses:", n(px::HRSP_2XX)),
+            Share(
+                "&nbsp;&nbsp;Compressed 2xx:",
+                n(px::COMP_RSP),
+                n(px::HRSP_2XX)
+            ),
+            Detail("- HTTP 3xx responses:", n(px::HRSP_3XX)),
+            Detail("- HTTP 4xx responses:", n(px::HRSP_4XX)),
+            Detail("- HTTP 5xx responses:", n(px::HRSP_5XX)),
+            Detail("- other responses:", n(px::HRSP_OTHER))
+        );
+        put!(
+            out,
+            Detail("Intercepted requests:", n(px::INTERCEPTED)),
+            Detail("Cache lookups:", n(px::CACHE_LOOKUPS)),
+            Share("Cache hits:", n(px::CACHE_HITS), n(px::CACHE_LOOKUPS)),
+            Detail("Cache hint hits:", n(px::CACHE_HINT_HITS)),
+            Detail("Failed hdr rewrites:", n(px::WREW)),
+            Detail("Internal errors:", n(px::EINT))
+        );
     }
-    put!(out, "</table></div></u></td><td></td><td></td>");
-    cell(out, n(px::BIN));
-    bytes_out(out, line);
-    cell(out, n(px::DREQ));
-    cell(out, n(px::DRESP));
-    cell(out, n(px::EREQ));
     put!(
         out,
+        "</table></div></u></td><td></td><td></td>",
+        Cell(n(px::BIN))
+    );
+    bytes_out(out, line);
+    put!(
+        out,
+        Cell(n(px::DREQ)),
+        Cell(n(px::DRESP)),
+        Cell(n(px::EREQ)),
         "<td></td><td></td><td></td><td></td><td class=ac>",
         line.text(px::STATUS),
         "</td><td class=ac colspan=8></td>"
@@ -196,7 +231,7 @@ fn frontend(out: &mut Vec<u8>, line: &Line, admin: bool) {
 }
 
 /// The bytes sent, with what compression made of them.
-fn bytes_out(out: &mut Vec<u8>, line: &Line) {
+fn bytes_out(out: &mut Chunk, line: &Line) {
     let n = |at| line.number(at);
     let (sent, taken, made, passed) = (
         n(px::BOUT),
@@ -211,14 +246,11 @@ fn bytes_out(out: &mut Vec<u8>, line: &Line) {
         "<td>",
         if compressed { "<u>" } else { "" },
         Grouped(sent),
-        "<div class=tips><table class=det>"
-    );
-    detail(out, "Response bytes in:", sent);
-    detail(out, "Compression in:", taken);
-    detail_share(out, "Compression out:", made, taken);
-    detail(out, "Compression bypass:", passed);
-    put!(
-        out,
+        "<div class=tips><table class=det>",
+        Detail("Response bytes in:", sent),
+        Detail("Compression in:", taken),
+        Share("Compression out:", made, taken),
+        Detail("Compression bypass:", passed),
         "<tr><th>Total bytes saved:</th><td>",
         Grouped(saved),
         "</td><td>(",
@@ -230,7 +262,7 @@ fn bytes_out(out: &mut Vec<u8>, line: &Line) {
 }
 
 /// `IPv4: <address>, ` of the tooltip.
-fn address(out: &mut Vec<u8>, line: &Line) {
+fn address(out: &mut Chunk, line: &Line) {
     let address = line.text(px::ADDR);
     match address.first() {
         Some(c) if c.is_ascii_digit() => put!(out, "IPv4: ", address, ", "),
@@ -240,7 +272,7 @@ fn address(out: &mut Vec<u8>, line: &Line) {
     }
 }
 
-fn listener(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
+fn listener(out: &mut Chunk, line: &Line, show: Show, admin: bool) {
     let n = |at| line.number(at);
     let legends = show.contains(Show::LEGENDS);
     let (proxy, name) = (line.text(px::PXNAME), line.text(px::SVNAME));
@@ -267,29 +299,26 @@ fn listener(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
     if legends {
         put!(out, "<div class=tips>");
         address(out, line);
-        put!(
-            out,
-            "proto=",
-            line.text(px::PROTO),
-            ", id: ",
-            Plain(n(px::SID) as i64),
-            "</div>"
-        );
+        put!(out, "proto=", line.text(px::PROTO), ", ");
+        put!(out, "id: ", Plain(n(px::SID) as i64), "</div>");
     }
     put!(
         out,
         if legends { "</u>" } else { "" },
-        "</td><td colspan=3></td><td colspan=3>&nbsp;</td>"
+        "</td><td colspan=3></td><td colspan=3>&nbsp;</td>",
+        Cell(n(px::SCUR)),
+        Cell(n(px::SMAX)),
+        Cell(n(px::SLIM)),
+        Cell(n(px::STOT)),
+        "<td>&nbsp;</td><td>&nbsp;</td>",
+        Cell(n(px::BIN)),
+        Cell(n(px::BOUT))
     );
-    for at in [px::SCUR, px::SMAX, px::SLIM, px::STOT] {
-        cell(out, n(at));
-    }
-    put!(out, "<td>&nbsp;</td><td>&nbsp;</td>");
-    for at in [px::BIN, px::BOUT, px::DREQ, px::DRESP, px::EREQ] {
-        cell(out, n(at));
-    }
     put!(
         out,
+        Cell(n(px::DREQ)),
+        Cell(n(px::DRESP)),
+        Cell(n(px::EREQ)),
         "<td></td><td></td><td></td><td></td><td class=ac>",
         line.text(px::STATUS),
         "</td><td class=ac colspan=8></td>"
@@ -297,7 +326,7 @@ fn listener(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
 }
 
 /// The connections of a server or backend, and the times it takes.
-fn times(out: &mut Vec<u8>, line: &Line) {
+fn times(out: &mut Chunk, line: &Line) {
     let n = |at| line.number(at);
     let http = line.text(px::MODE) == b"http";
     put!(
@@ -325,33 +354,40 @@ fn times(out: &mut Vec<u8>, line: &Line) {
 }
 
 /// How many connections were made and reused.
-fn reuse(out: &mut Vec<u8>, line: &Line) {
-    let (made, reused) = (line.number(px::CONNECT), line.number(px::REUSE));
-    detail(out, "New connections:", made);
-    detail_share(
-        out,
-        "Reused connections:",
-        reused,
-        made.wrapping_add(reused),
-    );
+struct Reuse(u64, u64);
+
+impl Reuse {
+    fn of(line: &Line) -> Reuse {
+        Reuse(line.number(px::CONNECT), line.number(px::REUSE))
+    }
 }
 
-fn resets(out: &mut Vec<u8>, line: &Line) {
-    let n = |at| line.number(at);
-    put!(
-        out,
-        "<td><u>",
-        Grouped(n(px::ERESP)),
-        "<div class=tips>Connection resets during transfers: ",
-        Plain(n(px::CLI_ABRT) as i64),
-        " client, ",
-        Plain(n(px::SRV_ABRT) as i64),
-        " server</div></u></td><td>",
-        Plain(n(px::WRETR) as i64),
-        "</td><td>",
-        Plain(n(px::WREDIS) as i64),
-        "</td>"
-    );
+impl Piece for Reuse {
+    fn put(&self, out: &mut Vec<u8>) {
+        let Reuse(made, reused) = *self;
+        Detail("New connections:", made).put(out);
+        Share("Reused connections:", reused, made.wrapping_add(reused)).put(out);
+    }
+}
+
+/// The errors of responses, and the retries and redispatches.
+struct Resets<'a>(&'a Line);
+
+impl Piece for Resets<'_> {
+    fn put(&self, out: &mut Vec<u8>) {
+        let n = |at| self.0.number(at);
+        "<td><u>".put(out);
+        Grouped(n(px::ERESP)).put(out);
+        "<div class=tips>Connection resets during transfers: ".put(out);
+        Plain(n(px::CLI_ABRT) as i64).put(out);
+        " client, ".put(out);
+        Plain(n(px::SRV_ABRT) as i64).put(out);
+        " server</div></u></td><td>".put(out);
+        Plain(n(px::WRETR) as i64).put(out);
+        "</td><td>".put(out);
+        Plain(n(px::WREDIS) as i64).put(out);
+        "</td>".put(out);
+    }
 }
 
 /// The duration of seconds, as the columns show it.
@@ -359,7 +395,7 @@ fn duration(seconds: u64) -> String {
     human_time(seconds as i32, 1)
 }
 
-fn server(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
+fn server(out: &mut Chunk, line: &Line, show: Show, admin: bool) {
     let n = |at| line.number(at);
     let legends = show.contains(Show::LEGENDS);
     let (proxy, name) = (line.text(px::PXNAME), line.text(px::SVNAME));
@@ -429,97 +465,92 @@ fn server(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
             ", rid: ",
             Plain(n(px::SRID) as i64)
         );
-        if line.has(px::COOKIE) {
-            put!(out, ", cookie: '", Encoded(line.text(px::COOKIE)), "'");
-        }
+        cookie(out, line);
         put!(out, "</div>");
     }
-    put!(out, if legends { "</u>" } else { "" }, "</td>");
-    cell(out, n(px::QCUR));
-    cell(out, n(px::QMAX));
-    put!(out, "<td>");
-    match n(px::QLIMIT) {
-        0 => put!(out, "-"),
-        limit => put!(out, Plain(limit as i64)),
-    }
-    put!(out, "</td>");
-    cell(out, n(px::RATE));
-    cell(out, n(px::RATE_MAX));
-    put!(out, "<td></td>");
-
-    let limit = |out: &mut Vec<u8>| match n(px::SLIM) {
-        0 => put!(out, "-"),
-        limit => put!(out, Plain(limit as i64)),
-    };
+    put!(
+        out,
+        if legends { "</u>" } else { "" },
+        "</td>",
+        Cell(n(px::QCUR)),
+        Cell(n(px::QMAX)),
+        "<td>",
+        Limit(n(px::QLIMIT)),
+        "</td>",
+        Cell(n(px::RATE)),
+        Cell(n(px::RATE_MAX)),
+        "<td></td>"
+    );
+    let idle_limit = line.has(px::SRV_ILIM).then(|| Grouped(n(px::SRV_ILIM)));
+    let no_idle_limit = if idle_limit.is_some() { "" } else { "-" };
     put!(
         out,
         "<td><u>",
         Grouped(n(px::SCUR)),
-        "<div class=tips><table class=det>"
-    );
-    for (label, at) in [
-        ("Current active connections:", px::SCUR),
-        ("Current used connections:", px::USED_CONN_CUR),
-        ("Current idle connections:", px::SRV_ICUR),
-        ("- unsafe:", px::IDLE_CONN_CUR),
-        ("- safe:", px::SAFE_CONN_CUR),
-        ("Estimated need of connections:", px::NEED_CONN_EST),
-        ("Private idle connections:", px::PRIV_IDLE_CUR),
-    ] {
-        detail(out, label, n(at));
-    }
-    put!(out, "<tr><th>Active connections limit:</th><td>");
-    limit(out);
-    put!(out, "</td></tr><tr><th>Idle connections limit:</th><td>");
-    if line.has(px::SRV_ILIM) {
-        put!(out, Grouped(n(px::SRV_ILIM)));
-    } else {
-        put!(out, "-");
-    }
-    put!(out, "</td></tr></table></div></u></td>");
-    cell(out, n(px::SMAX));
-    put!(out, "<td>");
-    limit(out);
-    put!(out, "</td>");
-    put!(
-        out,
-        "<td><u>",
+        "<div class=tips><table class=det>",
+        Detail("Current active connections:", n(px::SCUR)),
+        Detail("Current used connections:", n(px::USED_CONN_CUR)),
+        Detail("Current idle connections:", n(px::SRV_ICUR)),
+        Detail("- unsafe:", n(px::IDLE_CONN_CUR)),
+        Detail("- safe:", n(px::SAFE_CONN_CUR)),
+        Detail("Estimated need of connections:", n(px::NEED_CONN_EST)),
+        Detail("Private idle connections:", n(px::PRIV_IDLE_CUR)),
+        "<tr><th>Active connections limit:</th><td>",
+        Limit(n(px::SLIM)),
+        "</td></tr><tr><th>Idle connections limit:</th><td>",
+        idle_limit,
+        no_idle_limit,
+        "</td></tr></table></div></u></td>",
+        Cell(n(px::SMAX)),
+        "<td>",
+        Limit(n(px::SLIM)),
+        "</td><td><u>",
         Grouped(n(px::STOT)),
-        "<div class=tips><table class=det>"
+        "<div class=tips><table class=det>",
+        Detail("Cum. sessions:", n(px::STOT))
     );
-    detail(out, "Cum. sessions:", n(px::STOT));
     match line.text(px::MODE) {
         b"http" => {
-            reuse(out, line);
             let requests = n(px::REQ_TOT);
-            detail(out, "Cum. HTTP requests:", requests);
-            for (label, at) in [
-                ("- HTTP 1xx responses:", px::HRSP_1XX),
-                ("- HTTP 2xx responses:", px::HRSP_2XX),
-                ("- HTTP 3xx responses:", px::HRSP_3XX),
-                ("- HTTP 4xx responses:", px::HRSP_4XX),
-                ("- HTTP 5xx responses:", px::HRSP_5XX),
-                ("- other responses:", px::HRSP_OTHER),
-            ] {
-                detail_share(out, label, n(at), requests);
-            }
-            detail(out, "Failed hdr rewrites:", n(px::WREW));
-            detail(out, "Internal error:", n(px::EINT));
+            let of_requests = |label, at| Share(label, n(at), requests);
+            put!(
+                out,
+                Reuse::of(line),
+                Detail("Cum. HTTP requests:", requests),
+                of_requests("- HTTP 1xx responses:", px::HRSP_1XX),
+                of_requests("- HTTP 2xx responses:", px::HRSP_2XX),
+                of_requests("- HTTP 3xx responses:", px::HRSP_3XX),
+                of_requests("- HTTP 4xx responses:", px::HRSP_4XX),
+                of_requests("- HTTP 5xx responses:", px::HRSP_5XX),
+                of_requests("- other responses:", px::HRSP_OTHER),
+                Detail("Failed hdr rewrites:", n(px::WREW)),
+                Detail("Internal error:", n(px::EINT))
+            );
         }
-        b"spop" => reuse(out, line),
+        b"spop" => {
+            put!(out, Reuse::of(line));
+        }
         _ => {}
     }
     times(out, line);
-    put!(out, "</table></div></u></td>");
-    cell(out, n(px::LBTOT));
-    put!(out, "<td>", human_time(n(px::LASTSESS) as i32, 1), "</td>");
-    cell(out, n(px::BIN));
-    cell(out, n(px::BOUT));
-    put!(out, "<td></td>");
-    cell(out, n(px::DRESP));
-    put!(out, "<td></td>");
-    cell(out, n(px::ECON));
-    resets(out, line);
+    put!(
+        out,
+        "</table></div></u></td>",
+        Cell(n(px::LBTOT)),
+        "<td>",
+        duration(n(px::LASTSESS)),
+        "</td>"
+    );
+    put!(
+        out,
+        Cell(n(px::BIN)),
+        Cell(n(px::BOUT)),
+        "<td></td>",
+        Cell(n(px::DRESP)),
+        "<td></td>",
+        Cell(n(px::ECON)),
+        Resets(line)
+    );
     server_status(out, line, health, full);
     put!(
         out,
@@ -537,17 +568,14 @@ fn server(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
         put!(out, "<td class=ac colspan=3>resolution</td>");
     } else if line.has(px::CHKFAIL) {
         put!(out, "<td><u>", Plain(n(px::CHKFAIL) as i64));
-        if line.has(px::HANAFAIL) {
+        let analysed = line.has(px::HANAFAIL);
+        if analysed {
             put!(out, "/", Plain(n(px::HANAFAIL) as i64));
         }
         put!(
             out,
             "<div class=tips>Failed Health Checks",
-            if line.has(px::HANAFAIL) {
-                "/Health Analyses"
-            } else {
-                ""
-            },
+            if analysed { "/Health Analyses" } else { "" },
             "</div></u></td><td>",
             Plain(n(px::CHKDOWN) as i64),
             "</td><td>",
@@ -583,9 +611,43 @@ fn server(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
     put!(out, "</tr>\n");
 }
 
+/// `, cookie: '...'` of the tooltip.
+fn cookie(out: &mut Chunk, line: &Line) {
+    if line.has(px::COOKIE) {
+        put!(out, ", cookie: '");
+        out.encoded(line.text(px::COOKIE));
+        put!(out, "'");
+    }
+}
+
+/// The columns which say what a check or an agent found.
+struct Outcome {
+    status: usize,
+    code: usize,
+    duration: usize,
+    description: usize,
+    last: usize,
+}
+
+const CHECK: Outcome = Outcome {
+    status: px::CHECK_STATUS,
+    code: px::CHECK_CODE,
+    duration: px::CHECK_DURATION,
+    description: px::CHECK_DESC,
+    last: px::LAST_CHK,
+};
+
+const AGENT: Outcome = Outcome {
+    status: px::AGENT_STATUS,
+    code: px::AGENT_CODE,
+    duration: px::AGENT_DURATION,
+    description: px::AGENT_DESC,
+    last: px::LAST_AGT,
+};
+
 /// The cells of the status, the last change and the last check, without the
 /// end of the latter.
-fn server_status(out: &mut Vec<u8>, line: &Line, health: u32, full: u32) {
+fn server_status(out: &mut Chunk, line: &Line, health: u32, full: u32) {
     let status = line.text(px::STATUS);
     let changed = duration(line.number(px::LASTCHG));
     put!(out, "<td class=ac>");
@@ -603,31 +665,33 @@ fn server_status(out: &mut Vec<u8>, line: &Line, health: u32, full: u32) {
             put!(out, " &darr;");
         }
     }
-    // There are no agent checks, whose result would show here instead.
-    if !line.has(px::CHECK_STATUS) {
+    let agent_failed = status.starts_with(b"DOWN")
+        && line.has(px::AGENT_STATUS)
+        && line.number(px::AGENT_HEALTH) == 0;
+    let found = if agent_failed {
+        AGENT
+    } else if line.has(px::CHECK_STATUS) {
+        CHECK
+    } else {
         put!(out, "</td><td>");
         return;
+    };
+    put!(out, "</td><td class=ac><u> ", line.text(found.status));
+    if line.has(found.code) {
+        put!(out, "/", Plain(line.number(found.code) as i64));
     }
-    put!(out, "</td><td class=ac><u> ", line.text(px::CHECK_STATUS));
-    if line.has(px::CHECK_CODE) {
-        put!(out, "/", Plain(line.number(px::CHECK_CODE) as i64));
+    if line.has(found.duration) {
+        put!(out, " in ", Plain(line.number(found.duration) as i64), "ms");
     }
-    if line.has(px::CHECK_DURATION) {
-        put!(
-            out,
-            " in ",
-            Plain(line.number(px::CHECK_DURATION) as i64),
-            "ms"
-        );
-    }
-    put!(out, "<div class=tips>", line.text(px::CHECK_DESC));
-    if !line.text(px::LAST_CHK).is_empty() {
-        put!(out, ": ", Encoded(line.text(px::LAST_CHK)));
+    put!(out, "<div class=tips>", line.text(found.description));
+    if !line.text(found.last).is_empty() {
+        put!(out, ": ");
+        out.encoded(line.text(found.last));
     }
     put!(out, "</div></u>");
 }
 
-fn backend(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
+fn backend(out: &mut Chunk, line: &Line, show: Show, admin: bool) {
     let n = |at| line.number(at);
     let legends = show.contains(Show::LEGENDS);
     let proxy = line.text(px::PXNAME);
@@ -647,72 +711,70 @@ fn backend(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
     );
     if legends {
         put!(out, "<div class=tips>balancing: ", line.text(px::ALGO));
-        if line.has(px::COOKIE) {
-            put!(out, ", cookie: '", Encoded(line.text(px::COOKIE)), "'");
-        }
+        cookie(out, line);
         put!(out, "</div>");
-    }
-    put!(out, if legends { "</u>" } else { "" }, "</td>");
-    cell(out, n(px::QCUR));
-    cell(out, n(px::QMAX));
-    put!(out, "<td></td>");
-    cell(out, n(px::RATE));
-    cell(out, n(px::RATE_MAX));
-    put!(out, "<td></td>");
-    for at in [px::SCUR, px::SMAX, px::SLIM] {
-        cell(out, n(at));
     }
     put!(
         out,
+        if legends { "</u>" } else { "" },
+        "</td>",
+        Cell(n(px::QCUR)),
+        Cell(n(px::QMAX)),
+        "<td></td>",
+        Cell(n(px::RATE)),
+        Cell(n(px::RATE_MAX)),
+        "<td></td>"
+    );
+    put!(
+        out,
+        Cell(n(px::SCUR)),
+        Cell(n(px::SMAX)),
+        Cell(n(px::SLIM)),
         "<td><u>",
         Grouped(n(px::STOT)),
-        "<div class=tips><table class=det>"
+        "<div class=tips><table class=det>",
+        Detail("Cum. sessions:", n(px::STOT))
     );
-    detail(out, "Cum. sessions:", n(px::STOT));
     match line.text(px::MODE) {
         b"http" => {
-            reuse(out, line);
-            for (label, at) in [
-                ("Cum. HTTP requests:", px::REQ_TOT),
-                ("- HTTP 1xx responses:", px::HRSP_1XX),
-                ("- HTTP 2xx responses:", px::HRSP_2XX),
-            ] {
-                detail(out, label, n(at));
-            }
-            detail_share(
+            put!(
                 out,
-                "&nbsp;&nbsp;Compressed 2xx:",
-                n(px::COMP_RSP),
-                n(px::HRSP_2XX),
+                Reuse::of(line),
+                Detail("Cum. HTTP requests:", n(px::REQ_TOT)),
+                Detail("- HTTP 1xx responses:", n(px::HRSP_1XX)),
+                Detail("- HTTP 2xx responses:", n(px::HRSP_2XX)),
+                Share(
+                    "&nbsp;&nbsp;Compressed 2xx:",
+                    n(px::COMP_RSP),
+                    n(px::HRSP_2XX)
+                ),
+                Detail("- HTTP 3xx responses:", n(px::HRSP_3XX)),
+                Detail("- HTTP 4xx responses:", n(px::HRSP_4XX)),
+                Detail("- HTTP 5xx responses:", n(px::HRSP_5XX)),
+                Detail("- other responses:", n(px::HRSP_OTHER)),
+                Detail("Cache lookups:", n(px::CACHE_LOOKUPS)),
+                Share("Cache hits:", n(px::CACHE_HITS), n(px::CACHE_LOOKUPS)),
+                Detail("Cache hint hits:", n(px::CACHE_HINT_HITS)),
+                Detail("Failed hdr rewrites:", n(px::WREW)),
+                Detail("Internal errors:", n(px::EINT))
             );
-            for (label, at) in [
-                ("- HTTP 3xx responses:", px::HRSP_3XX),
-                ("- HTTP 4xx responses:", px::HRSP_4XX),
-                ("- HTTP 5xx responses:", px::HRSP_5XX),
-                ("- other responses:", px::HRSP_OTHER),
-                ("Cache lookups:", px::CACHE_LOOKUPS),
-            ] {
-                detail(out, label, n(at));
-            }
-            detail_share(out, "Cache hits:", n(px::CACHE_HITS), n(px::CACHE_LOOKUPS));
-            detail(out, "Cache hint hits:", n(px::CACHE_HINT_HITS));
-            detail(out, "Failed hdr rewrites:", n(px::WREW));
-            detail(out, "Internal errors:", n(px::EINT));
         }
-        b"spop" => reuse(out, line),
+        b"spop" => {
+            put!(out, Reuse::of(line));
+        }
         _ => {}
     }
     times(out, line);
-    put!(out, "</table></div></u></td>");
-    cell(out, n(px::LBTOT));
-    put!(out, "<td>", human_time(n(px::LASTSESS) as i32, 1), "</td>");
-    cell(out, n(px::BIN));
+    put!(
+        out,
+        "</table></div></u></td>",
+        Cell(n(px::LBTOT)),
+        "<td>",
+        duration(n(px::LASTSESS)),
+        "</td>",
+        Cell(n(px::BIN))
+    );
     bytes_out(out, line);
-    cell(out, n(px::DREQ));
-    cell(out, n(px::DRESP));
-    put!(out, "<td></td>");
-    cell(out, n(px::ECON));
-    resets(out, line);
     let status = line.text(px::STATUS);
     let colour = if status.starts_with(b"DOWN") {
         Some("red")
@@ -721,20 +783,29 @@ fn backend(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
     } else {
         None
     };
-    put!(out, "<td class=ac>", duration(n(px::LASTCHG)), " ");
+    let mut shown = Chunk::new(64);
     match colour {
         Some(colour) => put!(
-            out,
+            shown,
             "<font color=\"",
             colour,
             "\"><b>",
             status,
             "</b></font>"
         ),
-        None => put!(out, status),
-    }
+        None => put!(shown, status),
+    };
     put!(
         out,
+        Cell(n(px::DREQ)),
+        Cell(n(px::DRESP)),
+        "<td></td>",
+        Cell(n(px::ECON)),
+        Resets(line),
+        "<td class=ac>",
+        duration(n(px::LASTCHG)),
+        " ",
+        shown.data.as_slice(),
         "</td><td class=ac>&nbsp;</td><td class=ac>",
         Plain(n(px::WEIGHT) as i64),
         "/",
@@ -743,14 +814,17 @@ fn backend(out: &mut Vec<u8>, line: &Line, show: Show, admin: bool) {
         Plain(n(px::ACT) as i64),
         "</td><td class=ac>",
         Plain(n(px::BCK) as i64),
-        "</td><td class=ac>&nbsp;</td><td>",
-        Plain(n(px::CHKDOWN) as i64),
-        "</td><td>"
+        "</td>"
     );
-    if line.has(px::DOWNTIME) {
-        put!(out, duration(n(px::DOWNTIME)));
-    } else {
-        put!(out, "&nbsp;");
-    }
-    put!(out, "</td><td></td>");
+    let downtime = line.has(px::DOWNTIME).then(|| duration(n(px::DOWNTIME)));
+    let never = if downtime.is_some() { "" } else { "&nbsp;" };
+    put!(
+        out,
+        "<td class=ac>&nbsp;</td><td>",
+        Plain(n(px::CHKDOWN) as i64),
+        "</td><td>",
+        downtime,
+        never,
+        "</td><td></td>"
+    );
 }

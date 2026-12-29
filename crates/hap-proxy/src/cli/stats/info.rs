@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use hap_core::version;
 
 use super::columns::{INFO, inf};
-use super::{AVERAGE, COUNTER, DURATION, Field, Form, Format, GAUGE, RATE, Value};
+use super::{AVERAGE, COUNTER, Chunk, DURATION, Field, Form, Format, GAUGE, RATE, Value};
 use crate::runtime::counters::{FreqCounter, Rate};
 use crate::runtime::{Shared, control};
 
@@ -313,43 +313,83 @@ pub(crate) fn fields(shared: &Shared, floats: bool) -> Vec<Option<Field>> {
     line
 }
 
+/// `show info`, which C makes in one buffer of `tune.bufsize`: plain and typed
+/// lines end where it is full, JSON goes on in another one between fields
+/// (`stats_dump_info_fields`, `stats_dump_json_info_fields`).
 pub(super) fn dump(shared: &Shared, form: Form, floats: bool) -> Vec<u8> {
     let line = fields(shared, floats);
     let shown = line
         .iter()
         .enumerate()
         .filter_map(|(at, field)| Some((at, field.as_ref()?)));
-    let mut out = Vec::new();
+    let size = shared.global.tune.bufsize as usize;
+    let mut chunk = Chunk::new(size);
+    if form.format == Format::Json {
+        return json(shown, chunk);
+    }
+    let mut piece = Vec::new();
     for (at, field) in shown {
         let (name, description) = INFO[at];
-        match form.format {
-            Format::Plain => {
-                out.extend_from_slice(format!("{name}: ").as_bytes());
-                field.raw(&mut out);
-            }
-            Format::Typed => {
-                out.extend_from_slice(format!("{at}.{name}.1:").as_bytes());
-                field.typed_tags(&mut out, false);
-                field.typed(&mut out);
-            }
-            Format::Json => {
-                out.push(if out.is_empty() { b'[' } else { b',' });
-                out.extend_from_slice(
-                    format!("{{\"field\":{{\"pos\":{at},\"name\":\"{name}\"}},\"processNum\":1,")
-                        .as_bytes(),
-                );
-                field.json(&mut out);
-                out.push(b'}');
-                continue;
-            }
+        if form.format == Format::Plain {
+            chunk.append(format!("{name}: ").as_bytes());
+            chunk.value(field, &mut piece);
+        } else {
+            chunk.append(format!("{at}.{name}.1:").as_bytes());
+            piece.clear();
+            field.typed_tags(&mut piece, false);
+            chunk.append(&piece);
+            piece.clear();
+            field.typed(&mut piece);
+            chunk.append(&piece);
         }
         if form.descriptions {
-            out.extend_from_slice(format!(":\"{description}\"").as_bytes());
+            chunk.append(format!(":\"{description}\"").as_bytes());
         }
-        out.push(b'\n');
+        if !chunk.append(b"\n") {
+            break;
+        }
     }
-    if form.format == Format::Json {
-        out.extend_from_slice(b"]\n");
+    chunk.data
+}
+
+fn json<'a>(shown: impl Iterator<Item = (usize, &'a Field)>, mut chunk: Chunk) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut piece = Vec::new();
+    // Whether this chunk goes on where one before ended.
+    let mut started = false;
+    chunk.append(b"[");
+    for (at, field) in shown {
+        let name = INFO[at].0;
+        let head = format!("{{\"field\":{{\"pos\":{at},\"name\":\"{name}\"}},\"processNum\":1,");
+        // Once, and again in an empty chunk if this one is full.
+        loop {
+            let ready = chunk.data.len();
+            let mut add = |chunk: &mut Chunk, write: &dyn Fn(&mut Vec<u8>)| {
+                piece.clear();
+                write(&mut piece);
+                chunk.append(&piece)
+            };
+            if (!started || chunk.append(b","))
+                && chunk.append(head.as_bytes())
+                && add(&mut chunk, &|out| field.json_tags(out))
+                && add(&mut chunk, &|out| field.json_value(out))
+                && chunk.append(b"}")
+            {
+                started = true;
+                break;
+            }
+            chunk.data.truncate(ready);
+            if ready <= 1 {
+                out.extend_from_slice(b"{\"errorStr\":\"output buffer too short\"}\n");
+                return out;
+            }
+            out.append(&mut chunk.data);
+        }
     }
+    if !chunk.append(b"]\n") {
+        out.append(&mut chunk.data);
+        chunk.append(b"]\n");
+    }
+    out.append(&mut chunk.data);
     out
 }

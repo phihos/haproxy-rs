@@ -12,8 +12,8 @@ use hap_core::ip::format_ip;
 
 use super::columns::{self, BE, FE, LI, PROXY, SV, px};
 use super::{
-    AVERAGE, COUNTER, DURATION, Field, Form, Format, GAUGE, MAXIMUM, OUTPUT, RATE, Row, Selection,
-    Tags, Value,
+    AVERAGE, COUNTER, Chunk, DURATION, Field, Form, Format, GAUGE, MAXIMUM, OUTPUT, RATE,
+    Selection, Tags, Value,
 };
 use crate::Owner;
 use crate::checks::health::CheckState;
@@ -1235,139 +1235,217 @@ pub(crate) enum Object {
     Listener(usize),
 }
 
-pub(crate) fn write_line(out: &mut Vec<u8>, line: &Line, form: Form, size: usize) {
+/// Where the lines of a dump stand.
+#[derive(Default)]
+pub(crate) struct Writing {
+    /// The field of the line from which the next call goes on, for a JSON
+    /// line which did not fit in one chunk.
+    pub(crate) field: usize,
+    /// A line has been sent, which JSON separates the next one from.
+    pub(crate) listed: bool,
+}
+
+/// Puts the line in `chunk`. False leaves what fitted of a line there, to be
+/// sent with what comes next (`stats_dump_one_line`).
+pub(crate) fn write_line(
+    chunk: &mut Chunk,
+    line: &Line,
+    format: Format,
+    descriptions: bool,
+    writing: &mut Writing,
+) -> bool {
+    match format {
+        Format::Plain => csv_line(chunk, line),
+        Format::Typed => typed_line(chunk, line, descriptions),
+        Format::Json => json_line(chunk, line, writing),
+    }
+}
+
+fn present(line: &Line) -> impl Iterator<Item = (usize, &Field)> {
+    line.fields
+        .all()
+        .iter()
+        .enumerate()
+        .filter_map(|(at, field)| Some((at, field.as_ref()?)))
+}
+
+fn csv_line(chunk: &mut Chunk, line: &Line) -> bool {
+    let mut piece = Vec::new();
+    for (at, field) in line.fields.all().iter().enumerate() {
+        if let Some(field) = field {
+            chunk.value(field, &mut piece);
+        }
+        if !chunk.append(b",") || at + 1 == PROXY.len() && !chunk.append(b"-,") {
+            return false;
+        }
+    }
+    chunk.append(b"\n");
+    true
+}
+
+fn typed_line(chunk: &mut Chunk, line: &Line, descriptions: bool) -> bool {
     let letter = match line.kind {
         TYPE_FE => 'F',
         TYPE_BE => 'B',
         TYPE_SO => 'L',
         _ => 'S',
     };
-    let present = line
-        .fields
-        .all()
-        .iter()
-        .enumerate()
-        .filter_map(|(at, field)| Some((at, field.as_ref()?)));
-    let mut row = Row::new(size);
     let mut piece = Vec::new();
-    match form.format {
-        Format::Plain => {
-            for (at, field) in line.fields.all().iter().enumerate() {
-                if let Some(field) = field {
-                    piece.clear();
-                    field.raw(&mut piece);
-                    row.append(&piece);
-                }
-                if !row.end(b",") || at + 1 == PROXY.len() && !row.end(b"-,") {
-                    return;
-                }
-            }
-            let _ = row.end(b"\n");
-            out.extend(row.data);
+    for (at, field) in present(line) {
+        let (name, description) = name_and_description(at);
+        let (proxy, id) = (line.proxy, line.id);
+        chunk.append(format!("{letter}.{proxy}.{id}.{at}.{name}.1:").as_bytes());
+        piece.clear();
+        let shared = PROXY.get(at).is_some_and(|c| c.shared);
+        field.typed_tags(&mut piece, shared);
+        chunk.append(&piece);
+        piece.clear();
+        field.typed(&mut piece);
+        chunk.append(&piece);
+        if descriptions {
+            chunk.append(format!(":\"{description}\"").as_bytes());
         }
-        Format::Typed => {
-            for (at, field) in present {
-                let (name, description) = name_and_description(at);
-                let (proxy, id) = (line.proxy, line.id);
-                row.append(format!("{letter}.{proxy}.{id}.{at}.{name}.1:").as_bytes());
-                piece.clear();
-                let shared = PROXY.get(at).is_some_and(|c| c.shared);
-                field.typed_tags(&mut piece, shared);
-                row.append(&piece);
-                piece.clear();
-                field.typed(&mut piece);
-                row.append(&piece);
-                if form.descriptions {
-                    row.append(format!(":\"{description}\"").as_bytes());
-                }
-                if !row.end(b"\n") {
-                    return;
-                }
-            }
-            out.extend(row.data);
-        }
-        Format::Json => {
-            let kind = match line.kind {
-                TYPE_FE => "Frontend",
-                TYPE_BE => "Backend",
-                TYPE_SO => "Listener",
-                _ => "Server",
-            };
-            out.push(b'[');
-            let mut first = true;
-            for (at, field) in present {
-                if !std::mem::take(&mut first) {
-                    out.push(b',');
-                }
-                let (name, _) = name_and_description(at);
-                out.extend_from_slice(
-                    format!(
-                        "{{\"objType\":\"{kind}\",\"proxyId\":{},\"id\":{},\"field\":{{\"pos\":{at},\
-                         \"name\":\"{name}\"}},\"processNum\":1,",
-                        line.proxy, line.id
-                    )
-                    .as_bytes(),
-                );
-                field.json(out);
-                out.push(b'}');
-            }
-            out.push(b']');
+        if !chunk.append(b"\n") {
+            return false;
         }
     }
+    true
+}
+
+/// `stats_dump_fields_json`
+fn json_line(chunk: &mut Chunk, line: &Line, writing: &mut Writing) -> bool {
+    let kind = match line.kind {
+        TYPE_FE => "Frontend",
+        TYPE_BE => "Backend",
+        TYPE_SO => "Listener",
+        _ => "Server",
+    };
+    let mut started = writing.field != 0;
+    if !started && (writing.listed && !chunk.append(b",") || !chunk.append(b"[")) {
+        return false;
+    }
+    // How far it holds whole fields.
+    let mut ready = 0;
+    let mut piece = Vec::new();
+    let mut add = |chunk: &mut Chunk, write: &dyn Fn(&mut Vec<u8>)| {
+        piece.clear();
+        write(&mut piece);
+        chunk.append(&piece)
+    };
+    let from = writing.field;
+    let mut full = false;
+    for (at, field) in present(line).skip_while(|&(at, _)| at < from) {
+        writing.field = at;
+        if started && !chunk.append(b",") {
+            full = true;
+            break;
+        }
+        started = true;
+        let (name, _) = name_and_description(at);
+        let head = format!(
+            "{{\"objType\":\"{kind}\",\"proxyId\":{},\"id\":{},\"field\":{{\"pos\":{at},\
+             \"name\":\"{name}\"}},\"processNum\":1,",
+            line.proxy, line.id
+        );
+        if !(chunk.append(head.as_bytes())
+            && add(chunk, &|out| field.json_tags(out))
+            && add(chunk, &|out| field.json_value(out))
+            && chunk.append(b"}"))
+        {
+            full = true;
+            break;
+        }
+        ready = chunk.data.len();
+    }
+    if !full {
+        writing.field = line.fields.all().len();
+        if chunk.append(b"]") {
+            writing.field = 0;
+            return true;
+        }
+    }
+    if ready == 0 {
+        chunk.data.clear();
+        if writing.listed {
+            chunk.append(b",");
+        }
+        chunk.append(b"{\"errorStr\":\"output buffer too short\"}");
+        writing.field = 0;
+        return false;
+    }
+    chunk.data.truncate(ready);
+    true
 }
 
 /// `# name,name,...`
-fn header(
-    names: impl Iterator<Item = &'static str>,
-    separator_after: usize,
-    size: usize,
-) -> Vec<u8> {
-    let mut row = Row::new(size);
-    row.append(b"# ");
+fn header(chunk: &mut Chunk, names: impl Iterator<Item = &'static str>, separator_after: usize) {
+    chunk.append(b"# ");
     for (at, name) in names.enumerate() {
-        row.append(format!("{name},").as_bytes());
+        chunk.append(format!("{name},").as_bytes());
         if at + 1 == separator_after {
-            row.append(b"-,");
+            chunk.append(b"-,");
         }
     }
-    row.append(b"\n");
-    row.data
+    chunk.append(b"\n");
 }
 
 /// What comes before the first line.
-pub(crate) fn prologue(form: Form, size: usize) -> Vec<u8> {
-    match form.format {
+pub(crate) fn prologue(chunk: &mut Chunk, format: Format) {
+    match format {
         Format::Plain => {
             let proxy = PROXY.iter().map(|c| c.name);
             let names = proxy.chain(extra_columns().map(|c| c.0));
-            header(names, PROXY.len(), size)
+            header(chunk, names, PROXY.len());
         }
-        Format::Json => b"[".to_vec(),
-        Format::Typed => Vec::new(),
+        Format::Json => {
+            chunk.append(b"[");
+        }
+        Format::Typed => {}
     }
 }
 
 pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8> {
-    let mut out = prologue(form, shared.global.tune.bufsize as usize);
-    let mut started = false;
+    let size = shared.global.tune.bufsize as usize;
+    let mut chunk = Chunk::new(size);
+    prologue(&mut chunk, form.format);
+    let mut out = std::mem::take(&mut chunk.data);
+    let mut writing = Writing::default();
     for (at, proxy) in shared.proxies.live() {
+        if proxy.disabled || proxy.uuid == 0 || proxy.caps.contains(Caps::INT) {
+            continue;
+        }
+        chunk.data.clear();
         let other = selection
             .bound
             .is_some_and(|(id, _, _)| id != -1 && proxy.uuid as i32 != id);
-        if proxy.disabled || proxy.uuid == 0 || proxy.caps.contains(Caps::INT) || other {
+        if other {
             continue;
         }
         let mut cursor = 0;
-        while let Some(line) = next_line(shared, at, selection, &mut cursor) {
-            if form.format == Format::Json && started {
-                out.push(b',');
+        loop {
+            let mut after = cursor;
+            let Some(line) = next_line(shared, at, selection, &mut after) else {
+                break;
+            };
+            if write_line(
+                &mut chunk,
+                &line,
+                form.format,
+                form.descriptions,
+                &mut writing,
+            ) {
+                out.append(&mut chunk.data);
+                writing.listed = true;
+                if writing.field != 0 {
+                    continue;
+                }
             }
-            started = true;
-            write_line(&mut out, &line, form, shared.global.tune.bufsize as usize);
+            cursor = after;
         }
     }
     if form.format == Format::Json {
-        out.extend_from_slice(b"]\n");
+        chunk.append(b"]\n");
+        out.append(&mut chunk.data);
     }
     out
 }
@@ -1376,17 +1454,21 @@ pub(super) fn dump(shared: &Shared, selection: &Selection, form: Form) -> Vec<u8
 pub(super) fn resolvers(shared: &Shared, form: Form) -> Vec<u8> {
     let size = shared.global.tune.bufsize as usize;
     let lines = shared.resolvers.counters();
-    let mut out = match form.format {
-        Format::Plain => header(RESOLVER_COLUMNS.iter().map(|c| c.0), 0, size),
-        Format::Json => b"[".to_vec(),
-        Format::Typed => Vec::new(),
-    };
+    let mut head = Chunk::new(size);
+    match form.format {
+        Format::Plain => header(&mut head, RESOLVER_COLUMNS.iter().map(|c| c.0), 0),
+        Format::Json => {
+            head.append(b"[");
+        }
+        Format::Typed => {}
+    }
+    let mut out = head.data;
     for line in lines {
         let names = [&line.nameserver[..], &line.section];
         let texts = names.map(|text| Field::str(*b"CGP", text));
         let numbers = line.values.map(|value| Field::u64(GAUGE, value));
         let fields = texts.into_iter().chain(numbers).zip(RESOLVER_COLUMNS);
-        let mut row = Row::new(size);
+        let mut row = Chunk::new(size);
         let mut piece = Vec::new();
         if form.format == Format::Json {
             // Unlike the rows of proxies these follow each other with nothing
@@ -1411,7 +1493,7 @@ pub(super) fn resolvers(shared: &Shared, form: Form) -> Vec<u8> {
                     if form.descriptions {
                         row.append(format!(":\"{description}\"").as_bytes());
                     }
-                    if !row.end(b"\n") {
+                    if !row.append(b"\n") {
                         break;
                     }
                 }
@@ -1421,13 +1503,16 @@ pub(super) fn resolvers(shared: &Shared, form: Form) -> Vec<u8> {
                     }
                     let field_of = format!("{{\"field\":{{\"pos\":{at},\"name\":\"{name}\"}},");
                     out.extend_from_slice(field_of.as_bytes());
-                    field.json(&mut out);
+                    field.json_tags(&mut out);
+                    field.json_value(&mut out);
                     out.push(b'}');
                 }
             }
         }
         match form.format {
-            Format::Plain => row.append(b"\n"),
+            Format::Plain => {
+                row.append(b"\n");
+            }
             Format::Typed => {}
             Format::Json => out.push(b']'),
         }

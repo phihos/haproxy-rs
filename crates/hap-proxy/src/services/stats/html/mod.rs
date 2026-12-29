@@ -1,14 +1,17 @@
 //! The statistics page as HTML, byte for byte.
 //! C: stats-html.c
+//!
+//! Each `put!` is one `chunk_appendf` of C's, which a small buffer leaves out
+//! as a whole, so what stands in one of them must not be moved to another.
 
 use std::io::Write as _;
 
 use hap_config::proxy::stats::{Show, StatsPage};
 use hap_config::proxy::{Caps, Proxy};
-use hap_core::encode::html_encode;
 use hap_core::version;
 
 use super::view::{Status, View};
+use crate::cli::stats::Chunk;
 use crate::cli::stats::proxy::EXTRA;
 use crate::runtime::Shared;
 
@@ -17,10 +20,11 @@ const STYLE: &str = include_str!("style.html");
 /// What the colours mean, and the start of the column beside it.
 const LEGEND: &str = include_str!("legend.html");
 
-/// Appends the pieces to `out`: text as it is, anything else with `Display`.
+/// Appends the pieces to the chunk as one: text as it is, anything else with
+/// `Display`.
 macro_rules! put {
     ($out:expr, $($piece:expr),+ $(,)?) => {{
-        $( Piece::put(&$piece, $out); )+
+        $out.add(|data| { $( Piece::put(&$piece, data); )+ });
     }};
 }
 
@@ -30,6 +34,14 @@ pub(super) use rows::row;
 
 trait Piece {
     fn put(&self, out: &mut Vec<u8>);
+}
+
+impl<T: Piece> Piece for Option<T> {
+    fn put(&self, out: &mut Vec<u8>) {
+        if let Some(piece) = self {
+            piece.put(out);
+        }
+    }
 }
 
 impl Piece for &str {
@@ -66,7 +78,9 @@ impl Piece for Grouped {
             // The digit left of each group of three is set apart.
             let left = digits.len() - at - 1;
             if left > 0 && left.is_multiple_of(3) {
-                put!(out, "<span class=\"rls\">", [digit].as_slice(), "</span>");
+                out.extend_from_slice(b"<span class=\"rls\">");
+                out.push(digit);
+                out.extend_from_slice(b"</span>");
             } else {
                 out.push(digit);
             }
@@ -80,15 +94,6 @@ struct Plain(i64);
 impl Piece for Plain {
     fn put(&self, out: &mut Vec<u8>) {
         let _ = write!(out, "{}", self.0);
-    }
-}
-
-/// `text` with what HTML cannot take as `&#n;`.
-struct Encoded<'a>(&'a [u8]);
-
-impl Piece for Encoded<'_> {
-    fn put(&self, out: &mut Vec<u8>) {
-        html_encode(out, self.0, usize::MAX);
     }
 }
 
@@ -106,15 +111,18 @@ fn node<'a>(shared: &'a Shared, page: &'a StatsPage) -> &'a [u8] {
     page.node.as_deref().or(global).unwrap_or(&shared.hostname)
 }
 
-pub(super) fn head(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage) {
+pub(super) fn head(out: &mut Chunk, shared: &Shared, page: &StatsPage) {
+    let show_node = page.show.contains(Show::NODE);
+    let on = if show_node { " on " } else { "" };
+    let name = if show_node { node(shared, page) } else { b"" };
     put!(
         out,
-        "<!DOCTYPE html>\n<html lang=\"en\"><head><title>Statistics Report for HAProxy"
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><title>Statistics Report for HAProxy",
+        on,
+        name,
+        "</title>\n",
+        STYLE
     );
-    if page.show.contains(Show::NODE) {
-        put!(out, " on ", node(shared, page));
-    }
-    put!(out, "</title>\n", STYLE);
 }
 
 /// A link back to the page, keeping what the request chose.
@@ -123,28 +131,47 @@ struct Link<'a> {
     view: &'a View,
 }
 
-impl Link<'_> {
-    /// `<prefix><what>;up;norefresh?scope=...`
-    fn put(&self, out: &mut Vec<u8>, what: &str, up: bool, no_refresh: bool) {
-        put!(out, self.page.uri.as_slice(), what);
-        if up {
-            put!(out, ";up");
+/// `<prefix><what>;up;norefresh?scope=...`
+struct To<'a> {
+    link: &'a Link<'a>,
+    what: &'a str,
+    up: bool,
+    no_refresh: bool,
+}
+
+impl Piece for To<'_> {
+    fn put(&self, out: &mut Vec<u8>) {
+        Piece::put(&self.link.page.uri.as_slice(), out);
+        Piece::put(&self.what, out);
+        if self.up {
+            Piece::put(&";up", out);
         }
-        if no_refresh {
-            put!(out, ";norefresh");
+        if self.no_refresh {
+            Piece::put(&";norefresh", out);
         }
-        put!(out, self.view.scope_query().as_slice());
+        Piece::put(&self.link.view.scope_query().as_slice(), out);
+    }
+}
+
+impl<'a> Link<'a> {
+    fn to(&'a self, what: &'a str, up: bool, no_refresh: bool) -> To<'a> {
+        To {
+            link: self,
+            what,
+            up,
+            no_refresh,
+        }
     }
 
     /// The same page as this one.
-    fn here(&self, out: &mut Vec<u8>) {
-        self.put(out, "", self.view.hide_down, self.view.no_refresh);
+    fn here(&'a self) -> To<'a> {
+        self.to("", self.view.hide_down, self.view.no_refresh)
     }
 }
 
 /// The part about the process, the display options and the message about
 /// what a form did.
-pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &View) {
+pub(super) fn info(out: &mut Chunk, shared: &Shared, page: &StatsPage, view: &View) {
     let show = page.show;
     let pid = std::process::id().to_string();
     let up = shared.started.elapsed().as_secs();
@@ -156,50 +183,42 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
     let max_connections = crate::cli::max_connections(shared);
     let warnings = shared.warnings.load(std::sync::atomic::Ordering::Relaxed);
 
-    put!(
-        out,
-        "<body><h1><a href=\"http://www.haproxy.org/\" style=\"text-decoration: none;\">HAProxy"
-    );
-    if show.contains(Show::VERSION) {
-        put!(
-            out,
-            " version ",
+    let (show_version, show_node) = (show.contains(Show::VERSION), show.contains(Show::NODE));
+    let mut title = Vec::new();
+    if show_version {
+        let text = format!(
+            " version {}, released {}",
             version::version(),
-            ", released ",
             version::date()
         );
+        title.extend_from_slice(text.as_bytes());
     }
-    put!(out, "</a></h1>\n<h2>Statistics Report for pid ", pid);
-    if show.contains(Show::NODE) {
-        put!(out, " on ", node(shared, page));
+    let mut on = Vec::new();
+    if show_node {
+        on.extend_from_slice(b" on ");
+        on.extend_from_slice(node(shared, page));
     }
     if show.contains(Show::DESCRIPTION) {
         let global = shared.global.description.as_deref();
-        let text = page.description.as_deref().or(global).unwrap_or_default();
-        put!(out, ": ", text);
+        on.extend_from_slice(b": ");
+        on.extend_from_slice(page.description.as_deref().or(global).unwrap_or_default());
     }
-    put!(
-        out,
-        "</h2>\n<hr width=\"100%\" class=\"hr\">\n<h3>&gt; General process information</h3>\n\
-         <table border=0><tr><td align=\"left\" nowrap width=\"1%\">\n<p><b>pid = </b> ",
-        pid,
-        " (process #1, nbproc = 1, nbthread = ",
-        Plain(shared.threads.into()),
-        ")<br>\n"
-    );
-    if show.contains(Show::NODE)
-        && let Some(worker) = shared.env.get(b"HAPROXY_WORKER_ID")
-    {
+    let mut ids = Vec::new();
+    if show_node && let Some(worker) = shared.env.get(b"HAPROXY_WORKER_ID") {
         if let Some(master) = &shared.master_id {
-            put!(out, "<b>master-id = </b> ", master.as_slice(), "; ");
+            ids.extend_from_slice(b"<b>master-id = </b> ");
+            ids.extend_from_slice(master);
+            ids.extend_from_slice(b"; ");
         }
-        put!(out, "<b>worker-id = </b> ", worker, "<br>\n");
+        ids.extend_from_slice(b"<b>worker-id = </b> ");
+        ids.extend_from_slice(&worker);
+        ids.extend_from_slice(b"<br>\n");
     }
     let memory = match process.memory_mb {
         0 => "unlimited".to_string(),
         limit => format!("{limit} MB"),
     };
-    let text = format!(
+    let system = format!(
         "<b>uptime = </b> {}d {}h{:02}m{:02}s; warnings = {warnings}<br>\n\
          <b>system limits:</b> memmax = {memory}; ulimit-n = {}<br>\n\
          <b>maxsock = </b> {}; <b>maxconn = </b> {max_connections}; <b>reached = </b> {}; \
@@ -213,8 +232,7 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
         totals.maxconn_reached,
         shared.splicing.pipes.max(),
     );
-    put!(out, text);
-    // The bytes of each thread and tasks are not counted.
+    let tasks = crate::cli::stats::tasks::count(shared);
     // As the Ethernet frames of the largest segments carry them.
     let bits = hap_net::sent_rate() * 8 * 1538 / 1448;
     let (scale, unit) = match bits {
@@ -224,13 +242,30 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
     };
     let used = shared.splicing.pipes.used();
     let made = used + shared.splicing.pipes.free();
-    let text = format!(
+    let current = format!(
         "current conns = {connections}; current pipes = {used}/{made}; conn rate = {}/sec; \
-         bit rate = {:.3} {unit}bps<br>\nRunning tasks: 0/0 (0 niced); idle = 100 %<br>\n",
+         bit rate = {:.3} {unit}bps<br>\nRunning tasks: 0/{tasks} (0 niced); idle = 100 %<br>\n",
         totals.conn_rate.now.read(shared.clock.now()),
         bits as f64 / scale,
     );
-    put!(out, text, LEGEND);
+    put!(
+        out,
+        "<body><h1><a href=\"http://www.haproxy.org/\" style=\"text-decoration: none;\">HAProxy",
+        title.as_slice(),
+        "</a></h1>\n<h2>Statistics Report for pid ",
+        pid,
+        on.as_slice(),
+        "</h2>\n<hr width=\"100%\" class=\"hr\">\n<h3>&gt; General process information</h3>\n\
+         <table border=0><tr><td align=\"left\" nowrap width=\"1%\">\n<p><b>pid = </b> ",
+        pid,
+        " (process #1, nbproc = 1, nbthread = ",
+        Plain(shared.threads.into()),
+        ")<br>\n",
+        ids.as_slice(),
+        system,
+        current,
+        LEGEND
+    );
 
     let scope = view.scope.as_slice();
     put!(
@@ -240,10 +275,9 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
         "\" name=\"scope\" size=\"8\" maxlength=\"20\" tabindex=\"1\"/></form>\n"
     );
     let link = Link { page, view };
-    let item = |out: &mut Vec<u8>, what: &str, up: bool, no_refresh: bool, label: &str| {
-        put!(out, "<li><a href=\"");
-        link.put(out, what, up, no_refresh);
-        put!(out, "\">", label, "</a><br>\n");
+    let item = |out: &mut Chunk, what: &str, up: bool, no_refresh: bool, label: &str| {
+        let to = link.to(what, up, no_refresh);
+        put!(out, "<li><a href=\"", to, "\">", label, "</a><br>\n");
     };
     if view.hide_down {
         item(out, "", false, view.no_refresh, "Show all servers");
@@ -260,10 +294,10 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
     item(out, "", view.hide_down, view.no_refresh, "Refresh now");
     let refreshes = page.refresh > 0;
     item(out, ";csv", false, refreshes, "CSV export");
-    put!(out, "<li><a href=\"");
-    link.put(out, ";json", false, refreshes);
     put!(
         out,
+        "<li><a href=\"",
+        link.to(";json", false, refreshes),
         "\">JSON export</a> (<a href=\"",
         page.uri.as_slice(),
         ";json-schema\">schema</a>)<br>\n"
@@ -280,10 +314,11 @@ pub(super) fn info(out: &mut Vec<u8>, shared: &Shared, page: &StatsPage, view: &
     );
     if let Some(status) = view.status {
         message(out, status, &link);
+        put!(out, "<p>\n");
     }
 }
 
-fn message(out: &mut Vec<u8>, status: Status, link: &Link<'_>) {
+fn message(out: &mut Chunk, status: Status, link: &Link<'_>) {
     let (class, text) = match status {
         Status::Done => ("active_up", "Action processed successfully."),
         Status::None => ("active_going_down", "Nothing has changed."),
@@ -313,13 +348,15 @@ fn message(out: &mut Vec<u8>, status: Status, link: &Link<'_>) {
         ),
         Status::Unkn => ("active_no_check", "Unexpected result."),
     };
-    put!(out, "<p><div class=", class, "><a class=lfsb href=\"");
-    link.here(out);
     put!(
         out,
+        "<p><div class=",
+        class,
+        "><a class=lfsb href=\"",
+        link.here(),
         "\" title=\"Remove this message\">[X]</a> ",
         text,
-        "</div>\n<p>\n"
+        "</div>\n"
     );
 }
 
@@ -329,7 +366,7 @@ fn has_form(proxy: &Proxy, admin: bool) -> bool {
 }
 
 /// The start of the table of one proxy.
-pub(super) fn proxy_header(out: &mut Vec<u8>, proxy: &Proxy, show: Show, admin: bool) {
+pub(super) fn proxy_header(out: &mut Chunk, proxy: &Proxy, show: Show, admin: bool) {
     let legends = show.contains(Show::LEGENDS);
     let name = proxy.name.as_slice();
     if has_form(proxy, admin) {
@@ -338,10 +375,15 @@ pub(super) fn proxy_header(out: &mut Vec<u8>, proxy: &Proxy, show: Show, admin: 
     put!(
         out,
         "<table class=\"tbl\" width=\"100%\">\n<tr class=\"titre\">\
-         <th class=\"pxname\" width=\"10%\"><a name=\"",
+         <th class=\"pxname\" width=\"10%\">"
+    );
+    let open = if legends { "<u>" } else { "" };
+    put!(
+        out,
+        "<a name=\"",
         name,
         "\"></a>",
-        if legends { "<u>" } else { "" },
+        open,
         "<a class=px href=\"#",
         name,
         "\">",
@@ -356,9 +398,9 @@ pub(super) fn proxy_header(out: &mut Vec<u8>, proxy: &Proxy, show: Show, admin: 
             ", mode: ",
             proxy.mode.name(),
             ", id: ",
-            Plain(proxy.uuid.into()),
-            "</div>"
+            Plain(proxy.uuid.into())
         );
+        put!(out, "</div>");
     }
     let description = proxy.description.as_deref();
     put!(
@@ -423,7 +465,7 @@ pub(super) fn proxy_header(out: &mut Vec<u8>, proxy: &Proxy, show: Show, admin: 
     put!(out, "</tr>");
 }
 
-pub(super) fn proxy_end(out: &mut Vec<u8>, proxy: &Proxy, admin: bool) {
+pub(super) fn proxy_end(out: &mut Chunk, proxy: &Proxy, admin: bool) {
     put!(out, "</table>");
     if has_form(proxy, admin) {
         form_end(out, proxy);
@@ -432,39 +474,32 @@ pub(super) fn proxy_end(out: &mut Vec<u8>, proxy: &Proxy, admin: bool) {
 }
 
 /// What to do with the servers chosen.
-fn form_end(out: &mut Vec<u8>, proxy: &Proxy) {
+fn form_end(out: &mut Chunk, proxy: &Proxy) {
     put!(
         out,
         "Choose the action to perform on the checked servers : <select name=action>\
-         <option value=\"\"></option>"
-    );
-    for (value, label) in [
-        ("ready", "Set state to READY"),
-        ("drain", "Set state to DRAIN"),
-        ("maint", "Set state to MAINT"),
-        ("dhlth", "Health: disable checks"),
-        ("ehlth", "Health: enable checks"),
-        ("hrunn", "Health: force UP"),
-        ("hnolb", "Health: force NOLB"),
-        ("hdown", "Health: force DOWN"),
-        ("dagent", "Agent: disable checks"),
-        ("eagent", "Agent: enable checks"),
-        ("arunn", "Agent: force UP"),
-        ("adown", "Agent: force DOWN"),
-        ("shutdown", "Kill Sessions"),
-    ] {
-        put!(out, "<option value=\"", value, "\">", label, "</option>");
-    }
-    put!(
-        out,
-        "</select><input type=\"hidden\" name=\"b\" value=\"#",
+         <option value=\"\"></option>\
+         <option value=\"ready\">Set state to READY</option>\
+         <option value=\"drain\">Set state to DRAIN</option>\
+         <option value=\"maint\">Set state to MAINT</option>\
+         <option value=\"dhlth\">Health: disable checks</option>\
+         <option value=\"ehlth\">Health: enable checks</option>\
+         <option value=\"hrunn\">Health: force UP</option>\
+         <option value=\"hnolb\">Health: force NOLB</option>\
+         <option value=\"hdown\">Health: force DOWN</option>\
+         <option value=\"dagent\">Agent: disable checks</option>\
+         <option value=\"eagent\">Agent: enable checks</option>\
+         <option value=\"arunn\">Agent: force UP</option>\
+         <option value=\"adown\">Agent: force DOWN</option>\
+         <option value=\"shutdown\">Kill Sessions</option>\
+         </select><input type=\"hidden\" name=\"b\" value=\"#",
         Plain(proxy.uuid.into()),
         "\">&nbsp;<input type=\"submit\" value=\"Apply\"></form>"
     );
 }
 
 /// The end of the page.
-pub(super) fn end(out: &mut Vec<u8>) {
+pub(super) fn end(out: &mut Chunk) {
     put!(out, "</body></html>\n");
 }
 
@@ -476,7 +511,7 @@ mod tests {
     fn thousands_are_marked() {
         let text = |n| {
             let mut out = Vec::new();
-            put!(&mut out, Grouped(n));
+            Grouped(n).put(&mut out);
             String::from_utf8_lossy(&out).into_owned()
         };
         assert_eq!(text(985), "985");
