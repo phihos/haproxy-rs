@@ -33,6 +33,7 @@ impl RawField {
     }
 
     /// The field as texts, the name in lower case.
+    #[inline]
     pub fn texts(&self, kept: &Kept<'_>) -> (Text, Text) {
         let name = if self.name.is_empty() {
             Text::from(b"host")

@@ -8,34 +8,40 @@ use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
 
 /// As long as this, the bytes are kept in place: the type is then no larger
-/// than the other forms of it.
-const INLINE: usize = 30;
+/// than a vector and a word.
+const INLINE: usize = 23;
 
+/// Where the bytes are. Their number is beside this, so that asking for it,
+/// which the size of each block does, needs no look at which case it is.
 #[derive(Clone)]
 enum Repr {
-    Inline {
-        len: u8,
-        bytes: [u8; INLINE],
-    },
-    Own(Vec<u8>),
-    /// A part of a buffer which other texts share. A change makes a copy.
-    Shared {
-        buf: Arc<[u8]>,
-        start: u32,
-        len: u32,
-    },
+    Inline([u8; INLINE]),
+    /// A part, from `start`, of a buffer which other texts may share. A change
+    /// makes a copy.
+    Shared { buf: Arc<[u8]>, start: u32 },
+    /// Bytes of its own which have been edited, or came as a vector.
+    Own(Box<Vec<u8>>),
 }
 
 /// Bytes which are read as a slice and edited as a `Vec<u8>` is.
 #[derive(Clone)]
-pub struct Text(Repr);
+pub struct Text {
+    repr: Repr,
+    len: u32,
+}
+
+/// The number of bytes of a text. No message holds as many as this counts.
+#[inline]
+fn count(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or(u32::MAX)
+}
 
 impl Default for Text {
     fn default() -> Text {
-        Text(Repr::Inline {
+        Text {
+            repr: Repr::Inline([0; INLINE]),
             len: 0,
-            bytes: [0; INLINE],
-        })
+        }
     }
 }
 
@@ -76,19 +82,25 @@ impl<'a> Kept<'a> {
     /// The bytes at `part`, which the [`Span`] has seen if it is long.
     #[inline]
     pub fn text(&self, part: Range<usize>) -> Text {
+        let len = count(part.len());
         if part.len() <= INLINE {
-            return Text(self.inline(part));
+            return Text {
+                repr: self.inline(part),
+                len,
+            };
         }
         if let Some((copy, from)) = &self.copy
             && let Some(start) = part.start.checked_sub(*from)
             && let Ok(end) = u32::try_from(part.end - from)
             && end as usize <= copy.len()
         {
-            return Text(Repr::Shared {
-                buf: copy.clone(),
-                start: start as u32,
-                len: end - start as u32,
-            });
+            return Text {
+                repr: Repr::Shared {
+                    buf: copy.clone(),
+                    start: start as u32,
+                },
+                len,
+            };
         }
         Text::from(&self.input[part])
     }
@@ -97,9 +109,9 @@ impl<'a> Kept<'a> {
     #[inline]
     pub fn name(&self, part: Range<usize>) -> Text {
         let mut text = self.text(part);
-        match &mut text.0 {
+        match &mut text.repr {
             // the whole room at once, whatever the length
-            Repr::Inline { bytes, .. } => bytes.make_ascii_lowercase(),
+            Repr::Inline(bytes) => bytes.make_ascii_lowercase(),
             _ => text.make_ascii_lowercase(),
         }
         text
@@ -109,18 +121,13 @@ impl<'a> Kept<'a> {
     /// room is copied, which needs no call for the length.
     #[inline]
     fn inline(&self, part: Range<usize>) -> Repr {
-        let len = part.len();
-        let bytes = match self.input.get(part.start..).and_then(<[u8]>::first_chunk) {
-            Some(chunk) => *chunk,
+        match self.input.get(part.start..).and_then(<[u8]>::first_chunk) {
+            Some(chunk) => Repr::Inline(*chunk),
             None => {
                 let mut bytes = [0; INLINE];
-                bytes[..len].copy_from_slice(&self.input[part]);
-                bytes
+                bytes[..part.len()].copy_from_slice(&self.input[part]);
+                Repr::Inline(bytes)
             }
-        };
-        Repr::Inline {
-            len: len as u8,
-            bytes,
         }
     }
 }
@@ -138,11 +145,22 @@ impl Text {
     }
 
     #[inline]
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
     pub fn as_slice(&self) -> &[u8] {
-        match &self.0 {
-            Repr::Inline { len, bytes } => &bytes[..usize::from(*len)],
-            Repr::Own(bytes) => bytes,
-            Repr::Shared { buf, start, len } => &buf[*start as usize..][..*len as usize],
+        let len = self.len();
+        match &self.repr {
+            Repr::Inline(bytes) => &bytes[..len.min(INLINE)],
+            Repr::Shared { buf, start } => &buf[*start as usize..][..len],
+            Repr::Own(bytes) => &bytes[..len],
         }
     }
 
@@ -164,10 +182,9 @@ impl Text {
     }
 
     pub fn truncate(&mut self, to: usize) {
-        match &mut self.0 {
-            Repr::Inline { len, .. } => *len = usize::from(*len).min(to) as u8,
-            Repr::Own(bytes) => bytes.truncate(to),
-            Repr::Shared { len, .. } => *len = (*len as usize).min(to) as u32,
+        self.len = self.len.min(count(to));
+        if let Repr::Own(bytes) = &mut self.repr {
+            bytes.truncate(to);
         }
     }
 
@@ -177,8 +194,8 @@ impl Text {
 
     /// As a vector of its own, which short and shared bytes get only now.
     pub fn into_vec(self) -> Vec<u8> {
-        match self.0 {
-            Repr::Own(bytes) => bytes,
+        match self.repr {
+            Repr::Own(bytes) => *bytes,
             _ => self.as_slice().to_vec(),
         }
     }
@@ -196,12 +213,13 @@ impl Deref for Text {
 impl DerefMut for Text {
     #[inline]
     fn deref_mut(&mut self) -> &mut [u8] {
-        if matches!(self.0, Repr::Shared { .. }) {
-            self.0 = Repr::Own(self.as_slice().to_vec());
+        if matches!(self.repr, Repr::Shared { .. }) {
+            self.repr = Repr::Own(Box::new(self.as_slice().to_vec()));
         }
-        match &mut self.0 {
-            Repr::Inline { len, bytes } => &mut bytes[..usize::from(*len)],
-            Repr::Own(bytes) => bytes,
+        let len = self.len as usize;
+        match &mut self.repr {
+            Repr::Inline(bytes) => &mut bytes[..len.min(INLINE)],
+            Repr::Own(bytes) => &mut bytes[..len],
             Repr::Shared { .. } => &mut [],
         }
     }
@@ -253,15 +271,19 @@ impl Borrow<[u8]> for Text {
 
 impl From<&[u8]> for Text {
     fn from(bytes: &[u8]) -> Text {
-        if bytes.len() <= INLINE {
+        let repr = if bytes.len() <= INLINE {
             let mut inline = [0; INLINE];
             inline[..bytes.len()].copy_from_slice(bytes);
-            Text(Repr::Inline {
-                len: bytes.len() as u8,
-                bytes: inline,
-            })
+            Repr::Inline(inline)
         } else {
-            Text(Repr::Own(bytes.to_vec()))
+            Repr::Shared {
+                buf: Arc::from(bytes),
+                start: 0,
+            }
+        };
+        Text {
+            repr,
+            len: count(bytes.len()),
         }
     }
 }
@@ -282,7 +304,10 @@ impl From<&str> for Text {
 impl From<Vec<u8>> for Text {
     fn from(bytes: Vec<u8>) -> Text {
         if bytes.len() > INLINE {
-            Text(Repr::Own(bytes))
+            Text {
+                len: count(bytes.len()),
+                repr: Repr::Own(Box::new(bytes)),
+            }
         } else {
             Text::from(&bytes[..])
         }
@@ -297,8 +322,11 @@ impl From<Text> for Vec<u8> {
 
 impl Extend<u8> for Text {
     fn extend<I: IntoIterator<Item = u8>>(&mut self, bytes: I) {
-        match &mut self.0 {
-            Repr::Own(own) => own.extend(bytes),
+        match &mut self.repr {
+            Repr::Own(own) => {
+                own.extend(bytes);
+                self.len = count(own.len());
+            }
             _ => self.edit(|own| own.extend(bytes)),
         }
     }
