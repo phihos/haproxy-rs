@@ -1,5 +1,6 @@
 //! A filtered request whose client closes its side behind the body is read,
-//! passed on and ended as one whose client stays.
+//! passed on and ended as one whose client stays. One whose client's connection
+//! is reset ends.
 #![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};
@@ -44,9 +45,9 @@ fn connect(port: u16) -> TcpStream {
     }
 }
 
-#[test]
-fn a_half_closed_client_has_all_of_its_body_passed_on() {
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+/// A proxy with the filter in front of `server`, and a client which has sent its whole request through it.
+/// The last is the server's end of the request.
+fn upload(server: &TcpListener) -> (Proxy, TcpStream, TcpStream) {
     let to = server.local_addr().unwrap().port();
     let port = TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -70,16 +71,22 @@ fn a_half_closed_client_has_all_of_its_body_passed_on() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let _proxy = Proxy(proxy);
+    let proxy = Proxy(proxy);
     let mut client = connect(port);
     let mut request =
         format!("POST / HTTP/1.1\r\nhost: h\r\ncontent-length: {BODY}\r\n\r\n").into_bytes();
     request.resize(request.len() + BODY, b'q');
     client.write_all(&request).unwrap();
-    client.shutdown(Shutdown::Write).unwrap();
-    let (mut peer, _) = server.accept().unwrap();
+    let (peer, _) = server.accept().unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(20)))
         .unwrap();
+    std::fs::remove_file(&config).unwrap();
+    std::fs::remove_file(&script).unwrap();
+    (proxy, client, peer)
+}
+
+/// How much of the body reaches the server before the proxy ends the request, or all of it has.
+fn received(peer: &mut TcpStream) -> usize {
     let mut got = Vec::new();
     let mut part = [0; 4096];
     let mut body = 0;
@@ -90,7 +97,25 @@ fn a_half_closed_client_has_all_of_its_body_passed_on() {
         }
         body = got.iter().filter(|&&b| b == b'q').count();
     }
-    std::fs::remove_file(&config).unwrap();
-    std::fs::remove_file(&script).unwrap();
-    assert_eq!(body, BODY);
+    body
+}
+
+#[test]
+fn a_half_closed_client_has_all_of_its_body_passed_on() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_proxy, client, mut peer) = upload(&server);
+    client.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(received(&mut peer), BODY);
+}
+
+#[test]
+fn a_reset_client_has_no_more_of_its_body_passed_on() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_proxy, client, mut peer) = upload(&server);
+    // A close with something unread is a reset.
+    peer.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+        .unwrap();
+    client.peek(&mut [0]).unwrap();
+    drop(client);
+    assert!(received(&mut peer) < BODY);
 }

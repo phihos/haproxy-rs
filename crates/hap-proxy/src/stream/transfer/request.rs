@@ -103,6 +103,9 @@ async fn take_in(client: &mut impl Request, message: &mut Message) {
     }
 }
 
+/// How often the filters are asked again before the client's connection is watched for having failed.
+const UNWATCHED_ROUNDS: u32 = 16;
+
 /// Takes in all of the request which has arrived and fits a whole buffer.
 pub(super) async fn receive_all_arrived<C: Client>(client: &mut C, message: &mut Message) {
     loop {
@@ -361,6 +364,9 @@ async fn forward_body(
                 None if shared.global.tune.fast_forward => client.announced(),
                 _ => 0,
             };
+            // Kept over the rounds. Made when needed, as every request would hold its room.
+            let (mut watched, mut broken) = (Some(&mut *client), None);
+            let mut rounds = 0_u32;
             loop {
                 let mut given = match filtered {
                     Some(filters) => {
@@ -453,6 +459,20 @@ async fn forward_body(
                 }
                 if !again {
                     break;
+                }
+                // The filters may move what they hold for long without the client being read, and what
+                // they move for one which can no longer be answered is dropped. Short drains are not looked
+                // at: the read which follows them tells.
+                rounds += 1;
+                if rounds > UNWATCHED_ROUNDS
+                    && let Some(client) = watched.take()
+                {
+                    broken = Some(Box::pin(client.broken()));
+                }
+                if let Some(broken) = &mut broken
+                    && poll_fn(|cx| Poll::Ready(broken.as_mut().poll(cx).is_ready())).await
+                {
+                    return Err(RequestError::Closed.into());
                 }
                 yield_now().await;
             }

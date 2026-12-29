@@ -122,6 +122,12 @@ pub trait Request {
         self.gone(None).await;
     }
 
+    /// Waits until nothing can reach the client any more: its connection has failed, or what carries the
+    /// request has been given up. A client which has only closed its side still takes the answer.
+    async fn broken(&mut self) {
+        self.gone_unread().await;
+    }
+
     /// Like [`Request::gone`], but over HTTP/1 a request which is not whole
     /// waits no longer than `limit` after the client was last heard, and true
     /// says that this time has passed. `used` is what the stream holds of the

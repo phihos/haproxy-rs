@@ -582,6 +582,16 @@ impl Request for H1Request<'_> {
         }
     }
 
+    async fn broken(&mut self) {
+        let failed = match &self.socket.hang_up {
+            Some(socket) => socket.failed().await,
+            None => return std::future::pending().await,
+        };
+        if failed.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
     async fn gone_or_idle(&mut self, limit: Option<Duration>, used: usize, attached: bool) -> bool {
         let Some(limit) = limit else {
             self.gone(None).await;

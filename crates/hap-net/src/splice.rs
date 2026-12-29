@@ -281,6 +281,21 @@ impl HangUp {
     }
 }
 
+impl HangUp {
+    /// Waits until the connection has failed, as by a reset. A peer which has only closed its side has not.
+    pub async fn failed(&self) -> io::Result<()> {
+        let Some(io) = self.0.0.upgrade() else {
+            return Ok(());
+        };
+        let socket = io.get_ref().as_fd().try_clone_to_owned()?;
+        drop(io);
+        // SAFETY: as in [`SpliceHandle::hung_up`].
+        let socket = unsafe { AsyncFd::register_with_interest(socket, Interest::ERROR) }?;
+        socket.ready(Interest::ERROR).await?.retain_ready();
+        Ok(())
+    }
+}
+
 /// The socket of a plain connection, to splice to or from while others read
 /// or write the other way. It does not keep the connection open.
 #[derive(Debug, Clone)]
