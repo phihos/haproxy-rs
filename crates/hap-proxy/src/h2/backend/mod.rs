@@ -30,6 +30,11 @@ pub use handle::{Handle, Taken, Ties};
 pub(crate) use handle::{ServerStream, client_leaves, probe, server_stream};
 pub use task::{Parked, Pending, Sending, Setup, resume, reversed, start_check, start_connecting};
 
+thread_local! {
+    /// What stands in a kept stream while its own waits are moved.
+    static NONE: Arc<Notify> = Arc::default();
+}
+
 /// What only a connection to a server has.
 pub struct State {
     /// Streams which may be open at once (`streams_limit`), and the most we
@@ -101,18 +106,16 @@ impl State {
         let Some(mut stream) = self.spare.take() else {
             return Box::new(H2s::sent(initial_window));
         };
-        let waits = (stream.readable.clone(), stream.writable.clone());
+        let waits = (
+            std::mem::replace(&mut stream.readable, NONE.with(Arc::clone)),
+            std::mem::replace(&mut stream.writable, NONE.with(Arc::clone)),
+        );
         let mut rx = std::mem::take(&mut stream.rx);
         rx.data.clear();
         rx.heads.clear();
         rx.length = 0;
         rx.trailers = None;
-        *stream = H2s {
-            rx,
-            readable: waits.0,
-            writable: waits.1,
-            ..H2s::sent(initial_window)
-        };
+        *stream = H2s::sent_with(initial_window, rx, waits);
         stream
     }
 
@@ -120,8 +123,8 @@ impl State {
     /// waits for it.
     fn keep_stream(&mut self, mut stream: Box<H2s>) {
         if self.spare.is_some()
-            || std::sync::Arc::strong_count(&stream.readable) != 1
-            || std::sync::Arc::strong_count(&stream.writable) != 1
+            || Arc::strong_count(&stream.readable) != 1
+            || Arc::strong_count(&stream.writable) != 1
         {
             return;
         }

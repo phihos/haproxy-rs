@@ -911,6 +911,15 @@ impl Drop for Handle {
 impl H2s {
     /// A stream to a server whose HEADERS has gone out and ended the request.
     pub(super) fn sent(initial_window: u32) -> H2s {
+        H2s::sent_with(initial_window, Received::default(), Default::default())
+    }
+
+    /// [`H2s::sent`] with the memory of one which has gone.
+    pub(super) fn sent_with(
+        initial_window: u32,
+        rx: Received,
+        (readable, writable): (Arc<Notify>, Arc<Notify>),
+    ) -> H2s {
         H2s {
             state: StreamState::HalfClosedLocal,
             flags: Flags {
@@ -926,7 +935,7 @@ impl H2s {
             hardening: Default::default(),
             received_offset: 0,
             advertised: u64::from(initial_window),
-            rx: Received::default(),
+            rx,
             started: true,
             settled: false,
             unparsed: false,
@@ -939,8 +948,8 @@ impl H2s {
             asked: false,
             seen: Default::default(),
             upgrade: Vec::new(),
-            readable: Default::default(),
-            writable: Default::default(),
+            readable,
+            writable,
         }
     }
 }
