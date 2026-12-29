@@ -98,3 +98,8 @@ After a change to filters, services or anything that holds a stream, look at res
 No gate looks for `unsafe` outside `hap-net` and the binary's process module (docs/ARCHITECTURE.md, Code): `git diff main... | grep '^+.*unsafe'` before each merge. It came in once with a checksum, where the crate crc32fast did as well.
 Retrospective of 29 December, afternoon (term-events-rest to filtered-cost): one refusal in six merges. Reviews found what gates cannot: `unsafe` in the wrong crate. A merge deletes the worktree, so never stand in one.
 A race that fails 4 of 100 against 1 is not noise until 2000 runs a side say so (`repeat_test.py BINARY TEST 40 12`), and it is repeated with an optimised build as well: new_del_ssl_crlfile over QUIC was 2% against 1% in debug, 4.9% against 0.9% optimised, a real fault.
+
+Retrospective of 29 December, evening (show-sess-streams to show-sess-muxes): no refusal by a test. What limits is that items share files: when
+one item holds `stream/`, collect the open points which are in one other directory alone into an item of their own (h2-frames). A cost of 0.4% a
+request got in because it was compared in debug builds: `icount.py keep` in release or quick builds of both, and again after the merge. A finding on
+the side ("not introduced by this item") is timed at once: one of a wrong timer was fixed within the same merge.
