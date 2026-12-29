@@ -78,3 +78,6 @@ C 16.9 to 18.6 with 40 connections; ours writes 6.9k words a request, C 5.4k, an
 29 December, `filtered-cost` (CPU us a request, C and ours before and after): Lua filter on a GET 94, 131, 92; on a POST of 60 kB 186, 296, 217; compression 54, 80, 68; `bwlim` on a POST 92, 173, 172 (not cut: boxed futures in stream/filtering.rs, body copies); SPOE 65, 79, 82; `http-request lua` 46, 53, 51.
 
 29 December, `filtered-bodies` (instructions a request over one without filters, C, before, after): `bwlim` on a GET 6k, 38k, 18k, on a POST of 60 kB 27k, 80k, 53k. Lists of filters made anew at each question, futures boxed for filters which never wait, and calls with nothing were most of it.
+
+29 December, `h2-server-wakes`: the task of an HTTP/2 server connection ran four times a request and now once; h2up 63.7k to 57.6k instructions, C 48.1k; CPU at 40 connections 35.9 to 31.9 us. A stream which wrote its head at once made 1.1 writes a request with ten streams a client, as C does, where the task had gathered them into 0.2:
+latency got worse, and one request at a time did not show it. It writes at once only where its client has no other stream. A reused connection is asked once whether it is closed (`MSG_PEEK`) where the request did not come out of a look at epoll: new_del_ssl_crlfile over QUIC failed 3.5% of the time before and 0.1% after, C 0.4 to 1%.
