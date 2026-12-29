@@ -661,7 +661,11 @@ pub(super) async fn run<C: Client>(
                 // answer.
                 Err(error) => {
                     stream.both(|c| c.client_aborts += 1);
-                    if matches!(error, RequestError::Closed | RequestError::Reset) {
+                    // One which has been waited for in vain is not waited for again.
+                    if matches!(
+                        error,
+                        RequestError::Closed | RequestError::Reset | RequestError::TimedOut
+                    ) {
                         return Outcome::Close;
                     }
                 }
