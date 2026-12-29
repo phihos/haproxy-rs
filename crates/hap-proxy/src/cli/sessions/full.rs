@@ -3,6 +3,19 @@
 
 use super::*;
 
+/// How often the parts of C's stream have run by the time it has come to `stage`
+/// (`passes_*`, the first being the connections it has asked for).
+fn passes(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Cli => "p_con=1 p_stc=2 p_req=2 p_res=2 p_prp=2",
+        Stage::Inspect | Stage::Tarpit => "p_con=0 p_stc=1 p_req=1 p_res=1 p_prp=1",
+        Stage::Queued => "p_con=1 p_stc=1 p_req=1 p_res=1 p_prp=1",
+        Stage::Connecting => "p_con=2 p_stc=1 p_req=1 p_res=1 p_prp=1",
+        Stage::Answering => "p_con=2 p_stc=3 p_req=6 p_res=6 p_prp=6",
+        _ => "p_con=2 p_stc=2 p_req=3 p_res=3 p_prp=3",
+    }
+}
+
 impl Described<'_> {
     /// Something of the stream which C shows the address of.
     fn pointer(&self, which: usize) -> String {
@@ -31,6 +44,13 @@ impl Described<'_> {
             true => "?".to_owned(),
             false => left(end.rto),
         };
+        let buffers = match self.handler {
+            true => String::new(),
+            false => format!(
+                "    iobuf.flags=0x{:08x} .pipe=0 .buf=0@(nil)+0/0\n",
+                end.iobuf
+            ),
+        };
         let _ = write_to(
             out,
             format_args!(
@@ -48,10 +68,7 @@ impl Described<'_> {
                 left(end.wex),
                 read_by,
                 left(end.wto),
-                match self.handler {
-                    true => "",
-                    false => "    iobuf.flags=0x00000000 .pipe=0 .buf=0@(nil)+0/0\n",
-                },
+                buffers,
             ),
         );
         match end.kind {
@@ -102,12 +119,15 @@ impl Described<'_> {
             format_args!(
                 "      h1s={} h1s.flg=0x{flags:x} .req.state={request} .res.state={response}\n       \
                  .meth={method} status={} .sd.flg=0x{:08x} .sd.evts= .sd.kip=0 sd.kop=0 \
-                 .sc.flg=0x{:08x} .sc.app={:#x} .sc.evts=\n",
+                 .sc.flg=0x{:08x} .sc.app={:#x} .sc.evts={}{}",
                 self.pointer(at),
                 if tarpit { 0 } else { view.status.max(0) },
                 end.endpoint,
                 end.flags,
                 self.entry.id(),
+                // The stream has noted that it holds the request back (`tevt` of `tarpit`).
+                if tarpit && !back { "s8" } else { "" },
+                if end.sub == 0 { " .subs=(nil)\n" } else { "\n" },
             ),
         );
         if end.sub != 0 {
@@ -122,19 +142,22 @@ impl Described<'_> {
                 ),
             );
         }
+        // H1C_F_OUT_FULL, and H1C_F_IN_FULL of the side which waits for it.
+        let held = view.client.sub & 2 != 0;
         let connection: u32 = match (back, view.stage) {
-            (true, _) => 0x8000_0000,
-            (false, Stage::Answering) => 0x20000,
+            (true, _) => 0x8000_0000 | if held { 0x4000 } else { 0 },
+            (false, Stage::Answering) => 0x20000 | if held { 0x2 } else { 0 },
             (false, _) => 0,
         };
         let _ = write_to(
             out,
             format_args!(
                 "       h1c={} h1c.flg=0x{connection:x} .sub={} .ibuf=0@(nil)+0/0 \
-                 .obuf=0@(nil)+0/0 .evts= .glitches=0 .task={} .exp=<NEVER>\n",
+                 .obuf=0@(nil)+0/0 .evts= .glitches=0 .task={} .exp={}\n",
                 self.pointer(at + 3),
                 end.sub,
                 self.pointer(at + 2),
+                end.task.map_or_else(|| "<NEVER>".to_owned(), time),
             ),
         );
     }
@@ -238,7 +261,7 @@ impl Described<'_> {
         let raw = view.stage == Stage::Inspect;
         let sent = if raw { 0 } else { held };
         // A buffer which holds nothing has been given back.
-        let used = view.stage == Stage::Cli && !response || held != 0;
+        let used = view.stage == Stage::Cli && !response && self.written == 0 || held != 0;
         let (data, size) = match used {
             true => (self.pointer(17), size),
             false => ("(nil)".to_owned(), 0),
@@ -375,7 +398,7 @@ impl Described<'_> {
             out,
             format_args!(
                 "\n  flags=0x{:x}, conn_retries={}, conn_exp={} conn_et=0x000 srv_conn={}, \
-                 pend_pos={} waiting=0 epoch={}\n  p_con=2 p_stc=2 p_req=3 p_res=3 p_prp=3\n  \
+                 pend_pos={} waiting=0 epoch={}\n  {}\n  \
                  frontend=",
                 view.flags,
                 self.doing.retries,
@@ -386,7 +409,8 @@ impl Described<'_> {
                 match epoch {
                     0 => "0".to_owned(),
                     epoch => format!("{epoch:#x}"),
-                }
+                },
+                passes(view.stage),
             ),
         );
         if let Some(internal) = self.internal() {

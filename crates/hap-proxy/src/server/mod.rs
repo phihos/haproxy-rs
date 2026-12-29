@@ -254,6 +254,8 @@ pub struct Opening {
     error: Option<ErrorCode>,
     /// Why no connection could be begun, for the caller to report.
     pub unmade: Option<ConnectError>,
+    /// The stream in the lists, which is to tell of the connection while it is made.
+    pub listed: Option<Arc<crate::stream::registry::Entry>>,
 }
 
 impl Opening {
@@ -265,6 +267,7 @@ impl Opening {
             made: false,
             error: None,
             unmade: None,
+            listed: None,
         }
     }
 
@@ -393,6 +396,9 @@ pub async fn open(
         match connect(&address, port, options) {
             Ok(connecting) => {
                 opening.made = true;
+                if let Some(entry) = &opening.listed {
+                    entry.doing.lock().server_fd = Some(connecting.descriptor());
+                }
                 if let Ok(local) = connecting.local_address() {
                     record.source_address =
                         Some(local.inet().map_or(LogAddress::Unix, LogAddress::Ip));

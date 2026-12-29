@@ -342,6 +342,10 @@ pub struct Connecting {
 }
 
 impl Connecting {
+    pub fn descriptor(&self) -> RawFd {
+        self.transport.as_raw_fd()
+    }
+
     /// Our end of the connection, which has an address from the start.
     pub fn local_address(&self) -> io::Result<Peer> {
         self.transport.local_address()

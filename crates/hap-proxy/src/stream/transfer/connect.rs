@@ -279,6 +279,9 @@ pub(super) async fn connected<C: Client>(
             }
         };
         (stream.record.source_address, stream.record.server_address) = addresses;
+        if let Upstream::Single(transport, _) = &upstream {
+            stream.server_fd = Some(transport.as_raw_fd());
+        }
         stream.server_established();
         stream.record.reused = true;
         stream.server_conn = Some(server::ServerConn {
@@ -477,6 +480,7 @@ fn new_connection<'a, C: Client>(
             stream.timeouts.client() == Some(Duration::ZERO) && !client.split().0.complete();
         let mut opening = server::Opening::new(tls);
         opening.http = true;
+        opening.listed = stream.listing.as_ref().map(|l| l.entry.clone());
         // What a buffer cannot take is not read, and the close behind it not met.
         let room = shared
             .message_capacity()

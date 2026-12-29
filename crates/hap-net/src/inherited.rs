@@ -90,6 +90,64 @@ pub fn socket_ends(fd: RawFd) -> Option<Ends> {
     Some(Ends { local, peer })
 }
 
+/// What a socket says of its connection at the moment it is asked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Carried {
+    /// The bytes read from it, 0 of a socket which is not of TCP.
+    pub read: u64,
+    /// The bytes written to it, whether they have left or not.
+    pub written: u64,
+    /// It takes no more to write.
+    pub full: bool,
+    /// Milliseconds since data last left.
+    pub sent_ago: u32,
+}
+
+/// [`Carried`] of socket `fd`. `connected` is for one which this process has connected, of which
+/// the kernel counts the SYN. A number which stands for no socket any more gives nothing worse
+/// than zeros or another socket's figures.
+pub fn carried(fd: RawFd, connected: bool) -> Carried {
+    let mut carried = Carried::default();
+    let mut poll = libc::pollfd {
+        fd,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: one `pollfd` which lives through the call, without waiting.
+    carried.full = unsafe { libc::poll(&mut poll, 1, 0) } == 0;
+    // `struct tcp_info`, of which `libc` has only the old part.
+    let mut info = [0u8; 192];
+    let mut len = info.len() as libc::socklen_t;
+    // SAFETY: the system writes at most `len` bytes into `info`.
+    let asked = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            libc::TCP_INFO,
+            info.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if asked != 0 || (len as usize) < 136 {
+        return carried;
+    }
+    let wide = |at: usize| u64::from_ne_bytes(info[at..at + 8].try_into().unwrap_or_default());
+    // `tcpi_last_data_sent`, `tcpi_bytes_acked` and `tcpi_bytes_received`
+    carried.sent_ago = u32::from_ne_bytes(info[44..48].try_into().unwrap_or_default());
+    let queued = |request: libc::Ioctl| {
+        let mut bytes: libc::c_int = 0;
+        // SAFETY: FIONREAD and TIOCOUTQ write one `int`.
+        let asked = unsafe { libc::ioctl(fd, request, &mut bytes) };
+        match asked {
+            0 => u64::try_from(bytes).unwrap_or(0),
+            _ => 0,
+        }
+    };
+    carried.read = wide(128).saturating_sub(queued(libc::FIONREAD));
+    carried.written = (wide(120) + queued(libc::TIOCOUTQ)).saturating_sub(connected.into());
+    carried
+}
+
 /// Hands out the inherited descriptors the configuration names. Create it once,
 /// at startup.
 #[derive(Debug, Default)]

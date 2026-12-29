@@ -66,6 +66,10 @@ pub(super) struct End {
     pub wex: Option<i64>,
     pub rto: Option<i64>,
     pub wto: Option<i64>,
+    /// `IOBUF_FL_*`
+    pub iobuf: u32,
+    /// What is left of the timeout of the multiplexer's own task.
+    pub task: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +94,8 @@ impl Default for End {
             wex: None,
             rto: None,
             wto: None,
+            iobuf: 0,
+            task: None,
         }
     }
 }
@@ -516,6 +522,7 @@ impl Source<'_> {
                 server.kind = Kind::Connection(server_mux);
                 server.endpoint = 0x0040_0041;
                 server.sub = 2;
+                server.task = self.idle(server_limit, begun);
             }
             Stage::Queued => server.flags = 0x1811,
             Stage::Before | Stage::Inspect | Stage::Tarpit => server.state = 0,

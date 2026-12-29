@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::{Arc, Weak};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hap_config::bind::AccessLevel;
 use hap_config::proxy::{Caps, Mode};
@@ -20,6 +21,7 @@ use hap_core::units::{TimeUnit, parse_time};
 use tokio::time::Instant;
 
 mod full;
+mod live;
 mod view;
 
 pub(crate) use view::mux_name;
@@ -183,7 +185,7 @@ fn filter(shared: &Shared, kind: &[u8], value: &[u8]) -> Result<Filter, Reply> {
 
 impl Request {
     fn wants(&self, shared: &Shared, entry: &Arc<Entry>, doing: &Doing) -> bool {
-        if self.min_age != 0 && entry.identity.begun.elapsed().as_secs() < self.min_age {
+        if self.min_age != 0 && seconds_since(entry.identity.begun) < self.min_age {
             return false;
         }
         let identity = &entry.identity;
@@ -221,7 +223,10 @@ fn show(client: &mut Client, args: &Args<'_>) -> Answer {
         .snapshot(client.stream.as_deref())
         .into_iter();
     let mut found = false;
+    // What the parts before have written (the asking stream's `out=`).
+    let mut written = 0;
     Ok(Reply::Dump(Dump::new(move |out| {
+        let start = out.len();
         let room = out.len() + shared.global.tune.bufsize as usize;
         while out.len() < room {
             let Some(listed) = listed.next() else {
@@ -230,11 +235,12 @@ fn show(client: &mut Client, args: &Args<'_>) -> Answer {
                 }
                 return false;
             };
-            found |= dump(&shared, &request, &listed, out);
+            found |= dump(&shared, &request, &listed, out, written);
             if found && matches!(request.which, Which::One(_)) {
                 return false;
             }
         }
+        written += (out.len() - start) as u64;
         true
     })))
 }
@@ -271,7 +277,13 @@ pub(crate) fn of_thread(shared: &Shared, stream: usize, prefix: &str) -> Option<
 }
 
 /// Appends a stream which is still there and asked for.
-fn dump(shared: &Shared, request: &Request, listed: &Weak<Entry>, out: &mut Vec<u8>) -> bool {
+fn dump(
+    shared: &Shared,
+    request: &Request,
+    listed: &Weak<Entry>,
+    out: &mut Vec<u8>,
+    written: u64,
+) -> bool {
     let Some(entry) = listed.upgrade() else {
         return false;
     };
@@ -279,7 +291,8 @@ fn dump(shared: &Shared, request: &Request, listed: &Weak<Entry>, out: &mut Vec<
     if !request.wants(shared, &entry, &doing) {
         return false;
     }
-    let described = Described::new(shared, &entry, &doing, request);
+    let mut described = Described::new(shared, &entry, &doing, request);
+    described.written = written;
     match request.which {
         Which::Lines => described.line(out),
         Which::All | Which::One(_) => described.full(out),
@@ -296,6 +309,8 @@ struct Described<'a> {
     anon_key: u32,
     /// The stream is described by a dump of its thread.
     handler: bool,
+    /// The bytes of the dump which have left.
+    written: u64,
 }
 
 impl<'a> Described<'a> {
@@ -307,6 +322,7 @@ impl<'a> Described<'a> {
             uri: request.uri,
             anon_key: request.anon_key,
             handler: false,
+            written: 0,
         }
     }
 
@@ -428,7 +444,7 @@ impl<'a> Described<'a> {
     }
 
     fn age(&self) -> String {
-        let seconds = self.entry.identity.begun.elapsed().as_secs();
+        let seconds = seconds_since(self.entry.identity.begun);
         human_time(i32::try_from(seconds).unwrap_or(i32::MAX), 1)
     }
 
@@ -449,7 +465,7 @@ impl<'a> Described<'a> {
             .doing
             .backend
             .map_or(frontend, |at| &self.shared.proxies[at]);
-        Source {
+        let mut view = Source {
             identity,
             doing: self.doing,
             frontend,
@@ -457,7 +473,9 @@ impl<'a> Described<'a> {
             cli_timeout: self.shared.global.stats.client_timeout_ms,
             now: Instant::now(),
         }
-        .view()
+        .view();
+        self.from_sockets(&mut view);
+        view
     }
 
     /// The bytes which wait in a channel, as `ci_data()` counts them: all of
@@ -546,6 +564,14 @@ impl<'a> Described<'a> {
         }
         out.push(b'\n');
     }
+}
+
+/// C takes whole seconds of its clock off whole seconds.
+fn seconds_since(begun: Instant) -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.unwrap_or_default();
+    let then = now.saturating_sub(begun.elapsed());
+    now.as_secs().saturating_sub(then.as_secs())
 }
 
 fn write_to(out: &mut Vec<u8>, text: std::fmt::Arguments<'_>) -> std::fmt::Result {

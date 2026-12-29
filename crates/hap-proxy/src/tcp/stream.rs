@@ -676,6 +676,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         }
         let mut lease = Lease::new(shared, place, key, private);
         let mut opening = server::Opening::new(tls);
+        opening.listed = stream.listing.as_ref().map(|l| l.entry.clone());
         let opened = if !allowed {
             Err(server::Failure::Refused)
         } else {
