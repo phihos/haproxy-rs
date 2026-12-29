@@ -1,0 +1,18 @@
+title = "Filters: how often C passes on, room of removed headers, SPOE under load"
+status = "ready"
+priority = 11
+depends_on = ["filters-tail"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/fcgi/", "crates/hap-http/src/message/"]
+subsystems = []
+upstream = ["include/haproxy/sc_strm.h 383-392: sc_sync_send()", "src/stream.c 2639, 2749", "src/htx.c 410: htx_remove_blk()", "include/haproxy/channel.h 430: channel_htx_may_recv()"]
+vtc = []
+details = """
+Left by filters-tail; random_filters.py of compare-filters (seed/case; `--one N` shows one side in full). None of it changes what client or server get, except the size of FastCGI records.
+1. The rounds of `forward` (51234000/15, 62626100/45, 62626200/45, 77100003/22, 45, 49): one run of process_stream sends at most twice and wakes itself the third time, so C has rounds of `forward=0` more (filters/sends.rs). Extra `payload res` calls with pieces 20 ms apart (51737/98, 424242/40).
+2. 62626200/51, 84300/72: 15357 bytes logged in C, 15365 in ours: C keeps the 8 bytes of a removed header's block (`htx_remove_blk`). Count them in hap-http's message, if it costs a request without filters nothing. 424242/62, 20262028/40, 77100003/261 (first chunk of a `set` body 3F69 in C, 3F6B in ours) may be the same.
+3. FastCGI records of a long body (random_cases.py of compare-fastcgi): 40720000/15 16215+4801 in C, 15191+5825 in ours; 71557000/9. Filling the buffer to its end repaired both and made 7 of 120 cases of another seed differ (91177003/15 wants 15150 first), so C keeps tune.maxrewrite free in some cases only: find what decides (is the head still in the buffer? has the connection been made?). STDIN with a filter: one record of 6 where C has two of 3.
+4. SPOE (compare-spoe): `back-filter` server `smax` 2, C 1; `noread` in some runs; `pool-max-conn 1` under load.
+5. `msg:may_recv()` at the first call for a response whose head is still in the buffer: true in ours, false in C.
+6. Not compared: held bytes on HTTP/3, latency of a filtered POST of 60 kB. `upload-big` of h2backend.py (last frames 14275+5565 in C, 15344+4496 in ours); a client which does not read over HTTP/1: C takes 5.8 MB from the server, ours 4.7 to 5.1.
+Finish this area: no further item is planned for it.
+"""
