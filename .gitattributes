@@ -1,0 +1,2 @@
+# Notes are added by every branch, mostly at the same place: keep both sides.
+.claude/skills/*/SKILL.md merge=union
