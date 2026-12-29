@@ -649,10 +649,10 @@ impl State {
             End::Again(wake) => Outcome::Again(wake),
             End::Failed(outcome) => outcome,
         };
-        if !matches!(outcome, Outcome::Done { .. } | Outcome::Again(_)) {
-            if let Some(kept) = &mut context.kept {
-                kept.returned = None;
-            }
+        if !matches!(outcome, Outcome::Done { .. } | Outcome::Again(_))
+            && let Some(kept) = &mut context.kept
+        {
+            kept.returned = None;
         }
         outcome
     }
