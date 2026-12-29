@@ -1,0 +1,17 @@
+title = "Large bodies over HTTP/2: twice C's CPU in both directions"
+status = "ready"
+priority = 6
+depends_on = ["h2-frames"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/h2/", "crates/hap-http/src/message/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_frt_transfer_data(), h2_rcv_buf(), h2s_make_data(), h2_process_mux()", "src/dynbuf.c", "src/htx.c: htx_xfer()"]
+vtc = []
+details = """
+Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure. Measured on 29 December, quick builds, one thread, medians:
+- 1 MB from an HTTP/2 server to HTTP/1 clients (`h2dl_cpu.py 5`): C 0.64 ms, main 1.36, with h2-frames 1.22; 1.08 GB/s and 0.70.
+- 1 GB uploaded by HTTP/2 clients to an HTTP/1 server (`upload_cpu.py`): C 1.13 s, of it 0.20 in user space; ours 2.1 and 0.7.
+1. Say first where it goes: user and system time apart, copies per byte (C moves a buffer without a copy where a DATA frame fills it: `h2_rcv_buf`, `htx_xfer`, `b_xfer`), system calls per MB (`strace -c`), their sizes, page faults (are buffers given back to the kernel and faulted in again?), wakes per MB. Also downloads to HTTP/2 clients, TLS, and HTTP/1 on both sides as the base of comparison.
+2. Then the largest first. The system time is twice C's: fewer and larger writes, `writev` over frames in place of copying into one buffer, memory which stays mapped, window updates which go with other output.
+3. Frame sizes and the order of frames stay C's (h2frames.py cases_h2_random.py, two unused seeds; cases_h2_gone.py; cases_h2_services.py).
+Small requests must not pay: `icount.py keep`, `h2`, `h2up`, saturate.py. h2bload.py and h2download_load.py: every body right, memory flat with slow readers.
+"""

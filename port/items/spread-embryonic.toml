@@ -1,0 +1,11 @@
+title = "Soft stop with close-spread-time: connections which have sent nothing or half a head"
+status = "ready"
+priority = 10
+depends_on = ["idle-memory"]
+touches = ["crates/hap-proxy/src/session/"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_refresh_timeout(), h1_timeout_task()"]
+vtc = []
+details = """
+Found by idle-memory, on main too: with `close-spread-time 3s` and a soft stop (`nbthread 4`, 200 connections of each kind) C closes connections which have sent nothing or half a head within the window, as an embryonic front connection counts as idle; ours closes only those which wait after a request. Compare first what each kind is sent and what is logged (408, `CR`, counters), with `grace`, `timeout http-request`, TLS, `option dontlognull` and HTTP/2, then change it. softstop_clients.py.
+"""
