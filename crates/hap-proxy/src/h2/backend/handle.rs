@@ -590,8 +590,9 @@ impl Handle {
         if moved != 0 {
             conn.regrant(sid);
         }
-        // What was taken makes room for the frames which waited.
-        if moved != 0 || heads {
+        // What was taken makes room for a frame which waits for it. C wakes
+        // its connection for no other (`H2_CF_DEM_SFULL`).
+        if (moved != 0 || heads) && conn.held_up {
             conn.wake.notify_one();
         }
         // The end of the stream is looked at like what came before it.
@@ -831,7 +832,11 @@ impl Drop for Handle {
             conn.attached = conn.attached.saturating_sub(1);
             conn.ping.stale = true;
             conn.wake_sender();
-            conn.wake.notify_one();
+            // Among other streams the connection has something to do only
+            // with what was just queued, or a frame which waited for this one.
+            if conn.attached == 0 || !conn.out.is_empty() || conn.held_up {
+                conn.wake.notify_one();
+            }
         }
         task::flush_counts(self.server.shared(), &self.link);
         self.server.detached(self.thread);

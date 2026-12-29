@@ -579,6 +579,7 @@ async fn run(
             conn.discard_output();
             let running = conn.phase < Phase::Error;
             demux.run(conn, &parsing, closed, &mut events);
+            conn.held_up = demux.held_up;
             reads.looked_at(demux.in_progress());
             if closed && running && !demux.held_up {
                 conn.note_end(demux.in_progress());

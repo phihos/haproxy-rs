@@ -170,7 +170,9 @@ impl Decoder {
             used: 0,
             size: scratch_size,
         };
-        let mut list = Vec::new();
+        // A field takes a byte at least. Room for those of a usual request at
+        // once, instead of growing by doubling.
+        let mut list = Vec::with_capacity(block.len().min(list_size).min(24));
         while let Some(&first) = input.0.first() {
             let mut index_it = false;
             let (name, value) = match first {

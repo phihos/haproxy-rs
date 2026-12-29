@@ -369,6 +369,9 @@ pub struct Conn {
     tail: usize,
     /// Request data held for the streams.
     pub held: usize,
+    /// The demultiplexer of a connection to a server has left a frame until a
+    /// stream has taken what it holds (`Demux::held_up`).
+    pub held_up: bool,
     /// The client changed the table size: say once that ours is 0.
     pub table_size_update: bool,
     pub table_size_said: bool,
@@ -450,6 +453,7 @@ impl Conn {
             writing: 0,
             tail: 0,
             held: 0,
+            held_up: false,
             table_size_update: false,
             table_size_said: false,
             peer_connect: false,

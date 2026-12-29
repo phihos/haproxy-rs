@@ -332,6 +332,7 @@ fn add_request(
     relaxed: bool,
     checks: &mut Checks<'_>,
 ) -> Result<Received, Refused> {
+    out.expect_blocks(list.len() + 4);
     let relaxed_path = relaxed && checks.options.accept.allows(Violations::URL_FRAGMENT);
     let mut received = Received::default();
     let mut phdr = Pseudos::default();
@@ -510,6 +511,7 @@ fn add_response(
     upgrade: Option<&[u8]>,
     checks: &mut Checks<'_>,
 ) -> Result<Received, Refused> {
+    out.expect_blocks(list.len() + 4);
     let mut phdr = Pseudos::default();
     let mut status = None;
     let mut line_flags = 0;
