@@ -153,12 +153,15 @@ fn dump(out: &mut String, shared: &Shared, index: usize, mine: bool, since: Opti
             "             exec_ctx: act kwl starting with 'lua.{name}'"
         );
     }
-    // Where C's list of the command was registered, which is only known
-    // here of the list `debug.c` has.
-    match slot.command.load(Ordering::Relaxed) {
+    // Where C's list of the command was registered.
+    match usize::from(slot.command.load(Ordering::Relaxed)) {
         0 => {}
         1 => out.push_str("             exec_ctx: applet '<CLI>'\n"),
-        _ => out.push_str("             exec_ctx: ctx registered at debug.c:3316\n"),
+        code => {
+            if let Some((place, _)) = crate::cli::registered::REGISTERED.get(code - 2) {
+                let _ = writeln!(out, "             exec_ctx: ctx registered at {place}");
+            }
+        }
     }
     let stream = slot.stream.load(Ordering::Relaxed);
     let stream = (stream != 0)

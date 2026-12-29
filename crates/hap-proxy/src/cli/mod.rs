@@ -27,6 +27,7 @@ mod patterns;
 mod peers;
 pub(crate) mod persistence;
 pub(crate) mod proxies;
+pub(crate) mod registered;
 mod resolvers;
 pub(crate) mod servers;
 pub(crate) mod sessions;

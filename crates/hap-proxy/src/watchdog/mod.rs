@@ -454,9 +454,12 @@ pub(crate) struct Command(());
 impl Command {
     /// For the command of `words`.
     pub(crate) fn new(words: &[&str]) -> Command {
-        // `debug.c`'s `cli_kws`.
-        let debug = matches!(words, ["debug", ..] | ["show", "dev" | "libs" | "threads"]);
-        own(|slot| slot.command.store(1 + u8::from(debug), Ordering::Relaxed));
+        // 1 for one of no list which is known, else two more than the list's
+        // place in the table.
+        let code = crate::cli::registered::list_of(words)
+            .and_then(|at| u8::try_from(at + 2).ok())
+            .unwrap_or(1);
+        own(|slot| slot.command.store(code, Ordering::Relaxed));
         Command(())
     }
 }
