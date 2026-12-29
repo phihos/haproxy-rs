@@ -74,8 +74,17 @@ impl Emitter<'_> {
     /// the distance tables.
     #[inline]
     pub(super) fn reference(&mut self, (len_bits, len_code): (u32, u32), dist: u32) {
-        self.w.put(len_code, len_bits);
-        self.w.put(dist >> 5, dist & 0x1f);
+        let (dist_bits, dist_code) = (dist & 0x1f, dist >> 5);
+        // together where the writer takes them as one
+        if len_bits + dist_bits <= 32 {
+            self.w.put(
+                len_code | (u64::from(dist_code) << len_bits) as u32,
+                len_bits + dist_bits,
+            );
+        } else {
+            self.w.put(len_code, len_bits);
+            self.w.put(dist_code, dist_bits);
+        }
     }
 
     #[inline]
@@ -99,7 +108,12 @@ impl Emitter<'_> {
             Tree::Fixed => self.w.put(2 + u32::from(last), 3),
             Tree::Text => {
                 self.w.put(4 + u32::from(last), 3);
-                for &byte in &TEXT_HDR {
+                // four at a time, which the writer takes as one
+                let (words, rest) = TEXT_HDR.as_chunks::<4>();
+                for &word in words {
+                    self.w.put(u32::from_le_bytes(word), 32);
+                }
+                for &byte in rest {
                     self.w.put(u32::from(byte), 8);
                 }
                 // the whole round trip is charged when the block is opened
