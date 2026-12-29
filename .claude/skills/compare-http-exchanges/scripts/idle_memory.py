@@ -6,7 +6,7 @@
 h1, h2 (`proto h2`), tls1, tls2 (ALPN): each client sends one request, reads the answer and stays. `active`: HTTP/1
 clients whose request reaches a server which never answers, so that every stream and server connection is held.
 `connect`: the request waits for its server connection, whose SYN is never answered.
-`h1-new`: connections which have sent nothing; `h1-part`: a part of a request. One process for each kind, one thread. Memory is stable to about 0.1 kB
+`h1-new`: connections which have sent nothing; `h1-part`: a part of a request; `h1-100`: after a hundred requests. One process for each kind, one thread. Memory is stable to about 0.1 kB
 at 2000 connections; run reference and ours side by side.
 `MASSIF=FILE` runs the proxy under massif, which writes FILE as the proxy is ended (use one kind and 500 connections);
 `massif_peak.py FILE` then says who holds what. The figure printed is valgrind's and tells nothing.
@@ -77,11 +77,13 @@ def connect(kind, port):
         while b"y" * 100 not in got:
             got += s.recv(65536) or sys.exit("closed: %r" % got)
     else:
-        s.sendall(REQUEST)
-        if kind not in ("active", "connect"):
-            got = b""
-            while b"y" * 100 not in got:
-                got += s.recv(65536) or sys.exit("closed: %r" % got)
+        # `h1-100`: idle after a hundred requests.
+        for _ in range(100 if kind == "h1-100" else 1):
+            s.sendall(REQUEST)
+            if kind not in ("active", "connect"):
+                got = b""
+                while b"y" * 100 not in got:
+                    got += s.recv(65536) or sys.exit("closed: %r" % got)
     return s
 
 

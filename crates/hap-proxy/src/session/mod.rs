@@ -44,8 +44,10 @@ use hap_stick::Event;
 
 pub(crate) mod listed;
 pub(crate) mod recycled;
+mod wait;
 use listed::{Noted, Stands};
 use recycled::recycled;
+use wait::Waited;
 
 /// In place of the socket of a session which no listener accepted: that of a
 /// stream of the proxy's own client.
@@ -380,33 +382,24 @@ fn read_request<'a>(
     stopped: bool,
 ) -> impl Future<Output = Request> + 'a {
     async move {
+        // Nothing is kept here which the proxy can be asked for again: every waiting connection holds
+        // this future.
         let frontend = session.frontend;
-        let timeouts = shared.proxies[frontend].timeouts;
-        let client = millis(timeouts.client);
-        let request = millis(timeouts.http_request);
-        let keep_alive = millis(timeouts.http_keep_alive);
+        let proxy = &shared.proxies[frontend];
+        let request = || millis(proxy.timeouts.http_request);
         let after = |limit: Option<Duration>| limit.map(|l| crate::clock::now() + l);
 
         let mut waiting = !first && front.reader.buffer.is_empty();
         // `timeout http-request` starts anew with the first byte of a request.
         let mut begun = !front.reader.buffer.is_empty();
         let mut deadline = after(if waiting {
-            keep_alive.or(request)
+            millis(proxy.timeouts.http_keep_alive).or_else(request)
         } else {
-            request
+            request()
         });
-        let ignores_probes = shared.proxies[frontend]
-            .options
-            .on
-            .contains(Flags::HTTP_IGNORE_PROBES);
-        let closes_idle = !shared.proxies[frontend]
-            .options
-            .on
-            .contains(Flags::IDLE_CLOSE_ON_RESPONSE);
         if shared.logs.trace.on(h1t::SOURCE) && front.reader.trace.is_none() {
             front.traced(traced_client(shared, session));
         }
-        let mut state = shared.state.subscribe();
         // When a soft stop wants this idle connection gone, and whether that has
         // been decided. C wakes once those which are idle as it stops: one which
         // becomes idle later is kept as any other (`h1_process`).
@@ -514,7 +507,8 @@ fn read_request<'a>(
             // A soft stop closes connections that wait for a next request, unless
             // `option idle-close-on-response` leaves that to the next response.
             // With `close-spread-time` it takes them one by one.
-            state.borrow_and_update();
+            let closes_idle = !proxy.options.on.contains(Flags::IDLE_CLOSE_ON_RESPONSE);
+            let changes = (waiting && closes_idle).then(|| wait::changes(shared));
             if waiting && closes_idle && !looked && shared.stopping() {
                 looked = true;
                 // With `grace` no proxy is stopped as C looks, so nothing goes.
@@ -533,7 +527,7 @@ fn read_request<'a>(
             let inactivity = if waiting && deadline.is_some() {
                 None
             } else {
-                client
+                millis(proxy.timeouts.client)
             };
             // The stream's deadline ends the wait in silence where it comes before
             // the mux's own; both armed at the same moment, the mux's is first.
@@ -564,34 +558,30 @@ fn read_request<'a>(
             let silent = give_up.into_iter().chain(leave_by).min();
             let silent = silent.filter(|&at| own.is_none_or(|own| at <= own));
             let until = silent.or(own);
+            let silent = silent.is_some();
             if held == 0
                 && let Some(side) = &front.reader.trace
             {
                 side.awaits();
             }
-            let read = tokio::select! {
-                read = front.reader.fill_before(None, until) => match read {
-                    Err(ReadError::TimedOut) if silent.is_some() => return Request::Gone,
-                    read => read,
-                },
-                changed = state.changed(), if waiting && closes_idle => {
-                    if changed.is_ok() {
-                        continue;
-                    }
-                    return Request::Gone;
-                }
+            let read = match wait::wait(&mut front.reader, until, changes).await {
+                Waited::Read(Err(ReadError::TimedOut)) if silent => return Request::Gone,
+                Waited::Read(read) => read,
+                Waited::Changed => continue,
             };
             let nothing = front.reader.buffer.is_empty();
             match read {
                 Ok(_) => {
                     if !std::mem::replace(&mut begun, true) {
                         waiting = false;
-                        deadline = after(request);
+                        deadline = after(request());
                     }
                 }
                 // `option http-ignore-probes` says nothing of a connection which
                 // sent nothing (`h1_handle_req_tout`).
-                Err(_) if nothing && ignores_probes => return Request::Gone,
+                Err(_) if nothing && proxy.options.on.contains(Flags::HTTP_IGNORE_PROBES) => {
+                    return Request::Gone;
+                }
                 Err(ReadError::TimedOut) if waiting && nothing => return Request::Gone,
                 Err(ReadError::TimedOut) => {
                     return Request::Refused {

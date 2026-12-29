@@ -5,7 +5,7 @@ use crate::h1::{Glitched, spare};
 use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::{Pin, pin};
-use std::task::{Poll, ready};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -191,8 +191,16 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// [`Reader::fill`] for who only takes what is there, without waiting: no
     /// turn of others comes first.
     pub async fn fill_now(&mut self) -> Result<usize, ReadError> {
+        poll_fn(|context| self.poll_fill_now(context)).await
+    }
+
+    /// [`Reader::fill_now`] for a future written by hand.
+    pub(crate) fn poll_fill_now(
+        &mut self,
+        context: &mut Context<'_>,
+    ) -> Poll<Result<usize, ReadError>> {
         if self.glitched == Glitched::Fails {
-            return Err(ReadError::Failed);
+            return Poll::Ready(Err(ReadError::Failed));
         }
         let room = if self.asked {
             self.most
@@ -205,11 +213,17 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         if room == 0 {
             // The parser refuses a full buffer it cannot use; wait for ever
             // rather than spin.
-            std::future::pending::<()>().await;
+            return Poll::Pending;
         }
         let rest = self.buffer.len();
-        let read = read_lent(&mut self.io, &mut self.buffer, room, self.capacity).await;
-        match read {
+        let read = ready!(poll_read_lent(
+            context,
+            &mut self.io,
+            &mut self.buffer,
+            room,
+            self.capacity
+        ));
+        Poll::Ready(match read {
             Ok(0) => {
                 self.ended = true;
                 if let Some(side) = &self.trace {
@@ -233,7 +247,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                 }
                 Err(ReadError::Failed)
             }
-        }
+        })
     }
 
     /// [`Reader::fill`] with a limit of inactivity and a deadline.
@@ -262,31 +276,38 @@ pub(crate) async fn read_lent<R: AsyncRead + Unpin>(
     room: usize,
     size: usize,
 ) -> io::Result<usize> {
-    poll_fn(|context| {
-        if buffer.capacity() == 0 {
-            // A read of nothing says whether there may be something to read
-            // (`Transport`): a look which finds nothing gets no buffer out.
-            let mut none = ReadBuf::new(&mut []);
-            if let Err(error) = ready!(Pin::new(&mut *io).poll_read(context, &mut none)) {
-                return Poll::Ready(Err(error));
-            }
-            *buffer = spare::take(spare::Use::Read);
+    poll_fn(|context| poll_read_lent(context, io, buffer, room, size)).await
+}
+
+fn poll_read_lent<R: AsyncRead + Unpin>(
+    context: &mut Context<'_>,
+    io: &mut R,
+    buffer: &mut Vec<u8>,
+    room: usize,
+    size: usize,
+) -> Poll<io::Result<usize>> {
+    if buffer.capacity() == 0 {
+        // A read of nothing says whether there may be something to read
+        // (`Transport`): a look which finds nothing gets no buffer out.
+        let mut none = ReadBuf::new(&mut []);
+        if let Err(error) = ready!(Pin::new(&mut *io).poll_read(context, &mut none)) {
+            return Poll::Ready(Err(error));
         }
-        if buffer.is_empty() && buffer.capacity() < room {
-            // One size for the buffers of HTTP/1 and of HTTP/2, whose frames
-            // add a few bytes.
-            let size = size.max(room).saturating_add(16).next_multiple_of(64);
-            *buffer = Vec::with_capacity(size);
-        }
-        buffer.reserve(room.min(size));
-        let mut limited = (&mut *io).take(room as u64);
-        let read = pin!(limited.read_buf(&mut *buffer)).poll(context);
-        if read.is_pending() {
-            release(buffer);
-        }
-        read
-    })
-    .await
+        *buffer = spare::take(spare::Use::Read);
+    }
+    if buffer.is_empty() && buffer.capacity() < room {
+        // One size for the buffers of HTTP/1 and of HTTP/2, whose frames
+        // add a few bytes.
+        let size = size.max(room).saturating_add(16).next_multiple_of(64);
+        *buffer = Vec::with_capacity(size);
+    }
+    buffer.reserve(room.min(size));
+    let mut limited = (&mut *io).take(room as u64);
+    let read = pin!(limited.read_buf(&mut *buffer)).poll(context);
+    if read.is_pending() {
+        release(buffer);
+    }
+    read
 }
 
 /// Gives an empty buffer to the next who reads.
@@ -338,7 +359,7 @@ pub async fn write_all<W: AsyncWrite + Unpin>(
 
 #[cfg(test)]
 mod tests {
-    use std::task::{Context, Poll, Waker};
+    use std::task::Waker;
 
     use super::*;
 
