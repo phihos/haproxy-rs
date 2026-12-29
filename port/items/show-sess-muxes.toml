@@ -1,5 +1,5 @@
 title = "show sess all and show fd: the lines of HTTP/2, QUIC and FastCGI"
-status = "ready"
+status = "active"
 priority = 11
 depends_on = ["show-sess-streams", "h2-server-wakes"]
 touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/quic/"]
