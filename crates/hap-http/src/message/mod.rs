@@ -13,8 +13,8 @@ pub use headers::{HeaderPos, NameMatch};
 pub use text::Text;
 
 use crate::method::Method;
-use smallvec::SmallVec;
 use crate::uri;
+use smallvec::SmallVec;
 use store::Store;
 
 /// Metadata every block costs on top of its payload.
@@ -175,6 +175,13 @@ impl Message {
             eom: false,
             grown: 0,
         }
+    }
+
+    /// Makes it what [`Message::new`] gives, without giving up what it has allocated.
+    pub fn renew(&mut self, capacity: usize) {
+        self.store.reset(capacity);
+        self.eom = false;
+        self.grown = 0;
     }
 
     pub fn is_empty(&self) -> bool {

@@ -49,6 +49,16 @@ impl Store {
         }
     }
 
+    /// Empty again, with `size` bytes of room and the table's allocation kept.
+    pub fn reset(&mut self, size: usize) {
+        let mut slots = std::mem::take(&mut self.slots);
+        slots.clear();
+        *self = Store {
+            slots,
+            ..Store::new(size)
+        };
+    }
+
     pub fn capacity(&self) -> usize {
         self.size as usize
     }

@@ -195,7 +195,10 @@ fn the_body_is_taken_from_behind_the_head() {
     assert!(message.push(Block::EndOfTrailers).is_ok());
     message.set_eom();
     let taken = message.take_body();
-    assert_eq!(&taken[..], [Block::Data(b"abc".to_vec()), Block::EndOfTrailers]);
+    assert_eq!(
+        &taken[..],
+        [Block::Data(b"abc".to_vec()), Block::EndOfTrailers]
+    );
     assert!(!message.eom());
     assert_eq!(message.blocks().count(), 1);
     assert!(message.take_body().is_empty());

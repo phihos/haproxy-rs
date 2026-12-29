@@ -459,6 +459,14 @@ async fn forward_body(
                         while body.pop_front().is_some() {}
                     }
                 }
+                // What has been written out is the room for what is read next, not allocated again.
+                if let Some(mut sent) = given.take()
+                    && sent.is_empty()
+                    && message.is_empty()
+                {
+                    sent.renew(message.capacity());
+                    message = sent;
+                }
                 if !again {
                     break;
                 }
