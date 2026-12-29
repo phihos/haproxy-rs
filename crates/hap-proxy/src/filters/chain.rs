@@ -825,7 +825,9 @@ impl Chain {
         let gone = if failed.is_some() {
             0
         } else {
-            body.forward(upto, &mut out).map_err(|_| Failed::Error)?
+            let waiting = self.state.borrow().flows[side].sends.waiting();
+            body.forward(upto, waiting, &mut out)
+                .map_err(|_| Failed::Error)?
         };
         for passed in &mut passed {
             *passed = passed.saturating_sub(gone);

@@ -19,6 +19,18 @@ impl Sends {
         self.left.is_some()
     }
 
+    /// The bytes of the body which wait.
+    pub fn waiting(&self) -> usize {
+        self.left.as_ref().map_or(0, |left| {
+            left.blocks()
+                .map(|block| match block {
+                    Block::Data(data) => data.len(),
+                    _ => 0,
+                })
+                .sum()
+        })
+    }
+
     /// Takes what the filters have passed on and gives what is to be written now. True if they are to be
     /// called again, because something is or will be written. With `last` nothing is kept back.
     pub fn pace(&mut self, mut passed: Message, last: bool) -> (Message, bool) {
