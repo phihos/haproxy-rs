@@ -1,5 +1,5 @@
 title = "Bodies through filters: bwlim at 1.9 times C's CPU, compression at 1.25; the last differences in rounds and room"
-status = "active"
+status = "done"
 priority = 6
 depends_on = ["filtered-cost", "request-state"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/fcgi/", "crates/hap-core/src/slz/", "crates/hap-http/src/message/"]

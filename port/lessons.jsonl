@@ -271,3 +271,4 @@
 {"item": "request-state", "refusals": {}, "lesson": "A combinator which takes a future by value holds it twice: look for async functions with a future among their arguments (typesize.py) before boxing states."}
 {"item": "filtered-cost", "refusals": {}, "lesson": "Count each kind of filter against C first: allocation, collection and one clock read made up most of a Lua filter's cost, not the script."}
 {"item": "show-sess-streams", "refusals": {}, "lesson": "Ask the socket when the dump is made (TCP_INFO, TIOCOUTQ) instead of counting on the way: counters nobody reads cost every request."}
+{"item": "filtered-bodies", "refusals": {}, "lesson": "Look at who asks before at what is done: the list of filters was made anew twenty times a request, and futures were boxed for filters which never wait."}
