@@ -21,6 +21,9 @@ pub(crate) mod event {
     pub const HANDSHAKE: u64 = 1 << 9;
     pub const SWITCHCTX: u64 = 1 << 12;
     pub const CHOOSE_SNI: u64 = 1 << 13;
+    pub const SIGALG_EXT: u64 = 1 << 14;
+    pub const CIPHERS_EXT: u64 = 1 << 15;
+    pub const CURVES_EXT: u64 = 1 << 16;
 }
 
 /// C's connection flags while a handshake runs, which no other state here
@@ -37,6 +40,8 @@ pub(crate) enum Detail<'a> {
     Session(&'a Session<'a>),
     /// The name of the extension.
     Name(&'a [u8]),
+    /// What a list of the ClientHello names.
+    Value(&'a str),
     /// The name looked for and the file of the certificate taken.
     Search(&'a [u8], Option<&'a [u8]>),
 }
@@ -165,6 +170,9 @@ fn detail(line: &mut Vec<u8>, detail: Detail<'_>) {
             }
         }
         Detail::Name(name) => quoted(line, b" : servername=\"", name),
+        Detail::Value(value) => {
+            let _ = write!(line, " value={value}");
+        }
         Detail::Search(name, file) => {
             quoted(line, b" : servername=\"", name);
             if let Some(file) = file {

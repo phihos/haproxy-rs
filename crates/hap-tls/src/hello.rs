@@ -131,7 +131,7 @@ pub fn asks_status(hello: &[u8]) -> bool {
 }
 
 /// The content of the extension `kind` of a ClientHello.
-fn client_extension(hello: &[u8], kind: u16) -> Option<&[u8]> {
+pub fn client_extension(hello: &[u8], kind: u16) -> Option<&[u8]> {
     let mut rest = hello.get(38..)?;
     let mut skip = |width: usize| -> Option<()> {
         let length = rest.get(..width)?;

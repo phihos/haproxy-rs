@@ -526,6 +526,11 @@ pub async fn accept(
             let name = hello.server_name().map(str::as_bytes);
             if traced {
                 extension(shared, during, name);
+                let tls = &shared.proxies[session.frontend].binds[bind].tls;
+                // C gives up before it looks further.
+                if name.is_some() || !tls.strict_sni || tls.generate_certificates {
+                    super::hello_trace::lists(shared, during, received);
+                }
             }
             match server.choose_received(hello, name, received) {
                 Ok(found) => {

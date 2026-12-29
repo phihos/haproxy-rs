@@ -167,6 +167,12 @@ impl Tracer {
         self.on.load(Ordering::Relaxed) & 1 << source != 0
     }
 
+    /// The verbosity of `source`, for a line which below one is not written at
+    /// all.
+    pub fn verbosity(&self, source: usize) -> usize {
+        self.traces.lock().settings[source].verbosity
+    }
+
     /// Whether any of the sources whose bits are in `mask` may.
     #[inline]
     pub fn any(&self, mask: u32) -> bool {

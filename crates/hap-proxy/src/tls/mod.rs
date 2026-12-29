@@ -7,6 +7,7 @@
 
 mod build;
 mod handshake;
+mod hello_trace;
 
 use std::collections::HashMap;
 use std::sync::Arc;
