@@ -217,11 +217,14 @@ pub(super) async fn body<'a, C: Client>(
         {
             // What has been forwarded no longer counts against `tune.maxrewrite`, so that much more of what has
             // arrived goes in before they are asked (`channel_recv_limit`).
-            // C fills what the message leaves of its buffer (`channel_recv_max`).
+            // C fills what the message leaves of its buffer (`channel_recv_max`), less what is left of
+            // `tune.maxrewrite` once what waits to be written is counted against it.
+            let used = stream.request.used();
+            let reserve = (stream.shared.global.tune.max_rewrite.max(0) as usize).saturating_sub(used);
             let free = stream
                 .shared
                 .message_capacity()
-                .saturating_sub(stream.request.used() + filters.held(Direction::Request));
+                .saturating_sub(used + reserve + filters.held(Direction::Request));
             let mut more = Message::new(free);
             // A socket which was read in full says that there is more only once the poller has been asked.
             if !client.split().0.complete() {

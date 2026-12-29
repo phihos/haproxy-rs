@@ -403,7 +403,6 @@ impl Txn for StreamHost<'_> {
     }
 
     fn message_state(&mut self, response: bool, own: bool) -> MessageState {
-        let size = self.target.shared().global.tune.bufsize as usize;
         let capacity = self.target.shared().message_capacity();
         let message = self.target.message_mut(direction(response));
         let (used, eom, taken) = (htx_data(message), message.eom(), message.used());
@@ -434,6 +433,12 @@ impl Txn for StreamHost<'_> {
             None => (true, eom || in_body, used),
         };
         let room = capacity.saturating_sub(taken.max(held));
+        // C wants more than `tune.maxrewrite` of HTX's free data space, which is short of the room by the
+        // entry of the data and the one kept for another block.
+        let rewrite = self.target.shared().global.tune.max_rewrite.max(0) as usize;
+        // The head is still in the buffer at the first call.
+        let head = if running && view.payload { view.headers } else { 0 };
+        let may_recv = room.saturating_sub(head) > rewrite + 2 * hap_http::message::BLOCK_OVERHEAD;
         MessageState {
             in_body,
             input: window.len,
@@ -441,7 +446,7 @@ impl Txn for StreamHost<'_> {
             visible,
             ended,
             closed: view.closed,
-            may_recv: held < size,
+            may_recv,
             full: room == 0,
             output_closed: false,
             room,
