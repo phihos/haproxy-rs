@@ -430,6 +430,8 @@ pub struct Chosen {
     /// What stapling came to, for a certificate with an entry and a client
     /// which asks: the handshake counts it unless it takes a session up.
     pub ocsp_staple: Option<bool>,
+    /// Of one which could not be stapled: there is a response, out of date.
+    pub ocsp_expired: bool,
     /// The handshake fails once the server's flight has been sent: the
     /// certificate was made for it with parameters OpenSSL refuses.
     pub fails: bool,
@@ -1427,6 +1429,8 @@ impl Server {
             .filter(|_| generated_key.is_none() && asked.status);
         let stapled = ocsp.map(|o| o.key(&instance.key, older));
         let ocsp_staple = stapled.as_ref().map(Option::is_some);
+        let ocsp_expired =
+            ocsp_staple == Some(false) && ocsp.is_some_and(|o| o.entry.has_response());
         let mut key = match &generated_key {
             Some(key) => key.clone(),
             None => stapled
@@ -1543,6 +1547,7 @@ impl Server {
                 client,
             },
             ocsp_staple,
+            ocsp_expired,
             config: Arc::new(config),
             instance: at,
             verification,

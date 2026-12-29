@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use crate::runtime::Shared;
 use crate::session::Session;
-use crate::trace::ssl::{self as trace, Detail, event};
+use crate::trace::ssl::{self as trace, Detail, event, level};
 
 /// Why a handshake ended the connection.
 #[derive(Debug)]
@@ -465,7 +465,7 @@ pub(crate) fn too_many(shared: &Shared, frontend: &[u8], transport: &Transport) 
     let at = (events, "src/ssl_sock.c:6486");
     trace::step(shared, refused, at, None, "Too many SSL connections");
     // Of which C is told no connection.
-    let at = (trace::level::DEVELOPER, events, "src/ssl_sock.c:6587");
+    let at = (level::DEVELOPER, events, "src/ssl_sock.c:6587");
     trace::bare(shared, at, Some("ssl_sock_init"), "leaving in error");
 }
 
@@ -536,6 +536,7 @@ pub async fn accept(
                 Ok(found) => {
                     if traced {
                         picked(shared, during, name, &found);
+                        stapling(shared, during, &found);
                     }
                     let choice = Choice {
                         config: found.config.clone(),
@@ -793,6 +794,30 @@ fn ignored(shared: &Shared, conn: trace::Conn<'_>, outcome: Outcome) {
     if outcome.certificate_error != 0 {
         let at = (events, "src/ssl_sock.c:2006");
         trace::step(shared, conn, at, None, "Ignored crt-related error");
+    }
+}
+
+/// What the callback which staples says, run for a client which asks.
+fn stapling(shared: &Shared, conn: trace::Conn<'_>, chosen: &Chosen) {
+    let Some(stapled) = chosen.ocsp_staple else {
+        return;
+    };
+    let function = Some("ssl_sock_ocsp_stapling_cbk");
+    let at = (event::STAPLING, "src/ssl_ocsp.c:148");
+    trace::step(shared, conn, at, function, "entering");
+    if stapled {
+        let at = (event::STAPLING, "src/ssl_ocsp.c:237");
+        trace::step(shared, conn, at, function, "leaving");
+        return;
+    }
+    let (at, message) = if chosen.ocsp_expired {
+        ("src/ssl_ocsp.c:215", "Expired OCSP response")
+    } else {
+        ("src/ssl_ocsp.c:210", "Missing OCSP response")
+    };
+    for (at, message) in [(at, message), ("src/ssl_ocsp.c:249", "Stapling callback error")] {
+        let at = (level::ERROR, event::STAPLING, at, None);
+        trace::line(shared, at, conn, message);
     }
 }
 

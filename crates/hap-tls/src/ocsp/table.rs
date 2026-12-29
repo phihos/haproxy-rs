@@ -276,6 +276,15 @@ pub struct ServeRef {
     key: Key,
 }
 
+impl ServeRef {
+    /// Whether there is a response at all, out of date or not.
+    pub fn has_response(&self) -> bool {
+        let inner = self.table.lock();
+        let entry = inner.entries.get(&self.key);
+        entry.is_some_and(|e| !e.response.is_empty())
+    }
+}
+
 impl Clone for StoreRef {
     fn clone(&self) -> Self {
         if let Some(entry) = self.table.lock().entries.get_mut(&self.key) {

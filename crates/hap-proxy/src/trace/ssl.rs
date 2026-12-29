@@ -19,6 +19,7 @@ pub(crate) mod event {
     pub const ERR: u64 = 1 << 3;
     pub const VERIFY: u64 = 1 << 10;
     pub const HANDSHAKE: u64 = 1 << 9;
+    pub const STAPLING: u64 = 1 << 11;
     pub const SWITCHCTX: u64 = 1 << 12;
     pub const CHOOSE_SNI: u64 = 1 << 13;
     pub const SIGALG_EXT: u64 = 1 << 14;
