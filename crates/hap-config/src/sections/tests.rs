@@ -304,7 +304,7 @@ fn namespaces() {
 fn trace_statements() {
     let parser = accepted(
         "traces\n trace all sink mine\n trace h1 level data verbosity quiet lock h1s\n \
-         trace qmux event -any\n trace h1 start rx_data\n",
+         trace qmux event -any\n trace stream start now\n",
     );
     let traces = &parser.sections.traces;
     let mine = traces.settings[0].sink.expect("a sink");
@@ -318,16 +318,16 @@ fn trace_statements() {
         (&b"trace"[..], 5)
     );
     for served in [
-        "trace h1 start now\n trace 0",
+        "trace stream start now\n trace 0",
         "trace session start now",
-        "trace h1 follow session\n trace session start now",
+        "trace stream follow session\n trace session start now",
     ] {
         let parser = accepted(&format!("traces\n {served}\n"));
         assert!(parser.unserved.settings().is_empty(), "{served}");
     }
     // What follows a source which locks writes too.
     let parser =
-        accepted("traces\n trace session lock session start now\n trace h1 follow session\n");
+        accepted("traces\n trace session lock session start now\n trace stream follow session\n");
     assert_eq!(parser.unserved.settings().len(), 1);
     says(
         "traces",
