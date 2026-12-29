@@ -1,0 +1,17 @@
+title = "An active request: 11.7 kB, C 5.0: the transfer as a state, not as futures within futures"
+status = "ready"
+priority = 7
+depends_on = ["stream-memory"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-sample/src/"]
+subsystems = []
+upstream = ["src/stream.c: stream_new(), process_stream()", "src/http_ana.c"]
+vtc = []
+details = """
+Left by stream-memory (12.7 to 11.7 kB; connect 14.5, C 9.2). A slow reader holds one buffer as in C; what is above C there is this box too (3000 connections: 87 MB in use, C 73).
+The recycled box of a request is 6.8 kB: `stream/phases` 4.9, of which `transfer::forward` 4.48 (`receive_response` 1552, `send_request` 1000, `Progress` 208, `Parser` 152), and `Stream` 1416. `typesize.py` shows the parts, docs/analysis/runtime-cost.md what has been tried (request-state, request-futures).
+Aim 3.5 kB for the box without a new allocation for a plain request. First say in a table which variables live across which `.await` of `forward`, `receive_response` and `send_request`, and which of them the other two hold as well. Then, the largest first:
+1. One place for what both directions wait on (server readable, client writable, timers, kill): one `poll` over a struct in place of nested `select!`s; each disabled `Sleep` or `Notified` costs about 100 bytes.
+2. What only trailers, filters, Lua, 1xx, retries or tunnels need goes behind `rarely` boxes.
+3. `Stream` 1416: fields wanted for logs only, or for rules only.
+In steps which each pass the tests. Bodies and ends must not change: a sample over all protocols, uploads.py, rest.py, filters_at_rest. `icount.py keep`, `h2`, `h2up`, CPU at saturation and p99 must not get worse; faster is the hope, as less is copied.
+"""
