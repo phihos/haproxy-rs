@@ -274,3 +274,4 @@
 {"item": "filtered-bodies", "refusals": {}, "lesson": "Look at who asks before at what is done: the list of filters was made anew twenty times a request, and futures were boxed for filters which never wait."}
 {"item": "h2-server-wakes", "refusals": {}, "lesson": "Count writes per request with several streams a client: with one at a time a lost gathering of writes does not show, latency under ten streams does."}
 {"item": "trace-h1", "refusals": {}, "lesson": "Keep the scripted cases of a comparison as a script of the skill: in a scratch directory the next item starts from nothing."}
+{"item": "show-sess-muxes", "refusals": {}, "lesson": "A dump which shows a timer shows a wrong timer: exp= in show fd told that ours waited for timeout client where C had begun timeout http-request."}
