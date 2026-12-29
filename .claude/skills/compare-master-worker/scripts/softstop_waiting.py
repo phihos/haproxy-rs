@@ -154,7 +154,7 @@ def run(binary,name):
         t=time.time()-t0
         win=float(re.search(r"(\d+)s",g).group(1)) if g and "inf" not in g else 1.0
         gr=re.search(r"grace (\d+)ms",g); gr=int(gr.group(1))/1000 if gr else 0
-        when="window" if t<=win+gr+0.15 else ("at %.1fs"%t)
+        when="window" if t<=win+gr+0.15 else ("at %.0fs"%t)
         if "proto h2" in bind: got=got[:40]+b"..." if len(got)>40 else got
         got=re.sub(rb"date: [^\r]*",b"date",got)
         out.append(f"got {got!r}")
