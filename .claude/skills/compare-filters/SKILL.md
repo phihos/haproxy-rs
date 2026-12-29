@@ -155,3 +155,20 @@ any change of who reads the body: a proxy whose filters look at no body takes an
   forwarded part comes one more round of `forward=0`. Ours writes each time: a known difference.
 - To tell timing from behaviour, copy this directory and lengthen `time.sleep(0.02)` in the copy's
   `random_filters.py`. It slows the client's pieces too, so read server timeouts there with care.
+
+## What a filter costs
+
+`cost.py` gives each kind of filter (a Lua filter, spoe, compression, bwlim, `http-request lua`, and none) a GET
+and a POST of 60 kB:
+
+```sh
+quiet.sh python3 -B .claude/skills/compare-filters/cost.py time 3 C=$REF/haproxy new=target/release/haproxy -- lua-post
+python3 -B .claude/skills/compare-filters/cost.py ir new=target/release/haproxy   # instructions per request
+python3 -B .claude/skills/compare-filters/cost.py dump target/release/haproxy lua-post OUT.cg 1000   # for icount.py sum
+python3 -B .claude/skills/compare-filters/cost.py strace new=target/release/haproxy   # system calls per request
+```
+
+A check which looks cheap may not filter at all, in both binaries: a Lua filter is attached to an HTTP stream only
+with `flags = filter.FLT_CFG_FL_HTX`, and `http-request return` calls no payload callback (put a backend behind it).
+Callgrind counts a `rep stosb` per byte, so a large `memset` in its figures is no time: take CPU times too.
+
