@@ -251,8 +251,8 @@ async fn up(
         {
             let taken = tokio::select! {
                 biased;
-                taken = shared.splicing.take(&from, count) => taken,
                 () = activity.cut.notified() => break,
+                taken = shared.splicing.take(&from, count) => taken,
             };
             match taken {
                 Spliced::Data(pipe) => {
@@ -283,8 +283,8 @@ async fn up(
         let left = client.unbuffered_body_left();
         let received = tokio::select! {
             biased;
-            received = client.receive(&mut message, None) => received,
             () = activity.cut.notified() => break,
+            received = client.receive(&mut message, None) => received,
         };
         let read = client.take_read();
         if let Some(forwarding) = &mut forwarding {
@@ -549,8 +549,7 @@ pub(super) async fn run(
     let half_closed = stream.timeouts.tunnel(&timeouts).or(server_limit);
     // `timeout client` is the shorter of the two, and no tunnel timeout.
     let client_alone = stream.timeouts.tunnel(&timeouts).is_none()
-        && client_limit
-            .is_some_and(|client| server_limit.is_none_or(|server| client < server));
+        && client_limit.is_some_and(|client| server_limit.is_none_or(|server| client < server));
     let fin = millis(timeouts.server_fin).or_else(|| stream.timeouts.server(&timeouts));
     client_request.tunnel();
     let proxies = (stream.session.frontend, stream.backend);
