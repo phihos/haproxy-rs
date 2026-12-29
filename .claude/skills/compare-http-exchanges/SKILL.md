@@ -910,3 +910,10 @@ length and how the connection ends; about 5 minutes. The amounts of large answer
 between two runs of one binary: compare two runs of C first.
 - Latency (median, p99, p99.9 at a fixed rate), CPU, throughput and memory of an idle connection against the reference: `scripts/performance.py REF OURS --out port/performance.jsonl`
   under quiet.sh, with a release build. Required before and after for each change of the hot path; icount.py then says where the instructions are.
+- Tail latency of HTTP/2, TLS or clear, at a chosen rate and number of streams: `scripts/h2latency.py C=REF base=A new=B`
+  under quiet.sh (`--max` first, to choose the rates). Read `all` and `later` apart: a p999 over every request of a
+  short run is that of the first second, where the handshakes of all connections are made while requests wait.
+- What one client connection does not show: `H2CONNS=40 BATCH=100 MAXC=9000 icount.py BINARY h2 ir 40000 OUT`. With many
+  connections there are many idle server connections and streams under way, and what grows with their number appears:
+  compare the dump with one of `h2 CONNS=20 BATCH=100`, function by function. callgrind cannot run our TLS (graviola
+  refuses valgrind's CPU), so this is clear HTTP/2.
