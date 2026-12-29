@@ -318,49 +318,47 @@ fn service_ready<'a, C: Client>(
     })
 }
 
-pub(super) fn answer<'a, C: Client>(
-    stream: &'a mut Stream<'_>,
-    client: &'a mut C,
-    intercept: Intercept<'a>,
-) -> Rare<'a, Outcome> {
-    rarely(async move {
-        // A rule which answers in place of a server ends the request there; one
-        // which drops it, or fails, does not (`request_ts`).
-        if let Intercept::Reply(_, [_, b'R']) | Intercept::Made(_, [_, b'R']) = intercept {
-            stream.record.request = stream.elapsed();
-        }
-        let (local, termination) = match intercept {
-            Intercept::Reply(reply, termination) => (Local::Reply(reply), termination),
-            Intercept::Made(message, termination) => (Local::Made(message), termination),
-            Intercept::Error(status, termination) => (Local::Error(status), termination),
-            Intercept::Tarpit(reply) => {
-                // Not before the end of the wait: a stream which is shut down
-                // meanwhile ends as any other.
-                let held = tarpit(stream, client).await;
-                stream.end(b"PT");
-                stream.record.queue = stream.elapsed();
-                if !held {
-                    stream.status = 500;
-                    return Outcome::Close;
-                }
-                (Local::Reply(reply), *b"PT")
-            }
-            Intercept::Abort(termination) => {
-                // A stream of HTTP/2 or HTTP/3 has what came with its head.
-                if !client.drains() {
-                    transfer::count_arrived(stream, client).await;
-                }
-                stream.end(&termination);
+pub(super) async fn answer<C: Client>(
+    stream: &mut Stream<'_>,
+    client: &mut C,
+    intercept: Intercept<'_>,
+) -> Outcome {
+    // A rule which answers in place of a server ends the request there; one
+    // which drops it, or fails, does not (`request_ts`).
+    if let Intercept::Reply(_, [_, b'R']) | Intercept::Made(_, [_, b'R']) = intercept {
+        stream.record.request = stream.elapsed();
+    }
+    let (local, termination) = match intercept {
+        Intercept::Reply(reply, termination) => (Local::Reply(reply), termination),
+        Intercept::Made(message, termination) => (Local::Made(message), termination),
+        Intercept::Error(status, termination) => (Local::Error(status), termination),
+        Intercept::Tarpit(reply) => {
+            // Not before the end of the wait: a stream which is shut down
+            // meanwhile ends as any other.
+            let held = rarely(tarpit(stream, client)).await;
+            stream.end(b"PT");
+            stream.record.queue = stream.elapsed();
+            if !held {
+                stream.status = 500;
                 return Outcome::Close;
             }
-            Intercept::Drop(ttl) => {
-                stream.end(b"PR");
-                return Outcome::Drop(ttl);
+            (Local::Reply(reply), *b"PT")
+        }
+        Intercept::Abort(termination) => {
+            // A stream of HTTP/2 or HTTP/3 has what came with its head.
+            if !client.drains() {
+                transfer::count_arrived(stream, client).await;
             }
-        };
-        stream.end(&termination);
-        transfer::answer(stream, client, local).await
-    })
+            stream.end(&termination);
+            return Outcome::Close;
+        }
+        Intercept::Drop(ttl) => {
+            stream.end(b"PR");
+            return Outcome::Drop(ttl);
+        }
+    };
+    stream.end(&termination);
+    transfer::answer(stream, client, local).await
 }
 
 /// The request of a stream whose frontend rules ended with `act.ABORT`: nothing chooses a backend, and what

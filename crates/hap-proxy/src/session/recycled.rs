@@ -98,12 +98,18 @@ mod tests {
         let mut run = |wide: bool| {
             if wide {
                 let mut future = recycled(|| async { [0u8; 64].len() });
-                let at = future.slot.as_ref().map(|s| std::ptr::from_ref(&**s).addr());
+                let at = future
+                    .slot
+                    .as_ref()
+                    .map(|s| std::ptr::from_ref(&**s).addr());
                 assert_eq!(pin!(&mut future).poll(&mut context), Poll::Ready(64));
                 at
             } else {
                 let mut future = recycled(|| async { 1 });
-                let at = future.slot.as_ref().map(|s| std::ptr::from_ref(&**s).addr());
+                let at = future
+                    .slot
+                    .as_ref()
+                    .map(|s| std::ptr::from_ref(&**s).addr());
                 assert_eq!(pin!(&mut future).poll(&mut context), Poll::Ready(1));
                 at
             }
