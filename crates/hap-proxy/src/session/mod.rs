@@ -4,13 +4,14 @@
 
 use crate::stream::rarely::rarely;
 use std::cell::{Cell, RefCell};
-use std::future::{Future, poll_fn};
+use std::future::Future;
 use std::hint::cold_path;
 use std::net::SocketAddr;
-use std::pin::{Pin, pin};
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use hap_config::proxy::Mode;
@@ -22,7 +23,7 @@ use hap_net::{Tlv, Transport};
 use hap_sample::Addresses;
 use hap_sample::vars::Vars;
 use tokio::io::AsyncWriteExt;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use crate::cli::errors as show_errors;
 use crate::errors;
@@ -352,219 +353,230 @@ fn capture_request(
 
 /// Waits for a request head, with `timeout http-request`, `http-keep-alive`
 /// and `client` as C arms them.
-async fn read_request(
-    shared: &Arc<Shared>,
-    front: &mut Front,
-    session: &mut Session,
+///
+/// Every waiting connection holds this future: an `async fn` would keep the
+/// arguments beside what it makes of them.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "an `async fn` would hold each of them twice"
+)]
+fn read_request<'a>(
+    shared: &'a Arc<Shared>,
+    front: &'a mut Front,
+    session: &'a mut Session,
     (first, upgraded): (bool, Option<usize>),
     mux: Mux,
     give_up: Option<Instant>,
     stopped: bool,
-) -> Request {
-    let frontend = session.frontend;
-    let timeouts = shared.proxies[frontend].timeouts;
-    let client = millis(timeouts.client);
-    let request = millis(timeouts.http_request);
-    let keep_alive = millis(timeouts.http_keep_alive);
-    let after = |limit: Option<Duration>| limit.map(|l| crate::clock::now() + l);
+) -> impl Future<Output = Request> + 'a {
+    async move {
+        let frontend = session.frontend;
+        let timeouts = shared.proxies[frontend].timeouts;
+        let client = millis(timeouts.client);
+        let request = millis(timeouts.http_request);
+        let keep_alive = millis(timeouts.http_keep_alive);
+        let after = |limit: Option<Duration>| limit.map(|l| crate::clock::now() + l);
 
-    let mut waiting = !first && front.reader.buffer.is_empty();
-    // `timeout http-request` starts anew with the first byte of a request.
-    let mut begun = !front.reader.buffer.is_empty();
-    let mut deadline = after(if waiting {
-        keep_alive.or(request)
-    } else {
-        request
-    });
-    let ignores_probes = shared.proxies[frontend]
-        .options
-        .on
-        .contains(Flags::HTTP_IGNORE_PROBES);
-    let closes_idle = !shared.proxies[frontend]
-        .options
-        .on
-        .contains(Flags::IDLE_CLOSE_ON_RESPONSE);
-    if shared.logs.trace.on(h1t::SOURCE) && front.reader.trace.is_none() {
-        front.traced(traced_client(shared, session));
-    }
-    let mut message = Message::new(shared.message_capacity());
-    let mut state = shared.state.subscribe();
-    // When a soft stop wants this idle connection gone, and whether that has
-    // been decided. C wakes once those which are idle as it stops: one which
-    // becomes idle later is kept as any other (`h1_process`).
-    let mut leave_by = None;
-    let mut looked = stopped;
-    loop {
-        // The preface of HTTP/2 may come where a request would.
-        let preface = if message.is_empty() {
-            h2::preface(&front.reader.buffer)
+        let mut waiting = !first && front.reader.buffer.is_empty();
+        // `timeout http-request` starts anew with the first byte of a request.
+        let mut begun = !front.reader.buffer.is_empty();
+        let mut deadline = after(if waiting {
+            keep_alive.or(request)
         } else {
-            None
-        };
-        if preface == Some(true) {
-            let options = &shared.proxies[frontend].options;
-            if first
-                && mux == Mux::Either
-                && shared.global.tune.h2_frontend
-                && !options.on.contains(Flags::DISABLE_H2_UPGRADE)
-            {
-                return Request::Preface;
-            }
-            return Request::Refused {
-                status: 405,
-                termination: *b"PR",
-                received: true,
-            };
+            request
+        });
+        let ignores_probes = shared.proxies[frontend]
+            .options
+            .on
+            .contains(Flags::HTTP_IGNORE_PROBES);
+        let closes_idle = !shared.proxies[frontend]
+            .options
+            .on
+            .contains(Flags::IDLE_CLOSE_ON_RESPONSE);
+        if shared.logs.trace.on(h1t::SOURCE) && front.reader.trace.is_none() {
+            front.traced(traced_client(shared, session));
         }
-        if preface.is_none() && !front.reader.buffer.is_empty() {
-            // The stream of the request begins with its first byte.
-            front
-                .counted
-                .get_or_insert_with(|| H1Stream::new(&shared.states[frontend].h1_front));
-            session.idle.get_or_insert_with(|| {
-                crate::clock::since(session.accepted_at).as_millis() as i64 - session.handshake
-            });
-            if let Some(side) = &front.reader.trace {
-                side.begins();
-                side.parses_head();
+        let mut message = Message::new(shared.message_capacity());
+        let mut state = shared.state.subscribe();
+        // When a soft stop wants this idle connection gone, and whether that has
+        // been decided. C wakes once those which are idle as it stops: one which
+        // becomes idle later is kept as any other (`h1_process`).
+        let mut leave_by = None;
+        let mut looked = stopped;
+        loop {
+            // The preface of HTTP/2 may come where a request would.
+            let preface = if message.is_empty() {
+                h2::preface(&front.reader.buffer)
+            } else {
+                None
+            };
+            if preface == Some(true) {
+                let options = &shared.proxies[frontend].options;
+                if first
+                    && mux == Mux::Either
+                    && shared.global.tune.h2_frontend
+                    && !options.on.contains(Flags::DISABLE_H2_UPGRADE)
+                {
+                    return Request::Preface;
+                }
+                return Request::Refused {
+                    status: 405,
+                    termination: *b"PR",
+                    received: true,
+                };
             }
-            let parsed = front.parser.parse(
-                &mut front.reader.buffer,
-                &mut message,
-                shared.payload_limit(),
-            );
-            match parsed {
-                Ok(parsed) => {
-                    if let Some(at) = parsed.capture {
-                        shared
-                            .error_count
-                            .fetch_add(parsed.overtaken, Ordering::Relaxed);
-                        capture_request(shared, session, front, (first, upgraded), (at, None));
-                    }
-                    if parsed.glitches != 0 {
-                        let total = count_glitches(shared, session, parsed.glitches);
-                        front.head_glitched = glitch_limit(shared).judge(total);
-                    }
-                    front.reader.consume(parsed.consumed);
-                    if let Some(side) = &front.reader.trace {
-                        if message.request_line().is_some() {
-                            side.head(&front.parser, &message);
-                        } else {
-                            side.incomplete(&front.parser);
+            if preface.is_none() && !front.reader.buffer.is_empty() {
+                // The stream of the request begins with its first byte.
+                front
+                    .counted
+                    .get_or_insert_with(|| H1Stream::new(&shared.states[frontend].h1_front));
+                session.idle.get_or_insert_with(|| {
+                    crate::clock::since(session.accepted_at).as_millis() as i64 - session.handshake
+                });
+                if let Some(side) = &front.reader.trace {
+                    side.begins();
+                    side.parses_head();
+                }
+                let parsed = front.parser.parse(
+                    &mut front.reader.buffer,
+                    &mut message,
+                    shared.payload_limit(),
+                );
+                match parsed {
+                    Ok(parsed) => {
+                        if let Some(at) = parsed.capture {
+                            shared
+                                .error_count
+                                .fetch_add(parsed.overtaken, Ordering::Relaxed);
+                            capture_request(shared, session, front, (first, upgraded), (at, None));
+                        }
+                        if parsed.glitches != 0 {
+                            let total = count_glitches(shared, session, parsed.glitches);
+                            front.head_glitched = glitch_limit(shared).judge(total);
+                        }
+                        front.reader.consume(parsed.consumed);
+                        if let Some(side) = &front.reader.trace {
+                            if message.request_line().is_some() {
+                                side.head(&front.parser, &message);
+                            } else {
+                                side.incomplete(&front.parser);
+                            }
                         }
                     }
-                }
-                Err(error @ ParseError { status, .. }) => {
-                    if let Some(side) = &front.reader.trace {
-                        side.refuses(&front.parser);
+                    Err(error @ ParseError { status, .. }) => {
+                        if let Some(side) = &front.reader.trace {
+                            side.refuses(&front.parser);
+                        }
+                        capture_request(
+                            shared,
+                            session,
+                            front,
+                            (first, upgraded),
+                            (error.at, Some(error)),
+                        );
+                        return Request::Refused {
+                            status,
+                            termination: *b"PR",
+                            received: true,
+                        };
                     }
-                    capture_request(
-                        shared,
-                        session,
-                        front,
-                        (first, upgraded),
-                        (error.at, Some(error)),
-                    );
+                }
+                if message.request_line().is_some() {
+                    return Request::Head(message);
+                }
+            }
+            // A soft stop closes connections that wait for a next request, unless
+            // `option idle-close-on-response` leaves that to the next response.
+            // With `close-spread-time` it takes them one by one.
+            state.borrow_and_update();
+            if waiting && closes_idle && !looked && shared.stopping() {
+                looked = true;
+                // With `grace` no proxy is stopped as C looks, so nothing goes.
+                if !shared.stops_proxies() {
+                } else if shared.closes_now() {
+                    return Request::Gone;
+                }
+                let end = shared.close_spread_end.lock().map(Instant::from_std);
+                leave_by = end.filter(|_| shared.stops_proxies()).map(|end| {
+                    let now = Instant::now();
+                    now + h2::within(end.saturating_duration_since(now))
+                });
+            }
+            // Without a deadline of its own an idle connection has that of the
+            // client.
+            let inactivity = if waiting && deadline.is_some() {
+                None
+            } else {
+                client
+            };
+            // The stream's deadline ends the wait in silence where it comes before
+            // the mux's own; both armed at the same moment, the mux's is first.
+            let own = deadline.into_iter().chain(after(inactivity)).min();
+            // For `show fd`, which has no stream to ask.
+            let held = front.reader.buffer.len();
+            if held != 0 {
+                let part = listed::Part {
+                    held,
+                    head: front.reader.head(),
+                    state: front.parser.state(),
+                };
+                listed::note_part(session.client_fd, part);
+            }
+            session.note(Stands::H1 {
+                next: waiting,
+                expires: own,
+                partial: held != 0,
+            });
+            let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
+            // These two end the wait in silence where they come first. One timer
+            // serves them and the deadline: every waiting connection holds it.
+            let silent = give_up.into_iter().chain(leave_by).min();
+            let silent = silent.filter(|&at| own.is_none_or(|own| at <= own));
+            let until = silent.or(own);
+            if held == 0
+                && let Some(side) = &front.reader.trace
+            {
+                side.awaits();
+            }
+            let read = tokio::select! {
+                read = front.reader.fill_before(None, until) => match read {
+                    Err(ReadError::TimedOut) if silent.is_some() => return Request::Gone,
+                    read => read,
+                },
+                changed = state.changed(), if waiting && closes_idle => {
+                    if changed.is_ok() {
+                        continue;
+                    }
+                    return Request::Gone;
+                }
+            };
+            let nothing = front.reader.buffer.is_empty();
+            match read {
+                Ok(_) => {
+                    if !std::mem::replace(&mut begun, true) {
+                        waiting = false;
+                        deadline = after(request);
+                    }
+                }
+                // `option http-ignore-probes` says nothing of a connection which
+                // sent nothing (`h1_handle_req_tout`).
+                Err(_) if nothing && ignores_probes => return Request::Gone,
+                Err(ReadError::TimedOut) if waiting && nothing => return Request::Gone,
+                Err(ReadError::TimedOut) => {
                     return Request::Refused {
-                        status,
-                        termination: *b"PR",
-                        received: true,
+                        status: 408,
+                        termination: *b"cR",
+                        received: !nothing,
                     };
                 }
-            }
-            if message.request_line().is_some() {
-                return Request::Head(message);
-            }
-        }
-        // A soft stop closes connections that wait for a next request, unless
-        // `option idle-close-on-response` leaves that to the next response.
-        // With `close-spread-time` it takes them one by one.
-        state.borrow_and_update();
-        if waiting && closes_idle && !looked && shared.stopping() {
-            looked = true;
-            // With `grace` no proxy is stopped as C looks, so nothing goes.
-            if !shared.stops_proxies() {
-            } else if shared.closes_now() {
-                return Request::Gone;
-            }
-            let end = shared.close_spread_end.lock().map(Instant::from_std);
-            leave_by = end.filter(|_| shared.stops_proxies()).map(|end| {
-                let now = Instant::now();
-                now + h2::within(end.saturating_duration_since(now))
-            });
-        }
-        // Without a deadline of its own an idle connection has that of the
-        // client.
-        let inactivity = if waiting && deadline.is_some() {
-            None
-        } else {
-            client
-        };
-        // The stream's deadline ends the wait in silence where it comes before
-        // the mux's own; both armed at the same moment, the mux's is first.
-        let own = deadline.into_iter().chain(after(inactivity)).min();
-        // For `show fd`, which has no stream to ask.
-        let held = front.reader.buffer.len();
-        if held != 0 {
-            let part = listed::Part {
-                held,
-                head: front.reader.head(),
-                state: front.parser.state(),
-            };
-            listed::note_part(session.client_fd, part);
-        }
-        session.note(Stands::H1 {
-            next: waiting,
-            expires: own,
-            partial: held != 0,
-        });
-        let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
-        if held == 0
-            && let Some(side) = &front.reader.trace
-        {
-            side.awaits();
-        }
-        let read = tokio::select! {
-            () = at(give_up), if give_up.is_some() => {
-                return Request::Gone;
-            }
-            () = at(leave_by), if leave_by.is_some() => {
-                return Request::Gone;
-            }
-            read = front.reader.fill_before(inactivity, deadline) => read,
-            changed = state.changed(), if waiting && closes_idle => {
-                if changed.is_ok() {
-                    continue;
+                Err(_) if waiting && nothing => return Request::Gone,
+                Err(_) => {
+                    return Request::Refused {
+                        status: 400,
+                        termination: *b"CR",
+                        received: !nothing,
+                    };
                 }
-                return Request::Gone;
-            }
-        };
-        let nothing = front.reader.buffer.is_empty();
-        match read {
-            Ok(_) => {
-                if !std::mem::replace(&mut begun, true) {
-                    waiting = false;
-                    deadline = after(request);
-                }
-            }
-            // `option http-ignore-probes` says nothing of a connection which
-            // sent nothing (`h1_handle_req_tout`).
-            Err(_) if nothing && ignores_probes => return Request::Gone,
-            Err(ReadError::TimedOut) if waiting && nothing => return Request::Gone,
-            Err(ReadError::TimedOut) => {
-                return Request::Refused {
-                    status: 408,
-                    termination: *b"cR",
-                    received: !nothing,
-                };
-            }
-            Err(_) if waiting && nothing => return Request::Gone,
-            Err(_) => {
-                return Request::Refused {
-                    status: 400,
-                    termination: *b"CR",
-                    received: !nothing,
-                };
             }
         }
     }
@@ -575,15 +587,6 @@ async fn read_request(
 fn traced_client(shared: &Arc<Shared>, session: &Session) -> Arc<h1t::Side> {
     let number = session.client_fd.map_or(0, |fd| fd as usize + 1);
     h1t::client(shared, number, session.frontend, session.socket + 1)
-}
-
-/// Sleeps until `deadline`, for ever without one. Nothing is made or asked
-/// for where there is none: `select!` evaluates a disabled branch too.
-async fn at(deadline: Option<Instant>) {
-    match deadline {
-        Some(deadline) => sleep_until(deadline).await,
-        None => std::future::pending().await,
-    }
 }
 
 /// The line's profile, or the one for where the client comes from.
@@ -703,17 +706,44 @@ async fn refuse_unmade<W: tokio::io::AsyncWrite + Unpin>(
 
 /// Serves a connection accepted on the `bind` line `bind` of the frontend of
 /// `session`.
-pub async fn run(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) {
-    let mut served = pin!(serve(shared, session, bind, transport));
-    poll_fn(|context| {
-        RESUMED.set(crate::clock::now());
-        served.as_mut().poll(context)
-    })
-    .await;
+///
+/// Every task of a connection holds what this returns, so it is no `async fn`,
+/// which would keep its arguments beside what it makes of them.
+pub fn run(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) -> Run {
+    Run(Stage::Accepting(Box::pin(accept(
+        shared, session, bind, transport,
+    ))))
 }
 
 /// What serves a connection once it is accepted.
 type Served = Pin<Box<dyn Future<Output = ()>>>;
+
+/// The future of a connection: that of the accepting, which is gone once it is
+/// done, so that nothing of it is held while requests are waited for, and then
+/// what it has returned.
+pub struct Run(Stage);
+
+enum Stage {
+    Accepting(Pin<Box<dyn Future<Output = Option<Served>>>>),
+    Serving(Served),
+}
+
+impl Future for Run {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
+        RESUMED.set(crate::clock::now());
+        loop {
+            match &mut self.0 {
+                Stage::Accepting(accepting) => match ready!(accepting.as_mut().poll(context)) {
+                    Some(served) => self.0 = Stage::Serving(served),
+                    None => return Poll::Ready(()),
+                },
+                Stage::Serving(served) => return served.as_mut().poll(context),
+            }
+        }
+    }
+}
 
 /// What a connection of HTTP/1 keeps from one request to the next, which the
 /// future of each takes along and hands back.
@@ -737,17 +767,6 @@ type Upgrade = (
     stick::Slots,
     Option<crate::stream::registry::Listing>,
 );
-
-/// Every connection holds this future, so what only some need is boxed where
-/// it is called: its size is memory of each connection and is copied when one
-/// is accepted.
-async fn serve(shared: Arc<Shared>, session: Box<Session>, bind: usize, transport: Transport) {
-    // Apart, and gone once it is done, so that nothing of the accepting is
-    // held while requests are waited for.
-    if let Some(served) = Box::pin(accept(shared, session, bind, transport)).await {
-        served.await;
-    }
-}
 
 /// Takes the handshakes of a connection, and returns what serves it from here
 /// on, if anything does.

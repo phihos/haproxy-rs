@@ -9,7 +9,8 @@ clients whose request reaches a server which never answers, so that every stream
 `h1-new`: connections which have sent nothing; `h1-part`: a part of a request. One process for each kind, one thread. Memory is stable to about 0.1 kB
 at 2000 connections; run reference and ours side by side.
 `MASSIF=FILE` runs the proxy under massif, which writes FILE as the proxy is ended (use one kind and 500 connections);
-`massif_peak.py FILE` then says who holds what. The figure printed is valgrind's and tells nothing."""
+`massif_peak.py FILE` then says who holds what. The figure printed is valgrind's and tells nothing.
+`DHAT=FILE` does the same under dhat: `dhat_live.py FILE 520` gives the blocks of each connection, with their sizes."""
 import os, resource, selectors, socket, ssl, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -20,6 +21,7 @@ from h2frames import PREFACE, settings, headers  # noqa: E402
 soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
 MASSIF = os.environ.get("MASSIF")
+DHAT = os.environ.get("DHAT")
 CERT = os.path.join(os.path.dirname(REF), "reg-tests/ssl/certs/common.pem")
 REQUEST = b"GET / HTTP/1.1\r\nhost: a\r\n\r\n"
 
@@ -117,16 +119,20 @@ def measure(binary, kind, count):
     bind = {"h2": " proto h2", "tls1": " ssl crt %s alpn http/1.1" % CERT,
             "tls2": " ssl crt %s alpn h2" % CERT}.get(kind, "")
     with open(work + "/p.cfg", "w") as f:
-        f.write("global\n" + ("  chroot /\n" if MASSIF else "") + "  nbthread 1\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\n"
+        f.write("global\n" + ("  chroot /\n" if MASSIF or DHAT else "") + "  nbthread 1\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\n"
                 "  timeout server 300s\n  timeout connect 60s\n  timeout http-request 300s\nfrontend f\n"
                 "  bind 127.0.0.1:%d%s\n  default_backend b\nbackend b\n  server s 127.0.0.1:%d\n" % (front, bind, origin))
     run = [binary]
-    if MASSIF:
+    if DHAT:
+        # What is live when the proxy is ended, block by block: `dhat_live.py` reads it.
+        run = ["valgrind", "--tool=dhat", "--num-callers=40", "--dhat-out-file=" + os.path.abspath(DHAT), binary]
+    elif MASSIF:
         # With `chroot /` or haproxy cannot write its file at the end, which SIGKILL would lose too.
         run = ["valgrind", "--tool=massif", "--detailed-freq=1", "--depth=40", "--massif-out-file=" + os.path.abspath(MASSIF), binary]
     proxy = subprocess.Popen(run + ["-db", "-q", "-f", work + "/p.cfg"])
     try:
-        for _ in range(100):
+        # Under massif the start takes long: the system's certificates are read.
+        for _ in range(2000 if MASSIF or DHAT else 100):
             try:
                 connect("h1-new" if not kind.startswith("tls") else kind[:3] + "1", front).close()
                 break
@@ -138,11 +144,14 @@ def measure(binary, kind, count):
         kept = [connect(kind, front) for _ in range(count)]
         time.sleep(1.5)
         each = (rss(proxy.pid) - first) / count
+        if DHAT:
+            proxy.terminate()
+            proxy.wait()
         for s in warm + kept:
             s.close()
         return each
     finally:
-        if MASSIF:
+        if MASSIF or DHAT:
             proxy.terminate()
         else:
             proxy.kill()

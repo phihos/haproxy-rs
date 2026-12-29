@@ -215,16 +215,24 @@ const PROC: usize = 2;
 
 /// The variables of one owner, and the bytes its limit counts. Dropping a list
 /// takes its variables off the counts of the wider ones (`vars_prune`).
+///
+/// A connection has a list and a stream two more, most of which stay empty:
+/// what a list holds is made with the first of it.
 #[derive(Debug, Default)]
 pub struct Vars {
+    held: Option<Box<Held>>,
+    /// Of the list which the `req` and `res` scopes share: whether it holds
+    /// the latter.
+    response: bool,
+}
+
+#[derive(Debug, Default)]
+struct Held {
     map: HashMap<u64, Var>,
     /// Made once something is counted.
     size: Option<Count>,
     /// What the wider lists count of this one's variables.
     owed: [Option<(Count, u64)>; 3],
-    /// Of the list which the `req` and `res` scopes share: whether it holds
-    /// the latter.
-    response: bool,
     /// In the session's list of an SPOE agent's stream: the lists of the
     /// stream which asks it.
     parent: Option<Box<Parent>>,
@@ -239,7 +247,7 @@ pub struct Parent {
     reqres: Vars,
 }
 
-impl Drop for Vars {
+impl Drop for Held {
     fn drop(&mut self) {
         for (count, bytes) in self.owed.iter().flatten() {
             count.fetch_sub(*bytes, Ordering::Relaxed);
@@ -250,9 +258,10 @@ impl Drop for Vars {
 impl Vars {
     /// The list of the `res` variables of a stream.
     pub fn of_response() -> Vars {
-        let mut list = Vars::default();
-        list.response = true;
-        list
+        Vars {
+            held: None,
+            response: true,
+        }
     }
 
     pub fn holds_response(&self) -> bool {
@@ -261,28 +270,47 @@ impl Vars {
 
     /// The values alone, which count for nothing.
     pub fn snapshot(&self) -> Vars {
-        let mut copy = Vars::default();
-        copy.map.clone_from(&self.map);
-        copy.response = self.response;
-        copy
+        let held = self.held.as_ref().filter(|held| !held.map.is_empty());
+        Vars {
+            held: held.map(|held| {
+                let mut copy = Box::<Held>::default();
+                copy.map.clone_from(&held.map);
+                copy
+            }),
+            response: self.response,
+        }
+    }
+
+    fn held(&mut self) -> &mut Held {
+        self.held.get_or_insert_default()
+    }
+
+    /// The variable of `hash`, if the list has one, set or not.
+    fn var(&self, hash: u64) -> Option<&Var> {
+        self.held.as_ref()?.map.get(&hash)
+    }
+
+    fn var_mut(&mut self, hash: u64) -> Option<&mut Var> {
+        self.held.as_mut()?.map.get_mut(&hash)
     }
 
     /// Makes this the session's list of a stream which has `parent`.
     pub fn set_parent(&mut self, parent: Parent) {
-        self.parent = Some(Box::new(parent));
+        self.held().parent = Some(Box::new(parent));
     }
 
     pub fn size(&self) -> u64 {
-        self.size.as_ref().map_or(0, |s| s.load(Ordering::Relaxed))
+        let size = self.held.as_ref().and_then(|held| held.size.as_ref());
+        size.map_or(0, |s| s.load(Ordering::Relaxed))
     }
 
     fn count(&mut self) -> &Count {
-        self.size.get_or_insert_default()
+        self.held().size.get_or_insert_default()
     }
 
     /// Notes that `count`, of a wider list, has taken `diff` bytes of this one.
     fn owe(&mut self, which: usize, count: Count, diff: i64) {
-        let (_, bytes) = self.owed[which].get_or_insert((count, 0));
+        let (_, bytes) = self.held().owed[which].get_or_insert((count, 0));
         *bytes = bytes.wrapping_add_signed(diff);
     }
 
@@ -290,7 +318,8 @@ impl Vars {
     /// the hash's last two bits, then the hash. C seeds its hash at random, so
     /// the order means nothing.
     pub fn entries(&self) -> Vec<Entry<'_>> {
-        let mut all: Vec<(&u64, &Var)> = self.map.iter().collect();
+        let map = self.held.as_ref().map(|held| &held.map);
+        let mut all: Vec<(&u64, &Var)> = map.into_iter().flatten().collect();
         all.sort_unstable_by_key(|&(&hash, _)| (hash % 4, hash));
         all.into_iter()
             .map(|(&hash, v)| (v.name.as_deref(), hash, v.data.as_ref()))
@@ -299,7 +328,7 @@ impl Vars {
 
     /// The value of a variable that is set.
     pub fn get(&self, hash: u64) -> Option<&Data> {
-        self.map.get(&hash)?.data.as_ref()
+        self.var(hash)?.data.as_ref()
     }
 }
 
@@ -377,7 +406,7 @@ impl VarScopes<'_> {
         desc: &VarDesc,
         f: impl FnOnce(&mut VarScopes<'_>, &VarDesc) -> R,
     ) -> Option<R> {
-        let mut parent = self.sess.as_mut()?.parent.take()?;
+        let mut parent = self.sess.as_mut()?.held.as_mut()?.parent.take()?;
         let own = VarDesc {
             parent: false,
             ..desc.clone()
@@ -391,7 +420,7 @@ impl VarScopes<'_> {
         };
         let done = f(&mut scopes, &own);
         if let Some(sess) = self.sess.as_mut() {
-            sess.parent = Some(parent);
+            sess.held().parent = Some(parent);
         }
         Some(done)
     }
@@ -501,7 +530,7 @@ impl VarScopes<'_> {
         let Some(list) = self.list(desc.scope) else {
             return false;
         };
-        if list.map.contains_key(&desc.hash) {
+        if list.var(desc.hash).is_some() {
             if flags & cond::CREATEONLY != 0 {
                 return true;
             }
@@ -513,7 +542,7 @@ impl VarScopes<'_> {
                 return false;
             }
             if let Some(list) = self.list(desc.scope) {
-                list.map.insert(
+                list.held().map.insert(
                     desc.hash,
                     Var {
                         name: Some(desc.name.clone()),
@@ -526,7 +555,7 @@ impl VarScopes<'_> {
         }
         let previous = self
             .list(desc.scope)
-            .and_then(|l| l.map.get(&desc.hash))
+            .and_then(|l| l.var(desc.hash))
             .and_then(|v| v.data.clone());
         if (flags & cond::IFSET != 0 && previous.is_none())
             || (flags & cond::IFNOTSET != 0 && previous.is_some())
@@ -555,7 +584,7 @@ impl VarScopes<'_> {
         let fits = new_size == 0 || self.reserve(desc.scope, new_size, limits);
         if let Some(var) = self
             .list(desc.scope)
-            .and_then(|l| l.map.get_mut(&desc.hash))
+            .and_then(|l| l.var_mut(desc.hash))
         {
             // Without room the variable becomes a boolean, which takes none
             // and reads the bits which were there; a method is stored first.
@@ -584,13 +613,13 @@ impl VarScopes<'_> {
         let Some(list) = self.list(desc.scope) else {
             return false;
         };
-        let Some(var) = list.map.get_mut(&desc.hash) else {
+        let Some(var) = list.var_mut(desc.hash) else {
             return true;
         };
         let mut size = var.data.take().as_ref().map_or(0, value_size);
         var.name = None;
         if !var.permanent {
-            list.map.remove(&desc.hash);
+            list.held().map.remove(&desc.hash);
             size += VAR_SIZE;
         }
         self.account(desc.scope, -(size as i64), limits);

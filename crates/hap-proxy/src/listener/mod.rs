@@ -10,7 +10,7 @@ use hap_config::global::ListenerQueue;
 use hap_config::proxy::options::Flags;
 use std::future::{Future, poll_fn};
 use std::os::fd::AsRawFd as _;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -869,17 +869,20 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
             };
             // Every future on the way down would hold a copy of it.
             let session = Box::new(session);
-            spawn_local(watched_in_place(|| async move {
-                let mut run = pin!(session::run(shared, session, bind, transport));
-                // As far as it goes without waiting, which is past the
-                // rules and, without a handshake, past its counting.
-                let first = poll_fn(|context| Poll::Ready(run.as_mut().poll(context))).await;
-                drop(arriving);
-                if first.is_pending() {
-                    run.await;
+            spawn_local(watched_in_place(|| {
+                let mut run = session::run(shared, session, bind, transport);
+                async move {
+                    // As far as it goes without waiting, which is past the
+                    // rules and, without a handshake, past its counting.
+                    let first =
+                        poll_fn(|context| Poll::Ready(Pin::new(&mut run).poll(context))).await;
+                    drop(arriving);
+                    if first.is_pending() {
+                        run.await;
+                    }
+                    trace::closed(&slot.shared, || traced);
+                    drop(slot);
                 }
-                trace::closed(&slot.shared, || traced);
-                drop(slot);
             }));
         }
     }
