@@ -582,13 +582,36 @@ impl Request for H1Request<'_> {
         }
     }
 
-    async fn broken(&mut self) {
-        let failed = match &self.socket.hang_up {
-            Some(socket) => socket.failed().await,
-            None => return std::future::pending().await,
+    async fn given_up(&mut self, room: &dyn Fn() -> usize) {
+        let Some(socket) = self.socket.hang_up.clone() else {
+            return std::future::pending().await;
         };
-        if failed.is_err() {
-            std::future::pending::<()>().await;
+        let failed = async {
+            if socket.failed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        // What is left of the client's bytes, of which C reads the end once they all fit what it has to read
+        // into.
+        let closed = async {
+            if self.ignore_close || socket.hung_up().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+            let buffer = self
+                .reader
+                .message_room()
+                .saturating_sub(self.reader.buffer.len());
+            // No waker: the caller polls again.
+            poll_fn(|_| match socket.unread() <= buffer + room() {
+                true => Poll::Ready(()),
+                false => Poll::Pending,
+            })
+            .await;
+        };
+        tokio::select! {
+            biased;
+            () = failed => {}
+            () = closed => {}
         }
     }
 

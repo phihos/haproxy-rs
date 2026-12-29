@@ -5,7 +5,7 @@
 
 use crate::meter;
 use std::io;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::task::{Context, Poll, ready};
@@ -282,6 +282,27 @@ impl HangUp {
 }
 
 impl HangUp {
+    /// How much has arrived and has not been read.
+    pub fn unread(&self) -> usize {
+        let Some(io) = self.0.0.upgrade() else {
+            return 0;
+        };
+        let mut unread: libc::c_int = 0;
+        // SAFETY: the descriptor is open while `io` is held, and FIONREAD writes one `int`.
+        let asked = unsafe {
+            libc::ioctl(
+                io.get_ref().as_fd().as_raw_fd(),
+                libc::FIONREAD,
+                &mut unread,
+            )
+        };
+        if asked == 0 {
+            usize::try_from(unread).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
     /// Waits until the connection has failed, as by a reset. A peer which has only closed its side has not.
     pub async fn failed(&self) -> io::Result<()> {
         let Some(io) = self.0.0.upgrade() else {

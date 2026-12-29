@@ -1,5 +1,6 @@
-//! With `no option abortonclose` a filtered request whose client closes its side
-//! behind the body is read, passed on and ended as one whose client stays. One whose client's connection
+//! A filtered request whose client closes its side behind the body ends once what
+//! is left of the body has been read. With `no option abortonclose` it is read,
+//! passed on and ended as one whose client stays. One whose client's connection
 //! is reset ends.
 #![allow(clippy::unwrap_used)]
 
@@ -47,7 +48,7 @@ fn connect(port: u16) -> TcpStream {
 
 /// A proxy with the filter in front of `server`, and a client which has sent its whole request through it.
 /// The last is the server's end of the request.
-fn upload(server: &TcpListener) -> (Proxy, TcpStream, TcpStream) {
+fn upload(server: &TcpListener, settings: &str) -> (Proxy, TcpStream, TcpStream) {
     let to = server.local_addr().unwrap().port();
     let port = TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -61,7 +62,7 @@ fn upload(server: &TcpListener) -> (Proxy, TcpStream, TcpStream) {
     let text = format!(
         "global\n lua-load {}\ndefaults\n mode http\n timeout client 20s\n timeout server 20s\n \
          timeout connect 20s\n \
-         no option abortonclose\nlisten l\n bind 127.0.0.1:{port}\n filter lua.slow\n \
+         {settings}\nlisten l\n bind 127.0.0.1:{port}\n filter lua.slow\n \
          server s 127.0.0.1:{to}\n",
         script.display()
     );
@@ -102,9 +103,19 @@ fn received(peer: &mut TcpStream) -> usize {
 }
 
 #[test]
+fn a_half_closed_client_ends_its_request_once_the_rest_of_the_body_is_read() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_proxy, client, mut peer) = upload(&server, "");
+    client.shutdown(Shutdown::Write).unwrap();
+    // All but what the two buffers of a request hold.
+    let got = received(&mut peer);
+    assert!((BODY - 2 * 16_384..BODY - 16_384).contains(&got), "{got}");
+}
+
+#[test]
 fn a_half_closed_client_has_all_of_its_body_passed_on() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let (_proxy, client, mut peer) = upload(&server);
+    let (_proxy, client, mut peer) = upload(&server, "no option abortonclose");
     client.shutdown(Shutdown::Write).unwrap();
     assert_eq!(received(&mut peer), BODY);
 }
@@ -112,7 +123,7 @@ fn a_half_closed_client_has_all_of_its_body_passed_on() {
 #[test]
 fn a_reset_client_has_no_more_of_its_body_passed_on() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let (_proxy, client, mut peer) = upload(&server);
+    let (_proxy, client, mut peer) = upload(&server, "no option abortonclose");
     // A close with something unread is a reset.
     peer.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
         .unwrap();

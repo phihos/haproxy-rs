@@ -103,7 +103,7 @@ async fn take_in(client: &mut impl Request, message: &mut Message) {
     }
 }
 
-/// How often the filters are asked again before the client's connection is watched for having failed.
+/// Every how many times the filters are asked again it is looked whether the client has given the request up.
 const UNWATCHED_ROUNDS: u32 = 16;
 
 /// Takes in all of the request which has arrived and fits a whole buffer.
@@ -365,7 +365,9 @@ async fn forward_body(
                 _ => 0,
             };
             // Kept over the rounds. Made when needed, as every request would hold its room.
-            let (mut watched, mut broken) = (Some(&mut *client), None);
+            let space =
+                move || limit.saturating_sub(filtered.map_or(0, |f| f.held(Direction::Request)));
+            let (mut watched, mut left) = (Some(&mut *client), None);
             let mut rounds = 0_u32;
             loop {
                 let mut given = match filtered {
@@ -461,18 +463,20 @@ async fn forward_body(
                     break;
                 }
                 // The filters may move what they hold for long without the client being read, and what
-                // they move for one which can no longer be answered is dropped. Short drains are not looked
-                // at: the read which follows them tells.
+                // they move for one which has given up is dropped. Short drains are not looked at: the
+                // read which follows them tells.
                 rounds += 1;
-                if rounds > UNWATCHED_ROUNDS
-                    && let Some(client) = watched.take()
-                {
-                    broken = Some(Box::pin(client.broken()));
-                }
-                if let Some(broken) = &mut broken
-                    && poll_fn(|cx| Poll::Ready(broken.as_mut().poll(cx).is_ready())).await
-                {
-                    return Err(RequestError::Closed.into());
+                if rounds % UNWATCHED_ROUNDS == 0 {
+                    let left = left.get_or_insert_with(|| {
+                        watched
+                            .take()
+                            .map(|client| Box::pin(client.given_up(&space)))
+                    });
+                    if let Some(left) = left
+                        && poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await
+                    {
+                        return Err(RequestError::Closed.into());
+                    }
                 }
                 yield_now().await;
             }

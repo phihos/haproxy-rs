@@ -122,9 +122,11 @@ pub trait Request {
         self.gone(None).await;
     }
 
-    /// Waits until nothing can reach the client any more: its connection has failed, or what carries the
-    /// request has been given up. A client which has only closed its side still takes the answer.
-    async fn broken(&mut self) {
+    /// Waits, while the request is moved on without the client being read, until the client has given it up:
+    /// its connection has failed, or over HTTP/1 under `abortonclose` it has closed its side and what is
+    /// left of its bytes fits a read's buffer and `room`, which the message has. The look at the latter is
+    /// taken with each poll, which the caller sees to by itself.
+    async fn given_up(&mut self, _room: &dyn Fn() -> usize) {
         self.gone_unread().await;
     }
 
