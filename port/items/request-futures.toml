@@ -17,4 +17,8 @@ Smaller futures are also what is copied at a spawn and read from the cache, so m
 5. `forward.rs`, the branch of rules which gave up on a response: it waits for the client before it shuts the server's side down; compare that order with C. The same end over QUIC after `retry-on empty-response` was not compared.
 6. HTTP/3: the stream is held twice, memcpy of Stream, H3Stream and SentPacket, an idle connection 38 kB against 31.2, thousands of tiny pieces of a body (segments.rs).
 Limits: memory per idle connection, order of events (timeline.py), bodies checked under load.
+From h2-cost:
+7. A body of 64 MB sent up over HTTP/2 is copied three times: read buffer to `rx.data`, that to the message, the message to the output (`h1::encode::Writer::write`, hap-proxy/src/h1/encode.rs). User CPU 0.37 s/GB, C 0.18. C is said to hand
+over the whole buffer in the last step where a message holds one block of data (mux_h1.c, h1_make_data; read it first).
+8. `h2latency.py`, nbthread 4, TLS, one stream a connection, 20000 requests/s: p50/p99 517/1602 us after h2-cost, 355/1033 before, C 276/990, from three runs which vary much. The coordinator repeats it.
 """

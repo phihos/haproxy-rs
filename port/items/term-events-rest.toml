@@ -16,4 +16,6 @@ From tls-more-groups: a client whose key share is wrong (any group, X25519 too) 
 routines::invalid key)` and similar; ours gives none (hap-proxy/src/tls/handshake.rs; `groups.py bad` of compare-tls-handshakes, `to server ...`).
 From the running-proxy sample (seed 40720): `handshakes.py`, seed 40720000, case r004-crlroot, three of four runs: the log of the refused handshake has
 times in C and `-1/-1/-1/-1/-1` in ours. Find out first which of C's times differ from -1 and when (C may hang on what arrived in one piece).
+From h2-cost: the task of an idle HTTP/2 server connection is polled once more than C's when its only stream leaves (h2/backend/handle.rs, `Drop`), as it owns its deadline; C arms its timer in place. An h2up request: 70.3k instructions, C 43.5k,
+of which the task (`h2/backend/task.rs` run) 3.7k.
 """
