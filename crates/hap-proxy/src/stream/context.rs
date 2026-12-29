@@ -962,7 +962,7 @@ impl Target for Stream<'_> {
     }
 
     fn lua_contexts(&mut self) -> &mut [StreamContext; 2] {
-        &mut self.lua
+        self.lua.get_or_insert_default()
     }
 
     fn lua_signal(&mut self) -> Arc<crate::lua::Waker> {

@@ -116,10 +116,10 @@ pub(super) fn spawn(
             let unresolved = std::net::Ipv4Addr::UNSPECIFIED;
             stream.client.destination = Some((unresolved, target.port).into());
         }
-        stream.forced = Some(ForcedServer {
+        stream.forced = Some(Box::new(ForcedServer {
             server: target.server,
             address: target.address,
-        });
+        }));
         if server_timeout != 0 {
             stream.timeouts.set(TimeoutKind::Server, server_timeout);
         }

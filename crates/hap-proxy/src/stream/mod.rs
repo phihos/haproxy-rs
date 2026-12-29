@@ -151,7 +151,7 @@ pub struct Stream<'a> {
     /// which this only stands in for.
     pub(crate) session_rules: bool,
     /// The path of a QUIC connection, while its rules run.
-    pub(crate) path: Option<crate::quic::Figures>,
+    pub(crate) path: Option<Box<crate::quic::Figures>>,
     /// The reply under way is a challenge to authenticate.
     pub(crate) challenged: bool,
     /// What `stick` rules have noted to store.
@@ -226,7 +226,7 @@ pub struct Stream<'a> {
     /// What `txn:done` of a `tcp-request` or `tcp-response` rule has to say: a response, or nothing.
     pub(crate) script_reply: Option<Box<Message>>,
     /// What Lua functions keep from one rule to the next.
-    lua: [StreamContext; 2],
+    lua: Option<Box<[StreamContext; 2]>>,
     /// See [`crate::http_rules::Target::lua_signal`].
     pub(crate) lua_signal: Option<Arc<crate::lua::Waker>>,
     /// What `set-retries` has set, in place of the backend's `retries`.
@@ -289,7 +289,7 @@ pub struct Stream<'a> {
     pub(crate) server_fd: Option<i32>,
     /// Its place in the lists of streams.
     pub(crate) listing: Option<registry::Listing>,
-    pub(crate) forced: Option<ForcedServer>,
+    pub(crate) forced: Option<Box<ForcedServer>>,
 }
 
 impl<'a> Stream<'a> {
@@ -389,7 +389,7 @@ impl<'a> Stream<'a> {
             left_by_script: false,
             left_unfinished: false,
             script_reply: None,
-            lua: Default::default(),
+            lua: None,
             lua_signal: None,
             max_retries: None,
             no_l7_retry: false,
@@ -823,7 +823,10 @@ impl<'a> Stream<'a> {
                 log::stream_ended(&mut me);
             }
             me.count_stream(false);
-            me.shared.lua.release(me.session.thread.index, &mut me.lua);
+            let thread = me.session.thread.index;
+            if let Some(mut contexts) = me.lua.take() {
+                me.shared.lua.release(thread, &mut contexts);
+            }
             if !me.unread {
                 return outcome;
             }
