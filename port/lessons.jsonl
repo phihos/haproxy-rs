@@ -282,3 +282,4 @@
 {"item": "h2-bulk", "refusals": {}, "lesson": "Count system calls and page faults per MB before copies: a buffer given back to the kernel and faulted in again cost more than copying it."}
 {"item": "spread-embryonic", "refusals": {}, "lesson": "C draws the end of a waiting connection anew at each look at its timer: compare what each kind of waiting connection gets, not only the ones which are idle after a request."}
 {"item": "request-memory-rest", "refusals": {}, "lesson": "An async fn and a future taken by value are held twice: return async move from a plain function, and pin a future where it is made."}
+{"item": "log-cost", "refusals": {}, "lesson": "Instructions fell to C's and the time hardly: count cache misses as well before a line of work is called done by its instructions."}
