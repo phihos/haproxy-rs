@@ -39,7 +39,7 @@ pub(super) async fn outgoing_request<C: Client>(
     stream: &mut Stream<'_>,
     client: &mut C,
     for_application: bool,
-    replay: &mut Option<Replay>,
+    replay: &mut Option<Box<Replay>>,
 ) -> (Message, u64) {
     if let Some(replay) = replay {
         return (replay.sent.clone(), 0);
@@ -84,11 +84,13 @@ pub(super) async fn outgoing_request<C: Client>(
     stream.sent.req_out += log::payload(&sent);
     // Only a request which is here as a whole can be sent again.
     if let Some(request) = request {
-        *replay = Some(Replay {
+        // Boxed: few backends have `retry-on`, and every request's future
+        // would hold its place.
+        *replay = Some(Box::new(Replay {
             request,
             sent: sent.clone(),
             written: None,
-        });
+        }));
     }
     (sent, announced)
 }

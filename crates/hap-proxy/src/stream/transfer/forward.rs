@@ -41,7 +41,7 @@ pub(super) async fn forward<C: Client>(
     client: &mut C,
     upstream: Upstream,
     reused: bool,
-    replay: &mut Option<Replay>,
+    replay: &mut Option<Box<Replay>>,
 ) -> Option<Outcome> {
     let shared = stream.shared.clone();
     let backend = &shared.proxies[stream.backend];
