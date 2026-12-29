@@ -183,6 +183,14 @@ For who copies, let it call `backtrace_symbols_fd` for every 500th large copy of
 (`madvise`) between two frames. Seen so: a `Vec` made and dropped for each frame, a `drain` which moves a whole frame
 to take its header off, a window update written by itself after each frame.
 
+Calls are not time: have the shim add up `__rdtsc()` around each call too, and say the order of several ideas by it. Seen so:
+what was a matter of copies was worth 0.01 to 0.05 ms a MB, the sends to the server 0.5.
+
+`MSG_MORE` does not show in bytes and hardly in `strace -c`: a send of 48 bytes behind one of 16 kB costs as much as a large one
+when it is a segment of its own, and almost nothing when the flag holds both back. `scripts/cork.py HAPROXY` shows which parts of
+a request wait (1.2 s for 1.0 s), per kind of client; the reference holds back what goes through its stream (multiplexed clients,
+filtered bodies) and not what it forwards past it (HTTP/1 with a length).
+
 ## Sizes of the DATA frames towards a client
 
 - With the client's window closed for a while, the frame sizes show how much the message of the response held: C keeps
