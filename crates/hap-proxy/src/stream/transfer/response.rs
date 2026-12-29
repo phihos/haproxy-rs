@@ -1097,7 +1097,11 @@ pub(super) async fn receive_response<'r>(
                 went = data_filters.is_some_and(|f| {
                     f.moved(Direction::Response) && !f.sent_end(Direction::Response)
                 });
-                let message = filtered.as_mut().unwrap_or(&mut stream.response);
+                // Moved, not borrowed: a borrowed `filtered` would keep its place in the
+                // future of every response.
+                let passed_through = filtered.is_none();
+                let mut message = filtered
+                    .unwrap_or_else(|| std::mem::replace(&mut stream.response, Message::new(0)));
                 let torn = !client.multiplexed()
                     && data_filters.is_some_and(|f| f.torn(Direction::Response));
                 // C sends nothing of a write which fails before it has taken anything.
@@ -1109,7 +1113,7 @@ pub(super) async fn receive_response<'r>(
                     if progress.client_sent.get() {
                         client.early_data();
                     }
-                    stream.sent.res_out += log::payload(message);
+                    stream.sent.res_out += log::payload(&message);
                     let multiplexed = client.multiplexed();
                     // With filters on the stream, what `act.ABORT` left of `http-response` is never passed on,
                     // and what it left of `tcp-response content` only if the server goes on with it. Without
@@ -1125,16 +1129,14 @@ pub(super) async fn receive_response<'r>(
                             }
                         };
                     if unsent {
+                        if passed_through {
+                            stream.response = message;
+                        }
                         return Ok(());
                     }
                     let switched = stream.status == 101
                         || facts.method == Method::Connect && (200..300).contains(&stream.status);
                     let done = source.is_done();
-                    // Moved, not borrowed: what is left of it is held only where it lives.
-                    let passed_through = filtered.is_none();
-                    let mut message = filtered.unwrap_or_else(|| {
-                        std::mem::replace(&mut stream.response, Message::new(0))
-                    });
                     if lossy && parsed.consumed != 0 {
                         portions += 1;
                         // All that has arrived: is the close there too?
@@ -1243,6 +1245,8 @@ pub(super) async fn receive_response<'r>(
                         error => error.into(),
                     })?;
                     progress.client_took.set(Some(crate::clock::now()));
+                } else if passed_through {
+                    stream.response = message;
                 }
                 if torn {
                     return Err(ResponseError::Unwritable);

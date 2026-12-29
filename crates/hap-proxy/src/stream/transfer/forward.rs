@@ -67,51 +67,63 @@ pub(super) async fn forward<C: Client>(
         .request
         .request_line()
         .map_or(Method::Other, |line| line.method);
-    let (mut message, announced) =
-        outgoing_request(stream, client, to_application(&server), replay).await;
-    let written = match &mut server {
-        Server::H1 {
-            writer,
-            request_writer,
-            ..
-        } => match replay.as_ref().and_then(|r| r.written.clone()) {
-            Some(kept) => kept,
-            None => match write_head(
-                request_writer,
-                exchange,
-                &mut message,
-                announced,
-                shared.closes(stream.backend),
-                method,
-            ) {
-                Ok(written) => {
-                    if let Some(replay) = replay {
-                        replay.written = Some(written.clone());
-                    }
-                    written
+    // In a scope of its own: the message has been borrowed, so only the scope's end frees its
+    // place in the future.
+    let (written, first) = {
+        let (mut message, announced) =
+            outgoing_request(stream, client, to_application(&server), replay).await;
+        let written = match &mut server {
+            Server::H1 { request_writer, .. } => {
+                match replay.as_ref().and_then(|r| r.written.clone()) {
+                    Some(kept) => Ok(kept),
+                    None => write_head(
+                        request_writer,
+                        exchange,
+                        &mut message,
+                        announced,
+                        shared.closes(stream.backend),
+                        method,
+                    )
+                    .inspect(|written| {
+                        if let Some(replay) = replay {
+                            replay.written = Some(written.clone());
+                        }
+                    }),
                 }
-                Err(head) => {
-                    cold_path();
-                    // The server has what preceded the fault.
-                    let timeout = stream.timeouts.server(&backend.timeouts);
-                    let _ = write_all(writer, &head, timeout).await;
+            }
+            Server::H2(_) => {
+                let line = message.request_line();
+                Ok(Written {
+                    head: Vec::new(),
+                    method: line.map_or(method, |line| line.method),
+                    generated_key: None,
+                    upgrade_asked: line.is_some_and(|line| line.flags.has(LineFlags::CONN_UPG)),
+                    exchange,
+                    server_name_at: None,
+                    request_flags: 0,
+                })
+            }
+        };
+        let first = matches!(server, Server::H2(_)).then(|| Box::new(message));
+        (written, first)
+    };
+    let written = match written {
+        Ok(written) => written,
+        Err(head) => {
+            cold_path();
+            // The server has what preceded the fault.
+            let timeout = stream.timeouts.server(&backend.timeouts);
+            return Some(
+                rarely(async move {
+                    if let Server::H1 { writer, .. } = &mut server {
+                        let _ = write_all(writer, &head, timeout).await;
+                    }
                     server.close(true).await;
                     stream.end(b"IH");
-                    return Some(answer(stream, client, Local::Error(500)).await);
-                }
-            },
-        },
-        Server::H2(_) => {
-            let line = message.request_line();
-            Written {
-                head: Vec::new(),
-                method: line.map_or(method, |line| line.method),
-                generated_key: None,
-                upgrade_asked: line.is_some_and(|line| line.flags.has(LineFlags::CONN_UPG)),
-                exchange,
-                server_name_at: None,
-                request_flags: 0,
-            }
+                    answer(stream, client, Local::Error(500)).await
+                })
+                .await,
+            );
         }
     };
     let Written {
@@ -191,14 +203,6 @@ pub(super) async fn forward<C: Client>(
         progress: &progress,
     };
     let cell = &uploaded.stream;
-    // Taken whole where it is wanted: left behind, it would be held for every request.
-    let first = match &server {
-        Server::H2(_) => Some(Box::new(message)),
-        Server::H1 { .. } => {
-            drop(message);
-            None
-        }
-    };
     let (mut request_result, mut response_result, answered_early) = {
         let facts = Facts {
             method,
