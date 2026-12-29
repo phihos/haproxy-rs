@@ -951,6 +951,7 @@ impl H2s {
             unparsed: false,
             overtaken: false,
             gone: false,
+            errored: false,
             malformed: false,
             data_framed: false,
             unheard: false,

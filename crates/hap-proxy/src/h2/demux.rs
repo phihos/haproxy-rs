@@ -1305,6 +1305,7 @@ impl Demux {
             unparsed: false,
             overtaken: false,
             gone: false,
+            errored: false,
             malformed,
             unheard: false,
             data_framed: false,

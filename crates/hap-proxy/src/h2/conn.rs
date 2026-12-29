@@ -245,6 +245,8 @@ pub struct H2s {
     /// The client can no longer be heard from: it reset the stream, the
     /// connection failed or closed.
     pub gone: bool,
+    /// The connection failed while the stream was still open (`SE_FL_ERROR`).
+    pub errored: bool,
     /// A DATA frame of it has been taken, an empty one too.
     pub data_framed: bool,
     /// Its trailers could not be taken: the message is a bad one.
@@ -981,9 +983,13 @@ impl Conn {
     ///
     /// A `GOAWAY` of the client is no error of its streams.
     pub fn gone_seen(&self, stream: &H2s, room: usize) -> bool {
-        let failed = stream.state != State::Closed
-            && (self.phase >= Phase::Failed || self.goaway_failed || self.broken);
+        let failed =
+            stream.errored || stream.state != State::Closed && self.connection_failed();
         stream.gone && (failed || !stream.unparsed && stream.rx.length <= room)
+    }
+
+    fn connection_failed(&self) -> bool {
+        self.phase >= Phase::Failed || self.goaway_failed || self.broken
     }
 
     /// Whether nothing more can be sent on a stream which is gone. A server
@@ -1023,8 +1029,11 @@ impl Conn {
 
     /// Tells one stream of the end of its connection.
     pub fn abort_stream(&mut self, sid: u32, failed: bool) {
+        let connection_failed = self.connection_failed();
         if let Some(stream) = self.streams.get_mut(&sid) {
             stream.gone = true;
+            // Also once an answer of ours has closed it.
+            stream.errored |= connection_failed && stream.state != State::Closed;
             if self.config.back {
                 // The server's end, or a connection never made, is told to
                 // each stream which is still there.
