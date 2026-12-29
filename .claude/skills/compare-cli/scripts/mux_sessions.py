@@ -22,8 +22,8 @@ def mask(text):
             continue
         line = re.sub(r"(?<![=x0-9a-f])0x[0-9a-f]{7,}", "PTR", line)
         line = re.sub(r"(=|@)(0x[0-9a-f]{7,}|\(nil\))", r"\1P", line)
-        # Ours has 0x0 where C has an address of the TLS layer's.
-        line = re.sub(r"(\.subs|tl|tl\.ctx)=0x0\b", r"\1=P", line)
+        # Ours has 0x0 where C has some addresses.
+        line = re.sub(r"(\.subs|tl|tl\.ctx|ctx|\.task)=0x0\b", r"\1=P", line)
         line = re.sub(r"(127\.0\.0\.1):\d+", r"\1:PORT", line)
         line = re.sub(r"\[\d+/\w+/\d+:[\d:.]+\]", "[DATE]", line)
         line = re.sub(r"(fd=1?/?)\d+\b", r"\1N", line)

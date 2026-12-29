@@ -20,7 +20,7 @@ def mask(text):
             continue
         line = re.sub(r"(?<![=x0-9a-f])0x[0-9a-f]{7,}", "PTR", line)
         line = re.sub(r"(=|@)(0x[0-9a-f]{7,}|\(nil\))", r"\1P", line)
-        line = re.sub(r"(\.subs|tl|tl\.ctx)=0x0\b", r"\1=P", line)
+        line = re.sub(r"(\.subs|tl|tl\.ctx|ctx|\.task)=0x0\b", r"\1=P", line)
         line = re.sub(r"(127\.0\.0\.1):\d+", r"\1:PORT", line)
         line = re.sub(r"\[\d+/\w+/\d+:[\d:.]+\]", "[DATE]", line)
         line = re.sub(r"(fd=1?/?)\d+\b", r"\1N", line)
@@ -28,6 +28,9 @@ def mask(text):
         line = re.sub(r"\b[rl]port=\d+", "port=N", line)
         line = re.sub(r"=(\d+(ms|[smhd]))+\b", "=T", line)
         out.append(re.sub(r"calls=\d+|sd\.kop=\d+|age=\d+s|rate=\d+|cpu=\d+|lat=\d+", "", line))
+    # `show fd` goes by descriptor, and the two do not open theirs in one order.
+    if os.environ.get("CMD") == "show fd":
+        out = out[:1] + sorted(out[1:])
     return out
 
 

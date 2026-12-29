@@ -373,3 +373,11 @@ for the other). The peer of HTTP/2 and QUIC is a reference of its own. Two runs 
 own (`BASE=25300`). Traces of the reference: `ERR=1 GLOBAL=$'\ntraces\n trace h2 sink stderr level developer verbosity
 complete start now\nglobal'`; `trace` in `global` is refused. They showed that a connection to a server counts a
 glitch for the server's first SETTINGS.
+`r<seed>` scenarios are traffic by chance, and `scripts/mux_random.py REF OURS FIRST COUNT` runs many (two at a
+time, about a second a case): C against itself differs in none. What differs shows as counted lines; a stage of
+a stream which ours does not know (a wait nobody publishes) shows as a stream of zeros. `show fd` is by descriptor,
+so its lines are sorted there.
+
+C's waits which nobody would guess: the filter of an `fcgi-app` waits for the whole request body before the rules
+(`MSG_BODY`, `filters={.. [0]}`); its `calls` are 1 once the request's head has passed and 2 once the response's
+has. `filters={}` is printed for that filter alone.
