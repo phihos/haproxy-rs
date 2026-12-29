@@ -1333,9 +1333,12 @@ async fn handshake(
         tokio::select! {
             biased;
             readable = socket.readable() => {
+                // C computes what CRYPTO data ask for in a heavy tasklet.
+                let turn = hap_net::handshake_turn().await;
                 if readable.is_err() || !read(shared, &mut conn, &socket) {
                     return Err(broken(&mut conn, true));
                 }
+                drop(turn);
                 yield_now().await;
             }
             question = asks.next() => conn.show(shared, &socket, &membership, question),

@@ -27,7 +27,7 @@ use tokio::sync::Notify;
 use crate::meter;
 
 pub(crate) mod kernel;
-mod turn;
+pub(crate) mod turn;
 pub use kernel::limit_key_updates;
 /// The most plaintext one write turns into records.
 const PIECE: usize = 32 * 1024;

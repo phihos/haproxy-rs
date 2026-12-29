@@ -6,6 +6,8 @@
     --est h1-clear,h1-tls,h2-clear,h2-tls      what the established connections speak
     --rps 4000  --conns 40  --streams 10 (HTTP/2)   of the established connections
     --key ec|rsa            --runs 3  --seconds 4  --threads 1
+    --quic                  the new connections are QUIC ones, which the reference makes for requests sent to it at that rate
+                            (`http-reuse never`); a "connect" is then the time of such a request
 
 The origin is the reference. A line: p50/p99/p999/max of the requests of the established connections in microseconds, only
 those sent while connections arrive; the rate of handshakes reached; mean and max time of a connect (h2load's, TCP and TLS);
@@ -34,6 +36,7 @@ p.add_argument("--key", default="ec", choices=["ec", "rsa"])
 p.add_argument("--runs", type=int, default=3)
 p.add_argument("--seconds", type=float, default=4)
 p.add_argument("--threads", type=int, default=1)
+p.add_argument("--quic", action="store_true")
 a = p.parse_args()
 REF = os.environ.get("UPSTREAM", "/home/user/upstream/ref")
 work = Path(tempfile.mkdtemp(prefix="beside-"))
@@ -51,8 +54,8 @@ def end():
 key = "-newkey ec -pkeyopt ec_paramgen_curve:prime256v1" if a.key == "ec" else "-newkey rsa:2048"
 subprocess.run(f"openssl req -x509 {key} -nodes -days 30 -subj /CN=localhost -keyout {work}/k -out {work}/c 2>/dev/null && "
                f"cat {work}/c {work}/k >{work}/pem", shell=True, check=True)
-BASE = 24000 + os.getpid() % 1000 * 4
-SERVER, TLS, H1, H2 = range(BASE, BASE + 4)
+BASE = 24000 + os.getpid() % 1000 * 6
+SERVER, TLS, H1, H2, QUIC, RELAY = range(BASE, BASE + 6)
 TICK = os.sysconf("SC_CLK_TCK")
 COMMON = "global\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeout client 60s\n  timeout server 60s\n  timeout connect 5s\n"
 (work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}\n  http-request return status 200 content-type text/plain string {'x' * 100}\n")
@@ -65,8 +68,18 @@ frontend h1
 frontend h2
   bind 127.0.0.1:{H2} proto h2
   default_backend b
+frontend quic
+  bind quic4@127.0.0.1:{QUIC} ssl crt {work}/pem alpn h3
+  default_backend b
 backend b
   server s 127.0.0.1:{SERVER}
+""")
+(work / "relay.cfg").write_text(COMMON % 1 + f"""frontend r
+  bind 127.0.0.1:{RELAY}
+  default_backend q
+backend q
+  http-reuse never
+  server s quic4@127.0.0.1:{QUIC} ssl verify none alpn h3
 """)
 
 
@@ -118,9 +131,19 @@ def one(binary, kind, rate):
         time.sleep(1.5)
         before, at = cpu(proxy), time.time()
         connect = None
-        if rate:
+        if rate and a.quic:
             n = int(rate * a.seconds)
-            new = subprocess.run(["timeout", "60", "h2load", "--h1", f"-c{n}", f"-n{n}", f"-r{rate}", f"https://127.0.0.1:{TLS}/"],
+            new = subprocess.run(["timeout", "60", "h2load", "--h1", "-c40", f"-n{n}", f"--rps={rate / 40}",
+                                  f"http://127.0.0.1:{RELAY}/"], capture_output=True, text=True).stdout
+            found = re.search(r"time for request:\s+(\S+)\s+(\S+)\s+(\S+)", new)
+            done = re.search(r"(\d+) succeeded", new)
+            elapsed = re.search(r"finished in (\S+),", new)
+            if not found or int(done[1]) != n:
+                sys.exit(f"{binary}: handshakes failed\n{new}")
+            connect = (seconds(found[3]) * 1000, seconds(found[2]) * 1000, n / seconds(elapsed[1]))
+        elif rate:
+            n = int(rate * a.seconds)
+            new = subprocess.run(["timeout", "60", "h2load", "--h1", f"-c{n}", f"-n{n}", f"-r{rate // 50}", "--rate-period=20ms", f"https://127.0.0.1:{TLS}/"],
                                  capture_output=True, text=True).stdout
             found = re.search(r"time for connect:\s+(\S+)\s+(\S+)\s+(\S+)", new)
             done = re.search(r"(\d+) succeeded", new)
@@ -149,6 +172,8 @@ def one(binary, kind, rate):
 def main():
     binaries = [b.split("=", 1) for b in a.binaries]
     start(REF + "/haproxy", "server.cfg", SERVER)
+    if a.quic:
+        start(REF + "/haproxy", "relay.cfg", RELAY)
     for kind in a.est.split(","):
         for rate in (int(r) for r in a.hs.split(",")):
             kept = {label: [] for label, _ in binaries}

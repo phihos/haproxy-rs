@@ -1273,6 +1273,15 @@ impl Task {
         true
     }
 
+    /// A turn among the handshakes of the thread, as long as this connection is
+    /// in its own.
+    async fn handshake_turn(&self) -> hap_net::Turn {
+        match self.complete {
+            true => None,
+            false => hap_net::handshake_turn().await,
+        }
+    }
+
     /// Gives the transport a datagram and those which wait behind it.
     fn receive(&mut self, first: Datagram, inbox: &mut mpsc::Receiver<Datagram>) {
         let time = now(&self.new.shared);
@@ -1498,6 +1507,8 @@ pub(super) async fn run(
             biased;
             datagram = inbox.recv() => {
                 if let Some(datagram) = datagram {
+                    // C computes what CRYPTO data ask for in a heavy tasklet.
+                    let _turn = task.handshake_turn().await;
                     task.receive(datagram, &mut inbox);
                     heard = true;
                 }
@@ -1516,6 +1527,7 @@ pub(super) async fn run(
                     // What was for this connection is in its inbox now, and
                     // is taken at once (`qc_rcv_buf()`).
                     if let Ok(datagram) = inbox.try_recv() {
+                        let _turn = task.handshake_turn().await;
                         task.receive(datagram, &mut inbox);
                         heard = true;
                     }

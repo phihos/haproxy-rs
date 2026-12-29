@@ -20,11 +20,11 @@ thread_local! {
 /// The turn of one step: the next in the line waits until this is dropped, which
 /// is to be done as soon as the step has been computed. It must not be held
 /// while waiting for a peer.
-pub(crate) type Turn = Option<OwnedSemaphorePermit>;
+pub type Turn = Option<OwnedSemaphorePermit>;
 
 /// Waits for the turn of the calling handshake. A caller which is dropped
 /// meanwhile leaves the line.
-pub(crate) async fn turn() -> Turn {
+pub async fn turn() -> Turn {
     // Nothing closes a line.
     let permit = LINE.with(Arc::clone).acquire_owned().await.ok();
     // Woken again once the runtime has polled its driver, behind the tasks
