@@ -89,3 +89,8 @@ Right before a merge is queued, `git rebase main` in the worktree and a `cargo c
 A branch which changes what is counted, how an end is told or how bodies are taken in is sampled on every protocol before its merge, not only on the one it is about:
 `sample_runtime.py OUT --cases 16 --areas http1-exchange,http2,http3,fastcgi,spoe` (compare-with-reference, some three minutes). early-answer-last was compared over HTTP/1 and HTTP/2; its byte for a bare end
 made 13 of 16 cases of HTTP/3 differ, by way of an older fault nobody could see, and only the sample five merges later showed it.
+
+Every figure names the binary it was taken with, and the binary is checked first: a build which failed, or two worktrees with one `CARGO_TARGET_DIR`, left the old program in place three times in one morning, and its figures looked like a result. Chain
+the build with `set -e`, delete the old copy before making the new one, and compare checksums (`cmp`) before comparing figures.
+A wait which is added to the path of every request is paid by every request: run `idle_memory.py` (`active`) before and after; one watch for a rare case took 0.5 kB of each. Box what only some need when they need it.
+After a change to filters, services or anything that holds a stream, look at rest: clients which leave at every point (half sent, reset, closed after the answer), then descriptors and `show sess` five seconds later. Runs of finished requests showed nothing.

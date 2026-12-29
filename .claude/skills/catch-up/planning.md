@@ -131,3 +131,6 @@ interim response. A case of it which differs is run three more times, then cut d
 named a cause which was wrong (rare code in the cache, allocations): the implementer who counted it first lost an hour, the one who built first lost two. So the first point of a performance item is to show the cause with a figure, and one that is not shown
 ends the item early. A gap is looked for with another shape of load before it is called closed: connections which send in step showed a latency 1.6 times C's which spread out ones had hidden.
 A comparison script which tidies what it prints (joined chunks) had a sound answer look malformed: look at the raw bytes before planning, and let the script print what it cannot tidy as it came.
+
+29 December, after tls-handshake-last, burst-latency, trace-ssl-rest, filters-tail and kept-request-cpu: 73 to 98 minutes a round, builds down to 5 to 25% of it, one second round of half an hour. Two performance items ended with a proof that the planned cause was not the cause, in 75 minutes
+each instead of two hours, because the prompt asked for the proof first; what they measured became the plan of the next. Compare with the build we ship: there a kept request runs no more instructions than C's, which a plain build hides, so the next items go by misses, copies and user time.
