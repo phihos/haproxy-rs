@@ -393,6 +393,13 @@ def run(binary, names):
         f.write(config(ports, back))
     log = open(directory + "/log", "w")
     proc = subprocess.Popen([binary, "-db", "-f", directory + "/cfg"], stdout=log, stderr=subprocess.DEVNULL)
+    # Loaded, a debug binary takes seconds to listen, and every case would find the port closed.
+    for _ in range(100):
+        try:
+            real_connect(("127.0.0.1", ports["h1"])).close()
+            break
+        except OSError:
+            time.sleep(0.1)
     time.sleep(0.8)
     results = {}
     threads = []
