@@ -194,6 +194,9 @@ CLIENT=tls python3 .claude/skills/compare-http-exchanges/scripts/icount.py BIN k
   --profile quick`. haproxy under callgrind needs `chroot /` in `global`, or `callgrind_control` never returns.
 - callgrind hides AVX-512 from both, so RSA and AES-GCM count the same there and differ in CPU time: OpenSSL signs RSA
   with AVX-512 IFMA, graviola does not.
+- To build two versions that way, give each its own `CARGO_TARGET_DIR`: with one for two worktrees, cargo takes the
+  second for built already (same package paths relative to the workspace, older files) and you measure one binary twice.
+  `cmp` them first.
 - What was large and ours in a handshake or a read, all found by `icount.py sum DUMP N calls`: a cipher list parsed per
   ClientHello, secrets formatted that nobody asked for, and a caller's buffer of 16 kB zeroed by every read
   (`ReadBuf::initialize_unfilled`; rustls' `fill_buf` needs none), which was 100k instructions of every TLS request.
