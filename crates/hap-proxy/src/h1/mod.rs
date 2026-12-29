@@ -3,12 +3,14 @@
 
 pub mod encode;
 mod front;
+mod h1s;
 mod reader;
 pub(crate) mod spare;
 #[cfg(test)]
 mod tests;
 
 pub use encode::{Exchange, Modes, Want, WriteError, Writer};
+pub(crate) use h1s::H1s;
 pub(crate) use front::unread;
 pub use front::{Front, Refused, Sockets};
 pub(crate) use reader::BUFFER_HEADER;

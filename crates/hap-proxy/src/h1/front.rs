@@ -11,7 +11,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use hap_http::h1::serialize::CaseMap;
-use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser};
+use hap_http::h1::{Hardening, MsgFlags, Options, ParseError, Parser};
 use hap_http::message::BLOCK_OVERHEAD;
 use hap_http::message::Message;
 use hap_net::{HangUp, SpliceHandle, Transport};
@@ -19,12 +19,11 @@ use tokio::io::{AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::time::timeout_at;
 
 use super::{
-    Exchange, GlitchLimit, Glitched, ReadError, Reader, Want, WriteError, Writer, announced, spare,
-    write_all,
+    Exchange, GlitchLimit, Glitched, H1s, ReadError, Reader, Want, WriteError, Writer, announced,
+    spare, write_all,
 };
 use crate::log::payload;
 use crate::runtime::Shared;
-use crate::runtime::counters::H1Stream;
 use crate::stream::client::{
     APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError,
 };
@@ -41,86 +40,69 @@ pub struct Sockets {
 
 /// The client connection, as sessions and streams use it.
 pub struct Front {
-    /// The stream of the request under way, for `h1_open_streams`.
-    pub(crate) counted: Option<H1Stream>,
     more: Option<Arc<AtomicBool>>,
-    /// `option http-no-delay`, or an answer which streams events: every part
-    /// goes out at once.
-    pub no_delay: bool,
-    /// `no option abortonclose`: a client which closes its side while the
-    /// response is awaited is waited for no further.
-    pub ignore_close: bool,
     pub reader: Reader<ReadHalf<Transport>>,
     pub writer: WriteHalf<Transport>,
     /// What is at hand of the socket of both.
     pub socket: Sockets,
-    /// Of the request being read.
-    pub parser: Parser,
-    pub exchange: Exchange,
-    /// The parser has refused the body of a request, which the mux counts as a
-    /// glitch of the client and `show errors` keeps.
-    pub refused_body: Option<Box<Refused>>,
+    /// Of the request under way, from its first byte to the end of its response.
+    pub(crate) h1s: Option<Box<H1s>>,
     /// The glitches of the connection and what they may come to.
     glitches: Arc<AtomicU32>,
     glitch_limit: GlitchLimit,
     /// The connection is in error for its glitches: nothing is written to it.
     broken: Cell<bool>,
-    /// What the glitches of the request head make of the connection.
-    pub(crate) head_glitched: Glitched,
-    /// The backend of the last stream.
-    pub backend: usize,
-    /// [`Writer::stream_flags`] as last known before a body was refused: the
-    /// answer to that is not to show in them.
-    sent_flags: Cell<u32>,
-    /// Set once `refused_body` is, for the side which writes while the other
-    /// has it borrowed.
-    refused: Cell<bool>,
-    /// Of the response being written.
-    output: Writer,
     /// What parsing may add to a message.
     limit: usize,
-    /// The frontend, whose stopping ends the connection.
-    closing: Option<(Arc<Shared>, usize)>,
     /// Whether the soft stop had begun as the last of a response was sent. C
     /// looks once at what is idle then, and a stop which begins later finds
     /// the connection so, however much is still to be done for the stream.
     pub stopped: bool,
-    /// State of the request's wait for its server (see
-    /// [`Request::gone_or_idle`]). C: h1_rcv_buf, CO_RFL_BUF_FLUSH
-    unclocked: bool,
+}
+
+/// The `h1s` of `slot`: every request has one from its first byte on, so the empty one made here
+/// is never used.
+fn h1s_of(slot: &mut Option<Box<H1s>>) -> &mut H1s {
+    slot.get_or_insert_with(|| {
+        H1s::take(Parser::request(Options::default()), Message::new(0), None)
+    })
 }
 
 impl Front {
     pub fn new(
         reader: Reader<ReadHalf<Transport>>,
         writer: WriteHalf<Transport>,
-        parser: Parser,
         limit: usize,
     ) -> Front {
         Front {
-            counted: None,
-            ignore_close: false,
             more: None,
-            no_delay: false,
             reader,
             writer,
             socket: Sockets::default(),
-            parser,
-            refused_body: None,
+            h1s: None,
             glitches: Arc::default(),
             glitch_limit: GlitchLimit::default(),
             broken: Cell::new(false),
-            head_glitched: Glitched::Tolerated,
-            backend: 0,
-            sent_flags: Cell::new(0),
-            refused: Cell::new(false),
-            exchange: Exchange::default(),
-            output: Writer::new(true),
             limit,
-            closing: None,
             stopped: false,
-            unclocked: false,
         }
+    }
+
+    /// Makes what a request needs, with the parser and the head it is to have.
+    pub(crate) fn begin(&mut self, parser: Parser, message: Message) {
+        self.h1s = Some(H1s::take(parser, message, self.reader.trace.clone()));
+    }
+
+    /// The request is over: its box is for the next one.
+    pub(crate) fn end(&mut self) {
+        if let Some(h1s) = self.h1s.take() {
+            h1s.give();
+        }
+    }
+
+    /// What is to become of the connection after the request under way.
+    pub(crate) fn exchange(&mut self) -> &mut Exchange {
+        &mut h1s_of(&mut self.h1s).exchange
     }
 
     /// Counts the glitches of bodies in `glitches`, the connection's.
@@ -135,8 +117,9 @@ impl Front {
         if verdict == Glitched::Tolerated {
             return;
         }
-        if self.exchange.want == Want::KeepAlive {
-            self.exchange.want = Want::Close;
+        let exchange = self.exchange();
+        if exchange.want == Want::KeepAlive {
+            exchange.want = Want::Close;
         }
         if verdict == Glitched::Fails {
             self.broken.set(true);
@@ -153,26 +136,19 @@ impl Front {
         self.more = Some(more);
     }
 
-    /// Makes ready for the next request.
     /// Leaves the trailers of the next response out.
     pub fn drop_trailers(&mut self) {
-        self.output.drop_trailers = true;
+        h1s_of(&mut self.h1s).output.drop_trailers = true;
     }
 
     /// Writes the headers of the next response as `map` spells them.
     pub fn adjust_case(&mut self, map: Arc<CaseMap>) {
-        self.output.case_map = Some(map);
+        h1s_of(&mut self.h1s).output.case_map = Some(map);
     }
 
-    pub fn reset(&mut self, parser: Parser) {
-        self.parser = parser;
-        self.exchange = Exchange::default();
-        self.output = Writer::new(true);
-        self.output.trace.clone_from(&self.reader.trace);
-        self.no_delay = false;
-        self.unclocked = false;
+    /// Makes ready to wait for the next request.
+    pub fn reset(&mut self) {
         self.reader.body_awaited = false;
-        self.head_glitched = Glitched::Tolerated;
         self.reader.heard = crate::clock::now();
     }
 
@@ -194,13 +170,17 @@ impl Front {
             }
         }
         let complete = self.holds_request();
-        let tunnel = self.exchange.asks_tunnel() && !self.reader.buffer.is_empty();
-        (!complete || !(self.ignore_close || tunnel)).then_some(complete)
+        let h1s = h1s_of(&mut self.h1s);
+        let tunnel = h1s.exchange.asks_tunnel() && !self.reader.buffer.is_empty();
+        (!complete || !(h1s.ignore_close || tunnel)).then_some(complete)
     }
 
     /// Whether all of the request has arrived.
     pub fn holds_request(&self) -> bool {
-        let mut parser = self.parser.clone();
+        let Some(h1s) = &self.h1s else {
+            return false;
+        };
+        let mut parser = h1s.parser.clone();
         let mut rest = self.reader.buffer.clone();
         let mut body = Message::new(self.limit);
         while !parser.is_done() && !rest.is_empty() {
@@ -216,7 +196,9 @@ impl Front {
 
     /// Has the source `h1` write the connection's lines from here on.
     pub(crate) fn traced(&mut self, side: std::sync::Arc<crate::trace::h1::Side>) {
-        self.output.trace = Some(side.clone());
+        if let Some(h1s) = &mut self.h1s {
+            h1s.output.trace = Some(side.clone());
+        }
         self.reader.trace = Some(side);
     }
 
@@ -228,7 +210,7 @@ impl Front {
     /// Keeps the connection no longer than the frontend at `proxy` runs, as
     /// seen when a response head goes out.
     pub fn close_with(&mut self, shared: Arc<Shared>, proxy: usize) {
-        self.closing = Some((shared, proxy));
+        h1s_of(&mut self.h1s).closing = Some((shared, proxy));
     }
 }
 
@@ -237,52 +219,65 @@ impl Client for Front {
     type Response<'a> = H1Response<'a>;
 
     fn served_by(&mut self, backend: usize) {
-        self.backend = backend;
+        h1s_of(&mut self.h1s).backend = backend;
     }
 
     fn split(&mut self) -> (H1Request<'_>, H1Response<'_>) {
-        if let Some(key) = self.parser.websocket_key() {
-            self.output.ws_key = key;
+        let H1s {
+            parser,
+            exchange,
+            output,
+            refused_body,
+            sent_flags,
+            refused,
+            no_delay,
+            ignore_close,
+            unclocked,
+            closing,
+            ..
+        } = h1s_of(&mut self.h1s);
+        if let Some(key) = parser.websocket_key() {
+            output.ws_key = key;
         }
-        if self.refused_body.is_none() {
-            self.sent_flags
-                .set(self.output.stream_flags(&self.exchange));
+        if refused_body.is_none() {
+            sent_flags.set(output.stream_flags(exchange));
         }
-        self.refused.set(self.refused_body.is_some());
+        refused.set(refused_body.is_some());
+        let tunnel_attempt = exchange.asks_tunnel();
         let request = H1Request {
             read: 0,
             ended_data: false,
             socket: &self.socket,
             reader: &mut self.reader,
-            parser: &mut self.parser,
+            parser,
             limit: self.limit,
             held: None,
             empties: false,
             room: None,
-            ignore_close: self.ignore_close,
-            tunnel_attempt: self.exchange.asks_tunnel(),
-            refused_body: &mut self.refused_body,
+            ignore_close: *ignore_close,
+            tunnel_attempt,
+            refused_body,
             glitches: &self.glitches,
             glitch_limit: self.glitch_limit,
             broken: &self.broken,
-            sent_flags: &self.sent_flags,
-            refused: &self.refused,
-            unclocked: &mut self.unclocked,
+            sent_flags,
+            refused,
+            unclocked,
         };
         let response = H1Response {
             splice: self.socket.splice.as_ref(),
             io: &mut self.writer,
-            exchange: &mut self.exchange,
-            writer: &mut self.output,
-            closing: self.closing.as_ref(),
+            exchange,
+            writer: output,
+            closing: closing.as_ref(),
             stopped: &mut self.stopped,
             broken: &self.broken,
             buffer: Vec::new(),
             more: self.more.as_deref(),
             follows: false,
-            no_delay: &mut self.no_delay,
-            sent_flags: &self.sent_flags,
-            refused: &self.refused,
+            no_delay,
+            sent_flags,
+            refused,
         };
         (request, response)
     }
@@ -292,7 +287,8 @@ impl Client for Front {
     }
 
     async fn notice_early(&mut self) {
-        if !self.exchange.asks_tunnel() || !self.parser.is_done() {
+        let h1s = h1s_of(&mut self.h1s);
+        if !h1s.exchange.asks_tunnel() || !h1s.parser.is_done() {
             return;
         }
         // Without waiting for it.
@@ -302,16 +298,18 @@ impl Client for Front {
             () = std::future::ready(()) => {}
         }
         if !self.reader.buffer.is_empty() {
-            self.exchange.early_data();
+            self.exchange().early_data();
         }
     }
 
     fn keeps_alive(&self) -> bool {
-        self.exchange.want == Want::KeepAlive
+        self.h1s
+            .as_ref()
+            .is_some_and(|h1s| h1s.exchange.want == Want::KeepAlive)
     }
 
     fn close_after(&mut self) {
-        self.exchange.want = Want::Close;
+        self.exchange().want = Want::Close;
     }
 }
 

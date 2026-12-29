@@ -332,7 +332,8 @@ fn capture_request(
     if refused.is_some_and(|error| !error.unmarked) {
         stream |= flag::PARSING_ERROR;
     }
-    if framing && front.parser.method() == Some(Method::Head) {
+    let method = front.h1s.as_ref().and_then(|h1s| h1s.parser.method());
+    if framing && method == Some(Method::Head) {
         stream |= flag::BODYLESS_RESP;
     }
     show_errors::capture(
@@ -349,6 +350,15 @@ fn capture_request(
             mux: show_errors::Mux::H1 { stream },
         },
     );
+}
+
+/// The parser of a request which begins now on `session`'s connection: `http-hardening` as it is, and the
+/// violations the frontend accepts. The hardening goes by the real peer, not what the PROXY protocol says.
+fn request_parser(shared: &Shared, session: &Session) -> Parser {
+    let mut options = shared.client_parser;
+    harden(shared, &mut options, session);
+    options.accept = client_violations(&shared.proxies[session.frontend], &shared.global);
+    Parser::request(options)
 }
 
 /// Waits for a request head, with `timeout http-request`, `http-keep-alive`
@@ -396,7 +406,6 @@ fn read_request<'a>(
         if shared.logs.trace.on(h1t::SOURCE) && front.reader.trace.is_none() {
             front.traced(traced_client(shared, session));
         }
-        let mut message = Message::new(shared.message_capacity());
         let mut state = shared.state.subscribe();
         // When a soft stop wants this idle connection gone, and whether that has
         // been decided. C wakes once those which are idle as it stops: one which
@@ -405,7 +414,8 @@ fn read_request<'a>(
         let mut looked = stopped;
         loop {
             // The preface of HTTP/2 may come where a request would.
-            let preface = if message.is_empty() {
+            // Nothing of a head has been taken into a message.
+            let preface = if front.h1s.as_ref().is_none_or(|h1s| h1s.message.is_empty()) {
                 h2::preface(&front.reader.buffer)
             } else {
                 None
@@ -425,10 +435,17 @@ fn read_request<'a>(
                     received: true,
                 };
             }
-            if preface.is_none() && !front.reader.buffer.is_empty() {
+            // What a request needs is made with its first byte, its checks as they are then.
+            if front.h1s.is_none() && !front.reader.buffer.is_empty() {
+                let message = Message::new(shared.message_capacity());
+                front.begin(request_parser(shared, session), message);
+            }
+            if preface.is_none()
+                && !front.reader.buffer.is_empty()
+                && let Some(h1s) = front.h1s.as_deref_mut()
+            {
                 // The stream of the request begins with its first byte.
-                front
-                    .counted
+                h1s.counted
                     .get_or_insert_with(|| H1Stream::new(&shared.states[frontend].h1_front));
                 session.idle.get_or_insert_with(|| {
                     crate::clock::since(session.accepted_at).as_millis() as i64 - session.handshake
@@ -437,9 +454,9 @@ fn read_request<'a>(
                     side.begins();
                     side.parses_head();
                 }
-                let parsed = front.parser.parse(
+                let parsed = h1s.parser.parse(
                     &mut front.reader.buffer,
-                    &mut message,
+                    &mut h1s.message,
                     shared.payload_limit(),
                 );
                 match parsed {
@@ -452,20 +469,26 @@ fn read_request<'a>(
                         }
                         if parsed.glitches != 0 {
                             let total = count_glitches(shared, session, parsed.glitches);
-                            front.head_glitched = glitch_limit(shared).judge(total);
+                            if let Some(h1s) = &mut front.h1s {
+                                h1s.head_glitched = glitch_limit(shared).judge(total);
+                            }
                         }
                         front.reader.consume(parsed.consumed);
-                        if let Some(side) = &front.reader.trace {
-                            if message.request_line().is_some() {
-                                side.head(&front.parser, &message);
+                        if let Some(side) = &front.reader.trace
+                            && let Some(h1s) = &front.h1s
+                        {
+                            if h1s.message.request_line().is_some() {
+                                side.head(&h1s.parser, &h1s.message);
                             } else {
-                                side.incomplete(&front.parser);
+                                side.incomplete(&h1s.parser);
                             }
                         }
                     }
                     Err(error @ ParseError { status, .. }) => {
-                        if let Some(side) = &front.reader.trace {
-                            side.refuses(&front.parser);
+                        if let Some(side) = &front.reader.trace
+                            && let Some(h1s) = &front.h1s
+                        {
+                            side.refuses(&h1s.parser);
                         }
                         capture_request(
                             shared,
@@ -481,7 +504,10 @@ fn read_request<'a>(
                         };
                     }
                 }
-                if message.request_line().is_some() {
+                if let Some(h1s) = &mut front.h1s
+                    && h1s.message.request_line().is_some()
+                {
+                    let message = std::mem::replace(&mut h1s.message, Message::new(0));
                     return Request::Head(message);
                 }
             }
@@ -517,11 +543,13 @@ fn read_request<'a>(
             let own = deadline.into_iter().chain(idle).min();
             // For `show fd`, which has no stream to ask.
             let held = front.reader.buffer.len();
-            if held != 0 {
+            if held != 0
+                && let Some(h1s) = &front.h1s
+            {
                 let part = listed::Part {
                     held,
                     head: front.reader.head(),
-                    state: front.parser.state(),
+                    state: h1s.parser.state(),
                 };
                 listed::note_part(session.client_fd, part);
             }
@@ -779,11 +807,6 @@ async fn accept(
     bind: usize,
     transport: Transport,
 ) -> Option<Served> {
-    // The hardening of the parser goes by the real peer, not what the PROXY
-    // protocol says.
-    let mut options = shared.client_parser;
-    harden(&shared, &mut options, &session);
-    options.accept = client_violations(&shared.proxies[session.frontend], &shared.global);
     session.accepted = now();
     session.accepted_at = crate::clock::now();
     let line = &shared.proxies[session.frontend].binds[bind];
@@ -903,7 +926,6 @@ async fn accept(
     let mut front = Front::new(
         Reader::new(read, shared.global.tune.bufsize as usize),
         writer,
-        Parser::request(options),
         shared.payload_limit(),
     );
     front.corked_by(more);
@@ -921,7 +943,7 @@ async fn accept(
         front,
         upgrade,
     };
-    Some(Box::pin(requests(Box::new(connection), mux, options)))
+    Some(Box::pin(requests(Box::new(connection), mux)))
 }
 
 /// The requests of a connection of HTTP/1, one after the other.
@@ -929,7 +951,7 @@ async fn accept(
     clippy::manual_async_fn,
     reason = "an `async fn` would hold each of them twice"
 )]
-fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl Future<Output = ()> {
+fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
     // What it takes along is used where it is, not moved once more.
     async move {
         let mut first = true;
@@ -942,9 +964,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
                 front,
                 upgrade,
             } = &mut *conn;
-            // Each request is read with the checks as they are when it is.
-            harden(shared, &mut options, session);
-            front.reset(Parser::request(options));
+            front.reset();
             front.reader.read_at_most(shared.head_read_limit());
             let give_up = upgrade.as_ref().and_then(|switch| switch.1);
             // What a TCP stream turned into this one had chosen already.
@@ -1048,6 +1068,7 @@ fn requests(mut conn: Box<Connection>, mux: Mux, mut options: Options) -> impl F
             // All a request needs is made with it and goes with its response.
             let (served, outcome) = recycled(|| serve_request(conn, message, first)).await;
             conn = served;
+            conn.front.end();
             stopped = conn.front.stopped;
             if let Some(side) = &conn.front.reader.trace {
                 h1t::finished(side, matches!(outcome, Outcome::KeepAlive));
@@ -1114,22 +1135,31 @@ fn serve_request(
             front.adjust_case(shared.case_map.clone());
         }
         let options = &shared.proxies[session.frontend].options;
-        front.exchange.modes = client_modes(&shared.proxies[session.frontend], &shared.global);
-        front.ignore_close = options.off.contains(Flags::ABORTONCLOSE);
-        front.no_delay = options.on.contains(Flags::HTTP_NO_DELAY);
+        front.exchange().modes = client_modes(&shared.proxies[session.frontend], &shared.global);
+        if let Some(h1s) = &mut front.h1s {
+            h1s.ignore_close = options.off.contains(Flags::ABORTONCLOSE);
+            h1s.no_delay = options.on.contains(Flags::HTTP_NO_DELAY);
+        }
         if options.on.contains(Flags::HTTP_DROP_RESPONSE_TRAILERS) {
             front.drop_trailers();
         }
-        if let Some(line) = message.request_line() {
-            front.exchange.client_request(
-                line.method,
-                front.parser.flags(),
-                shared.closes(session.frontend),
-            );
+        let mut glitched = Glitched::Tolerated;
+        if let Some(h1s) = &mut front.h1s {
+            if let Some(line) = message.request_line() {
+                h1s.exchange.client_request(
+                    line.method,
+                    h1s.parser.flags(),
+                    shared.closes(session.frontend),
+                );
+            }
+            glitched = h1s.head_glitched;
         }
-        front.glitched(front.head_glitched);
-        if front.parser.is_done() && !front.reader.buffer.is_empty() {
-            front.exchange.early_data();
+        front.glitched(glitched);
+        if let Some(h1s) = &mut front.h1s
+            && h1s.parser.is_done()
+            && !front.reader.buffer.is_empty()
+        {
+            h1s.exchange.early_data();
         }
         // The stream which was upgraded keeps what it had, its number too.
         let unused = AtomicU32::new(0);
@@ -1182,10 +1212,13 @@ fn serve_request(
             }
         };
         let outcome = Stream::run_prepared(make, prepare, front).await;
-        front.counted = None;
+        let (mut refused, mut backend) = (None, 0);
+        if let Some(h1s) = &mut front.h1s {
+            h1s.counted = None;
+            (refused, backend) = (h1s.refused_body.take(), h1s.backend);
+        }
         // `h1_report_glitch`
-        if let Some(refused) = front.refused_body.take() {
-            let backend = front.backend;
+        if let Some(refused) = refused {
             capture_body(shared, session, (first, backend), *refused);
             // The connection has counted it as it was refused.
             session.counters.count(Event::Glitches(1), shared.clock);
