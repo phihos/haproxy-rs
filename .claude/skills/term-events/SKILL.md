@@ -13,10 +13,29 @@ Letters: f socket, h handshake, x TLS, m mux, e endpoint, s stream; the digit is
 C reports from about 150 places (`grep -rn report_term_evt src include`). Here:
 
 - the socket notes its own reads and writes (`Transport::note`, kept with the `Probe`);
-- everything above is told once, from how the stream ended (`stream/ends.rs`: `conclude`);
+- what only the place knows is noted there and kept in `Ends` or in the mux's own log (attempts given up,
+  whether the response was all there, who ended a tunnel, h2 streams, the TLS layer);
+- the rest is told once, from how the stream ended (`stream/ends.rs`: `conclude`);
 - without a stream, `log/stream.rs` (`Failed::term_events`, `note_handshake`).
 
-So a new way to end a stream needs a case in `ends.py` and a look at `conclude`, not a call at the place.
+So a new way to end a stream needs a case and, where only the place knows, a note there: not one more condition
+in `conclude` which guesses it. An event must cost a request nothing (`icount.py keep` and `h2`, release).
+
+The TLS layer has `x2`/`x3` from the socket's reads and `x1` where the connection is closed
+(`Probe::report_close`) or half-closed. `close_notify()` alone says nothing: a connection which C closes after
+the log line has no `x1` in it.
+
+Noise, the reference against itself: `fB`/`FB` for `f2`/`F2` (`poll()` saw the hang-up first; ours never says
+`B`), `fA` in the same way, and in `tcp` mode lines of two cases joined. Compare lines with `B` read as `2`.
+
+Sets beside `ends.py`, each run with both binaries (their first lines say how):
+
+- `cases_named.py` (`exchange.py`), `cases_named_h2.py` (`h2backend.py`): single ends with exact order;
+- `cases_h2conn.py` (`h2frames.py`), `cases_h2srv.py` (`h2backend.py`): what an HTTP/2 client or server does
+  to its connection;
+- `h3ends.py`: HTTP/3 clients, and with `--server` QUIC servers (the reference is the other end);
+- `kinds.py`: connect timeouts, queues, `option abortonclose`, FastCGI applications;
+- `TLS=1 ends.py` (with `s.pem`): the same ends with TLS on both sides.
 
 `ends.py` (copy to a scratch directory): run once with `../upstream/ref/haproxy`, once with `target/debug/haproxy`,
 `diff`. In `tcp` mode the `t:` cases print the line of the case before when the log is late: compare the set.
