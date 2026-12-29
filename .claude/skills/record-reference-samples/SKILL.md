@@ -124,9 +124,10 @@ Run the case alone. Results that change with the neighbours are C reusing memory
 
 - `has_ctl` without parentheses writes its mask into the shared empty argument list, after which every
   keyword used without arguments sees it (hashes turn on avalanche).
-- `utime`, `http_date` and the other date converters give the zeroed year 1900 for 0 until the thread's
-  four-entry cache has turned over, then 1970. A running proxy gives 1970, and so does the port; the recorder
-  drops the answers that change once the cache is warm.
+- `utime`, `http_date` and the other date converters give the zeroed year 1900 for 0 until four other instants
+  fill the thread's cache (`get_gmtime`, one for local time too), then 1970. The port does the same
+  (`conv/time.rs` `converted`); the recorder drops the answers that change once the cache is warm. Whoever adds a
+  place which makes a date calls `hap_sample::date_converted` there.
 - `iif` leaves its string's size unset; `json` and `be2hex` after it then succeed or fail at random.
 - Real quirks that look like this and are reproduced: `le2dec` shifts an `int`, `-m len` compares unsigned.
 
