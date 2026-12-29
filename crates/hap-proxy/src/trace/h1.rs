@@ -543,6 +543,11 @@ impl Side {
         let complete = parser.state();
         self.set_msg(at, |m| m.state = state);
         let flags = parser.flags();
+        // The head is told of before any of the body is taken, though the
+        // parser may have gone through both.
+        if flags.has(MsgFlags::CLEN) {
+            self.set_msg(at, |m| m.curr = m.body);
+        }
         let version_11 = flags.has(MsgFlags::VER_11);
         let closes = flags.has(MsgFlags::CONN_CLO);
         let keeps_said = flags.has(MsgFlags::CONN_KAL);
@@ -609,10 +614,16 @@ impl Side {
                 } else {
                     State::Done
                 };
-                self.set_msg(at, |m| m.state = state);
+                self.set_msg(at, |m| {
+                    m.state = state;
+                    m.curr = 0;
+                });
                 self.line(pick(&RCVD_REQUEST_DATA, &RCVD_RESPONSE_DATA), Some(message));
             } else {
-                self.set_msg(at, |m| m.state = after);
+                self.set_msg(at, |m| {
+                    m.state = after;
+                    m.curr = parser.curr_len();
+                });
             }
         }
         if state == State::Trailers {
@@ -835,6 +846,7 @@ impl Side {
             writer.message_state()
         };
         let flags = writer.flags().0;
+        let length = writer.flags().has(MsgFlags::CLEN).then(|| writer.lengths());
         let set = |state| {
             self.set_msg(out, |m| {
                 m.state = state;
@@ -854,6 +866,10 @@ impl Side {
             if !response && self.change(|now| std::mem::take(&mut now.blocked)) {
                 self.line(&REENABLE_INPUT_SENDING, None);
             }
+        }
+        // A head is told of before any of the body has gone.
+        if let Some((_, body)) = length.filter(|_| sending.headers_end) {
+            self.set_msg(out, |m| (m.curr, m.body) = (body, body));
         }
         if sending.headers_end && sending.interim {
             set(State::RpBefore);
@@ -881,6 +897,9 @@ impl Side {
             self.line(site, None);
         }
         if sending.data {
+            if let Some((left, _)) = length {
+                self.set_msg(out, |m| m.curr = left);
+            }
             set(if sending.trailers {
                 State::Trailers
             } else {

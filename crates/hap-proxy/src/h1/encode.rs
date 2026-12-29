@@ -345,6 +345,12 @@ impl Writer {
         }
     }
 
+    /// The bytes of the announced length which are still to be sent, and the
+    /// length.
+    pub(crate) fn lengths(&self) -> (u64, u64) {
+        (self.remaining, self.body_len)
+    }
+
     pub(crate) fn flags(&self) -> MsgFlags {
         MsgFlags(self.flags)
     }
