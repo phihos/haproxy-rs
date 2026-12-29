@@ -17,7 +17,6 @@ use tokio::sync::oneshot;
 use tokio::time::sleep;
 
 use super::Stream;
-use super::rarely::rarely;
 use crate::balance;
 use crate::runtime::{ProxyState, Shared};
 use crate::server::queue::{Grant, Key, Queues};
@@ -429,7 +428,9 @@ pub(crate) async fn obtain_made<F: Future<Output = bool>>(
     match assign(stream, preferred) {
         Assign::Ready(server) => Ok(server),
         Assign::Refused(why) => Err(why),
-        Assign::Wait(ticket) => rarely(queued(stream, ticket, abort())).await,
+        // Not boxed: this takes less room than the forwarding which follows
+        // it, so it costs nothing while the two are never awaited at once.
+        Assign::Wait(ticket) => queued(stream, ticket, std::pin::pin!(abort())).await,
     }
 }
 
@@ -437,9 +438,8 @@ pub(crate) async fn obtain_made<F: Future<Output = bool>>(
 async fn queued(
     stream: &mut Stream<'_>,
     mut ticket: Ticket,
-    abort: impl Future<Output = bool>,
+    mut abort: Pin<&mut impl Future<Output = bool>>,
 ) -> Result<usize, Refusal> {
-    let mut abort = std::pin::pin!(abort);
     loop {
         let waited = ticket.wait(stream.queue_timeout(), abort.as_mut()).await;
         match stream.leave_queue(waited) {
