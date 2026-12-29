@@ -316,6 +316,11 @@ impl Filter for BwlimStream {
         Ok(Step::Done)
     }
 
+    /// Nothing is counted then, and a wait which is over is found over by the next call too.
+    fn idles_on_nothing(&self) -> bool {
+        true
+    }
+
     fn wants_body(&self, direction: Direction) -> bool {
         self.active && direction == self.direction()
     }

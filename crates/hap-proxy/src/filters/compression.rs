@@ -592,6 +592,11 @@ impl Filter for CompressionFilter {
         direction == self.direction && self.sees_body
     }
 
+    /// An empty piece is neither given to the encoder nor ends it.
+    fn idles_on_nothing(&self) -> bool {
+        true
+    }
+
     fn data(
         &mut self,
         _direction: Direction,

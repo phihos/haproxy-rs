@@ -686,6 +686,17 @@ impl Chain {
         self.any_data_filter(direction, |_| true)
     }
 
+    /// Whether nothing comes of calling the filters `list` with nothing, once their bodies are under way.
+    fn idles(&self, direction: Direction, list: &[usize]) -> bool {
+        let flow = &self.state.borrow().flows[side(direction)];
+        flow.in_body
+            && !flow.body.ended
+            && list.iter().all(|&at| {
+                self.filter(at)
+                    .is_some_and(|f| f.borrow().idles_on_nothing())
+            })
+    }
+
     /// The bytes of the buffer which what is held back takes: those of the body, and what a head which
     /// came with it has left there.
     pub fn held(&self, direction: Direction) -> usize {
@@ -779,6 +790,12 @@ impl Chain {
         if self.sent_end(direction) {
             return Ok(Some(std::mem::replace(message, Message::new(0))));
         }
+        // Nothing to look at, and no filter which does anything about that: most of the calls which follow
+        // a write.
+        if held == 0 && message.is_empty() && !message.eom() && self.idles(direction, &list) {
+            self.state.borrow_mut().flows[side].moved = false;
+            return Ok(Some(std::mem::replace(message, Message::new(0))));
+        }
         let ended = message.eom();
         let (mut body, mut passed, first) = {
             let mut state = self.state.borrow_mut();
@@ -792,34 +809,26 @@ impl Chain {
                 first,
             )
         };
-        // The head goes on at once; the first call of a filter has it in front of what it sees.
-        let mut headers = 0;
-        let mut head = None;
         // Of the head, if there is one: what its removed blocks leave behind.
         let removed = if first {
             message.positions().len() - message.blocks().count()
         } else {
             0
         };
-        while let Some(block) = message.pop_front() {
+        for block in message.take_body() {
             match block {
                 Block::Data(data) => body.push_data(data),
-                Block::Trailer(_) | Block::EndOfTrailers => body.push_trailer(block),
-                block => {
-                    headers += block.size() - BLOCK_OVERHEAD;
-                    head.get_or_insert_with(|| Message::new(u32::MAX as usize))
-                        .push(block)
-                        .map_err(|_| Failed::Error)?;
-                }
+                block => body.push_trailer(block),
             }
         }
-        // Nothing but the writer takes what is given, which has no limit. Where no head had to be kept
-        // apart, the emptied message serves, with the room it has for blocks.
-        let mut out = head.unwrap_or_else(|| {
-            let mut emptied = std::mem::replace(message, Message::new(0));
-            emptied.lift_limit();
-            emptied
-        });
+        // The head goes on at once; the first call of a filter has it in front of what it sees. What is left
+        // of the message is what is given, and nothing but the writer takes that, which has no limit.
+        let headers: usize = message
+            .blocks()
+            .map(|block| block.size() - BLOCK_OVERHEAD)
+            .sum();
+        let mut out = std::mem::replace(message, Message::new(0));
+        out.lift_limit();
         body.ended |= ended;
         if headers > 0 && first && body.len() > 0 {
             self.state.borrow_mut().flows[side].holes = removed * BLOCK_OVERHEAD;

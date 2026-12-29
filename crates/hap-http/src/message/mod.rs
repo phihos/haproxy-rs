@@ -13,6 +13,7 @@ pub use headers::{HeaderPos, NameMatch};
 pub use text::Text;
 
 use crate::method::Method;
+use smallvec::SmallVec;
 use crate::uri;
 use store::Store;
 
@@ -203,7 +204,23 @@ impl Message {
         }
     }
 
-    /// Removes the limit of an empty message which a writer is to take.
+    /// Takes the data and the trailers behind the head out, in their order, and the end of the message with
+    /// them. The head stays.
+    pub fn take_body(&mut self) -> SmallVec<[Block; 2]> {
+        self.eom = false;
+        let mut taken = SmallVec::new();
+        while matches!(
+            self.store.last(),
+            Some(Block::Data(_) | Block::Trailer(_) | Block::EndOfTrailers)
+        ) {
+            let at = self.store.count() - 1;
+            taken.extend(self.store.remove(at).0);
+        }
+        taken.reverse();
+        taken
+    }
+
+    /// Removes the limit of a message which a writer is to take.
     pub fn lift_limit(&mut self) {
         self.store.set_capacity(u32::MAX as usize);
         self.grown = 0;

@@ -267,6 +267,12 @@ pub(crate) trait Filter {
     /// Whether it sees the body of `direction`.
     fn wants_body(&self, direction: Direction) -> bool;
 
+    /// Whether a call of [`Filter::payload`] with an empty window of a body which has not ended does
+    /// nothing anyone could see.
+    fn idles_on_nothing(&self) -> bool {
+        false
+    }
+
     /// Looks at the window of the body and may change it; the position up to which it passes it on is
     /// returned. A filter which replaces each piece at once has [`Filter::data`] and [`Filter::finish`]
     /// called for it here.

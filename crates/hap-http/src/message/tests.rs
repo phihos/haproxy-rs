@@ -186,3 +186,17 @@ fn draining_leaves_what_popping_does() {
         popped.push_data(&[b'x'; 2000], false)
     );
 }
+
+#[test]
+fn the_body_is_taken_from_behind_the_head() {
+    let mut message = Message::new(1000);
+    assert!(message.push(Block::EndOfHeaders).is_ok());
+    message.push_data(b"abc", false);
+    assert!(message.push(Block::EndOfTrailers).is_ok());
+    message.set_eom();
+    let taken = message.take_body();
+    assert_eq!(&taken[..], [Block::Data(b"abc".to_vec()), Block::EndOfTrailers]);
+    assert!(!message.eom());
+    assert_eq!(message.blocks().count(), 1);
+    assert!(message.take_body().is_empty());
+}
