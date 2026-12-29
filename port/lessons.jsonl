@@ -270,3 +270,4 @@
 {"item": "h2-server-requests", "refusals": {}, "lesson": "Take the client's side out of the count (h2up less keep) before ranking a server's: the largest share was the connection's task looping seven times a request."}
 {"item": "request-state", "refusals": {}, "lesson": "A combinator which takes a future by value holds it twice: look for async functions with a future among their arguments (typesize.py) before boxing states."}
 {"item": "filtered-cost", "refusals": {}, "lesson": "Count each kind of filter against C first: allocation, collection and one clock read made up most of a Lua filter's cost, not the script."}
+{"item": "show-sess-streams", "refusals": {}, "lesson": "Ask the socket when the dump is made (TCP_INFO, TIOCOUTQ) instead of counting on the way: counters nobody reads cost every request."}
