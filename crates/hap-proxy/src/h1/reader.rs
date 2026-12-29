@@ -42,6 +42,8 @@ pub struct Reader<R> {
     most: usize,
     /// Who takes the bytes has asked for `most`, whatever the size of the buffer.
     asked: bool,
+    /// A read of the current request's body has had to be waited for.
+    pub body_awaited: bool,
     /// Bytes taken from the front since the buffer was last empty.
     taken: usize,
     /// What the reads have brought since the others last had a turn or there
@@ -65,6 +67,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             capacity,
             most: capacity,
             asked: false,
+            body_awaited: false,
             taken: 0,
             held: 0,
             errno: None,
@@ -152,6 +155,24 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             self.held = 0;
         }
         self.fill_now().await
+    }
+
+    /// Reads what is there into the free room, without waiting. True if that
+    /// leaves room: C's multiplexer has then taken all the socket had.
+    pub async fn drained(&mut self) -> bool {
+        let full = self.capacity.saturating_sub(READ_OVERHEAD);
+        self.read_at_most(usize::MAX);
+        while self.buffer.len() < full {
+            let more = tokio::select! {
+                biased;
+                read = self.fill_now() => read.is_ok_and(|n| n > 0),
+                () = std::future::ready(()) => false,
+            };
+            if !more {
+                break;
+            }
+        }
+        self.buffer.len() < full
     }
 
     /// Whether the others are to have their turn before more is read: who can

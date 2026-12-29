@@ -2,9 +2,9 @@
 //! the connection mode.
 
 use std::cell::Cell;
-use std::future::poll_fn;
+use std::future::{Future, poll_fn};
 use std::io::{self, ErrorKind};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::task::Poll;
@@ -170,6 +170,7 @@ impl Front {
         self.output = Writer::new(true);
         self.no_delay = false;
         self.unclocked = false;
+        self.reader.body_awaited = false;
         self.head_glitched = Glitched::Tolerated;
         self.reader.heard = crate::clock::now();
     }
@@ -394,6 +395,10 @@ impl Request for H1Request<'_> {
         self.parser.body_left().unwrap_or_else(|| self.announced())
     }
 
+    async fn all_taken(&mut self) -> bool {
+        self.reader.body_awaited || self.reader.drained().await
+    }
+
     fn filtered(&mut self, held: usize) {
         self.held = Some(held);
     }
@@ -506,7 +511,18 @@ impl Request for H1Request<'_> {
                 self.reader
                     .read_for(room.saturating_sub(self.reader.buffer.len()));
             }
-            match self.reader.fill_before(inactivity, None).await {
+            let mut waited = false;
+            let read = {
+                let mut read = pin!(self.reader.fill_before(inactivity, None));
+                poll_fn(|cx| {
+                    let read = read.as_mut().poll(cx);
+                    waited |= read.is_pending();
+                    read
+                })
+                .await
+            };
+            self.reader.body_awaited |= waited;
+            match read {
                 Ok(n) => {
                     self.read = self.read.max(n);
                     self.ended_data |= under_way.is_some_and(|left| n as u64 >= left);

@@ -196,7 +196,11 @@ pub(super) async fn send_request(
             drop_trailers,
         } => {
             let name = name.as_ref().map(|(n, v)| (&n[..], &v[..]));
-            if matches!(&**stream, server::handle::Handle::Fcgi(request) if request.waited()) {
+            // C's mux takes the head only once its connection is ready, and what has been read
+            // of the body by then goes into the buffer behind it.
+            if let server::handle::Handle::Fcgi(request) = &**stream
+                && (request.waited() || client.all_taken().await)
+            {
                 take_in(client, first).await;
             }
             if let server::handle::Handle::Fcgi(request) = &**stream
