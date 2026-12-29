@@ -73,6 +73,15 @@ shows it, which tells whether our message has C's layout.
 - Allocate all ports of one configuration while holding the sockets: two equal ports make `SO_REUSEPORT` answer with
   the other frontend, which looks like a random difference.
 
+## Instructions of one side of a proxy
+
+`icount.py BINARY keep ir 3000 K` and `... h2up ir 3000 U`, then `icount.py sum U 3000 diff K`, leaves what the server's
+protocol costs, function by function; do the same with the reference and set the two beside each other. `sum OUT N callees
+PATTERN` says where a large function spends it. A connection's task which shows with a large self count is looping: count
+its turns (the calls of `poll_notified` or `run_task` per request) and print its events in a debug build before guessing.
+To the HTTP/2 server one request is now four turns: taken back, head written, answer read, stream gone. Two more were
+writes which the loop waited for although the socket took them at once, and one a `Notify` permit left behind.
+
 ## Stick tables
 
 ```sh

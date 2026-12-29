@@ -5,6 +5,9 @@ instructions go.
     icount.py BINARY MODE ir|strace [N] [OUT]     MODE: keep close ret retclose log closelog tcp h2 h2ret h2up
     icount.py sum OUT N self [TOP]                the functions which execute most of them
     icount.py sum OUT N calls PATTERN [TOP]       who calls what matches PATTERN, per request
+    icount.py sum OUT N callees PATTERN [TOP]     what the functions which match spend it in, their callees included
+    icount.py sum OUT N diff OTHER [TOP]          by function, what OUT has more or less than OTHER: `h2up` against `keep`
+                                                  says what an HTTP/2 server costs, for ours and for C's
 
 `ir` runs the proxy under callgrind, warms it up, zeroes the counts and dumps them after N requests (OUT keeps the
 dump): stable to 0.1% on a loaded machine. CONNS=1 (default) keeps one client connection, MAXC the `maxconn`
@@ -207,16 +210,37 @@ def short(f):
     return f
 
 
+def by_name(own):
+    together = collections.Counter()
+    for function, count in own.items():
+        together[re.sub(r"'\d+$", "", function)] += count
+    return together
+
 def summary(path, n, what, arguments):
     # EVENT=D1mr, D1mw, I1mr and so on of a run with SIM=yes.
-    own, edges, calls, _ = parse(path, os.environ.get("EVENT", "Ir"))
+    event = os.environ.get("EVENT", "Ir")
+    own, edges, calls, _ = parse(path, event)
     print("total/req", sum(own.values()) // n)
     if what == "self":
-        together = collections.Counter()
-        for function, count in own.items():
-            together[re.sub(r"'\d+$", "", function)] += count
+        together = by_name(own)
         for function, count in together.most_common(int(arguments[0]) if arguments else 40):
             print("%7d %s" % (count // n, function[:200]))
+    elif what == "diff":
+        a, b = by_name(own), by_name(parse(arguments[0], event)[0])
+        print("difference/req", (sum(a.values()) - sum(b.values())) // n)
+        more = sorted(set(a) | set(b), key=lambda f: -abs(a[f] - b[f]))
+        for function in more[:int(arguments[1]) if len(arguments) > 1 else 40]:
+            print("%7d %6d %6d %s" % ((a[function] - b[function]) // n, a[function] // n, b[function] // n, function[:170]))
+    elif what == "callees":
+        pattern = re.compile(arguments[0])
+        found, times = collections.Counter(), collections.Counter()
+        for (caller, callee), count in edges.items():
+            if pattern.search(caller) and not pattern.search(callee):
+                found[callee] += count
+                times[callee] += calls[caller, callee]
+        print("self", sum(c for f, c in own.items() if pattern.search(f)) // n)
+        for callee, count in found.most_common(int(arguments[1]) if len(arguments) > 1 else 30):
+            print("%7d %6.2f  %s" % (count // n, times[callee] / n, callee[:170]))
     else:
         pattern = re.compile(arguments[0])
         found = collections.Counter()

@@ -4,7 +4,7 @@
 use hap_config::global::H2LogErrors;
 use hap_http::h1::Options;
 use hap_http::h2::{FrameHeader, flag, frame_type, setting, settings_frame};
-use hap_http::message::Message;
+use hap_http::message::{Block, Message};
 
 use super::super::conn::{Config, Conn, ErrorCode, H2s, Phase, State as StreamState};
 use super::super::demux::{Demux, Events, Parsing};
@@ -254,6 +254,24 @@ fn a_head_without_room_stays_for_the_next_round() {
     // Alone it has to fit.
     let mut small = Message::new(size - 1);
     assert!(drain(stream, &mut small, false, usize::MAX).is_err());
+}
+
+#[test]
+fn an_empty_message_takes_the_head_as_it_was_built() {
+    let (mut conn, mut demux) = connection(-1);
+    feed(&mut conn, &mut demux, &settings_frame(&[]));
+    request(&mut conn, 1);
+    let fields = [(":status", "200"), ("x-a", "b")];
+    feed(&mut conn, &mut demux, &head(1, flag::END_HEADERS, &fields));
+    feed(&mut conn, &mut demux, &frame(frame_type::DATA, 0, 1, b"ok"));
+    let stream = conn.streams.get_mut(&1).expect("stream");
+    let head: Vec<Block> = stream.rx.heads[0].blocks().cloned().collect();
+    let mut message = Message::new(stream.rx.heads[0].capacity());
+    assert!(drain(stream, &mut message, false, usize::MAX).is_ok());
+    assert!(stream.rx.heads.is_empty() && stream.rx.data.is_empty());
+    let taken: Vec<&Block> = message.blocks().collect();
+    assert!(taken[..head.len()].iter().copied().eq(&head));
+    assert_eq!(taken[head.len()..], [&Block::Data(b"ok".to_vec())]);
 }
 
 #[test]
