@@ -20,6 +20,7 @@ use hap_net::Transport;
 use hap_sample::Direction;
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};
+use std::sync::atomic::Ordering;
 use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, WriteHalf};
@@ -444,12 +445,16 @@ async fn forward_body(
                 let body = given.as_mut().unwrap_or(&mut message);
                 // Whether these bytes came after the response was through. What
                 // came with the head goes out with it in the reference.
-                let through = !std::mem::take(&mut first_chunk) && progress.response_done.get();
+                // What came with the head of a multiplexed client goes out with it in the
+                // reference, which does not hold that back.
+                let with_head = std::mem::take(&mut first_chunk);
+                let through = !with_head && progress.response_done.get();
                 match &mut *server {
                     Sink::H1 {
                         server,
                         writer,
                         exchange,
+                        more: corked,
                         ..
                     } => {
                         out.clear();
@@ -464,8 +469,15 @@ async fn forward_body(
                         if writer.cut || written.is_err() {
                             progress.request_cut.set(true);
                         }
+                        // Part of an unfinished request is not sent off by itself
+                        // (C: h1_snd_buf, H1C_F_CO_MSG_MORE).
+                        let wait =
+                            !with_head && !progress.no_delay.get() && writer.expects_more(exchange);
+                        corked.store(wait, Ordering::Relaxed);
                         // What could be written before a fault still goes out.
-                        forward_to(server, &out, progress, server_reads).await?;
+                        let sent = forward_to(server, &out, progress, server_reads).await;
+                        corked.store(false, Ordering::Relaxed);
+                        sent?;
                         if !*server_reads && !progress.response_done.get() {
                             progress.server_failed.set(true);
                         }

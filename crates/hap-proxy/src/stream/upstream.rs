@@ -2,6 +2,7 @@
 //! request is written to and where the response is read from.
 
 use crate::h1::Glitched;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use hap_http::h1::{Hardening, MsgFlags, ParseError, Parser, Snapshot};
@@ -24,6 +25,8 @@ pub(super) enum Sink<'a> {
         head: Vec<u8>,
         /// The server's socket, where it can be spliced.
         splice: Option<&'a SpliceHandle>,
+        /// The socket's flag for `MSG_MORE`.
+        more: &'a AtomicBool,
     },
     H2 {
         stream: &'a Handle,

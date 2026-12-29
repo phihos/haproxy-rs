@@ -4,6 +4,7 @@ use super::Signal;
 use crate::checks::Observed;
 use crate::cli::errors as show_errors;
 use crate::filters::{Facts, Filters, Step, Which, analysers as ana};
+use crate::h1::streams_events;
 use crate::h1::{Exchange, ReadError, Want};
 use crate::h1::{GlitchLimit, Glitched};
 use crate::log;
@@ -1225,6 +1226,12 @@ pub(super) fn receive_response<'r>(
                             && switched
                         {
                             client.more_follows();
+                        }
+                        if !progress.request_sent.get()
+                            && message.status_line().is_some()
+                            && streams_events(&message)
+                        {
+                            progress.no_delay.set(true);
                         }
                         // What no filter stands before may stay for as long as the client is full.
                         let leaves = multiplexed && data_filters.is_none() && !head_alone;

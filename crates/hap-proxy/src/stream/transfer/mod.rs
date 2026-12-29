@@ -119,6 +119,8 @@ struct Progress {
     /// What [`Signal`] tells of.
     signals: Signals,
     request_done: Cell<bool>,
+    /// What is written to the server does not wait for more (`SC_FL_SND_NEVERWAIT`).
+    no_delay: Cell<bool>,
     /// The end of a chunk of the request has been forwarded past the stream. C's multiplexer then
     /// takes the client to wait for the server, whose time runs from there on although the request
     /// goes on (`h1_fastfwd`: `se_expect_data`).

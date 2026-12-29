@@ -328,7 +328,7 @@ where
 
 /// Server-sent events are passed on as they come
 /// (`http_process_res_common`).
-fn streams_events(message: &Message) -> bool {
+pub(crate) fn streams_events(message: &Message) -> bool {
     message
         .find_header(b"content-type", None, false)
         .is_some_and(|at| {

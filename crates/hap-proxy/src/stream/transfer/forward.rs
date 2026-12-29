@@ -200,6 +200,13 @@ pub(super) fn forward<C: Client>(
         if backend.options.on.contains(Flags::HTTP_NO_DELAY) {
             client_response.no_delay();
         }
+        // `option http-no-delay` of either side.
+        if [stream.session.frontend, stream.backend]
+            .iter()
+            .any(|&p| shared.proxies[p].options.on.contains(Flags::HTTP_NO_DELAY))
+        {
+            progress.no_delay.set(true);
+        }
         progress.server_timeout.set(server_timeout);
         let uploaded = Uploaded {
             stream: RefCell::new(&mut *stream),
@@ -221,6 +228,7 @@ pub(super) fn forward<C: Client>(
                     reader,
                     writer,
                     splice,
+                    more,
                     request_writer,
                     ..
                 } => {
@@ -233,6 +241,7 @@ pub(super) fn forward<C: Client>(
                             exchange: exchange.clone(),
                             head,
                             splice: splice.as_ref(),
+                            more,
                         },
                         Source::H1 {
                             reader,
