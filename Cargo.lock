@@ -569,6 +569,7 @@ dependencies = [
  "lzma-rust2",
  "nix",
  "object",
+ "parking_lot",
  "rustc-demangle",
  "rustls",
  "rustls-graviola",

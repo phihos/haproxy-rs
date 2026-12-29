@@ -1275,10 +1275,9 @@ impl Task {
 
     /// A turn among the handshakes of the thread, as long as this connection is
     /// in its own.
-    async fn handshake_turn(&self) -> Option<hap_net::Turn> {
-        match self.complete {
-            true => None,
-            false => Some(hap_net::handshake_turn().await),
+    async fn handshake_turn(&self) {
+        if !self.complete {
+            hap_net::handshake_turn().await;
         }
     }
 
@@ -1508,7 +1507,7 @@ pub(super) async fn run(
             datagram = inbox.recv() => {
                 if let Some(datagram) = datagram {
                     // C computes what CRYPTO data ask for in a heavy tasklet.
-                    let _turn = task.handshake_turn().await;
+                    task.handshake_turn().await;
                     task.receive(datagram, &mut inbox);
                     heard = true;
                 }
@@ -1527,7 +1526,7 @@ pub(super) async fn run(
                     // What was for this connection is in its inbox now, and
                     // is taken at once (`qc_rcv_buf()`).
                     if let Ok(datagram) = inbox.try_recv() {
-                        let _turn = task.handshake_turn().await;
+                        task.handshake_turn().await;
                         task.receive(datagram, &mut inbox);
                         heard = true;
                     }

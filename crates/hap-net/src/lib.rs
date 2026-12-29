@@ -51,7 +51,7 @@ pub use sys::{
     error_text, first_line_left_enotty, lines_written, md5sig_works, trim_heap, write_line,
 };
 pub use takeover::{OldSockets, send_sockets};
-pub use tls::turn::{Turn, turn as handshake_turn};
+pub use tls::turn::turn as handshake_turn;
 pub use tls::{
     Choice, Completion, EarlyData, Ended, HandshakeError, Outcome, Transcript, Without,
     limit_key_updates,

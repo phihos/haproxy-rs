@@ -8,111 +8,107 @@
 //! the line, then lets the sockets be looked at and what they woke run.
 //! C: ssl_sock_init(), ssl_sock_io_cb(), process_runnable_tasks(): TASK_HEAVY
 
-use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
-use std::marker::PhantomData;
 use std::pin::pin;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, Waker};
 
+use parking_lot::Mutex;
 use tokio::task::yield_now;
 
 /// The line of the handshakes of a thread, first come first served.
 #[derive(Default)]
-struct Line {
-    /// Somebody has the turn, or is about to.
-    taken: Cell<bool>,
-    waiting: RefCell<VecDeque<Rc<Place>>>,
+struct Line(Mutex<Queue>);
+
+#[derive(Default)]
+struct Queue {
+    /// Those who wait; one which gives up leaves an entry which leads nowhere.
+    waiting: VecDeque<Weak<Place>>,
+    /// The task which calls them is there.
+    paced: bool,
 }
 
 /// One who waits in the line.
 #[derive(Default)]
 struct Place {
-    waker: Cell<Option<Waker>>,
-    /// The turn is its own.
-    called: Cell<bool>,
-    /// It no longer waits.
-    gone: Cell<bool>,
+    called: AtomicBool,
+    waker: Mutex<Option<Waker>>,
 }
 
 thread_local! {
-    static LINE: Line = Line::default();
+    static LINE: Arc<Line> = Arc::default();
 }
 
-/// The turn of one step: the next in the line waits until this is dropped, which
-/// is to be done as soon as the step has been computed. It must not be held
-/// while waiting for a peer.
-pub struct Turn(PhantomData<*const ()>);
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        pass_on();
-    }
-}
-
-/// Calls the next in the line, to be run once the runtime has polled its driver
-/// and behind the tasks which that woke.
-fn pass_on() {
+/// Waits for the turn of the calling handshake, which is then to compute its
+/// step before it waits for anything else. The line goes on whether or not the
+/// caller ever runs again.
+pub async fn turn() {
+    let place = Arc::new(Place::default());
     LINE.with(|line| {
-        while let Some(next) = line.waiting.borrow_mut().pop_front() {
-            if next.gone.get() {
-                continue;
-            }
-            next.called.set(true);
-            if let Some(waker) = next.waker.take() {
-                // What `yield_now` does, for the other task: woken by itself
-                // it would go to the back of the queue a second time.
-                let _ = pin!(yield_now()).poll(&mut Context::from_waker(&waker));
-            }
-            return;
+        let mut queue = line.0.lock();
+        queue.waiting.push_back(Arc::downgrade(&place));
+        if !std::mem::replace(&mut queue.paced, true) {
+            drop(tokio::spawn(pace(Paced(line.clone()))));
         }
-        line.taken.set(false);
     });
-}
-
-/// A wait which may be given up.
-struct Waiting(Option<Rc<Place>>);
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        if let Some(place) = self.0.take() {
-            place.gone.set(true);
-            if place.called.get() {
-                pass_on();
-            }
+    poll_fn(|cx| {
+        if place.called.load(Ordering::Relaxed) {
+            return Poll::Ready(());
         }
-    }
-}
-
-/// Waits for the turn of the calling handshake. A caller which is dropped
-/// meanwhile leaves the line.
-pub async fn turn() -> Turn {
-    let free = LINE.with(|line| !line.taken.replace(true));
-    if free {
-        let turn = Turn(PhantomData);
-        // Behind what else is ready and what the driver has to say.
-        yield_now().await;
-        return turn;
-    }
-    let place = Rc::new(Place::default());
-    LINE.with(|line| line.waiting.borrow_mut().push_back(place.clone()));
-    let mut waiting = Waiting(Some(place));
-    poll_fn(|cx| match &waiting.0 {
-        Some(place) if !place.called.get() => {
-            place.waker.set(Some(cx.waker().clone()));
-            Poll::Pending
-        }
-        _ => Poll::Ready(()),
+        *place.waker.lock() = Some(cx.waker().clone());
+        Poll::Pending
     })
     .await;
-    waiting.0 = None;
-    Turn(PhantomData)
+}
+
+/// The line as the task which calls has it: the next to wait makes another one
+/// if this one goes, with its runtime too.
+struct Paced(Arc<Line>);
+
+impl Drop for Paced {
+    fn drop(&mut self) {
+        self.0.0.lock().paced = false;
+    }
+}
+
+/// Calls one after the other, a look of the driver apart, until nobody waits.
+async fn pace(line: Paced) {
+    loop {
+        let mut some = false;
+        {
+            let mut queue = line.0.0.lock();
+            // C: more than one once a thousand are waiting.
+            let mut calls = 1 + queue.waiting.len() / 1024;
+            while calls > 0 {
+                let Some(next) = queue.waiting.pop_front() else {
+                    break;
+                };
+                let Some(place) = next.upgrade() else {
+                    continue;
+                };
+                place.called.store(true, Ordering::Relaxed);
+                if let Some(waker) = place.waker.lock().take() {
+                    // What `yield_now` does, for the other task: it is woken
+                    // once the driver has been polled, behind what that woke.
+                    let _ = pin!(yield_now()).poll(&mut Context::from_waker(&waker));
+                }
+                some = true;
+                calls -= 1;
+            }
+        }
+        if !some {
+            return;
+        }
+        yield_now().await;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::future::Future;
     use std::rc::Rc;
 
     use tokio::net::UnixStream;
@@ -145,14 +141,20 @@ mod tests {
                 }
             });
             let fifth = Rc::new(RefCell::new(None::<AbortHandle>));
+            // Nor does one which is called and never looks.
+            let mut idle = Box::pin(turn());
+            std::future::poll_fn(|cx| {
+                assert!(idle.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
             let steps: Vec<_> = (0..8u8)
                 .map(|step| {
                     let (seen, from, fifth) = (seen.clone(), from.clone(), fifth.clone());
                     spawn_local(async move {
-                        let turn = turn().await;
+                        turn().await;
                         seen.borrow_mut().push(("step", step));
                         from.try_write(&[step]).expect("room");
-                        drop(turn);
                         // One which gives up as it is called holds nothing up.
                         if step == 4 {
                             fifth.borrow().as_ref().expect("spawned").abort();

@@ -71,8 +71,10 @@ Python's `ssl` is the system's OpenSSL, so `hscost.py` cannot speak the new grou
 - `h2load -r N` makes N connections at the start of each second, which measures a burst: the script spreads them with
   `--rate-period=20ms`, so rates are multiples of 50.
 - C runs one handshake step of a thread between two polls (`TASK_HEAVY`); ours waits for its turn in
-  `hap-net/src/tls/turn.rs`. Whatever new computes for a handshake, TCP or QUIC, takes a turn, and no turn is held while
-  waiting for a peer.
+  `hap-net/src/tls/turn.rs`: a task calls one waiter after the other, a poll apart. Whatever new computes for a
+  handshake, TCP or QUIC, waits for a turn, then computes before it waits for anything else. Do not make the line wait
+  for the one who has the turn: a handshake future which is not polled (a branch of a `select!`) would stop them all.
+- Deferred wakers of tokio run last in, first out: a task which yields in a loop does not count polls.
 - `tokio::task::yield_now()` runs the caller again after the driver has been polled, behind what that woke:
   `h1::back_of_queue()` does not wait for the poll.
 
