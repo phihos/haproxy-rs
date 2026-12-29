@@ -78,7 +78,8 @@ fn a_half_closed_client_has_all_of_its_body_passed_on() {
     client.write_all(&request).unwrap();
     client.shutdown(Shutdown::Write).unwrap();
     let (mut peer, _) = server.accept().unwrap();
-    peer.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
     let mut got = Vec::new();
     let mut part = [0; 4096];
     let mut body = 0;

@@ -939,12 +939,11 @@ pub(super) async fn receive_response<'r>(
                     .as_ref()
                     .filter(|f| f.filters_data(Direction::Response));
                 let mut filtered = None;
-                let mut nothing_new = std::mem::take(&mut rest_only) && parsed.consumed == 0 && !closed;
+                let mut nothing_new =
+                    std::mem::take(&mut rest_only) && parsed.consumed == 0 && !closed;
                 // Bytes of the framing alone, a part of a chunk's size or of the trailers, wake no stream in C.
-                nothing_new |= from_read
-                    && stream.response.is_empty()
-                    && !stream.response.eom()
-                    && !closed;
+                nothing_new |=
+                    from_read && stream.response.is_empty() && !stream.response.eom() && !closed;
                 if let Some(filters) = data_filters
                     && !client.complete()
                     && !nothing_new
