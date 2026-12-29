@@ -381,7 +381,8 @@ async fn up(
                 bytes.set(bytes.get() + data.len() as u64);
                 server.send(shared, data).await?;
                 activity.touch();
-                framing = true;
+                // Only HTTP/1 passes its socket's bytes on so.
+                framing = !activity.client_multiplexed;
             }
         }
     }
