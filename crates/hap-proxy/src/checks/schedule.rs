@@ -363,6 +363,27 @@ fn purged_lines(shared: &Shared, server: (usize, usize), kind: Kind) {
     }
 }
 
+/// What `process_chk_conn()` says of a check woken before its time, which it
+/// may bring forward.
+fn early_lines(shared: &Shared, server: (usize, usize), kind: Kind, advanced: bool) {
+    let message = if advanced {
+        ("src/check.c:1293", "health-check was advanced")
+    } else {
+        ("src/check.c:1298", "health-check wake up too early")
+    };
+    let lines = [
+        (level::DEVELOPER, "src/check.c:1169", "entering"),
+        (level::STATE, message.0, message.1),
+        (level::DEVELOPER, "src/check.c:1479", "leaving"),
+    ];
+    for (said, at, message) in lines {
+        let function = (said == level::DEVELOPER).then_some("process_chk_conn");
+        let how = (said, event::TASK_WAKE, at, function);
+        let agent = kind == Kind::Agent;
+        trace::outside(shared, server, agent, false, how, Stage::Sleeping, message);
+    }
+}
+
 /// What `process_chk_conn()` says of a check which is due and may not run.
 fn paused_lines(shared: &Shared, server: (usize, usize), kind: Kind) {
     let lines = [
@@ -466,6 +487,9 @@ async fn task(
                 // Something asks for an earlier look.
                 let sooner = Instant::now()
                     + Duration::from_millis(interval(&shared, server, kind).into());
+                if shared.logs.trace.on(trace::SOURCE) {
+                    early_lines(&shared, server, kind, sooner < due);
+                }
                 if sooner < due {
                     due = sooner;
                     health.lock().fast = false;
