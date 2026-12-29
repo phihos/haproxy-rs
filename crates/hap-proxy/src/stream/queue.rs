@@ -421,17 +421,15 @@ pub(crate) async fn obtain(
 
 /// [`obtain`], with `abort` made only for a stream which has to wait: it is
 /// large, and most find their server at once.
-pub(crate) fn obtain_made<F: Future<Output = bool>>(
+pub(crate) async fn obtain_made<F: Future<Output = bool>>(
     stream: &mut Stream<'_>,
     preferred: Option<usize>,
     abort: impl FnOnce() -> F,
-) -> impl Future<Output = Result<usize, Refusal>> {
-    async move {
-        match assign(stream, preferred) {
-            Assign::Ready(server) => Ok(server),
-            Assign::Refused(why) => Err(why),
-            Assign::Wait(ticket) => rarely(queued(stream, ticket, abort())).await,
-        }
+) -> Result<usize, Refusal> {
+    match assign(stream, preferred) {
+        Assign::Ready(server) => Ok(server),
+        Assign::Refused(why) => Err(why),
+        Assign::Wait(ticket) => rarely(queued(stream, ticket, abort())).await,
     }
 }
 

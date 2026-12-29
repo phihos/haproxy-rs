@@ -312,6 +312,10 @@ pub(super) async fn connected<C: Client>(
 }
 
 /// [`connected`] where no connection kept from before serves.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "an `async fn` would hold its arguments twice"
+)]
 fn new_connection<'a, C: Client>(
     stream: &'a mut Stream<'_>,
     client: &'a mut C,
