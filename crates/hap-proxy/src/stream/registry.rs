@@ -47,6 +47,8 @@ pub(crate) enum Wait {
     Tarpit,
     /// `use-service` answers: the server side is an applet.
     Service,
+    /// The request's body is waited for, ahead of the rules.
+    Body,
 }
 
 /// What the client's connection and request are.

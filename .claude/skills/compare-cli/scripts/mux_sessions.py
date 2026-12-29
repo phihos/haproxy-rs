@@ -5,10 +5,10 @@
 
 Scenarios: h2 h2part h2upload h2two (client over HTTP/2, server over HTTP/1), h2srv h2srvpart h2h2 alpn (server over
 HTTP/2, by `proto` or by ALPN), fcgi fcgipart h2fcgi, quic quicpart quicsrv; also fcgiconn fcgiqueue fcgiupload fcgitarpit (a FastCGI stream that waits) and chunked chunkpart
-(chunked uploads to an HTTP/1 server). The other ends of HTTP/2 and QUIC are a
+(chunked uploads to an HTTP/1 server); `r<seed>` is traffic by chance (mux_random.py runs many). The other ends of HTTP/2 and QUIC are a
 reference haproxy (REF) of the script's own. RAW=1 prints both, CMD replaces the command (`show fd`: the lines of the
 connections), WAIT=seconds, GLOBAL adds a line. Needs openssl."""
-import difflib, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
+import difflib, os, random, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 
 SCENARIOS = "h2 h2part h2upload h2two h2srv h2srvpart h2h2 alpn fcgi fcgipart h2fcgi fcgiconn fcgiqueue fcgiupload fcgitarpit chunked chunkpart quic quicpart quicsrv".split()
 BASE = int(os.environ.get("BASE", "21300"))
@@ -93,6 +93,102 @@ def request(sid, path=b"/", post=None):
     return frame(1, 4, sid, block) + frame(0, 0, sid, post)
 
 
+# The paths of the random cases and what the server does for each.
+PATHS = ["/stall", "/part", "/full", "/close", "/refuse", "/early", "/chunked", "/switch"]
+
+
+def by_path(c):
+    while True:
+        head = b""
+        while b"\r\n\r\n" not in head:
+            data = c.recv(65536)
+            if not data:
+                return
+            head += data
+        path = head.split(b" ")[1] if head.count(b" ") else b""
+        if path == b"/part":
+            c.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\nhello")
+        elif path == b"/full":
+            c.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+        elif path == b"/close":
+            c.sendall(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\nok"); return c.close()
+        elif path == b"/refuse":
+            return c.close()
+        elif path == b"/early":
+            c.sendall(b"HTTP/1.1 103 Early\r\nlink: </a>\r\n\r\n")
+        elif path == b"/chunked":
+            c.sendall(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n2\r\nok\r\n")
+        elif path == b"/switch":
+            c.sendall(b"HTTP/1.1 101 Switching\r\nconnection: upgrade\r\nupgrade: x\r\n\r\nabc")
+        stall(c) if path not in (b"/full",) else None
+        if path != b"/full":
+            return
+
+
+def random_case(rng, conn, port, held):
+    """Traffic by chance; returns what it was."""
+    said = []
+    def pause():
+        time.sleep(0.15)
+    def path():
+        return rng.choice(PATHS)
+    if LEG(rng.seed_) == "h2":
+        c = conn(port + 2); c.sendall(PREFACE); sid = 1
+        for _ in range(rng.randint(1, 3)):
+            act, at = rng.choice(["get", "get", "post", "open"]), path()
+            body = None if act == "get" else b"abc"
+            block = (b"\x82" if body is None else b"\x83") + b"\x86\x04" + bytes([len(at)]) + at.encode() + b"\x41\x01a"
+            if act == "get":
+                c.sendall(frame(1, 5, sid, block))
+            else:
+                c.sendall(frame(1, 4, sid, block) + frame(0, 1 if act == "post" else 0, sid, body))
+            said.append(f"{act} {at} #{sid}")
+            pause()
+            then = rng.choice(["", "", "", "rst", "goaway", "unknown", "data", "window"])
+            if then == "rst":
+                c.sendall(frame(3, 0, sid, b"\0\0\0\x08"))
+            elif then == "goaway":
+                c.sendall(frame(7, 0, 0, sid.to_bytes(4, "big") + b"\0\0\0\0"))
+            elif then == "unknown":
+                c.sendall(frame(0x42, 0, sid, b"x"))
+            elif then == "data":
+                c.sendall(frame(0, rng.choice([0, 1]), sid, b"de"))
+            elif then == "window":
+                c.sendall(frame(8, 0, sid, b"\0\0\0\0"))
+            if then:
+                said.append(then); pause()
+            sid += 2
+    else:
+        conns = []
+        for _ in range(rng.randint(1, 3)):
+            c = rng.choice(conns) if conns and rng.random() < 0.3 else conn(port)
+            conns.append(c)
+            act, at = rng.choice(["get", "get", "post", "open", "chunked", "pipe"]), path()
+            head = {"get": f"GET {at} HTTP/1.1\r\nHost: a\r\n\r\n",
+                    "post": f"POST {at} HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc",
+                    "open": f"POST {at} HTTP/1.1\r\nHost: a\r\nContent-Length: 30\r\n\r\nabc",
+                    "chunked": f"POST {at} HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n",
+                    "pipe": f"GET {at} HTTP/1.1\r\nHost: a\r\n\r\nGET /full HTTP/1.1\r\nHost: a\r\n\r\n"}[act]
+            try:
+                c.sendall(head.encode())
+            except OSError:
+                pass
+            said.append(f"{act} {at} on {conns.index(c)}")
+            pause()
+            then = rng.choice(["", "", "", "", "shut", "close"])
+            if then == "shut":
+                c.shutdown(socket.SHUT_WR)
+            elif then == "close":
+                c.close()
+            if then:
+                said.append(then); conns.remove(c) if c in conns else None; pause()
+    return said
+
+
+def LEG(seed):
+    return ("h2", "h2srv", "fcgi", "h1")[seed % 4]
+
+
 def one(binary, scenario, ref):
     P = int(os.environ["PORT"])
     d = tempfile.mkdtemp(prefix="muxsess-")
@@ -104,7 +200,9 @@ def one(binary, scenario, ref):
     hole = socket.socket(); hole.bind(("127.0.0.1", P + 60)); hole.listen(0); fill = []
     for _ in range(3):
         f = socket.socket(); f.setblocking(False); f.connect_ex(("127.0.0.1", P + 60)); fill.append(f)
-    other = P + 51 if scenario.endswith("part") else P + 50
+    listen(P + 54, by_path)
+    seed = int(scenario[1:]) if scenario[:1] == "r" and scenario[1:].isdigit() else None
+    other = P + 51 if scenario.endswith("part") else P + 50 if seed is None else P + 54
     common = "defaults\n mode http\n timeout client 20s\n timeout server 25s\n timeout connect 15s\n"
     open(d + "/h.cfg", "w").write(f"""global
  nbthread 1
@@ -141,6 +239,10 @@ backend quic
         open(d + "/h.cfg", "w").write(h)
     else:
         server, use = f"127.0.0.1:{other}", ""
+    if seed is not None and LEG(seed) == "h2srv":
+        server = f"127.0.0.1:{P+10} proto h2"
+    elif seed is not None and LEG(seed) == "fcgi":
+        server, use = f"127.0.0.1:{P+53} proto fcgi", " use-fcgi-app x\n"
     open(d + "/c.cfg", "w").write(f"""global
  nbthread 1
  expose-experimental-directives
@@ -176,7 +278,10 @@ fcgi-app x
         held = []
         def conn(port):
             c = socket.create_connection(("127.0.0.1", port)); held.append(c); return c
-        if scenario.startswith("h2") and scenario not in ("h2srv", "h2srvpart"):
+        if seed is not None:
+            rng = random.Random(seed); rng.seed_ = seed
+            print("#", LEG(seed), "; ".join(random_case(rng, conn, P, held)))
+        elif scenario.startswith("h2") and scenario not in ("h2srv", "h2srvpart"):
             c = conn(P + 2)
             post = b"abc" if scenario == "h2upload" else None
             c.sendall(PREFACE + request(1, post=post))

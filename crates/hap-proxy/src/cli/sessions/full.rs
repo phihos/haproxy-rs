@@ -8,7 +8,7 @@ use super::*;
 fn passes(stage: Stage) -> &'static str {
     match stage {
         Stage::Cli => "p_con=1 p_stc=2 p_req=2 p_res=2 p_prp=2",
-        Stage::Inspect | Stage::Tarpit => "p_con=0 p_stc=1 p_req=1 p_res=1 p_prp=1",
+        Stage::Inspect | Stage::Tarpit | Stage::Body => "p_con=0 p_stc=1 p_req=1 p_res=1 p_prp=1",
         Stage::Queued => "p_con=1 p_stc=1 p_req=1 p_res=1 p_prp=1",
         Stage::Connecting => "p_con=2 p_stc=1 p_req=1 p_res=1 p_prp=1",
         Stage::Answering => "p_con=2 p_stc=3 p_req=6 p_res=6 p_prp=6",
@@ -176,7 +176,7 @@ impl Described<'_> {
     /// puts on lines of their own. C: h1_dump_h1s_info
     pub(super) fn h1s(&self, view: &View, end: &End, back: bool, apart: &str) -> String {
         let connecting = view.stage == Stage::Connecting;
-        let unfinished = view.request_state == "MSG_DATA";
+        let unfinished = view.request_state == "MSG_DATA" || view.stage == Stage::Body;
         let mut flags: u32 = match (back, view.stage) {
             (false, Stage::Answering) => 0x0011_4010,
             (false, _) if unfinished => 0x10,
@@ -197,16 +197,24 @@ impl Described<'_> {
         // the server without a `content-length`. `HTTP_MSGF_CNT_LEN`, `HTTP_MSGF_TE_CHNK`.
         let framing = self.entry.identity.front.flags;
         let chunked = framing & 0x2 != 0 || back && unfinished && framing & 0x1 == 0;
+        // So does a chunked response, on both sides.
+        let answer_chunked = view.stage == Stage::Answering && self.doing.response_flags & 0x2 != 0;
         // The mux has all of a request whose processing waits.
         let tarpit = view.stage == Stage::Tarpit;
         let (request, response) = match (back && connecting, tarpit) {
             (true, _) => ("MSG_RQBEFORE", "MSG_RPBEFORE"),
             (_, true) => ("MSG_DONE", "MSG_RPBEFORE"),
             _ if unfinished && chunked => ("MSG_CHUNK_SIZE", view.response_state),
+            _ if view.stage == Stage::Body => ("MSG_DATA", view.response_state),
             _ => (view.request_state, view.response_state),
         };
+        let response = if answer_chunked {
+            "MSG_CHUNK_SIZE"
+        } else {
+            response
+        };
         // H1S_F_HAVE_CHNK for H1S_F_HAVE_CLEN
-        if back && chunked && !connecting {
+        if back && chunked && !connecting || !back && answer_chunked {
             flags ^= 0x0003_0000;
         }
         let method = match back && connecting {
@@ -382,8 +390,8 @@ impl Described<'_> {
         };
         let size = self.shared.global.tune.bufsize;
         let held = channel.held;
-        let raw = view.stage == Stage::Inspect;
-        let sent = if raw { 0 } else { held };
+        let unsent = matches!(view.stage, Stage::Inspect | Stage::Body);
+        let sent = if unsent { 0 } else { held };
         // A buffer which holds nothing has been given back.
         let used = view.stage == Stage::Cli && !response && self.written == 0 || held != 0;
         let (data, size) = match used {
@@ -636,6 +644,8 @@ impl Described<'_> {
                         } else {
                             0
                         }
+                        // HTTP_MSGF_WAIT_CONN
+                        | if view.stage == Stage::Body { 0x100 } else { 0 }
                         | if self.frontend() == b"<HTTPCLIENT>" {
                             0x4
                         } else {

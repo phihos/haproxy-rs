@@ -598,6 +598,8 @@ impl<'a> Described<'a> {
         match channel.held {
             0 => 0,
             held if view.stage == Stage::Inspect => held,
+            // Nothing of it has been given to the server's side yet.
+            _ if view.stage == Stage::Body => u64::from(self.shared.global.tune.bufsize),
             held => u64::from(self.shared.global.tune.bufsize).saturating_sub(held),
         }
     }

@@ -978,9 +978,18 @@ async fn hold_request<'a, C: Client>(
             let deadline = millis(time).map(|t| Instant::now() + t);
             let (mut request, _) = client.split();
             request.keep_free(max_rewrite(&shared));
+            let mut said = false;
             while !body_arrived(&mut stream.request, at_least, max_rewrite(&shared), large)
                 && !request.complete()
             {
+                if !std::mem::replace(&mut said, true) {
+                    stream.publish(None);
+                    stream.publish_wait(
+                        crate::stream::registry::Wait::Body,
+                        None,
+                        stream.record.bytes_in,
+                    );
+                }
                 let expired = async {
                     match deadline {
                         Some(deadline) => sleep_until(deadline).await,
@@ -1021,6 +1030,13 @@ async fn hold_request<'a, C: Client>(
                         return Err(Intercept::Error(status, *b"PR"));
                     }
                 }
+            }
+            if said {
+                stream.publish_wait(
+                    crate::stream::registry::Wait::Nothing,
+                    None,
+                    stream.record.bytes_in,
+                );
             }
             Ok(())
         }

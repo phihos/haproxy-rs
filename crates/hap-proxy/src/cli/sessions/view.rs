@@ -22,6 +22,8 @@ pub(super) enum Stage {
     Cli,
     /// `tcp-request content` waits.
     Inspect,
+    /// The filter of an `fcgi-app` has the request's body waited for.
+    Body,
     Tarpit,
     Queued,
     Connecting,
@@ -156,13 +158,16 @@ impl Source<'_> {
             return Stage::Internal(internal.role);
         }
         match (self.doing.wait, self.doing.server_side) {
+            (Wait::Body, _) if self.fcgi_filter(Stage::Body).is_some() => Stage::Body,
             (Wait::Inspect, _) => Stage::Inspect,
             (Wait::Tarpit, _) => Stage::Tarpit,
             (Wait::Service, _) => Stage::Service,
-            (Wait::Nothing, ServerSide::Initial) => Stage::Before,
-            (Wait::Nothing, ServerSide::Queued) => Stage::Queued,
-            (Wait::Nothing, ServerSide::TurnAround | ServerSide::Connecting) => Stage::Connecting,
-            (Wait::Nothing, ServerSide::Established) => {
+            (Wait::Nothing | Wait::Body, ServerSide::Initial) => Stage::Before,
+            (Wait::Nothing | Wait::Body, ServerSide::Queued) => Stage::Queued,
+            (Wait::Nothing | Wait::Body, ServerSide::TurnAround | ServerSide::Connecting) => {
+                Stage::Connecting
+            }
+            (Wait::Nothing | Wait::Body, ServerSide::Established) => {
                 if !self.doing.http {
                     Stage::Tunnel
                 } else if self.doing.status.is_none() {
@@ -334,7 +339,7 @@ impl Source<'_> {
             if http {
                 // SF_HTX and SF_TXN_HTTP
                 flags |= 0x1000_0800;
-                let routed = !matches!(stage, Stage::Before | Stage::Inspect);
+                let routed = !matches!(stage, Stage::Before | Stage::Inspect | Stage::Body);
                 if routed && SAFE.contains(&doing.method) {
                     flags |= 0x400;
                 }
@@ -367,7 +372,7 @@ impl Source<'_> {
             || (doing.method == 7 && doing.status.is_some_and(|s| s / 100 == 2));
         let (request_state, response_state) = match (stage, doing.status) {
             _ if tunnel => ("MSG_TUNNEL", "MSG_TUNNEL"),
-            (Stage::Tarpit, _) => ("MSG_BODY", "MSG_RPBEFORE"),
+            (Stage::Tarpit | Stage::Body, _) => ("MSG_BODY", "MSG_RPBEFORE"),
             (_, Some(_)) => ("MSG_DONE", "MSG_DATA"),
             _ if !complete => ("MSG_DATA", "MSG_RPBEFORE"),
             _ => ("MSG_DONE", "MSG_RPBEFORE"),
@@ -400,6 +405,11 @@ impl Source<'_> {
                 request.expiry = doing
                     .wait_until
                     .map(|by| left(by.at(self.identity.begun), self.now));
+                request.held = request_bytes;
+            }
+            Stage::Body => {
+                // What is left of the analysers, the filter's included.
+                request.analysers = 0x0006_0948;
                 request.held = request_bytes;
             }
             Stage::Tarpit => {
@@ -508,6 +518,10 @@ impl Source<'_> {
             transaction_flags |= 0x0008_0000;
         }
 
+        if stage == Stage::Body {
+            client.endpoint = 0x5050_0041;
+        }
+
         if front.later {
             // TX_NOT_FIRST, SE_FL_NOT_FIRST
             transaction_flags |= 0x0004_0000;
@@ -548,6 +562,7 @@ impl Source<'_> {
             }
             Stage::Queued => server.flags = 0x1811,
             Stage::Before | Stage::Inspect | Stage::Tarpit => server.state = 0,
+            Stage::Body => (server.state, server.flags) = (0, 0x801),
             Stage::Internal(_) => {}
             Stage::Awaiting | Stage::Answering | Stage::Tunnel => {
                 server.kind = Kind::Connection(server_mux);
@@ -629,7 +644,7 @@ impl Source<'_> {
     /// called it: for the head of the request, and for that of the response.
     fn fcgi_filter(&self, stage: Stage) -> Option<u32> {
         let calls = match stage {
-            Stage::Tarpit => 0,
+            Stage::Tarpit | Stage::Body => 0,
             Stage::Queued | Stage::Connecting | Stage::Awaiting => 1,
             Stage::Answering => 2,
             _ => return None,
