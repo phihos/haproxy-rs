@@ -15,6 +15,9 @@ pub(crate) struct Body {
     /// What was passed on stopped within the trailer fields, where C's HTTP/1 multiplexer fails on them:
     /// it takes all of the section or none (`h1_make_trailers`).
     pub torn: bool,
+    /// The trailer section went out before all of it was passed on: the end of the message is then not
+    /// told, as in C.
+    pub unending: bool,
 }
 
 fn size(block: &Block) -> usize {
@@ -135,6 +138,8 @@ impl Body {
             gone += size(block);
             whole += 1;
         }
+        let end = self.trailers[..whole].last();
+        self.unending = matches!(end, Some(Block::EndOfTrailers)) && gone > upto + waiting;
         for block in self.trailers.drain(..whole) {
             out.push(block)?;
         }
@@ -186,6 +191,17 @@ mod tests {
         // The rest of the field, passed later, mends it.
         assert!(torn.forward(2, 0, &mut Message::new(100)).is_ok());
         assert!(!torn.torn && torn.len() == 0);
+    }
+
+    #[test]
+    fn a_section_which_goes_out_early_is_not_told_as_the_end() {
+        // All of the data and two bytes of the field: the whole section goes.
+        let mut body = body();
+        assert_eq!(body.forward(7, 0, &mut Message::new(100)), Ok(8));
+        assert!(body.unending);
+        let mut body = self::body();
+        assert_eq!(body.forward(8, 0, &mut Message::new(100)), Ok(8));
+        assert!(!body.unending);
     }
 
     #[test]

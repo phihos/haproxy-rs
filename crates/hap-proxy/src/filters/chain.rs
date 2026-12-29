@@ -685,6 +685,8 @@ impl Chain {
         let unwritten = flow.moved && given.is_empty();
         let (now, writes) = flow.sends.pace(given, last);
         flow.moved = writes || unwritten;
+        // What waits has not met the multiplexer, and the end may pass with it.
+        flow.body.unending &= !flow.sends.holds();
         now
     }
 
@@ -693,6 +695,11 @@ impl Chain {
         let flow = &self.state.borrow().flows[side(direction)];
         // What waits for the next wake has not met the multiplexer yet, and the rest may join it.
         flow.body.torn && !flow.sends.holds()
+    }
+
+    /// Whether the end of the message of `direction` is not told (see [`Body::unending`]).
+    pub fn unending(&self, direction: Direction) -> bool {
+        self.state.borrow().flows[side(direction)].body.unending
     }
 
     /// Whether the end of the message has gone through.
@@ -834,7 +841,10 @@ impl Chain {
         }
         body.ended = ends;
         let moved = failed.is_none() && (upto > before || again);
-        let complete = ends && !held_end && body.len() == 0 && failed.is_none();
+        // The request's alone.
+        body.unending &= direction == Direction::Request;
+        let complete =
+            ends && !held_end && body.len() == 0 && failed.is_none() && !body.unending;
         let already = {
             let mut state = self.state.borrow_mut();
             let flow = &mut state.flows[side];

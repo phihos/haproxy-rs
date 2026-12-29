@@ -496,9 +496,19 @@ pub(super) async fn send_request(
                     false => client.gone(None).await,
                 }
             };
+            // With the response through, `timeout server` ends a request whose end is not told.
+            let stalls = progress.response_done.get()
+                && filtered.is_some_and(|f| f.unending(Direction::Request));
+            let limit = progress.server_timeout.get().filter(|_| stalls);
             tokio::select! {
                 biased;
                 () = turn => Ok(()),
+                () = async {
+                    match limit {
+                        Some(limit) => sleep_until(crate::clock::now() + limit).await,
+                        None => std::future::pending().await,
+                    }
+                } => return Err(UploadError::ServerStalled),
                 // The response can be through meanwhile, or stuck.
                 () = progress.answered.notified(), if !ends_alone => Ok(()),
                 () = left, if ends_alone || progress.server_timeout.get().is_none() => {
