@@ -89,13 +89,15 @@ pub(super) async fn receive_arrived<C: Client>(
 async fn take_in(client: &mut impl Request, message: &mut Message) {
     client.keep_free(0);
     while !client.complete() {
-        let had = message.used();
+        let (had, room, data) = (message.used(), message.free_data(), message.data_len());
         tokio::select! {
             biased;
             _ = client.receive(message, None) => {}
             () = std::future::ready(()) => {}
         }
-        if message.used() == had {
+        // C: a read which fills all there was room for ends the reading, also where it has
+        // left some room by packing the message (`htx_add_data` behind a removed header).
+        if message.used() == had || message.data_len() - data >= room {
             break;
         }
     }
