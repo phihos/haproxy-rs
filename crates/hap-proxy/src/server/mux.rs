@@ -47,6 +47,11 @@ pub struct Listing {
     pub parked: Option<(oneshot::Receiver<Claim>, u64)>,
     /// The thread it waits on.
     pub thread: usize,
+    /// How it is claimed, while a stream has it back: its task goes on
+    /// listening, and it is listed with this again.
+    pub spare: Option<oneshot::Sender<Claim>>,
+    /// The name it was last listed under to wait, while it does.
+    pub name: Option<u64>,
     /// Taken back by a stream of its thread: what the task listens with is
     /// stale.
     pub reclaimed: bool,
@@ -65,6 +70,8 @@ impl Listing {
             closing: false,
             parked: None,
             thread: 0,
+            spare: None,
+            name: None,
             reclaimed: false,
             connecting: None,
         }
@@ -101,6 +108,11 @@ pub trait Multiplexed {
     fn fail_silently(&mut self);
     /// Has its task look at it.
     fn wake(&self);
+    /// Whether a stream of the thread can take it back without a word to its
+    /// task, which then goes on listening to be claimed.
+    fn keeps_claim(&self) -> bool {
+        false
+    }
 }
 
 /// The protocol a connection speaks, and its state.
@@ -192,6 +204,9 @@ pub struct Server {
     owner: RefCell<Weak<RefCell<Owned>>>,
     /// The name it is known by among those of the thread.
     pub(crate) id: u64,
+    /// The sending side of an HTTP/2 connection over plain TCP, which its
+    /// task alone keeps open.
+    pub(crate) direct: RefCell<Weak<h2::backend::Sending>>,
 }
 
 thread_local! {
@@ -205,22 +220,38 @@ thread_local! {
 }
 
 /// The waiting connection `id` of `place`, if it is one of this thread:
-/// `Some(None)` if it is one which is no use any more.
-pub fn reclaim(place: Place, id: u64) -> Option<Option<Rc<Server>>> {
-    let server = PARKED.with_borrow_mut(|list| {
+/// `Ok(None)` if it is one which is no use any more. `claim` is how it was to
+/// be asked for, which is given back if it is none of this thread's.
+pub fn reclaim(
+    place: Place,
+    id: u64,
+    claim: oneshot::Sender<Claim>,
+) -> Result<Option<Rc<Server>>, oneshot::Sender<Claim>> {
+    let found = PARKED.with_borrow_mut(|list| {
         let at = list.iter().position(|&(p, i, _)| p == place && i == id)?;
         Some(list.swap_remove(at).2)
-    })?;
+    });
+    let Some(server) = found else {
+        return Err(claim);
+    };
     let mut conn = server.conn().borrow_mut();
     let fit = !conn.done_for();
+    let kept = fit && conn.keeps_claim();
     if let Some(state) = conn.listing_mut() {
-        state.reclaimed = true;
-        state.parked = None;
-        state.closing |= !fit;
+        state.name = None;
+        if kept {
+            state.spare = Some(claim);
+        } else {
+            state.reclaimed = true;
+            state.parked = None;
+            state.closing |= !fit;
+        }
     }
-    conn.wake();
+    if !kept {
+        conn.wake();
+    }
     drop(conn);
-    Some(fit.then_some(server))
+    Ok(fit.then_some(server))
 }
 
 /// Ends the waiting connection `id` of `place`, if it is one of this thread:
@@ -286,6 +317,7 @@ impl Server {
             shared: shared.clone(),
             owner: RefCell::new(Weak::new()),
             id,
+            direct: RefCell::new(Weak::new()),
         })
     }
 
@@ -532,21 +564,31 @@ impl Server {
         let Some(lease) = &mut state.lease else {
             return;
         };
+        let spare = state.spare.take();
         let parked = match owner {
-            Some(mut owner) => owner.keep_multiplexed(&self.shared, thread, most, lease),
-            None => idle::park(&self.shared, thread, lease),
+            Some(mut owner) => owner.keep_again(&self.shared, thread, most, lease, spare),
+            None => idle::park_again(&self.shared, thread, lease, spare),
         };
-        match parked {
-            Some(parked) => {
-                let waiting = (state.place, parked.1, self.clone());
+        // A task which listens already has nothing to be told.
+        let told = match parked {
+            Some((receiver, id)) => {
+                let waiting = (state.place, id, self.clone());
                 PARKED.with_borrow_mut(|list| list.push(waiting));
-                state.parked = Some(parked);
+                state.name = Some(id);
+                let new = receiver.is_some();
+                if let Some(receiver) = receiver {
+                    state.parked = Some((receiver, id));
+                }
+                new
             }
             None => {
                 lease.discard();
                 state.closing = true;
+                true
             }
+        };
+        if told {
+            conn.wake();
         }
-        conn.wake();
     }
 }

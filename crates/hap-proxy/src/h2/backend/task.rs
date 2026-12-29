@@ -2,14 +2,16 @@
 //! waits with it while it has no stream.
 
 use std::cell::RefCell;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use hap_core::term_events::event;
 use hap_http::h2::PREFACE;
 use hap_net::{Connecting, Detached, DetachedConnecting, Transport};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, WriteHalf};
 use tokio::task::{spawn_local, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 
@@ -25,6 +27,82 @@ use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
 use crate::server::mux::{self, Server};
 use crate::trace::h2 as h2t;
+
+/// The sending side of the socket, which the task writes to and, where
+/// nothing of the connection waits for it, the stream which has something to
+/// say.
+pub type Sending = RefCell<WriteHalf<Transport>>;
+
+/// The task's hold on [`Sending`], borrowed for one poll at a time.
+struct Writer(Rc<Sending>);
+
+impl AsyncWrite for Writer {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut *self.0.borrow_mut()).poll_write(cx, data)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.0.borrow_mut()).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.0.borrow_mut()).poll_shutdown(cx)
+    }
+}
+
+/// Writes what is queued now, in the call of the stream which queued it
+/// (`h2_snd_buf` has `h2_send` do so), where the task has nothing of it in
+/// hand and nothing else to do first. True if the task has nothing to be told.
+pub(super) fn write_at_once(server: &Server, conn: &mut Conn) -> bool {
+    if conn.writing != 0
+        || conn.held_up
+        || conn.err_pending
+        || conn.broken
+        || conn.goaway_failed
+        || conn.phase >= Phase::Error
+    {
+        return false;
+    }
+    let Some(state) = conn.server.as_mut() else {
+        return false;
+    };
+    if state.closed || state.closing {
+        return false;
+    }
+    let Some(writer) = server.direct.borrow().upgrade() else {
+        return false;
+    };
+    let mut writer = writer.borrow_mut();
+    // The task waits for no room while it has nothing to write, so nobody is
+    // to be woken for it.
+    let mut context = Context::from_waker(Waker::noop());
+    let mut sent = 0;
+    while sent < conn.out.len() {
+        match Pin::new(&mut *writer).poll_write(&mut context, &conn.out[sent..]) {
+            Poll::Ready(Ok(n)) if n > 0 => sent += n,
+            Poll::Ready(result) => {
+                state.write_failed = true;
+                if let Err(error) = result
+                    && let Some(errno) = error.raw_os_error()
+                {
+                    state.failure = Some(hap_net::ErrorCode::from_errno(errno));
+                }
+                break;
+            }
+            Poll::Pending => break,
+        }
+    }
+    let failed = state.write_failed;
+    conn.out.drain(..sent);
+    if sent != 0 {
+        conn.wake_sender();
+    }
+    !failed && conn.out.is_empty()
+}
 
 /// A connection without streams on its way to the stream which takes it.
 pub struct Parked {
@@ -556,7 +634,13 @@ async fn run(
     link.borrow_mut().ping.interval = Ping::new(server_line.settings.idle_ping).interval;
     let parsing = Parsing::server(&shared, place);
     let wake = link.borrow().wake.clone();
-    let (mut reader, mut writer) = tokio::io::split(transport);
+    let plain = !transport.is_tls();
+    let (mut reader, writer) = tokio::io::split(transport);
+    let mut writer = Writer(Rc::new(RefCell::new(writer)));
+    // What TLS has of its own to wait for is the task's.
+    if plain {
+        *server.direct.borrow_mut() = Rc::downgrade(&writer.0);
+    }
     let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
     let mut written = 0;
     let mut aborted = false;
@@ -572,6 +656,8 @@ async fn run(
     let mut reads = ReadTurn::default();
     loop {
         let mut events = Events::default();
+        // A stream's write has failed: as one of the task's own.
+        let mut failed = false;
         let (mut parked, closed) = {
             let mut conn = link.borrow_mut();
             let conn = &mut *conn;
@@ -608,13 +694,15 @@ async fn run(
                 conn.writing = output.len();
             }
             let parked = take_parked(conn);
+            if let Some(state) = conn.server.as_mut() {
+                failed = std::mem::take(&mut state.write_failed);
+            }
             (parked, closed)
         };
         flush_counts(&shared, &link);
         // What the socket takes at once is written here: the loop goes round
         // again only for what waits, or for frames which waited for room.
-        let mut failed = false;
-        if written < output.len() && !demux.held_up {
+        if !failed && written < output.len() && !demux.held_up {
             match write_now(&mut writer, &output[written..]).await {
                 Some(Ok(n)) if n > 0 => {
                     active = true;
@@ -728,7 +816,7 @@ async fn run(
             && let Some(parked) = parked.take()
             && let Some(state) = link.borrow_mut().server.as_mut()
         {
-            state.parked = Some(parked);
+            state.parked.get_or_insert(parked);
         }
         match event {
             Event::Read(0) => {
@@ -814,7 +902,10 @@ async fn run(
     if claim.is_none() {
         finish(&server, &link, &mut reader, &mut writer, &output[written..]).await;
     }
-    let mut transport = reader.unsplit(writer);
+    *server.direct.borrow_mut() = std::rc::Weak::new();
+    // The streams borrow it within a call, and the list has no hold on it.
+    let writer = Rc::into_inner(writer.0).expect("the task alone keeps the sending side");
+    let mut transport = reader.unsplit(writer.into_inner());
     let Some(claim) = claim else {
         let reset = link
             .borrow()
@@ -882,13 +973,14 @@ fn forget(
     parked: &mut Option<(tokio::sync::oneshot::Receiver<Claim>, u64)>,
 ) {
     crate::server::mux::unparked(server.id);
-    let parked = parked.take().or_else(|| {
-        link.borrow_mut()
-            .server
-            .as_mut()
-            .and_then(|s| s.parked.take())
-    });
-    if let Some((_, id)) = parked {
+    let (parked, name) = match link.borrow_mut().server.as_mut() {
+        Some(state) => (
+            parked.take().or_else(|| state.parked.take()),
+            state.name.take(),
+        ),
+        None => (parked.take(), None),
+    };
+    if let Some(id) = name.or(parked.map(|(_, id)| id)) {
         let place = link.borrow().server.as_ref().map(|s| s.place);
         if let Some(place) = place {
             crate::server::idle::unpark(server.shared(), place, id);

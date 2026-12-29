@@ -351,7 +351,6 @@ impl Handle {
         if conn.table_size_update {
             conn.table_size_said = true;
         }
-        conn.wake.notify_one();
         // C: h2_wake
         if state.closed {
             conn.abort_stream(id, false);
@@ -363,6 +362,11 @@ impl Handle {
             conn.trace(&h2t::SETTING_ES_ON_HEADERS_FRAME_7702, Some(id));
         }
         take_head(message);
+        // A request with nothing behind its head leaves from here. One with a
+        // body leaves with what of it is there, in the task's turn.
+        if !(ends && message.is_empty() && task::write_at_once(&self.server, conn)) {
+            conn.wake.notify_one();
+        }
         Ok(None)
     }
 
@@ -862,7 +866,15 @@ impl Drop for Handle {
             conn.wake_sender();
             // Among other streams the connection has something to do only
             // with what was just queued, or a frame which waited for this one.
-            if conn.attached == 0 || !conn.out.is_empty() || conn.held_up {
+            let kept = conn.attached == 0
+                && conn.pending() == 0
+                && !conn.done_for()
+                && conn.ping.interval.is_none()
+                && conn
+                    .server
+                    .as_ref()
+                    .is_some_and(|s| !s.closing && !s.unconnected && s.connecting.is_none());
+            if (conn.attached == 0 && !kept) || !conn.out.is_empty() || conn.held_up {
                 conn.wake.notify_one();
             }
         }

@@ -297,6 +297,22 @@ impl Taken {
 /// name it is listed under.
 pub(crate) type Waiting = (oneshot::Receiver<Claim>, u64);
 
+/// [`Waiting`] of a connection which may listen already.
+pub(crate) type Listed = (Option<oneshot::Receiver<Claim>>, u64);
+
+/// The end to claim with, and the receiver if the task does not have it yet.
+fn claimer(
+    spare: Option<oneshot::Sender<Claim>>,
+) -> (oneshot::Sender<Claim>, Option<oneshot::Receiver<Claim>>) {
+    match spare {
+        Some(claim) => (claim, None),
+        None => {
+            let (claim, waiting) = oneshot::channel();
+            (claim, Some(waiting))
+        }
+    }
+}
+
 struct Entry {
     id: u64,
     kind: Kind,
@@ -644,10 +660,14 @@ impl Pool {
 async fn claim(place: Place, entry: Entry, thread: usize) -> Option<Taken> {
     // A connection of HTTP/2 of this thread needs no word with its task, so
     // that the next stream finds it at once too.
-    if let Some(server) = mux::reclaim(place, entry.id) {
-        return server.map(Taken::Live);
-    }
-    let handed = match entry.claim {
+    let asked = match entry.claim {
+        Claimer::Task(claim) => match mux::reclaim(place, entry.id, claim) {
+            Ok(server) => return server.map(Taken::Live),
+            Err(claim) => Claimer::Task(claim),
+        },
+        kept => kept,
+    };
+    let handed = match asked {
         Claimer::Task(claim) => {
             let (reply, handed) = oneshot::channel();
             claim.send(Claim { thread, reply }).ok()?;
@@ -809,14 +829,16 @@ impl Private {
     }
 
     /// Lists an idle connection of a multiplexer as the session's, unless it
-    /// has `most` already or the server is in maintenance.
-    pub fn keep_multiplexed(
+    /// has `most` already or the server is in maintenance. `spare` is what
+    /// its task listens to already.
+    pub(crate) fn keep_again(
         &mut self,
         shared: &Arc<Shared>,
         thread: ThreadInfo,
         most: i32,
         lease: &mut Lease,
-    ) -> Option<Waiting> {
+        spare: Option<oneshot::Sender<Claim>>,
+    ) -> Option<Listed> {
         let mut owned = self.0.borrow_mut();
         owned.shared = Some(shared.clone());
         owned.prune();
@@ -825,16 +847,15 @@ impl Private {
             return None;
         }
         let place = lease.place;
-        let (claim, waiting) = oneshot::channel();
+        let (claim, waiting) = claimer(spare);
         let id = add(shared, thread, Kind::Private, lease, Claimer::Task(claim));
-        let waiting = (waiting, id);
         owned.list(Own {
             place,
             thread: thread.index,
-            id: waiting.1,
+            id,
             order: lease.order,
         });
-        Some(waiting)
+        Some((waiting, id))
     }
 
     /// The server of the first connection in `backend` which `usable` accepts
@@ -972,9 +993,20 @@ pub fn keep(
 /// Lists a connection of a multiplexer which has no stream left, if its server
 /// wants it: among the safe ones.
 pub(crate) fn park(shared: &Arc<Shared>, thread: ThreadInfo, lease: &mut Lease) -> Option<Waiting> {
+    let (waiting, id) = park_again(shared, thread, lease, None)?;
+    Some((waiting?, id))
+}
+
+/// [`park`] for a connection which may listen to `spare` already.
+pub(crate) fn park_again(
+    shared: &Arc<Shared>,
+    thread: ThreadInfo,
+    lease: &mut Lease,
+    spare: Option<oneshot::Sender<Claim>>,
+) -> Option<Listed> {
     lease.served = true;
     let kind = wanted(shared, thread, true, lease)?;
-    let (claim, waiting) = oneshot::channel();
+    let (claim, waiting) = claimer(spare);
     Some((
         waiting,
         add(shared, thread, kind, lease, Claimer::Task(claim)),

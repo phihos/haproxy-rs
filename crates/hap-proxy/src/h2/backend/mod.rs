@@ -28,7 +28,7 @@ use crate::trace::h2 as h2t;
 pub use super::conn::Link;
 pub use handle::{Handle, Taken};
 pub(crate) use handle::{ServerStream, client_leaves, probe, server_stream};
-pub use task::{Parked, Pending, Setup, resume, reversed, start_check, start_connecting};
+pub use task::{Parked, Pending, Sending, Setup, resume, reversed, start_check, start_connecting};
 
 /// What only a connection to a server has.
 pub struct State {
@@ -56,6 +56,8 @@ pub struct State {
     pub settled: Arc<Notify>,
     /// A stream has waited for them.
     pub awaited: bool,
+    /// A write by a stream has failed: the task is to take it as its own.
+    pub write_failed: bool,
 }
 
 impl std::fmt::Debug for State {
@@ -87,6 +89,7 @@ impl State {
             accepted: false,
             settled: Arc::new(Notify::new()),
             awaited: false,
+            write_failed: false,
         }
     }
 
@@ -155,6 +158,13 @@ impl Multiplexed for Conn {
 
     fn wake(&self) {
         self.wake.notify_one();
+    }
+
+    fn keeps_claim(&self) -> bool {
+        // With `idle-ping` the task sets its timer by who is there, a
+        // connection still being made its limit, and what waits to be written
+        // the time it has to go.
+        self.ping.interval.is_none() && !self.is_unconnected() && self.pending() == 0
     }
 }
 
