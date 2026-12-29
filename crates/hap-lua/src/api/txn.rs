@@ -76,10 +76,42 @@ pub(crate) struct Stream {
     pub own: bool,
 }
 
-/// A table of the class `class` which holds `stream`.
-fn holder(lua: &mut Lua, class: TableRef, stream: Stream) -> Result<TableRef, LuaError> {
-    let object = lua.create_table(1, 8)?;
-    let data = lua.create_userdata(stream, 0)?;
+impl Stream {
+    /// What the channel and message objects hold, which in C is a light userdata, the address of the
+    /// channel or message: no object for the collector. Never 0, which is NULL.
+    pub(super) fn light(self) -> Value {
+        let flags = [self.http, self.response, self.noterm, self.filter, self.own];
+        let bits = flags
+            .iter()
+            .rev()
+            .fold(0, |bits, &f| bits << 1 | usize::from(f));
+        Value::LightUserData(bits << 1 | 1)
+    }
+
+    /// What `data`, the value at index 0 of an object, says of its stream.
+    pub(super) fn of(lua: &Lua, data: Value) -> Option<Stream> {
+        if let Value::LightUserData(value) = data {
+            let flag = |at: usize| value & (2_usize << at) != 0;
+            return Some(Stream {
+                http: flag(0),
+                response: flag(1),
+                noterm: flag(2),
+                filter: flag(3),
+                own: flag(4),
+            });
+        }
+        lua.userdata::<Stream>(data).copied()
+    }
+}
+
+/// A table of the class `class` which holds `data`, with room for `fields` fields besides.
+fn holder(
+    lua: &mut Lua,
+    class: TableRef,
+    data: Value,
+    fields: usize,
+) -> Result<TableRef, LuaError> {
+    let object = lua.create_table(0, fields + 1)?;
     lua.raw_set(object, Value::Int(0), data)?;
     lua.set_metatable(Value::Table(object), Some(class));
     Ok(object)
@@ -87,12 +119,12 @@ fn holder(lua: &mut Lua, class: TableRef, stream: Stream) -> Result<TableRef, Lu
 
 /// An HTTPMessage object, with its `channel`.
 pub(crate) fn message(lua: &mut Lua, classes: &Values, stream: Stream) -> Result<Value, LuaError> {
-    let object = holder(lua, classes.message, stream)?;
+    let object = holder(lua, classes.message, stream.light(), 1)?;
     let channel = Stream {
         own: false,
         ..stream
     };
-    let channel = holder(lua, classes.channel, channel)?;
+    let channel = holder(lua, classes.channel, channel.light(), 0)?;
     lua.set_field(object, "channel", Value::Table(channel))?;
     Ok(Value::Table(object))
 }
@@ -118,14 +150,18 @@ pub(super) fn add_samples(
 
 /// A txn object for a stream.
 pub(crate) fn new(lua: &mut Lua, classes: &Values, stream: Stream) -> Result<Value, LuaError> {
-    let object = holder(lua, classes.txn, stream)?;
+    // `f`, `sf`, `c`, `sc`, `req`, `res`, `http` and, for a filter, `http_req` and `http_res`.
+    let data = lua.create_userdata(stream, 0)?;
+    let object = holder(lua, classes.txn, data, if stream.filter { 9 } else { 7 })?;
     add_samples(lua, classes, object, stream.response, false)?;
     for (name, response) in [("req", false), ("res", true)] {
-        let value = holder(lua, classes.channel, Stream { response, ..stream })?;
+        let data = Stream { response, ..stream }.light();
+        let value = holder(lua, classes.channel, data, 0)?;
         lua.set_field(object, name, Value::Table(value))?;
     }
     if stream.http {
-        let http = holder(lua, classes.http, stream)?;
+        let data = lua.create_userdata(stream, 0)?;
+        let http = holder(lua, classes.http, data, 0)?;
         lua.set_field(object, "http", Value::Table(http))?;
     }
     Ok(Value::Table(object))
@@ -143,8 +179,8 @@ pub(super) fn check_stream(
         && lua.metatable(object) == Some(class)
     {
         let data = lua.raw_get(table, Value::Int(0));
-        if let Some(stream) = lua.userdata::<Stream>(data) {
-            return Ok(*stream);
+        if let Some(stream) = Stream::of(lua, data) {
+            return Ok(stream);
         }
     }
     Err(lua.arg_error(1, "(null)"))

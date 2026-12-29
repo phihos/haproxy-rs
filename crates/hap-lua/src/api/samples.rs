@@ -112,7 +112,7 @@ pub(super) fn object(
     response: bool,
     service: bool,
 ) -> Result<Value, LuaError> {
-    let object = lua.create_table(1, 0)?;
+    let object = lua.create_table(0, 1)?;
     let data = lua.create_userdata(
         Fetches {
             as_string,

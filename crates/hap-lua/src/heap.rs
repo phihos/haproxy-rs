@@ -8,6 +8,7 @@
 
 use std::any::Any;
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 
 use crate::bytecode::Proto;
@@ -116,6 +117,65 @@ pub struct OutOfMemory;
 /// The longest string which is hashed (`LUAI_MAXSHORTLEN`).
 const MAX_HASHED: usize = 40;
 
+/// The keys of one heap's hash, drawn once from the system's randomness.
+#[derive(Clone, Copy)]
+struct Keys(u64, u64);
+
+impl Default for Keys {
+    fn default() -> Keys {
+        let random = RandomState::new();
+        // The multiplier is odd, so that no byte of a string is lost.
+        Keys(random.hash_one(0_u8), random.hash_one(1_u8) | 1)
+    }
+}
+
+impl BuildHasher for Keys {
+    type Hasher = Folded;
+
+    fn build_hasher(&self) -> Folded {
+        Folded {
+            hash: self.0,
+            key: self.1,
+        }
+    }
+}
+
+/// A keyed multiply-and-fold hash, for keys of at most [`MAX_HASHED`] bytes: SipHash costs
+/// several times as much, and every field a script names is looked up through it.
+struct Folded {
+    hash: u64,
+    key: u64,
+}
+
+impl Folded {
+    fn fold(&mut self, value: u64) {
+        let product = u128::from(self.hash ^ value) * u128::from(self.key);
+        self.hash = product as u64 ^ (product >> 64) as u64;
+    }
+}
+
+impl Hasher for Folded {
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for &word in words {
+            self.fold(u64::from_le_bytes(word));
+        }
+        let mut last = [0; 8];
+        last[..rest.len()].copy_from_slice(rest);
+        self.fold(u64::from_le_bytes(last));
+    }
+
+    fn write_usize(&mut self, value: usize) {
+        self.fold(value as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        let mut last = Folded { ..*self };
+        last.fold(0x2d35_8dcc_aa6c_78a5);
+        last.hash
+    }
+}
+
 /// Which strings exist, so that equal ones share a handle.
 ///
 /// Short ones are found by a keyed hash. Longer ones are never hashed: they are ordered by length, then by bytes, so
@@ -123,7 +183,7 @@ const MAX_HASHED: usize = 40;
 /// chooses the text cannot make lookups degenerate.
 #[derive(Default)]
 pub(crate) struct Interned {
-    short: HashMap<Arc<[u8]>, u32>,
+    short: HashMap<Arc<[u8]>, u32, Keys>,
     long: BTreeMap<usize, BTreeMap<Arc<[u8]>, u32>>,
 }
 

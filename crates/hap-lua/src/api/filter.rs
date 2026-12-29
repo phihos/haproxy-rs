@@ -258,7 +258,7 @@ impl State {
                     b"'new' field is not a function".to_vec(),
                 ));
             }
-            let end = state.run_callback(new, vec![Value::Table(class)], context, host)?;
+            let end = state.run_callback(new, vec![Value::Table(class)], context, host, false)?;
             let Some(Value::Table(object)) = end.value else {
                 return Ok(None);
             };
@@ -305,7 +305,7 @@ impl State {
             };
             Some(
                 state
-                    .run_callback(function, arguments, context, host)
+                    .run_callback(function, arguments, context, host, true)
                     .map(|end| FilterReturn {
                         value: end.value.map(|value| state.to_integer(value)),
                         wake: end.wake,
@@ -355,10 +355,9 @@ impl State {
         let argument = self.lua.get_field(txn, field)?;
         if let Value::Table(table) = argument {
             let data = self.lua.raw_get(table, Value::Int(0));
-            if let Some(mut marked) = self.lua.userdata::<txn::Stream>(data).copied() {
+            if let Some(mut marked) = txn::Stream::of(&self.lua, data) {
                 marked.own = true;
-                let data = self.lua.create_userdata(marked, 0)?;
-                self.lua.raw_set(table, Value::Int(0), data)?;
+                self.lua.raw_set(table, Value::Int(0), marked.light())?;
             }
         }
         Ok(vec![Value::Table(instance), Value::Table(txn), argument])
@@ -405,7 +404,7 @@ fn channel_side(lua: &mut Lua, data: &Shared, index: usize) -> Result<bool, LuaE
         && lua.metatable(object) == Some(class)
     {
         let data = lua.raw_get(table, Value::Int(0));
-        if let Some(stream) = lua.userdata::<txn::Stream>(data) {
+        if let Some(stream) = txn::Stream::of(lua, data) {
             return Ok(stream.response);
         }
     }

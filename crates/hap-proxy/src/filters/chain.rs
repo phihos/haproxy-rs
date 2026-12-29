@@ -96,8 +96,8 @@ struct Flow {
 
 #[derive(Default)]
 struct State {
-    /// The order requests pass them in, and the one of responses.
-    order: [Vec<usize>; 2],
+    /// The order requests pass them in, and the one of responses. Each look at it shares the list.
+    order: [Rc<[usize]>; 2],
     /// How many of the filters are the frontend's; they come first.
     frontend: usize,
     /// The exchange is over, and the backend's filters have left.
@@ -259,6 +259,9 @@ impl Chain {
 
     /// Tells every filter, in the order they were attached.
     fn tell_all(&self, event: Event<'_>) {
+        if !self.traced.get() {
+            return;
+        }
         let all: Vec<usize> = (0..self.filters.borrow().len()).collect();
         self.tell(&all, event);
     }
@@ -282,13 +285,18 @@ impl Chain {
     pub fn after(&self, bit: u32) {
         if self.info.analysers.has(bit) {
             self.info.analysers.remove(bit);
-            let order = self.analyser_order(bit);
-            self.tell(&order, Event::Analyze { bit, post: true });
+            if self.traced.get() {
+                let order = self.analyser_order(bit);
+                self.tell(&order, Event::Analyze { bit, post: true });
+            }
         }
     }
 
     /// The switching rules are through, whose bit the choice of the backend has taken.
     pub fn switched(&self) {
+        if !self.traced.get() {
+            return;
+        }
         let bit = ana::REQ_SWITCHING_RULES;
         let order = self.analyser_order(bit);
         self.tell(&order, Event::Analyze { bit, post: true });
@@ -324,6 +332,9 @@ impl Chain {
     /// release of the others).
     pub fn release(&self) {
         self.info.analysers.remove(u32::MAX);
+        if !self.traced.get() {
+            return;
+        }
         let frontend = self.state.borrow().frontend;
         let count = self.filters.borrow().len();
         let of_backend: Vec<usize> = (frontend..count).collect();
@@ -423,8 +434,16 @@ impl Chain {
                 .collect::<Vec<_>>()
         };
         let mut state = self.state.borrow_mut();
-        state.order[0].extend(of(&proxy.filters.request));
-        state.order[1].splice(0..0, of(&proxy.filters.response));
+        // The backend's come after for the request and before for the response.
+        let request = of(&proxy.filters.request);
+        if !request.is_empty() {
+            state.order[0] = state.order[0].iter().copied().chain(request).collect();
+        }
+        let response = of(&proxy.filters.response);
+        if !response.is_empty() {
+            let after = state.order[1].iter().copied();
+            state.order[1] = response.into_iter().chain(after).collect();
+        }
         Ok(())
     }
 
@@ -437,7 +456,7 @@ impl Chain {
         self.filters.borrow().get(at).cloned()
     }
 
-    fn order(&self, direction: Direction) -> Vec<usize> {
+    fn order(&self, direction: Direction) -> Rc<[usize]> {
         self.state.borrow().order[side(direction)].clone()
     }
 
@@ -479,13 +498,16 @@ impl Chain {
         };
         let order = self.order(direction);
         let frontend = self.state.borrow().frontend;
-        let (list, first, ends): (Vec<usize>, usize, u32) = match which {
+        let (list, first, ends): (Rc<[usize]>, usize, u32) = match which {
+            Which::Frontend if order.iter().all(|&at| at < frontend) => {
+                (order, 0, ana::REQ_FLT_END)
+            }
             Which::Frontend => {
-                let list = order.into_iter().filter(|&at| at < frontend).collect();
+                let list = order.iter().copied().filter(|&at| at < frontend).collect();
                 (list, 0, ana::REQ_FLT_END)
             }
             Which::Backend => {
-                let list = order.into_iter().filter(|&at| at >= frontend).collect();
+                let list = order.iter().copied().filter(|&at| at >= frontend).collect();
                 (list, 0, ana::REQ_FLT_END)
             }
             Which::Response => {
@@ -588,7 +610,7 @@ impl Chain {
     }
 
     pub fn request_selected(&self, request: &mut Message) {
-        for at in self.order(Direction::Request) {
+        for &at in self.order(Direction::Request).iter() {
             if let Some(filter) = self.filter(at) {
                 filter.borrow_mut().request_selected(request);
             }
@@ -600,7 +622,7 @@ impl Chain {
         response: &mut Message,
         mut facts: Facts,
     ) -> Result<(), Failed> {
-        for at in self.order(Direction::Response) {
+        for &at in self.order(Direction::Response).iter() {
             if let Some(slot) = self.filter(at) {
                 let mut filter = slot.borrow_mut();
                 if let Err(failed) = filter.analyze_response(response, facts) {
@@ -632,13 +654,16 @@ impl Chain {
     }
 
     /// Those which see the body of `direction`, in its order.
-    fn data_filters(&self, direction: Direction) -> Vec<usize> {
-        let mut order = self.order(direction);
-        order.retain(|&at| {
+    fn data_filters(&self, direction: Direction) -> Rc<[usize]> {
+        let order = self.order(direction);
+        let wants = |&at: &usize| {
             self.filter(at)
                 .is_some_and(|f| f.borrow().wants_body(direction))
-        });
-        order
+        };
+        if order.iter().all(wants) {
+            return order;
+        }
+        order.iter().copied().filter(wants).collect()
     }
 
     pub fn filters_data(&self, direction: Direction) -> bool {
@@ -973,7 +998,7 @@ impl Chain {
     }
 
     pub fn completed(&self, direction: Direction) {
-        for at in self.order(direction) {
+        for &at in self.order(direction).iter() {
             if let Some(filter) = self.filter(at) {
                 filter.borrow_mut().completed(direction);
             }

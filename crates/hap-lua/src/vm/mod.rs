@@ -16,8 +16,8 @@ use crate::system::{NoSystem, System};
 use crate::table::{KeyError, Table};
 use crate::value::{FuncRef, TableRef, ThreadRef, Type, Value};
 pub use call::{Action, CallStatus, Continuation, HostCall, ProtectedBy};
-use thread::THREAD_BYTES;
 pub(crate) use thread::Thread;
+use thread::{THREAD_BYTES, ThreadState};
 
 /// A function implemented by the host. It finds its arguments with [`Lua::arg`] and says what to do next.
 pub type HostFn = Arc<dyn Fn(&mut Lua) -> Result<Action, LuaError> + Send + Sync>;
@@ -713,6 +713,27 @@ impl Lua {
         let thread = ThreadRef(self.heap.threads.insert(thread));
         self.pin(Value::Thread(thread));
         Ok(thread)
+    }
+
+    /// Makes a coroutine whose function has returned ready to run `function`, with the stack it has
+    /// grown, as `lua_resume` takes up a thread again. False if it has not ended that way.
+    pub fn rearm_thread(&mut self, thread: ThreadRef, function: Value) -> bool {
+        let Some(thread) = self.heap.threads.get_mut(thread.index()) else {
+            return false;
+        };
+        let ended = matches!(thread.state, ThreadState::Dead)
+            && thread.frames.is_empty()
+            && thread.open.is_empty()
+            && thread.to_close.is_empty()
+            && !thread.stack.is_empty();
+        if !ended {
+            return false;
+        }
+        thread.stack.fill(Value::Nil);
+        thread.stack[0] = function;
+        thread.top = 1;
+        thread.state = ThreadState::Start;
+        true
     }
 
     /// The running coroutine.

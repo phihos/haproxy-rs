@@ -73,12 +73,15 @@ pub struct StreamContext {
     /// A function of it has made a socket, which is collected with the context if the script has left it
     /// open and nothing else holds it (`gc_count`).
     sockets: bool,
+    /// The coroutine of a filter's callbacks in this direction, which C makes once and runs one
+    /// callback after the other on.
+    coroutine: Option<(ThreadRef, Ref)>,
 }
 
 impl StreamContext {
     /// Whether dropping it would keep a value alive in the state.
     pub fn holds_value(&self) -> bool {
-        self.private.is_some() || self.sockets
+        self.private.is_some() || self.sockets || self.coroutine.is_some()
     }
 }
 
@@ -483,13 +486,20 @@ impl State {
         args: Vec<Value>,
         context: &mut StreamContext,
         host: &mut dyn Host,
+        keep: bool,
     ) -> Result<Ran, Outcome> {
         let out_of_memory = |_| Outcome::OutOfMemory;
-        let thread = self.lua.create_thread(function).map_err(out_of_memory)?;
-        let anchor = self
-            .lua
-            .create_ref(Value::Thread(thread))
-            .map_err(out_of_memory)?;
+        let (thread, anchor) = match context.coroutine.take() {
+            Some((thread, anchor)) if self.lua.rearm_thread(thread, function) => (thread, anchor),
+            kept => {
+                if let Some((_, anchor)) = kept {
+                    self.lua.release(anchor);
+                }
+                let thread = self.lua.create_thread(function).map_err(out_of_memory)?;
+                let anchor = self.lua.create_ref(Value::Thread(thread));
+                (thread, anchor.map_err(out_of_memory)?)
+            }
+        };
         let mut coroutine = Coroutine {
             thread,
             anchor,
@@ -515,7 +525,12 @@ impl State {
             End::Again(_) => Err(Outcome::NotAllowed),
             End::Failed(outcome) => Err(outcome),
         };
-        self.lua.release(coroutine.anchor);
+        // One which has not ended stays unfit to run another callback and goes at the next.
+        if keep {
+            context.coroutine = Some((coroutine.thread, coroutine.anchor));
+        } else {
+            self.lua.release(coroutine.anchor);
+        }
         result
     }
 
@@ -840,6 +855,9 @@ impl State {
             return;
         }
         self.with_memory(|state| {
+            if let Some((_, anchor)) = context.coroutine {
+                state.lua.release(anchor);
+            }
             if let Some(private) = context.private {
                 state.lua.release(private);
             }
