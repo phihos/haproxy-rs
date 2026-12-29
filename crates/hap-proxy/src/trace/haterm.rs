@@ -278,7 +278,7 @@ impl Hs {
                 self.line(shared, at, true, "subscribing for read data");
             }
         }
-        if Self::on(shared) {
+        if Self::on(shared) && !self.released {
             let (ret, fin, last) = match end {
                 Received::All => (1, 1, read),
                 Received::Failed => (2, 0, 0),

@@ -15,7 +15,7 @@ use std::time::Duration;
 use hap_http::message::{Block, Field, LineFlags, Message, StatusLine};
 use hap_http::method::Method;
 use tokio::task::yield_now;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep};
 
 use crate::errors;
 use crate::log;
@@ -535,7 +535,11 @@ async fn run<Q: Request, R: Response>(
         let Some(timeout) = exchange.timeout else {
             return stuck(request).await;
         };
-        sleep_until(exchange.begun + timeout).await;
+        if !exchange.drained {
+            hs.leave(&shared);
+        }
+        // Since it has sent, which the client has its time from.
+        sleep(timeout).await;
         // It has not listened to the client since, so the stream gives it up
         // there. The multiplexer goes on with the connection.
         if !exchange.drained {
