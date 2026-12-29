@@ -1,0 +1,20 @@
+title = "Fewer instructions for a kept request: parser, header store, writer, clock"
+status = "ready"
+priority = 4
+depends_on = ["burst-latency", "request-futures"]
+touches = ["crates/hap-http/src/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/clock.rs", "crates/hap-core/src/"]
+subsystems = []
+upstream = ["src/h1.c: h1_headers_to_hdr_list()", "src/h1_htx.c", "src/mux_h1.c: h1_make_headers(), h1_make_data()", "src/htx.c", "include/haproxy/clock.h"]
+vtc = []
+details = """
+Rule 5 of docs/ARCHITECTURE.md: the aim is C's figure. burst-latency showed that the wait of a typical request follows the CPU for each request, not the order: kept HTTP/1 23.1 us against 15.6 at 40 connections (user 13.5 against 7.0), p50 917 against 623 us;
+`icount.py keep` 49.3k instructions against 36.4k, `h2` 50.1k against 40.7k.
+Self instructions of ours for each request (release, `icount.py ... keep ir`): transfer/response.rs `receive_response` 3202, `h1::scan` 1949, memcpy 1578 (three calls from `forward`), `forward` 1509, tokio `poll_ready` 1439, h1/encode.rs 1257, `Store::remove` 1139, `Timespec` subtraction and `now` about 1500 from many callers.
+What is in stream/ and session/ belongs to active-state, which runs beside this one: leave it alone. Here:
+1. Before changing anything write one kept request down step by step beside C's (functions, instructions, system calls), user and system time apart, and rank what is in the files above. Allocations are not the cause (request-futures: 100 instructions a pair).
+2. The clock: C reads it once a turn (`now_ns`, `now_ms`), ours subtracts `Timespec` in many places. One reading a turn as a plain number of nanoseconds, differences as integers.
+3. `scan` and `Store`: what a header costs in C (htx_add_header, the list of http_hdr) and in ours, with plain and with browser headers. `Store::remove` for hop-by-hop headers which are not there.
+4. The writer: HEAD_ROOM, one pass over the blocks, copies of small bodies.
+Every step is judged by instructions and by `saturate.py` with 40 connections, several rounds in turns with the old build. Keep what pays, revert what does not and say so with figures.
+Bounds: idle HTTP/1 3.7 kB, HTTP/2 4.7 kB; bytes on the wire as C's (cases_heads_random.py, cases_h1.py, random_rules.py).
+"""

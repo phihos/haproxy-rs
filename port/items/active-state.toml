@@ -1,8 +1,8 @@
 title = "The state of an active request: from 14.1 kB to below 9, less work for each header"
 status = "ready"
-priority = 5
+priority = 4
 depends_on = ["request-futures", "burst-latency", "filters-tail"]
-touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-http/src/", "crates/hap-sample/src/"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-sample/src/"]
 subsystems = []
 upstream = ["src/stream.c: stream_new(), pool of streams", "src/h1.c: h1_headers_to_hdr_list()", "src/http_htx.c, src/htx.c: htx_add_header(), htx_remove_blk()"]
 vtc = []
@@ -10,9 +10,11 @@ details = """
 Left by request-futures, whose figures these are (release builds, icount.py, idle_memory.py, massif). Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure.
 1. An active HTTP/1 request holds 14.1 kB, C's 5.0. For each connection: box of `serve_request` 8418 bytes, the future of its requests 1162, `Connection` 522, listener 492, `Session` 381, message slots 379, registry 332, idle lease 324. `transfer::forward` is 5536 bytes, of which `send_request` 1888 and `receive_response` 1712, both directions 472.
    No small cut was found: the state of a transfer has to become a plain struct which both directions share, with futures only where something is waited for. Write down which locals live across which await before changing anything (`-Zprint-type-sizes` with RUSTC_BOOTSTRAP=1), and split what is needed only for some requests (retries, filters, upgrades) into boxes made when needed.
-2. Browser headers cost 21.0k instructions more than plain ones, C 16.6k (before the token table 24.5k). Not allocation: one buffer for all values took the allocations from 20 to 9 and cost more. What is left: field, `add_headers` and `Store::append` 6.2k against 3.9k, `Store::remove` 2.3k against 1.7k, writer and serialize 2.8k against 2.0k.
+2. CPU in these files, measured by burst-latency (self instructions of a kept request, release): `receive_response` 3202, `forward` 1509 and three copies of the state from it, tokio's `poll_ready` 1439 by the reads and writes tried in vain. The new form of the state
+   has to make these smaller, not only the memory: `icount.py keep` and `saturate.py` with 40 connections (23.1 us, C 15.6) before and after.
 3. A `path_beg` rule costs about 800 instructions, C 730: `some_path` copies the path for each rule; a sample which borrows would save that, for hdr() and url too.
 4. The timer of the reader is armed anew for each request, 2 x 500 instructions. Re-arm only when the deadline comes earlier; the order of events and the idle memory must stay.
 5. Holes in the allocator after slow readers of large responses (haterm_memory.py with PROXY=1): not looked at.
 Bounds: instructions of a kept request (icount.py keep: 49.3k, C 36.4k) go down, not up; idle connections stay at 3.7 kB (HTTP/1) and 4.7 (HTTP/2).
+kept-request-cpu runs beside this item in hap-http/, h1/ and the clock: leave those alone.
 """

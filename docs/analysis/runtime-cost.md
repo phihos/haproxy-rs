@@ -59,3 +59,7 @@ says nothing, and training takes a minute.
 29 December: moving the rare waits of a stream into boxes of their own (`stream/rarely.rs`) took a third off the code of `connected` and `forward`,
 0.5% off the instructions and 1 to 3% off the misses of the instruction cache, and nothing measurable off CPU or latency at saturation. The
 misses are in lines every request runs; the build with a profile removes a quarter of them.
+
+29 December, a burst of 400 requests at once (`burst.py`, `burstorder.py` of compare-http-exchanges): ours works it off in phases, as tokio has one queue: all requests read, all sent, all responses read, then all answers written. C runs its I/O
+tasklets first, about 200 a round, and writes each HTTP/2 answer as it is processed. Changing the order did not pay: fewer events for each poll cost 2 us a request, writes from the stream's own task gained a tenth of the median in bursts and nothing
+under h2load, and without the turns of `stream/turns.rs` throughput fell by 8 to 30%. The wait of a typical request follows the CPU for each request (`kept-request-cpu`, `active-state`).
