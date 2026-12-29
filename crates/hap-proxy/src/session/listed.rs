@@ -3,11 +3,13 @@
 //! in blocks made as descriptors come into use. Nothing is taken out: what is
 //! noted is only read for a connection that is open, and each begins anew.
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hap_http::h1::State;
 
+use parking_lot::Mutex;
 use tokio::time::Instant;
 
 const PER_BLOCK: usize = 4096;
@@ -63,12 +65,20 @@ pub(crate) struct Noted {
     /// A PROXY protocol header has come.
     pub rcvd_proxy: bool,
     pub stands: Stands,
-    /// The glitches of the connection as of then, at most [`MOST_GLITCHES`].
+    /// The glitches of the connection as of then.
     pub glitches: u32,
 }
 
-/// What the word has room for.
+/// What the word has room for. A count of as much or more is in [`MANY`].
 const MOST_GLITCHES: u32 = 0xfff;
+/// By descriptor, those of the few connections which have that many.
+static MANY: Mutex<BTreeMap<usize, u32>> = Mutex::new(BTreeMap::new());
+
+fn keep_many(fd: usize, glitches: u32) {
+    if glitches >= MOST_GLITCHES {
+        MANY.lock().insert(fd, glitches);
+    }
+}
 
 fn pack(noted: Noted, base: Instant) -> u64 {
     let (state, a, b, expires) = match noted.stands {
@@ -126,6 +136,7 @@ pub(crate) fn note(fd: Option<i32>, noted: Noted) {
     };
     let block = block.get_or_init(|| (0..PER_BLOCK).map(|_| AtomicU64::new(0)).collect());
     let base = *BASE.get_or_init(Instant::now);
+    keep_many(fd, noted.glitches);
     block[fd % PER_BLOCK].store(pack(noted, base), Ordering::Relaxed);
 }
 
@@ -174,6 +185,7 @@ pub(crate) fn note_glitches(fd: Option<i32>, glitches: u32) {
     let Some(block) = BLOCKS.get(fd / PER_BLOCK).and_then(OnceLock::get) else {
         return;
     };
+    keep_many(fd, glitches);
     let word = &block[fd % PER_BLOCK];
     let others = word.load(Ordering::Relaxed) & !(u64::from(MOST_GLITCHES) << 20);
     let glitches = u64::from(glitches.min(MOST_GLITCHES)) << 20;
@@ -185,7 +197,11 @@ pub(crate) fn noted(fd: i32) -> Option<Noted> {
     let fd = usize::try_from(fd).ok()?;
     let block = BLOCKS.get(fd / PER_BLOCK)?.get()?;
     let word = block[fd % PER_BLOCK].load(Ordering::Relaxed);
-    unpack(word, *BASE.get()?)
+    let mut noted = unpack(word, *BASE.get()?)?;
+    if noted.glitches == MOST_GLITCHES {
+        noted.glitches = MANY.lock().get(&fd).copied().unwrap_or(MOST_GLITCHES);
+    }
+    Some(noted)
 }
 
 #[cfg(test)]
@@ -232,5 +248,7 @@ mod tests {
             }
         }
         assert!(noted(70_001).is_none());
+        note_glitches(Some(70_000), 5000);
+        assert_eq!(noted(70_000).map(|noted| noted.glitches), Some(5000));
     }
 }

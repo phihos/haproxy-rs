@@ -166,7 +166,7 @@ impl Known {
         for entry in shared.streams.all() {
             let identity = &entry.identity;
             let context = Arc::as_ptr(&entry).addr();
-            for (of, back) in [(identity.front.carried, false), (entry.server.load(), true)] {
+            for (of, back) in [(entry.client.load(), false), (entry.server.load(), true)] {
                 if of.0 != 0 {
                     known.carried.insert(of, (entry.clone(), back));
                 }

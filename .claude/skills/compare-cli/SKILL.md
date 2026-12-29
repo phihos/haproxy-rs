@@ -242,8 +242,7 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
 
 `scripts/show_fd.py <reference haproxy> target/debug/haproxy [case...]` holds one sort of connection per case (client
 connections before, between and after requests, handshakes, PROXY headers, idle connections to HTTP/1, TLS, HTTP/2 and
-FastCGI servers) and diffs the lines of the connections. What differs for a reason: `h2c.` and `fconn.`, which are the
-state of a multiplexer. Run it also with `BINDOPT="accept-proxy ssl crt <pem>"` and the `pp*` cases, for what a PROXY
+FastCGI servers) and diffs the lines of the connections. Run it also with `BINDOPT="accept-proxy ssl crt <pem>"` and the `pp*` cases, for what a PROXY
 header leaves while the TLS handshake waits.
 
 ## The dumps of the engine
@@ -365,3 +364,12 @@ A ring server's connection after `shutdown session` shows its end only to the se
 The statistics page and the Prometheus answer are chunked, and where C cuts is what its applet held after each turn:
 print the chunk sizes of both (with 3, 60 and 300 backends; a smaller first chunk is the room the head's buffer keeps for
 rules). JSON of the page still cuts some boundaries elsewhere.
+
+## Multiplexed connections
+
+`scripts/mux_sessions.py REF OURS [h2 h2part h2upload h2two h2srv h2srvpart h2h2 alpn fcgi fcgipart h2fcgi quic quicpart
+quicsrv]` holds one request over HTTP/2, QUIC or FastCGI on either side and diffs `show sess all` (`CMD="show fd"`
+for the other). The peer of HTTP/2 and QUIC is a reference of its own. Two runs side by side need ports of their
+own (`BASE=25300`). Traces of the reference: `ERR=1 GLOBAL=$'\ntraces\n trace h2 sink stderr level developer verbosity
+complete start now\nglobal'`; `trace` in `global` is refused. They showed that a connection to a server counts a
+glitch for the server's first SETTINGS.

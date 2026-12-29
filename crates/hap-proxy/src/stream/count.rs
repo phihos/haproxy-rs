@@ -309,7 +309,6 @@ impl Stream<'_> {
             tls: self.session.tls.is_some(),
             flags,
             unfinished: flags & 0x40 == 0 && !self.request.eom(),
-            carried: self.session.mux.carried(),
         }
     }
 
@@ -342,7 +341,9 @@ impl Stream<'_> {
             uri: self.uri.clone(),
             ..Doing::default()
         };
-        self.shared.streams.add(identity, self.kill.clone(), doing)
+        let listing = self.shared.streams.add(identity, self.kill.clone(), doing);
+        listing.entry.client.store(self.session.mux.carried());
+        listing
     }
 
     /// A stream starts and ends (`stream_new`, `stream_free`).

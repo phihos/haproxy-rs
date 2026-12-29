@@ -60,9 +60,6 @@ pub(crate) struct Front {
     pub flags: u8,
     /// The request was not all there when the stream began.
     pub unfinished: bool,
-    /// The multiplexed connection ([`crate::cli::muxes::carrier`]) and the
-    /// request's stream of it, or zeroes.
-    pub carried: (usize, u64),
 }
 
 /// What C has a stream for, and ours a task of its own.
@@ -176,8 +173,8 @@ pub(crate) struct Doing {
     pub response_flags: u8,
 }
 
-/// Which stream of a multiplexed connection to a server a request is, once
-/// its head has gone out.
+/// Which stream of a multiplexed connection a request is: of the client's
+/// from the start, of the server's once its head has gone out.
 #[derive(Debug, Default)]
 pub(crate) struct Carried {
     connection: AtomicUsize,
@@ -190,7 +187,8 @@ impl Carried {
         self.stream.store(stream, Ordering::Relaxed);
     }
 
-    /// As [`Front::carried`].
+    /// The connection ([`crate::cli::muxes::carrier`]) and its stream, or
+    /// zeroes.
     pub fn load(&self) -> (usize, u64) {
         let connection = self.connection.load(Ordering::Relaxed);
         (connection, self.stream.load(Ordering::Relaxed))
@@ -200,6 +198,7 @@ impl Carried {
 #[derive(Debug)]
 pub(crate) struct Entry {
     pub identity: Identity,
+    pub client: Carried,
     pub server: Carried,
     pub kill: Arc<Kill>,
     /// Which `show sess` was the last before it.
@@ -271,6 +270,7 @@ impl Registry {
         identity.thread %= self.threads.len();
         let entry = Arc::new(Entry {
             identity,
+            client: Carried::default(),
             server: Carried::default(),
             kill,
             epoch: AtomicU32::new(self.epoch.load(Ordering::Relaxed)),

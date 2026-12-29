@@ -286,7 +286,7 @@ impl Next {
             .iter()
             .filter_map(Weak::upgrade)
             .filter(|entry| !matches!(which, Which::One(id) if id != entry.id()))
-            .flat_map(|entry| [entry.identity.front.carried, entry.server.load()])
+            .flat_map(|entry| [entry.client.load(), entry.server.load()])
             .filter(|&(connection, _)| connection != 0)
             .collect();
         if carried.is_empty() {
@@ -386,7 +386,7 @@ fn dump(
     let mut described = Described::new(shared, &entry, &doing, request);
     described.written = written;
     described.carried =
-        [entry.identity.front.carried, entry.server.load()].map(|carried| answers.get(&carried));
+        [entry.client.load(), entry.server.load()].map(|carried| answers.get(&carried));
     // One which the request has left behind, as after a retry over HTTP/1.
     let multiplexed = matches!(doing.server_mux, Mux::H2 | Mux::Quic | Mux::Fcgi);
     described.carried[1] =

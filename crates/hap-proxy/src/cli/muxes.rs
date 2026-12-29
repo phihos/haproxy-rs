@@ -158,3 +158,47 @@ pub(crate) fn ask(question: &Question) -> Option<impl Future<Output = Answers> +
         answers
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct One;
+
+    impl Carrier for One {
+        fn shown(&self, which: Which) -> Option<Shown> {
+            let id = match which {
+                Which::Id(id) => id,
+                Which::OfFd => 7,
+            };
+            Some(Shown {
+                mux: Mux::H2,
+                fd: -1,
+                of: (0, id),
+                stream: None,
+                connection: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_connection_answers_until_it_is_gone() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let link = Rc::new(One);
+            let listed = list(900_001, &link);
+            let key = carrier(&link);
+            let by_stream = Question::Streams(vec![(key, 3), (key + 1, 3)]);
+            let answers = ask(&by_stream).expect("a thread").await;
+            assert_eq!(answers.len(), 1);
+            assert_eq!(answers[&(key, 3)].of, (key, 3));
+            let by_fd = Question::Descriptors(900_000..900_002);
+            let answers = ask(&by_fd).expect("a thread").await;
+            assert_eq!(answers[&(900_001, 0)].of, (key, 7));
+            drop(listed);
+            assert!(ask(&by_stream).expect("a thread").await.is_empty());
+        });
+    }
+}
