@@ -12,7 +12,7 @@
 mod keeper;
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ use crate::spop::conn as spop;
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio::task::spawn_local;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep_until};
 
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::keeper::Ticket;
@@ -1090,19 +1090,65 @@ fn add(
     drop(used);
     if purge {
         let delay = Duration::from_millis(delay.into());
-        spawn_local(purge_every(shared.clone(), place, thread.index, delay));
+        purge_later(shared, place, thread.index, delay);
     }
     id
 }
 
-/// The purge task of one server's connections on one thread.
-async fn purge_every(shared: Arc<Shared>, place: Place, thread: usize, delay: Duration) {
+/// The servers whose connections on this thread are to be purged, the next one first (C:
+/// `idle_conn_srv`, a tree for each thread).
+#[derive(Default)]
+struct Purges {
+    due: BTreeMap<(Instant, u64), (Place, Duration)>,
+    added: u64,
+    /// The task which goes through them is there.
+    running: bool,
+}
+
+impl Purges {
+    fn add(&mut self, at: Instant, place: Place, delay: Duration) {
+        self.added += 1;
+        self.due.insert((at, self.added), (place, delay));
+    }
+}
+
+thread_local! {
+    static PURGES: RefCell<Purges> = RefCell::default();
+}
+
+/// Has `place` purged in `delay`. C has one task for each thread, which a server with a shorter delay
+/// does not bring forward: it waits for the time it was set to.
+fn purge_later(shared: &Arc<Shared>, place: Place, thread: usize, delay: Duration) {
+    let start = PURGES.with_borrow_mut(|purges| {
+        purges.add(Instant::now() + delay, place, delay);
+        !std::mem::replace(&mut purges.running, true)
+    });
+    if start {
+        spawn_local(purge_due(shared.clone(), thread));
+    }
+}
+
+/// The purge task of one thread (`idle_conn_task`).
+async fn purge_due(shared: Arc<Shared>, thread: usize) {
     loop {
-        sleep(delay).await;
-        let mut lists = pool(&shared, place).lists.lock();
-        if !lists.purge(thread) {
-            lists.threads[thread].purging = false;
-            return;
+        let next = PURGES.with_borrow_mut(|purges| {
+            let next = purges.due.keys().next().map(|&(at, _)| at);
+            purges.running = next.is_some();
+            next
+        });
+        let Some(next) = next else { return };
+        sleep_until(next).await;
+        let now = Instant::now();
+        while let Some((place, delay)) = PURGES.with_borrow_mut(|purges| {
+            let first = purges.due.first_entry().filter(|e| e.key().0 <= now)?;
+            Some(first.remove())
+        }) {
+            let mut lists = pool(&shared, place).lists.lock();
+            if lists.purge(thread) {
+                PURGES.with_borrow_mut(|purges| purges.add(now + delay, place, delay));
+            } else {
+                lists.threads[thread].purging = false;
+            }
         }
     }
 }
