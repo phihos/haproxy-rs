@@ -11,7 +11,7 @@
 
 mod keeper;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
@@ -732,9 +732,10 @@ struct Own {
 }
 
 /// The idle connections of a session, which end with it. The streams of a
-/// multiplexed connection share them.
+/// multiplexed connection share them: [`Private::make`] comes before a clone.
+/// Most sessions have none, and the list is made with the first.
 #[derive(Default, Clone)]
-pub struct Private(Rc<RefCell<Owned>>);
+pub struct Private(OnceCell<Rc<RefCell<Owned>>>);
 
 #[derive(Default)]
 pub struct Owned {
@@ -773,33 +774,41 @@ impl Owned {
 
 impl From<Rc<RefCell<Owned>>> for Private {
     fn from(owned: Rc<RefCell<Owned>>) -> Private {
-        Private(owned)
+        Private(OnceCell::from(owned))
     }
 }
 
 impl Private {
+    /// The list, made now if there is none yet.
+    pub fn make(&self) -> &Rc<RefCell<Owned>> {
+        self.0.get_or_init(Rc::default)
+    }
+
     pub fn weak(&self) -> Weak<RefCell<Owned>> {
-        Rc::downgrade(&self.0)
+        Rc::downgrade(self.make())
     }
 
     /// Notes that something has looked at where the client came to.
     pub fn ask_local(&self) {
-        self.0.borrow_mut().local_asked = true;
+        self.make().borrow_mut().local_asked = true;
     }
 
     pub fn local_asked(&self) -> bool {
-        self.0.borrow().local_asked
+        self.0.get().is_some_and(|owned| owned.borrow().local_asked)
     }
 
     /// Keeps a connection with streams on the session's list.
     pub fn own_busy(&self, server: Rc<Server>) {
-        self.0.borrow_mut().busy.push(server);
+        self.make().borrow_mut().busy.push(server);
     }
 
     /// Whether a connection without streams for `place` and `key` stands
     /// before the place `order` on the session's list.
     fn idle_before(&self, place: Place, key: &Key, order: u64) -> bool {
-        let owned = self.0.borrow();
+        let Some(owned) = self.0.get() else {
+            return false;
+        };
+        let owned = owned.borrow();
         let Some(shared) = &owned.shared else {
             return false;
         };
@@ -822,6 +831,7 @@ impl Private {
     pub fn multiplexed(&self, place: Place, key: &Key) -> Option<Rc<Server>> {
         let (order, server) = self
             .0
+            .get()?
             .borrow()
             .busy
             .iter()
@@ -843,7 +853,7 @@ impl Private {
         lease: &mut Lease,
         spare: Option<oneshot::Sender<Claim>>,
     ) -> Option<Listed> {
-        let mut owned = self.0.borrow_mut();
+        let mut owned = self.make().borrow_mut();
         owned.shared = Some(shared.clone());
         owned.prune();
         let server = &shared.states[lease.place.backend].servers[lease.place.server];
@@ -865,7 +875,7 @@ impl Private {
     /// The server of the first connection in `backend` which `usable` accepts
     /// (`prefer-last-server`).
     pub fn server_in(&mut self, backend: usize, usable: impl Fn(usize) -> bool) -> Option<usize> {
-        let mut owned = self.0.borrow_mut();
+        let mut owned = self.0.get()?.borrow_mut();
         owned.prune();
         let busy = owned.busy.iter().filter_map(|s| s.place());
         busy.chain(owned.connections.iter().map(|own| own.place))
@@ -877,7 +887,7 @@ impl Private {
     /// Takes the next name of a connection to `place` for `key` off the list:
     /// what to claim it with, and on which thread.
     fn detach(&self, shared: &Shared, place: Place, key: &Key) -> Option<(Option<Entry>, usize)> {
-        let mut owned = self.0.borrow_mut();
+        let mut owned = self.0.get()?.borrow_mut();
         let mut at = 0;
         while at < owned.connections.len() {
             let own = owned.connections[at];
@@ -909,7 +919,7 @@ impl Private {
 
     /// The session's own connection to `place` for `key` (`session_get_conn`).
     pub async fn take(&mut self, place: Place, key: &Key) -> Option<Taken> {
-        let shared = self.0.borrow().shared.clone()?;
+        let shared = self.0.get()?.borrow().shared.clone()?;
         while let Some((entry, thread)) = self.detach(&shared, place, key) {
             if let Some(entry) = entry
                 && let Some(mut taken) = claim(place, entry, thread).await
@@ -931,7 +941,7 @@ impl Private {
         transport: Transport,
         mut lease: Box<Lease>,
     ) {
-        let mut owned = self.0.borrow_mut();
+        let mut owned = self.make().borrow_mut();
         owned.shared = Some(shared.clone());
         owned.prune();
         let server = &shared.states[lease.place.backend].servers[lease.place.server];

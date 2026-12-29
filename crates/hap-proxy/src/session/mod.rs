@@ -44,9 +44,11 @@ use hap_stick::Event;
 
 pub(crate) mod listed;
 pub(crate) mod recycled;
+mod shares;
 mod wait;
 use listed::{Noted, Stands};
 use recycled::recycled;
+pub use shares::Lazily;
 use wait::Waited;
 
 /// In place of the socket of a session which no listener accepted: that of a
@@ -82,7 +84,7 @@ pub struct Session {
     /// Its place in [`Shared::listeners`].
     pub socket: usize,
     /// `sess` variables.
-    pub vars: Rc<RefCell<Vars>>,
+    pub vars: Lazily<RefCell<Vars>>,
     /// What the `tcp-request connection` and `session` rules track, which the
     /// streams see and count in.
     pub(crate) counters: Rc<stick::Slots>,
@@ -92,7 +94,7 @@ pub struct Session {
     pub private: idle::Private,
     /// A server asked for authentication which ties it to the connection:
     /// the next request goes there too (`SESS_FL_PREFER_LAST`).
-    pub prefer_last: Rc<Cell<bool>>,
+    pub prefer_last: Lazily<Cell<bool>>,
     /// What a PROXY protocol header carried besides the addresses.
     pub tlvs: Vec<Tlv>,
     /// Of a connection with TLS.
@@ -211,6 +213,10 @@ impl Session {
     /// has the accept date and the handshake time, and the one after counts
     /// from now (`h2c_frt_stream_new`).
     pub(crate) fn for_stream(&mut self) -> Session {
+        // What the streams share is there before they are parted.
+        self.vars.make();
+        self.prefer_last.make();
+        self.private.make();
         let mut stream = self.clone();
         let taken = crate::clock::since(self.accepted_at).as_millis() as i64;
         stream.idle = Some(taken - self.handshake);

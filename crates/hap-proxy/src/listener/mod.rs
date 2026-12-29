@@ -27,6 +27,7 @@ use tokio::task::{spawn_local, yield_now};
 use crate::watchdog::{watched, watched_in_place};
 use tokio::time::{Instant, sleep};
 
+use crate::stick;
 use crate::runtime::counters::{LIMITED_BY_RATE, LIMITED_BY_ROOM};
 use crate::runtime::hard_stopped;
 use crate::runtime::{Shared, State, Status, ThreadInfo};
@@ -855,7 +856,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 listener: number,
                 socket: socket.at,
                 vars: Default::default(),
-                counters: Rc::new(shared.tables.slots()),
+                counters: slots(&shared),
                 glitches: Default::default(),
                 private: Default::default(),
                 prefer_last: Default::default(),
@@ -945,6 +946,19 @@ async fn ended(shared: &Shared) {
             return;
         }
         released.await;
+    }
+}
+
+/// The slots of a session. Without tables there are none, and the sessions of a thread share that.
+fn slots(shared: &Shared) -> Rc<stick::Slots> {
+    thread_local! {
+        static NONE: Rc<stick::Slots> = Rc::default();
+    }
+    let slots = shared.tables.slots();
+    if slots.len() == 0 {
+        NONE.with(Rc::clone)
+    } else {
+        Rc::new(slots)
     }
 }
 
