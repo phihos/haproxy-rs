@@ -277,3 +277,4 @@
 {"item": "show-sess-muxes", "refusals": {}, "lesson": "A dump which shows a timer shows a wrong timer: exp= in show fd told that ours waited for timeout client where C had begun timeout http-request."}
 {"item": "stream-memory", "refusals": {}, "lesson": "An async fn holds its arguments twice and each disabled timer in a select! costs 100 bytes: one timer for the earliest of the deadlines, and a plain fn which returns the future."}
 {"item": "h2-frames", "refusals": {}, "lesson": "Measure large bodies too: every figure we kept was of small ones, and hid that a MB over HTTP/2 costs twice what it costs C."}
+{"item": "idle-memory", "refusals": {}, "lesson": "Make what a request needs with its first byte and hand it back with its last: an idle connection then holds none of it, and requests cost the same."}
