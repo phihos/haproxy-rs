@@ -62,6 +62,11 @@ impl Context for Ctx {
         (direction == Direction::Request).then_some(&self.request)
     }
 
+    /// The runtime's transaction has the method once it has seen the head.
+    fn transaction_method(&self) -> Option<Option<&[u8]>> {
+        Some(self.request.request_line().map(|l| l.name.as_slice()))
+    }
+
     fn env_var(&self, name: &[u8]) -> Option<&[u8]> {
         // what the recorder's `global` sets
         (name == b"FOO").then_some(b"set by setenv")

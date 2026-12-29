@@ -29,6 +29,17 @@ impl Context for Ctx {
         }
     }
 
+    /// The runtime's transaction has both once it has seen the heads.
+    fn response_version(&self) -> Option<&[u8]> {
+        let line = self.response.as_ref()?.status_line()?;
+        Some(&line.version)
+    }
+
+    fn transaction_method(&self) -> Option<Option<&[u8]>> {
+        let line = self.request.as_ref().and_then(Message::request_line);
+        Some(line.map(|l| l.name.as_slice()))
+    }
+
     fn buffer(&self, _: Direction) -> Option<Buffer<'_>> {
         self.raw.as_deref().map(|data| Buffer::Raw {
             data,

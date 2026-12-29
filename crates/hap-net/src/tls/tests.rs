@@ -14,7 +14,7 @@ use rustls::{
 use socket2::Socket;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::Transport;
+use crate::{Step, Transport};
 
 const CERTIFICATE: &[u8] = include_bytes!("../../testdata/tls.cert.der");
 const KEY: &[u8] = include_bytes!("../../testdata/tls.key.der");
@@ -130,6 +130,54 @@ fn data_arrives_whole_for_a_slow_reader_and_ends_with_close_notify() {
         transport.write_all(&sent).await.expect("write");
         transport.shutdown().await.expect("shutdown");
         client.join().expect("client");
+    });
+}
+
+#[test]
+fn a_watched_connection_tells_what_it_does_and_when_it_is_let_go() {
+    run(async {
+        let (mut transport, theirs) = pair();
+        let client = client(theirs, |stream| {
+            stream.write_all(b"ping").expect("write");
+            let mut got = Vec::new();
+            stream.read_to_end(&mut got).expect("read");
+            stream.conn.send_close_notify();
+            stream.flush().expect("close_notify");
+        });
+        transport
+            .accept_tls(&mut Default::default(), false, false, |_, _| Ok(server()))
+            .await
+            .expect("handshake");
+        let (tell, told) = std::sync::mpsc::channel();
+        transport.watch_tls(Box::new(move |step| {
+            tell.send(step).expect("told");
+        }));
+        let mut ping = [0; 4];
+        transport.read_exact(&mut ping).await.expect("read");
+        transport.write_all(b"pong").await.expect("write");
+        transport.shutdown().await.expect("shutdown");
+        let mut rest = Vec::new();
+        transport.read_to_end(&mut rest).await.expect("the end");
+        drop(transport);
+        client.join().expect("client");
+        let steps: Vec<Step> = told
+            .into_iter()
+            .filter(|step| !matches!(step, Step::Woken | Step::Empty))
+            .collect();
+        let read = Step::Read {
+            bytes: 4,
+            more: false,
+        };
+        assert_eq!(
+            steps,
+            [
+                read,
+                Step::Written(4),
+                Step::Shutdown,
+                Step::Notified,
+                Step::Closed
+            ]
+        );
     });
 }
 
