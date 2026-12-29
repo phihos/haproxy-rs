@@ -2,9 +2,11 @@
 //! carried where no stream counts it, and that a client takes no more of its response.
 //! A stream pays nothing for it.
 
+use hap_config::proxy::server::ProxyProtocol;
 use hap_net::carried;
 
 use super::*;
+use crate::Owner;
 use view::Kind;
 
 /// `SC_FL_NEED_ROOM`
@@ -43,22 +45,53 @@ impl Described<'_> {
 
     /// What `tcp-request content` has to look at so far.
     fn inspected(&self, view: &mut View) {
-        if let Some(client) = self.client_socket() {
+        if let Some(client) = self.client_socket()
+            && !self.headers().0
+        {
             (view.client.input, view.request.held) = (client.read, client.read);
         }
     }
 
+    /// Whether a protocol header comes ahead of the client's bytes, and one ahead of those sent
+    /// to the server: the sockets count them, the stream does not.
+    fn headers(&self) -> (bool, bool) {
+        let identity = &self.entry.identity;
+        let listener = self.shared.listeners.get(identity.socket);
+        let accepted = listener.is_some_and(|l| match l.owner {
+            Owner::Frontend { proxy, bind } => {
+                let line = &self.shared.proxies[proxy].binds[bind];
+                line.accept_proxy || line.netscaler_cip.is_some()
+            }
+            _ => false,
+        });
+        let sends = ProxyProtocol::V1 | ProxyProtocol::V2;
+        let server = self.backend().zip(self.doing.server);
+        let sent = server.is_some_and(|(proxy, server)| {
+            let settings = &self.shared.proxies[proxy].servers[server].settings;
+            settings.proxy_protocol.intersects(sends)
+        });
+        (accepted, sent)
+    }
+
     fn tunnel(&self, view: &mut View) {
+        let Some(client) = self.client_socket() else {
+            return;
+        };
         let server = self.doing.server_fd.filter(|_| !self.doing.server_tls);
-        if let Some(client) = self.client_socket() {
-            (view.client.input, view.client.output) = (client.read, client.written);
-            (view.server.input, view.server.output) = (client.written, client.read);
-        }
+        let server = server.map(|fd| carried(fd, true));
+        let (accepted, sent) = self.headers();
+        // What has been passed on tells how much has been read, where the socket cannot.
+        let read = match accepted {
+            false => client.read,
+            true => server.filter(|_| !sent).map_or(0, |server| server.written),
+        };
+        let passed = server.filter(|_| !sent).map_or(read, |server| server.written);
+        let answered = server.map_or(client.written, |server| server.read);
+        (view.client.input, view.client.output) = (read, client.written);
+        (view.server.input, view.server.output) = (answered, passed);
+        // A direction which has carried nothing shows no event and nothing written.
         if let Some(server) = server {
-            let server = carried(server, true);
-            (view.server.input, view.server.output) = (server.read, server.written);
-            // A direction which has carried nothing shows no event and nothing written.
-            if view.client.input == 0 && !self.entry.identity.front.tls {
+            if read == 0 {
                 view.request.flags = 0x0080_8000;
             }
             if server.read == 0 {
