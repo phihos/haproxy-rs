@@ -883,6 +883,7 @@ impl Drop for Handle {
             let kept = conn.attached == 0
                 && conn.pending() == 0
                 && !conn.done_for()
+                && conn.phase < Phase::Error
                 && conn.ping.interval.is_none()
                 && conn
                     .server
