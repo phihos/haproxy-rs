@@ -181,9 +181,12 @@ def run(binary, case):
             except (OSError, IndexError) as e: events.append((99, "STAT fail %r" % e))
     finally:
         stop.append(1)
+        # What the server sees from now on is the proxy being killed, which its thread may or may not have noted
+        # by the time the events are put together.
+        killed = time.monotonic() - t0[0]
         if (proc.poll() or 0) < 0: events.append((99, "CRASHED %d" % proc.returncode))
         proc.kill(); proc.wait(); server.s.close(); os.unlink(f.name)
-    events += [(t, "SERVER " + w) for t, w in server.events]
+    events += [(t, "SERVER " + w) for t, w in server.events if t < killed]
     events.sort(key=lambda e: e[0])
     return ["%4.1f %s" % (min(99.0, round(t * 2) / 2), w) for t, w in events]
 
