@@ -18,4 +18,8 @@ From the running-proxy sample (seed 40720): `handshakes.py`, seed 40720000, case
 times in C and `-1/-1/-1/-1/-1` in ours. Find out first which of C's times differ from -1 and when (C may hang on what arrived in one piece).
 From h2-cost: the task of an idle HTTP/2 server connection is polled once more than C's when its only stream leaves (h2/backend/handle.rs, `Drop`), as it owns its deadline; C arms its timer in place. An h2up request: 70.3k instructions, C 43.5k,
 of which the task (`h2/backend/task.rs` run) 3.7k.
+From handshake-order (hap-net tls.rs, tls/turn.rs):
+- Early data: what follows the first flight takes no turn among the handshakes (`exchange_rest`); C keeps the whole handshake in the heavy queue (ssl_sock.c 7539-7543). Our client with 0-RTT verifies the server's certificate there.
+- C looks at the flags of the connection before each step (ssl_sock.c 6688), ours only at SO_ERROR: do the same for one which was shut down while it waited; a half-close which comes with the ClientHello to an idle proxy gets its answer in both.
+- Requests beside TLS handshakes to servers were not timed (`beside.py` of compare-tls-handshakes has only the client's side).
 """
