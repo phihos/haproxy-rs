@@ -280,3 +280,4 @@
 {"item": "idle-memory", "refusals": {}, "lesson": "Make what a request needs with its first byte and hand it back with its last: an idle connection then holds none of it, and requests cost the same."}
 {"item": "request-memory", "refusals": {}, "lesson": "Most of a large future is places kept for locals which live across two waits or are borrowed and moved later: end their scope, move in place of borrowing."}
 {"item": "h2-bulk", "refusals": {}, "lesson": "Count system calls and page faults per MB before copies: a buffer given back to the kernel and faulted in again cost more than copying it."}
+{"item": "spread-embryonic", "refusals": {}, "lesson": "C draws the end of a waiting connection anew at each look at its timer: compare what each kind of waiting connection gets, not only the ones which are idle after a request."}

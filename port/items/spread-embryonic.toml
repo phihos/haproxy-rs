@@ -1,5 +1,5 @@
 title = "Memory of an idle connection, second part, and soft stop with close-spread-time: connections which have sent nothing or half a head"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["idle-memory"]
 touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/listener/", "crates/hap-net/src/"]
