@@ -39,4 +39,5 @@ p. The size of decompressed chunks towards HTTP/2 servers was not compared.
 From a sample of 29 December: `timeouts.py` seed 71556000 case r003 differs in four of five runs, on builds before and after cold-code: a request given up at 4 s (`400 0/0/0/-1/4001 cH--`), the client has 291 bytes from C, 278 from ours.
 From request-futures (server_kept.py): `http-request lua.ab` (act.ABORT): C leaves the server connection open and unused, ours shuts it (transfer/forward.rs, the abandoned branch). `http-response lua.ab` with a `proto h2` server: C sends the client nothing, ours the 200. h2frames.py cases_h2_random.py SEED=62626000 case r013: the request body is cut into other chunks.
 QUIC clients: the end of the connection after `retry-on empty-response`, and server connections kept after a response rule, were not compared.
+`timeouts.py` seed 88123000 case r002, every time, is of the same kind: a response cut by `timeout server` at 8.3 s, the client has 77 bytes from C, 79 from ours. Start with it, it is short.
 """
