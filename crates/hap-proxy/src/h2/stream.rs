@@ -531,6 +531,13 @@ impl Request for H2Request<'_> {
             .is_some_and(|s| s.overtaken || s.gone && s.rx.length > self.room)
     }
 
+    fn nothing_waits(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams
+            .get(&self.sid)
+            .is_none_or(|stream| stream.rx.data.is_empty())
+    }
+
     fn early(&self) -> usize {
         let conn = self.link.borrow();
         match conn.streams.get(&self.sid) {

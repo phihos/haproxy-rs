@@ -110,6 +110,12 @@ pub trait Request {
     /// `sent` is set once there is something of it.
     async fn gone(&mut self, sent: Option<&Cell<bool>>);
 
+    /// Whether nothing of the body waits, so that what comes is written apart
+    /// from the head also by the reference.
+    fn nothing_waits(&self) -> bool {
+        false
+    }
+
     /// Whether the client has given up with more of its body queued than the
     /// stream could take, which to C leaves the request unfinished.
     fn overtaken(&self) -> bool {

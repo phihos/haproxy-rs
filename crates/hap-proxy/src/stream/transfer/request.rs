@@ -370,6 +370,9 @@ async fn forward_body(
     mut first_chunk: bool,
 ) -> Result<(), UploadError> {
     let mut out = Vec::new();
+    // What has come with the head of a multiplexed client goes out with it in the reference,
+    // which does not hold that back.
+    let mut with_head = first_chunk && !client.nothing_waits();
     // Of the body of an HTTP/1 client (C: h1_fastfwd).
     let mut forwarding = {
         let server = match &*server {
@@ -445,10 +448,7 @@ async fn forward_body(
                 let body = given.as_mut().unwrap_or(&mut message);
                 // Whether these bytes came after the response was through. What
                 // came with the head goes out with it in the reference.
-                // What came with the head of a multiplexed client goes out with it in the
-                // reference, which does not hold that back.
-                let with_head = std::mem::take(&mut first_chunk);
-                let through = !with_head && progress.response_done.get();
+                let through = !std::mem::take(&mut first_chunk) && progress.response_done.get();
                 match &mut *server {
                     Sink::H1 {
                         server,
@@ -471,8 +471,9 @@ async fn forward_body(
                         }
                         // Part of an unfinished request is not sent off by itself
                         // (C: h1_snd_buf, H1C_F_CO_MSG_MORE).
-                        let wait =
-                            !with_head && !progress.no_delay.get() && writer.expects_more(exchange);
+                        let wait = !std::mem::take(&mut with_head)
+                            && !progress.no_delay.get()
+                            && writer.expects_more(exchange);
                         corked.store(wait, Ordering::Relaxed);
                         // What could be written before a fault still goes out.
                         let sent = forward_to(server, &out, progress, server_reads).await;
