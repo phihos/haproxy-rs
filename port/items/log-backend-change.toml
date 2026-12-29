@@ -1,0 +1,14 @@
+title = "A log backend's server right after a server has changed"
+status = "ready"
+priority = 9
+depends_on = ["log-cost"]
+touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/ring/"]
+subsystems = []
+upstream = ["src/log.c: process_send_log_backend(), _process_send_log_final(), __do_send_log_backend()", "src/lb_map.c: map_get_server_hash(), recalc_server_map()", "src/server.c: srv_update_status()"]
+vtc = []
+details = """
+`log_backend.py REF OURS 71931100 0 udp` (compare-logs), seed 71931102: `balance log-hash 'field(-1," ")'` with two servers, and now and then a CLI command between two messages (weight, state, health, address). The message of step 25 (`12 ccc /x`) reached s1 with C and s0 with ours, or as it should; with the build before log-cost too: 3 of 5 runs as sample_runtime.py runs it (`--seed 71931 --cases 12 --areas logs`), 0 of 6 run directly side by side. Without commands both choose the same server each time.
+1. Print the commands before the message, and find what decides: is the map made anew only after the CLI has answered, or does a check, a clock or slowstart change it? Run it with load beside it, 50 times, and C against C as often.
+2. Mend it, and look for the same in the other choices of a log backend (roundrobin, sticky, random) and with tcp and ring servers: log_backend.py, 200 seeds, both transports, with load.
+3. Does the same hold for `mode http` and `mode tcp` backends (`set weight`, `disable server`, then a request at once)? Say so; if they differ too, name the place.
+"""
