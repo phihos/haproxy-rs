@@ -309,7 +309,8 @@ pub(super) async fn send_request(
                     } => {
                         out.clear();
                         let torn = filtered.is_some_and(|f| f.torn(Direction::Request));
-                        if torn {
+                        // C sends nothing of a write which fails before it has taken anything.
+                        if torn && !body.is_empty() {
                             // The room holds it: it is empty.
                             let _ = body.push(crate::filters::torn_trailers());
                         }

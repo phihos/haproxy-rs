@@ -961,7 +961,8 @@ pub(super) async fn receive_response<'r>(
                 let message = filtered.as_mut().unwrap_or(&mut stream.response);
                 let torn = !client.multiplexed()
                     && data_filters.is_some_and(|f| f.torn(Direction::Response));
-                if torn {
+                // C sends nothing of a write which fails before it has taken anything.
+                if torn && !message.is_empty() {
                     let _ = message.push(crate::filters::torn_trailers());
                 }
                 if data_filters.is_none() || !message.is_empty() || message.eom() {
