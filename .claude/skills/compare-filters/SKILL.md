@@ -33,6 +33,9 @@ filter's argument to a copy of `probe.lua`.
 
 ## When C calls them
 
+`rest.py BINARY bwlim|comp|spoe` sends clients which leave at every point through the built-in filters and prints
+what is left at rest (streams, descriptors, VmRSS); run it on both.
+
 `random_filters.py REF OURS SEED --show N` prints one case of the random comparison. To see why a number of calls
 differs, run the reference on the case's configuration with `-dt stream:developer,filter:developer` (also
 `h1:developer`): between two `process_stream(): entering` lines is one wake, `flt_*` lines are the analysers.
