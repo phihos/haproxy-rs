@@ -1,5 +1,5 @@
 title = "One plain state for both directions of a request: 13.3 kB to below 9, and the rest of the CPU at saturation"
-status = "active"
+status = "done"
 priority = 4
 depends_on = ["active-state", "filters-counts"]
 touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/stream/turns.rs", "crates/hap-proxy/src/session/mod.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/server/"]
