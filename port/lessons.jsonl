@@ -266,3 +266,4 @@
 {"item": "kept-request-cpu", "refusals": {}, "lesson": "Rank the cost by function against C before planning: the parser and writer named in the item were already at C's level."}
 {"item": "term-events-rest", "refusals": {}, "lesson": "Write down for each kind of end which events C notes, then note them where they happen: tables of cases with exact values found what random ends had not."}
 {"item": "active-state", "refusals": {}, "lesson": "A future is as large as its largest branch: list the sizes of the branches before boxing one, and weigh every state, not only the common one."}
+{"item": "filters-counts", "refusals": {"cargo test failed": 1}, "lesson": "Measure the reference under the reviewer's own case before aiming at a target: what looked like a fault of ours was what C does by default, in another amount."}
