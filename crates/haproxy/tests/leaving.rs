@@ -1,5 +1,5 @@
-//! A filtered request whose client closes its side behind the body is read,
-//! passed on and ended as one whose client stays. One whose client's connection
+//! With `no option abortonclose` a filtered request whose client closes its side
+//! behind the body is read, passed on and ended as one whose client stays. One whose client's connection
 //! is reset ends.
 #![allow(clippy::unwrap_used)]
 
@@ -60,7 +60,8 @@ fn upload(server: &TcpListener) -> (Proxy, TcpStream, TcpStream) {
     std::fs::write(&script, FILTER).unwrap();
     let text = format!(
         "global\n lua-load {}\ndefaults\n mode http\n timeout client 20s\n timeout server 20s\n \
-         timeout connect 20s\nlisten l\n bind 127.0.0.1:{port}\n filter lua.slow\n \
+         timeout connect 20s\n \
+         no option abortonclose\nlisten l\n bind 127.0.0.1:{port}\n filter lua.slow\n \
          server s 127.0.0.1:{to}\n",
         script.display()
     );

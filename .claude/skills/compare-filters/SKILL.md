@@ -64,7 +64,9 @@ log `msg:input()`, `msg:output()` and `msg:eom()`: split after each byte of the 
 windows need the head's blocks in front at the first call (bodies of 16,000 bytes and more).
 
 A client which half-closes: C learns of it only once it has read what was sent before, however slowly the filters pass
-it on (`crates/haproxy/tests/leaving.rs`). Do not look for a hang-up ahead of unread data.
+it on. Do not look for a hang-up ahead of unread data. With the default `abortonclose` C then ends the request at the
+read which finds the end (`CH--`, 400), with filters in the way long before the body has moved: a test which wants all
+of it passed on says `no option abortonclose` (`crates/haproxy/tests/leaving.rs`), else it fails under load.
 
 ## What does not come to rest
 
