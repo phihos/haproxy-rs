@@ -29,6 +29,7 @@ use super::sink::Sinks;
 use crate::ring::{Reader, Took};
 use crate::runtime::{Shared, State};
 use crate::server::millis;
+use crate::server::shutdown::Kill;
 use crate::server::state::ServerState;
 use crate::stream::registry::{Internal, Listing, Role};
 
@@ -280,17 +281,16 @@ async fn serve(shared: &Shared, peer: &Peer, mut reader: Reader) {
         if let Some(transport) = opened {
             let _counted = peer.of.map(|of| Connected::count(shared, of));
             listed.entry.doing.lock().server_fd = Some(transport.as_raw_fd());
-            tokio::select! {
-                () = send(
-                    shared,
-                    peer,
-                    transport,
-                    &mut reader,
-                    &mut processed,
-                    &mut state,
-                ) => {}
-                _ = listed.entry.kill.told() => {}
-            }
+            send(
+                shared,
+                peer,
+                transport,
+                &mut reader,
+                &mut processed,
+                &mut state,
+                &listed.entry.kill,
+            )
+            .await;
         }
         drop(listed);
         crate::trace::session::closed(shared, traced);
@@ -475,7 +475,10 @@ async fn send(
     reader: &mut Reader,
     processed: &mut u64,
     state: &mut watch::Receiver<State>,
+    kill: &Kill,
 ) {
+    let told = kill.told();
+    tokio::pin!(told);
     // Reset rather than closed if it ends for what the server did not take.
     transport.set_linger_risk(false);
     let room = shared.global.tune.bufsize as usize;
@@ -548,6 +551,12 @@ async fn send(
                 _ => return,
             },
             () = added, if out.is_empty() && !closing => {}
+            // C resets the connection of a stream which is shut down.
+            _ = &mut told => {
+                let mut transport = from.unsplit(to);
+                transport.set_linger_risk(true);
+                return;
+            }
             () = stopping(state), if !closing => closing = true,
             () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                 let mut transport = from.unsplit(to);
