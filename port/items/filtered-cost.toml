@@ -1,0 +1,17 @@
+title = "What a Lua filter costs a request: 1.7 times C for a 60 kB upload; a second agent connection of SPOE"
+status = "ready"
+priority = 6
+depends_on = ["filters-counts"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/lua/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/fcgi/", "crates/hap-lua/"]
+subsystems = []
+upstream = ["src/hlua.c: hlua_filter_http_payload(), hlua_ctx_resume()", "src/filters.c", "src/flt_spoe.c", "src/mux_spop.c", "src/htx.c: htx_add_data()"]
+vtc = []
+details = """
+Left by filters-counts. Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure.
+1. A filtered POST of 60 kB through a Lua filter which passes all on (release, one kept connection): C 95 us at the median, ours 159 to 173. Rank ours against C's by function first (`icount.py` with a filter in the configuration), then cut the largest. Do the same for a kept GET with a filter on both sides, `filter spoe` with an agent which answers at once,
+   compression, `bwlim` and `http-request lua`, and give the table of ours against C's.
+2. `agents/a connect=2` in 5 of 6 runs of compare-spoe's `drive.py BINARY noread`, C in 1 of 8: spop/conn.rs, `find`. Which connection does C choose while the one it has does not read?
+3. `random_filters.py --one`: forward rounds of a Lua counter (51234000/15, 62626100/45, 62626200/45, 77100003/45): C calls the filter more or less often than ours; find the wake those rounds come from (sc_strm.h `sc_sync_send`), copy it if it costs a request without filters nothing.
+4. The hole of a removed header in a buffer which filters hold (62626200/51 and 84300/72: 15357 bytes in C, 15365 ours; 424242/62, 20262028/40, 77100003/261): C keeps 8 bytes of the block and `htx_add_data` clamps before it defrags. The room is worked out in stream/transfer/request.rs and response.rs (`room()`), request-state's files: propose the lines.
+5. FastCGI: 71557000/45, 67, 76 and 91177003/112: the client's chunks split 10 bytes later from byte 318871 on. STDIN with a filter: one record of 6 where C has two of 3.
+"""
