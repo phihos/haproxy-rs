@@ -65,3 +65,11 @@ for name, steps in EVENTS.items():
     CASES.append(c(name + " waiting", GET, 0.2, *steps))
     CASES.append(c(name + " answering", GET, 0.3, *steps, serve=[REQ, PART, 0.8, b"defghi"]))
     CASES.append(c(name + " upload", P + data(1, b"a"), 0.2, *steps))
+
+# Timeouts and a client which does not take what it is sent.
+for name, end in (("", []), (" then close", ["CLOSE"]), (" then reset", ["RESET"]), (" then rst", [rst(1)])):
+    CASES.append(c("window zero" + name, settings((4, 0)), GET, 1.3, *end, serve=[REQ, RESP]))
+    CASES.append(c("window small" + name, settings((4, 100)), GET, 1.3, *end, serve=[REQ, BIG]))
+    CASES.append(c("slow server" + name, GET, 2.3, *end, serve=[REQ, 3.0]))
+    CASES.append(c("stalled upload" + name, P + data(1, b"a"), 2.3, *end, serve=[REQ, 3.0]))
+    CASES.append(c("stalled response" + name, GET, 2.6, *end, serve=[REQ, PART, 3.0]))
