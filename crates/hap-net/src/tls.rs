@@ -929,6 +929,14 @@ pub(crate) async fn accept<C: Into<Choice>>(
                 hello: false,
             })?;
             turn::turn().await;
+            // A connection which is reset by now gets nothing computed: what
+            // had arrived could still be read.
+            if let Ok(Some(error)) = socket.take_error() {
+                return Err(HandshakeError::Io {
+                    error,
+                    hello: false,
+                });
+            }
             let received = &mut transcript.received;
             let read = guard.try_io(|io| {
                 acceptor.read_tls(&mut Recorded {
