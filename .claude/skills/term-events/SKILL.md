@@ -54,6 +54,8 @@ running) with `-dt h1:state:advanced -dt stream:state:advanced`.
 
 A tunnel over HTTP which a timeout had a part in records what each side did in order (`Steps` of `stream/ends.rs`,
 pushed by `stream/tunnel.rs`), with the shutdowns of HTTP/1 sockets noted as they are made. Cases:
-`cases_h2b_tunnel_end.py`, `cases_tunnel_client_silent.py` (with `LOG=1` and a `log-format` with `te=`). The
+`cases_h2b_tunnel_end.py`, `cases_tunnel_client_silent.py` (with `LOG=1` and a `log-format` with `te=`). A server
+which stops reading (an HTTP/2 window left shut, or 30 MB to an HTTP/1 server which sleeps) is a case of its own:
+the client is not read then, and only the time for a write to the server runs (`sD`). The
 `sends` cases of the former differ between two runs of the reference too: data and the client's end in one frame
 or two, `fB` or `f2`.

@@ -58,6 +58,8 @@ pub(crate) enum Step {
     ServerSilent,
     /// Both at once.
     Silent,
+    /// The server took no more for its time.
+    Stalled,
 }
 
 /// The [`Step`]s of a tunnel; each happens once.
@@ -73,11 +75,19 @@ impl Steps {
         }
     }
 
+    /// The server's connection still has something to send, so it has not
+    /// been shut.
+    fn stalled(self) -> bool {
+        self.0.contains(&Some(Step::Stalled))
+    }
+
     fn silence(self) -> bool {
-        self.0
-            .iter()
-            .flatten()
-            .any(|s| matches!(s, Step::ClientSilent | Step::ServerSilent | Step::Silent))
+        self.0.iter().flatten().any(|s| {
+            matches!(
+                s,
+                Step::ClientSilent | Step::ServerSilent | Step::Silent | Step::Stalled
+            )
+        })
     }
 }
 
@@ -130,6 +140,11 @@ fn timed_out_ends(ends: &mut Ends, http1: bool) {
             }
             Step::ServerSilent => {
                 stream.report(Place::Stream, true, event::TIMEOUT);
+                shut!(false, client_shut, client_endpoint, client_mux);
+            }
+            Step::Stalled => {
+                stream.report(Place::Stream, true, event::TIMEOUT);
+                shut!(true, server_shut, server_endpoint, server_mux);
                 shut!(false, client_shut, client_endpoint, client_mux);
             }
             Step::Silent => {
@@ -675,7 +690,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         probe.report_close(false);
     }
     let kills = if timed_out {
-        connected && !shared && !server_socket.has(event::SHUTW)
+        connected && !shared && !server_socket.has(event::SHUTW) && !ends.steps.stalled()
     } else if outline.tcp || outline.upgraded.is_some() {
         connected && !shared
     } else {

@@ -78,6 +78,10 @@ struct Activity {
     client_silent: Cell<bool>,
     /// Told so.
     cut: Notify,
+    /// The server takes no more of the client's bytes: the client is not
+    /// read, so only the time for a write to the server runs.
+    stalled: Cell<bool>,
+    write_limit: Option<Duration>,
     /// For `term_events`, with the sockets whose shutdowns are noted as they
     /// are made: those of HTTP/1, and only the client's makes steps.
     steps: Cell<Steps>,
@@ -100,6 +104,8 @@ impl Activity {
             server_silent: Cell::new(false),
             client_silent: Cell::new(false),
             cut: Notify::new(),
+            stalled: Cell::new(false),
+            write_limit: None,
             steps: Cell::default(),
             client_socket: None,
             server_socket: None,
@@ -110,6 +116,24 @@ impl Activity {
         let mut steps = self.steps.get();
         steps.push(step);
         self.steps.set(steps);
+    }
+
+    /// Sends to the server, noting while that has to wait.
+    async fn written<T>(&self, write: impl Future<Output = T>) -> T {
+        let mut write = std::pin::pin!(write);
+        tokio::select! {
+            biased;
+            done = &mut write => return done,
+            () = std::future::ready(()) => {}
+        }
+        self.touch();
+        self.stalled.set(true);
+        self.changed.notify_one();
+        let done = write.await;
+        self.stalled.set(false);
+        self.touch();
+        self.changed.notify_one();
+        done
     }
 
     /// The client is about to be told that there is no more. Its own end,
@@ -142,8 +166,17 @@ impl Activity {
             let Some(limit) = self.server_limit else {
                 return std::future::pending().await;
             };
-            while self.last.get() + limit > Instant::now() {
-                sleep_until(self.last.get() + limit).await;
+            loop {
+                let now = Instant::now();
+                // While a write waits, only its own time runs.
+                let until = match self.stalled.get() {
+                    true => now + limit,
+                    false => self.last.get() + limit,
+                };
+                if until <= now {
+                    break;
+                }
+                sleep_until(until).await;
             }
         };
         tokio::select! {
@@ -180,7 +213,9 @@ impl Activity {
     ) -> Broken {
         loop {
             // Once the client has closed it is the server which is waited for.
-            let tunnel = if self.client_closed.get() {
+            let tunnel = if self.stalled.get() {
+                self.write_limit
+            } else if self.client_closed.get() {
                 half_closed
             } else {
                 open
@@ -323,7 +358,7 @@ async fn up(
             let room = tokio::select! {
                 biased;
                 () = activity.cut.notified() => break,
-                room = stream.reserve(u64::MAX, None) => room,
+                room = activity.written(stream.reserve(u64::MAX, None)) => room,
             };
             if let Some(room) = room.map_err(|_| Broken::Server)? {
                 client.receive_for(room);
@@ -367,8 +402,8 @@ async fn up(
             let n = log::payload(&message);
             if n != 0 {
                 bytes.set(bytes.get() + n);
-                stream
-                    .send_body(&mut message, false, 0, None)
+                activity
+                    .written(stream.send_body(&mut message, false, 0, None))
                     .await
                     .map_err(|_| Broken::Server)?;
                 activity.touch();
@@ -379,7 +414,7 @@ async fn up(
         while let Some(block) = message.pop_front() {
             if let Block::Tunnel(data) = block {
                 bytes.set(bytes.get() + data.len() as u64);
-                server.send(shared, data).await?;
+                activity.written(server.send(shared, data)).await?;
                 activity.touch();
                 // Only HTTP/1 passes its socket's bytes on so.
                 framing = !activity.client_multiplexed;
@@ -667,6 +702,7 @@ pub(super) async fn run(
     let client_multiplexed = client_response.multiplexed();
     let mut activity = Activity::new();
     activity.server_limit = server_first;
+    activity.write_limit = half_closed;
     activity.client_multiplexed = client_response.multiplexed();
     if !client_response.multiplexed() {
         activity.client_socket = counted.stream.session.probe.clone();
@@ -785,6 +821,7 @@ pub(super) async fn run(
                 loop {
                     let idle = activity.expired(limit, half_closed, fin).await;
                     if !client_alone
+                        || activity.stalled.get()
                         || activity.client_closed.get()
                         || activity.server_closed.get()
                     {
@@ -808,7 +845,10 @@ pub(super) async fn run(
     })
     .await;
     drop(counted);
-    if ended == Err(Broken::Idle) && !activity.server_silent.get() {
+    let stalled = ended == Err(Broken::Idle) && activity.stalled.get();
+    if stalled {
+        activity.step(Step::Stalled);
+    } else if ended == Err(Broken::Idle) && !activity.server_silent.get() {
         activity.step(
             if activity.client_silent.get() || activity.client_closed.get() {
                 Step::ServerSilent
@@ -837,6 +877,7 @@ pub(super) async fn run(
     match ended {
         // The client ran out first, whatever ended the rest.
         _ if activity.client_silent.get() => stream.end(b"cD"),
+        _ if stalled => stream.end(b"sD"),
         Ok(()) | Err(Broken::Idle) if activity.server_silent.get() => stream.end(b"sD"),
         Ok(()) => {}
         Err(Broken::Client) => stream.end(b"CD"),
