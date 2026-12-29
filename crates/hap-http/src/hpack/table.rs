@@ -121,15 +121,27 @@ impl Table {
     /// table empties it and is not stored.
     pub fn insert(&mut self, name: &[u8], value: &[u8]) {
         let len = name.len() + value.len();
+        // In a full table of headers which repeat, the entry which leaves is
+        // as long as the one which comes: its memory is used again.
+        let mut left = None;
         while !self.fits(len) {
             let Some((data, _)) = self.entries.pop_back() else {
                 return;
             };
             self.bytes -= data.len();
+            left = Some(data);
         }
         self.bytes += len;
-        self.entries
-            .push_front(([name, value].concat().into_boxed_slice(), name.len()));
+        let data = match left.filter(|left| left.len() == len) {
+            Some(mut data) => {
+                let (head, tail) = data.split_at_mut(name.len());
+                head.copy_from_slice(name);
+                tail.copy_from_slice(value);
+                data
+            }
+            None => [name, value].concat().into_boxed_slice(),
+        };
+        self.entries.push_front((data, name.len()));
     }
 }
 

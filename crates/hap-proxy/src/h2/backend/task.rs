@@ -56,9 +56,13 @@ impl AsyncWrite for Writer {
 
 /// Writes what is queued now, in the call of the stream which queued it
 /// (`h2_snd_buf` has `h2_send` do so), where the task has nothing of it in
-/// hand and nothing else to do first. True if the task has nothing to be told.
+/// hand and nothing else to do first. Only for a stream which has the
+/// connection to itself: with more of them the task takes what they queue in
+/// one write, where C writes for each. True if the task has nothing to be
+/// told.
 pub(super) fn write_at_once(server: &Server, conn: &mut Conn) -> bool {
-    if conn.writing != 0
+    if conn.attached != 1
+        || conn.writing != 0
         || conn.held_up
         || conn.err_pending
         || conn.broken
