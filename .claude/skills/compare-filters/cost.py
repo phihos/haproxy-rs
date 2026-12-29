@@ -2,9 +2,10 @@
 """What a filter costs a request: one kept connection through a proxy with one thread.
   quiet.sh python3 -B cost.py time ROUNDS NAME=BINARY... [-- CASE...]    CPU us of the proxy and median us, a request
   python3 -B cost.py ir NAME=BINARY... [-- CASE...]                      instructions a request (callgrind)
+  python3 -B cost.py strace NAME=BINARY... [-- CASE...]                  system calls a request
   python3 -B cost.py dump BINARY CASE OUT [N]                            keeps the dump for `icount.py sum OUT N`
 Cases are `<filter>-<get|post>`; post is 60 kB of request body. Default: all of CASES."""
-import glob, os, random, re, shutil, socket, subprocess, sys, tempfile, time, statistics, resource
+import glob, os, random, re, shutil, signal, socket, subprocess, sys, tempfile, time, statistics, resource
 from concurrent.futures import ThreadPoolExecutor
 resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -121,6 +122,16 @@ def run(tools, binary, case, mode, out=None, n=None):
                 shutil.move(f, out)
             return total // n
         load(2000)
+        if mode == "strace":
+            n = n or 1000
+            st = subprocess.Popen(["strace", "-f", "-c", "-p", str(p.pid), "-o", d + "/st"], stderr=subprocess.DEVNULL)
+            time.sleep(0.5)
+            load(n)
+            st.send_signal(signal.SIGINT)
+            st.wait()
+            rows = [line.split() for line in open(d + "/st")]
+            return " ".join("%s=%.1f" % (x[-1], int(x[3]) / n) for x in rows
+                            if len(x) >= 5 and x[3].isdigit() and (int(x[3]) >= n // 2 or x[-1] == "total"))
         before = cpu_us(p)
         n = n or 20000
         median = load(n)
@@ -147,6 +158,11 @@ def main():
             binary, case, out = args[:3]
             n = int(args[3]) if len(args) > 3 else 1000
             print(case, run(tools, binary, case, "ir", out, n), "instr/req")
+        elif mode == "strace":
+            for c in cases:
+                for a in args:
+                    name, binary = a.split("=", 1)
+                    print("%-12s %-6s" % (c, name), run(tools, binary, c, "strace"))
         elif mode == "ir":
             bins = dict(a.split("=", 1) for a in args)
             with ThreadPoolExecutor(3) as pool:

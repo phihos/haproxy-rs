@@ -266,7 +266,7 @@ impl Chain {
         self.tell(&all, event);
     }
 
-    fn analyser_order(&self, bit: u32) -> Vec<usize> {
+    fn analyser_order(&self, bit: u32) -> Rc<[usize]> {
         self.order(match ana::side_of(bit) {
             0 => Direction::Request,
             _ => Direction::Response,
@@ -886,7 +886,7 @@ impl Chain {
             out.set_eom();
         }
         if complete && !already {
-            for &at in &list {
+            for &at in list.iter() {
                 if let Some(filter) = self.filter(at) {
                     filter.borrow_mut().ended(direction);
                 }

@@ -1,7 +1,7 @@
 //! What the operating system knows about this process, its limits and its
 //! forks. The only place in the binary that may need `unsafe`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::ffi::{CStr, OsStr};
 use std::fs::File;
@@ -747,9 +747,23 @@ fn clock_nanos(clock: libc::clockid_t) -> u128 {
     time.tv_sec as u128 * 1_000_000_000 + time.tv_nsec as u128
 }
 
-/// The CPU time of the calling thread in milliseconds.
+/// The CPU time of the calling thread in milliseconds, asked for only when the coarse monotonic
+/// clock has ticked since the last time, as `now_cpu_time_fast` does: reading it is a system call,
+/// which a script's callbacks would make twice each.
+// C: clock.c: now_cpu_time_fast
 pub fn thread_cpu_ms() -> u64 {
-    (clock_nanos(libc::CLOCK_THREAD_CPUTIME_ID) / 1_000_000) as u64
+    thread_local! {
+        /// The tick of the last look and what it gave.
+        static LAST: Cell<(u128, u64)> = const { Cell::new((0, 0)) };
+    }
+    let tick = clock_nanos(libc::CLOCK_MONOTONIC_COARSE);
+    let (at, cpu) = LAST.get();
+    if at == tick {
+        return cpu;
+    }
+    let cpu = (clock_nanos(libc::CLOCK_THREAD_CPUTIME_ID) / 1_000_000) as u64;
+    LAST.set((tick, cpu));
+    cpu
 }
 
 /// The CPU time of the process, as `clock()` counts it.
