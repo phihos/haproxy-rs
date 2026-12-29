@@ -13,5 +13,6 @@ Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure. An active 
 3. `server/mod.rs` `open` and `server/connect`: about 2000, of it the attempt 750, and a list of 384.
 4. `Session` 328: `accepted`, `idle`, `tlvs`, `client_fd`/`client_socket`, `listener`/`socket` 56 to 80 bytes; `h1/reader.rs` `capacity`, `most`, `taken`, `held` as u32.
 If the account shows that only another shape of the exchange (state in one struct, polled by hand) comes near C, say what it would take and gain, build the smallest part which proves it, and stop there.
+5. Left by log-cost, in stream/: the request line is copied for `show sess` with every logged request (`doing.uri.clone_from` in stream/mod.rs, stream/count.rs), where C reads it in place; `Stream::names()` (stream/context.rs) makes all four names at each call, three times a httplog line, about 400 instructions.
 Requests get no dearer: icount.py keep, h2, h2up; saturate.py at 40 and 400, p99 too.
 """
