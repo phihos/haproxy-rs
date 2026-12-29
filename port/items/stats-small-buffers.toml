@@ -1,5 +1,5 @@
 title = "CLI and statistics page: small buffers, show fd of the master, tasks"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["show-fd-rest", "trace-services-last"]
 touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/services/stats/", "crates/haproxy/src/master/", "crates/hap-proxy/src/httpclient/"]
