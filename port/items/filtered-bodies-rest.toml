@@ -1,0 +1,16 @@
+title = "Bodies through filters, second part: bwlim on a POST at 1.4 times C, compression at 1.17, one more round of calls"
+status = "ready"
+priority = 8
+depends_on = ["filtered-bodies", "stream-memory"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/fcgi/", "crates/hap-core/src/slz/", "crates/hap-http/src/message/"]
+subsystems = []
+upstream = ["src/flt_bwlim.c", "src/slz.c", "src/stconn.c: sc_conn_io_cb()", "src/stream.c: process_stream()", "src/mux_fcgi.c"]
+vtc = []
+details = """
+Left by filtered-bodies (instructions over a request without filters, `cost.py ir`): bwlim on a GET 17.5k, C 6k; on a POST of 60 kB 53k, C 27k; compression of a GET 279k, C 238k in all.
+1. POST: `Chain::payload` 4.8k in about 10 calls, `data_filters` 2k, `take_body` with `Store::remove` 1.5k, the box of `forward_body` 1.4k, a piece of two blocks is copied. The rest is spread. CPU was 1.5 times C's on a busy machine: measure under quiet.sh first.
+2. The encoder: about 40k against 28k in C (`slz/text.rs`, `matcher.rs`, `Emitter::text`).
+3. `CF_WAKE_ONCE` (stconn.c 1658, stream.c 2639 and 2749; ours filters/sends.rs and the loops of transfer/): calls of a filter with `forward=0` are missing: random_filters.py 61177000/1 and /17, 4711/84, 33107/107. Only if requests without filters pay nothing.
+4. 90125/104 (`upper_hold - res`, a response ended by the close): 15362 bytes in C, 15370 ours. 90125/115 (a log line C has not written when the case ends), 90125/168 (`endwait - req`).
+5. FastCGI, the request's side: C sends a body as two records (15165 + 835), ours one: random_cases.py 90515/47, 90516/87.
+"""

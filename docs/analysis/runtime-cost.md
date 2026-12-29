@@ -76,3 +76,5 @@ first-level misses down by 18%, clock reads from 24 to 19, an active request fro
 C 16.9 to 18.6 with 40 connections; ours writes 6.9k words a request, C 5.4k, and misses twice as often on data; no single cause was found.
 
 29 December, `filtered-cost` (CPU us a request, C and ours before and after): Lua filter on a GET 94, 131, 92; on a POST of 60 kB 186, 296, 217; compression 54, 80, 68; `bwlim` on a POST 92, 173, 172 (not cut: boxed futures in stream/filtering.rs, body copies); SPOE 65, 79, 82; `http-request lua` 46, 53, 51.
+
+29 December, `filtered-bodies` (instructions a request over one without filters, C, before, after): `bwlim` on a GET 6k, 38k, 18k, on a POST of 60 kB 27k, 80k, 53k. Lists of filters made anew at each question, futures boxed for filters which never wait, and calls with nothing were most of it.
