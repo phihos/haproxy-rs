@@ -1,5 +1,5 @@
 title = "A burst of requests is answered in C's order: the wait of a typical request"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["handshake-order", "request-futures"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/"]
