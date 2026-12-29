@@ -13,6 +13,7 @@ pub(crate) mod h1;
 pub(crate) mod h2;
 pub(crate) mod haterm;
 pub(crate) mod peers;
+pub(crate) mod pt;
 pub(crate) mod quic;
 pub(crate) mod session;
 pub(crate) mod spop;
@@ -52,6 +53,7 @@ pub(crate) mod source {
     pub const QCM: usize = 7;
     pub const PEERS: usize = 10;
     pub const CHECK: usize = 11;
+    pub const PT: usize = 14;
     pub const SESSION: usize = 15;
     pub const HATERM: usize = 16;
 }
@@ -376,6 +378,7 @@ mod tests {
         for (at, name) in [
             (source::H2, "h2"),
             (source::H1, "h1"),
+            (source::PT, "pt"),
             (source::FCGI, "fcgi"),
             (source::SPOP, "spop"),
             (source::ACME, "acme"),

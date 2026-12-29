@@ -6,6 +6,7 @@
 
 use crate::checks::Observed;
 use crate::filters::analysers as ana;
+use crate::trace::pt;
 use std::os::fd::AsRawFd as _;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -813,8 +814,22 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
     stream.server_fd = Some(server_fd);
     stream.server_established();
     stream.observe(Observed::Connected);
+    if shared.logs.trace.on(pt::SOURCE) {
+        pt::opened(shared, traced(stream, true));
+    }
     *held = Some(Held { _connection: lease });
     Next::Go
+}
+
+/// One of `stream`'s two connections, for the source `pt`.
+fn traced(stream: &Stream<'_>, back: bool) -> pt::Conn {
+    pt::Conn {
+        session: stream.session.client_fd.map_or(0, |fd| fd as usize + 1),
+        frontend: stream.session.frontend,
+        backend: stream.backend,
+        listener: stream.session.socket + 1,
+        back,
+    }
 }
 
 /// The stream from the accepted connection to its end.
@@ -1009,6 +1024,9 @@ pub(crate) async fn run(
     stream.pipe = Some(Box::new(pipe));
     stream.count_stream(true);
     crate::stream::debug::accepted(&stream);
+    if shared.logs.trace.on(pt::SOURCE) {
+        pt::opened(&shared, traced(&stream, false));
+    }
     if !log::accepted(&mut stream) {
         unmade(stream, handshaken);
         return None;
@@ -1050,6 +1068,12 @@ pub(crate) async fn run(
         stream.count_end();
         if !(fixed && matches!(next, Next::ToHttpBackend)) {
             stream.release_backend();
+        }
+        if shared.logs.trace.on(pt::SOURCE) {
+            if held.is_some() {
+                pt::closed(&shared, traced(&stream, true));
+            }
+            pt::closed(&shared, traced(&stream, false));
         }
         drop(held);
         crate::stream::ends::conclude(&mut stream, true, true);

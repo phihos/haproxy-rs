@@ -241,6 +241,8 @@ struct Now {
     waits: bool,
     /// The stream has asked what becomes of the connection.
     shut: bool,
+    /// The connection ended with an error.
+    failed: bool,
 }
 
 /// A connection which is traced.
@@ -353,6 +355,7 @@ impl Side {
                 served: false,
                 waits: false,
                 shut: false,
+                failed: false,
             }),
         }
     }
@@ -659,6 +662,7 @@ impl Side {
     pub fn input_ended(&self, failed: bool) {
         let (conn, stream, gone) = self.change(|now| {
             let gone = std::mem::replace(&mut now.gone, true);
+            now.failed |= failed;
             (now.conn, now.stream, gone)
         });
         let Some([request, response]) = stream else {
@@ -675,7 +679,10 @@ impl Side {
             return;
         }
         let input = [request, response][self.input()];
-        if in_head(input.state) {
+        // A server's connection which holds part of a head is not parsed again.
+        if in_head(input.state)
+            && (!self.back || matches!(input.state, State::RqBefore | State::RpBefore))
+        {
             self.parses_head();
         }
         self.line(&REPORT_EOS, None);
@@ -692,7 +699,8 @@ impl Side {
     /// A request is refused by the mux itself: what it says as it gives the
     /// connection up. `parsing` where the refusal is one of the parser.
     pub fn refused(&self, parsing: bool) {
-        if self.now.lock().stream.is_some() {
+        let had_stream = self.now.lock().stream.is_some();
+        if had_stream {
             self.change(|now| now.conn = Conn::Closing);
             self.line(&CLOSE_DETACHED, None);
             self.change(|now| now.stream = None);
@@ -702,7 +710,7 @@ impl Side {
         }
         self.change(|now| now.conn = Conn::Closing);
         self.line(&PENDING_SHUTDOWN, None);
-        if parsing {
+        if parsing && had_stream {
             self.change(|now| now.conn = Conn::Closed);
             self.line(&CLOSE_RELEASED, None);
         }
@@ -989,7 +997,11 @@ pub(crate) fn detached(server: &Arc<Side>, kept: bool) {
     if let Some(client) = &client {
         client.shut();
     }
-    if server.now.lock().gone {
+    let ended = {
+        let now = server.now.lock();
+        now.gone && !now.failed
+    };
+    if ended {
         server.line(&PENDING_SHUTDOWN, None);
         server.line(&PENDING_SHUTDOWN, None);
         server.line(&CLOSE_RELEASED, None);
