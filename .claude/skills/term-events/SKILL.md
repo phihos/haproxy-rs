@@ -47,3 +47,9 @@ The reference's answers shift with timing for a client which closes at once afte
 `scripts/noserver.py` (streams which get no connection) and `scripts/cli_ends.py` (streams ended by the CLI and by a
 soft stop) print what differs from the reference. A server which has not been connected to shows three ways: no
 attempt `-,-` (server mux, socket), `connect()` failing at once `-,` with `bc_err`, refused `,F7`.
+
+Known to differ, with why:
+
+- `silent-drop` of a TLS client as root: C's `x1f4f1` is the `close_notify` failing on the socket in repair mode. Ours
+  concludes the stream before `session` mutes the socket, so `conclude` cannot know whether repair will work.
+- A tunnel which `timeout client` or `timeout tunnel` ends: C has `f1` and `m1` in front of the client's `e1`.
