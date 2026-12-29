@@ -535,7 +535,7 @@ pub async fn accept(
             match server.choose_received(hello, name, received) {
                 Ok(found) => {
                     if traced {
-                        picked(shared, during, name, &found);
+                        picked(shared, during, name, found.lookup, &found.name);
                         stapling(shared, during, &found);
                     }
                     let choice = Choice {
@@ -548,6 +548,9 @@ pub async fn accept(
                 Err(refusal) => {
                     if traced && matches!(refusal, Refusal::Name) {
                         refused(shared, during, name);
+                    } else if traced && let Some((lookup, file)) = server.searched(hello, name) {
+                        // What refuses the rest comes after the callback.
+                        picked(shared, during, name, lookup, &file);
                     }
                     offer.refusal = Some(refusal);
                     Err(refusal.alert())
@@ -732,8 +735,13 @@ fn searched(shared: &Shared, conn: trace::Conn<'_>, name: &[u8], found: Option<(
 }
 
 /// The callback has found a certificate.
-fn picked(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>, chosen: &Chosen) {
-    let lookup = chosen.lookup;
+fn picked(
+    shared: &Shared,
+    conn: trace::Conn<'_>,
+    name: Option<&[u8]>,
+    lookup: Lookup,
+    file: &[u8],
+) {
     let mut name = name.unwrap_or_default();
     if lookup.unmatched {
         searched(shared, conn, name, None);
@@ -741,7 +749,7 @@ fn picked(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>, chosen: &
         let at = (event::SWITCHCTX, "src/ssl_clienthello.c:524");
         trace::step(shared, conn, at, None, "Looking for matching default cert");
     }
-    searched(shared, conn, name, Some((lookup, &chosen.name)));
+    searched(shared, conn, name, Some((lookup, file)));
     let leaving = (event::SWITCHCTX, "src/ssl_clienthello.c:566");
     let function = Some("ssl_sock_switchctx_cbk");
     trace::step(shared, conn, leaving, function, "leaving");

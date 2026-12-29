@@ -1150,6 +1150,28 @@ impl Server {
         self.choose_for(hello, server_name, true, Some(received), asked)
     }
 
+    /// The search of `choose()` alone, for one who tells of a ClientHello which
+    /// is refused after it: what was looked for and the name of what was taken.
+    pub fn searched(
+        &self,
+        hello: &ClientHello,
+        server_name: Option<&[u8]>,
+    ) -> Option<(Lookup, Arc<[u8]>)> {
+        let found = |at: usize| self.instances.get(at).and_then(Option::as_ref);
+        let kind = |at: usize| found(at).map_or(Kind::Other, |i| i.kind);
+        let client = self.client(hello);
+        let at = select::choose(&self.names, &kind, server_name, client, self.strict_sni)?;
+        let instance = found(at)?;
+        let lookup = Lookup {
+            unmatched: server_name.is_some_and(|name| {
+                !select::named(&self.names, &kind, &name.to_ascii_lowercase(), client)
+            }),
+            kind: instance.kind,
+            client,
+        };
+        Some((lookup, instance.name.clone()))
+    }
+
     fn choose_for(
         &self,
         hello: &ClientHello,
