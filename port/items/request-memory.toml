@@ -1,5 +1,5 @@
 title = "An active request: 11.7 kB, C 5.0: the transfer as a state, not as futures within futures"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["stream-memory"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-sample/src/"]

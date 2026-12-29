@@ -1,5 +1,5 @@
 title = "Idle HTTP/1 connections: 2.9 kB, C 1.3: what only a request needs is made with its first byte"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["stream-memory"]
 touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/listener/", "crates/hap-net/src/"]
