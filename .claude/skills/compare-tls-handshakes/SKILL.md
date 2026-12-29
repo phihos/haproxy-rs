@@ -78,6 +78,20 @@ Python's `ssl` is the system's OpenSSL, so `hscost.py` cannot speak the new grou
 - `tokio::task::yield_now()` runs the caller again after the driver has been polled, behind what that woke:
   `h1::back_of_queue()` does not wait for the poll.
 
+## Clients which leave, and refused key shares
+
+```sh
+s=.claude/skills/compare-tls-handshakes/scripts
+python3 -I $s/halfclose.py BINARY 50            # half-closes, resets and closes beside queued handshakes
+python3 -I $s/groups.py /tmp/x/openssl35 BINARY bad      # also bad12: the ClientKeyExchange of TLS 1.2
+```
+
+- With `option abortonclose`, the default of a frontend for this, C peeks behind every read of a handshake
+  (`CO_RFL_TRY_HARDER`, `raw_sock_to_buf`) and drops what it read if the peer's end follows. A comparison with a
+  client which closes right after what it sends is a race in C too: run the reference twice.
+- A key share or point which the exchange refuses is named in the log by OpenSSL's error, which depends on the
+  group, the version and what is wrong: `hap-tls/src/server/keyshare.rs`.
+
 ## What the fetches say
 
 ```sh
@@ -191,7 +205,8 @@ CLIENT=tls python3 .claude/skills/compare-http-exchanges/scripts/icount.py BIN k
   (written outside the tree) with `setitimer(ITIMER_PROF)` whose handler `write()`s the RIP and the word at RSP to a high
   descriptor, symbolised with `nm` on the unstripped release binary, is enough: in `memmove` (shown as
   `__nss_database_lookup` in the stripped libc) that word is the caller. haproxy blocks or resets other signals, so
-  write as you sample; and curl speaks h2 to a `bind` line unless told not to.
+  write as you sample; and curl speaks h2 to a `bind` line unless told not to. The timer ticks with the kernel's 4 ms
+  whatever it is set to, and time in a system call shows under a libc symbol (`__nss_database_lookup` too).
 - Crafted RSA JSON web keys: send the key in a request header (`req.fhdr`), as `str()` cannot take its commas. Which
   keys OpenSSL still decrypts with follows from `rsa_ossl_mod_exp()`: its result by the theorem, else with `d`.
 - `valgrind` cannot write its file under haproxy's lowered descriptor limit.
@@ -257,6 +272,9 @@ CLIENT=tls python3 .claude/skills/compare-http-exchanges/scripts/icount.py BIN k
 - `generate-certificates` without `tune.ssl.default-dh-param`: the handshake which makes a certificate fails in the
   reference ("dh key too small"), but not every time, so a comparison needs `default-dh-param 2048` or it chases ghosts.
 - Finished messages (`ssl_fc_unique_id`): `s_client -msg` and `s_server -msg` print them, in both versions.
+
+- RSA-2048 signatures: graviola takes 705 us, OpenSSL 3.5 397 us with AVX-512 IFMA and 673 us without
+  (`openssl speed rsa2048`, the latter with `OPENSSL_ia32cap=:~0x200000`): the gap of a full handshake is that one.
 
 ## Differences of `handshakes.py random` which rustls leaves (see `docs/DEVIATIONS.md`)
 
