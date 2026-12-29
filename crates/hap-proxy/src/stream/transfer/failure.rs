@@ -6,7 +6,7 @@ use super::{Progress, ResponseError, Stage, UploadError};
 use crate::checks::Observed;
 use crate::filters::Failed;
 use crate::server;
-use crate::stream::client::{Client, Request, RequestError};
+use crate::stream::client::{Client, Request, RequestError, Response};
 use crate::stream::phases;
 use crate::stream::rarely::{Rare, rarely};
 use crate::stream::{Outcome, Stream};
@@ -110,8 +110,15 @@ pub(super) fn response_failed<'a, C: Client>(
                 .retry_on
                 .is_some_and(|on| on.contains(RetryOn::DISCONNECTED))
         {
-            let (mut request, _) = client.split();
-            request.gone(None).await;
+            let (mut request, mut response) = client.split();
+            // C ends what it sends at once. HTTP/1 then waits for the client;
+            // the stream of HTTP/2 is reset and so is over.
+            if !response.multiplexed() {
+                response.finish().await;
+                request.gone(None).await;
+            } else if response.over_quic() {
+                request.gone(None).await;
+            }
             stream.close_without_status();
             stream.end(b"SD");
             return Outcome::Close;
