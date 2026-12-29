@@ -283,6 +283,8 @@ pub(super) async fn receive_response<'r>(
     let mut closed = false;
     // Something of the body went on: the filters are asked again before more is parsed.
     let mut made_room = false;
+    // The last wait was ended by what was read from the server.
+    let mut from_read = false;
     let mut reads_on = false;
     // The next round is for a rest only: the filters are not called if it gives nothing.
     let mut rest_only = false;
@@ -937,7 +939,12 @@ pub(super) async fn receive_response<'r>(
                     .as_ref()
                     .filter(|f| f.filters_data(Direction::Response));
                 let mut filtered = None;
-                let nothing_new = std::mem::take(&mut rest_only) && parsed.consumed == 0 && !closed;
+                let mut nothing_new = std::mem::take(&mut rest_only) && parsed.consumed == 0 && !closed;
+                // Bytes of the framing alone, a part of a chunk's size or of the trailers, wake no stream in C.
+                nothing_new |= from_read
+                    && stream.response.is_empty()
+                    && !stream.response.eom()
+                    && !closed;
                 if let Some(filters) = data_filters
                     && !client.complete()
                     && !nothing_new
@@ -1148,6 +1155,7 @@ pub(super) async fn receive_response<'r>(
         }
         // What has gone out makes room, which wakes the filters.
         if went {
+            from_read = false;
             made_room = true;
             parked!(yield_now().await);
             continue;
@@ -1169,6 +1177,7 @@ pub(super) async fn receive_response<'r>(
             if progress.response_stuck.get() {
                 progress.answered.notify_one();
             }
+            let had = source.buffered();
             let late = parked!(
                 filter_wait(
                     source,
@@ -1180,6 +1189,7 @@ pub(super) async fn receive_response<'r>(
                 )
                 .await
             );
+            from_read = source.buffered() > had;
             if late {
                 return Err(ResponseError::ServerTimeout);
             }
@@ -1402,6 +1412,7 @@ pub(super) async fn receive_response<'r>(
             () = progress.changed.notified(), if waiting => None,
             () = crate::filters::poked(filters.as_ref().map(|f| f.poke())) => None,
         });
+        from_read = matches!(read, Some(Ok(_)));
         match read {
             Some(Ok(n)) => {
                 came_short = reserved.is_some_and(|room| n < room);
