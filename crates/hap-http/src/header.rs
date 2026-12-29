@@ -73,7 +73,8 @@ pub fn values(mut list: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// C: h1_parse_connection_header and friends rewrite the value this way.
 pub(crate) fn filter_list(list: &mut [u8], mut drop: impl FnMut(&[u8]) -> bool) -> usize {
     let mut len = 0;
-    // end of the part that is still identical to the input
+    // where the element before ended: the list is still the input if it is as
+    // long as that (C's `p`)
     let mut unchanged = 0;
     let mut at = 0;
     while let Some((word, end)) = element(list, at) {
@@ -81,7 +82,6 @@ pub(crate) fn filter_list(list: &mut [u8], mut drop: impl FnMut(&[u8]) -> bool) 
         if !drop(&list[word.clone()]) {
             if len == unchanged {
                 len = end;
-                unchanged = end;
             } else {
                 if len > 0 {
                     list[len] = b',';
@@ -91,9 +91,8 @@ pub(crate) fn filter_list(list: &mut [u8], mut drop: impl FnMut(&[u8]) -> bool) 
                 list.copy_within(word.start..word.start + n, len);
                 len += n;
             }
-        } else {
-            unchanged = end;
         }
+        unchanged = end;
         at = end + 1;
     }
     len
@@ -341,6 +340,8 @@ mod tests {
             (b"a , b , close , c", b"a , b ,c"),
             (b"a,CLOSE,b", b"a,b"),
             (b" a ", b" a "),
+            // nothing is kept as it was once the list is shorter than the input
+            (b"close, te, upgrade, te", b"te,upgrade,te"),
         ] {
             let mut list = input.to_vec();
             let len = remove_value(&mut list, b"close");
