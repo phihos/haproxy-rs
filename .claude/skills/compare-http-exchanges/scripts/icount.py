@@ -11,7 +11,8 @@ instructions go.
 
 `ir` runs the proxy under callgrind, warms it up, zeroes the counts and dumps them after N requests (OUT keeps the
 dump): stable to 0.1% on a loaded machine. CONNS=1 (default) keeps one client connection, MAXC the `maxconn`
-(default 100; `SIM=yes VALGRIND=--LL=2097152,16,64` simulates a cache of 2 MB behind the first one; give 2000 with more than a few connections, or descriptors run short and idle server connections are
+(default 100; VARIANT=tcplog|clf|https|fmt12|three|ring|stdout changes what the `log` mode logs or where to
+(one line a request; default `option httplog` to a unix socket); `SIM=yes VALGRIND=--LL=2097152,16,64` simulates a cache of 2 MB behind the first one; give 2000 with more than a few connections, or descriptors run short and idle server connections are
 closed), SIM=yes adds cache and branch misses. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS over 1 20). H2CONNS: that many client connections at once. BATCH: the streams at a time of the `h2` modes (default 1, with CONNS 20). CLIENT=plain or CLIENT=tls (mode `keep` or `tcp`) makes the client of
 the kept connection Python's (HEADERS=browser gives its requests those of a browser), for the same request in the clear and over a TLS `bind` line. Compare with the reference by naming it as BINARY."""
 import sys, os, subprocess, threading, time, socket, signal, tempfile, glob, re, collections, shutil, random
@@ -50,6 +51,22 @@ def configure(d, mode, fe, be):
     if log:
         g += "  log %s/log.sock local0\n" % d
         dfl += "  log global\n  option httplog\n"
+    cap = ""
+    variant = os.environ.get("VARIANT", "")
+    if log and variant:
+        unix = "  log %s/log.sock local0\n" % d
+        g, dfl = g.split("  log ")[0], dfl.split("  log global")[0] + "  log global\n"
+        if variant == "ring":
+            g += "  log ring@r local0\nring r\n  maxlen 1024\n  size 1m\n"
+        elif variant == "stdout":
+            g += "  log stdout format raw local0\n"
+        else:
+            g += unix * (3 if variant == "three" else 1)
+        if variant == "fmt12":
+            cap = "  capture request header host len 64\n"
+            dfl += '  log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %tsc %HM %HP %HV %[capture.req.hdr(0)] %[var(txn.x),json] %rc"\n'
+        else:
+            dfl += {"clf": "  option httplog clf\n", "https": "  option httpslog\n", "tcplog": "  option tcplog\n"}.get(variant, "  option httplog\n")
     body = "  http-request return status 200 content-type text/plain string " + "x"*100 + "\n" if ret else "  default_backend be\n"
     if mode == "tcp":
         dfl = dfl.replace("mode http", "mode tcp")
@@ -58,7 +75,7 @@ def configure(d, mode, fe, be):
         subprocess.run("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj /CN=localhost "
                        "-keyout %s/key -out %s/crt 2>/dev/null && cat %s/crt %s/key >%s/pem" % ((d,) * 5), shell=True, check=True)
         params = "ssl crt %s/pem" % d
-    fr = "frontend fe\n  bind 127.0.0.1:%d %s\n%s" % (fe, params, body)
+    fr = "frontend fe\n  bind 127.0.0.1:%d %s\n%s" % (fe, params, cap + body)
     bk = "" if ret else "backend be\n  server s1 127.0.0.1:%d %s\n" % (be, "proto h2" if mode == "h2up" else "")
     open(d + "/c.cfg", "w").write(g + dfl + fr + bk)
     return d + "/c.cfg"

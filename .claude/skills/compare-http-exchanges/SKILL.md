@@ -444,6 +444,10 @@ checkouts of this workspace which share one take each other's crates for fresh. 
 copy, so `find SRC -type f -exec touch {} +` first, or the "build from before" is the one of now. A release build which
 is running when you start editing compiles your edits too: note a text which only the change has, and `grep -c` the binary.
 
+What a log line costs: `icount.py BINARY log ir 2000 OUT` less `keep` (C 8.3k, ours 12.3k before item log-cost, 8.6k after);
+`VARIANT=` for other formats and targets, `LOG=1 saturate.py` in time. `sum OUT N calls '__rust_alloc$'` finds what a line allocates.
+A figure for `tcplog` in `mode tcp` is not had this way: it logs a connection, not a request.
+
 What an HTTP/2 server costs: `icount.py BINARY h2up` less `keep`, `saturate.py` with `H2=1`, `h2latency.py --server-h2`.
 With several
 streams each must not write for itself (1.1 writes a request where the task made 0.2): count with `strace -yy` and

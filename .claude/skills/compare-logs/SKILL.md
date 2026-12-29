@@ -14,6 +14,7 @@ python3 -B .claude/skills/compare-logs/scripts/log_hash.py $R target/debug/hapro
 python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/haproxy 1 60  # profiles, log-steps, do-log
 python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py $R target/debug/haproxy 1 100   # lines before a transaction or stream
 python3 -B .claude/skills/compare-logs/scripts/every_fetch.py $R target/debug/haproxy session      # every fetch; also steps, uid
+python3 -B .claude/skills/compare-logs/scripts/log_headers.py $R target/debug/haproxy 1 80   # own lines: header formats, len, rings, zones
 ```
 
 ## What the reference does, and how to see it

@@ -42,6 +42,9 @@ because `http-request return hdr` forces the HTTP encoding, which silently disab
 - At log time of a returned response: `%ts` is `LR`, `%OG` `txn_close`, `%rt` counts all requests from 0,
   timers are 0 or -1. Leave out what varies (client port, pid, dates, non-negative timers).
 - A renderer test needs no stream: implement `LogContext` on a struct (tests/reference.rs).
+- After a change to how a stream's line is made, compare running proxies too:
+  `python3 -I .claude/skills/record-reference-samples/scripts/lines_live.py <ref>/haproxy target/debug/haproxy 1 3000`.
+  `--lines` of `record.py` takes more than two minutes above a few hundred: run it in the background.
 
 ## Bodies, responses and TCP payloads (`data/exchange.py`, `tests/exchange.rs`)
 
