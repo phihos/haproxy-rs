@@ -887,8 +887,9 @@ impl Demux {
         }
         conn.received_data(current.left as u32);
         // C: h2_rcv_buf, b_xfer: a buffer which the payload of a frame fills is
-        // handed on as it is.
-        let whole = *at == 0 && self.buffer.len() == length && length >= conn.config.bufsize / 2;
+        // handed on as it is. Only a full one: what is held stays near what it is long.
+        let whole =
+            *at == 0 && self.buffer.len() == length && length >= conn.config.bufsize / 4 * 3;
         let mut current = current;
         let data = if whole {
             // Nothing is left of the frame to drop.
