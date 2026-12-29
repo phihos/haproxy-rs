@@ -1,8 +1,8 @@
 title = "Filters: how often C sends, small responses, what was not compared"
-status = "ready"
-priority = 12
+status = "active"
+priority = 6
 depends_on = ["filters-last", "body-cuts"]
-touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/server/idle.rs"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/tcp/content.rs", "crates/hap-proxy/src/tcp/filtering.rs", "crates/hap-proxy/src/tcp/header.rs", "crates/hap-proxy/src/tcp/mod.rs", "crates/hap-proxy/src/tcp/pipe.rs", "crates/hap-proxy/src/tcp/prefetch.rs", "crates/hap-proxy/src/tcp/rules.rs", "crates/hap-proxy/src/tcp/service.rs", "crates/hap-proxy/src/tcp/stream.rs", "crates/hap-proxy/src/tcp/tests.rs", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/server/idle.rs"]
 subsystems = []
 upstream = ["include/haproxy/sc_strm.h 383-392: sc_sync_send()", "src/stream.c 2639, 2749", "src/server.c 8395-8402: idle_conn_task"]
 vtc = []

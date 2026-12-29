@@ -1,7 +1,7 @@
 title = "The state of an active request: from 14.1 kB to below 9, less work for each header"
 status = "ready"
 priority = 5
-depends_on = ["request-futures", "burst-latency"]
+depends_on = ["request-futures", "burst-latency", "filters-tail"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/", "crates/hap-http/src/", "crates/hap-sample/src/"]
 subsystems = []
 upstream = ["src/stream.c: stream_new(), pool of streams", "src/h1.c: h1_headers_to_hdr_list()", "src/http_htx.c, src/htx.c: htx_add_header(), htx_remove_blk()"]
