@@ -2,7 +2,7 @@ title = "term_events of shared connections, the fetches of debug strings, TCP_IN
 status = "ready"
 priority = 8
 depends_on = ["term-events"]
-touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/", "crates/hap-proxy/src/session/mod.rs", "crates/hap-proxy/src/rhttp/listen.rs"]
+touches = ["crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/quic/", "crates/hap-net/src/tls.rs", "crates/hap-net/src/tls/", "crates/hap-net/src/transport.rs", "crates/hap-net/src/sys.rs"]
 subsystems = []
 upstream = ["src/connection.c, src/mux_h2.c, src/mux_quic.c, src/ssl_sock.c: report_term_evt", "docs/DEVIATIONS.md"]
 vtc = []
@@ -15,7 +15,6 @@ From h2-servers-tail: a tunnel which the server ends first, C `{f1f2,m1m2m1,e1e2
 From h2-cost: the task of an idle HTTP/2 server connection is polled once more than C's when its only stream leaves (h2/backend/handle.rs, `Drop`), as it owns its deadline; C arms its timer in place. An h2up request: 70.3k instructions, C 43.5k,
 of which the task (`h2/backend/task.rs` run) 3.7k.
 From tls-handshake-last:
-- `%Ta` by two clocks: rhttp/listen.rs (`session.handshake`) and session/mod.rs `for_stream` (`idle`) read `accepted_at.elapsed()`, while `t_close` goes by the clock of the turn; use `crate::clock::since` as tcp/handshake.rs does now. Seen there as a -1 in one run of three.
 - A client which leaves while the rest of its handshake after early data is read (the pending path of hap-net tls.rs; ssl_sock.c 6688, ha_ssl_read); `try_read` for TCP mode takes no turn there.
 - `earlydata.py` of compare-tls-handshakes: size15354, over15360-1, over15361-3, over32000-1; `earlyservers.py` `seq fail`, the fresh client.
 - Reasons for a bad key share: ffdhe groups in TLS 1.3, a second ClientHello after HelloRetryRequest and QUIC were not tried (`groups.py bad`).

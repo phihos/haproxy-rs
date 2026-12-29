@@ -2,7 +2,7 @@ title = "The state of an active request: from 14.1 kB to below 9, less work for 
 status = "ready"
 priority = 4
 depends_on = ["request-futures", "burst-latency", "filters-tail", "kept-request-cpu"]
-touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-sample/src/", "crates/hap-net/src/meter.rs", "crates/hap-proxy/src/runtime/"]
+touches = ["crates/hap-proxy/src/stream/analyse.rs", "crates/hap-proxy/src/stream/captures.rs", "crates/hap-proxy/src/stream/client.rs", "crates/hap-proxy/src/stream/context.rs", "crates/hap-proxy/src/stream/count.rs", "crates/hap-proxy/src/stream/debug.rs", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/monitor.rs", "crates/hap-proxy/src/stream/options/", "crates/hap-proxy/src/stream/options.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/stream/rarely.rs", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/stream/timeouts.rs", "crates/hap-proxy/src/stream/timing.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/stream/turns.rs", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/session/", "crates/hap-sample/src/", "crates/hap-net/src/meter.rs", "crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/rhttp/listen.rs"]
 subsystems = []
 upstream = ["src/stream.c: stream_new(), pool of streams", "src/h1.c: h1_headers_to_hdr_list()", "src/http_htx.c, src/htx.c: htx_add_header(), htx_remove_blk()"]
 vtc = []
@@ -14,6 +14,7 @@ Left by request-futures, whose figures these are (release builds, icount.py, idl
    and 2523 code misses against 1793, and 9.4 us of user time against 6.8. So the figure to bring down is what a request touches and moves, not its instructions alone:
    - about 6 kB of values are moved for each request (`bigmoves.py BINARY`): 1888 and 1712 bytes at transfer/forward.rs 263 (`send_request` and `receive_response` built and then moved into the select), 1792 at session/mod.rs 1087 (`serve_request`), 584 at stream/queue.rs 418 (`obtain`). Build in place.
    - 23 clock reads of 29 ns, C 8: session/mod.rs about 6, hap-net meter.rs 61 `count_sent` 2, runtime/mod.rs park hooks, filters/load.rs, single ones in stream/: use `crate::clock`, which reads once a turn, where C uses `now_ms`/`now_ns`.
+     Two of them make a wrong log now and then: session/mod.rs `for_stream` (`idle`) and rhttp/listen.rs (`session.handshake`) take `accepted_at.elapsed()` where `t_close` goes by the clock of the turn; tcp/handshake.rs shows how.
    - stream, session and I/O glue 26.3k instructions, C 18.3k; the event loop 10.8k and 5.6k; `Reader` is polled 10 times a request, mostly in vain.
    - with 40 connections the origin is woken 0.16 times a request, C 0.05 (at 400 0.05 and 0.04): why are fewer sends in a row? (stream/turns.rs, `CONNS=40 saturate.py`)
    Judge by user time at saturation with 40 and 400 connections in the build we ship, by memory and by misses (`SIM=yes`), before and after.

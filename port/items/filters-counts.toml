@@ -1,6 +1,6 @@
 title = "Filters: how often C passes on, room of removed headers, SPOE under load"
 status = "ready"
-priority = 11
+priority = 7
 depends_on = ["filters-tail"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/fcgi/", "crates/hap-http/src/message/"]
 subsystems = []
