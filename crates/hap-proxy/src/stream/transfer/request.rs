@@ -284,8 +284,9 @@ pub(super) async fn send_request(
                 None if shared.global.tune.fast_forward => client.announced(),
                 _ => 0,
             };
-            // Kept over the rounds: the socket's end is told only to one which stays.
-            let mut left = std::pin::pin!(client.gone_unread());
+            // Kept over the rounds: the socket's end is told only to one which stays. Made
+            // when needed, as every request would hold its room.
+            let (mut watched, mut left) = (Some(&mut *client), None);
             let mut rounds = 0_u32;
             loop {
                 let mut given = match filtered {
@@ -384,6 +385,11 @@ pub(super) async fn send_request(
                 // drains are not looked at: the read which follows them tells.
                 rounds += 1;
                 if rounds > UNWATCHED_ROUNDS
+                    && let Some(client) = watched.take()
+                {
+                    left = Some(Box::pin(client.gone_unread()));
+                }
+                if let Some(left) = &mut left
                     && poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await
                 {
                     return Err(RequestError::Closed.into());
