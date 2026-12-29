@@ -289,6 +289,10 @@ pub struct Seen {
     /// The response was refused. The endpoint is told that it is cut off
     /// only when the stream takes what there is of it.
     pub untaken: bool,
+    /// The stream of the proxy does not look at the connection again, so it
+    /// is not told that the stream of HTTP/2 has closed
+    /// (`h2s_propagate_term_flags` from `h2_rcv_buf` alone).
+    pub unread: bool,
 }
 
 impl Seen {
@@ -720,7 +724,7 @@ impl Conn {
             stream.state = State::Closed;
             // `h2s_propagate_term_flags` of a stream which is closed.
             if self.config.back {
-                if stream.flags.end_received || stream.seen.cut {
+                if (stream.flags.end_received || stream.seen.cut) && !stream.seen.unread {
                     stream.seen.note(event::SHUTR);
                 } else if (stream.flags.reset_received || stream.flags.reset_sent)
                     && !stream.seen.untaken
@@ -770,6 +774,10 @@ impl Conn {
         };
         stream.flags.end_sent = true;
         stream.flags.more_data = false;
+        stream.seen.unread |= self.config.back
+            && stream.flags.end_received
+            && stream.rx.heads.is_empty()
+            && stream.rx.length == 0;
         match stream.state {
             State::Open => stream.state = State::HalfClosedLocal,
             _ => self.close(sid),

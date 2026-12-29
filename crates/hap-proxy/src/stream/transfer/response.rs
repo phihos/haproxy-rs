@@ -597,6 +597,8 @@ pub(super) async fn receive_response<'r>(
             };
             let (status, flags) = (line.status, line.flags);
             stream.until_close = !flags.has(LineFlags::XFER_LEN);
+            stream.ends.response_apart =
+                Some(!source.is_done() || !progress.request_done.get());
             // `observe` sees every status, before anything is made of it. A stream of HTTP/2 which has
             // had its whole response is off its server by then, once the request has gone.
             if matches!(source, Source::H2 { .. })

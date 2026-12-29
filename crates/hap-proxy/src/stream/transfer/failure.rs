@@ -7,10 +7,12 @@ use crate::checks::Observed;
 use crate::filters::Failed;
 use crate::server;
 use crate::stream::client::{Client, Request, RequestError, Response};
+use crate::stream::ends::Attempt;
 use crate::stream::phases;
 use crate::stream::rarely::{Rare, rarely};
 use crate::stream::{Outcome, Stream};
 use hap_config::proxy::connections::RetryOn;
+use hap_core::term_events::event;
 use hap_http::h1::Parser;
 use hap_stick::Event;
 
@@ -81,6 +83,20 @@ pub(super) fn observe_failure(
         stream.both(|c| c.failed_responses += 1);
     }
     stream.observe(observed);
+}
+
+/// Notes what `term_events` keeps of an attempt which is to be made again, by what it failed for.
+pub(super) fn note_attempt(stream: &mut Stream<'_>, error: &ResponseError<'_>) {
+    let how = match error {
+        ResponseError::ServerClosed | ResponseError::Truncated => Attempt::Closed,
+        ResponseError::ServerTimeout => Attempt::TimedOut,
+        ResponseError::Invalid => Attempt::Refused,
+        _ => return,
+    };
+    let server = stream.server_conn.as_ref();
+    let probe = server.and_then(|c| c.probe.clone().or_else(|| c.mux.probe()));
+    let reset = probe.is_some_and(|p| p.events().has(event::RCV_ERR));
+    stream.ends.attempt_failed(how, reset);
 }
 
 /// Whether the server has refused the early data the request went as.
@@ -265,6 +281,7 @@ async fn request_failed<C: Client>(
     // `return_bad_req`
     if matches!(error, RequestError::Invalid(_)) {
         stream.front(|c| c.failed_requests += 1);
+        stream.ends.request_refused = true;
     }
     if started {
         return Outcome::Close;
@@ -308,14 +325,18 @@ pub(super) fn end_of_upload(
     progress: &Progress,
 ) {
     match upload {
-        Some(Err(UploadError::Client(error))) => stream.end(match error {
-            RequestError::Closed | RequestError::Reset => b"CL",
-            RequestError::TimedOut => b"cL",
-            RequestError::Invalid(_) => {
-                stream.front(|c| c.failed_requests += 1);
-                b"PL"
-            }
-        }),
+        Some(Err(UploadError::Client(error))) => {
+            let cause = match error {
+                RequestError::Closed | RequestError::Reset => b"CL",
+                RequestError::TimedOut => b"cL",
+                RequestError::Invalid(_) => {
+                    stream.front(|c| c.failed_requests += 1);
+                    stream.ends.request_refused = true;
+                    b"PL"
+                }
+            };
+            stream.end(cause);
+        }
         Some(Err(UploadError::ServerStalled)) => stream.end(b"sD"),
         // `return_bad_req`
         Some(Err(UploadError::Filter(Failed::Error))) => {

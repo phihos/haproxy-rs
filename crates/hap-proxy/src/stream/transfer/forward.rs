@@ -24,7 +24,7 @@ use tokio::io::AsyncWriteExt;
 use super::connect::Upstream;
 use super::drive::both_directions;
 use super::failure::{
-    early_refused, end_of_upload, observe_failure, request_stopped, response_failed, sent_again,
+    early_refused, end_of_upload, note_attempt, observe_failure, request_stopped, response_failed, sent_again,
 };
 use super::replay::{Replay, Written, outgoing_request, write_head};
 use super::reply::{Local, answer};
@@ -351,6 +351,7 @@ pub(super) async fn forward<C: Client>(
         && sent_again(stream, error, &progress, attempts_left)
     {
         cold_path();
+        note_attempt(stream, error);
         // A connection whose response is through serves again.
         if matches!(error, ResponseError::Status)
             && {
@@ -507,6 +508,7 @@ pub(super) async fn forward<C: Client>(
                         && progress.request_done.get()
                         && progress.response_whole.get()
                         && parser.flags().has(MsgFlags::XFER_LEN);
+                stream.ends.server_dropped = true;
                 server.close(reset).await;
             }
             // `act.DONE` sent nothing of a response which the close ends (`unsent` in `response.rs`).
@@ -579,6 +581,7 @@ pub(super) async fn forward<C: Client>(
                 // (`SC_FL_NOLINGER`). One in error for its glitches is only closed.
                 let failed = stream.server_glitched.0 == Glitched::Fails;
                 let reset = !failed && !early_refused(stream);
+                stream.ends.server_dropped = true;
                 server.close(reset).await;
             }
             response_failed(stream, client, &progress, error).await

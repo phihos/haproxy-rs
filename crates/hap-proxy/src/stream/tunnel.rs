@@ -59,6 +59,8 @@ struct Activity {
     /// `timeout server-fin`.
     fin_running: Cell<bool>,
     changed: Notify,
+    /// The server's end was seen before the client's, for `term_events`.
+    server_first: Cell<bool>,
     /// The client is a stream of HTTP/2 or QUIC, whose connection may still
     /// close behind the end of what it sends.
     client_multiplexed: bool,
@@ -77,6 +79,7 @@ impl Activity {
             last: Cell::new(Instant::now()),
             client_closed: Cell::new(false),
             server_closed: Cell::new(false),
+            server_first: Cell::new(false),
             fin_running: Cell::new(false),
             changed: Notify::new(),
             client_multiplexed: false,
@@ -444,6 +447,9 @@ async fn server_gone(
         forwarding,
     )
     .await?;
+    activity
+        .server_first
+        .set(!activity.client_closed.get());
     activity.server_closed.set(true);
     let mut message = Message::new(shared.message_capacity());
     tokio::select! {
@@ -469,6 +475,9 @@ async fn closing(
     down: impl Future<Output = Result<(), Broken>>,
 ) -> Result<(), Broken> {
     let ended = down.await;
+    activity
+        .server_first
+        .set(!activity.client_closed.get());
     activity.server_closed.set(true);
     activity.server_ended.notify_one();
     ended
@@ -677,6 +686,8 @@ pub(super) async fn run(
     })
     .await;
     drop(counted);
+    stream.ends.tunnelled = true;
+    stream.ends.tunnel = ended.is_ok().then(|| activity.server_first.get());
     // A tunnel given up for its silence is closed towards the server, not reset.
     if ended == Err(Broken::Idle)
         && let Server::H1(_, _, writer, _) = &mut server

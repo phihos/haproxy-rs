@@ -8,7 +8,8 @@ CASES.py defines CASES (a list of dicts) and may define CONFIG. A case:
   name    shown on a difference
   send    bytes, or a list of bytes, floats (pause in seconds), SHUT and "RESET"
   serve   what the server does on each connection, a list of: REQ (read one
-          request), bytes (send), float (pause), CLOSE; default [REQ, OK]
+          request), "read" (one recv), bytes (send), float (pause), CLOSE, "RESET";
+          default [REQ, OK]. A list of such lists gives each connection its own
   config  lines appended to CONFIG (sections, or rules for the last one)
   wait    seconds of silence after which the client gives up (default 0.5)
 CONFIG and a case's config may use {fe} (listen port), {s1} (server port) and {dead}
@@ -109,12 +110,21 @@ class Server:
         buf = b""
         conn.settimeout(3)
         try:
-            for step in self.script:
+            script = self.script
+            if script and isinstance(script[0], list):
+                script = script[min(self.seen.index(record), len(script) - 1)]
+            for step in script:
                 if step == REQ:
                     request, buf = read_request(conn, buf)
                     record.append(request)
                 elif step == CLOSE:
                     break
+                elif step == "RESET":
+                    conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\1\0\0\0\0\0\0\0")
+                    break
+                elif step == "read":
+                    # What has arrived, whole request or not.
+                    record.append(b"read:" + conn.recv(65536))
                 elif isinstance(step, float):
                     time.sleep(step)
                 else:

@@ -61,6 +61,12 @@ impl TermLog {
         self.0 = Self::with(self.0, code(place, server, event));
     }
 
+    /// This log with the events of `later` reported behind its own.
+    pub fn then(self, later: TermLog) -> TermLog {
+        let events = later.0.to_be_bytes().into_iter().filter(|&e| e != 0);
+        TermLog(events.fold(self.0, Self::with))
+    }
+
     /// The log of the socket of a server, whose events its layer noted without
     /// a side.
     pub fn of_server(self) -> TermLog {
