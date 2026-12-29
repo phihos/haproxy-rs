@@ -131,32 +131,34 @@ async fn shared_one(
         return None;
     }
     let low = settings.pool_low_conn;
-    let take = |wanted| async move {
-        loop {
-            let mut taken = idle::take(shared, place, low, key, wanted, thread).await?;
-            if still_open(&mut taken, unlooked) {
-                return Some(taken);
-            }
-        }
-    };
+    let take = |wanted| idle::take(shared, place, low, key, wanted, thread);
     // Whatever goes wrong can be tried again.
     let retried = proxy
         .connections
         .retry_on
         .contains(RetryOn::CONN_FAILED | RetryOn::DISCONNECTED | RetryOn::TIMEOUT);
-    let taken = if !first || retried {
-        take(Wanted::Any).await
-    } else if reuse == Reuse::Safe {
-        None
-    } else {
-        let mut found = None;
-        if counts.safe > 0 {
-            found = take(Wanted::Safe).await;
+    let taken = loop {
+        let mut taken = if !first || retried {
+            take(Wanted::Any).await
+        } else if reuse == Reuse::Safe {
+            None
+        } else {
+            let mut found = None;
+            if counts.safe > 0 {
+                found = take(Wanted::Safe).await;
+            }
+            if found.is_none() && reuse == Reuse::Always && counts.idle > 0 {
+                found = take(Wanted::Any).await;
+            }
+            found
+        };
+        // One which is found closed has left the lists: ask for another.
+        if taken
+            .as_mut()
+            .is_none_or(|taken| still_open(taken, unlooked))
+        {
+            break taken;
         }
-        if found.is_none() && reuse == Reuse::Always && counts.idle > 0 {
-            found = take(Wanted::Any).await;
-        }
-        found
     };
     match taken? {
         Taken::Single(transport, lease) => Some(Found::Single(transport, lease)),
