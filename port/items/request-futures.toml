@@ -20,5 +20,4 @@ Limits: memory per idle connection, order of events (timeline.py), bodies checke
 From h2-cost:
 7. A body of 64 MB sent up over HTTP/2 is copied three times: read buffer to `rx.data`, that to the message, the message to the output (`h1::encode::Writer::write`, hap-proxy/src/h1/encode.rs). User CPU 0.37 s/GB, C 0.18. C is said to hand
 over the whole buffer in the last step where a message holds one block of data (mux_h1.c, h1_make_data; read it first).
-8. `h2latency.py`, nbthread 4, TLS, one stream a connection, 20000 requests/s: p50/p99 517/1602 us after h2-cost, 355/1033 before, C 276/990, from three runs which vary much. The coordinator repeats it.
 """
