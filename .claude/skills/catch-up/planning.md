@@ -123,3 +123,6 @@ list which fails twice in a day is looked at.
 28 December, after request-cost-last, h2-servers-tail, release-pgo and log-last: the largest gain in CPU came from how the binary is built, not from its code, and was found last. Ask of each cost first which layer it lies in.
 Ask for the cost of a change in its first round: filters-last came back with a sleep of a millisecond in each filtered request and without one figure. An area which was compared a hundred times still hid tunnels
 ended by the server, as no script had one: list the ways an exchange can end and tick off which of them a script has.
+29 December, after filters-last, show-fd-rest, quic-download, tls-more-groups, body-cuts, log-steps-accept and trace-services-rest: 60 to 180 minutes an item, one merge refused (a conflict). Builds took 5 to 45 minutes of each, half of the
+figures for copies were an artefact of callgrind (a figure which contradicts the clock is checked before it is planned with). The sample of the running proxy found in one run what no scripted case had: a client without an end after an
+interim response. A case of it which differs is run three more times, then cut down to one server and one request before it is handed on: that took ten minutes and gave the line.
