@@ -1,0 +1,17 @@
+title = "Requests to HTTP/2 servers: from 69k instructions to C's 44k; what a tunnel loses at the server's end"
+status = "ready"
+priority = 5
+depends_on = ["term-events-rest", "active-state"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/ends.rs", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-net/src/tls/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_detach(), h2_wake(), h2_process_mux(), h2_send(), h2_rcv_buf(), h2_shut()"]
+vtc = []
+details = """
+Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure. `icount.py BINARY h2up ir 3000` (release): ours 69.1k instructions a request, C 43.5k. h2 on the client's side is 58.5k.
+1. Rank ours against C's by function first (`icount.py sum`), as an earlier item was planned on a wrong cause. Known: an idle server connection is polled once more after each request (h2/backend/handle.rs, `Drop`; h2/backend/task.rs), 3.7k; h2/stream.rs 977 takes the headers one by one (628). Then copies (`bigmoves.py`), misses (`SIM=yes`) and latency (`h2latency.py`).
+2. A tunnel whose HTTP/2 server ends its side and whose client sends more: with C the client still gets the `pong`, ours sends RST_STREAM (`cases_h2b_tunnel_end.py`, es-after-data quiet; 23 of 102 cases differ there, most of them in framing and timing). Read h2_shut and h2_rcv_buf of a stream with H2_SF_BODY_TUNNEL.
+3. A server which closes, or answers and closes, during an upload: C sends RST_STREAM(CANCEL), ours does not (`cases_named_h2.py`).
+4. term_events still different (term-events, cases_named.py and kinds.py list them): `E2E1,M2M1,FBF1` of a server's end which C reads together with the response; two FastCGI points (`fcgi ok` `S2,E2E1`, `fcgi rst` `E6E1E6`); silent-drop with TLS `x1f4f1`. Never compared: `h4`, `f9`, `M1` and `F1` of shared connections, `show sess` and do-log of a stream which runs, protocol errors and idle timeout of QUIC itself.
+5. `groups.py bad` towards TLS servers: 66 lines differ, among them alert 47 for a bad ML-KEM share where C sends 80 or 20: only if hap-tls can choose it without rustls being changed.
+Finish this area: no further item is planned for it.
+"""
