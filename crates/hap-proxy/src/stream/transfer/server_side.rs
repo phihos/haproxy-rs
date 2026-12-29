@@ -58,11 +58,14 @@ impl Server {
                     connection.glitches = Some(lease.glitches.clone());
                 }
                 let splice = transport.splice_handle();
-                let more = transport.more_flag();
+                // Only a request whose end is not there yet is ever held back: the others
+                // are spared the flag.
+                let more = (!stream.request.eom() || stream.filters.is_some())
+                    .then(|| transport.more_flag());
                 let (read, writer) = tokio::io::split(*transport);
                 let mut request_writer = Writer::new(false);
                 request_writer.drop_trailers = drop_trailers;
-                request_writer.more = Some(more);
+                request_writer.more = more;
                 if backend
                     .options
                     .on
