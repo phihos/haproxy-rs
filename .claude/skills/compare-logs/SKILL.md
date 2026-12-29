@@ -91,6 +91,8 @@ another item), its syslog expectations fail, with the reference too. Run it alon
   with a tab (C's `htx=` dumps) and the ` - h1c=..` tail removed. Do one kept-alive request first, then a case for each
   way of failing, the server closing at once and only after a pause (C forwards a late body by other lines). Levels
   `error simple`, `user` and `proto clean` follow from `state` and are worth a run of their own.
+- **`trace h1`, `trace pt`**: `scripts/h1_traces.py <ref> <ours> [-s pt -l developer] [-d] [CASE...]`, 38 and 6 scripted
+  exchanges (`h1_trace_cases.py`).
 - **`trace haterm`**: `scripts/haterm_traces.py <ref> <ours> <first> <end>` (`--ref-twice` first).
 - **Comparisons with traffic**: compare-checks, compare-peers and compare-tls-handshakes have a `traces.py`;
   `ACME_TRACE=clean` in front of compare-acme's `run.py`. For a multiplexer, no script of its own is needed: every
