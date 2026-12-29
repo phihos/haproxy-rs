@@ -92,11 +92,20 @@ pub(super) fn drain(
         if head.used() > message.free() && !message.is_empty() {
             break;
         }
-        // The head, then the data and what ends the message: the table of
-        // blocks is made once.
-        message.expect_blocks(head.blocks().count() + 2);
-        for (block, _) in head.drain() {
-            message.push(block).map_err(|_| ())?;
+        // C: h2_rcv_buf: an empty buffer is swapped with the stream's, which
+        // keeps the blocks where the head was made with them.
+        if message.is_empty() && message.capacity() == head.capacity() && !head.eom() {
+            std::mem::swap(message, head);
+            if !stream.rx.data.is_empty() {
+                message.expect_blocks(1);
+            }
+        } else {
+            // The head, then the data and what ends the message: the table
+            // of blocks is made once.
+            message.expect_blocks(head.blocks().count() + 2);
+            for (block, _) in head.drain() {
+                message.push(block).map_err(|_| ())?;
+            }
         }
         stream.rx.heads.pop_front();
         (something, heads) = (true, true);
