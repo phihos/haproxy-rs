@@ -1275,10 +1275,10 @@ impl Task {
 
     /// A turn among the handshakes of the thread, as long as this connection is
     /// in its own.
-    async fn handshake_turn(&self) -> hap_net::Turn {
+    async fn handshake_turn(&self) -> Option<hap_net::Turn> {
         match self.complete {
             true => None,
-            false => hap_net::handshake_turn().await,
+            false => Some(hap_net::handshake_turn().await),
         }
     }
 

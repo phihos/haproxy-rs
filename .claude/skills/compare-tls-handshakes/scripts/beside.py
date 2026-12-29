@@ -57,7 +57,7 @@ subprocess.run(f"openssl req -x509 {key} -nodes -days 30 -subj /CN=localhost -ke
 BASE = 24000 + os.getpid() % 1000 * 6
 SERVER, TLS, H1, H2, QUIC, RELAY = range(BASE, BASE + 6)
 TICK = os.sysconf("SC_CLK_TCK")
-COMMON = "global\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeout client 60s\n  timeout server 60s\n  timeout connect 5s\n"
+COMMON = "global\n  expose-experimental-directives\n  maxconn 9000\n  nbthread %d\ndefaults\n  mode http\n  timeout client 60s\n  timeout server 60s\n  timeout connect 5s\n"
 (work / "server.cfg").write_text(COMMON % 1 + f"frontend s\n  bind 127.0.0.1:{SERVER}\n  http-request return status 200 content-type text/plain string {'x' * 100}\n")
 (work / "proxy.cfg").write_text(COMMON % a.threads + f"""frontend tls
   bind 127.0.0.1:{TLS} ssl crt {work}/pem alpn h2,http/1.1

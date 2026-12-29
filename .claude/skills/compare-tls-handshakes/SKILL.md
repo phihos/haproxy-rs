@@ -60,6 +60,22 @@ Python's `ssl` is the system's OpenSSL, so `hscost.py` cannot speak the new grou
 - Two listeners of a comparison on one port share its connections and it looks like a random difference: keep the
   ports a script has given out.
 
+## Handshakes beside requests
+
+```sh
+.claude/skills/catch-up/quiet.sh python3 -B .claude/skills/compare-tls-handshakes/scripts/beside.py \
+  C=../upstream/ref/haproxy old=BINARY new=BINARY --est h1-clear,h2-tls --hs 0,500,1000 [--quic --hs 100,400]
+```
+
+- How long requests of established connections take while new connections arrive; the two kinds of load are two h2loads.
+- `h2load -r N` makes N connections at the start of each second, which measures a burst: the script spreads them with
+  `--rate-period=20ms`, so rates are multiples of 50.
+- C runs one handshake step of a thread between two polls (`TASK_HEAVY`); ours waits for its turn in
+  `hap-net/src/tls/turn.rs`. Whatever new computes for a handshake, TCP or QUIC, takes a turn, and no turn is held while
+  waiting for a peer.
+- `tokio::task::yield_now()` runs the caller again after the driver has been polled, behind what that woke:
+  `h1::back_of_queue()` does not wait for the poll.
+
 ## What the fetches say
 
 ```sh
