@@ -864,8 +864,8 @@ impl Attempt {
 
     /// The handshake has waited for the server's answer, after which C
     /// enters it again.
-    fn trace_waited(&self, transport: &Transport, gone: bool) {
-        if self.transcript.received.is_empty() && !gone {
+    fn trace_waited(&self, transport: &Transport, unanswered: bool) {
+        if self.transcript.received.is_empty() && !unanswered {
             return;
         }
         let Some(mut data) = self.data_of(None, true) else {
@@ -930,7 +930,7 @@ impl Attempt {
         // be gone before the handshake runs again.
         let gone =
             io && self.error != ErrorCode::SslHandshake && self.transcript.received.is_empty();
-        self.trace_waited(transport, gone);
+        self.trace_waited(transport, io);
         // C does not look at what the socket said.
         let code = if io {
             ErrorCode::SslHandshake
