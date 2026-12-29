@@ -61,6 +61,10 @@ pub(super) fn all(proxies: &Slots<Proxy>, sinks: &mut Sinks) -> Vec<LogBackend> 
 struct Alone<'a>(&'a Shared);
 
 impl Context for Alone<'_> {
+    fn transaction_method(&self) -> Option<Option<&[u8]>> {
+        None
+    }
+
     fn local_time(&self, seconds: i64) -> LocalTime {
         (self.0.local_time)(seconds)
     }

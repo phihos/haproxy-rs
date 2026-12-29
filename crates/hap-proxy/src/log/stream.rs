@@ -771,6 +771,11 @@ struct Failed<'a> {
 }
 
 impl Context for Failed<'_> {
+    /// A session which fails before its request has no transaction.
+    fn transaction_method(&self) -> Option<Option<&[u8]>> {
+        None
+    }
+
     fn glitches(&self, server: bool) -> Option<Option<u32>> {
         // A request which HTTP/1 or HTTP/2 refused had its multiplexer.
         (!server && self.origin == "sess_error")
