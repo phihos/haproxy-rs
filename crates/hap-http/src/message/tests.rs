@@ -203,3 +203,20 @@ fn the_body_is_taken_from_behind_the_head() {
     assert_eq!(message.blocks().count(), 1);
     assert!(message.take_body().is_empty());
 }
+
+#[test]
+fn owned_data_is_a_block_as_pushed_data_is() {
+    let mut owned = request(b"/", &[]);
+    let mut copied = request(b"/", &[]);
+    assert_eq!(owned.push_owned(vec![b'a'; 100], false), Ok(()));
+    assert_eq!(copied.push_data(&[b'a'; 100], false), 100);
+    assert_eq!(owned.used(), copied.used());
+    // More of the same kind would extend the block: it stays with the caller.
+    assert_eq!(owned.push_owned(vec![b'b'; 3], false), Err(vec![b'b'; 3]));
+    // So does what does not fit whole, and nothing.
+    let mut full = Message::new(100);
+    assert_eq!(full.push_owned(vec![0; 93], false).map_err(|d| d.len()), Err(93));
+    assert_eq!(full.push_owned(Vec::new(), false), Err(Vec::new()));
+    assert_eq!(full.push_owned(vec![0; 92], true), Ok(()));
+    assert_eq!(full.free(), 0);
+}

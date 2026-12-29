@@ -308,6 +308,13 @@ impl Message {
         self.store.push_data(data, tunnel, self.eom)
     }
 
+    /// [`Message::push_data`] of all of `data` which hands the bytes on instead
+    /// of copying them, where they make a block of their own.
+    /// C: htx_xfer, b_xfer
+    pub fn push_owned(&mut self, data: Vec<u8>, tunnel: bool) -> Result<(), Vec<u8>> {
+        self.store.push_owned(data, tunnel, self.eom)
+    }
+
     /// Whether appending data would extend the last block rather than add one.
     pub(crate) fn ends_with_data(&self) -> bool {
         !self.eom && matches!(self.store.last(), Some(Block::Data(_)))

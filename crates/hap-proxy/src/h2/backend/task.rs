@@ -29,6 +29,9 @@ use crate::server::millis;
 use crate::server::mux::{self, Server};
 use crate::trace::h2 as h2t;
 
+/// Output of no more than this waits while more input is there to be read.
+const DEFERRED: usize = 512;
+
 /// The sending side of the socket, which the task writes to and, where
 /// nothing of the connection waits for it, the stream which has something to
 /// say.
@@ -618,6 +621,8 @@ enum Event {
     /// The other tasks of the thread had their turn since the last read.
     Turn,
     Woken,
+    /// What waited for more input leaves now.
+    Flush,
     Claimed(Option<Claim>),
     TimedOut,
 }
@@ -660,6 +665,8 @@ async fn run(
     let mut ping_at: Option<Instant> = None;
     let mut active = true;
     let mut reads = ReadTurn::default();
+    // The last read took all there was room for: more of it is likely there.
+    let mut more = false;
     let _listed = crate::cli::muxes::list(descriptor, &link);
     loop {
         let mut events = Events::default();
@@ -707,9 +714,18 @@ async fn run(
             (parked, closed)
         };
         flush_counts(&shared, &link);
+        let room = read_room(config.bufsize, demux.buffer.len());
+        let reading = !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
+        // While there is more to read, a few window updates wait for what
+        // follows them, so that they leave in one write (C: h2_io_cb).
+        let defer = reading
+            && more
+            && !failed
+            && output.len() - written <= DEFERRED
+            && link.borrow().attached != 0;
         // What the socket takes at once is written here: the loop goes round
         // again only for what waits, or for frames which waited for room.
-        if !failed && written < output.len() && !demux.held_up {
+        if !failed && !defer && written < output.len() && !demux.held_up {
             match write_now(&mut writer, &output[written..]).await {
                 Some(Ok(n)) if n > 0 => {
                     active = true;
@@ -762,8 +778,6 @@ async fn run(
         } else {
             stalled = None;
         }
-        let room = read_room(config.bufsize, demux.buffer.len());
-        let reading = !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
         demux
             .buffer
             .reserve(limit.saturating_sub(demux.buffer.len()));
@@ -780,7 +794,7 @@ async fn run(
             biased;
             () = std::future::ready(()), if failed => Event::Wrote(0),
             claimed = claimed(&mut parked) => Event::Claimed(claimed),
-            wrote = writer.write(&output[written..]), if writing => {
+            wrote = writer.write(&output[written..]), if writing && !defer => {
                 Event::Wrote(wrote.unwrap_or_else(|error| {
                     note_error(&link, &error);
                     0
@@ -798,6 +812,8 @@ async fn run(
                 }
                 Event::Read(read.unwrap_or(0))
             }
+            // Nothing to read after all.
+            () = std::future::ready(()), if defer && writing => Event::Flush,
             () = expired(deadline) => Event::TimedOut,
         };
         // A stream of the thread has taken the connection back: what was
@@ -842,7 +858,9 @@ async fn run(
                 }
                 forget(&server, &link, &mut parked);
             }
+            Event::Flush => more = false,
             Event::Read(n) => {
+                more = n == room;
                 active = true;
                 reads.read(n, room, config.bufsize);
             }

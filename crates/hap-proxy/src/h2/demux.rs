@@ -886,7 +886,17 @@ impl Demux {
             return self.reset_stream(conn, at, current, code);
         }
         conn.received_data(current.left as u32);
-        let data = self.buffer[*at..*at + length].to_vec();
+        // C: h2_rcv_buf, b_xfer: a buffer which the payload of a frame fills is
+        // handed on as it is.
+        let whole = *at == 0 && self.buffer.len() == length && length >= conn.config.bufsize / 2;
+        let mut current = current;
+        let data = if whole {
+            // Nothing is left of the frame to drop.
+            current.left = 0;
+            std::mem::take(&mut self.buffer)
+        } else {
+            self.buffer[*at..*at + length].to_vec()
+        };
         if let Some(stream) = conn.streams.get_mut(&sid) {
             stream.data_framed = true;
             stream.body_len = stream.body_len.saturating_sub(length as u64);

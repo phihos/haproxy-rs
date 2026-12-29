@@ -412,6 +412,28 @@ impl Store {
         self.slots.swap(a, b);
     }
 
+    /// Makes `data` a new block without copying it, or gives it back where
+    /// [`Store::push_data`] would not take all of it as a block of its own.
+    pub fn push_owned(&mut self, data: Vec<u8>, tunnel: bool, ended: bool) -> Result<(), Vec<u8>> {
+        let joins = !ended
+            && match self.last() {
+                Some(Block::Data(_)) => !tunnel,
+                Some(Block::Tunnel(_)) => tunnel,
+                _ => false,
+            };
+        if joins || data.is_empty() || data.len() > self.free_data() {
+            return Err(data);
+        }
+        let block = if tunnel {
+            Block::Tunnel(data)
+        } else {
+            Block::Data(data)
+        };
+        // There is room for it.
+        let _ = self.append(block);
+        Ok(())
+    }
+
     /// Adds as much of `data` as fits, to the last block if it is of the same
     /// kind and `ended` is not set. Returns the bytes taken.
     /// C: htx_add_data_type

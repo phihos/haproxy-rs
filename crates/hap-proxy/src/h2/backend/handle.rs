@@ -128,6 +128,16 @@ pub(super) fn drain(
         if most == 0 {
             break;
         }
+        if most == chunk.len() {
+            match message.push_owned(std::mem::take(chunk), tunnel) {
+                Ok(()) => {
+                    moved += most;
+                    stream.rx.data.pop_front();
+                    continue;
+                }
+                Err(back) => *chunk = back,
+            }
+        }
         let taken = message.push_data(&chunk[..most], tunnel);
         moved += taken;
         if taken < chunk.len() {

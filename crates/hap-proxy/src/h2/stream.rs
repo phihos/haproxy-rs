@@ -222,6 +222,9 @@ async fn wait(notify: &Notify, inactivity: Option<Duration>) -> bool {
     }
 }
 
+/// See [`H2Request::has_left_over`].
+const LEFT_OVER: usize = 1024;
+
 pub struct H2Request<'a> {
     link: Link,
     sid: u32,
@@ -258,6 +261,14 @@ impl H2Request<'_> {
         }
     }
 
+    /// Whether no more than a little waits of a body which goes on.
+    fn has_left_over(&self) -> bool {
+        let conn = self.link.borrow();
+        conn.streams.get(&self.sid).is_some_and(|s| {
+            !s.flags.end_received && !s.gone && s.rx.length != 0 && s.rx.length < LEFT_OVER
+        })
+    }
+
     /// Moves what has arrived into `message`.
     fn take(&mut self, message: &mut Message) -> Taken {
         let mut conn = self.link.borrow_mut();
@@ -284,6 +295,17 @@ impl H2Request<'_> {
                 .free_data()
                 .saturating_sub(self.reserve)
                 .min(limit - moved);
+            if chunk.len() <= room {
+                let length = chunk.len();
+                match message.push_owned(std::mem::take(chunk), *self.tunnel) {
+                    Ok(()) => {
+                        moved += length;
+                        stream.rx.data.pop_front();
+                        continue;
+                    }
+                    Err(back) => *chunk = back,
+                }
+            }
             let offered = &chunk[..chunk.len().min(room)];
             let taken = message.push_data(offered, *self.tunnel);
             moved += taken;
@@ -351,6 +373,11 @@ impl Request for H2Request<'_> {
     ) -> Result<(), RequestError> {
         if *self.complete && !*self.tunnel {
             return Ok(());
+        }
+        // What is left of a frame which did not fit leaves with what follows it, where that
+        // has arrived: C's stream runs behind its connection, which has appended it by then.
+        if self.has_left_over() {
+            back_of_queue().await;
         }
         loop {
             match self.take(message) {
