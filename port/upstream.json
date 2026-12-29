@@ -16,7 +16,7 @@
   },
   "19023b5b5ce1cbbfd4110957b670223fea79f5da": {
    "decision": "not-applicable",
-   "reason": "Calls the HTX layout assertion wherever a buffer becomes an HTX message or back; ours has no such conversion, and only a corrupted C buffer would show a difference."
+   "reason": "Calls the HTX layout assertion wherever a buffer becomes an HTX message or back; ours has no such conversion. One configuration shows it: with tune.bufsize below 40 bytes C now aborts at the start, where it printed errors before and ours still does (docs/DEVIATIONS.md)."
   },
   "2c86652a93f8fec7b8a1be570e9dc31b4de8c418": {
    "decision": "not-applicable",
