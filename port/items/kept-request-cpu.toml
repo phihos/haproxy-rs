@@ -1,5 +1,5 @@
 title = "Fewer instructions for a kept request: parser, header store, writer, clock"
-status = "ready"
+status = "active"
 priority = 4
 depends_on = ["burst-latency", "request-futures"]
 touches = ["crates/hap-http/src/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/clock.rs", "crates/hap-core/src/"]
