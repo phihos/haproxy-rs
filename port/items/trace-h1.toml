@@ -1,30 +1,14 @@
-title = "Traces of h1, pt, stream and filter"
+title = "Traces of h1 and pt"
 status = "ready"
-priority = 12
-depends_on = ["traces", "trace-services-last", "trace-ssl-rest"]
-touches = ["crates/hap-proxy/src/trace/h1.rs", "crates/hap-proxy/src/trace/stream.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/h2/"]
+priority = 11
+depends_on = ["traces", "trace-services-last", "trace-ssl-rest", "show-sess-streams"]
+touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/tcp/"]
 subsystems = []
-upstream = ["src/mux_h1.c (338 calls), src/mux_pt.c (52), src/stream.c (137), src/filters.c (39)"]
+upstream = ["src/mux_h1.c (338 calls), src/mux_pt.c (52)"]
 vtc = []
 details = """
-The sources h1, pt, stream and filter.
-From filters-runtime, lines of `filter trace` which differ: no check_timeouts, http_reset not on layer 7 retries, no analyser lines for the response of local services; AN_REQ_HTTP_TARPIT, AN_REQ_HTTP_BODY for `balance url_param` and AN_RES_INSPECT in mode tcp are missing.
+The sources h1 and pt, split from trace-streams for its files.
 How: follow `trace/session.rs`: ask `shared.logs.trace.on(SOURCE)` first, then `trace::write()` with a `Place` and a `Context`. Add each source to `Traces::WRITTEN` and to WRITTEN of compare-logs' traces.py. `TRACE_ENTER`/`TRACE_LEAVE` without arguments get an empty context, which matters for `lock`.
 Users can rely on the front of a line, the texts of the levels error, user, proto and state, and the status lines of the verbosities clean and simple: those must be the same lines in the same order. Function names and line numbers of the developer level are constants: copy them where ours has the same step. Pointers cannot match.
 A source which is off costs one load, no more: measure instructions per request before and after.
-Left by trace-h2, after the above:
-fcgi, left by trace-h2 (21 scripted cases, lines in C and ours): mux_fcgi.c 2691 81 and 65, 2757 126 and 78, 3659 40 and 15, 3667 19 and 16: passes of C's receive loop, or lines we miss? Look at one case. No developer lines yet.
-spop (compare-spoe): mux_spop.c 2072 356 in C and 456 in ours, 2067 "waiting AGENT HELLO frame to be sent" is missing, no developer lines, no sites for allocation, full ring and killed connection.
-h2: 5543 "proxy stopped, sending GOAWAY" is repeated by C on later reads; the line of the access log comes before or after the shut lines of the stream (cases_h2_abort): the header dumps of `advanced` and `complete`.
-From log-steps-accept (scripts of compare-logs):
-- An HTTP/3 connection closed for the internal error of a stream that could not be made: our SETTINGS still arrive, C's are not counted by the client.
-- `timeline.py` seed 424243 case 19: an idle server connection closes at 7.5 s in ours only (now and then). `fs.hdng.*` at the accept with a count above 0 was not tried.
-From trace-services-last:
-- applet.c 577 "report EOS to SE" of a Lua TCP service, 684, 720 and 750 of the fast forward (stream/service.rs); 562 "waiting for more room" (12 in C for 2 MB of `show stat` read slowly, none in ours).
-From trace-ssl-rest (server/tls.rs, tls/handshake.rs; traces.py of compare-tls-handshakes):
-- A server connection which sends early data: the lines of the handshake's end are missing (ssl_sock.c 6888, 6972, 7007, 7749) and the flags differ (C 0x10000000 throughout, 0x8000 after the write, 0x40000000 at shutw). `server ... allow-0rtt` with `retry-on 0rtt-rejected` to an origin with `allow-0rtt`.
-- Not compared: the close lines (8132, 8206) after a failed handshake, of which ours writes none; `tx fatal error` (8109); the last `leaving` of io_cb without a connection after a bad record.
-- `method` in the `txn_close` line of a `mode tcp` frontend with `log-steps accept,close` whose server refuses: `-` in C, `GET` in ours (stream/context.rs `transaction_method`, `parsed`; `log_steps_accept.py` seed 96170). `res.ver` at `accept` (`every_fetch.py steps`).
-- `%B` of the 408 after a POST of the statistics form whose body never comes: 0 in C, 232 in ours with some timeouts (stream/service.rs; small_buffers.py).
-Finish this area: the feature TRACE of `-vv` is set once this item is in.
 """
