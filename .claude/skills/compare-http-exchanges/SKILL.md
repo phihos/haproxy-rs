@@ -1032,6 +1032,11 @@ and with `idle-ping`: 20 cases, 15 s.
      requests make goes into a box (`rarely`) with the values it needs moved in and handed back.
    - A local which has been borrowed keeps its place until its scope ends, moved or not: give it a scope, or move it
      into a new one before anything borrows it (`forward`'s request message, `receive_response`'s filtered one).
+   - The result of a wait which is matched arm by arm (`let request = read().await; match request { .. }`) stays to
+     the end of the block, and waits of the arms pay for it: take the usual case in the match of the call itself and
+     give the rest, with the connection, to one boxed `async fn` which ends it (`session::finish`).
+   - What a closure has borrowed counts as borrowed: deadlines made of one another before a wait go into a block which
+     returns the two values the wait needs.
    - The build for `-Zprint-type-sizes` prints nothing for what incremental compilation reuses: `CARGO_INCREMENTAL=0
      RUSTC_BOOTSTRAP=1`, and keep `RUSTC_BOOTSTRAP=1` on the other dev builds, or every change of it rebuilds the libraries.
 3. Under load `arena_chunks.py PID` tells what is held. Slow readers looked like 4.7 kB of parsed data a connection in
@@ -1045,4 +1050,5 @@ and with `idle-ping`: 20 cases, 15 s.
   and can be asked for again (a proxy's timeouts, references into the connection) costs as much as one which cannot.
 - `icount.py sum A N diff B` needs symbols: keep an unstripped copy of the build from before as well. A change in `h1` alone moves `h2`
   by some hundred instructions, by what the compiler inlines.
-- Behaviour of idle connections: `softstop_clients.py REF OURS` (compare-master-worker; only its `spread` cases may differ).
+- Behaviour of idle connections: `softstop_clients.py REF OURS` (compare-master-worker; only its `spread` cases may differ)
+  and `softstop_waiting.py` beside it.
