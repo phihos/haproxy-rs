@@ -283,3 +283,4 @@
 {"item": "spread-embryonic", "refusals": {}, "lesson": "C draws the end of a waiting connection anew at each look at its timer: compare what each kind of waiting connection gets, not only the ones which are idle after a request."}
 {"item": "request-memory-rest", "refusals": {}, "lesson": "An async fn and a future taken by value are held twice: return async move from a plain function, and pin a future where it is made."}
 {"item": "log-cost", "refusals": {}, "lesson": "Instructions fell to C's and the time hardly: count cache misses as well before a line of work is called done by its instructions."}
+{"item": "log-backend-change", "refusals": {}, "lesson": "A difference which comes and goes is run as C against C pinned to one CPU first: there C showed the same in 13 of 50 runs, where it had agreed with itself unpinned."}

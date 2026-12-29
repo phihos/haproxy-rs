@@ -1,5 +1,5 @@
 title = "A log backend's server right after a server has changed"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["log-cost"]
 touches = ["crates/hap-proxy/src/log/", "crates/hap-proxy/src/ring/"]
