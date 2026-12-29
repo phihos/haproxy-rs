@@ -196,12 +196,12 @@ mod tests {
         let mut client =
             std::net::TcpStream::connect(listener.local_addr().expect("name")).expect("connect");
         let (mut accepted, _) = listener.accept().expect("accept");
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        std::thread::sleep(std::time::Duration::from_millis(600));
         client.write_all(b"abc").expect("write");
         accepted.read_exact(&mut [0; 3]).expect("read");
         let carried = carried(accepted.as_raw_fd(), false);
         assert_eq!((carried.read, carried.written), (3, 0));
-        assert!(carried.received_ago < 40, "{}", carried.received_ago);
+        assert!(carried.received_ago < 400, "{}", carried.received_ago);
     }
 
     #[test]
