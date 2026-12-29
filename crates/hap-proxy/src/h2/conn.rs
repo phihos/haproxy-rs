@@ -975,11 +975,14 @@ impl Conn {
     /// - trailers: the demultiplexer waits at them until the data has been
     ///   taken, so nothing behind them is read before the stream has run.
     /// - an error of the connection (`GOAWAY` from us) or a reset of it
-    ///   promotes `ERR_PENDING` at once (`h2s_wake_one_stream`).
+    ///   promotes `ERR_PENDING` at once (`h2s_wake_one_stream`), but for a
+    ///   stream which was closed before, by an error of its own or a reset,
+    ///   which is not told again.
     ///
     /// A `GOAWAY` of the client is no error of its streams.
     pub fn gone_seen(&self, stream: &H2s, room: usize) -> bool {
-        let failed = self.phase >= Phase::Failed || self.goaway_failed || self.broken;
+        let failed = stream.state != State::Closed
+            && (self.phase >= Phase::Failed || self.goaway_failed || self.broken);
         stream.gone && (failed || !stream.unparsed && stream.rx.length <= room)
     }
 

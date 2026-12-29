@@ -1111,8 +1111,13 @@ pub async fn serve(
         let mut conn = link.borrow_mut();
         if let Some(stream) = conn.streams.get_mut(&sid) {
             let mut left_over = false;
+            // As much as the request's buffer takes (C: h2_rcv_buf).
+            let mut space = room.saturating_sub(BLOCK_OVERHEAD);
             while let Some(chunk) = stream.rx.data.pop_front() {
-                left_over |= head.message.push_data(&chunk, false) != chunk.len();
+                let part = &chunk[..chunk.len().min(space)];
+                let taken = head.message.push_data(part, false);
+                space -= taken;
+                left_over |= taken != chunk.len();
             }
             // A body cut short never ends the message.
             let short = left_over || stream.flags.content_length && stream.body_len != 0;

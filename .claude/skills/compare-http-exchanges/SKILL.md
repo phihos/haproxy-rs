@@ -160,10 +160,21 @@ What the reference does, where guessing goes wrong:
   trailers; how the client ends; same write or later); a name filters it (`h2frames.py cases_h2_overtaken.py
   pause.5.`). `overtaken_h1.py <haproxy>` is the same for HTTP/1 with and without a trace or Lua filter; diff two runs.
   Bodies larger than a buffer with a close or reset differ from C to C in about 9 cases.
+- An error of the connection is not told to a stream which an error of its own or a reset has closed before: such a
+  stream still connects, sends nothing and logs `-1 CH`. `cases_h2_gone.py` is that matrix (body sizes times kinds of
+  end; the reference agrees with itself on all of it).
+- C reads 16337 bytes into an empty buffer and what is free into one with something in it: a frame of 16000 bytes
+  behind a head is cut in two, and a stream which is gone answers each part.
 - A client which takes nothing gets RST_STREAM CANCEL after `timeout client`, `cL--` with the response all in.
 - `reject` rules send RST ENHANCE_YOUR_CALM and GOAWAY; `silent-drop` keeps the connection, mute.
 - Trailers are decoded only once the stream has taken the data before them.
 - Empty CONTINUATION frames are joined away and cost nothing; a block which fills the buffer is INTERNAL_ERROR.
+
+## Sizes of the DATA frames towards a client
+
+- With the client's window closed for a while, the frame sizes show how much the message of the response held: C keeps
+  nothing free for rules in front of a body it forwards (`tune.maxrewrite` applies to the head only), so what the client
+  left grows to the whole buffer. A DATA size which is short by about 1000 is that reserve; by 8, a block's header.
 
 ## Where the difference is only when something happens
 
