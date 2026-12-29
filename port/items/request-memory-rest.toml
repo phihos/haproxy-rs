@@ -1,5 +1,5 @@
 title = "Memory of an active request, second part: one state for both directions"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["request-memory", "idle-memory"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/"]
