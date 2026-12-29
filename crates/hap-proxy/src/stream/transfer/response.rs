@@ -818,7 +818,10 @@ pub(super) async fn receive_response<'r>(
             if result.is_err() && switched {
                 stream.record.bytes_out += source.buffered() as u64;
             }
-            result.map_err(ResponseError::Rule)?;
+            result.map_err(|end| {
+                progress.ruled_out.set(true);
+                ResponseError::Rule(end)
+            })?;
             if late {
                 return Err(ResponseError::Rule(Intercept::Abort(*b"sD")));
             }

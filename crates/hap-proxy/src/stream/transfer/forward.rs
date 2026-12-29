@@ -439,8 +439,17 @@ pub(super) async fn forward<C: Client>(
                 } else if !stream.until_close || unsent {
                     client.split().0.gone(None).await;
                 }
-                // Closed, not reset, as far as this side still can.
-                if let Server::H1 { writer, .. } = &mut server {
+                // Where only the response rules gave up, a connection which is through
+                // with the response serves another request.
+                if !stream.abandoned[0]
+                    && progress.request_done.get()
+                    && server.serves_again(&parser, exchange.want)
+                    && !tunnelled
+                    && !shared.leaves(stream.backend)
+                {
+                    server.keep(stream);
+                } else if let Server::H1 { writer, .. } = &mut server {
+                    // Closed, not reset, as far as this side still can.
                     let _ = writer.shutdown().await;
                 }
                 Outcome::Close
@@ -547,8 +556,9 @@ pub(super) async fn forward<C: Client>(
         }
         (Some(Err(error)), _) => {
             // A response of the proxy's own in place of one which is here as
-            // a whole leaves the connection to serve again.
-            let replaced = matches!(
+            // a whole leaves the connection to serve again, and so does a
+            // response rule which ends the stream.
+            let replaced = progress.ruled_out.get() || matches!(
                 error,
                 ResponseError::Rule(
                     Intercept::Reply(..) | Intercept::Made(..) | Intercept::Error(..)

@@ -508,6 +508,8 @@ says which functions and which callers the instructions are (`sum`). What it has
   checks every byte of bodies which go through the message and its writer.
 - `scripts/upload_cpu.py BINARY` gives the CPU per GB of bodies uploaded over HTTP/2: what a copy of a body costs
   (handing a piece on instead of copying it into the HTTP/1 output was 0.06 of 0.41 s/GB of user CPU).
+- `scripts/server_kept.py BINARY` says for each rule which ends a stream whether the server connection serves the
+  next request; `timeline.py` alone shows only when a side is closed.
 - `icount.py h2` and `h2ret` take about two minutes for their default count, more than `side.py` waits: use 2000 and 1000.
 - A build of an older commit beside the work: `git archive REV | tar -x -C DIR`, then `find DIR -type f -exec touch {} +`
   before `cargo build` with a `CARGO_TARGET_DIR` which has built another copy: the files carry the commit's time and
