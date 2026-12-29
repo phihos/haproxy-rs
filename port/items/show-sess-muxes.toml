@@ -10,4 +10,11 @@ details = """
 Split from show-sess-streams, whose files overlap less. Compare with `sessions.py` and `show_fd.py` of compare-cli. A request must not pay for it: at most 0.2% (icount.py h2).
 1. `h2s=`/`h2c=` lines and their like for HTTP/2, QUIC and FastCGI, five a side in C; the backend and server address and the fd of an HTTP/2 server; a server whose protocol came by ALPN reads as HTTP/1.
 2. `show fd` of HTTP/2 and FastCGI connections: `h2c.*` (h2_dump_h2c_info) and `fconn.*` (fcgi_show_fd); h2/ and fcgi/ must offer by descriptor st0, errcode, max_id, last_sid, flags, stream counts, glitches, dsi, the buffers and the expiry, read when asked for (show_fd.py `h2idle h2cpre`; `H2SRV=1 SRV="proto h2"`, `FCGISRV=1` with `idle`).
+Left by show-sess-streams, after the above; skip what costs a request anything:
+3. After `timeout tunnel` with an HTTP/2 server C answers each further DATA frame with another RST_STREAM (STREAM_CLOSED), ours sends the first only (h2/).
+4. `in=`/`out=` are not asked for with TLS on the client (or the server of a tunnel), for applet answers to a later request or over HTTP/2, for `log-forward` connections and for inspection behind `accept-proxy`; `sub`/`wex`/`iobuf` of a slow reader only for clear HTTP/1.
+5. `sessions.py`: tcp, `req f=` 0x848000 in C and 0x848101 in ours when data came before the server connected; `show_fd.py body`: `sd.kop=10` in C, 0 in ours (cli/engine/descriptors.rs).
+6. `-d` and `cpu_calls` with a response in pieces and `Connection: close`: C prints `cpu=3`, `clicls`, `srvcls`; ours `cpu=5`, `srvcls`, `clicls` (stream.c 2141-2189; stream/debug.rs `ended()`, stream/mod.rs).
+7. `.glitches=` stops at 4095 (listed.rs) and is not shown for server connections.
+Not planned, as each rule or each write would pay for it: `current_rule` of rules which are not Lua (stream.c 3981), `h1c .obuf=` of a slow reader.
 """
