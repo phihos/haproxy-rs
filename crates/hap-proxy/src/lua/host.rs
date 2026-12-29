@@ -436,13 +436,14 @@ impl Txn for StreamHost<'_> {
         // C wants more than `tune.maxrewrite` of HTX's free data space, which is short of the room by the
         // entry of the data and the one kept for another block.
         let rewrite = self.target.shared().global.tune.max_rewrite.max(0) as usize;
-        // The head is still in the buffer at the first call.
-        let head = if running && view.payload {
-            view.headers
+        // The head is still in the buffer at the first call, beside the data and with the entries
+        // of its blocks.
+        let free = if running && view.payload && view.headers > 0 {
+            capacity.saturating_sub(taken.saturating_add(held))
         } else {
-            0
+            room
         };
-        let may_recv = room.saturating_sub(head) > rewrite + 2 * hap_http::message::BLOCK_OVERHEAD;
+        let may_recv = free > rewrite + 2 * hap_http::message::BLOCK_OVERHEAD;
         MessageState {
             in_body,
             input: window.len,
