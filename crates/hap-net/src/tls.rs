@@ -27,6 +27,7 @@ use tokio::sync::Notify;
 use crate::meter;
 
 pub(crate) mod kernel;
+mod turn;
 pub use kernel::limit_key_updates;
 /// The most plaintext one write turns into records.
 const PIECE: usize = 32 * 1024;
@@ -921,12 +922,14 @@ pub(crate) async fn accept<C: Into<Choice>>(
 ) -> Result<Tls, HandshakeError> {
     let socket = io.get_ref();
     let mut acceptor = Acceptor::default();
-    let accepted = loop {
-        let read = loop {
+    // A turn is held from a read until what follows from it has been computed.
+    let (accepted, turn) = loop {
+        let (read, turn) = loop {
             let mut guard = io.readable().await.map_err(|error| HandshakeError::Io {
                 error,
                 hello: false,
             })?;
+            let turn = turn::turn().await;
             let received = &mut transcript.received;
             let read = guard.try_io(|io| {
                 acceptor.read_tls(&mut Recorded {
@@ -939,7 +942,7 @@ pub(crate) async fn accept<C: Into<Choice>>(
                 })
             });
             match read {
-                Ok(Ok(read)) => break read,
+                Ok(Ok(read)) => break (read, turn),
                 Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
                 Ok(Err(error)) => {
                     return Err(HandshakeError::Io {
@@ -955,7 +958,7 @@ pub(crate) async fn accept<C: Into<Choice>>(
             .get(..FIRST)
             .unwrap_or(&transcript.received);
         match acceptor.accept() {
-            Ok(Some(accepted)) => break accepted,
+            Ok(Some(accepted)) => break (accepted, turn),
             Ok(None) if read == 0 => return Err(HandshakeError::Closed { hello: false }),
             Ok(None) => {}
             Err((error, mut alert)) => {
@@ -1039,6 +1042,7 @@ pub(crate) async fn accept<C: Into<Choice>>(
         return Err(HandshakeError::Abandoned);
     }
     tls.take_early();
+    drop(turn);
     finish(io, &mut tls, first, transcript, Some(fixed_protocol)).await?;
     Ok(tls)
 }
@@ -1087,7 +1091,10 @@ pub(crate) async fn connect(
     name: ServerName<'static>,
     transcript: &mut Transcript,
 ) -> Result<Tls, HandshakeError> {
+    // The ClientHello is made in a turn too.
+    let turn = turn::turn().await;
     let (conn, kernel) = client_side(io, config, name)?;
+    drop(turn);
     let mut tls = Tls::new(Connection::Client(conn));
     tls.kernel = kernel;
     finish(io, &mut tls, Vec::new(), transcript, None).await?;
@@ -1107,7 +1114,9 @@ pub(crate) async fn connect_early(
     without: Without,
     done: Completion,
 ) -> Result<(Tls, Option<bool>), HandshakeError> {
+    let turn = turn::turn().await;
     let (mut conn, kernel) = client_side(io, config, name)?;
+    drop(turn);
     let early = conn.early_data().is_some();
     let mut tls = Tls::new(Connection::Client(conn));
     tls.kernel = kernel;
@@ -1144,6 +1153,7 @@ async fn finish(
 ) -> Result<(), HandshakeError> {
     let io_error = |error| HandshakeError::Io { error, hello: true };
     loop {
+        let mut turn = None;
         let sent = &mut transcript.sent;
         std::future::poll_fn(|cx| tls.poll_flush_keeping(cx, io, false, Some(&mut *sent)))
             .await
@@ -1169,6 +1179,7 @@ async fn finish(
             }
         } else {
             let mut guard = io.readable().await.map_err(io_error)?;
+            turn = Some(turn::turn().await);
             guard.try_io(|io| read_handshake(tls, io.get_ref(), transcript))
         };
         match read {
@@ -1188,6 +1199,7 @@ async fn finish(
             Ok(Err(error)) => return Err(io_error(error)),
             Err(_would_block) => {}
         }
+        drop(turn);
     }
 }
 
