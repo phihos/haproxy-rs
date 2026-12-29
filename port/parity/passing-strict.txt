@@ -4816,6 +4816,7 @@ kw:global.ssl-workaround-bogus-keylogfile.none:abc11c8d
 kw:global.ssl-workaround-bogus-keylogfile.word:ee1e9662
 kw:global.ssl-workaround-bogus-keylogfile.zero:12c3d352
 kw:global.stats-file.elsewhere:d1505cde
+kw:global.stats-file.many:7f196dc9
 kw:global.stats-file.minus:b0fe20db
 kw:global.stats-file.none:46473075
 kw:global.stats-file.word:9e1158f5
