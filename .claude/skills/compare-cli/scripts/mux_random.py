@@ -65,4 +65,4 @@ with ThreadPoolExecutor(1) as even, ThreadPoolExecutor(1) as odd:
         lines.update({re.sub(r"\s+", " ", d)[:110] for d in diff[2:] if d[:1] in "+-"})
 for line, n in lines.most_common(40):
     print(n, line)
-print(f"{len(different)} of {count} differ: {different}")
+print(f"{sum(lines.values())} lines; {len(different)} of {count} differ: {different}")
