@@ -201,16 +201,16 @@ pub(super) async fn send_request(
             max_headers,
             drop_trailers,
         } => {
-            let message = (
-                &**stream,
-                first,
-                name.as_deref(),
-                (*max_headers, *drop_trailers),
-            );
+            let (stream, name) = (&**stream, name.as_deref());
+            let limits = (*max_headers, *drop_trailers);
             let request = &mut *client;
             let reads = &mut server_reads;
             rarely(async move {
-                send_multiplexed(message, (filtered, proxied), request, reads, progress).await
+                let filtered = (filtered, proxied);
+                send_multiplexed(
+                    stream, first, name, limits, filtered, request, reads, progress,
+                )
+                .await
             })
             .await?;
         }
@@ -287,13 +287,12 @@ pub(super) async fn send_request(
 }
 
 /// The head, and what of the body came with it, to a server whose multiplexer takes messages.
+#[allow(clippy::too_many_arguments)]
 async fn send_multiplexed(
-    (stream, first, name, (max_headers, drop_trailers)): (
-        &server::handle::Handle,
-        &mut Message,
-        Option<&(Vec<u8>, Vec<u8>)>,
-        (usize, bool),
-    ),
+    stream: &server::handle::Handle,
+    first: &mut Message,
+    name: Option<&(Vec<u8>, Vec<u8>)>,
+    (max_headers, drop_trailers): (usize, bool),
     (filtered, proxied): (Option<&Filters>, &RefCell<&mut Stream<'_>>),
     client: &mut impl Request,
     server_reads: &mut bool,
