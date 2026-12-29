@@ -13,4 +13,6 @@ Left by filtered-bodies (instructions over a request without filters, `cost.py i
 3. `CF_WAKE_ONCE` (stconn.c 1658, stream.c 2639 and 2749; ours filters/sends.rs and the loops of transfer/): calls of a filter with `forward=0` are missing: random_filters.py 61177000/1 and /17, 4711/84, 33107/107. Only if requests without filters pay nothing.
 4. 90125/104 (`upper_hold - res`, a response ended by the close): 15362 bytes in C, 15370 ours. 90125/115 (a log line C has not written when the case ends), 90125/168 (`endwait - req`).
 5. FastCGI, the request's side: C sends a body as two records (15165 + 835), ours one: random_cases.py 90515/47, 90516/87.
+
+Bandwidth limit of a few bytes a period: `random_filters.py` seed 28292000 case 11 (`http bodies limit 3 req`, a chunked PUT) sends the server chunks of 6, 3, 3, 6, 3 bytes where C sends 3, 3, 3, 3, 3, 3, 6, 3, 6; every run, and with the builds before today too. Random `limit` cases with 1 to 10 bytes say how often.
 """

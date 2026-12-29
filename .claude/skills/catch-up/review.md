@@ -103,3 +103,7 @@ Retrospective of 29 December, evening (show-sess-streams to show-sess-muxes): no
 one item holds `stream/`, collect the open points which are in one other directory alone into an item of their own (h2-frames). A cost of 0.4% a
 request got in because it was compared in debug builds: `icount.py keep` in release or quick builds of both, and again after the merge. A finding on
 the side ("not introduced by this item") is timed at once: one of a wrong timer was fixed within the same merge.
+
+Retrospective of 29 December, night (stream-memory to h2-bulk): five merges, two refusals, both for notes appended to the same skill file (now merged by git). Splitting items by directory kept four running. What our
+figures did not cover hid the largest gap: large bodies cost twice C's CPU while every tracked figure was of small responses. When a figure reaches its aim, ask which size, direction, protocol and number of connections it stands for.
+A suspicion from reading the code is run before it is planned: that ours holds back half a DATA frame was a minute's script, and wrong.
