@@ -197,6 +197,11 @@ async fn run(
     };
     stream.both(|c| c.bytes += bytes);
     let gone_already = given_up && result.is_none();
+    // C: the server is let go of as the `ACK` ends the exchange's side of the stream, and the
+    // stream itself, with the backend's count, only behind the asking stream's next step.
+    if matches!(result, Some(Ok(_))) {
+        stream.release_server();
+    }
     if let Some(result) = result {
         tell(result);
     }
