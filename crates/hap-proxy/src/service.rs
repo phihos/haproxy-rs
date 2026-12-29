@@ -137,7 +137,9 @@ impl Io {
     /// Takes as much of `data` for the response as there is room for.
     pub fn write(&mut self, data: &[u8]) -> usize {
         if self.http {
-            let room = self.response.free_data().saturating_sub(self.reserve);
+            // C: applet_htx_output_room: the service's own buffer is filled to its end.
+            // Behind a block of data it needs no block of its own, which `push_data` knows.
+            let room = self.response.free();
             let count = data.len().min(room);
             if count == 0 {
                 return 0;

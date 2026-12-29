@@ -84,7 +84,7 @@ fn refused<'r>(stream: &mut Stream<'_>, look: Look) -> Result<(), End<'r>> {
 }
 
 /// Moves what the service has produced into the response of the stream, as far as there is room.
-fn take_response(stream: &mut Stream<'_>, io: &mut Io) -> u64 {
+fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
     let held = log::payload(&stream.response);
     let ended = io.response.eom();
     let mut rest = Message::new(io.response.capacity());
@@ -97,7 +97,7 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io) -> u64 {
         match block {
             Block::Data(data) => {
                 // What waits for rules leaves them room, as the service's own buffer does.
-                let room = stream.response.free_data().saturating_sub(io.reserve);
+                let room = stream.response.free_data().saturating_sub(reserve);
                 let count = data.len().min(room);
                 let stored = match count {
                     0 => 0,
@@ -149,7 +149,9 @@ impl Outgoing<'_> {
                 }
             }
         }
-        let took = take_response(stream, io);
+        // Once something has been sent, C's channel forwards and keeps nothing free for rules.
+        let forwards = self.sent && self.filters.is_none();
+        let took = take_response(stream, io, if forwards { 0 } else { io.reserve });
         self.took = took != 0;
         stream.record.bytes_out += took;
         if !self.head_done {
@@ -366,7 +368,8 @@ pub(super) async fn run<C: Client>(
         body_size: 0,
         compressing: false,
     };
-    let mut io = Io::new(true, limit, bufsize);
+    let mut io = Io::new(true, limit, capacity);
+    io.reserve = bufsize.saturating_sub(limit);
     if hand_over(stream, &filters, &mut io).is_err() {
         stream.end(b"IC");
         return phases::answer(stream, client, phases::Intercept::Error(500, *b"IC")).await;
@@ -438,7 +441,8 @@ pub(super) async fn run<C: Client>(
                 }
             }
             let mut step = None;
-            if !out.ended {
+            // C wakes an applet once all of what it wrote has left its buffer.
+            if !out.ended && (!out.sent || io.response.is_empty()) {
                 let mut now = {
                     let _pieces = service
                         .made_in_pieces()
