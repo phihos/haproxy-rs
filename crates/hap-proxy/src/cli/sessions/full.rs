@@ -165,9 +165,10 @@ impl Described<'_> {
         };
         format!(
             "h1c={} h1c.flg=0x{connection:x} .sub={} .ibuf=0@(nil)+0/0 \
-             .obuf=0@(nil)+0/0 .evts= .glitches=0 .task={} .exp={}",
+             .obuf=0@(nil)+0/0 .evts= .glitches={} .task={} .exp={}",
             self.pointer(at + 3),
             end.sub,
+            end.glitches,
             self.pointer(at + 2),
             end.task.map_or_else(|| "<NEVER>".to_owned(), time),
         )

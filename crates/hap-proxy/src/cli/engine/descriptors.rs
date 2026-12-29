@@ -427,7 +427,8 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
                     let h1c = u32::from(next) << 15;
                     carried(out, "H1", context);
                     let part = partial.then(|| listed::part(fd)).flatten();
-                    h1_state(out, h1c, expires, part.map(|p| (shared, p)));
+                    let glitches = noted.map_or(0, |n| n.glitches);
+                    h1_state(out, (h1c, glitches), expires, part.map(|p| (shared, p)));
                     layers(out, "H1", tls, false, context);
                 }
                 Some(Stands::H2) => transport(out, Some("H2"), tls, false, context),
@@ -482,7 +483,7 @@ fn line(shared: &Shared, known: &Known, mask: u32, fd: RawFd, out: &mut Vec<u8>)
             if single {
                 // `H1C_F_IS_BACK`, `H1C_F_WAIT_NEXT_REQ`,
                 // `H1C_F_SILENT_SHUT`
-                h1_state(out, 0x8000_8800, None, None);
+                h1_state(out, (0x8000_8800, 0), None, None);
             }
             layers(out, mux, tls, true, None);
         }
@@ -529,7 +530,7 @@ fn of_stream(
 /// a stream of the multiplexer's too.
 fn h1_state(
     out: &mut Vec<u8>,
-    flags: u32,
+    (flags, glitches): (u32, u32),
     expires: Option<Instant>,
     part: Option<(&Shared, listed::Part)>,
 ) {
@@ -542,7 +543,7 @@ fn h1_state(
     };
     let _ = write!(
         out,
-        " h1c.flg=0x{flags:x} .sub=1 .ibuf={held} .obuf=0@(nil)+0/0 .evts= .glitches=0 \
+        " h1c.flg=0x{flags:x} .sub=1 .ibuf={held} .obuf=0@(nil)+0/0 .evts= .glitches={glitches} \
          .task=0x0 .exp="
     );
     match expires.map(|at| at.saturating_duration_since(Instant::now())) {

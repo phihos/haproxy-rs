@@ -63,7 +63,12 @@ pub(crate) struct Noted {
     /// A PROXY protocol header has come.
     pub rcvd_proxy: bool,
     pub stands: Stands,
+    /// The glitches of the connection as of then, at most [`MOST_GLITCHES`].
+    pub glitches: u32,
 }
+
+/// What the word has room for.
+const MOST_GLITCHES: u32 = 0xfff;
 
 fn pack(noted: Noted, base: Instant) -> u64 {
     let (state, a, b, expires) = match noted.stands {
@@ -84,6 +89,7 @@ fn pack(noted: Noted, base: Instant) -> u64 {
         | u64::from(b) << 3
         | u64::from(noted.rcvd_proxy) << 4
         | ((noted.thread as u64) & 0xfff) << 8
+        | u64::from(noted.glitches.min(MOST_GLITCHES)) << 20
         | u64::from(expires) << 32
 }
 
@@ -106,6 +112,7 @@ fn unpack(word: u64, base: Instant) -> Option<Noted> {
         thread: (word >> 8) as usize & 0xfff,
         rcvd_proxy: word & 16 != 0,
         stands,
+        glitches: (word >> 20) as u32 & MOST_GLITCHES,
     })
 }
 
@@ -158,6 +165,21 @@ pub(crate) fn part(fd: i32) -> Option<Part> {
     })
 }
 
+/// Changes the glitches of what was last noted of descriptor `fd`, which a request has just
+/// added to.
+pub(crate) fn note_glitches(fd: Option<i32>, glitches: u32) {
+    let Some(fd) = fd.and_then(|fd| usize::try_from(fd).ok()) else {
+        return;
+    };
+    let Some(block) = BLOCKS.get(fd / PER_BLOCK).and_then(OnceLock::get) else {
+        return;
+    };
+    let word = &block[fd % PER_BLOCK];
+    let others = word.load(Ordering::Relaxed) & !(u64::from(MOST_GLITCHES) << 20);
+    let glitches = u64::from(glitches.min(MOST_GLITCHES)) << 20;
+    word.store(others | glitches, Ordering::Relaxed);
+}
+
 /// What was last noted of descriptor `fd`.
 pub(crate) fn noted(fd: i32) -> Option<Noted> {
     let fd = usize::try_from(fd).ok()?;
@@ -196,10 +218,11 @@ mod tests {
                     thread: 65,
                     rcvd_proxy: true,
                     stands,
+                    glitches: 3,
                 },
             );
             let read = noted(70_000).expect("noted");
-            assert_eq!((read.thread, read.rcvd_proxy), (65, true));
+            assert_eq!((read.thread, read.rcvd_proxy, read.glitches), (65, true, 3));
             match (read.stands, stands) {
                 (Stands::H1 { expires, .. }, Stands::H1 { .. }) => {
                     let off = at.saturating_duration_since(expires.expect("set"));

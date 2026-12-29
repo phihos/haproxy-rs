@@ -7,6 +7,7 @@ use hap_net::carried;
 
 use super::*;
 use crate::Owner;
+use crate::session::listed;
 use view::Kind;
 
 /// `SC_FL_NEED_ROOM`
@@ -16,6 +17,10 @@ const STREAMING: u32 = 0x0003_0001;
 
 impl Described<'_> {
     pub(super) fn ask_sockets(&self, view: &mut View) {
+        let identity = &self.entry.identity;
+        if let Some(noted) = identity.client_fd.filter(|_| identity.front.mux == Mux::H1) {
+            view.client.glitches = listed::noted(noted).map_or(0, |noted| noted.glitches);
+        }
         match view.stage {
             Stage::Cli => self.asking(view),
             Stage::Inspect if !self.doing.http => self.inspected(view),

@@ -186,6 +186,7 @@ impl Session {
                 thread: self.thread.index,
                 rcvd_proxy: self.rcvd_proxy,
                 stands,
+                glitches: self.glitches.load(Ordering::Relaxed),
             },
         );
     }
@@ -243,6 +244,7 @@ pub(crate) fn now() -> (i64, u32) {
 fn count_glitches(shared: &Shared, session: &Session, count: u32) -> u32 {
     let total = session.glitches.fetch_add(count, Ordering::Relaxed) + count;
     session.counters.count(Event::Glitches(count), shared.clock);
+    listed::note_glitches(session.client_fd, total);
     total
 }
 

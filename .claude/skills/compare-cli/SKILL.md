@@ -242,8 +242,9 @@ is `cli_has_level`, `?` on `Err(error(...))` is `return cli_err(...)`.
 
 `scripts/show_fd.py <reference haproxy> target/debug/haproxy [case...]` holds one sort of connection per case (client
 connections before, between and after requests, handshakes, PROXY headers, idle connections to HTTP/1, TLS, HTTP/2 and
-FastCGI servers) and diffs the lines of the connections. What differs for a reason: `h2c.`, `fconn.` and with a stream
-`h1c.`/`h1s.`/`.sc.`, which are the state of a multiplexer; a half-sent request's `.ibuf=`.
+FastCGI servers) and diffs the lines of the connections. What differs for a reason: `h2c.` and `fconn.`, which are the
+state of a multiplexer. Run it also with `BINDOPT="accept-proxy ssl crt <pem>"` and the `pp*` cases, for what a PROXY
+header leaves while the TLS handshake waits.
 
 ## The dumps of the engine
 
@@ -341,6 +342,12 @@ stream per state in both, side by side, and diffs `show sess` and `show sess all
 masked. A connect which hangs comes from a listener with a full backlog. `http-request lua` with
 `tune.lua.forced-yield` huge and `warn-blocked-traffic-after 100ms` gets a warning which dumps the stream of a
 thread; `dumps_load.py` needs a binary with symbols (not a stripped copy) or its panics count as bad.
+
+Ours works out byte counts, `sub=`, the write timeouts and `iobuf.flags` when a dump asks, from the sockets (poll,
+`TCP_INFO`, queue lengths: `hap_net::carried`, `cli/sessions/live.rs`), so a value which the kernel knows costs a stream
+nothing. A protocol header or TLS makes the socket count more than the stream does: check such a case apart. Two
+reference runs differ by themselves in `out=` of a slow reader, the event bits of `req f=` and `rex`/`wex` by a second.
+A ring server's connection after `shutdown session` shows its end only to the server: note reset or FIN there.
 
 ## Recipes for dumps which only a moment shows
 

@@ -68,6 +68,8 @@ pub(super) struct End {
     pub wto: Option<i64>,
     /// `IOBUF_FL_*`
     pub iobuf: u32,
+    /// The glitches of an HTTP/1 connection.
+    pub glitches: u32,
     /// What is left of the timeout of the multiplexer's own task.
     pub task: Option<i64>,
 }
@@ -95,6 +97,7 @@ impl Default for End {
             rto: None,
             wto: None,
             iobuf: 0,
+            glitches: 0,
             task: None,
         }
     }
