@@ -94,3 +94,6 @@ Every figure names the binary it was taken with, and the binary is checked first
 the build with `set -e`, delete the old copy before making the new one, and compare checksums (`cmp`) before comparing figures.
 A wait which is added to the path of every request is paid by every request: run `idle_memory.py` (`active`) before and after; one watch for a rare case took 0.5 kB of each. Box what only some need when they need it.
 After a change to filters, services or anything that holds a stream, look at rest: clients which leave at every point (half sent, reset, closed after the answer), then descriptors and `show sess` five seconds later. Runs of finished requests showed nothing.
+
+No gate looks for `unsafe` outside `hap-net` and the binary's process module (docs/ARCHITECTURE.md, Code): `git diff main... | grep '^+.*unsafe'` before each merge. It came in once with a checksum, where the crate crc32fast did as well.
+Retrospective of 29 December, afternoon (term-events-rest to filtered-cost): one refusal in six merges. Reviews found what gates cannot: `unsafe` in the wrong crate. A merge deletes the worktree, so never stand in one.

@@ -1,0 +1,13 @@
+title = "show sess all and show fd: the lines of HTTP/2, QUIC and FastCGI"
+status = "ready"
+priority = 11
+depends_on = ["show-sess-streams", "h2-server-wakes"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+upstream = ["src/mux_h2.c h2_show_sd(), h2_dump_h2c_info(), src/mux_quic.c, src/mux_fcgi.c fcgi_show_fd()"]
+vtc = []
+details = """
+Split from show-sess-streams, whose files overlap less. Compare with `sessions.py` and `show_fd.py` of compare-cli. A request must not pay for it: at most 0.2% (icount.py h2).
+1. `h2s=`/`h2c=` lines and their like for HTTP/2, QUIC and FastCGI, five a side in C; the backend and server address and the fd of an HTTP/2 server; a server whose protocol came by ALPN reads as HTTP/1.
+2. `show fd` of HTTP/2 and FastCGI connections: `h2c.*` (h2_dump_h2c_info) and `fconn.*` (fcgi_show_fd); h2/ and fcgi/ must offer by descriptor st0, errcode, max_id, last_sid, flags, stream counts, glitches, dsi, the buffers and the expiry, read when asked for (show_fd.py `h2idle h2cpre`; `H2SRV=1 SRV="proto h2"`, `FCGISRV=1` with `idle`).
+"""

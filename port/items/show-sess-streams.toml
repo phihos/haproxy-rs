@@ -1,21 +1,20 @@
-title = "show sess all: lines of the multiplexers, slow readers, byte counts"
+title = "show sess all and show fd: slow readers, byte counts, HTTP/1"
 status = "ready"
 priority = 10
 depends_on = ["show-fd-rest", "show-sess-rest", "request-cost-last", "trace-h2"]
-touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-proxy/src/stream/registry.rs", "crates/hap-proxy/src/session/listed.rs", "crates/hap-proxy/src/h1/"]
 subsystems = []
 upstream = ["src/stream.c: strm_dump_to_buffer()", "src/mux_h2.c h2_show_sd(), src/mux_quic.c, src/mux_fcgi.c"]
 vtc = []
 details = """
 Cut off from show-sess-rest; compare with `sessions.py` of compare-cli. A request must not pay for it: at most 0.2% of a kept-alive request (icount.py keep), nothing in tcp mode.
-1. `h2s=`/`h2c=` lines and their like for HTTP/2, QUIC and FastCGI, five a side in C; the backend and server address and the fd of an HTTP/2 server; a server whose protocol came by ALPN reads as HTTP/1.
 2. `sessions.py ... slowread`: `sub=3`, `wex`/`wto`, `out=`, `iobuf.flags=4`, CF_STREAMER in `res f=`, NEED_ROOM in `scb`.
 3. Full form: `in=`/`out=` are 0 for tcp, internal streams and applet answers; `req f=` in tcp mode (0x848101 in C, 0x848000); backend address and fd while connecting; `fd=-1` for a reused server connection; `.sc.evts=` empty where C has `s8`; `p_con=`; `age=` (C subtracts whole seconds, stream.c 3751 and 4434).
 4. After `shutdown sessions` a ring server's connection ends with a reset in C and a FIN in ours. Not run: cpu_calls order with -d; `timeout tunnel` with an HTTP/2 server and a slow client.
 Left by show-fd-rest (show_fd.py and tasks.py of compare-cli; cli/engine/descriptors.rs, session/listed.rs):
-5. `show fd` of HTTP/2 and FastCGI connections: `h2c.*` (h2_dump_h2c_info) and `fconn.*` (fcgi_show_fd); h2/ and fcgi/ must offer by descriptor st0, errcode, max_id, last_sid, flags, stream counts, glitches, dsi, the buffers and the expiry, read when asked for (show_fd.py `h2idle h2cpre`; `H2SRV=1 SRV="proto h2"`, `FCGISRV=1` with `idle`). HTTP/1 connections with a stream have no `h1c.*`, `h1s.*`, `.sd.*`, `.sc.*`, `.subs=` (cases `wait`, `body`); a half-sent request lacks `.ibuf=` and `h1s=` (`half`, `pipe`): h1/ must say what it holds.
+5. `show fd`: HTTP/1 connections with a stream have no `h1c.*`, `h1s.*`, `.sd.*`, `.sc.*`, `.subs=` (cases `wait`, `body`); a half-sent request lacks `.ibuf=` and `h1s=` (`half`, `pipe`): h1/ must say what it holds.
    A PROXY header which came while the TLS handshake still waits: RCVD_PROXY and RAW in C (tcp/handshake.rs). `.glitches=` is always 0.
-Finish this area: no further item is planned for it.
+The lines of HTTP/2, QUIC and FastCGI are in show-sess-muxes.
 From stats-small-buffers (small_buffers.py, tasks.py of compare-cli):
 - `current_rule` of rules which are not Lua in the dump of a caught thread (stream.c 3981), only if noting it costs a rule nothing.
 """

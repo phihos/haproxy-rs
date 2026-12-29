@@ -36,6 +36,7 @@ done
 
 absolute() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
 [ -z "$out" ] || out=$(absolute "$out")
+[ -z "$out" ] || mkdir -p "$(dirname "$out")"
 [ -z "$profile" ] || profile=$(absolute "$profile")
 target=$(absolute "${CARGO_TARGET_DIR:-$(dirname "$0")/../../target}")/release-pgo
 
