@@ -193,6 +193,12 @@ pub(super) async fn send_request(
             if matches!(&**stream, server::handle::Handle::Fcgi(request) if request.waited()) {
                 take_in(client, first).await;
             }
+            if let server::handle::Handle::Fcgi(request) = &**stream
+                && filtered.is_some()
+                && client.complete()
+            {
+                request.request_is_whole();
+            }
             let mut result = stream
                 .send_head(first, name, *max_headers, progress.server_timeout.get())
                 .await;

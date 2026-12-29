@@ -63,6 +63,8 @@ pub struct Handle {
     chunked: Cell<bool>,
     /// The response ended with nothing left to mark.
     ended_alone: Cell<bool>,
+    /// The client's side has all of the request, whatever filters have passed on of it.
+    whole: Cell<bool>,
     /// The connection was waited for until the application had answered.
     waited: Cell<bool>,
 }
@@ -166,6 +168,7 @@ impl Handle {
             sent: Notify::new(),
             refused: Cell::new(None),
             waited: Cell::new(false),
+            whole: Cell::new(false),
             seen: Cell::new((MsgFlags(0), 0)),
             invalid: RefCell::default(),
             refused_after_end: Cell::new(false),
@@ -299,7 +302,8 @@ impl Handle {
         let id = u16::try_from((conn.max_id + 1) | 1).map_err(|_| SendError::Gone)?;
         let line = message.request_line().ok_or(SendError::Unwritable)?;
         // The application is told the length of what it gets.
-        if !line.flags.has(LineFlags::CLEN) && !message.eom() {
+        // C looks at whether its buffer has the end, not at what of it may be written.
+        if !line.flags.has(LineFlags::CLEN) && !message.eom() && !self.whole.get() {
             self.refused.set(Some(Refusal::NotWhole));
             return Err(SendError::Unwritable);
         }
@@ -412,6 +416,10 @@ impl Handle {
 
     /// Whether the connection was made only once the application had said what it takes. C has
     /// read the request's body on by then, no longer keeping room for rules.
+    pub fn request_is_whole(&self) {
+        self.whole.set(true);
+    }
+
     pub fn waited(&self) -> bool {
         self.waited.get()
     }
