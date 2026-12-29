@@ -759,6 +759,7 @@ impl Attempt {
                     Ok(Some(offered)) => {
                         self.offered = offered;
                         transport.set_tls_guard(Box::new(permit));
+                        self.watch(transport);
                         return Ok(());
                     }
                     // The session takes no early data, and it has been made.
@@ -807,18 +808,24 @@ impl Attempt {
         if traced {
             self.trace_done(transport);
         }
-        if crate::trace::armed(ssl::SOURCE) {
-            let name = self.shared.proxies[self.backend].name.clone();
-            let id = std::ptr::from_ref(transport).addr();
-            let watch = ssl::watch(self.shared.clone(), true, name, id, ssl::READY, false);
-            transport.watch_tls(watch);
-        }
+        self.watch(transport);
         let resumed = transport
             .tls()
             .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
         self.count(Some(resumed));
         self.agreed(transport.tls().and_then(|c| c.alpn_protocol()));
         Ok(())
+    }
+
+    /// Has what the connection does from now on traced, once the source has
+    /// been in use.
+    fn watch(&self, transport: &mut Transport) {
+        if crate::trace::armed(ssl::SOURCE) {
+            let name = self.shared.proxies[self.backend].name.clone();
+            let id = std::ptr::from_ref(transport).addr();
+            let watch = ssl::watch(self.shared.clone(), true, name, id, ssl::READY, false);
+            transport.watch_tls(watch);
+        }
     }
 
     /// What the lines of the source `ssl` say of the connection on
