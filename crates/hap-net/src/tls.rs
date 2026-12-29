@@ -245,6 +245,51 @@ struct Sending {
     transcript: Transcript,
 }
 
+/// What the TLS of a connection does once it is watched, for the lines of C's
+/// `ssl_sock.c`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Records have arrived from the socket.
+    Woken,
+    /// A read which gave `bytes`; `more` if it had room for more.
+    Read {
+        bytes: usize,
+        more: bool,
+    },
+    /// A read which gave early data.
+    EarlyRead(usize),
+    /// A read which found nothing.
+    Empty,
+    /// A read which found the peer's `close_notify`.
+    Notified,
+    /// A read which found the end of the connection without one.
+    Ended,
+    /// A read which failed: a record which is none, or the socket.
+    ReadFailed {
+        tls: bool,
+    },
+    Written(usize),
+    /// Written as early data.
+    EarlyWritten(usize),
+    WriteFailed,
+    /// `close_notify` has been sent.
+    Shutdown,
+    /// The connection is let go of.
+    Closed,
+}
+
+/// Who is told of them.
+pub type Watch = Box<dyn FnMut(Step) + Send>;
+
+/// Told of the end when the TLS state goes.
+struct Watching(Watch);
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        (self.0)(Step::Closed);
+    }
+}
+
 /// The TLS state of a connection.
 pub(crate) struct Tls {
     conn: Connection,
@@ -268,6 +313,8 @@ pub(crate) struct Tls {
     kernel: Option<Box<kernel::Wanted>>,
     /// Held as long as the connection lives, for the caller's accounting.
     _guard: Option<Box<dyn Any + Send>>,
+    /// There while the connection is traced.
+    watch: Option<Box<Watching>>,
 }
 
 /// An error of the TLS layer, as an I/O error.
@@ -276,6 +323,18 @@ fn broken(error: rustls::Error) -> io::Error {
 }
 
 impl Tls {
+    #[inline]
+    fn note(&mut self, step: Step) {
+        if let Some(watch) = &mut self.watch {
+            (watch.0)(step);
+        }
+    }
+
+    /// Tells `watch` what the connection does from now on.
+    pub(crate) fn watch(&mut self, watch: Watch) {
+        self.watch = Some(Box::new(Watching(watch)));
+    }
+
     /// Writes records until nothing is left or the socket is full.
     fn try_flush(&mut self, socket: &Socket) -> io::Result<()> {
         while self.conn.wants_write() {
@@ -354,6 +413,7 @@ impl Tls {
     /// and most calls find nothing.
     fn buffered(&mut self, buf: &mut ReadBuf<'_>) -> Option<io::Result<()>> {
         if !self.early.is_empty() {
+            let before = buf.filled().len();
             while buf.remaining() > 0 && !self.early.is_empty() {
                 let (first, _) = self.early.as_slices();
                 let n = first.len().min(buf.remaining());
@@ -363,6 +423,7 @@ impl Tls {
             if self.early.is_empty() {
                 self.early = VecDeque::new();
             }
+            self.note(Step::EarlyRead(buf.filled().len() - before));
             return Some(Ok(()));
         }
         if self.refused {
@@ -395,14 +456,20 @@ impl Tls {
                 break;
             }
             match failed {
-                None => self.eof = true,
+                None => {
+                    self.eof = true;
+                    self.note(Step::Notified);
+                }
                 Some(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     return self.eof.then_some(Ok(()));
                 }
                 // The peer closed without `close_notify`, which C takes as
                 // the end all the same.
-                Some(e) if e.kind() == io::ErrorKind::UnexpectedEof => {}
-                Some(e) => return Some(Err(e)),
+                Some(e) if e.kind() == io::ErrorKind::UnexpectedEof => self.note(Step::Ended),
+                Some(e) => {
+                    self.note(Step::ReadFailed { tls: true });
+                    return Some(Err(e));
+                }
             }
             return Some(Ok(()));
         }
@@ -410,6 +477,11 @@ impl Tls {
             && let Some(kernel) = &mut self.kernel
         {
             kernel.read = true;
+        }
+        if buf.filled().len() > before {
+            let bytes = buf.filled().len() - before;
+            let more = buf.remaining() > 0;
+            self.note(Step::Read { bytes, more });
         }
         Some(Ok(()))
     }
@@ -437,6 +509,9 @@ impl Tls {
             Err(e) => {
                 // The alert, if it goes out at once.
                 let _ = self.try_flush(socket);
+                if self.pending.is_none() {
+                    self.note(Step::ReadFailed { tls: true });
+                }
                 self.end_handshake(Outcome::Failed(Some(&e)));
                 Err(broken(e))
             }
@@ -640,13 +715,24 @@ impl Tls {
                 })
             });
             match read {
-                Ok(Ok(read)) => self.process(read, io.get_ref())?,
+                Ok(Ok(read)) => {
+                    if self.pending.is_none() {
+                        self.note(Step::Woken);
+                    }
+                    self.process(read, io.get_ref())?;
+                }
                 Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
                 Ok(Err(e)) => {
+                    self.note(Step::Woken);
+                    self.note(Step::ReadFailed { tls: false });
                     self.end_handshake(Outcome::Failed(None));
                     return Poll::Ready(Err(e));
                 }
-                Err(_would_block) => {}
+                Err(_would_block) => {
+                    if self.pending.is_none() {
+                        self.note(Step::Empty);
+                    }
+                }
             }
         }
     }
@@ -679,6 +765,14 @@ impl Tls {
                 into: Self::record(&mut self.pending).map(|t| &mut t.received),
                 frame: self.kernel.as_mut().map(|k| &mut k.frame),
             });
+            if let Err(e) = &read
+                && self.pending.is_none()
+            {
+                self.note(match e.kind() {
+                    io::ErrorKind::WouldBlock => Step::Empty,
+                    _ => Step::ReadFailed { tls: false },
+                });
+            }
             if let Err(e) = &read
                 && e.kind() != io::ErrorKind::WouldBlock
             {
@@ -718,7 +812,10 @@ impl Tls {
         if self.refused {
             return Poll::Ready(Err(refusal()));
         }
-        ready!(self.poll_flush(cx, io, more))?;
+        if let Err(e) = ready!(self.poll_flush(cx, io, more)) {
+            self.note(Step::WriteFailed);
+            return Poll::Ready(Err(e));
+        }
         if self.unreported > 0 {
             let done = std::mem::take(&mut self.unreported);
             return Poll::Ready(Ok(done.min(data.len())));
@@ -728,10 +825,16 @@ impl Tls {
         }
         let piece = data.get(..PIECE).unwrap_or(data);
         let taken = self.conn.writer().write(piece)?;
+        if taken > 0 {
+            self.note(Step::Written(taken));
+        }
         let more = more || taken < data.len();
         match self.poll_flush(cx, io, more) {
             Poll::Ready(Ok(())) => Poll::Ready(Ok(taken)),
-            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Ready(Err(e)) => {
+                self.note(Step::WriteFailed);
+                Poll::Ready(Err(e))
+            }
             Poll::Pending => {
                 self.unreported = taken;
                 Poll::Pending
@@ -802,6 +905,9 @@ impl Tls {
             .and_then(|mut early| early.write(piece).ok())
             .unwrap_or_default();
         client.sent = taken > 0;
+        if taken > 0 {
+            self.note(Step::EarlyWritten(taken));
+        }
         taken
     }
 
@@ -815,6 +921,7 @@ impl Tls {
         }
         if !std::mem::replace(&mut self.closing, true) {
             self.conn.send_close_notify();
+            self.note(Step::Shutdown);
         }
         let _ = self.try_flush(socket);
     }
@@ -1348,6 +1455,7 @@ impl Tls {
             deaf: false,
             kernel: None,
             _guard: None,
+            watch: None,
         }
     }
 
@@ -1390,6 +1498,8 @@ pub(crate) struct Kept {
     alpn: Option<Vec<u8>>,
     taken: Option<Arc<EarlyData>>,
     _guard: Option<Box<dyn Any + Send>>,
+    /// Of the kernel's records only the end is told.
+    _watch: Option<Box<Watching>>,
 }
 
 impl std::fmt::Debug for Kept {
@@ -1456,6 +1566,7 @@ impl Layer {
             alpn: tls.conn.alpn_protocol().map(<[u8]>::to_vec),
             taken: tls.taken.take(),
             _guard: tls._guard.take(),
+            _watch: tls.watch.take(),
         }));
         let Layer::User(tls) = std::mem::replace(self, gone) else {
             return;
@@ -1519,6 +1630,12 @@ impl Layer {
         match self {
             Layer::User(tls) => tls.on_completion(done),
             Layer::Kernel(_) => Err(done),
+        }
+    }
+
+    pub(crate) fn watch(&mut self, watch: Watch) {
+        if let Layer::User(tls) = self {
+            tls.watch(watch);
         }
     }
 

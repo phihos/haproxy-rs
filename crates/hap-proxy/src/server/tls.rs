@@ -807,6 +807,11 @@ impl Attempt {
         if traced {
             self.trace_done(transport);
         }
+        if crate::trace::armed(ssl::SOURCE) {
+            let name = self.shared.proxies[self.backend].name.clone();
+            let id = std::ptr::from_ref(transport).addr();
+            transport.watch_tls(ssl::watch(self.shared.clone(), true, name, id, false));
+        }
         let resumed = transport
             .tls()
             .is_some_and(|c| c.handshake_kind() == Some(HandshakeKind::Resumed));
@@ -852,6 +857,7 @@ impl Attempt {
             ssl::step(&self.shared, conn, (event::NEW, at), function, message);
         }
         let conn = self.traced(transport, ssl::HANDSHAKING);
+        ssl::turn(&self.shared, conn, false);
         let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
         ssl::step(
             &self.shared,
@@ -882,6 +888,8 @@ impl Attempt {
         let message = "Want read (post SSL_do_handshake)";
         ssl::step(&self.shared, conn, at, function, message);
         let conn = self.traced(transport, ssl::HANDSHAKING);
+        ssl::turn(&self.shared, conn, true);
+        ssl::turn(&self.shared, conn, false);
         let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
         ssl::step(&self.shared, conn, at, function, "entering");
     }
@@ -922,6 +930,8 @@ impl Attempt {
             let at = (event::HANDSHAKE, "src/ssl_sock.c:7007");
             let function = Some("ssl_sock_handshake");
             ssl::step(&self.shared, conn, at, function, "leaving");
+            let conn = self.traced(transport, ssl::READY);
+            ssl::turn(&self.shared, conn, true);
         });
     }
 
@@ -966,6 +976,7 @@ impl Attempt {
             };
             let at = (events, "src/ssl_sock.c:7019");
             ssl::step(&self.shared, conn, at, None, "handshake error");
+            ssl::turn(&self.shared, conn, true);
         });
     }
 

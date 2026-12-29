@@ -541,6 +541,7 @@ pub async fn accept(
             let conn = trace::Conn { flags, ..during };
             trace::step(shared, conn, (event::NEW, at), function, message);
         }
+        trace::turn(shared, during, false);
         let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
         trace::step(shared, during, at, Some("ssl_sock_handshake"), "entering");
     }
@@ -639,6 +640,7 @@ pub async fn accept(
                 ..during
             };
             broke_off(shared, during, failure.code, data.error_text.as_deref());
+            trace::turn(shared, during, true);
         }
         session.tls = Some(Rc::new(data));
         return Err(failure);
@@ -682,10 +684,32 @@ pub async fn accept(
             detail: Detail::Session(&of),
             ..during
         };
+        // The answer has gone out, and C waits for the client's last words.
+        let function = Some("ssl_sock_handshake");
+        let at = (event::HANDSHAKE, "src/ssl_sock.c:6888");
+        let waited = trace::Session { alpn: b"", ..of };
+        let before = trace::Conn {
+            detail: Detail::Session(&waited),
+            ..during
+        };
+        let message = "Want read (post SSL_do_handshake)";
+        trace::step(shared, before, at, function, message);
+        trace::turn(shared, during, true);
+        trace::turn(shared, during, false);
+        let at = (event::HANDSHAKE, "src/ssl_sock.c:6678");
+        let entered = trace::Conn {
+            detail: Detail::None,
+            ..during
+        };
+        trace::step(shared, entered, at, function, "entering");
         let at = (event::HANDSHAKE, "src/ssl_sock.c:6972");
         trace::step(shared, during, at, None, "Successful SSL_do_handshake");
         let at = (event::HANDSHAKE, "src/ssl_sock.c:7007");
         trace::step(shared, during, at, Some("ssl_sock_handshake"), "leaving");
+    }
+    if crate::trace::armed(trace::SOURCE) {
+        let name = shared.proxies[frontend].name.clone();
+        transport.watch_tls(trace::watch(shared.clone(), false, name, id, traced));
     }
     Ok(())
 }

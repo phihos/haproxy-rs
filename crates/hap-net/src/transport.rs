@@ -240,6 +240,13 @@ impl Transport {
         Ok(())
     }
 
+    /// Tells `watch` what the TLS of the connection does from now on.
+    pub fn watch_tls(&mut self, watch: tls::Watch) {
+        if let Some(layer) = &mut self.tls {
+            layer.watch(watch);
+        }
+    }
+
     /// The client side of a TLS handshake, likewise. Nothing may be written
     /// before it has succeeded.
     pub async fn connect_tls(

@@ -54,8 +54,8 @@ pub use sys::{
 pub use takeover::{OldSockets, send_sockets};
 pub use tls::turn::turn as handshake_turn;
 pub use tls::{
-    Choice, Completion, EarlyData, Ended, HandshakeError, Outcome, Transcript, Without,
-    limit_key_updates,
+    Choice, Completion, EarlyData, Ended, HandshakeError, Outcome, Step, Transcript, Watch,
+    Without, limit_key_updates,
 };
 pub use transport::{ClientOptions, Detached, ResetDropped, Transport, leave_tcp_info_unasked};
 pub use udp::{Datagrams, Received, segmented_bytes};
