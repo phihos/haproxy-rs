@@ -12,6 +12,7 @@
 mod keeper;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, RawFd};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -321,8 +322,9 @@ enum Claimer {
 struct Thread {
     group: usize,
     /// In the order they were put here, which is the order they are taken and
-    /// purged in.
-    entries: Vec<Entry>,
+    /// purged in: mostly from the front, of which there are as many as
+    /// requests under way.
+    entries: VecDeque<Entry>,
     purging: bool,
 }
 
@@ -395,14 +397,14 @@ impl Lists {
         entry
     }
 
-    fn remove(&mut self, thread: usize, at: usize) -> Entry {
-        let entry = self.threads[thread].entries.remove(at);
+    fn remove(&mut self, thread: usize, at: usize) -> Option<Entry> {
+        let entry = self.threads[thread].entries.remove(at)?;
         match entry.kind {
             Kind::Idle => self.idle -= 1,
             Kind::Safe => self.safe -= 1,
             Kind::Private => self.private -= 1,
         }
-        entry
+        Some(entry)
     }
 
     fn remove_id(&mut self, thread: usize, id: u64) -> Option<Entry> {
@@ -412,7 +414,7 @@ impl Lists {
             .entries
             .iter()
             .position(|e| e.id == id)?;
-        Some(self.remove(thread, at))
+        self.remove(thread, at)
     }
 
     /// The oldest shared connection of `thread`.
@@ -423,7 +425,7 @@ impl Lists {
             .entries
             .iter()
             .position(|e| e.kind != Kind::Private)?;
-        Some(self.remove(thread, at))
+        self.remove(thread, at)
     }
 
     /// One period of `pool-purge-delay` is over on `thread`: closes half of the
@@ -632,7 +634,7 @@ impl Pool {
             lists.next_takeover.resize(thread.group + 1, 0);
         }
         lists.next_takeover[thread.group] = from + 1;
-        let entry = lists.remove(from, at);
+        let entry = lists.remove(from, at)?;
         lists.count_used();
         Some((from, entry))
     }
@@ -1079,7 +1081,7 @@ fn add(
             claim,
         };
         let slot = lists.thread(thread);
-        slot.entries.push(entry);
+        slot.entries.push_back(entry);
         let purge = kind != Kind::Private && delay != 0 && !slot.purging;
         slot.purging |= purge;
         (id, purge)
@@ -1164,7 +1166,7 @@ mod tests {
             lists
                 .thread(ThreadInfo { index: 0, group: 0 })
                 .entries
-                .push(Entry {
+                .push_back(Entry {
                     id: id as u64,
                     kind,
                     key: key(),
