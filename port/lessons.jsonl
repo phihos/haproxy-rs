@@ -275,3 +275,4 @@
 {"item": "h2-server-wakes", "refusals": {}, "lesson": "Count writes per request with several streams a client: with one at a time a lost gathering of writes does not show, latency under ten streams does."}
 {"item": "trace-h1", "refusals": {}, "lesson": "Keep the scripted cases of a comparison as a script of the skill: in a scratch directory the next item starts from nothing."}
 {"item": "show-sess-muxes", "refusals": {}, "lesson": "A dump which shows a timer shows a wrong timer: exp= in show fd told that ours waited for timeout client where C had begun timeout http-request."}
+{"item": "stream-memory", "refusals": {}, "lesson": "An async fn holds its arguments twice and each disabled timer in a select! costs 100 bytes: one timer for the earliest of the deadlines, and a plain fn which returns the future."}
