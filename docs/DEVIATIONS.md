@@ -85,7 +85,7 @@ Differences of today which are not forced. Each has a work item, and a start ref
 - TLS samples: `ssl_fc_session_key` and `ssl_bc_session_key` refuse the start where the lines they can be asked about allow TLS 1.3, as rustls does not give the master secret of its sessions out; `ssl_fc_unique_id` and `ssl_bc_unique_id` do over QUIC. An X448 key share is neither offered nor taken: no released crate has it.
 - TLS to clients: rustls sends EncryptedExtensions and Finished in one record, OpenSSL in two, so a client cut off during the handshake can see one record fewer.
 - Samples of connections to servers: `ssl_bc_session_id` is a random value in TLS 1.3, also when the server sends no ticket; a server which gives up a TLS 1.3 handshake half way leaves no `ssl_s_*`.
-- Statistics page (`samples-connection`): the process part always says `bit rate = 0.000 kbps`, `Running tasks: 0/0` and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;
+- Statistics page (`samples-connection`): the process part always says `bit rate = 0.000 kbps`, the run queue in `Running tasks` as 0 and `idle = 100 %`; counters of modules which `show stat` does not feed are 0;
   `Kill Sessions` does not move the streams waiting in the server's queue elsewhere; with `tune.bufsize` below the size of the page's parts C cuts them off, ours does not.
 - Health checks (`checks-last`): `socks4` with a QUIC server, or `check-via-socks4` on a check over QUIC, refuses the start. An HTTP check over QUIC sends no request and fails.
   A failed TLS handshake of a check names no error number.
