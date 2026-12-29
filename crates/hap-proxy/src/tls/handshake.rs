@@ -672,6 +672,46 @@ pub(crate) fn session_of<'a>(
     }
 }
 
+/// What the callback which chooses the certificate says of a ClientHello of
+/// QUIC, which it has no connection for.
+pub(crate) fn quic_hello(
+    shared: &Shared,
+    (frontend, bind): (usize, usize),
+    server: &hap_tls::server::Server,
+    (hello, received): (&rustls::server::ClientHello, &[u8]),
+    chosen: Result<&Chosen, Refusal>,
+) {
+    if !shared.logs.trace.on(trace::SOURCE) {
+        return;
+    }
+    let conn = trace::Conn {
+        back: false,
+        frontend: &shared.proxies[frontend].name,
+        id: 0,
+        flags: 0,
+        error: None,
+        detail: Detail::None,
+    };
+    let name = hello.server_name().map(str::as_bytes);
+    extension(shared, conn, name);
+    let tls = &shared.proxies[frontend].binds[bind].tls;
+    if name.is_some() || !tls.strict_sni || tls.generate_certificates {
+        super::hello_trace::lists(shared, conn, received);
+    }
+    match chosen {
+        Ok(found) => {
+            picked(shared, conn, name, found.lookup, &found.name);
+            stapling(shared, conn, found);
+        }
+        Err(Refusal::Name) => refused(shared, conn, name),
+        Err(_) => {
+            if let Some((lookup, file)) = server.searched(hello, name) {
+                picked(shared, conn, name, lookup, &file);
+            }
+        }
+    }
+}
+
 /// What the callback which chooses the certificate says first.
 fn extension(shared: &Shared, conn: trace::Conn<'_>, name: Option<&[u8]>) {
     let function = Some("ssl_sock_switchctx_cbk");

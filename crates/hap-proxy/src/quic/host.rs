@@ -104,9 +104,12 @@ impl Needs for Host {
         let server = line.ok_or(INTERNAL_ERROR)?;
         let hello = accepted.client_hello();
         let name = hello.server_name().map(str::as_bytes);
-        let (chosen, without_aes128) = server
-            .choose_quic(&hello, name, &self.hello)
-            .map_err(|refusal| refusal.alert())?;
+        let chosen = server.choose_quic(&hello, name, &self.hello);
+        let traced = chosen.as_ref().map(|(chosen, _)| chosen).map_err(|r| *r);
+        let at = (self.proxy, self.bind);
+        let received = (&hello, &self.hello[..]);
+        crate::tls::quic_hello(&self.shared, at, &server, received, traced);
+        let (chosen, without_aes128) = chosen.map_err(|refusal| refusal.alert())?;
         // `qc_register_alpn()`: the only protocol there is for QUIC here.
         let alpn = chosen.config.alpn_protocols.first().map(Vec::as_slice);
         // "hq-interop" passes the configuration only with `tune.quic.interop`.

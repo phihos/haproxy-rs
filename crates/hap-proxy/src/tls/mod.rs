@@ -24,7 +24,9 @@ use crate::session::Session;
 
 pub(crate) use build::served_line;
 pub use handshake::Failure;
-pub(crate) use handshake::{accept, count, count_staple, data, error_of, session_of, subject, too_many};
+pub(crate) use handshake::{
+    accept, count, count_staple, data, error_of, quic_hello, session_of, subject, too_many,
+};
 
 /// The TLS connections of the process (`global.sslconns`).
 #[derive(Debug, Default)]

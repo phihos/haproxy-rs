@@ -93,9 +93,12 @@ pub(crate) fn line(
         if shown.verbosity <= 1 {
             return;
         }
-        line.extend_from_slice(if conn.back { b" : [B(" } else { b" : [F(" });
-        line.extend_from_slice(conn.frontend);
-        let _ = write!(line, ")] conn={:#x}(0x{:08x})", conn.id, conn.flags);
+        // The handshake of QUIC has no connection to say it of.
+        if conn.id != 0 {
+            line.extend_from_slice(if conn.back { b" : [B(" } else { b" : [F(" });
+            line.extend_from_slice(conn.frontend);
+            let _ = write!(line, ")] conn={:#x}(0x{:08x})", conn.id, conn.flags);
+        }
         // `simple` says no more but of an error.
         if shown.verbosity == 2 || (shown.verbosity == 3 && events & event::ERR == 0) {
             return;
@@ -103,7 +106,7 @@ pub(crate) fn line(
         if shown.verbosity > 3 {
             detail(line, conn.detail);
         }
-        if let Some((code, openssl)) = conn.error {
+        if let Some((code, openssl)) = conn.error.filter(|_| conn.id != 0) {
             let _ = write!(
                 line,
                 " err_code={} err_str=\"{}\"",
