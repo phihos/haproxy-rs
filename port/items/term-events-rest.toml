@@ -14,4 +14,6 @@ Seen by h1-glitches.py of compare-http-exchanges, also without a threshold: term
 From h2-servers-tail: a tunnel which the server ends first, C `{f1f2,m1m2m1,e1e2,S2s1s2S1,E2E1}`, ours `{f2f1,m1,e1,S2S1s1,E2E1}`, HTTP/1 too (ends.rs `conclude` wants a branch like "Both closed" of conclude_tcp); `es-rst8` 100 ms later E2E8 and E8E2; `http-response deny` or `return` with head and body in one read `S2S8s1`, ours `S8S2s1` and `s8S2s1`; a response over several reads S2S1s1, ours S2s1; the server closes during an upload E5E1, ours E5E1E5; the client half-closes in its body `CH--`, ours `CR--`; the missing S7S1 of a request sent again.
 From tls-more-groups: a client whose key share is wrong (any group, X25519 too) gives a reason in C's log, `SSL handshake failure (error:1C80009E:Provider
 routines::invalid key)` and similar; ours gives none (hap-proxy/src/tls/handshake.rs; `groups.py bad` of compare-tls-handshakes, `to server ...`).
+From the running-proxy sample (seed 40720): `handshakes.py`, seed 40720000, case r004-crlroot, three of four runs: the log of the refused handshake has
+times in C and `-1/-1/-1/-1/-1` in ours. Find out first which of C's times differ from -1 and when (C may hang on what arrived in one piece).
 """

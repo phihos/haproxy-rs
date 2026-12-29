@@ -28,4 +28,8 @@ From body-cuts, the same work as smaller futures (its points 3 and 5): an active
 readers 132 MB over HTTP/1 (C 91) and 182 over HTTP/2 (C 115) (`PROXY=1 haterm_memory.py BIN h1|h2 3000`); HTTP/3 and the HTTP client hold the stream twice.
 Its figures for memcpy were wrong: callgrind counts `rep movsb` per byte. icount.py now avoids that; copies of futures at a spawn are some 1.9k
 instructions of an HTTP/2 request, not 19k. Measure again before touching them.
+From the running-proxy sample of 29 December (seed 40720), `retries.py 1 40720015`, every time: with `retry-on empty-response` a server sends an
+interim response and closes. C ends its sending side to the client at once (the client reads the end after 0.0 s); ours sends no end before
+the client has gone (`response_failed` of stream/transfer/failure.rs waits in `request.gone`). The rest of the wait is as C's: change only when the end is sent.
+Look at the other callers of `gone` for the same order, and at HTTP/2 and TLS clients.
 """

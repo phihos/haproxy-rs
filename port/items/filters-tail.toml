@@ -19,4 +19,7 @@ Finish this area: no further item is planned for it.
 From body-cuts: `upload-big` (`h2backend.py cases_h2b.py upload`): the last two frames are 14275 + 5565 in C, 15344 + 4496 in ours, what is read after the
 window opens again. A client that does not read over HTTP/1: C takes 5.8 MB from the server, ours 4.7 to 5.1; the cause was not looked for. A filtered POST of 60 kB: as many
 system calls as C or fewer, latency not judged on a quiet machine.
+From the running-proxy sample (seed 40720), each seen in several runs and not yet looked into: `random_cases.py` of compare-fastcgi, seed 40720000 case 15: the body
+goes to the application in records of 16215 + 4801 bytes in C, 15191 + 5825 in ours (1024 less in the first), four of four runs; C differs from itself in case 2. `compare.py` of
+compare-spoe, seed 40720000 case rnd003, three of four runs.
 """
