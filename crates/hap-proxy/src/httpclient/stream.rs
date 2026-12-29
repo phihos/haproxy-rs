@@ -40,10 +40,10 @@ fn session(shared: &Shared, thread: ThreadInfo, proxy: usize) -> Session {
         thread,
         source: None,
         destination: None,
-        connection: hap_sample::Addresses {
+        connected: Some(Box::new(hap_sample::Addresses {
             source: None,
             destination: None,
-        },
+        })),
         accepted: crate::session::now(),
         accepted_at: tokio::time::Instant::now(),
         // C: neither was timed, so both are -1.

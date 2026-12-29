@@ -412,7 +412,7 @@ fn accept(new: &New, link: &mut Conn, process: Reserved) -> Taken {
         thread: new.thread,
         source: addresses.source,
         destination: addresses.destination,
-        connection: addresses,
+        connected: Some(Box::new(addresses)),
         accepted: session::now(),
         accepted_at: crate::clock::now(),
         handshake: 0,

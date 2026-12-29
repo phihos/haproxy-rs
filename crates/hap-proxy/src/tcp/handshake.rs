@@ -74,8 +74,7 @@ fn apply(
         &mut Position::default(),
     );
     let client = stream.client;
-    session.source = client.source;
-    session.destination = client.destination;
+    session.set_ends(client.source, client.destination);
     match verdict {
         Verdict::Accept => true,
         Verdict::Drop(ttl) => {
@@ -97,16 +96,14 @@ async fn headers(
     let bufsize = shared.global.tune.bufsize as usize;
     if expect.netscaler_cip {
         let header = recv_netscaler_cip(transport, bufsize, magic).await?;
-        session.source = Some(header.source);
-        session.destination = Some(header.destination);
+        session.set_ends(Some(header.source), Some(header.destination));
     }
     if expect.proxy {
         let header = recv_proxy(transport, bufsize)
             .await
             .map_err(|error| error.code())?;
         if let Some((source, destination)) = header.addresses {
-            session.source = Some(source);
-            session.destination = Some(destination);
+            session.set_ends(Some(source), Some(destination));
         }
         session.tlvs = header.tlvs;
         session.rcvd_proxy = true;
@@ -172,10 +169,10 @@ pub(crate) fn admit(
         return Err(drop);
     }
     if ran {
-        session.connection = hap_sample::Addresses {
+        session.set_connection(hap_sample::Addresses {
             source: session.source,
             destination: session.destination,
-        };
+        });
     }
     let rules = lists(frontend, |p| &p.tcp.session);
     if !apply(shared, session, rules, &mut expect, &mut drop, path) {
@@ -230,10 +227,10 @@ pub async fn accept(
     // `set-src` and its siblings change the connection itself here, which a
     // PROXY header does not.
     if ran {
-        session.connection = hap_sample::Addresses {
+        session.set_connection(hap_sample::Addresses {
             source: session.source,
             destination: session.destination,
-        };
+        });
     }
     let framed = frontend.mode == Mode::Http && line.mux.is_some_and(|m| m.name == "qmux");
     let handshakes = expect.proxy || expect.netscaler_cip || line.tls.enabled || framed;

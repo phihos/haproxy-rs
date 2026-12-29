@@ -3,12 +3,12 @@
 //! its place among those the thread wakes.
 
 use std::cell::RefCell;
-use std::future::{Future, poll_fn};
-use std::pin::pin;
-use std::task::{Poll, Waker};
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
 
 use tokio::io::AsyncRead;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Sleep;
 
 use crate::h1::{ReadError, Reader};
 use crate::runtime::Shared;
@@ -94,13 +94,13 @@ fn tell() {
 pub(crate) struct Changes(u32);
 
 /// The place of one wait among those which are told.
-struct Listening {
+pub(crate) struct Listening {
     since: u32,
     at: u32,
 }
 
 impl Listening {
-    fn new(since: Changes) -> Listening {
+    pub(crate) fn new(since: Changes) -> Listening {
         Listening {
             since: since.0,
             at: NONE,
@@ -153,50 +153,33 @@ pub(crate) enum Waited {
     Changed,
 }
 
-/// [`Reader::fill`] until `until` at most, also ended by a change since `since`, if that is given.
-///
-/// Every waiting connection holds this future: an `async fn` would keep the arguments beside what it
-/// makes of them.
-#[expect(
-    clippy::manual_async_fn,
-    reason = "an `async fn` would hold each of them twice"
-)]
-pub(crate) fn wait<'a, R: AsyncRead + Unpin>(
-    reader: &'a mut Reader<R>,
-    until: Option<Instant>,
-    since: Option<Changes>,
-) -> impl Future<Output = Waited> + 'a {
-    async move {
-        if reader.owes_turn() {
-            tokio::task::yield_now().await;
-            reader.turn_had();
-        }
-        let mut listening = since.map(Listening::new);
-        let mut timer = pin!(until.map(sleep_until));
-        poll_fn(|context| {
-            if let Poll::Ready(read) = reader.poll_fill_now(context) {
-                return Poll::Ready(Waited::Read(read));
-            }
-            if let Some(listening) = &mut listening
-                && listening.poll(context.waker()).is_ready()
-            {
-                return Poll::Ready(Waited::Changed);
-            }
-            match timer.as_mut().as_pin_mut() {
-                Some(timer) => timer
-                    .poll(context)
-                    .map(|()| Waited::Read(Err(ReadError::TimedOut))),
-                None => Poll::Pending,
-            }
-        })
-        .await
+/// A look for bytes of the next request: ended by the socket, by `timer`, which is that of the wait's
+/// deadline if it has one, and by a change since the one `listening` began with. Who waits has had the
+/// turn it owes ([`Reader::owes_turn`]).
+pub(crate) fn poll<R: AsyncRead + Unpin>(
+    reader: &mut Reader<R>,
+    listening: &mut Option<Listening>,
+    timer: Pin<&mut Option<Sleep>>,
+    context: &mut Context<'_>,
+) -> Poll<Waited> {
+    if let Poll::Ready(read) = reader.poll_fill_now(context) {
+        return Poll::Ready(Waited::Read(read));
+    }
+    if let Some(listening) = listening
+        && listening.poll(context.waker()).is_ready()
+    {
+        return Poll::Ready(Waited::Changed);
+    }
+    match timer.as_pin_mut() {
+        Some(timer) => timer
+            .poll(context)
+            .map(|()| Waited::Read(Err(ReadError::TimedOut))),
+        None => Poll::Pending,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::task::Context;
-
     use super::*;
 
     #[test]

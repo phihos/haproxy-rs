@@ -753,7 +753,7 @@ mod tests {
             thread: ThreadInfo { index: 0, group: 0 },
             source: None,
             destination: None,
-            connection: addresses,
+            connected: Some(Box::new(addresses)),
             accepted: (0, 0),
             accepted_at: Instant::now(),
             handshake: 0,

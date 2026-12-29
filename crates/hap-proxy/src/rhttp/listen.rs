@@ -384,10 +384,10 @@ async fn accept(
 /// a connection and a session. `false` if they refuse it.
 fn start_session(shared: &Arc<Shared>, session: &mut Session, turned: &mut Turned) -> bool {
     let transport = &mut turned.transport;
-    session.connection = hap_sample::Addresses {
+    session.set_connection(hap_sample::Addresses {
         source: session.source,
         destination: session.destination,
-    };
+    });
     session.client_socket = Some(transport.options());
     session.client_fd = Some(transport.as_raw_fd());
     session.probe = Some(transport.probe());
@@ -420,10 +420,10 @@ fn new_session(shared: &Arc<Shared>, thread: ThreadInfo, listener: &Listener) ->
         thread,
         source: None,
         destination: None,
-        connection: hap_sample::Addresses {
+        connected: Some(Box::new(hap_sample::Addresses {
             source: None,
             destination: None,
-        },
+        })),
         accepted: session::now(),
         accepted_at: Instant::now(),
         handshake: 0,

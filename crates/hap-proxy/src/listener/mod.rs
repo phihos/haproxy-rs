@@ -27,11 +27,11 @@ use tokio::task::{spawn_local, yield_now};
 use crate::watchdog::{watched, watched_in_place};
 use tokio::time::{Instant, sleep};
 
-use crate::stick;
 use crate::runtime::counters::{LIMITED_BY_RATE, LIMITED_BY_ROOM};
 use crate::runtime::hard_stopped;
 use crate::runtime::{Shared, State, Status, ThreadInfo};
 use crate::session::{self, ClientMux, Session};
+use crate::stick;
 use crate::stream::options;
 use crate::trace::session as trace;
 use crate::{Owner, cli};
@@ -120,7 +120,7 @@ pub(crate) struct Slot {
     held: Option<(Arc<Balance>, usize)>,
     /// The session of a connection which [`admit`] counted, for the traces;
     /// an accepted one is traced where it is served.
-    traced: Option<trace::Traced>,
+    traced: Option<Box<trace::Traced>>,
 }
 
 impl Slot {
@@ -139,8 +139,8 @@ impl Drop for Slot {
         }
         self.shared.jobs.fetch_sub(1, Ordering::AcqRel);
         self.shared.released.notify_waiters();
-        if let Some(traced) = self.traced {
-            trace::closed(&self.shared, || traced);
+        if let Some(traced) = &self.traced {
+            trace::closed(&self.shared, || **traced);
         }
     }
 }
@@ -254,7 +254,7 @@ pub(crate) fn admit(
             _process: Some(process.0),
         }),
         held: None,
-        traced: Some(traced),
+        traced: Some(Box::new(traced)),
     };
     Ok((slot, Some(Arriving::new(shared, proxy))))
 }
@@ -846,7 +846,7 @@ fn start(shared: Arc<Shared>, thread: ThreadInfo, handed: Handed) {
                 thread,
                 source: addresses.source,
                 destination: addresses.destination,
-                connection: addresses,
+                connected: None,
                 accepted: (0, 0),
                 accepted_at: Instant::now(),
                 handshake: 0,

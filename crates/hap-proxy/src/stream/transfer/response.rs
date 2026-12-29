@@ -159,7 +159,7 @@ fn errors_of_response(
     let shared = stream.shared.clone();
     let (backend, frontend) = (stream.backend, stream.session.frontend);
     let server = stream.server;
-    let source = stream.session.connection.source;
+    let source = stream.session.connection().source;
     let mut flags = progress.request_flags & !(flag::WANT_KAL | flag::WANT_CLO | flag::WANT_TUN);
     flags |= match back.want {
         Want::KeepAlive => flag::WANT_KAL,

@@ -93,7 +93,7 @@ pub(crate) fn attached(
     // Source and destination change places.
     let address =
         |a: Option<std::net::SocketAddr>| Some(a.map_or(LogAddress::Unix, LogAddress::Ip));
-    let ends = &session.connection;
+    let ends = session.connection();
     // C has the address the client came to only if something asked for it
     // before this (`conn_get_dst`), which a PROXY protocol header answers.
     // Else the source is what nothing fills in for such a server.

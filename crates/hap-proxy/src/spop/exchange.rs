@@ -95,7 +95,7 @@ fn apart(origin: &Session) -> Session {
     let mut session = origin.clone();
     session.source = None;
     session.destination = None;
-    session.connection = hap_sample::Addresses::default();
+    session.connected = None;
     session.vars = Default::default();
     session.counters = Default::default();
     session.private = Default::default();

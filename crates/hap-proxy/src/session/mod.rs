@@ -4,10 +4,10 @@
 
 use crate::stream::rarely::rarely;
 use std::cell::{Cell, RefCell};
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::hint::cold_path;
 use std::net::SocketAddr;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -65,8 +65,9 @@ pub struct Session {
     pub thread: ThreadInfo,
     pub source: Option<SocketAddr>,
     pub destination: Option<SocketAddr>,
-    /// Those of the connection itself, which `fc_src` and `fc_dst` see.
-    pub connection: Addresses,
+    /// Those of the connection itself ([`Session::connection`]) where they are not `source` and
+    /// `destination`, which is after a PROXY protocol header.
+    pub(crate) connected: Option<Box<Addresses>>,
     /// When it was accepted, or the previous response ended.
     pub accepted: (i64, u32),
     /// The same moment on the clock which the timers of the logs use.
@@ -196,6 +197,30 @@ impl std::fmt::Debug for ClientMux {
 }
 
 impl Session {
+    /// The addresses of the connection itself, which `fc_src` and `fc_dst` see.
+    pub fn connection(&self) -> Addresses {
+        self.connected.as_deref().map_or(
+            Addresses {
+                source: self.source,
+                destination: self.destination,
+            },
+            |apart| *apart,
+        )
+    }
+
+    /// The connection has these, whatever the session is told of them.
+    pub(crate) fn set_connection(&mut self, to: Addresses) {
+        let same = to.source == self.source && to.destination == self.destination;
+        self.connected = (!same).then(|| Box::new(to));
+    }
+
+    /// Changes `source` and `destination`; the connection keeps what it has.
+    pub(crate) fn set_ends(&mut self, source: Option<SocketAddr>, destination: Option<SocketAddr>) {
+        let connection = self.connection();
+        (self.source, self.destination) = (source, destination);
+        self.set_connection(connection);
+    }
+
     /// Notes where the connection stands, for `show fd`.
     pub(crate) fn note(&self, stands: Stands) {
         listed::note(
@@ -301,7 +326,7 @@ fn capture_body(
             proxy: session.frontend,
             other: show_errors::Other::Proxy(backend),
             server: None,
-            source: session.connection.source,
+            source: session.connection().source,
             data: &refused.data,
             head: refused.head,
             at: refused.error.at,
@@ -351,7 +376,7 @@ fn capture_request(
             proxy: session.frontend,
             other: upgraded.map_or(show_errors::Other::None, show_errors::Other::Proxy),
             server: None,
-            source: session.connection.source,
+            source: session.connection().source,
             data: &front.reader.buffer,
             head: front.reader.head(),
             at,
@@ -378,30 +403,31 @@ fn request_parser(shared: &Shared, session: &Session) -> Parser {
     clippy::manual_async_fn,
     reason = "an `async fn` would hold each of them twice"
 )]
-fn read_request<'a>(
-    shared: &'a Arc<Shared>,
-    front: &'a mut Front,
-    session: &'a mut Session,
-    (first, upgraded): (bool, Option<usize>),
+fn read_request(
+    conn: &mut Connection,
+    first: bool,
     mux: Mux,
-    give_up: Option<Instant>,
     stopped: bool,
-) -> impl Future<Output = Request> + 'a {
+) -> impl Future<Output = Request> + '_ {
     async move {
-        // Nothing is kept here which the proxy can be asked for again: every waiting connection holds
-        // this future.
-        let frontend = session.frontend;
-        let proxy = &shared.proxies[frontend];
-        let request = || millis(proxy.timeouts.http_request);
+        // Nothing is kept here which `conn` can be asked for again: every waiting connection holds this
+        // future.
         let after = |limit: Option<Duration>| limit.map(|l| crate::clock::now() + l);
 
+        let Connection {
+            shared,
+            session,
+            front,
+            ..
+        } = &mut *conn;
+        let timeouts = &shared.proxies[session.frontend].timeouts;
         let mut waiting = !first && front.reader.buffer.is_empty();
         // `timeout http-request` starts anew with the first byte of a request.
         let mut begun = !front.reader.buffer.is_empty();
         let mut deadline = after(if waiting {
-            millis(proxy.timeouts.http_keep_alive).or_else(request)
+            millis(timeouts.http_keep_alive).or_else(|| millis(timeouts.http_request))
         } else {
-            request()
+            millis(timeouts.http_request)
         });
         if shared.logs.trace.on(h1t::SOURCE) && front.reader.trace.is_none() {
             front.traced(traced_client(shared, session));
@@ -412,6 +438,16 @@ fn read_request<'a>(
         let mut leave_by = None;
         let mut looked = stopped;
         loop {
+            let Connection {
+                shared,
+                session,
+                front,
+                upgrade,
+            } = &mut *conn;
+            let frontend = session.frontend;
+            let proxy = &shared.proxies[frontend];
+            // What a TCP stream turned into this one had chosen already.
+            let upgraded = upgrade.as_ref().and_then(|switch| switch.3);
             // The preface of HTTP/2 may come where a request would.
             // Nothing of a head has been taken into a message.
             let preface = if front.h1s.as_ref().is_none_or(|h1s| h1s.message.is_empty()) {
@@ -558,6 +594,7 @@ fn read_request<'a>(
                 expires: own,
                 partial: held != 0,
             });
+            let give_up = upgrade.as_ref().and_then(|switch| switch.1);
             let give_up = give_up.filter(|&at| own.is_none_or(|own| at + TIE < own));
             // These two end the wait in silence where they come first. One timer
             // serves them and the deadline: every waiting connection holds it.
@@ -570,17 +607,34 @@ fn read_request<'a>(
             {
                 side.awaits();
             }
-            let read = match wait::wait(&mut front.reader, until, changes).await {
+            if front.reader.owes_turn() {
+                tokio::task::yield_now().await;
+                conn.front.reader.turn_had();
+            }
+            let waited = {
+                let mut listening = changes.map(wait::Listening::new);
+                let mut timer = pin!(until.map(tokio::time::sleep_until));
+                let reader = &mut conn.front.reader;
+                poll_fn(|context| wait::poll(reader, &mut listening, timer.as_mut(), context)).await
+            };
+            let read = match waited {
                 Waited::Read(Err(ReadError::TimedOut)) if silent => return Request::Gone,
                 Waited::Read(read) => read,
                 Waited::Changed => continue,
             };
+            let Connection {
+                shared,
+                session,
+                front,
+                ..
+            } = &mut *conn;
+            let proxy = &shared.proxies[session.frontend];
             let nothing = front.reader.buffer.is_empty();
             match read {
                 Ok(_) => {
                     if !std::mem::replace(&mut begun, true) {
                         waiting = false;
-                        deadline = after(request());
+                        deadline = after(millis(proxy.timeouts.http_request));
                     }
                 }
                 // `option http-ignore-probes` says nothing of a connection which
@@ -954,27 +1008,17 @@ fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
         // Whether the soft stop had begun as the last response was done.
         let mut stopped = conn.shared.stopping();
         loop {
+            conn.front.reset();
+            conn.front
+                .reader
+                .read_at_most(conn.shared.head_read_limit());
+            let request = read_request(&mut conn, first, mux, stopped).await;
             let Connection {
                 shared,
                 session,
                 front,
                 upgrade,
             } = &mut *conn;
-            front.reset();
-            front.reader.read_at_most(shared.head_read_limit());
-            let give_up = upgrade.as_ref().and_then(|switch| switch.1);
-            // What a TCP stream turned into this one had chosen already.
-            let upgraded = upgrade.as_ref().and_then(|switch| switch.3);
-            let request = read_request(
-                shared,
-                front,
-                session,
-                (first, upgraded),
-                mux,
-                give_up,
-                stopped,
-            )
-            .await;
             front.reader.read_at_most(usize::MAX);
             let message = match request {
                 Request::Head(message) => message,

@@ -421,7 +421,7 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn connection(&self) -> Addresses {
-        self.session.connection
+        self.session.connection()
     }
 
     fn server_connection(&self) -> Option<Addresses> {
@@ -890,7 +890,7 @@ impl Target for Stream<'_> {
             // C keeps 8 bits of it.
             self.bc_tos = Some(tos as u8);
         } else if let Some(socket) = self.session.client_socket
-            && let Some(peer) = self.session.connection.source
+            && let Some(peer) = self.session.connection().source
         {
             socket.set_tos(peer.ip(), tos);
         }

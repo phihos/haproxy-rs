@@ -82,10 +82,10 @@ fn session(shared: &Arc<Shared>, arrival: &Arrival) -> Session {
         thread: arrival.thread,
         source: Some(arrival.source),
         destination: arrival.destination,
-        connection: Addresses {
+        connected: Some(Box::new(Addresses {
             source: None,
             destination: None,
-        },
+        })),
         accepted: (0, 0),
         accepted_at: Instant::now(),
         handshake: 0,

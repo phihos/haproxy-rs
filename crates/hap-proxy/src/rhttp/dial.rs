@@ -192,8 +192,7 @@ pub(super) async fn dial(
     .await;
     match turned {
         Ok(Ok((conn, demux, output))) => {
-            session.source = peer;
-            session.destination = local;
+            session.set_ends(peer, local);
             Ok(Turned {
                 transport,
                 conn,
