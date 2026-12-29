@@ -86,6 +86,8 @@ another item), its syslog expectations fail, with the reference too. Run it alon
 - **Where to see them**: C's `TRACE_ENTER`, `TRACE_LEAVE` and `TRACE_POINT` are level `developer` and get the call's
   arguments only if it has them. `-dt <source>:developer` on the reference shows the order; a source without
   verbosities (`session`) refuses `verbosity clean`.
+- **`trace h1`, `trace pt`**: `scripts/h1_traces.py <ref> <ours> [-s pt -l developer] [-d] [CASE...]`, 38 and 6 scripted
+  exchanges (`h1_trace_cases.py`).
 - **`trace haterm`**: `scripts/haterm_traces.py <ref> <ours> <first> <end>` (`--ref-twice` first).
 - **Comparisons with traffic**: compare-checks, compare-peers and compare-tls-handshakes have a `traces.py`;
   `ACME_TRACE=clean` in front of compare-acme's `run.py`. For a multiplexer, no script of its own is needed: every

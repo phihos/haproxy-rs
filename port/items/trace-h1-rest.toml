@@ -1,0 +1,21 @@
+title = "Traces of h1 and pt, second part: late bodies, tunnels, closes, failed connects, the lines of pt"
+status = "ready"
+priority = 12
+depends_on = ["trace-h1", "stream-memory"]
+touches = ["crates/hap-proxy/src/trace/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/upstream.rs", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/tcp/"]
+subsystems = []
+upstream = ["src/mux_h1.c", "src/mux_pt.c"]
+vtc = []
+details = """
+Left by trace-h1. Compare with `h1_traces.py` of compare-logs (`-d` shows the lines); 24 of 38 cases were equal at `state:simple`; C against itself differs in s_closedelim, s_short and s_down now and then. A source which is off costs a request one load (`icount.py keep`, 0.2% at most).
+h1, C lines of mux_h1.c, our file, case (differing lines):
+1. Forwarding and late bodies: 5892, 5948, 5951, 2400, 2557; stream/transfer/, stream/upstream.rs; chunked 2, postlate 9, l_short 9, l_closedelim 9. `complete`: `body_len` of a chunked body.
+2. Tunnels: 2056, 2470, 2475 and 58xx; stream/tunnel.rs; upgrade 50, connect 55.
+3. A server which closes, a client which leaves during its body: 957, 968, 1265, 4529, 4731; stream/transfer/; s_short 12, s_closedelim 12, s_body_rst 12, cclose_body 8, creset_body 11.
+4. A failed connect, where C makes the back stream first: 1178, 1238, 1282; server/; s_down 9.
+5. `Expect: 100-continue`: 1719, 1273, 4687, connection states DRN and UPG; expect 16.
+6. Health checks and httpclient write no h1 lines.
+7. pt: shut, wake, subscribe, rcv_buf, snd_buf (480, 498, 366, 385, 806, 818, 519 to 570, 585 to 756), the STATE lines 681 and 706, the end after a switch from tcp to HTTP.
+8. Not tried: `lock` and `follow` with h1 or pt, a peer which never reads, HTTP/2 clients with HTTP/1 servers.
+Last and only as far as the values are at hand: the tail from `minimal` on (flags, timers, ibuf, obuf, ` - VAL=`), the 157 developer lines.
+"""
