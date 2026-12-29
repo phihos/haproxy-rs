@@ -23,6 +23,7 @@ use tokio::time::timeout;
 use super::super::conn::{
     Conn, ErrorCode, Flags, H2s, Link, Phase, Received, Seen, State as StreamState,
 };
+use super::super::stream::{Handed, hand_on};
 use super::super::stream::{frame_room, send_data, take_head, turn};
 use super::task;
 use crate::runtime::ThreadInfo;
@@ -128,14 +129,16 @@ pub(super) fn drain(
         if most == 0 {
             break;
         }
-        if most == chunk.len() {
-            match message.push_owned(std::mem::take(chunk), tunnel) {
-                Ok(()) => {
-                    moved += most;
-                    stream.rx.data.pop_front();
-                    continue;
-                }
-                Err(back) => *chunk = back,
+        match hand_on(message, chunk, most, tunnel) {
+            Handed::Nothing => {}
+            Handed::Part(length) => {
+                moved += length;
+                break;
+            }
+            Handed::All(length) => {
+                moved += length;
+                stream.rx.data.pop_front();
+                continue;
             }
         }
         let taken = message.push_data(&chunk[..most], tunnel);

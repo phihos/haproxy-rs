@@ -222,8 +222,48 @@ async fn wait(notify: &Notify, inactivity: Option<Duration>) -> bool {
     }
 }
 
-/// See [`H2Request::has_left_over`].
-const LEFT_OVER: usize = 1024;
+/// How much of a block which does not fit may be copied off its end, to hand the rest on as
+/// it is.
+const REST_COPIED: usize = 1024;
+
+/// What [`hand_on`] has moved.
+pub(super) enum Handed {
+    /// It is left to be copied.
+    Nothing,
+    /// So much, which leaves the end of the block in its place.
+    Part(usize),
+    All(usize),
+}
+
+/// Moves what was received into `message` without copying it: all of `chunk`, or all but a
+/// little of it, where `room` takes as much and it makes a block of its own.
+pub(super) fn hand_on(
+    message: &mut Message,
+    chunk: &mut Vec<u8>,
+    room: usize,
+    tunnel: bool,
+) -> Handed {
+    let rest = if chunk.len() <= room {
+        Vec::new()
+    } else if chunk.len() - room <= REST_COPIED && room >= REST_COPIED {
+        chunk.split_off(room)
+    } else {
+        return Handed::Nothing;
+    };
+    let length = chunk.len();
+    match message.push_owned(std::mem::take(chunk), tunnel) {
+        Ok(()) if rest.is_empty() => Handed::All(length),
+        Ok(()) => {
+            *chunk = rest;
+            Handed::Part(length)
+        }
+        Err(mut back) => {
+            back.extend_from_slice(&rest);
+            *chunk = back;
+            Handed::Nothing
+        }
+    }
+}
 
 pub struct H2Request<'a> {
     link: Link,
@@ -261,14 +301,6 @@ impl H2Request<'_> {
         }
     }
 
-    /// Whether no more than a little waits of a body which goes on.
-    fn has_left_over(&self) -> bool {
-        let conn = self.link.borrow();
-        conn.streams.get(&self.sid).is_some_and(|s| {
-            !s.flags.end_received && !s.gone && s.rx.length != 0 && s.rx.length < LEFT_OVER
-        })
-    }
-
     /// Moves what has arrived into `message`.
     fn take(&mut self, message: &mut Message) -> Taken {
         let mut conn = self.link.borrow_mut();
@@ -295,15 +327,16 @@ impl H2Request<'_> {
                 .free_data()
                 .saturating_sub(self.reserve)
                 .min(limit - moved);
-            if chunk.len() <= room {
-                let length = chunk.len();
-                match message.push_owned(std::mem::take(chunk), *self.tunnel) {
-                    Ok(()) => {
-                        moved += length;
-                        stream.rx.data.pop_front();
-                        continue;
-                    }
-                    Err(back) => *chunk = back,
+            match hand_on(message, chunk, room, *self.tunnel) {
+                Handed::Nothing => {}
+                Handed::Part(length) => {
+                    moved += length;
+                    break;
+                }
+                Handed::All(length) => {
+                    moved += length;
+                    stream.rx.data.pop_front();
+                    continue;
                 }
             }
             let offered = &chunk[..chunk.len().min(room)];
@@ -373,11 +406,6 @@ impl Request for H2Request<'_> {
     ) -> Result<(), RequestError> {
         if *self.complete && !*self.tunnel {
             return Ok(());
-        }
-        // What is left of a frame which did not fit leaves with what follows it, where that
-        // has arrived: C's stream runs behind its connection, which has appended it by then.
-        if self.has_left_over() {
-            back_of_queue().await;
         }
         loop {
             match self.take(message) {
@@ -1263,8 +1291,37 @@ fn detach(link: &Link, sid: u32, kill: bool, outcome: Outcome, haterm: bool) {
 
 #[cfg(test)]
 mod early_tests {
-    use super::Early;
-    use hap_http::message::Message;
+    use super::{Early, Handed, hand_on};
+    use hap_http::message::{Block, Message};
+
+    #[test]
+    fn a_block_which_fills_the_message_is_handed_on() {
+        let mut message = Message::new(4000);
+        let mut chunk = vec![b'a'; 4000];
+        let room = message.free_data();
+        let start = chunk.as_ptr();
+        let Handed::Part(moved) = hand_on(&mut message, &mut chunk, room, false) else {
+            panic!("a part");
+        };
+        assert_eq!((moved, chunk.len()), (room, 4000 - room));
+        let Some(Block::Data(data)) = message.blocks().next() else {
+            panic!("data");
+        };
+        assert_eq!(data.as_ptr(), start);
+        // What would extend the block is left to be copied.
+        assert!(matches!(
+            hand_on(&mut message, &mut chunk, 100, false),
+            Handed::Nothing
+        ));
+        assert_eq!(chunk.len(), 4000 - room);
+        // Much more than the room takes is not worth moving.
+        let mut chunk = vec![0; 9000];
+        let mut empty = Message::new(4000);
+        assert!(matches!(
+            hand_on(&mut empty, &mut chunk, 2000, false),
+            Handed::Nothing
+        ));
+    }
 
     #[test]
     fn what_waited_is_moved_as_c_moves_it() {
