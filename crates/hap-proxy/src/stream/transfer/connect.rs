@@ -315,10 +315,11 @@ pub(super) async fn connected<C: Client>(
     if !state.servers[server].may_connect(&backend.servers[server]) {
         return connect_failed(stream, client, server::Failure::Refused).await;
     }
-    new_connection(stream, client, server, settings, key, source).await
+    new_connection(stream, client, server, &settings, &key, source).await
 }
 
-/// [`connected`] where no connection kept from before serves.
+/// [`connected`] where no connection kept from before serves. The settings and the key are
+/// borrowed: the caller has looked at them, so that a future taking them would hold each twice.
 #[expect(
     clippy::manual_async_fn,
     reason = "an `async fn` would hold its arguments twice"
@@ -327,8 +328,8 @@ fn new_connection<'a, C: Client>(
     stream: &'a mut Stream<'_>,
     client: &'a mut C,
     server: usize,
-    settings: Settings,
-    key: Key,
+    settings: &'a Settings,
+    key: &'a Key,
     source: Option<server::connect::TakenOver>,
 ) -> impl Future<Output = Connected> {
     async move {
@@ -351,14 +352,14 @@ fn new_connection<'a, C: Client>(
         let agreed = (!backend.servers[server].settings.quic)
             .then(|| {
                 let attempt = tls.as_mut()?;
-                server::tls::allow_early(stream, server, &key, attempt)
+                server::tls::allow_early(stream, server, key, attempt)
             })
             .flatten();
         // Without `http-reuse` a connection is the session's own from the start.
         let private = backend.persistence.reuse == Reuse::Never;
         // Boxed from the start: an HTTP/1 connection keeps it so, and this
         // future, which waits for the connection, is the smaller for it.
-        let lease = Box::new(Lease::new(&shared, place, key, private));
+        let lease = Box::new(Lease::new(&shared, place, key.clone(), private));
         let header = !proxy_header.is_empty();
         let options = connect_options(stream, server, source.and_then(|s| s.0), true, header);
         // C closes a connection nobody keeps at once; here its task does, which

@@ -932,29 +932,33 @@ impl Stream<'_> {
 /// something may have happened, and when the time `count` has given last is
 /// reached (`on` is `option contstats`). The caller pins `work`: one taken by
 /// value would be held twice, a tunnel's in kilobytes.
-pub(crate) async fn counting<F: Future>(
+// Not `async fn`, which would hold the arguments twice.
+#[allow(clippy::manual_async_fn)]
+pub(crate) fn counting<F: Future>(
     mut work: Pin<&mut F>,
     on: bool,
     mut count: impl FnMut() -> Option<Instant>,
-) -> F::Output {
-    if !on {
-        return work.await;
-    }
-    // In a box: few proxies count while the exchange runs, and every one would hold the timer's place.
-    let mut timer = Box::pin(tokio::time::sleep(REFRESH));
-    std::future::poll_fn(|cx| {
-        let done = work.as_mut().poll(cx);
-        while let Some(next) = count() {
-            if timer.deadline() != next {
-                timer.as_mut().reset(next);
-            }
-            if timer.as_mut().poll(cx).is_pending() {
-                break;
-            }
+) -> impl Future<Output = F::Output> {
+    async move {
+        if !on {
+            return work.await;
         }
-        done
-    })
-    .await
+        // In a box: few proxies count while the exchange runs, and every one would hold the timer's place.
+        let mut timer = Box::pin(tokio::time::sleep(REFRESH));
+        std::future::poll_fn(|cx| {
+            let done = work.as_mut().poll(cx);
+            while let Some(next) = count() {
+                if timer.deadline() != next {
+                    timer.as_mut().reset(next);
+                }
+                if timer.as_mut().poll(cx).is_pending() {
+                    break;
+                }
+            }
+            done
+        })
+        .await
+    }
 }
 
 #[cfg(test)]
