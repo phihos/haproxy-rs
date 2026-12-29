@@ -399,7 +399,8 @@ pub async fn open(
         Address::V6(ip) => LogAddress::Ip((ip, port).into()),
         _ => LogAddress::Unix,
     });
-    let attempt = async {
+    // Pinned where they are made: a future which takes another by value holds it twice.
+    let attempt = std::pin::pin!(async {
         match connect(&address, port, options) {
             Ok(connecting) => {
                 opening.made = true;
@@ -449,16 +450,15 @@ pub async fn open(
                 Err(Failure::of_unbegun(error))
             }
         }
-    };
-    let limited = async {
+    });
+    let mut limited = std::pin::pin!(async {
         match limit {
             Some(limit) => timeout(limit, attempt)
                 .await
                 .unwrap_or(Err(Failure::Timeout)),
             None => attempt.await,
         }
-    };
-    let mut limited = std::pin::pin!(limited);
+    });
     let mut abort = std::pin::pin!(abort);
     let leaving_seen = opening.leaving_seen;
     tokio::select! {
