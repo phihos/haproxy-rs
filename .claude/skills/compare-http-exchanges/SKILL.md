@@ -486,9 +486,14 @@ says which functions and which callers the instructions are (`sum`). What it has
   pinned: making it anew registers and unregisters a waiter behind a lock each time.
 - `scripts/idle_memory.py BINARY [h1-new,h1,h2,tls1,tls2,active] [N]` says in kB what one waiting connection costs, of
   the reference and of ours alike: the first thing to run for a memory item. `side.py` runs it for several binaries at once.
-- Where the memory of a connection is: `valgrind --tool=massif --detailed-freq=1` of a debug build under the same
-  clients. haproxy chroots into an empty directory, so massif cannot write its file at the end ("can not open xtree
-  output file"): put `chroot /` into `global`.
+- Where the memory of a connection is: `MASSIF=out quiet.sh python3 -B scripts/idle_memory.py BINARY active 500` (a
+  release build with symbols or a debug build), then `scripts/massif_peak.py out`. By hand: haproxy needs `chroot /` in
+  `global` or massif cannot write its file at the end ("can not open xtree output file"), and `SIGTERM`, not `SIGKILL`.
+- A large value bound and then pinned (`let f = make(); tokio::pin!(f)`) is copied whole, so is what a closure changes
+  before it returns it. `std::pin::pin!(make())` writes it in place. A large future which only some requests run
+  (a body, a new server connection, a queue) goes into a box made then: the enclosing state is as large as its largest
+  branch, also one which a kept request never takes. `scripts/bigmoves.py BINARY` shows the copies, `CALLS=clock_gettime
+  bigmoves.py BINARY` who reads the clock in a request, the runtime's frames included.
 - A task's size is the largest state of its future. A parameter of an `async fn` which is used after an `await` takes its
   room twice (the upvar and the local); `fn x(..) -> impl Future { async move { .. } }` holds it once. What only the
   start of a connection needs goes into a future of its own which is boxed and returns what serves the connection on.

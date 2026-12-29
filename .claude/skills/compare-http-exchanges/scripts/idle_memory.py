@@ -6,7 +6,9 @@
 h1, h2 (`proto h2`), tls1, tls2 (ALPN): each client sends one request, reads the answer and stays. `active`: HTTP/1
 clients whose request reaches a server which never answers, so that every stream and server connection is held.
 `h1-new`: connections which have sent nothing; `h1-part`: a part of a request. One process for each kind, one thread. Memory is stable to about 0.1 kB
-at 2000 connections; run reference and ours side by side."""
+at 2000 connections; run reference and ours side by side.
+`MASSIF=FILE` runs the proxy under massif, which writes FILE as the proxy is ended (use one kind and 500 connections);
+`massif_peak.py FILE` then says who holds what. The figure printed is valgrind's and tells nothing."""
 import os, resource, selectors, socket, ssl, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -16,6 +18,7 @@ from h2frames import PREFACE, settings, headers  # noqa: E402
 
 soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+MASSIF = os.environ.get("MASSIF")
 CERT = os.path.join(os.path.dirname(REF), "reg-tests/ssl/certs/common.pem")
 REQUEST = b"GET / HTTP/1.1\r\nhost: a\r\n\r\n"
 
@@ -94,10 +97,14 @@ def measure(binary, kind, count):
     bind = {"h2": " proto h2", "tls1": " ssl crt %s alpn http/1.1" % CERT,
             "tls2": " ssl crt %s alpn h2" % CERT}.get(kind, "")
     with open(work + "/p.cfg", "w") as f:
-        f.write("global\n  nbthread 1\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\n"
+        f.write("global\n" + ("  chroot /\n" if MASSIF else "") + "  nbthread 1\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\n"
                 "  timeout server 300s\n  timeout connect 5s\n  timeout http-request 300s\nfrontend f\n"
                 "  bind 127.0.0.1:%d%s\n  default_backend b\nbackend b\n  server s 127.0.0.1:%d\n" % (front, bind, origin))
-    proxy = subprocess.Popen([binary, "-db", "-q", "-f", work + "/p.cfg"])
+    run = [binary]
+    if MASSIF:
+        # With `chroot /` or haproxy cannot write its file at the end, which SIGKILL would lose too.
+        run = ["valgrind", "--tool=massif", "--detailed-freq=1", "--depth=40", "--massif-out-file=" + os.path.abspath(MASSIF), binary]
+    proxy = subprocess.Popen(run + ["-db", "-q", "-f", work + "/p.cfg"])
     try:
         for _ in range(100):
             try:
@@ -115,7 +122,10 @@ def measure(binary, kind, count):
             s.close()
         return each
     finally:
-        proxy.kill()
+        if MASSIF:
+            proxy.terminate()
+        else:
+            proxy.kill()
         proxy.wait()
         if server:
             server.kill()
