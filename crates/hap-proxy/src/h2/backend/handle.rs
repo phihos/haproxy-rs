@@ -550,7 +550,7 @@ impl Handle {
             .borrow()
             .streams
             .get(&sid)
-            .is_some_and(|s| !s.flags.tunnel && !s.flags.tunnel_aborted && !s.flags.end_sent);
+            .is_some_and(|s| !s.flags.tunnel_aborted && !s.flags.end_sent);
         if !takes {
             return Ok(None);
         }

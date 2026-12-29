@@ -42,6 +42,114 @@ pub(crate) struct Ends {
     /// A tunnel over HTTP ended by both sides closing; `true` if the server
     /// did so first.
     pub(crate) tunnel: Option<bool>,
+    /// What happened to a tunnel over HTTP with an HTTP/1 client, in order.
+    pub(crate) steps: Steps,
+}
+
+/// What a side of a tunnel over HTTP did, or what ran out on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    ClientEnd,
+    /// The server closed, `true` with an error.
+    ServerEnd(bool),
+    ClientSilent,
+    ServerSilent,
+    /// Both at once.
+    Silent,
+}
+
+/// The [`Step`]s of a tunnel; each happens once.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Steps([Option<Step>; 5]);
+
+impl Steps {
+    pub(crate) fn push(&mut self, step: Step) {
+        if !self.0.contains(&Some(step))
+            && let Some(free) = self.0.iter_mut().find(|s| s.is_none())
+        {
+            *free = Some(step);
+        }
+    }
+
+    fn silence(self) -> bool {
+        self.0
+            .iter()
+            .flatten()
+            .any(|s| matches!(s, Step::ClientSilent | Step::ServerSilent | Step::Silent))
+    }
+}
+
+/// A tunnel which a timeout had a part in: each step is told to the places as
+/// C's stream passes it on. `http1` if the server's connection is the
+/// stream's own.
+fn timed_out_ends(ends: &mut Ends, http1: bool) {
+    let steps = ends.steps;
+    let mut client_mux = TermLog::default();
+    let mut server_mux = TermLog::default();
+    let mut client_endpoint = TermLog::default();
+    let mut server_endpoint = TermLog::default();
+    let mut stream = TermLog::default();
+    // Whether each side has been shut, which happens once.
+    let (mut client_shut, mut server_shut) = (false, false);
+    macro_rules! shut {
+        ($server:literal, $shut:ident, $endpoint:ident, $mux:ident) => {
+            if !$shut {
+                $shut = true;
+                stream.report(Place::Stream, $server, event::SHUTW);
+                $endpoint.report(Place::Endpoint, $server, event::SHUTW);
+                if !$server || http1 {
+                    $mux.report(Place::Mux, $server, event::SHUTW);
+                }
+            }
+        };
+    }
+    for step in steps.0.into_iter().flatten() {
+        match step {
+            Step::ClientEnd => {
+                stream.report(Place::Stream, false, event::SHUTR);
+                client_endpoint.report(Place::Endpoint, false, event::SHUTR);
+                client_mux.report(Place::Mux, false, event::SHUTR);
+                shut!(true, server_shut, server_endpoint, server_mux);
+            }
+            Step::ServerEnd(error) => {
+                let seen = if error { event::RCV_ERR } else { event::SHUTR };
+                // Behind its shutdown the stream is only told of an end.
+                let told = if server_shut { event::SHUTR } else { seen };
+                stream.report(Place::Stream, true, told);
+                server_endpoint.report(Place::Endpoint, true, seen);
+                if http1 {
+                    server_mux.report(Place::Mux, true, seen);
+                }
+                shut!(false, client_shut, client_endpoint, client_mux);
+            }
+            Step::ClientSilent => {
+                stream.report(Place::Stream, false, event::TIMEOUT);
+                shut!(true, server_shut, server_endpoint, server_mux);
+            }
+            Step::ServerSilent => {
+                stream.report(Place::Stream, true, event::TIMEOUT);
+                shut!(false, client_shut, client_endpoint, client_mux);
+            }
+            Step::Silent => {
+                stream.report(Place::Stream, false, event::TIMEOUT);
+                stream.report(Place::Stream, true, event::TIMEOUT);
+                shut!(true, server_shut, server_endpoint, server_mux);
+                shut!(false, client_shut, client_endpoint, client_mux);
+            }
+        }
+    }
+    // A connection whose end was read behind its shutdown is shut once more
+    // as it is closed.
+    for (mux, server) in [(&mut client_mux, false), (&mut server_mux, true)] {
+        if mux.has_of(server, &[event::SHUTR, event::RCV_ERR]) {
+            mux.report(Place::Mux, server, event::SHUTW);
+        }
+    }
+    ends.stream = stream;
+    ends.client_endpoint = client_endpoint;
+    ends.server_endpoint = server_endpoint;
+    ends.client_mux = client_mux;
+    ends.server_mux = server_mux;
 }
 
 /// How an attempt which is to be made again failed.
@@ -268,7 +376,10 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         || refused_stream
         || (cause == b'C' || cause == b'-' && !apart) && !refused_request;
 
-    if let Some(server_first) = outline.upgraded {
+    let timed_out = ends.tunnelled && timeout && ends.steps.silence();
+    if timed_out {
+        timed_out_ends(&mut ends, !shared);
+    } else if let Some(server_first) = outline.upgraded {
         upgraded_ends(
             &mut ends,
             &outline,
@@ -528,7 +639,9 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             ends.server_mux.report(Place::Mux, true, event::SHUTW);
         }
     }
-    let closes = if outline.tcp || outline.upgraded.is_some() {
+    let closes = if timed_out {
+        false
+    } else if outline.tcp || outline.upgraded.is_some() {
         !outline.multiplexed
     } else {
         // The connection of a multiplexed stream outlives it.
@@ -548,7 +661,16 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             probe.report_close(false);
         }
     }
-    let kills = if outline.tcp || outline.upgraded.is_some() {
+    // The tunnel has noted the shutdowns as it made them.
+    if timed_out
+        && let Some(probe) = socket
+        && !probe.events().has(event::SHUTW)
+    {
+        probe.report_close(false);
+    }
+    let kills = if timed_out {
+        connected && !shared && !server_socket.has(event::SHUTW)
+    } else if outline.tcp || outline.upgraded.is_some() {
         connected && !shared
     } else {
         killed

@@ -6,8 +6,8 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use hap_http::h1::Parser;
-use hap_http::message::{Block, Message};
-use hap_net::{SpliceHandle, Transport};
+use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
+use hap_net::{Probe, SpliceHandle, Transport};
 use hap_sample::Direction;
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::Notify;
@@ -15,6 +15,7 @@ use tokio::time::{Instant, sleep_until};
 
 use super::client::{Request, RequestError, Response};
 use super::count::{Forwarding, Mux, counting};
+use super::ends::{Step, Steps};
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
 use crate::h2::backend::Taken;
@@ -77,6 +78,11 @@ struct Activity {
     client_silent: Cell<bool>,
     /// Told so.
     cut: Notify,
+    /// For `term_events`, with the sockets whose shutdowns are noted as they
+    /// are made: those of HTTP/1, and only the client's makes steps.
+    steps: Cell<Steps>,
+    client_socket: Option<Probe>,
+    server_socket: Option<Probe>,
 }
 
 impl Activity {
@@ -94,6 +100,25 @@ impl Activity {
             server_silent: Cell::new(false),
             client_silent: Cell::new(false),
             cut: Notify::new(),
+            steps: Cell::default(),
+            client_socket: None,
+            server_socket: None,
+        }
+    }
+
+    fn step(&self, step: Step) {
+        let mut steps = self.steps.get();
+        steps.push(step);
+        self.steps.set(steps);
+    }
+
+    /// The client is about to be told that there is no more. Its own end,
+    /// which answers that, comes behind.
+    fn shut_client(&self) {
+        if (self.client_silent.get() || self.server_silent.get())
+            && let Some(socket) = &self.client_socket
+        {
+            socket.report_close(false);
         }
     }
 
@@ -126,6 +151,7 @@ impl Activity {
             heard = read => Some(heard),
             () = silence => {
                 self.server_silent.set(true);
+                self.step(Step::ServerSilent);
                 None
             }
         }
@@ -134,6 +160,10 @@ impl Activity {
     /// Whether the client's silence ends only its own direction: the server
     /// has a timeout of its own to run, and neither side is closed.
     fn cut_client(&self) {
+        self.step(Step::ClientSilent);
+        if let Some(socket) = &self.server_socket {
+            socket.report_close(true);
+        }
         self.client_silent.set(true);
         self.client_closed.set(true);
         self.cut.notify_one();
@@ -244,6 +274,11 @@ async fn up(
     mut forwarding: Option<Forwarding<'_>>,
 ) -> Result<(), Broken> {
     let mut message = Message::new(shared.message_capacity());
+    // C: the first read goes through the stream's buffer, which a tunnel
+    // fills to the last byte; an HTTP/2 server's multiplexer has the ones
+    // behind it read into its own, a frame each (h1_fastfwd, h2_nego_ff).
+    let mut framing = false;
+    client.keep_free(0);
     loop {
         if splice.lane.wants()
             && let Some(to) = splice.server
@@ -280,6 +315,22 @@ async fn up(
             }
             continue;
         }
+        let mut framed = false;
+        if let To::H2(stream) = &server
+            && framing
+            && shared.global.tune.fast_forward
+        {
+            let room = tokio::select! {
+                biased;
+                () = activity.cut.notified() => break,
+                room = stream.reserve(u64::MAX, None) => room,
+            };
+            if let Some(room) = room.map_err(|_| Broken::Server)? {
+                client.receive_for(room);
+                message = Message::new(room + 2 * BLOCK_OVERHEAD);
+                framed = true;
+            }
+        }
         let left = client.unbuffered_body_left();
         let received = tokio::select! {
             biased;
@@ -294,6 +345,7 @@ async fn up(
         match received {
             Ok(()) => activity.touch(),
             Err(RequestError::Closed) => {
+                activity.step(Step::ClientEnd);
                 activity.client_closed.set(true);
                 server.finish().await;
                 // A multiplexed client whose connection closes before the
@@ -309,11 +361,27 @@ async fn up(
             }
             Err(_) => return Err(Broken::Client),
         }
+        if let To::H2(stream) = &server
+            && framed
+        {
+            let n = log::payload(&message);
+            if n != 0 {
+                bytes.set(bytes.get() + n);
+                stream
+                    .send_body(&mut message, false, 0, None)
+                    .await
+                    .map_err(|_| Broken::Server)?;
+                activity.touch();
+            }
+            message = Message::new(shared.message_capacity());
+            continue;
+        }
         while let Some(block) = message.pop_front() {
             if let Block::Tunnel(data) = block {
                 bytes.set(bytes.get() + data.len() as u64);
                 server.send(shared, data).await?;
                 activity.touch();
+                framing = true;
             }
         }
     }
@@ -350,6 +418,7 @@ async fn down(
             && let Some((to, count)) = client.splice_to()
         {
             let Some(taken) = activity.hear(shared.splicing.take(from, count)).await else {
+                activity.shut_client();
                 client.finish().await;
                 return Ok(());
             };
@@ -380,6 +449,7 @@ async fn down(
         }
         let left = crate::h1::unread(parser, server);
         let Some(filled) = activity.hear(server.fill()).await else {
+            activity.shut_client();
             client.finish().await;
             return Ok(());
         };
@@ -392,6 +462,7 @@ async fn down(
                 activity.arrived();
             }
             Err(ReadError::Closed) => {
+                activity.shut_client();
                 client.finish().await;
                 return Ok(());
             }
@@ -422,11 +493,13 @@ async fn down_stream(
             }
             Taken::Nothing => {
                 if activity.hear(stream.readable()).await.is_none() {
+                    activity.shut_client();
                     client.finish().await;
                     return Ok(());
                 }
             }
             Taken::Failed if stream.ended() => {
+                activity.shut_client();
                 client.finish().await;
                 return Ok(());
             }
@@ -500,6 +573,10 @@ async fn closing(
     down: impl Future<Output = Result<(), Broken>>,
 ) -> Result<(), Broken> {
     let ended = down.await;
+    // Not where it was given up for its silence.
+    if !activity.server_silent.get() {
+        activity.step(Step::ServerEnd(ended.is_err()));
+    }
     activity.server_first.set(!activity.client_closed.get());
     activity.server_closed.set(true);
     activity.server_ended.notify_one();
@@ -586,9 +663,20 @@ pub(super) async fn run(
         sent: &sent,
         received: &received,
     };
+    let client_multiplexed = client_response.multiplexed();
     let mut activity = Activity::new();
     activity.server_limit = server_first;
     activity.client_multiplexed = client_response.multiplexed();
+    if !client_response.multiplexed() {
+        activity.client_socket = counted.stream.session.probe.clone();
+        if matches!(server, Server::H1(..)) {
+            activity.server_socket = counted
+                .stream
+                .server_conn
+                .as_ref()
+                .and_then(|c| c.probe.clone());
+        }
+    }
     // Only an HTTP/1 client has been seen to matter.
     let gone = match &mut server {
         Server::H1(reader, ..) if !client_response.multiplexed() => has_closed(reader).await,
@@ -719,6 +807,20 @@ pub(super) async fn run(
     })
     .await;
     drop(counted);
+    if ended == Err(Broken::Idle) && !activity.server_silent.get() {
+        activity.step(
+            if activity.client_silent.get() || activity.client_closed.get() {
+                Step::ServerSilent
+            } else if activity.server_closed.get() {
+                Step::ClientSilent
+            } else {
+                Step::Silent
+            },
+        );
+    }
+    if !client_multiplexed {
+        stream.ends.steps = activity.steps.get();
+    }
     stream.ends.tunnelled = true;
     stream.ends.tunnel = ended.is_ok().then(|| activity.server_first.get());
     // A tunnel given up for its silence is closed towards the server, not reset.
