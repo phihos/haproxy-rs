@@ -818,9 +818,9 @@ impl Chain {
         // The end is hidden from the filters behind one which holds it.
         let ends = body.ended;
         let (mut held_end, mut again) = (false, false);
-        // The fetches of the first call still find the head in the stream.
+        // The fetches of a script's first call still find the head in the stream.
         let shown = match &mut target {
-            Some(target) if headers > 0 => Some(std::mem::replace(
+            Some(target) if headers > 0 && self.scripted.get() => Some(std::mem::replace(
                 target.message_mut(direction),
                 out.clone(),
             )),
