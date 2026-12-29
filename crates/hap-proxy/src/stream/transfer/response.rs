@@ -101,6 +101,54 @@ fn interim_accepted(backend: &Proxy, shared: &Shared) -> bool {
             .allows(Violations::HTTP10_STATUS_1XX)
 }
 
+/// The `tcp-response content` rules, in a box for who has them: the future of
+/// every response would hold their place.
+struct Content<'a>(Option<Box<ResponseContent<'a>>>);
+
+impl<'a> Content<'a> {
+    fn new(backend: &'a Proxy) -> Content<'a> {
+        let rules = ResponseContent::new(backend);
+        Content((!rules.done()).then(|| Box::new(rules)))
+    }
+
+    fn done(&self) -> bool {
+        self.0.as_ref().is_none_or(|rules| rules.done())
+    }
+
+    fn look(&mut self, stream: &mut Stream<'_>, finished: bool) -> Look {
+        match &mut self.0 {
+            Some(rules) => rules.look(stream, finished),
+            None => Look::Go,
+        }
+    }
+
+    fn refuse(&mut self) {
+        if let Some(rules) = &mut self.0 {
+            rules.refuse();
+        }
+    }
+
+    fn rouse(&mut self) {
+        if let Some(rules) = &mut self.0 {
+            rules.rouse();
+        }
+    }
+
+    fn wake(&self) -> Option<Instant> {
+        self.0.as_ref()?.wake()
+    }
+
+    fn expired(&self) -> bool {
+        self.0.as_ref().is_some_and(|rules| rules.expired())
+    }
+
+    /// `inspect-delay`, while the rules are not through.
+    fn deadline(&self) -> Option<Instant> {
+        let rules = self.0.as_ref().filter(|rules| !rules.done())?;
+        rules.deadline
+    }
+}
+
 /// What records, for `show errors`, what is wrong with the server's response.
 fn errors_of_response(
     stream: &Stream<'_>,
@@ -313,7 +361,7 @@ pub(super) async fn receive_response<'r>(
     let mut woken = false;
     let (mut inspected, mut processed) = (false, false);
     let mut late = false;
-    let mut content = ResponseContent::new(backend);
+    let mut content = Content::new(backend);
     let mut lane = Lane::new(shared.splicing.when(
         &shared.proxies[stream.session.frontend],
         backend,
@@ -1321,7 +1369,7 @@ pub(super) async fn receive_response<'r>(
             None => source.read_at_most(shared.head_read_limit()),
         }
         let waits = rules.waiting.and_then(|wait| wait.deadline);
-        let content_waits = content.deadline.filter(|_| !content.done());
+        let content_waits = content.deadline();
         let deadline = waits
             .into_iter()
             .chain(content_waits)

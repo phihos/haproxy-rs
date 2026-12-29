@@ -706,7 +706,7 @@ pub(super) async fn run(
             } => Err(idle),
         }
     };
-    let ended = counting(ended, contstats, || {
+    let ended = counting(std::pin::pin!(ended), contstats, || {
         // `TUNNEL`: apart from what the transfer before has seen.
         let events = TUNNEL
             | u8::from(activity.client_closed.get())

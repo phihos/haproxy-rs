@@ -6,6 +6,7 @@
 use crate::session::ClientMux;
 use hap_http::message::Text;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -923,16 +924,16 @@ impl Stream<'_> {
 
 /// Runs `work`, calling `count` each time it has run, which is each time
 /// something may have happened, and when the time `count` has given last is
-/// reached (`on` is `option contstats`).
+/// reached (`on` is `option contstats`). The caller pins `work`: one taken by
+/// value would be held twice, a tunnel's in kilobytes.
 pub(crate) async fn counting<F: Future>(
-    work: F,
+    mut work: Pin<&mut F>,
     on: bool,
     mut count: impl FnMut() -> Option<Instant>,
 ) -> F::Output {
     if !on {
         return work.await;
     }
-    let mut work = std::pin::pin!(work);
     let mut timer = std::pin::pin!(tokio::time::sleep(REFRESH));
     std::future::poll_fn(|cx| {
         let done = work.as_mut().poll(cx);

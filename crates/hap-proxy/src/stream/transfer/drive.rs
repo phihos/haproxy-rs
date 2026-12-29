@@ -37,7 +37,7 @@ pub(super) async fn both_directions<'r>(
         }
         Some(next)
     };
-    let response_result = async {
+    let response_result = std::pin::pin!(async {
         loop {
             tokio::select! {
                 biased;
@@ -76,7 +76,7 @@ pub(super) async fn both_directions<'r>(
                 }
             }
         }
-    };
+    });
     let response_result = counting(response_result, contstats, running).await;
     if matches!(response_result, Some(Ok(()))) {
         progress.response_done.set(true);
