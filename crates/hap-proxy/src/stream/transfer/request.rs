@@ -228,7 +228,6 @@ pub(super) async fn send_request(
     if let Some(failed) = filtered.and_then(|f| f.take_failed()) {
         return Err(UploadError::Filter(failed));
     }
-    let mut message = Message::new(shared.message_capacity());
     let mut out = Vec::new();
     // Of the body of an HTTP/1 client (C: h1_fastfwd).
     let mut forwarding = {
@@ -242,6 +241,12 @@ pub(super) async fn send_request(
     };
     // As much as a buffer takes may be held back by the filters.
     let limit = shared.message_capacity() - max_rewrite(shared).min(shared.message_capacity());
+    // What is held stays in C's buffer, which leaves that much less room for more.
+    let room = || match filtered.map_or(0, |f| f.held(Direction::Request)) {
+        0 => Message::new(shared.message_capacity()),
+        held => Message::new(limit.saturating_sub(held)),
+    };
+    let mut message = room();
     // What the filters held back before the server was connected goes first.
     let mut due =
         filtered.is_some_and(|f| !f.take_looked_again() && !f.sent_end(Direction::Request));
@@ -281,7 +286,7 @@ pub(super) async fn send_request(
                         } else {
                             filters.payload(Direction::Request, &mut taken, None, false)
                         };
-                        message = Message::new(shared.message_capacity());
+                        message = room();
                         let given = given.map_err(UploadError::Filter)?;
                         given.map(|given| filters.pace(Direction::Request, given))
                     }

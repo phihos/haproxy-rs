@@ -221,7 +221,7 @@ pub(super) async fn body<'a, C: Client>(
             let free = stream
                 .shared
                 .message_capacity()
-                .saturating_sub(stream.request.used());
+                .saturating_sub(stream.request.used() + filters.held(Direction::Request));
             let mut more = Message::new(free);
             // A socket which was read in full says that there is more only once the poller has been asked.
             if !client.split().0.complete() {
