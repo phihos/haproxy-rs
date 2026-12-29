@@ -89,6 +89,9 @@ pub(super) fn drain(
         if head.used() > message.free() && !message.is_empty() {
             break;
         }
+        // The head, then the data and what ends the message: the table of
+        // blocks is made once.
+        message.expect_blocks(head.blocks().count() + 2);
         while let Some(block) = head.pop_front() {
             message.push(block).map_err(|_| ())?;
         }

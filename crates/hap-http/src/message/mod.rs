@@ -251,7 +251,7 @@ impl Message {
     }
 
     /// Makes room for `count` blocks to come.
-    pub(crate) fn expect_blocks(&mut self, count: usize) {
+    pub fn expect_blocks(&mut self, count: usize) {
         self.store.expect(count);
     }
 
