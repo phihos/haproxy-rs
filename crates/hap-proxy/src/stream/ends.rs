@@ -424,11 +424,20 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
             ends.server_endpoint
                 .report(Place::Endpoint, true, event::SHUTW);
         }
-        // A connection whose end has been read tells its stream once more.
+        // A connection whose end has been read tells its stream once more,
+        // but not behind a `GOAWAY`.
+        let told_away = match server.map(|c| &c.mux) {
+            Some(ServerMux::H2(link, ..)) => {
+                crate::h2::term_log(link).is_some_and(|log| log.has(event::RESET_RECEIVED))
+            }
+            _ => false,
+        };
         if let Some(h2) = &h2
+            && !told_away
             && h2.closed
             && !h2.unconnected
-            && ends.response_apart.is_some()
+            // Not for a request still being sent with no response yet.
+            && (ends.response_apart.is_some() || outline.request_complete)
         {
             for seen in [event::TRUNCATED_SHUTR, event::TRUNCATED_RCV_ERR] {
                 if h2.seen.events.has_of(true, &[seen]) {
