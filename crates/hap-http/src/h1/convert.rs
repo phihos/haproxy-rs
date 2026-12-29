@@ -12,7 +12,6 @@ use crate::header::remove_value;
 use crate::message::{Block, Field, Kept, LineFlags, Message, RequestLine, StatusLine, Text};
 use crate::method::Method;
 use hap_core::number::str2ui_unchecked;
-use std::ops::Range;
 
 /// The head cannot be turned into a message; the status is for a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,16 +116,17 @@ fn is_empty_body(ctx: &Context) -> bool {
     (ctx.flags.has(MsgFlags::CLEN) && ctx.body_len == 0) || ctx.flags.0 & mask == MsgFlags::XFER_LEN
 }
 
-/// Copies what a head has that is too long to be kept in place, once. `line`
-/// is the part of the start line which may be.
-fn keep<'a>(head: &Head, buf: &'a [u8], line: Range<usize>) -> Kept<'a> {
-    let mut long = head.long.clone();
-    long.add(&line);
-    Kept::new(buf, long)
+/// Copies the head, once: the texts of the message are parts of the copy. The
+/// parts of the start line are within it.
+pub(super) fn keep(head: &Head, buf: &[u8]) -> Kept {
+    let line = &head.line;
+    let end = head.end.max(line.second.end).max(line.third.end);
+    let names = head.fields.iter().map(RawField::name_at);
+    Kept::new(&buf[..end.min(buf.len())], names)
 }
 
 /// Puts the fields of a parsed head into the message.
-fn add_headers(out: &mut Message, fields: &[RawField], kept: &Kept<'_>) -> Result<(), Refused> {
+fn add_headers(out: &mut Message, fields: &[RawField], kept: &Kept) -> Result<(), Refused> {
     // Room for the headers, what ends them and the few which rules and the body
     // add: the table is not moved again and again as they come.
     // Where the first four hold them there is nothing to move.
@@ -234,11 +234,11 @@ pub(super) fn request(
             });
         }
     }
-    let kept = keep(head, buf, head.line.second.clone());
+    let kept = keep(head, buf);
     out.push(Block::Request(RequestLine {
         flags,
         method,
-        name: name.into(),
+        name: kept.text(head.line.first.clone()),
         uri: kept.text(head.line.second.clone()),
         version: version.into(),
     }))
@@ -313,7 +313,7 @@ pub(super) fn response(
 
     let mut flags = line_flags(ctx.flags, ctx.body_len);
     flags.set(extra);
-    let kept = keep(head, buf, head.line.third.clone());
+    let kept = keep(head, buf);
     out.push(Block::Response(StatusLine {
         flags,
         status,
@@ -419,7 +419,7 @@ pub(super) fn fcgi_response(
         reason: reason.into(),
     }))
     .map_err(|_| Refused(400))?;
-    let kept = keep(head, buf, 0..0);
+    let kept = keep(head, buf);
     add_headers(out, &head.fields, &kept)?;
     if *done {
         out.set_eom();

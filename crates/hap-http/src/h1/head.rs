@@ -8,7 +8,7 @@ use super::scan::{Context, Invalid, StartLine};
 use super::state::{MsgFlags, State};
 use crate::chars::{is_lws, is_token, trim_lws};
 use crate::header::{LengthCheck, parse_content_length};
-use crate::message::{Kept, Span, Text};
+use crate::message::{Kept, Text};
 use crate::method::Method;
 use crate::uri::{self, Form};
 use std::ops::Range;
@@ -32,13 +32,18 @@ impl RawField {
         }
     }
 
-    /// The field as texts, the name in lower case.
+    /// Where the name is in the input; empty for a made-up `Host`.
+    pub fn name_at(&self) -> Range<usize> {
+        self.name.clone()
+    }
+
+    /// The field as texts of the copy of the head.
     #[inline]
-    pub fn texts(&self, kept: &Kept<'_>) -> (Text, Text) {
+    pub fn texts(&self, kept: &Kept) -> (Text, Text) {
         let name = if self.name.is_empty() {
             Text::from(b"host")
         } else {
-            kept.name(self.name.clone())
+            kept.text(self.name.clone())
         };
         (name, kept.text(self.value.clone()))
     }
@@ -48,8 +53,8 @@ impl RawField {
 pub(super) struct Head {
     pub line: StartLine,
     pub fields: Vec<RawField>,
-    /// What the fields hold that is long.
-    pub long: Span,
+    /// Where the last field ends in the input.
+    pub end: usize,
     host: Option<usize>,
 }
 
@@ -177,8 +182,7 @@ impl Head {
         }
 
         self.expect_fields();
-        self.long.add(&name);
-        self.long.add(&value);
+        self.end = self.end.max(value.end);
         self.fields.push(RawField {
             name,
             value,
@@ -387,7 +391,6 @@ impl Head {
             self.expect_fields();
             // the value is the start of the authority
             let from = at + parts.authority_at;
-            self.long.add(&(from..from + value.len()));
             self.fields.push(RawField {
                 name: 0..0,
                 value: from..from + value.len(),

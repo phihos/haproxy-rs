@@ -1,7 +1,7 @@
 //! The bytes of a name, a value or a part of a start line. Most are short and
-//! need no memory of their own: a request and its response have some twenty of
-//! them. The longer ones of a head which was parsed are parts of one copy of it,
-//! as HTX holds them all in one buffer.
+//! need no memory of their own. Those of a head which was parsed are parts of
+//! one copy of it, as HTX holds them in one buffer: a request and its response
+//! have some twenty of them.
 
 use std::borrow::Borrow;
 use std::ops::{Deref, DerefMut, Range};
@@ -18,7 +18,10 @@ enum Repr {
     Inline([u8; INLINE]),
     /// A part, from `start`, of a buffer which other texts may share. A change
     /// makes a copy.
-    Shared { buf: Arc<[u8]>, start: u32 },
+    Shared {
+        buf: Arc<[u8]>,
+        start: u32,
+    },
     /// Bytes of its own which have been edited, or came as a vector.
     Own(Box<Vec<u8>>),
 }
@@ -45,89 +48,38 @@ impl Default for Text {
     }
 }
 
-/// Where the parts of a head lie which are too long to be kept in place.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Span(Option<(usize, usize)>);
+/// The copy of a parsed head, from which [`Text`]s are made.
+pub(crate) struct Kept(Arc<[u8]>);
 
-impl Span {
-    /// Takes note of a part of the input which a message is to hold.
-    #[inline]
-    pub fn add(&mut self, part: &Range<usize>) {
-        if part.len() > INLINE {
-            self.0 = Some(match self.0 {
-                Some((from, to)) => (from.min(part.start), to.max(part.end)),
-                None => (part.start, part.end),
-            });
+impl Kept {
+    /// Copies `head`, at once, with what lies at each of `names` in lower
+    /// case, as a message keeps header names.
+    pub fn new(head: &[u8], names: impl Iterator<Item = Range<usize>>) -> Kept {
+        let mut copy: Arc<[u8]> = Arc::from(head);
+        // nothing shares it yet
+        if let Some(bytes) = Arc::get_mut(&mut copy) {
+            for name in names {
+                if let Some(name) = bytes.get_mut(name) {
+                    name.make_ascii_lowercase();
+                }
+            }
         }
-    }
-}
-
-/// A copy of the longer parts of a head, from which [`Text`]s are made.
-pub(crate) struct Kept<'a> {
-    input: &'a [u8],
-    /// The copy, and where in the input it begins.
-    copy: Option<(Arc<[u8]>, usize)>,
-}
-
-impl<'a> Kept<'a> {
-    /// Copies what lies between the long parts of `input` that `span` took
-    /// note of, at once.
-    pub fn new(input: &'a [u8], span: Span) -> Kept<'a> {
-        let copy = span
-            .0
-            .map(|(from, to)| (Arc::from(&input[from..to]), from));
-        Kept { input, copy }
+        Kept(copy)
     }
 
-    /// The bytes at `part`, which the [`Span`] has seen if it is long.
+    /// The bytes at `part`, which is within the head.
     #[inline]
     pub fn text(&self, part: Range<usize>) -> Text {
-        let len = count(part.len());
-        if part.len() <= INLINE {
-            return Text {
-                repr: self.inline(part),
-                len,
-            };
-        }
-        if let Some((copy, from)) = &self.copy
-            && let Some(start) = part.start.checked_sub(*from)
-            && let Ok(end) = u32::try_from(part.end - from)
-            && end as usize <= copy.len()
-        {
-            return Text {
+        debug_assert!(part.end <= self.0.len());
+        match u32::try_from(part.start) {
+            Ok(start) if part.end <= self.0.len() => Text {
                 repr: Repr::Shared {
-                    buf: copy.clone(),
-                    start: start as u32,
+                    buf: self.0.clone(),
+                    start,
                 },
-                len,
-            };
-        }
-        Text::from(&self.input[part])
-    }
-
-    /// A header name at `part`, in lower case.
-    #[inline]
-    pub fn name(&self, part: Range<usize>) -> Text {
-        let mut text = self.text(part);
-        match &mut text.repr {
-            // the whole room at once, whatever the length
-            Repr::Inline(bytes) => bytes.make_ascii_lowercase(),
-            _ => text.make_ascii_lowercase(),
-        }
-        text
-    }
-
-    /// The short form of `part`. Where the input goes on far enough the whole
-    /// room is copied, which needs no call for the length.
-    #[inline]
-    fn inline(&self, part: Range<usize>) -> Repr {
-        match self.input.get(part.start..).and_then(<[u8]>::first_chunk) {
-            Some(chunk) => Repr::Inline(*chunk),
-            None => {
-                let mut bytes = [0; INLINE];
-                bytes[..part.len()].copy_from_slice(&self.input[part]);
-                Repr::Inline(bytes)
-            }
+                len: count(part.len()),
+            },
+            _ => Text::default(),
         }
     }
 }

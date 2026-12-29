@@ -10,7 +10,7 @@ mod store;
 mod text;
 
 pub use headers::{HeaderPos, NameMatch};
-pub(crate) use text::{Kept, Span};
+pub(crate) use text::Kept;
 pub use text::Text;
 
 use crate::method::Method;

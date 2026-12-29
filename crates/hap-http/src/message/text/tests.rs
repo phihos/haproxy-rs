@@ -19,13 +19,16 @@ fn edits_are_those_of_a_vector() {
                 start..start + draw(&mut seed, 80)
             })
             .collect();
-        let mut span = Span::default();
-        parts.iter().for_each(|part| span.add(part));
-        let kept = Kept::new(&head, span);
+        let names = draw(&mut seed, 2);
+        let kept = Kept::new(&head, parts.iter().take(names).cloned());
+        let mut copy = head.clone();
+        parts
+            .iter()
+            .take(names)
+            .for_each(|part| copy[part.clone()].make_ascii_lowercase());
         let mut texts: Vec<_> = parts.iter().map(|p| kept.text(p.clone())).collect();
-        let mut want: Vec<_> = parts.iter().map(|p| head[p.clone()].to_vec()).collect();
-        let name = kept.name(parts[0].clone());
-        assert_eq!(name, head[parts[0].clone()].to_ascii_lowercase());
+        let mut want: Vec<_> = parts.iter().map(|p| copy[p.clone()].to_vec()).collect();
+        assert_eq!(texts, want);
         for _ in 0..6 {
             let at = draw(&mut seed, 4);
             let (text, vec) = (&mut texts[at], &mut want[at]);
