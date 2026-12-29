@@ -282,10 +282,16 @@ pub fn run<'a>(
             target.entities().rule(rule, waits);
             return verdict;
         }
-        *at = Position {
-            set: at.set + 1,
-            ..at.next_proxy()
-        };
+        // Nothing of a set without rules is there to be dropped, and most
+        // requests meet only such sets.
+        if rules.is_empty() {
+            at.set += 1;
+        } else {
+            *at = Position {
+                set: at.set + 1,
+                ..at.next_proxy()
+            };
+        }
     }
     Verdict::Continue
 }
