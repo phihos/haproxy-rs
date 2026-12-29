@@ -3,6 +3,7 @@
 C leaves out piece by piece what does not fit.
 
     small_buffers.py REFERENCE OURS [bufsize,...] [backends,...] [variant,...]
+    small_buffers.py REFERENCE OURS random SEED COUNT   # sizes and configurations by chance
 
 Each (bufsize, backends, variant) runs both binaries side by side and prints the
 cases whose masked answers differ, with the first differing bytes. Bodies are
@@ -24,6 +25,8 @@ def port():
 
 
 def config(buf, n, variant, p, sock):
+    if variant.startswith("r"):
+        return random_config(buf, n, random.Random(int(variant[1:])), p, sock)
     long = variant == "long"
     pad = "n" * 150 if long else ""
     stats = " stats enable\n stats uri /s\n"
@@ -40,6 +43,37 @@ def config(buf, n, variant, p, sock):
     return (f"global\n tune.bufsize {buf}\n stats socket {sock} level admin\n"
             f"defaults\n mode http\n timeout client 10s\n timeout server 5s\n timeout connect 1s\n"
             f"frontend f{pad}\n bind 127.0.0.1:{p} name l1{pad}\n option socket-stats\n{stats}{extra}{back}")
+
+
+def random_config(buf, n, r, p, sock):
+    def name(at):
+        return at + "x" * r.choice([0, 0, r.randrange(1, 40), r.randrange(40, 250)])
+
+    def some(*lines):
+        return "".join(line + "\n" for line in lines if r.random() < 0.5)
+
+    front = name("f")
+    stats = " stats enable\n stats uri /s\n" + some(
+        " stats admin if TRUE", " stats show-legends", " stats show-desc " + name("about "), " stats show-modules",
+        " stats show-node " + name("n"), " stats refresh 30s", " stats hide-version", " option socket-stats")
+    text = (f"global\n tune.bufsize {buf}\n stats socket {sock} level admin\n"
+            f"defaults\n mode http\n timeout client 10s\n timeout server 5s\n timeout connect 1s\n"
+            f"frontend {front}\n bind 127.0.0.1:{p} name {name('l')}\n{stats}")
+    for i in range(n):
+        kind = r.choice(["backend", "backend", "listen"])
+        text += f"{kind} {name(f'b{i}')}\n" + some(f" description {name('a <b> & c ')}")
+        cookie = r.random() < 0.5
+        if cookie:
+            text += " cookie SRV insert\n"
+        if r.random() < 0.3:
+            text += " mode tcp\n" if not cookie else " balance source\n"
+        for j in range(r.choice([0, 1, 1, 2, 3])):
+            line = f" server {name(f's{j}')} 127.0.0.1:1"
+            if cookie and r.random() < 0.7:
+                line += f" cookie {name('c<&>')}"
+            line += r.choice(["", " backup", " disabled", " weight 0", " maxconn 5 maxqueue 3"])
+            text += line + "\n"
+    return text
 
 
 def get(p, path, how):
@@ -137,35 +171,40 @@ def run(binary, buf, n, variant):
 def main():
     from concurrent.futures import ThreadPoolExecutor
     ref, ours = sys.argv[1], sys.argv[2]
-    pick = lambda at, default: sys.argv[at].split(",") if len(sys.argv) > at else default
+    pick = lambda at, default: sys.argv[at].split(",") if len(sys.argv) > at and sys.argv[3] != "random" else default
     bufs = pick(3, ["1024", "2048", "4096", "8192", "16384"])
     counts = pick(4, ["1", "3", "150"])
     variants = pick(5, ["plain", "full", "long"])
     keep = os.environ.get("KEEP")
     total = differ = 0
+    combos = [(buf, n, v) for buf in bufs for n in counts for v in variants]
+    if len(sys.argv) > 3 and sys.argv[3] == "random":
+        r = random.Random(int(sys.argv[4]))
+        combos = []
+        for _ in range(int(sys.argv[5])):
+            buf = r.choice([r.randrange(1024, 4096), r.randrange(4096, 20000)])
+            combos.append((buf, r.choice([1, 2, 3, 6, 20]), f"r{r.randrange(10 ** 9)}"))
     with ThreadPoolExecutor(2) as pool:
-        for buf in bufs:
-            for n in counts:
-                for v in variants:
-                    a, b = pool.map(lambda x: run(x, int(buf), int(n), v), [ref, ours])
-                    for case in a:
-                        if case.startswith("show info"):
-                            # Only the lines which there are, the values are the process's.
-                            x, y = (re.sub(rb"[:=][^\n]*", b"", t) if "json" not in case else
-                                    re.sub(rb'"value":("[^"]*"|\d+)', b"V", t)
-                                    for t in (a[case], b.get(case, b"")))
-                        else:
-                            x, y = mask(a[case]), mask(b.get(case, b""))
-                        total += 1
-                        if x != y:
-                            differ += 1
-                            at = next((i for i, (s, t) in enumerate(zip(x, y)) if s != t), min(len(x), len(y)))
-                            print(f"{buf} {n} {v} [{case}] {len(x)} {len(y)} at {at}: "
-                                  f"{x[max(at - 60, 0):at + 60]!r} | {y[max(at - 60, 0):at + 60]!r}", flush=True)
-                            if keep:
-                                name = re.sub(r"\W+", "_", f"{buf}_{n}_{v}_{case}")
-                                open(f"{keep}/{name}.ref", "wb").write(x)
-                                open(f"{keep}/{name}.ours", "wb").write(y)
+        for buf, n, v in combos:
+            a, b = pool.map(lambda x: run(x, int(buf), int(n), v), [ref, ours])
+            for case in a:
+                if case.startswith("show info"):
+                    # Only the lines which there are, the values are the process's.
+                    x, y = (re.sub(rb"[:=][^\n]*", b"", t) if "json" not in case else
+                            re.sub(rb'"value":("[^"]*"|\d+)', b"V", t)
+                            for t in (a[case], b.get(case, b"")))
+                else:
+                    x, y = mask(a[case]), mask(b.get(case, b""))
+                total += 1
+                if x != y:
+                    differ += 1
+                    at = next((i for i, (s, t) in enumerate(zip(x, y)) if s != t), min(len(x), len(y)))
+                    print(f"{buf} {n} {v} [{case}] {len(x)} {len(y)} at {at}: "
+                          f"{x[max(at - 60, 0):at + 60]!r} | {y[max(at - 60, 0):at + 60]!r}", flush=True)
+                    if keep:
+                        name = re.sub(r"\W+", "_", f"{buf}_{n}_{v}_{case}")
+                        open(f"{keep}/{name}.ref", "wb").write(x)
+                        open(f"{keep}/{name}.ours", "wb").write(y)
     print(f"{differ} of {total} differ")
 
 

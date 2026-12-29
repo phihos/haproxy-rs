@@ -79,6 +79,10 @@ starts both, runs the traffic script once for each and diffs the pages. What to 
 - What differs for a reason: rates, counters of requests under way (listeners count at the end of a stream here), the
   order `leastconn` picks servers in, and the columns of `show-modules`, most of which nothing counts yet.
 
+`scripts/small_buffers.py <reference haproxy> <ours>` compares the page, CSV, typed, JSON and `show stat`/`info` on
+the socket under small `tune.bufsize` (`random SEED COUNT` for sizes and configurations by chance). What C leaves out
+depends on the length of every number, pids and `idle = N %` included: a case which differs once is run again.
+
 ## show errors
 
 `scripts/show_errors.py <reference haproxy> target/debug/haproxy [name...]` sends broken requests and answers
