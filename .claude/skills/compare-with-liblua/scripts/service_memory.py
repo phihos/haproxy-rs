@@ -5,7 +5,7 @@
 
 Prints VmRSS (idle, median, largest, after), what `collectgarbage("count")` says, CurrStreams, the statuses and the
 rate: compare two binaries at the same CLIENTS and HOLD (`side.py`, ports apart). `distinct` gives each request a
-string of its own (ours interns equal long strings, liblua does not); `socket` first sends it over a `core.tcp`
+string of its own (`same`: equal text, but still a string per request, as in liblua); `socket` first sends it over a `core.tcp`
 socket to a peer which never reads. The small `tune.sndbuf` lines are what make a service wait at all on loopback:
 without them the kernel takes the whole answer. `tune.lua.maxmem`: add MAXMEM=64 to the environment.
 PORT+1 is the peer of `socket`."""
