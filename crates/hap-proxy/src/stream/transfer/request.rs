@@ -500,7 +500,8 @@ async fn forward_body(
                         exchange,
                         ..
                     } => {
-                        if !std::mem::take(&mut head_waits) {
+                        let with_waiting = std::mem::take(&mut head_waits);
+                        if !with_waiting {
                             out.clear();
                         }
                         let torn = filtered.is_some_and(|f| f.torn(Direction::Request));
@@ -669,7 +670,15 @@ async fn forward_body(
         // What the chunk under way still takes, buffered or not.
         let under_way = forwarding.as_ref().and_then(|_| client.body_left());
         let received = if head_waits {
-            take_in(client, &mut message).await;
+            // C's buffer holds the head until then, which leaves that much less room.
+            // One look takes all which is there, and leaves the rest of a frame to the next read.
+            client.keep_free(progress.head_used);
+            tokio::select! {
+                biased;
+                _ = client.receive(&mut message, None) => {}
+                () = std::future::ready(()) => {}
+            }
+            client.keep_free(0);
             Ok(())
         } else if let Some((to, from, count)) = spliced {
             let taken = take_request(shared, &from, count, client_timeout, progress).await;

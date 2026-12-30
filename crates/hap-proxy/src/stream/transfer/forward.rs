@@ -104,6 +104,7 @@ pub(super) fn forward<C: Client>(
                     let line = message.request_line();
                     Ok(Written {
                         head: Vec::new(),
+                        used: 0,
                         method: line.map_or(method, |line| line.method),
                         generated_key: None,
                         upgrade_asked: line.is_some_and(|line| line.flags.has(LineFlags::CONN_UPG)),
@@ -171,6 +172,7 @@ pub(super) fn forward<C: Client>(
                     0
                 },
             body_follows_head: !client.drains(),
+            head_used: written.used,
             look_due: filters.as_ref().is_some_and(|f| f.script_look_due())
                 && !client.split().0.complete(),
             retry_on,

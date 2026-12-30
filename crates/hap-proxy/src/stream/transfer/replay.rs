@@ -25,6 +25,8 @@ pub(super) struct Replay {
 #[derive(Clone)]
 pub(super) struct Written {
     pub(super) head: Vec<u8>,
+    /// What the message of the head took of its buffer.
+    pub(super) used: usize,
     pub(super) method: Method,
     pub(super) generated_key: Option<[u8; 24]>,
     pub(super) upgrade_asked: bool,
@@ -112,6 +114,7 @@ pub(super) fn write_head(
     method: Method,
 ) -> Result<Written, Vec<u8>> {
     let mut head = spare::take(spare::Use::Head);
+    let used = message.used();
     if request_writer
         .write(&mut exchange, message, announced, closes, &mut head)
         .is_err()
@@ -132,6 +135,7 @@ pub(super) fn write_head(
         method
     };
     Ok(Written {
+        used,
         head,
         method: sent_method,
         generated_key,
