@@ -1,0 +1,19 @@
+title = "How often tasks run for one request: fewer wakes, timers and polls, for every protocol"
+status = "ready"
+priority = 8
+depends_on = ["filtered-bodies-end", "quic-request-cost", "listener-descriptors"]
+touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/quic/"]
+subsystems = []
+vtc = []
+details = """
+The largest gap left of small requests. Of an HTTP/3 request timers, wakes and the scheduler take 17,300 instructions, C 8,300 (`steps.py` of compare-quic-interop): about six polls of tasks a request, `conn::run` asks its channel three times
+and watches a second one. For HTTP/1 with 40 connections the optimised build takes 19.1 us of CPU, C 16.1, all of the difference in user time; earlier rounds went over instructions, allocations, the layout of code and the size of futures.
+Nobody has counted how often things run.
+
+1. Measure first, C and ours, for HTTP/1, HTTP/2 and HTTP/3 clients to HTTP/1 servers, one and forty connections: tasks run and wakes a request (C: `show activity`, tasks and tasklets by function from `show profiling tasks`;
+   ours: counted at tokio's poll in callgrind or by a counter in a build of your own), polls which found nothing to do, timers made, moved and dropped, epoll_wait and epoll_ctl calls, reads which got EAGAIN. A table of these goes into the skill.
+2. Take the ones which find nothing: name each with its reason. Where C also runs once more to keep an order (the yield after a receive), it stays.
+3. Timers: a request sets several timeouts one after another; one timer for a task, moved only when it fires too early (as C's `task->expire`), would do for all.
+4. Judge by user time of an optimised build under saturation (saturate.py, ten rounds, binaries taking turns), not by instructions alone; the instructions as a second figure. If a cause gives nothing in time, say so and leave the code out.
+A lost wake is a stream which hangs: never.py, leak.py, close-under-load scripts and the random comparisons over timeouts, queues, http1-exchange, http2, http3 with fresh seeds.
+"""
