@@ -1,5 +1,5 @@
 title = "option nolinger towards servers: the connection is reset wherever C ends it early"
-status = "active"
+status = "done"
 priority = 8
 depends_on = []
 touches = ["crates/hap-proxy/src/server/", "crates/hap-net/src/transport.rs", "crates/hap-net/src/connect.rs", "crates/hap-proxy/src/tcp/"]
