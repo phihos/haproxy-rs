@@ -304,3 +304,4 @@
 {"item": "filtered-bodies-end", "refusals": {}, "lesson": "When what is written differs from what was read (filters), count at the write; one counter for both hides it from every test without a filter."}
 {"item": "large-tables-cli", "refusals": {}, "lesson": "Measure how long one command keeps others waiting, not only its CPU: answers built in one go were invisible in every total."}
 {"item": "listener-descriptors", "refusals": {}, "lesson": "A difference from C which was there before is still ours: read one case and name its cause before passing over the rest."}
+{"item": "rules-cost", "refusals": {}, "lesson": "Measure a hundred small kinds of rules one by one: four causes gave most of the gain, and the leak check beside the timing found what no comparison had."}
