@@ -1,0 +1,16 @@
+title = "Large configurations: memory of each server and proxy, time to start; other sizes nobody has measured"
+status = "ready"
+priority = 7
+depends_on = ["server-ends-last"]
+touches = ["crates/hap-config/src/", "crates/hap-stick/src/", "crates/hap-cache/src/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/balance/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime/", "crates/hap-tls/src/"]
+subsystems = []
+upstream = ["include/haproxy/server-t.h", "include/haproxy/proxy-t.h", "src/server.c", "src/proxy.c", "src/check.c"]
+vtc = []
+details = """
+Rule 5 of docs/ARCHITECTURE.md. `large_config.py` of compare-http-exchanges, optimised build of 29 December: 5000 backends of two checked servers take 249 MB, C 111 (200 backends: 27 and 31), so about 23 kB for a server with its share of the backend, C 8; ready after 0.35 s, C 0.20. A map of 300,000 lines is cheaper than C's.
+1. Account for the 23 kB: what the parsed configuration keeps after the start (settings of a server and of a proxy, held once more by the runtime?), counters by thread or thread group, the state of balancing, queues, idle pools, checks (task, buffers, parsed rules for each server), names kept as strings. Take apart: without `check`, one backend of 10000 servers, 10000 backends without servers, with nbthread 1 and 4. dhat_live.py names the allocations.
+2. Take the largest first: share what is the same for all (defaults, rules, TLS settings), box what few servers use, make lazily what only traffic needs. Aim: C's figure. A request may not get slower.
+3. The time to be ready, by step.
+4. Then measure and only plan (a table, C and ours), one script or one case of large_config.py each: 1000 certificates on a bind line (memory, start, a handshake's SNI look-up); a stick table with a million entries (memory each, insertion, `show table`, expiry); a full cache of 100 MB; 1000 frontends; a reload with 5000 backends (both processes at once, the longest gap); `show stat` and `show servers state` with 10000 servers (time during which a thread answers nothing else). What is above C by more than a tenth goes into the report as a list, largest first.
+Messages of the parser and their order stay as they are, to the byte.
+"""

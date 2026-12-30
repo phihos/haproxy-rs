@@ -1116,3 +1116,5 @@ HTTP/2 servers, without and with `option nolinger`, and prints what each server 
 learns of a reset behind a FIN only by `SO_ERROR` (`poll` for `POLLERR`), which `recv` does not tell. The reference
 differs from itself in about one case of a hundred (run it with `OURS=` the reference): compare a case alone before
 believing it. `NOLINGER=1` puts the option on `reuseload.py` and `cases_timeline_random.py`.
+
+`scripts/large_config.py servers 5000 REF OURS` (or `map 300000`): time of `-c`, time to be ready, memory and idle CPU with a large configuration.
