@@ -83,6 +83,21 @@ every op of `bodies.lua` (mode tcp gets its `tcp_payload` from the script); `--c
   an event which can still happen; run the same on the reference before calling a held stream a fault.
 - A peer of a load script is gone only after an abort: `close()` waits for bytes the proxy will never read.
 
+## Which wake a callback belongs to
+
+- To see what each call had in front of it and which write lay between two calls, log in a copy of `bodies.lua`
+  with `io.stderr:write` (not `core.Info`: the runner drops `in=` and `out=`) and run both binaries through a
+  wrapper `strace -f -o FILE -e trace=sendmsg,sendto,recvmsg,recvfrom,write`. A process under strace survives the
+  script's kill: end it by its pid.
+- A case which ends by a timeout: put `%Ta %Td` into the log format of a copy of `random_filters.py` and vary
+  `timeout server` and `timeout client` apart: which moves `%Ta` is the one, and its start is `%Ta` minus it.
+- `--show` prints 60 lines of a diff, which hides where hundreds of like lines end: use `--one` and count
+  (`grep forward= | uniq -c`).
+- C's request analysers run in each wake which the stream asks for itself, also while the response is what moves,
+  and they run in front of the response's: a request held by a filter is called then with nothing.
+- A request which is not through can lose its end: the writer takes a trailer section as a whole, past what the
+  filters passed on. The stream then ends at `timeout server` with `sD`, after one last payload call.
+
 ## Writes which end a chunked body
 
 `h1_make_trailers` is given the whole count of the write, data included, not the rest. To see which calls went into

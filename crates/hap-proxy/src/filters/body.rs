@@ -18,8 +18,8 @@ pub(crate) struct Body {
     /// The trailer section went out before all of it was passed on: the end of the message is then not
     /// told, as in C.
     pub unending: bool,
-    /// The bytes by which C has then written more than the filters had passed on: its count of what it has
-    /// yet to write wraps, and the filters see that much once more, with nothing behind it.
+    /// The bytes by which C has then written more than the filters had passed on: they see that much once
+    /// more, with nothing behind it.
     pub lost: usize,
 }
 
