@@ -1,29 +1,72 @@
 #!/usr/bin/env python3
 """What peers cost at size. Release builds, a quiet machine, the binaries in turns.
 
-    cost.py KIND BINARY...      KIND: teach reload rate2 rate5 slow many
+    cost.py KIND BINARY...      KIND: teach five reload rate2 rate5 slow many expiry idle
     ENTRIES=n (1000000, `many` n/10 a table)  SECONDS_RATE=n
 
+A "wait" is that of a small request on a kept connection, one a millisecond, to a node of one thread: the longest one and
+the 99th percentile of the window. `idle` is eight windows of a second and prints the median and the largest of their
+longest ones. Other work on the machine makes waits of 4 to 6 ms in both programs: give C and ours in turns, each more
+than once, and believe only what holds up. `chrt -r 5 cost.py ...` (root) keeps others mostly out.
+
+expiry: entries which live 20 s; the newcomer asks while they expire: waits on each, and what is left.
+idle: every binary's node filled at once, then asked in the same seconds: `teach`'s idle figure without the load
+changing between the binaries. five: a filled node teaches four newcomers at once (CPU of the teacher).
 teach: a filled node teaches a newcomer: time, CPU and memory of each, the longest wait of a small request on each
 (one thread each). reload: the node is replaced with -sf and teaches its successor. rate2/rate5: 5000 updates a second
 at one of 2 or 5 nodes. slow: a peer which asks for the table and reads nothing, then one which reads slowly. many: ten
 tables with every data type, taught with `shards 2`.
 """
-import os, re, resource, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import os, random, re, resource, select, shutil, socket, statistics, subprocess, sys, tempfile, time
 
 resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
 HERE = os.path.dirname(os.path.abspath(__file__))
-STALL = os.path.join(HERE, "../compare-http-exchanges/scripts/stall.py")
 ENTRIES = int(os.environ.get("ENTRIES", 1_000_000))
 ALL = ("server_id,conn_cnt,conn_rate(10s),conn_cur,sess_cnt,sess_rate(10s),http_req_cnt,http_req_rate(10s),"
        "http_err_cnt,http_err_rate(10s),http_fail_cnt,http_fail_rate(10s),bytes_in_cnt,bytes_in_rate(10s),"
        "bytes_out_cnt,bytes_out_rate(10s),glitch_cnt,glitch_rate(10s),server_key,gpc(4),gpt(3),gpc_rate(2,10s)")
 
 
+RESERVED = []
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port below those the kernel gives out, kept from other scripts until this one ends (haproxy shares ports)."""
+    while True:
+        port = random.SystemRandom().randrange(20000, 32000)
+        name = socket.socket(socket.AF_UNIX)
+        try:
+            name.bind("\0haproxy-rs-port-%d" % port)
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", port))
+        except OSError:
+            name.close()
+            continue
+        RESERVED.append(name)
+        return port
+
+
+def probe(port):
+    """A process of its own: `m` on standard input starts a window, `r` says its count, p99 and longest wait in ms."""
+    s = socket.create_connection(("127.0.0.1", port), 30)
+    waits, buffer = [], b""
+    while True:
+        begin = time.perf_counter()
+        s.sendall(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+        while b"\r\n\r\n" not in buffer:
+            data = s.recv(4096)
+            if not data:
+                sys.exit("probe: closed")
+            buffer += data
+        buffer = buffer.split(b"\r\n\r\n", 1)[1]
+        waits.append((time.perf_counter() - begin) * 1000)
+        if select.select([0], [], [], max(0, begin + 0.001 - time.perf_counter()))[0]:
+            for word in os.read(0, 100).split():
+                if word == b"m":
+                    waits = []
+                else:
+                    ordered = sorted(waits) or [0.0]
+                    print(len(ordered), ordered[len(ordered) * 99 // 100], ordered[-1], flush=True)
 
 
 class Nodes:
@@ -103,22 +146,37 @@ class Nodes:
         return int(re.search(r"VmRSS:\s+(\d+)", open(f"/proc/{self.proc[n].pid}/status").read())[1]) // 1024
 
     def probe(self, n):
-        p = subprocess.Popen([sys.executable, "-B", STALL, "probe"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             env=dict(os.environ, PORT=str(self.front[n])))
+        p = subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "probe", str(self.front[n])],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.probes[n] = p
-        time.sleep(0.2)
+        time.sleep(0.5)
         self.tell(n, b"m")
 
     def tell(self, n, word):
         self.probes[n].stdin.write(word + b"\n")
         self.probes[n].stdin.flush()
 
-    def wait(self, n):
-        """The longest wait since the last mark, in ms."""
+    def window(self, n):
+        """p99 and the longest wait since the last mark, in ms."""
         self.tell(n, b"r")
-        longest = float(self.probes[n].stdout.readline())
+        _, p99, longest = self.probes[n].stdout.readline().split()
         self.tell(n, b"m")
-        return longest
+        return float(p99), float(longest)
+
+    def wait(self, n):
+        """"longest/p99" since the last mark, in ms."""
+        p99, longest = self.window(n)
+        return f"{longest:.2f}/{p99:.2f}"
+
+    def idle(self, n, windows=8):
+        self.tell(n, b"m")
+        seen = []
+        for _ in range(windows):
+            time.sleep(1)
+            seen.append(self.window(n))
+        longest = [s[1] for s in seen]
+        return (f"{statistics.median(longest):.2f}/{statistics.median(s[0] for s in seen):.2f}"
+                f" (largest {max(longest):.2f})")
 
     def close(self):
         for p in list(self.probes.values()) + list(self.proc.values()):
@@ -163,15 +221,15 @@ def teach(binary, tables=("t",), data="gpc0,conn_cnt,http_req_rate(10s)", count=
         time.sleep(max(0, 11 - took))
         report(filled_s=took, cpu_s=cpu, rss_MB=nodes.rss("A"))
         nodes.probe("A")
-        time.sleep(1)
-        report(idle_wait_ms=nodes.wait("A"))
-        before = nodes.cpu("A")
+        report(idle_wait_ms=nodes.idle("A"))
+        before, begin = nodes.cpu("A"), time.time()
         nodes.start("B")
         nodes.probe("B")
         want = count * len(tables) // (2 if shards else 1) * (9 if shards else 10) // 10
         if not shards:
             want = count * len(tables)
         took, used = learn(nodes, "B", want)
+        took = took and time.time() - begin
         if shards:
             time.sleep(2)
             used = nodes.used("B")
@@ -182,6 +240,69 @@ def teach(binary, tables=("t",), data="gpc0,conn_cnt,http_req_rate(10s)", count=
         before_a, before_b = nodes.cpu("A"), nodes.cpu("B")
         time.sleep(5)
         report(then_idle_5s_cpu=nodes.cpu("A") - before_a, learner=nodes.cpu("B") - before_b)
+    finally:
+        nodes.close()
+
+
+def expiry(binary):
+    nodes = Nodes(binary, "AB", table_of("t", "gpc0,conn_cnt,http_req_rate(10s)").replace("expire 30m", "expire 20s"))
+    try:
+        nodes.start("A")
+        took, _ = fill(nodes, "A", ["t"], ENTRIES)
+        nodes.probe("A")
+        report(filled_s=took, idle_wait_ms=nodes.idle("A", 3))
+        time.sleep(max(0, 19 - took - 3))
+        nodes.window("A")
+        before = nodes.cpu("A")
+        nodes.start("B")
+        nodes.probe("B")
+        time.sleep(took + 4)
+        report(left=f"{nodes.used('A')},{nodes.used('B')}", teacher_cpu_s=nodes.cpu("A") - before,
+               teacher_wait_ms=nodes.wait("A"), learner_wait_ms=nodes.wait("B"))
+    finally:
+        nodes.close()
+
+
+def idle(binaries):
+    nodes = [Nodes(b, "AB", table_of("t", "gpc0,conn_cnt,http_req_rate(10s)")) for b in binaries]
+    try:
+        for n in nodes:
+            n.start("A")
+            fill(n, "A", ["t"], ENTRIES)
+        time.sleep(11)
+        for n in nodes:
+            n.probe("A")
+        seen = [[] for _ in nodes]
+        for _ in range(30):
+            time.sleep(1)
+            for windows, n in zip(seen, nodes):
+                windows.append(n.window("A"))
+        for n, windows in zip(nodes, seen):
+            print(f"  {n.binary}")
+            report(p99_median=statistics.median(w[0] for w in windows),
+                   longest_median=statistics.median(w[1] for w in windows), longest=max(w[1] for w in windows))
+    finally:
+        for n in nodes:
+            n.close()
+
+
+def five(binary):
+    nodes = Nodes(binary, "ABCDE", table_of("t", "gpc0,conn_cnt,http_req_rate(10s)"))
+    try:
+        nodes.start("A")
+        took, _ = fill(nodes, "A", ["t"], ENTRIES)
+        time.sleep(max(0, 11 - took))
+        nodes.probe("A")
+        nodes.window("A")
+        before, begin = nodes.cpu("A"), time.time()
+        for n in "BCDE":
+            nodes.start(n)
+        for n in "BCDE":
+            learn(nodes, n, ENTRIES)
+        took = time.time() - begin
+        time.sleep(0.5)
+        report(taught_s=took, entries=",".join(str(nodes.used(n)) for n in "BCDE"),
+               teacher_cpu_s=nodes.cpu("A") - before, teacher_wait_ms=nodes.wait("A"))
     finally:
         nodes.close()
 
@@ -301,7 +422,11 @@ def slow(binary):
             nodes.close()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1] == "probe":
+    probe(int(sys.argv[2]))
+elif __name__ == "__main__" and sys.argv[1] == "idle":
+    idle([os.path.abspath(b) for b in sys.argv[2:]])
+elif __name__ == "__main__":
     for binary in sys.argv[2:]:
         print(f"== {sys.argv[1]} {binary}", flush=True)
         globals()[sys.argv[1]](os.path.abspath(binary))
