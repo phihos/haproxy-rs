@@ -1097,3 +1097,13 @@ and with `idle-ping`: 20 cases, 15 s.
   by some hundred instructions, by what the compiler inlines.
 - Behaviour of idle connections: `softstop_clients.py REF OURS` (compare-master-worker; only its `spread` cases may differ)
   and `softstop_waiting.py` beside it.
+
+## How a server's connection ends
+
+`python3 -B .claude/skills/compare-http-exchanges/scripts/server_ends.py [name-part...]` runs each kind of end
+(timeouts, aborts, responses, tunnels, mode tcp, kept connections, CLI, failed handshakes) against HTTP/1, TLS and
+HTTP/2 servers, without and with `option nolinger`, and prints what each server connection saw: `fin`, `fin+rst`,
+`reset`, `close_notify`, frames, bytes, and the log with `term_events`. `OPTS=1 SERVERS=tls SHOW=1` narrows. A server
+learns of a reset behind a FIN only by `SO_ERROR` (`poll` for `POLLERR`), which `recv` does not tell. The reference
+differs from itself in about one case of a hundred (run it with `OURS=` the reference): compare a case alone before
+believing it. `NOLINGER=1` puts the option on `reuseload.py` and `cases_timeline_random.py`.
