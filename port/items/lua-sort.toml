@@ -1,5 +1,5 @@
 title = "Lua: a comparison of sort costs twice liblua's; instructions counted for constants"
-status = "ready"
+status = "active"
 priority = 12
 depends_on = ["lua-strings"]
 touches = ["crates/hap-lua/"]
