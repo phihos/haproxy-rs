@@ -478,7 +478,15 @@ impl Session {
             Reply::Sockets => return false,
             Reply::Message(severity, text) => out.extend(message(client, severity, &text)),
             Reply::Output(text) => out.extend(text),
-            Reply::Dump(mut dump) => while dump.next(out) {},
+            // A part fills what it is given up to a buffer: each gets its own.
+            Reply::Dump(mut dump) => loop {
+                let mut part = Vec::new();
+                let more = dump.next(&mut part);
+                out.append(&mut part);
+                if !more {
+                    break;
+                }
+            },
             // The client's side has ended with its line: what there is, once.
             Reply::Follow(mut follow) => {
                 let room = client.shared.global.tune.bufsize as usize;
