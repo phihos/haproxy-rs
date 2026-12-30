@@ -497,6 +497,9 @@ pub(super) fn receive_response<'r>(
                     yield_now().await;
                 }
             });
+        } else if filters.as_ref().is_some_and(|f| f.scripted()) {
+            // A script sees that the request is looked at again first (`process_stream`).
+            parked!(yield_now().await);
         }
         loop {
             if let Some(filters) = &filters
