@@ -13,7 +13,7 @@ use tokio::task::spawn_local;
 use tokio::time::{Instant, sleep_until};
 
 use super::{Conn, Link, connection};
-use crate::runtime::Shared;
+use crate::runtime::{Shared, discard_arrived};
 use crate::server::idle::{Claim, Handed, Lease, Place, Waiting};
 use crate::server::millis;
 use crate::server::mux::{self, Server};
@@ -435,12 +435,11 @@ async fn run(
             let rest = writer.write_all(&output[written..]);
             let _ = tokio::time::timeout(Duration::from_millis(100), rest).await;
         }
-        // What has arrived is taken, so that the end is not a reset.
-        let mut scratch = [0; 4096];
-        let _ = tokio::time::timeout(Duration::ZERO, reader.read(&mut scratch)).await;
     }
     let mut transport = reader.unsplit(writer);
     let Some(claim) = claim else {
+        // What has arrived is taken, so that the end is not a reset.
+        discard_arrived(&mut transport, &mut [0; 4096], 1);
         if !link.borrow().ended {
             transport.set_linger_risk(true);
         }
