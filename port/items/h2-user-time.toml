@@ -2,7 +2,7 @@ title = "HTTP/2: user time of uploads and of requests to HTTP/2 servers, and wha
 status = "ready"
 priority = 8
 depends_on = ["bulk-rest", "h2-server-rest", "h2-bulk"]
-touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/h1/encode.rs", "crates/hap-http/src/"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/"]
 subsystems = []
 upstream = ["src/mux_h2.c: h2_rcv_buf(), h2s_make_data(), h2_process_demux()", "src/mux_h1.c: h1_snd_buf(), h1_make_chunk()"]
 vtc = []
@@ -11,7 +11,7 @@ From bulk-rest and h2-server-rest; read their paragraphs in docs/analysis/runtim
 1. Upload of an HTTP/2 client: 1.43 ms of CPU a MB, C 1.2; user time .42 against .23, not yet found where. 196 sends a MB against 132: h2_rcv_buf (mux_h2.c 8416) keeps the rest of a frame until the next one has been read; ours is `H2Request::take` in h2/stream.rs. Count sends as `count.py up` did (a shim that times each call).
 2. A small request to an HTTP/2 server: 57.6k instructions (`icount.py h2up`), C 48.1k. Profile, and cut what runs on every request.
 3. A small request of an HTTP/2 client: `icount.py h2`, 57.0k against 45.0k: the same.
-4. `cork.py` of compare-http-exchanges, all with C's sizes: chunked HTTP/1 bodies where a chunk begins (97/5, C 95/7), HTTP/1 upgrade requests with a body, bodies through filters (trace, request compression; mind crates/haproxy/tests/leaving.rs: C passes 49 kB before it holds, ours 28), `tune.disable-fast-forward`, and the head and its data to an HTTP/2 server in one write.
+4. Only what lies in h2/ (request-memory-last holds h1/ and stream/transfer/; name the rest): `cork.py` of compare-http-exchanges, all with C's sizes: chunked HTTP/1 bodies where a chunk begins (97/5, C 95/7), HTTP/1 upgrade requests with a body, bodies through filters (trace, request compression; mind crates/haproxy/tests/leaving.rs: C passes 49 kB before it holds, ours 28), `tune.disable-fast-forward`, and the head and its data to an HTTP/2 server in one write.
 5. Measure what bulk-rest did not: uploads and downloads with 10 streams a connection, with four threads, of an HTTP/3 client, and VmRSS with 100 uploads whose server does not read, C and ours.
 Copies worth less than 0.05 ms a MB stay as they are.
 """
