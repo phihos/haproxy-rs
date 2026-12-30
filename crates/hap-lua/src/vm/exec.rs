@@ -91,6 +91,16 @@ impl Lua {
         true
     }
 
+    /// `table[key] = value` where `table` holds something under the string already.
+    #[inline]
+    fn replaced(&mut self, table: Value, key: Value, value: Value) -> bool {
+        let (Value::Table(table), Value::Str(key)) = (table, key) else {
+            return false;
+        };
+        let table = self.heap.tables.get_mut(table.index());
+        table.is_some_and(|table| table.replace_str(key, value))
+    }
+
     pub(crate) fn upvalue_value(&self, cell: UpvalRef) -> Value {
         match self.heap.upvalues.get(cell.index()) {
             Some(&Upvalue::Closed(v)) => v,
@@ -676,7 +686,9 @@ impl Lua {
                     }
                     Op::SetField { t, k, v } => {
                         let (table, value) = (get(self, t), rk(self, v).0);
-                        step!(self.assign(table, constant(k), value, Source::Register(t)));
+                        if !self.replaced(table, constant(k), value) {
+                            step!(self.assign(table, constant(k), value, Source::Register(t)));
+                        }
                     }
                     Op::NewTable { a, array, hash } => {
                         safepoint!(reg(a));

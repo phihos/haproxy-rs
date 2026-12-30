@@ -210,6 +210,30 @@ impl Table {
         }
     }
 
+    /// Replaces what `key` holds, if it holds something and `value` is something: the table does not
+    /// grow or shrink, and no metamethod can be asked.
+    #[inline]
+    pub fn replace_str(&mut self, key: StrRef, value: Value) -> bool {
+        if self.nodes.is_empty() || value.is_nil() {
+            return false;
+        }
+        let mut i = mix(u64::from(key.0)) as usize & (self.nodes.len() - 1);
+        loop {
+            let node = &mut self.nodes[i];
+            if node.key == Value::Str(key) && !node.dead {
+                let present = !node.value.is_nil();
+                if present {
+                    node.value = value;
+                }
+                return present;
+            }
+            match node.next {
+                0 => return false,
+                n => i = (i as isize + n as isize) as usize,
+            }
+        }
+    }
+
     #[inline]
     pub fn get(&self, key: Value) -> Value {
         if let Value::Str(s) = key {
