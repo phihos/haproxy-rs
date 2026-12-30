@@ -16,4 +16,5 @@ Left by filtered-bodies-end, whose `counters.py` (compare-filters) finds them; d
 Found by rules-cost, on main too: `random_filters.py` (compare-filters) seed 77123 case 11 and seed 66190 case 7 and seed 71503000 case 6 differ on every run, C on none.
 Also seed 90811000 case 1, on every run: a filter whose `msg:forward(3)` fails at the third piece of a chunked request. The client gets 500 from both, but the server has got from C also the chunk `2 ae` and `0\r\n` of the last one, from ours only the first chunk. When does C's mux write what the filter has let through before the stream is ended?
 And seed 318811000 case 13, on every run: C calls `forward` a few more times (`forward=0`).
+From lua-calls-rest, on every run and on main before it: the payload callbacks of a request whose body arrives in small pieces are fewer in ours. `random_filters.py REF OURS 90731000 --show 11` (chunked, request cut at 9, 48, 38, 32: C calls twice more with nothing to forward) and `51377000 --show 13` (content-length 1 in pieces of 7, 8, 52 and 1 bytes: once more per filter). Find which wake of the stream C has there and ours has not.
 """
