@@ -385,6 +385,24 @@ pub fn destination(server: &Settings, client_destination: Option<SocketAddr>) ->
     (address, port)
 }
 
+/// The connection of a handshake which has not succeeded, given up for its
+/// failure or for `timeout connect`: a mux of HTTP/1 which was there before
+/// the handshake shuts the socket down ahead of the reset, also under
+/// `option nolinger`. Where the client has left, the reset goes alone.
+struct Handshaking<'a> {
+    transport: &'a mut Transport,
+    fin_first: bool,
+    aborted: &'a Cell<bool>,
+}
+
+impl Drop for Handshaking<'_> {
+    fn drop(&mut self) {
+        if self.fin_first && !self.aborted.get() {
+            self.transport.send_fin();
+        }
+    }
+}
+
 /// One attempt to connect to `server` within `timeout connect`, given up if
 /// `abort` completes first. Retrying is the caller's, which may choose another
 /// server for it. With TLS the handshake is part of the attempt.
@@ -403,6 +421,7 @@ pub async fn open(
         Address::V6(ip) => LogAddress::Ip((ip, port).into()),
         _ => LogAddress::Unix,
     });
+    let aborted = Cell::new(false);
     // Pinned where they are made: a future which takes another by value holds it twice.
     let attempt = std::pin::pin!(async {
         match connect(&address, port, options) {
@@ -435,16 +454,17 @@ pub async fn open(
                     return Err(Failure::Refused);
                 };
                 if let Some(tls) = &mut opening.tls {
-                    if let Err(failure) = Box::pin(tls.run(&mut transport, limit)).await {
+                    let shaking = Handshaking {
+                        transport: &mut transport,
+                        fin_first: opening.mux_first,
+                        aborted: &aborted,
+                    };
+                    if let Err(failure) = Box::pin(tls.run(shaking.transport, limit)).await {
                         opening.error = Some(tls.error());
-                        // C: a mux of HTTP/1 which was there before the
-                        // handshake shuts the socket down ahead of the reset,
-                        // also under `option nolinger`.
-                        if opening.mux_first {
-                            transport.send_fin();
-                        }
                         return Err(failure);
                     }
+                    let mut shaking = shaking;
+                    shaking.fin_first = false;
                 }
                 opening.error = Some(ErrorCode::None);
                 Ok(transport)
@@ -479,6 +499,7 @@ pub async fn open(
         },
         () = &mut abort => {}
     }
+    aborted.set(true);
     // C learns of the client's leaving and of what became of the connection in
     // the same turn. One which was made has had the request written by then
     // and stays; for one which failed the client's leaving counts
