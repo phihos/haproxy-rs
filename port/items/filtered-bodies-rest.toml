@@ -1,5 +1,5 @@
 title = "Bodies through filters, second part: bwlim on a POST at 1.4 times C, compression at 1.17, one more round of calls"
-status = "ready"
+status = "active"
 priority = 8
 depends_on = ["filtered-bodies", "stream-memory"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/fcgi/", "crates/hap-core/src/slz/"]
