@@ -434,7 +434,13 @@ impl Txn for StreamHost<'_> {
             // Only a message which has ended is passed on as a whole.
             None => (true, eom || in_body, used),
         };
-        let room = capacity.saturating_sub(taken.max(held));
+        // What the filters have in front of them is no longer in the message, which still has what
+        // waits for the server's connection.
+        let buffered = match body {
+            Some(_) => taken.saturating_add(held),
+            None => taken.max(held),
+        };
+        let room = capacity.saturating_sub(buffered);
         // C wants more than `tune.maxrewrite` of HTX's free data space, which is short of the room by the
         // entry of the data and the one kept for another block.
         let rewrite = self.target.shared().global.tune.max_rewrite.max(0) as usize;

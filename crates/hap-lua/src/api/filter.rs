@@ -853,7 +853,13 @@ fn splice(
     (at, remove): (usize, usize),
     text: Vec<u8>,
 ) -> i64 {
-    if text.len() > state.room + remove {
+    // C: htx_free_data_space, which keeps an entry for the data and one more.
+    if text.len()
+        > state
+            .room
+            .saturating_sub(2 * hap_http::message::BLOCK_OVERHEAD)
+            + remove
+    {
         return -1;
     }
     let length = text.len() as i64;
