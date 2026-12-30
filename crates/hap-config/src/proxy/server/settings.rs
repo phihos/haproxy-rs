@@ -619,3 +619,28 @@ impl ServerSettings {
         self.ssl.inherited |= old.ssl.inherited;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_is_shared_only_where_inheriting_changes_nothing() {
+        assert!(ServerSettings::untouched().inherits_as_is());
+        let fresh = ServerSettings::default;
+        let own_guid = ServerSettings {
+            guid: Some(b"a".to_vec()),
+            ..fresh()
+        };
+        let pinged = ServerSettings {
+            idle_ping: 1,
+            ..fresh()
+        };
+        let mut written = fresh();
+        written.resolve.written = true;
+        for changed in [own_guid, pinged, written] {
+            assert!(!changed.inherits_as_is());
+            assert!(changed.inherit().inherits_as_is());
+        }
+    }
+}
