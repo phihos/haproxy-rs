@@ -11,6 +11,7 @@ use hap_http::header::parse_content_length;
 use super::core::{self, Method, Outcome, add, check_args, nothing};
 use super::{Shared, lock, txn};
 use crate::error::LuaError;
+use crate::stdlib::buffer::Buffer;
 use crate::value::{TableRef, Value};
 use crate::vm::{Action, Lua};
 
@@ -198,10 +199,17 @@ fn give(lua: &mut Lua, bytes: &[u8]) -> Outcome {
     Ok(Action::Return(1))
 }
 
-/// Takes `count` bytes of the input onto `buffer`.
-fn take(applet: &mut dyn Applet, count: usize, buffer: &mut Vec<u8>) {
-    buffer.extend_from_slice(&applet.input()[..count]);
+/// Takes `count` bytes of the input onto `buffer`, which counts against `tune.lua.maxmem` as it grows.
+fn take(
+    lua: &mut Lua,
+    applet: &mut dyn Applet,
+    count: usize,
+    buffer: &mut Buffer,
+) -> Result<(), LuaError> {
+    buffer.push(lua, &applet.input()[..count])?;
+    buffer.hold(lua)?;
     applet.consume(count);
+    Ok(())
 }
 
 /// Through the first newline of `input`, if it has one.
@@ -216,7 +224,7 @@ fn http_read(
     object: Value,
     mut wanted: Option<usize>,
     line: bool,
-    mut buffer: Vec<u8>,
+    mut buffer: Buffer,
 ) -> Outcome {
     on_applet(move |lua, applet| {
         let mut done = lua.userdata::<Object>(object).is_some_and(|o| o.ended);
@@ -227,7 +235,7 @@ fn http_read(
                 count = end;
                 done = true;
             }
-            take(applet, count, &mut buffer);
+            take(lua, applet, count, &mut buffer)?;
             if let Some(wanted) = &mut wanted {
                 *wanted -= count;
                 done |= *wanted == 0;
@@ -240,7 +248,7 @@ fn http_read(
             }
         }
         if done {
-            return give(lua, &buffer);
+            return give(lua, buffer.bytes());
         }
         let again = data.clone();
         wait(&data, None, false, move || {
@@ -251,7 +259,8 @@ fn http_read(
 
 fn http_getline(lua: &mut Lua, data: &Shared) -> Outcome {
     let object = check(lua, data, true)?;
-    http_read(data.clone(), object, None, true, Vec::new())
+    let buffer = Buffer::with_slot(lua)?;
+    http_read(data.clone(), object, None, true, buffer)
 }
 
 fn http_receive(lua: &mut Lua, data: &Shared) -> Outcome {
@@ -265,7 +274,8 @@ fn http_receive(lua: &mut Lua, data: &Shared) -> Outcome {
     } else {
         None
     };
-    http_read(data.clone(), object, wanted, false, Vec::new())
+    let buffer = Buffer::with_slot(lua)?;
+    http_read(data.clone(), object, wanted, false, buffer)
 }
 
 fn tcp_getline_step(data: Shared) -> Outcome {
@@ -278,10 +288,11 @@ fn tcp_getline_step(data: Shared) -> Outcome {
             None => None,
         };
         if let Some(count) = count {
-            let mut buffer = Vec::new();
-            take(applet, count, &mut buffer);
+            // One look takes what it gives: no more than the channel holds.
+            let line = input[..count].to_vec();
+            applet.consume(count);
             applet.consuming(false);
-            return give(lua, &buffer);
+            return give(lua, &line);
         }
         let again = data.clone();
         wait(&data, None, false, move || tcp_getline_step(again))
@@ -299,7 +310,7 @@ fn tcp_read(
     data: Shared,
     mut wanted: Option<usize>,
     deadline: Option<Instant>,
-    mut buffer: Vec<u8>,
+    mut buffer: Buffer,
 ) -> Outcome {
     on_applet(move |lua, applet| {
         applet.consuming(true);
@@ -308,7 +319,7 @@ fn tcp_read(
         if available == 0 {
             if applet.input_ended() {
                 applet.consuming(false);
-                return give(lua, &buffer);
+                return give(lua, buffer.bytes());
             }
             if expired {
                 applet.consuming(false);
@@ -317,14 +328,14 @@ fn tcp_read(
             }
         } else {
             let count = wanted.map_or(available, |w| w.min(available));
-            take(applet, count, &mut buffer);
+            take(lua, applet, count, &mut buffer)?;
             if let Some(wanted) = &mut wanted {
                 *wanted -= count;
             }
             let over = applet.input().is_empty() && applet.input_ended();
             if expired || over || wanted == Some(0) {
                 applet.consuming(false);
-                return give(lua, &buffer);
+                return give(lua, buffer.bytes());
             }
         }
         let again = data.clone();
@@ -352,7 +363,8 @@ fn tcp_receive(lua: &mut Lua, data: &Shared) -> Outcome {
     let wanted = (length != -1).then_some(length as usize);
     let deadline = (delay != 0)
         .then(|| Instant::now() + Duration::from_millis(u64::try_from(delay).unwrap_or(0)));
-    tcp_read(data.clone(), wanted, deadline, Vec::new())
+    let buffer = Buffer::with_slot(lua)?;
+    tcp_read(data.clone(), wanted, deadline, buffer)
 }
 
 fn tcp_try_receive(lua: &mut Lua, data: &Shared) -> Outcome {
@@ -361,7 +373,8 @@ fn tcp_try_receive(lua: &mut Lua, data: &Shared) -> Outcome {
         return Err(lua.error_from_host("The 'try_recv' function only expects applet argument."));
     }
     // The time of this read is over as it starts.
-    tcp_read(data.clone(), None, Some(Instant::now()), Vec::new())
+    let buffer = Buffer::with_slot(lua)?;
+    tcp_read(data.clone(), None, Some(Instant::now()), buffer)
 }
 
 /// Writes the rest of `bytes` from `sent` on, and gives their number. `bytes` is shared with the string of the

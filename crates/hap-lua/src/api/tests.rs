@@ -677,9 +677,18 @@ impl Applet for Fed {
 
 /// Runs the service `s` of the script, feeding it `pieces`, and ends the input after them.
 fn serve(body: &str, http: bool, pieces: &[&'static str]) -> (Outcome, Stream) {
+    serve_within(Settings::default(), body, http, pieces)
+}
+
+fn serve_within(
+    settings: Settings,
+    body: &str,
+    http: bool,
+    pieces: &[&'static str],
+) -> (Outcome, Stream) {
     let mode = if http { "http" } else { "tcp" };
     let script = format!("core.register_service('s', '{mode}', function(applet) {body} end)");
-    let (loaded, _, _) = load(&script, Settings::default());
+    let (loaded, _, _) = load(&script, settings);
     let states = loaded.unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(e.message())));
     let mut stream = Stream::default();
     let mut states = match states.post_init(1, &mut stream) {
@@ -826,6 +835,18 @@ fn a_tcp_service_gathers_what_it_asks_for() {
     // A line which fills the buffer is given as it is.
     let (_, stream) = serve("applet:send(applet:getline())", false, &["12345", "6789"]);
     assert_eq!(written(&stream), "123456789");
+}
+
+#[test]
+fn what_a_service_gathers_counts_against_the_memory_limit() {
+    let settings = Settings {
+        max_memory: 1 << 20,
+        ..Settings::default()
+    };
+    let body = "applet:send(tostring(select(2, pcall(applet.receive, applet))))";
+    let piece: &'static str = "x".repeat(64 << 10).leak();
+    let (_, stream) = serve_within(settings, body, false, &[piece; 32]);
+    assert_eq!(written(&stream), "not enough memory");
 }
 
 #[test]

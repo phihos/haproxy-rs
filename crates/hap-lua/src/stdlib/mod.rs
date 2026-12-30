@@ -2,7 +2,7 @@
 //! [`register`].
 
 mod base;
-mod buffer;
+pub(crate) mod buffer;
 mod coroutine;
 mod debug;
 mod io;

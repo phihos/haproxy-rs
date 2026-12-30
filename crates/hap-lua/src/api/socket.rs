@@ -458,17 +458,20 @@ fn gather(state: &mut SocketState, wanted: Wanted) -> Option<bool> {
 }
 
 fn received(lua: &mut Lua, data: Shared, socket: Arc<Socket>, wanted: Wanted) -> Outcome {
-    let (result, gathered, taken) = {
+    let (result, gathered, taken, held) = {
         let mut state = socket.lock();
         let before = state.input.len();
         let result = gather(&mut state, wanted);
+        let held = state.gathered.len();
         let gathered = result.map(|_| std::mem::take(&mut state.gathered));
-        (result, gathered, state.input.len() != before)
+        (result, gathered, state.input.len() != before, held)
     };
     if taken {
         // There is room again.
         socket.wake_io();
     }
+    // What is gathered must fit under `tune.lua.maxmem` while it grows, as C's `luaL_Buffer` must.
+    lua.make_room(held, &[])?;
     match (result, gathered) {
         (Some(complete), Some(bytes)) if complete || !bytes.is_empty() => {
             let text = lua.new_string(&bytes)?;

@@ -44,6 +44,10 @@ impl Buffer {
         self.data.len()
     }
 
+    pub fn bytes(&self) -> &[u8] {
+        &self.data
+    }
+
     /// Makes room for `more` bytes. The values of the caller must be on the stack: this may collect.
     pub fn reserve(&mut self, lua: &mut Lua, more: usize) -> Result<(), LuaError> {
         let size = self.data.len().saturating_add(more);
