@@ -131,3 +131,13 @@ local made = {}
 for i = 1, 2000 do made[#made + 1] = string.upper("some text " .. i) end
 for i = 1, 2000 do made[#made + 1] = string.rep("ab", 40, i % 7 == 0 and "," or "") .. tostring(i * 1.5) end
 print(#made, made[1], made[2000], #made[4000])
+--- rep of every shape around the short result
+for _, s in ipairs{"", "a", "ab", "abc", string.rep("x", 100)} do
+  for _, sep in ipairs{"", ",", "--+"} do
+    for _, n in ipairs{1, 2, 3, 5, 64, 85, 128, 256, 257} do
+      local r = string.rep(s, n, sep)
+      io.write(#r, " ", r:sub(1, 12), " ", r:sub(-12), ";")
+    end
+    print()
+  end
+end

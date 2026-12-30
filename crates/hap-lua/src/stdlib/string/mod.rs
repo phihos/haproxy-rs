@@ -176,12 +176,15 @@ fn rep_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
         return None;
     }
     let mut out = [0; SHORT_RESULT];
-    let unit = s.len() + sep.len();
-    for i in 0..n {
-        out[i * unit..][..s.len()].copy_from_slice(s);
-        if i + 1 < n {
-            out[i * unit + s.len()..][..sep.len()].copy_from_slice(sep);
-        }
+    // One piece and its separator, then twice as much each time: a copy per piece costs more than the pieces.
+    let first = total.min(s.len());
+    out[..first].copy_from_slice(&s[..first]);
+    let mut made = total.min(s.len() + sep.len());
+    out[first..made].copy_from_slice(&sep[..made - first]);
+    while made < total {
+        let more = made.min(total - made);
+        out.copy_within(..more, made);
+        made += more;
     }
     lua.intern_at_once(&out[..total]).map(|value| (value, 0))
 }

@@ -2772,3 +2772,19 @@ a number	s	a number
 1
 --- strings-made-near-the-memory-limit
 4000	SOME TEXT 1	SOME TEXT 2000	86
+--- rep of every shape around the short result
+0  ;0  ;0  ;0  ;0  ;0  ;0  ;0  ;0  ;
+0  ;1 , ,;2 ,, ,,;4 ,,,, ,,,,;63 ,,,,,,,,,,,, ,,,,,,,,,,,,;84 ,,,,,,,,,,,, ,,,,,,,,,,,,;127 ,,,,,,,,,,,, ,,,,,,,,,,,,;255 ,,,,,,,,,,,, ,,,,,,,,,,,,;256 ,,,,,,,,,,,, ,,,,,,,,,,,,;
+0  ;3 --+ --+;6 --+--+ --+--+;12 --+--+--+--+ --+--+--+--+;189 --+--+--+--+ --+--+--+--+;252 --+--+--+--+ --+--+--+--+;381 --+--+--+--+ --+--+--+--+;765 --+--+--+--+ --+--+--+--+;768 --+--+--+--+ --+--+--+--+;
+1 a a;2 aa aa;3 aaa aaa;5 aaaaa aaaaa;64 aaaaaaaaaaaa aaaaaaaaaaaa;85 aaaaaaaaaaaa aaaaaaaaaaaa;128 aaaaaaaaaaaa aaaaaaaaaaaa;256 aaaaaaaaaaaa aaaaaaaaaaaa;257 aaaaaaaaaaaa aaaaaaaaaaaa;
+1 a a;3 a,a a,a;5 a,a,a a,a,a;9 a,a,a,a,a a,a,a,a,a;127 a,a,a,a,a,a, ,a,a,a,a,a,a;169 a,a,a,a,a,a, ,a,a,a,a,a,a;255 a,a,a,a,a,a, ,a,a,a,a,a,a;511 a,a,a,a,a,a, ,a,a,a,a,a,a;513 a,a,a,a,a,a, ,a,a,a,a,a,a;
+1 a a;5 a--+a a--+a;9 a--+a--+a a--+a--+a;17 a--+a--+a--+ --+a--+a--+a;253 a--+a--+a--+ --+a--+a--+a;337 a--+a--+a--+ --+a--+a--+a;509 a--+a--+a--+ --+a--+a--+a;1021 a--+a--+a--+ --+a--+a--+a;1025 a--+a--+a--+ --+a--+a--+a;
+2 ab ab;4 abab abab;6 ababab ababab;10 ababababab ababababab;128 abababababab abababababab;170 abababababab abababababab;256 abababababab abababababab;512 abababababab abababababab;514 abababababab abababababab;
+2 ab ab;5 ab,ab ab,ab;8 ab,ab,ab ab,ab,ab;14 ab,ab,ab,ab, ,ab,ab,ab,ab;191 ab,ab,ab,ab, ,ab,ab,ab,ab;254 ab,ab,ab,ab, ,ab,ab,ab,ab;383 ab,ab,ab,ab, ,ab,ab,ab,ab;767 ab,ab,ab,ab, ,ab,ab,ab,ab;770 ab,ab,ab,ab, ,ab,ab,ab,ab;
+2 ab ab;7 ab--+ab ab--+ab;12 ab--+ab--+ab ab--+ab--+ab;22 ab--+ab--+ab ab--+ab--+ab;317 ab--+ab--+ab ab--+ab--+ab;422 ab--+ab--+ab ab--+ab--+ab;637 ab--+ab--+ab ab--+ab--+ab;1277 ab--+ab--+ab ab--+ab--+ab;1282 ab--+ab--+ab ab--+ab--+ab;
+3 abc abc;6 abcabc abcabc;9 abcabcabc abcabcabc;15 abcabcabcabc abcabcabcabc;192 abcabcabcabc abcabcabcabc;255 abcabcabcabc abcabcabcabc;384 abcabcabcabc abcabcabcabc;768 abcabcabcabc abcabcabcabc;771 abcabcabcabc abcabcabcabc;
+3 abc abc;7 abc,abc abc,abc;11 abc,abc,abc abc,abc,abc;19 abc,abc,abc, ,abc,abc,abc;255 abc,abc,abc, ,abc,abc,abc;339 abc,abc,abc, ,abc,abc,abc;511 abc,abc,abc, ,abc,abc,abc;1023 abc,abc,abc, ,abc,abc,abc;1027 abc,abc,abc, ,abc,abc,abc;
+3 abc abc;9 abc--+abc abc--+abc;15 abc--+abc--+ --+abc--+abc;27 abc--+abc--+ --+abc--+abc;381 abc--+abc--+ --+abc--+abc;507 abc--+abc--+ --+abc--+abc;765 abc--+abc--+ --+abc--+abc;1533 abc--+abc--+ --+abc--+abc;1539 abc--+abc--+ --+abc--+abc;
+100 xxxxxxxxxxxx xxxxxxxxxxxx;200 xxxxxxxxxxxx xxxxxxxxxxxx;300 xxxxxxxxxxxx xxxxxxxxxxxx;500 xxxxxxxxxxxx xxxxxxxxxxxx;6400 xxxxxxxxxxxx xxxxxxxxxxxx;8500 xxxxxxxxxxxx xxxxxxxxxxxx;12800 xxxxxxxxxxxx xxxxxxxxxxxx;25600 xxxxxxxxxxxx xxxxxxxxxxxx;25700 xxxxxxxxxxxx xxxxxxxxxxxx;
+100 xxxxxxxxxxxx xxxxxxxxxxxx;201 xxxxxxxxxxxx xxxxxxxxxxxx;302 xxxxxxxxxxxx xxxxxxxxxxxx;504 xxxxxxxxxxxx xxxxxxxxxxxx;6463 xxxxxxxxxxxx xxxxxxxxxxxx;8584 xxxxxxxxxxxx xxxxxxxxxxxx;12927 xxxxxxxxxxxx xxxxxxxxxxxx;25855 xxxxxxxxxxxx xxxxxxxxxxxx;25956 xxxxxxxxxxxx xxxxxxxxxxxx;
+100 xxxxxxxxxxxx xxxxxxxxxxxx;203 xxxxxxxxxxxx xxxxxxxxxxxx;306 xxxxxxxxxxxx xxxxxxxxxxxx;512 xxxxxxxxxxxx xxxxxxxxxxxx;6589 xxxxxxxxxxxx xxxxxxxxxxxx;8752 xxxxxxxxxxxx xxxxxxxxxxxx;13181 xxxxxxxxxxxx xxxxxxxxxxxx;26365 xxxxxxxxxxxx xxxxxxxxxxxx;26468 xxxxxxxxxxxx xxxxxxxxxxxx;

@@ -186,39 +186,39 @@ impl Hasher for Folded {
 #[derive(Default)]
 pub(crate) struct Interned {
     short: HashMap<Arc<[u8]>, u32, Keys>,
-    long: BTreeMap<usize, BTreeMap<Arc<[u8]>, u32>>,
-    /// By handle: the long string is the one chosen as key.
+    long: BTreeMap<usize, BTreeMap<Arc<[u8]>, StrRef>>,
+    /// By index: the long string is the one chosen as key.
     chosen: Vec<bool>,
 }
 
 impl Interned {
-    fn get(&self, bytes: &[u8]) -> Option<u32> {
+    fn get(&self, bytes: &[u8]) -> Option<StrRef> {
         if bytes.len() <= MAX_HASHED {
-            self.short.get(bytes).copied()
+            self.short.get(bytes).map(|&i| StrRef(i))
         } else {
             self.long.get(&bytes.len())?.get(bytes).copied()
         }
     }
 
-    fn is_chosen(&self, index: u32) -> bool {
-        self.chosen.get(index as usize) == Some(&true)
+    fn is_chosen(&self, index: usize) -> bool {
+        self.chosen.get(index) == Some(&true)
     }
 
-    fn choose(&mut self, data: Arc<[u8]>, index: u32) {
-        let at = index as usize;
+    fn choose(&mut self, data: Arc<[u8]>, key: StrRef) {
+        let at = key.index();
         if at >= self.chosen.len() {
             self.chosen.resize(at + 1, false);
         }
         self.chosen[at] = true;
-        self.long.entry(data.len()).or_default().insert(data, index);
+        self.long.entry(data.len()).or_default().insert(data, key);
     }
 
     /// Forgets the string at `index`, which is being freed.
-    pub fn remove(&mut self, bytes: &[u8], index: u32) {
+    pub fn remove(&mut self, bytes: &[u8], index: usize) {
         if bytes.len() <= MAX_HASHED {
             self.short.remove(bytes);
         } else if self.is_chosen(index) {
-            self.chosen[index as usize] = false;
+            self.chosen[index] = false;
             if let Some(same) = self.long.get_mut(&bytes.len()) {
                 same.remove(bytes);
                 if same.is_empty() {
@@ -293,7 +293,7 @@ impl Heap {
         self.charge(25 + bytes.len())?;
         let data: Arc<[u8]> = Arc::from(bytes);
         if !short {
-            return Ok(StrRef(self.strings.insert(data)));
+            return Ok(StrRef::long(self.strings.insert(data)));
         }
         let i = self.strings.insert(data.clone());
         self.interned.short.insert(data, i);
@@ -302,44 +302,48 @@ impl Heap {
 
     /// The short string of `bytes`, or the long one which is a key, if there is one.
     pub fn existing(&self, bytes: &[u8]) -> Option<StrRef> {
-        self.interned.get(bytes).map(StrRef)
+        self.interned.get(bytes)
     }
 
     /// Whether two strings have the same bytes.
+    #[inline]
     pub fn same_string(&self, a: StrRef, b: StrRef) -> bool {
-        a == b || self.str(a) == self.str(b)
+        a == b || (a.is_long() && b.is_long() && self.str(a) == self.str(b))
     }
 
     /// The key under which `t[key]` is to be looked for.
     #[inline]
     pub fn key(&self, key: Value) -> Value {
-        if let Value::Str(s) = key
-            && let Some(data) = self.strings.get(s.index())
-            && data.len() > MAX_HASHED
-            && !self.interned.is_chosen(s.0)
-            && let Some(chosen) = self.interned.get(data)
-        {
-            return Value::Str(StrRef(chosen));
+        match key {
+            Value::Str(s) if s.is_long() => Value::Str(self.chosen_key(s).unwrap_or(s)),
+            _ => key,
         }
-        key
     }
 
     /// The key under which `t[key]` is to be stored: a long string which has no equal among the keys becomes
     /// the one.
     #[inline]
     pub fn stored_key(&mut self, key: Value) -> Value {
-        if let Value::Str(s) = key
-            && let Some(data) = self.strings.get(s.index())
-            && data.len() > MAX_HASHED
-            && !self.interned.is_chosen(s.0)
-        {
-            if let Some(chosen) = self.interned.get(data) {
-                return Value::Str(StrRef(chosen));
-            }
-            let data = data.clone();
-            self.interned.choose(data, s.0);
+        match key {
+            Value::Str(s) if s.is_long() => match self.chosen_key(s) {
+                Some(chosen) => Value::Str(chosen),
+                None => {
+                    if let Some(data) = self.strings.get(s.index()) {
+                        self.interned.choose(data.clone(), s);
+                    }
+                    key
+                }
+            },
+            _ => key,
         }
-        key
+    }
+
+    /// The long string equal to `s` which is a key; `s` itself if it is.
+    fn chosen_key(&self, s: StrRef) -> Option<StrRef> {
+        if self.interned.is_chosen(s.index()) {
+            return Some(s);
+        }
+        self.existing(self.strings.get(s.index())?)
     }
 
     pub fn str(&self, s: StrRef) -> &[u8] {
@@ -456,11 +460,11 @@ mod tests {
         assert_eq!(heap.stored_key(Value::Str(second)), Value::Str(first));
         assert_eq!(heap.key(Value::Str(second)), Value::Str(first));
         // Freeing the other leaves the key, freeing the key forgets it.
-        heap.interned.remove(&text, second.0);
+        heap.interned.remove(&text, second.index());
         assert_eq!(heap.key(Value::Str(second)), Value::Str(first));
-        heap.interned.remove(&text, first.0);
-        assert!(heap.interned.long.is_empty() && !heap.interned.is_chosen(first.0));
-        heap.interned.remove(&[b'a'; MAX_HASHED], short.0);
+        heap.interned.remove(&text, first.index());
+        assert!(heap.interned.long.is_empty() && !heap.interned.is_chosen(first.index()));
+        heap.interned.remove(&[b'a'; MAX_HASHED], short.index());
         assert!(heap.interned.short.is_empty());
     }
 }

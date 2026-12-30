@@ -311,7 +311,7 @@ impl Marker<'_> {
 fn sweep<T>(
     arena: &mut Arena<T>,
     size: impl Fn(&T) -> usize,
-    mut freed: impl FnMut(T, u32),
+    mut freed: impl FnMut(T, usize),
 ) -> usize {
     let mut total = 0;
     for i in 0..arena.slots.len() {
@@ -320,7 +320,7 @@ fn sweep<T>(
             Some(object) if marked => total += size(object),
             Some(_) => {
                 if let Some(object) = arena.slots[i].take() {
-                    freed(object, i as u32);
+                    freed(object, i);
                 }
                 arena.free.push(i as u32);
             }

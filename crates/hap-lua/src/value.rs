@@ -14,9 +14,28 @@ macro_rules! handle {
     )*};
 }
 
+/// Handle of a string. It says whether the string is long (`heap::MAX_HASHED`): only a long one may have an
+/// equal under another handle, and that is asked at every `==` and every table lookup.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct StrRef(pub(crate) u32);
+
+impl StrRef {
+    const LONG: u32 = 1 << 31;
+
+    pub(crate) fn long(index: u32) -> StrRef {
+        StrRef(index | StrRef::LONG)
+    }
+
+    pub(crate) fn is_long(self) -> bool {
+        self.0 & StrRef::LONG != 0
+    }
+
+    pub(crate) fn index(self) -> usize {
+        (self.0 & !StrRef::LONG) as usize
+    }
+}
+
 handle!(
-    /// Handle of an interned string.
-    StrRef,
     /// Handle of a table.
     TableRef,
     /// Handle of a function (Lua closure or host function).
