@@ -25,6 +25,8 @@
 //! 3. The counters of the proxies, then the line ([`Stream::run`]).
 //! 4. What the stream tracks is let go, it leaves `show sess`, and a connection which carries nothing more
 //!    leaves `actconn` and `feconn`.
+//! 5. An HTTP/1 connection to the server is closed, or put among the idle ones ([`Stream::parting`];
+//!    `stream_free()`). Also behind the line: what a stream ended from outside had open.
 //!
 //! Nothing may wait between these, not even for a turn of the runtime: a stream which step 2 has woken from
 //! a queue runs after all of them, and counts neither this one nor its connection (`%ac`, `%fc`).
