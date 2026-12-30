@@ -1039,6 +1039,15 @@ impl Task {
             .is_some_and(|code| code != Code::H3_NO_ERROR && code.0 != 0);
         if !conn.killed && !failed {
             conn.pace = flush(quic, &mut conn.app, &mut conn.out, time);
+            // What has left may have made room for a stream which waits for
+            // it: its task is told now, not when something next arrives,
+            // which a peer with one packet to acknowledge delays.
+            if quic.phase() == Phase::Open
+                && let Some(app) = conn.app.as_mut()
+                && let Err(code) = app.process(quic.streams())
+            {
+                conn.closing.get_or_insert(code);
+            }
         }
         if let Some(code) = conn.closing.take() {
             // HTTP/0.9 has no codes of its own.
