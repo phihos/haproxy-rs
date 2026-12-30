@@ -20,8 +20,27 @@ pub use call::{Action, CallStatus, Continuation, HostCall, ProtectedBy};
 pub(crate) use thread::Thread;
 use thread::{THREAD_BYTES, ThreadState};
 
+/// A function which keeps something of its own.
+pub type SharedFn = dyn Fn(&mut Lua) -> Result<Action, LuaError> + Send + Sync;
+
 /// A function implemented by the host. It finds its arguments with [`Lua::arg`] and says what to do next.
-pub type HostFn = Arc<dyn Fn(&mut Lua) -> Result<Action, LuaError> + Send + Sync>;
+#[derive(Clone)]
+pub enum HostFn {
+    /// A function of a library, which is copied to be called: no count of
+    /// holders to keep.
+    Plain(fn(&mut Lua) -> Result<Action, LuaError>),
+    Shared(Arc<SharedFn>),
+}
+
+impl HostFn {
+    #[inline]
+    pub(crate) fn call(&self, lua: &mut Lua) -> Result<Action, LuaError> {
+        match self {
+            HostFn::Plain(f) => f(lua),
+            HostFn::Shared(f) => f(lua),
+        }
+    }
+}
 
 /// What the instruction hook decides.
 pub enum Hook {
@@ -626,13 +645,22 @@ impl Lua {
         upvalues: Vec<Value>,
         f: impl Fn(&mut Lua) -> Result<Action, LuaError> + Send + Sync + 'static,
     ) -> Result<Value, LuaError> {
+        self.host_function(upvalues, HostFn::Shared(Arc::new(f)))
+    }
+
+    /// A function of a library, without upvalues.
+    pub(crate) fn create_library_function(
+        &mut self,
+        f: fn(&mut Lua) -> Result<Action, LuaError>,
+    ) -> Result<Value, LuaError> {
+        self.host_function(Vec::new(), HostFn::Plain(f))
+    }
+
+    fn host_function(&mut self, upvalues: Vec<Value>, f: HostFn) -> Result<Value, LuaError> {
         self.make_room(32 + 16 * upvalues.len(), &upvalues)?;
         let function = self
             .heap
-            .new_function(Function::Host {
-                f: Arc::new(f),
-                upvalues,
-            })
+            .new_function(Function::Host { f, upvalues })
             .map_err(|OutOfMemory| self.memory_error())?;
         Ok(self.pin(Value::Function(function)))
     }

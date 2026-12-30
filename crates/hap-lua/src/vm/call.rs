@@ -413,7 +413,7 @@ impl Lua {
                 if self.thread.script.is_some() && self.hook_wants(hooks::CALL) {
                     return self.call_hook("call", None, AfterHook::Call);
                 }
-                f(self).map(Step::Act)
+                f.call(self).map(Step::Act)
             }
             None => Err(self.error("attempt to call a collected function")),
         }
@@ -878,7 +878,7 @@ impl Lua {
                     AfterHook::Call => {
                         let function = self.top_host_frame().map(|f| f.function);
                         match function.and_then(|f| self.function(f)) {
-                            Some(Function::Host { f, .. }) => f.clone()(self).map(Step::Act),
+                            Some(Function::Host { f, .. }) => f.clone().call(self).map(Step::Act),
                             _ => Err(self.error("attempt to call a collected function")),
                         }
                     }

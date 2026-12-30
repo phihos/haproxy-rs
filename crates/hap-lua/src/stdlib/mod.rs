@@ -132,7 +132,7 @@ pub fn register(
     };
     lua.set_field(loaded, name, Value::Table(table))?;
     for &(field, f) in functions {
-        let function = lua.create_function(Vec::new(), f)?;
+        let function = lua.create_library_function(f)?;
         lua.set_field(table, field, function)?;
     }
     Ok(table)
