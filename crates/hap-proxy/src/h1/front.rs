@@ -603,21 +603,19 @@ impl Request for H1Request<'_> {
                 std::future::pending::<()>().await;
             }
         };
-        // What is left of the client's bytes, of which C reads the end once they all fit what it has to read
-        // into.
+        // What is left of the client's bytes. C reads its end once they are all in the request's
+        // buffer, what had been read into the connection's before them included.
         let closed = async {
             if self.ignore_close || socket.hung_up().await.is_err() {
                 std::future::pending::<()>().await;
             }
-            let buffer = self
-                .reader
-                .message_room()
-                .saturating_sub(self.reader.buffer.len());
             // No waker: the caller polls again.
-            poll_fn(|_| match socket.unread() <= buffer + room() {
-                true => Poll::Ready(()),
-                false => Poll::Pending,
-            })
+            poll_fn(
+                |_| match socket.unread() + self.reader.buffer.len() <= room() {
+                    true => Poll::Ready(()),
+                    false => Poll::Pending,
+                },
+            )
             .await;
         };
         tokio::select! {
