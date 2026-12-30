@@ -760,12 +760,11 @@ async fn forward_body(
             }
         } else {
             // Only the filter's own time is left to wait for. Where `timeout server` does not end the stream,
-            // or no longer can, the client's leaving does.
+            // or no longer can, the client's leaving does, except for an HTTP/1 client with more to send.
             // The response will not wake this side any more.
             let ends_alone = progress.response_done.get() || progress.response_stuck.get();
-            // With the response through or stuck nothing else ends the stream, and the filters may have left
-            // no room to read the client's end into.
-            let unheard = !complete && progress.response_done.get() && client.takes_turns();
+            // C does not watch such a client while there is no room to read into.
+            let unheard = !complete && client.takes_turns();
             let left = async {
                 match ends_alone {
                     true if unheard => std::future::pending().await,
