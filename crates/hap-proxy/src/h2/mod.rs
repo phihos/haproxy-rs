@@ -551,6 +551,11 @@ async fn serve(
                 wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
                 () = &mut woken => {
                     woken.set(wake.notified());
+                    // What was said again before now is looked at in the same
+                    // turn: a stream which answers and ends says it twice.
+                    if woken.as_mut().enable() {
+                        woken.set(wake.notified());
+                    }
                     Event::Woken
                 }
                 // Frames are left over: the rest of the thread gets a turn first.
