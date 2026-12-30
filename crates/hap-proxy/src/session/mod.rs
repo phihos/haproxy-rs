@@ -267,7 +267,9 @@ thread_local! {
 
 /// How the wait for a request ended.
 enum Request {
-    Head(Message),
+    /// A head, which stays in `h1s` until the stream takes it: a future which passed it on would
+    /// keep its place for the whole request.
+    Head,
     /// The connection speaks HTTP/2 from here on.
     Preface,
     /// Refused with this status, the session ending as `termination` says.
@@ -546,8 +548,7 @@ fn read_request(
                 if let Some(h1s) = &mut front.h1s
                     && h1s.message.request_line().is_some()
                 {
-                    let message = std::mem::replace(&mut h1s.message, Message::new(0));
-                    return Request::Head(message);
+                    return Request::Head;
                 }
             }
             // A soft stop closes connections that wait for a next request, unless
@@ -1038,13 +1039,13 @@ fn requests(mut conn: Box<Connection>, mux: Mux) -> impl Future<Output = ()> {
                 .read_at_most(conn.shared.head_read_limit());
             // Nothing of the end is held by the wait for a request, or the request
             // beside its head.
-            let message = match read_request(&mut conn, first, mux, stopped).await {
-                Request::Head(message) => message,
+            match read_request(&mut conn, first, mux, stopped).await {
+                Request::Head => {}
                 end => return rarely(finish(conn, end)).await,
-            };
+            }
             conn.front.reader.read_at_most(usize::MAX);
             // All a request needs is made with it and goes with its response.
-            let (served, outcome) = recycled(|| serve_request(conn, message, first)).await;
+            let (served, outcome) = recycled(|| serve_request(conn, first)).await;
             conn = served;
             conn.front.end();
             stopped = conn.front.stopped;
@@ -1103,7 +1104,7 @@ async fn finish(mut conn: Box<Connection>, end: Request) {
         upgrade,
     } = &mut *conn;
     match end {
-        Request::Head(_) => {}
+        Request::Head => {}
         Request::Gone => {
             if let Some(side) = &front.reader.trace {
                 side.ends_idle();
@@ -1193,7 +1194,6 @@ async fn finish(mut conn: Box<Connection>, end: Request) {
 )]
 fn serve_request(
     mut conn: Box<Connection>,
-    mut message: Message,
     first: bool,
 ) -> impl Future<Output = (Box<Connection>, Outcome)> {
     async move {
@@ -1222,7 +1222,7 @@ fn serve_request(
         }
         let mut glitched = Glitched::Tolerated;
         if let Some(h1s) = &mut front.h1s {
-            if let Some(line) = message.request_line() {
+            if let Some(line) = h1s.message.request_line() {
                 h1s.exchange.client_request(
                     line.method,
                     h1s.parser.flags(),
@@ -1256,10 +1256,12 @@ fn serve_request(
         let make = {
             let shared = &*shared;
             let session = &mut *session;
-            // Taken from here: the closure would hold the message a second time.
-            let message = &mut message;
-            move || {
-                let message = std::mem::replace(message, Message::new(0));
+            move |front: &mut Front| {
+                // The head has waited where it was read.
+                let message = front.h1s.as_mut().map_or_else(
+                    || Message::new(0),
+                    |h1s| std::mem::replace(&mut h1s.message, Message::new(0)),
+                );
                 // Given away rather than lent on, which makes this run once.
                 let session = std::convert::identity(session);
                 Stream::numbered(shared.clone(), session, message, first, numbers)

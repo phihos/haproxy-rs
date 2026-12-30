@@ -729,22 +729,23 @@ impl<'a> Stream<'a> {
         make: impl FnOnce() -> Stream<'a>,
         client: &mut C,
     ) -> impl Future<Output = Outcome> {
-        Stream::run_prepared(make, |_| {}, client)
+        Stream::run_prepared(|_: &mut C| make(), |_| {}, client)
     }
 
     /// [`Stream::run_made`], with what is to be changed about the stream done where it is:
-    /// `make` which changes what it has made returns a copy of it.
+    /// `make` which changes what it has made returns a copy of it. `make` is given the client,
+    /// which may hold the request.
     #[expect(
         clippy::manual_async_fn,
         reason = "an `async fn` would hold the stream twice"
     )]
     pub(crate) fn run_prepared<C: Client>(
-        make: impl FnOnce() -> Stream<'a>,
+        make: impl FnOnce(&mut C) -> Stream<'a>,
         prepare: impl FnOnce(&mut Stream<'a>),
         client: &mut C,
     ) -> impl Future<Output = Outcome> {
         async move {
-            let mut me = make();
+            let mut me = make(client);
             prepare(&mut me);
             let _watched = crate::watchdog::Stream::new();
             // A `mode haterm` frontend answers by itself: no analyser, no log.
