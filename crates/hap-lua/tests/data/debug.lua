@@ -45,3 +45,78 @@ print(pcall(debug.setmetatable, 1, 5)) print(pcall(debug.getmetatable))
 local r = debug.getregistry() print(type(r), r._LOADED == package.loaded, r[2] == _G, type(r._PRELOAD), type(r["FILE*"]))
 print(debug.getuservalue(1), debug.getuservalue(io.stdout), pcall(debug.setuservalue, 1, 1))
 print(debug.setcstacklimit(10))
+--- sethook_lines_and_calls
+local function h(ev, line)
+  local i = debug.getinfo(2, "nSl")
+  print(ev, line, i.name, i.namewhat, i.what, i.currentline)
+end
+local function add(a, b)
+  local c = a + b
+  return c
+end
+local function tail(x) return add(x, 1) end
+local function va(...) local n = select("#", ...) return n end
+local function loop()
+  local s = 0
+  for i = 1, 3 do s = s + i end
+  local j = 0
+  while j < 2 do j = j + 1 end
+  repeat j = j - 1 until j == 0
+  if j == 9 then
+    s = 2
+  else
+    s = s
+  end
+  return s
+end
+debug.sethook(h, "crl")
+print(tail(5), loop(), va(1, 2))
+table.sort({3,1,2}, function(a, b) return a < b end)
+print(pcall(function() error("y") end))
+do local c <close> = setmetatable({}, {__close = function() end}) end
+debug.sethook()
+--- sethook_gethook
+local function h() end
+print(debug.gethook())
+debug.sethook(h, "lrc", 5)
+local a, b, c = debug.gethook()
+debug.sethook()
+print(a == h, b, c)
+debug.sethook(h, "")
+print(debug.gethook())
+local co = coroutine.create(function(a) local x = a x = coroutine.yield(x) return x end)
+debug.sethook(co, h, "l", -3)
+print(debug.gethook())
+print((debug.gethook(co)) == h, select(2, debug.gethook(co)))
+debug.sethook(h, "x\0c")
+print(select(2, debug.gethook()))
+debug.sethook(h, "l")
+local co2 = coroutine.create(function() end)
+debug.sethook()
+print(debug.gethook(co2))
+--- sethook_coroutine
+local function h(ev, line)
+  local i = debug.getinfo(2, "nSl")
+  print(ev, line, i.name, i.namewhat, i.what, i.currentline)
+end
+local co = coroutine.create(function(a)
+  local x = a
+  x = coroutine.yield(x)
+  return x
+end)
+debug.sethook(co, h, "crl")
+print(coroutine.resume(co, 1))
+print(coroutine.resume(co, 2))
+--- sethook_errors
+local function h() end
+print(pcall(debug.sethook, 1, "l"))
+print(pcall(debug.sethook, h))
+print(pcall(debug.sethook, h, {}))
+print(pcall(debug.sethook, h, "l", "x"))
+debug.sethook(function(e) error("in hook " .. e) end, "l")
+print(pcall(function() local q = 1 return q end))
+print(select(2, debug.gethook()))
+debug.sethook(function(e) debug.sethook() print(debug.traceback()) end, "l")
+local w = 1
+debug.sethook(function(e) error({}) end, "c")
+print(select("#", pcall(function() end)))

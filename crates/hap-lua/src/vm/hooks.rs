@@ -1,0 +1,203 @@
+//! The hook a script sets with `debug.sethook` (`ldblib.c`, `luaG_traceexec`,
+//! `luaD_hookcall`). A coroutine has one hook: the script's takes the place of
+//! the host's, until the host installs its own again.
+
+use super::thread::{AfterHook, FrameKind, Then};
+use super::{Lua, call::Stepped};
+use crate::bytecode::Op;
+use crate::value::{ThreadRef, Value};
+
+pub(crate) const CALL: u8 = 1;
+pub(crate) const RETURN: u8 = 2;
+pub(crate) const LINE: u8 = 4;
+pub(crate) const COUNT: u8 = 8;
+
+/// What `debug.sethook` has set on a coroutine.
+#[derive(Clone)]
+pub(crate) struct ScriptHook {
+    /// `None` in a coroutine made under a hook: it has the mask and the count,
+    /// but no function of its own to call.
+    pub function: Option<Value>,
+    /// 0 when the script has turned hooks off.
+    pub mask: u8,
+    pub count: i32,
+    /// Instructions until the next `count` event.
+    left: i32,
+    /// How many of the events of the next instruction have been seen to.
+    seen: u8,
+}
+
+impl ScriptHook {
+    pub fn inherited(&self) -> ScriptHook {
+        ScriptHook {
+            function: None,
+            left: self.count,
+            seen: 0,
+            ..self.clone()
+        }
+    }
+}
+
+impl Lua {
+    /// Sets or, with no `function` or an empty mask, removes the hook of
+    /// `thread` (`lua_sethook`).
+    pub(crate) fn set_script_hook(
+        &mut self,
+        thread: ThreadRef,
+        function: Option<Value>,
+        mask: u8,
+        count: i32,
+    ) {
+        let current = thread == self.thread_ref;
+        let target = match current {
+            true => Some(&mut self.thread),
+            false => self.heap.threads.get_mut(thread.index()),
+        };
+        let Some(target) = target else {
+            return;
+        };
+        // A new hook does not see where the running code already is.
+        for frame in &mut target.frames {
+            if let FrameKind::Lua(f) = &mut frame.kind {
+                f.hook_pc = match f.pc {
+                    0 => 0,
+                    pc => u32::try_from(pc + 1).unwrap_or(u32::MAX),
+                };
+            }
+        }
+        target.hook_count = 0;
+        target.script = Some(Box::new(ScriptHook {
+            function: function.filter(|_| mask != 0),
+            mask,
+            count,
+            left: count,
+            seen: 0,
+        }));
+        if current {
+            self.trap_each_instruction();
+        }
+    }
+
+    /// Makes the run loop stop before the next instruction, keeping the
+    /// count of the host's hook for the threads without a script's.
+    pub(super) fn trap_each_instruction(&mut self) {
+        if self.untrapped.is_none() {
+            self.untrapped = Some(self.countdown);
+        }
+        self.countdown = 0;
+    }
+
+    /// Before an instruction at which the run loop has stopped for a script's
+    /// hook. Gives the step which calls the hook, if a call is due.
+    pub(super) fn script_trap(&mut self) -> Option<Stepped> {
+        if self.thread.script.is_none() {
+            self.countdown = self.untrapped.take().unwrap_or(self.countdown);
+            return None;
+        }
+        // The one instruction, after which the loop stops again.
+        self.countdown = 1;
+        let (event, line) = self.due_event()?;
+        // The frame says where it is as if the instruction had been read.
+        if let Some(FrameKind::Lua(f)) = self.thread.frames.last_mut().map(|f| &mut f.kind) {
+            f.pc += 1;
+        }
+        self.countdown = 0;
+        Some(self.call_hook(event, line, AfterHook::Instruction))
+    }
+
+    fn due_event(&mut self) -> Option<(&'static str, Option<u32>)> {
+        if self.thread.hooks_off() {
+            return None;
+        }
+        let tbc = self.thread.to_close.last().copied();
+        let script = self.thread.script.as_mut()?;
+        let frame = self.thread.frames.last_mut()?;
+        let tail = frame.tail;
+        let FrameKind::Lua(f) = &mut frame.kind else {
+            return None;
+        };
+        let wanted = script.function.is_some();
+        loop {
+            let seen = script.seen;
+            script.seen += 1;
+            match seen {
+                0 => {
+                    if f.hook_pc == 0 {
+                        f.hook_pc = 1;
+                        if wanted && script.mask & CALL != 0 {
+                            script.seen = 0;
+                            let event = if tail { "tail call" } else { "call" };
+                            return Some((event, None));
+                        }
+                    }
+                    if script.mask & COUNT != 0 {
+                        script.left -= 1;
+                        if script.left <= 0 {
+                            script.left = script.count;
+                            if wanted {
+                                return Some(("count", None));
+                            }
+                        }
+                    }
+                }
+                1 => {
+                    if script.mask & LINE != 0 {
+                        let last = (f.hook_pc as usize).checked_sub(2);
+                        let lines = &f.proto.lines;
+                        let new = last
+                            .is_none_or(|last| f.pc <= last || lines.get(f.pc) != lines.get(last));
+                        f.hook_pc = u32::try_from(f.pc + 2).unwrap_or(u32::MAX);
+                        if wanted && new {
+                            return Some(("line", lines.get(f.pc).copied()));
+                        }
+                    }
+                }
+                2 => {
+                    // A `return` which has something to close runs again.
+                    if wanted
+                        && script.mask & RETURN != 0
+                        && matches!(f.proto.code.get(f.pc), Some(Op::Return { .. }))
+                        && tbc.is_none_or(|slot| slot < f.base)
+                    {
+                        return Some(("return", None));
+                    }
+                }
+                _ => {
+                    script.seen = 0;
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// The instruction which runs again has had its `count` and `line` events.
+    pub(super) fn hook_has_seen_it(&mut self) {
+        if let Some(script) = &mut self.thread.script {
+            script.seen = 2;
+        }
+    }
+
+    /// Whether the script's hook wants to hear of `event` now.
+    pub(super) fn hook_wants(&self, event: u8) -> bool {
+        self.thread.script.as_ref().is_some_and(|script| {
+            script.function.is_some() && script.mask & event != 0 && !self.thread.hooks_off()
+        })
+    }
+
+    /// Calls the hook above the running frame.
+    pub(super) fn call_hook(
+        &mut self,
+        event: &'static str,
+        line: Option<u32>,
+        after: AfterHook,
+    ) -> Stepped {
+        let function = self.thread.script.as_ref().and_then(|s| s.function);
+        let name = self.intern_collecting(event.as_bytes())?;
+        let line = line.map_or(Value::Nil, |line| Value::Int(line.into()));
+        let top = self.thread.top;
+        let at = self.thread.live_top();
+        self.thread.top = at;
+        self.push_all(&[function.unwrap_or_default(), name, line])?;
+        self.call_frame(at, at, Then::Hook { top, after }, true, true, false)
+    }
+}

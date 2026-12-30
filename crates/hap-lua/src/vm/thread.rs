@@ -1,6 +1,7 @@
 //! A coroutine: its stack and its call frames. Frames are data, never the host stack, so that a coroutine can be
 //! suspended anywhere.
 
+use super::hooks::ScriptHook;
 use std::sync::Arc;
 
 use super::Continuation;
@@ -43,10 +44,23 @@ pub(crate) enum Then {
     Close { top: usize },
     /// A `__gc` finalizer.
     Finalizer { top: usize },
+    /// The hook of `debug.sethook`.
+    Hook { top: usize, after: AfterHook },
     /// The message handler of the `xpcall` in frame `catcher`.
     Handler { catcher: usize },
     /// A `__close` called while unwinding to frame `catcher`.
     Unwind { catcher: usize },
+}
+
+/// What goes on once a hook has returned.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AfterHook {
+    /// The instruction before which it was called.
+    Instruction,
+    /// The host function of the frame below, which `call` was told of.
+    Call,
+    /// The return of that function, with this many results.
+    Return(u32),
 }
 
 pub(crate) struct LuaFrame {
@@ -58,6 +72,9 @@ pub(crate) struct LuaFrame {
     pub top: usize,
     /// Extra arguments of a vararg function, just below `base - 1`.
     pub varargs: usize,
+    /// For `debug.sethook`: 0 before the frame has run, 1 once it has, then
+    /// two more than the last instruction a `line` hook looked at.
+    pub hook_pc: u32,
 }
 
 pub(crate) struct Protect {
@@ -135,6 +152,10 @@ pub(crate) struct Thread {
     /// The instructions between two calls of the host's hook, which a coroutine gets from the one that
     /// made it; 0 without a hook.
     pub hook_count: u32,
+    /// What `debug.sethook` has set, in place of the host's hook.
+    pub script: Option<Box<ScriptHook>>,
+    /// Running frames of that hook, inside which there are no events.
+    pub hooks: usize,
     /// The thread cannot yield at all (the main thread, and calls made by the host).
     pub main: bool,
 }
@@ -156,6 +177,8 @@ impl Default for Thread {
             finalizers: 0,
             collect_top: None,
             hook_count: 0,
+            script: None,
+            hooks: 0,
             main: false,
         }
     }
@@ -166,7 +189,13 @@ impl Thread {
         !self.main && self.no_yield == 0
     }
 
+    /// Whether no events are due: in a hook, or in a finalizer (`GCTM`).
+    pub fn hooks_off(&self) -> bool {
+        self.hooks != 0 || self.finalizers != 0
+    }
+
     pub fn push_frame(&mut self, frame: Frame) {
+        self.hooks += usize::from(matches!(frame.then, Then::Hook { .. }));
         self.no_yield += usize::from(frame.no_yield);
         self.c_depth += usize::from(frame.c_call);
         self.finalizers += usize::from(matches!(frame.then, Then::Finalizer { .. }));
@@ -175,6 +204,7 @@ impl Thread {
 
     pub fn pop_frame(&mut self) -> Option<Frame> {
         let frame = self.frames.pop()?;
+        self.hooks -= usize::from(matches!(frame.then, Then::Hook { .. }));
         self.no_yield -= usize::from(frame.no_yield);
         self.c_depth -= usize::from(frame.c_call);
         self.finalizers -= usize::from(matches!(frame.then, Then::Finalizer { .. }));

@@ -1,8 +1,9 @@
 //! Calls, returns, errors and coroutine switches. Nothing here recurses with the depth of the Lua program.
 
+use super::hooks;
 use super::thread::{
-    FRAME_BYTES, Frame, FrameKind, HEADROOM, HostFrame, LuaFrame, MAX_C_DEPTH, MAX_STACK, Meta,
-    Protect, SLOT_BYTES, Then, Thread, ThreadState,
+    AfterHook, FRAME_BYTES, Frame, FrameKind, HEADROOM, HostFrame, LuaFrame, MAX_C_DEPTH,
+    MAX_STACK, Meta, Protect, SLOT_BYTES, Then, Thread, ThreadState,
 };
 use super::{Event, Lua, Resume};
 use crate::api::Host;
@@ -382,6 +383,7 @@ impl Lua {
                         base,
                         top,
                         varargs,
+                        hook_pc: 0,
                     }),
                     ret,
                     then,
@@ -408,6 +410,9 @@ impl Lua {
                     c_call,
                     no_yield,
                 });
+                if self.thread.script.is_some() && self.hook_wants(hooks::CALL) {
+                    return self.call_hook("call", None, AfterHook::Call);
+                }
                 f(self).map(Step::Act)
             }
             None => Err(self.error("attempt to call a collected function")),
@@ -752,6 +757,17 @@ impl Lua {
     /// The top frame returns the `n` values on top of the stack.
     pub(crate) fn finish(&mut self, n: usize) -> Stepped {
         let n = n.min(self.thread.top);
+        if self.thread.script.is_some()
+            && self.hook_wants(hooks::RETURN)
+            && self.top_host_frame().is_some()
+        {
+            let results = u32::try_from(n).unwrap_or(u32::MAX);
+            return self.call_hook("return", None, AfterHook::Return(results));
+        }
+        self.finish_unhooked(n)
+    }
+
+    fn finish_unhooked(&mut self, n: usize) -> Stepped {
         let Some(frame) = self.thread.pop_frame() else {
             return Ok(Step::Run);
         };
@@ -806,6 +822,7 @@ impl Lua {
                 {
                     f.pc -= 1;
                 }
+                self.hook_has_seen_it();
                 self.thread.top = top;
                 Ok(Step::Run)
             }
@@ -835,6 +852,30 @@ impl Lua {
                     _ => 0,
                 };
                 self.close_level(catcher, level, Some(LuaError::runtime(value)))
+            }
+            Then::Hook { top, after } => {
+                self.thread.top = top;
+                match after {
+                    AfterHook::Instruction => {
+                        if let Some(FrameKind::Lua(f)) =
+                            self.thread.frames.last_mut().map(|f| &mut f.kind)
+                        {
+                            f.pc -= 1;
+                            // C: rethook() leaves `oldpc` at this very instruction, so
+                            // that a `line` event follows a `count` one.
+                            f.hook_pc = u32::try_from(f.pc + 2).unwrap_or(u32::MAX);
+                        }
+                        Ok(Step::Run)
+                    }
+                    AfterHook::Call => {
+                        let function = self.top_host_frame().map(|f| f.function);
+                        match function.and_then(|f| self.function(f)) {
+                            Some(Function::Host { f, .. }) => f.clone()(self).map(Step::Act),
+                            _ => Err(self.error("attempt to call a collected function")),
+                        }
+                    }
+                    AfterHook::Return(n) => self.finish_unhooked(n as usize),
+                }
             }
             Then::Unwind { catcher } => {
                 let (level, error) = match &mut self.thread.frames[catcher].kind {

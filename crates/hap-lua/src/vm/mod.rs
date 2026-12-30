@@ -3,6 +3,7 @@
 pub(crate) mod call;
 pub(crate) mod debug;
 mod exec;
+pub(crate) mod hooks;
 pub(crate) mod ops;
 pub(crate) mod thread;
 
@@ -116,6 +117,9 @@ pub struct Lua {
     pub(crate) memory_message: Value,
     hook: Option<(u64, HookFn)>,
     pub(crate) countdown: u64,
+    /// The count of the host's hook while the running thread has a script's,
+    /// which is looked at before every instruction.
+    untrapped: Option<u64>,
     /// Asked to yield as soon as it can: what was left of the count then.
     pub(crate) soon: Option<u64>,
     pub(crate) print: PrintFn,
@@ -182,6 +186,7 @@ impl Lua {
             memory_message,
             hook: None,
             countdown: u64::MAX,
+            untrapped: None,
             soon: None,
             print: Box::new(|_| {}),
             gc_stopped: false,
@@ -232,6 +237,7 @@ impl Lua {
         let count = count.max(1);
         self.hook = Some((count, Box::new(hook)));
         self.countdown = count;
+        self.untrapped = None;
         self.soon = None;
     }
 
@@ -239,12 +245,21 @@ impl Lua {
     pub fn mark_hooked(&mut self, thread: ThreadRef, count: u64) {
         if let Some(thread) = self.heap.threads.get_mut(thread.index()) {
             thread.hook_count = u32::try_from(count).unwrap_or(u32::MAX);
+            thread.script = None;
         }
     }
 
     /// Lets the hook make the running coroutine yield before its next instruction which can
     /// (`hlua_yield_asap`).
     pub fn yield_soon(&mut self) {
+        // It takes the place of a script's hook (`lua_sethook`).
+        let root = self.root;
+        if root == self.thread_ref {
+            self.thread.script = None;
+            self.countdown = self.untrapped.take().unwrap_or(self.countdown);
+        } else if let Some(thread) = self.heap.threads.get_mut(root.index()) {
+            thread.script = None;
+        }
         if self.hook.is_some() && self.soon.is_none() {
             self.soon = Some(self.countdown);
             self.countdown = 0;
@@ -254,6 +269,7 @@ impl Lua {
     pub fn clear_hook(&mut self) {
         self.hook = None;
         self.countdown = u64::MAX;
+        self.untrapped = None;
         self.soon = None;
     }
 
@@ -722,6 +738,7 @@ impl Lua {
     pub fn create_thread(&mut self, function: Value) -> Result<ThreadRef, LuaError> {
         let mut thread = Thread {
             hook_count: self.thread.hook_count,
+            script: self.thread.script.as_ref().map(|s| Box::new(s.inherited())),
             ..Thread::default()
         };
         thread.stack.push(function);

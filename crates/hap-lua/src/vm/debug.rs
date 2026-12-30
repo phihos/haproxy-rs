@@ -135,6 +135,9 @@ impl Lua {
         if frame.tail {
             return None;
         }
+        if let Then::Hook { .. } = frame.then {
+            return Some(("hook", "?".to_string()));
+        }
         if let Then::Finalizer { .. } = frame.then {
             return Some(("metamethod", "__gc".to_string()));
         }

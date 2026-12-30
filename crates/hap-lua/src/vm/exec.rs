@@ -331,7 +331,16 @@ impl Lua {
         let (base, frame_top, closure) = (frame.base, frame.top, frame.closure);
         let reg = |r: u8| base + r as usize;
         let code: &[Op] = &proto.code;
+        if self.thread.script.is_some() {
+            self.trap_each_instruction();
+        }
         loop {
+            if self.countdown == 0
+                && self.untrapped.is_some()
+                && let Some(step) = self.script_trap()
+            {
+                return step;
+            }
             if self.countdown == 0 {
                 let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
                 let hook = match self.soon {

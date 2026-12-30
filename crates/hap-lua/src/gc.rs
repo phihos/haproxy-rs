@@ -98,6 +98,9 @@ impl Marker<'_> {
             self.mark(v);
         }
         thread.stack[top..].fill(Value::Nil);
+        if let Some(function) = thread.script.as_ref().and_then(|s| s.function) {
+            self.mark(function);
+        }
         for frame in &thread.frames {
             match &frame.kind {
                 FrameKind::Lua(f) => {

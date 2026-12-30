@@ -1,4 +1,4 @@
-//! The debug library (`ldblib.c`), without `sethook`: the virtual machine has no hooks a script could set.
+//! The debug library (`ldblib.c`).
 
 use super::{LibFn, register};
 use crate::compiler::chunk_id;
@@ -7,7 +7,7 @@ use crate::heap::{Function, Upvalue};
 use crate::value::{FuncRef, TableRef, ThreadRef, Type, UpvalRef, Value};
 use crate::vm::debug::{FrameInfo, FrameType};
 use crate::vm::thread::{FrameKind, Thread};
-use crate::vm::{Action, CallStatus, Lua, ProtectedBy};
+use crate::vm::{Action, CallStatus, Lua, ProtectedBy, hooks};
 
 type Outcome = Result<Action, LuaError>;
 
@@ -582,23 +582,67 @@ fn report(lua: &mut Lua, error: Value) {
     warn_console(lua, &text);
 }
 
-/// The only hook a coroutine can have is the host's, which to a script is an external one.
+fn sethook(lua: &mut Lua) -> Outcome {
+    let (thread, base) = thread_argument(lua);
+    if lua.arg(base + 1).is_nil() {
+        lua.set_script_hook(thread, None, 0, 0);
+        return Ok(Action::Return(0));
+    }
+    let letters = lua.check_string(base + 2)?;
+    let function = lua.check_type(base + 1, Type::Function)?;
+    let count = lua.opt_integer(base + 3, 0)? as i32;
+    let letters = letters.split(|&c| c == 0).next().unwrap_or_default();
+    let mut mask = 0;
+    for (letter, event) in [
+        (b'c', hooks::CALL),
+        (b'r', hooks::RETURN),
+        (b'l', hooks::LINE),
+    ] {
+        if letters.contains(&letter) {
+            mask |= event;
+        }
+    }
+    if count > 0 {
+        mask |= hooks::COUNT;
+    }
+    lua.set_script_hook(thread, Some(function), mask, count);
+    Ok(Action::Return(0))
+}
+
+/// The hook of the host is an external one to a script.
 fn gethook(lua: &mut Lua) -> Outcome {
     let (thread, _) = thread_argument(lua);
-    let count = frames_of(lua, thread).map_or(0, |t| t.hook_count);
-    if count == 0 {
+    let Some(t) = frames_of(lua, thread) else {
         return give(lua, Value::Nil);
-    }
-    let name = lua.intern_collecting(b"external hook")?;
-    lua.push(name)?;
-    let mask = lua.intern_collecting(b"")?;
-    lua.push(mask)?;
-    lua.push(Value::Int(i64::from(count)))?;
+    };
+    let (function, mask, count) = match &t.script {
+        Some(script) if script.mask != 0 => (script.function, script.mask, i64::from(script.count)),
+        None if t.hook_count != 0 => (None, 0, i64::from(t.hook_count)),
+        _ => return give(lua, Value::Nil),
+    };
+    let external = t.script.is_none();
+    let function = match external {
+        true => lua.intern_collecting(b"external hook")?,
+        false => function.unwrap_or_default(),
+    };
+    lua.push(function)?;
+    let letters: Vec<u8> = [
+        (b'c', hooks::CALL),
+        (b'r', hooks::RETURN),
+        (b'l', hooks::LINE),
+    ]
+    .iter()
+    .filter(|(_, event)| mask & event != 0)
+    .map(|&(letter, _)| letter)
+    .collect();
+    let letters = lua.intern_collecting(&letters)?;
+    lua.push(letters)?;
+    lua.push(Value::Int(count))?;
     Ok(Action::Return(3))
 }
 
 pub(crate) fn open(lua: &mut Lua) -> Result<(), LuaError> {
-    let functions: [(&str, LibFn); 16] = [
+    let functions: [(&str, LibFn); 17] = [
         ("gethook", gethook),
         ("debug", console),
         ("getuservalue", getuservalue),
@@ -610,6 +654,7 @@ pub(crate) fn open(lua: &mut Lua) -> Result<(), LuaError> {
         ("upvaluejoin", upvaluejoin),
         ("upvalueid", upvalueid),
         ("setuservalue", setuservalue),
+        ("sethook", sethook),
         ("setlocal", setlocal),
         ("setmetatable", setmetatable),
         ("setupvalue", setupvalue),

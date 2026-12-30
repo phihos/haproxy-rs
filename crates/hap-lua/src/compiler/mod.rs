@@ -8,6 +8,7 @@ mod statement;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::bytecode::Op;
 use crate::bytecode::{LocalVar, Proto, Reg, UpvalDesc};
 use crate::heap::Heap;
 use crate::value::StrRef;
@@ -594,6 +595,7 @@ impl<'a> Parser<'a> {
         self.code_return(level, Some(0));
         self.leave_block()?;
         let mut proto = self.funcs.pop().map(|fs| fs.proto).unwrap_or_default();
+        thread_jumps(&mut proto.code);
         proto.code.shrink_to_fit();
         proto.lines.shrink_to_fit();
         self.heap
@@ -610,5 +612,26 @@ impl<'a> Parser<'a> {
         self.statement_list()?;
         self.check(&Token::Eof)?;
         self.close_function()
+    }
+}
+
+/// A jump to a jump goes where the last one does (`luaK_finish`, `finaltarget`).
+fn thread_jumps(code: &mut [Op]) {
+    for pc in 0..code.len() {
+        if !matches!(code[pc], Op::Jmp { .. }) {
+            continue;
+        }
+        let mut target = pc;
+        for _ in 0..100 {
+            match code.get(target) {
+                Some(&Op::Jmp { offset }) => {
+                    target = (target as isize + 1 + offset as isize) as usize;
+                }
+                _ => break,
+            }
+        }
+        code[pc] = Op::Jmp {
+            offset: (target as isize - pc as isize - 1) as i32,
+        };
     }
 }

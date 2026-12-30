@@ -109,3 +109,84 @@ false	bad argument #1 to 'debug.getmetatable' (value expected)
 table	true	true	table	table
 nil	nil	false	bad argument #1 to 'debug.setuservalue' (userdata expected, got number)
 200
+--- sethook_lines_and_calls
+return	nil	sethook	field	C	-1
+line	25	nil		main	25
+call	nil	tail	local	Lua	9
+line	9	tail	local	Lua	9
+tail call	nil	nil		Lua	6
+line	6	nil		Lua	6
+line	7	nil		Lua	7
+return	nil	nil		Lua	7
+call	nil	loop	local	Lua	12
+line	12	loop	local	Lua	12
+line	13	loop	local	Lua	13
+line	13	loop	local	Lua	13
+line	13	loop	local	Lua	13
+line	14	loop	local	Lua	14
+line	15	loop	local	Lua	15
+line	15	loop	local	Lua	15
+line	15	loop	local	Lua	15
+line	16	loop	local	Lua	16
+line	16	loop	local	Lua	16
+line	17	loop	local	Lua	17
+line	22	loop	local	Lua	22
+return	nil	loop	local	Lua	22
+call	nil	va	local	Lua	10
+line	10	va	local	Lua	10
+call	nil	select	global	C	-1
+return	nil	select	global	C	-1
+return	nil	va	local	Lua	10
+call	nil	print	global	C	-1
+6	6	2
+return	nil	print	global	C	-1
+line	26	nil		main	26
+call	nil	sort	field	C	-1
+call	nil	nil		Lua	26
+line	26	nil		Lua	26
+return	nil	nil		Lua	26
+call	nil	nil		Lua	26
+line	26	nil		Lua	26
+return	nil	nil		Lua	26
+return	nil	sort	field	C	-1
+line	27	nil		main	27
+call	nil	pcall	global	C	-1
+call	nil	nil		Lua	27
+line	27	nil		Lua	27
+call	nil	error	global	C	-1
+return	nil	pcall	global	C	-1
+call	nil	print	global	C	-1
+false	case:27: y
+return	nil	print	global	C	-1
+line	28	nil		main	28
+call	nil	setmetatable	global	C	-1
+return	nil	setmetatable	global	C	-1
+call	nil	close	metamethod	Lua	28
+line	28	close	metamethod	Lua	28
+return	nil	close	metamethod	Lua	28
+line	29	nil		main	29
+call	nil	sethook	field	C	-1
+--- sethook_gethook
+nil
+true	crl	5
+nil
+nil
+true	l	-3
+
+nil	l	0
+--- sethook_coroutine
+call	nil	nil		Lua	6
+line	6	nil		Lua	6
+line	7	nil		Lua	7
+call	nil	yield	field	C	-1
+true	1
+return	nil	yield	field	C	-1
+line	8	nil		Lua	8
+return	nil	nil		Lua	8
+true	2
+--- sethook_errors
+false	bad argument #1 to 'debug.sethook' (function expected, got number)
+false	bad argument #2 to 'debug.sethook' (string expected, got no value)
+false	bad argument #2 to 'debug.sethook' (string expected, got table)
+false	bad argument #3 to 'debug.sethook' (number expected, got string)
+error 2: case:6: in hook line
