@@ -151,6 +151,10 @@ def excluded(front, words):
     if "-sigalgs" in words and ("-tls1_2" in words or front == "v12") and "-tls1_3" not in words and \
             words[words.index("-sigalgs") + 1] == "RSA+SHA224":
         return True
+    # Held to TLS 1.2 with a curve no frontend here has: the reference is left with static RSA.
+    if "-curves" in words and "-cipher" not in words and ("-tls1_2" in words or front == "v12") and \
+            "-tls1_3" not in words and all(c.startswith("brainpool") for c in words[words.index("-curves") + 1].split(":")):
+        return True
     if "-cipher" not in words or not ("-tls1_2" in words or front == "v12") or "-tls1_3" in words:
         return False
     asked = words[words.index("-cipher") + 1]
