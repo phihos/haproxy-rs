@@ -134,3 +134,5 @@ is 2.5 us there and 6 without, so say which build a figure is of. Memory after c
 Retrospective of 30 December, night (external-checks-fork to lua-service-memory): five merges, no refusal. Four of the five began with a figure of something which waits or is lost (forks, dropped answers, a pause of a millisecond, a copy kept by a waiting client) and
 took away a factor of 2 to 17. The fifth, once more the cost of a small request, gave no speed; its count of wake-ups of the origin did give a lead. So an item for that gap states the count it wants to change and stops once a crude trial shows no gain.
 The random sample of the running proxy found a wrong subtraction which all tests passed: it answers in an optimised build and ends the connection in a debug build. Run it on debug builds, where such a thing shows, with new seeds after every full measurement.
+A script which "failed" in the sample is a finding too: `stick.py` got the answer of another script's server, as both had taken the same port from the kernel's range. Its `free_port()` keeps a port to itself; take that one over into any other script whose results
+turn strange only when several run.

@@ -98,10 +98,25 @@ frontend probe
     return "".join(lines)
 
 
+RESERVED = []
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port below those the kernel gives out, kept from other scripts by a name
+    of its own until this one ends: haproxy shares ports (SO_REUSEPORT), so two
+    runs side by side would answer each other's requests unnoticed."""
+    while True:
+        port = random.SystemRandom().randrange(20000, 32000)
+        name = socket.socket(socket.AF_UNIX)
+        try:
+            name.bind("\0haproxy-rs-port-%d" % port)
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", port))
+        except OSError:
+            name.close()
+            continue
+        RESERVED.append(name)
+        return port
 
 
 def serve(conn):
