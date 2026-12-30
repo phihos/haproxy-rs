@@ -83,6 +83,22 @@ case('no-shebang', script('noshebang', 'exit 3', head=''))
 case('bad-interpreter', script('badinterp', 'exit 0', head='#!/nowhere/sh\n'))
 case('not-on-path', 'nowhere', path='/usr/bin')
 case('empty-path', 'true', path='""')
+# `execvp()`: what is refused is remembered and the search goes on; a name too long ends it before
+# it begins; a script without an interpreter line is run by the shell also when `PATH` finds it.
+os.makedirs(DIR + '/first', 0o755)
+script('first/again', 'exit 0', mode=0o644)
+script('again', 'exit 5')
+script('barely', 'echo "$0 $*" >&2; exit 4', head='')
+case('refused-then-found', 'again', path=DIR + '/first:' + DIR)
+case('refused-only', 'again', path=DIR + '/first:/nowhere')
+case('no-shebang-on-path', 'barely', path='/nowhere:' + DIR)
+case('name-too-long', 'n' * 256, path=DIR)
+case('path-too-long', DIR + '/' + 'n' * 256)
+case('through-a-file', DIR + '/again/x')
+case('loop', DIR + '/loop')
+os.symlink(DIR + '/loop', DIR + '/loop')
+case('missing-quiet', DIR + '/missing', args=['-q'])
+case('missing-verbose', DIR + '/missing', args=['-q', '-V'])
 # Without `chroot` the proxy started by root shuts itself into an empty directory.
 case('default-chroot', script('jailed', 'exit 0'))
 CASES[-1]['global'] = '  external-check\n  insecure-fork-wanted\n'
@@ -124,6 +140,13 @@ case('maint-cli', script('loud2', 'echo ran >&2'), check='check inter 250ms', se
 # With an agent beside it.
 case('with-agent', script('ok2', 'exit 0'), server='agent-check agent-port 1 agent-inter 300ms',
      check='check inter 300ms', seconds=1.0)
+# Who the program is and what it may do, taken over from the thread which started it.
+WHO = script('who', "/bin/grep -E '^(Uid|Gid|Groups|Cap|NoNewPrivs|Seccomp|Umask|Cpus_allowed_list)' /proc/self/status >&2")
+for name, more_globals in (('root', ''), ('nobody', '  user nobody\n  group daemon\n'),
+                           ('setuid-wanted', '  user nobody\n  insecure-setuid-wanted\n'),
+                           ('capabilities', '  user nobody\n  setcap cap_net_raw,cap_net_admin\n'),
+                           ('cpu-map', '  nbthread 1\n  cpu-map 1 1\n')):
+    case('who-' + name, WHO, globals_=more_globals)
 # `fork()` fails: without `insecure-fork-wanted` the limit of processes is 0, which root ignores.
 NOBODY = '  external-check\n  chroot /\n  user nobody\n'
 FAIL = script('never', 'exit 0')

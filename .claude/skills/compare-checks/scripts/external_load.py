@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory(prefix='ecl-') as tmp:
     def cpu():
         f = open('/proc/%d/stat' % proc.pid).read().rsplit(')', 1)[1].split()
         hz = os.sysconf('SC_CLK_TCK')
-        return (int(f[11]) + int(f[12])) / hz, (int(f[13]) + int(f[14])) / hz
+        return (int(f[11]) + int(f[12])) / hz, (int(f[13]) + int(f[14])) / hz, int(f[7])
     time.sleep(0.3)
     while time.monotonic() - start < seconds:
         t = time.monotonic()
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory(prefix='ecl-') as tmp:
         except OSError:
             lat.append(99.0)
         time.sleep(0.02)
-    own, children = cpu()
+    own, children, faults = cpu()
     s = socket.socket(socket.AF_UNIX); s.connect(tmp + '/sock'); s.sendall(b'show stat\n')
     out = b''
     while True:
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix='ecl-') as tmp:
         elif l.startswith('[ALERT]'):
             n['ALERT'] += 1
     lat.sort()
-    print('runs/s %.0f cpu %.2f children %.2f requests %d p50 %.1fms p99 %.1fms max %.0fms' % (
-        ran / seconds, own, children, len(lat), 1000 * lat[len(lat) // 2], 1000 * lat[len(lat) * 99 // 100], 1000 * lat[-1]))
+    print('runs/s %.0f cpu %.2f faults %d children %.2f requests %d p50 %.1fms p99 %.1fms max %.0fms' % (
+        ran / seconds, own, faults, children, len(lat), 1000 * lat[len(lat) // 2], 1000 * lat[len(lat) * 99 // 100], 1000 * lat[-1]))
     print(' log', dict(n))
     print(' stat', dict(st.most_common(8)))
