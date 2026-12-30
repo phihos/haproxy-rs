@@ -502,6 +502,13 @@ says which functions and which callers the instructions are (`sum`). What it has
 - Where user time goes beyond what instructions say: `SIM=yes VALGRIND=--LL=2097152,16,64 icount.py .. keep ir` with
   `CONNS=1`, `40` and `400`, then `EVENT=D1mr icount.py sum DUMP 4000 self` (also `D1mw`, `I1mr`, and `callers
   memcpy`). `saturate.py` prints user, system and the proxy's own sleeps: with 4 threads the gap is user time alone.
+- Where code and data lie: `scripts/footprint.py code|data BINARY` (both proxies; load does not disturb it). This
+  machine is a virtual one without a performance counter for the processor (`perf_event_open` gives ENOENT for cycles),
+  so whether an idea pays is only seen in time. Try a placement idea on a built binary before building for it: a wrapper
+  script named `haproxy` which sets `GLIBC_TUNABLES` or `LD_PRELOAD` (a throwaway C library in the scratchpad whose
+  constructor moves the program's code onto huge pages, or keeps freed blocks in a list) and `exec`s the one binary.
+  Give `saturate.py` the unchanged one twice (`A=.. new=.. A2=..`): the spread of the two is the least gain to believe.
+  Huge pages of code and of the heap, and glibc's tunables, gave nothing (docs/analysis/runtime-cost.md).
 - PGO: `scripts/release/build.sh` builds, trains (`scripts/release/train/main.rs`, which runs against either proxy:
   `train HAPROXY EMPTYDIR --scale 10` takes 6 s and shows a broken case or configuration) and builds again;
   `--skip h2,tls` says what a kind of load gains without being trained. To judge a way of building, `quiet.sh python3
