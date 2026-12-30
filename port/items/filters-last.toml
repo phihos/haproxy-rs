@@ -1,24 +1,16 @@
-title = "The last filtered bodies which differ, and TLS clients which leave"
-status = "done"
-priority = 10
-depends_on = ["filters-ends", "log-with-response", "overtaken-requests"]
-touches = ["crates/hap-proxy/src/stream/transfer/request.rs", "crates/hap-proxy/src/stream/transfer/response.rs", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-proxy/src/filters/", "crates/hap-proxy/src/tcp/filtering.rs", "crates/hap-proxy/src/h1/front.rs", "crates/hap-proxy/src/session/", "crates/hap-net/src/splice.rs"]
+title = "Filters, the last differences: byte counts of odd shapes, sizes of chunks, GET through bwlim"
+status = "ready"
+priority = 12
+depends_on = ["filtered-bodies-end", "rules-cost"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/lua/host.rs"]
 subsystems = []
-upstream = ["src/http_ana.c", "src/stream.c", "src/filters.c", "src/hlua.c"]
 vtc = []
 details = """
-Left by filters-ends (skill compare-filters: random_filters.py, load.py).
-1. Over HTTP/1 with TLS nothing sees a client's close behind unread bytes once the filters are full (`gone_unread` in h1/front.rs has no socket there). Give load.py TLS, show it, then let the session keep a handle which only tells the hang-up.
-2. Cases of random_filters.py (seed case): 51737 98 (response) and 424242 40, one more round of response payload calls in ours; 51737 93, two more tcp response rounds in C; 6100 37, 76 and 86, more `forward` calls in C; 424242 62 (`set - both`, offset out of range), C answers PH and the server gets data, ours PR and nothing; 615243 29, the log's state is `sD` in C and `--` in ours; 84300 72, the request byte count of the log is off by 8; 93100 1, 6, 36, 59, 84 and 94, not sorted by cause.
-3. Not looked at: boundaries of FastCGI STDIN records, HEAD with `remove`, `msg:may_recv()` with a full buffer, held bytes against the room for reading on HTTP/2 and HTTP/3.
-4. A unit test for a held tcp stream which nothing can move (`stuck` in tcp/filtering.rs).
-From the running proxy's sample: random_filters.py seed 72784000 case 1 (tcp probe: the order of "A#1 tcp req" and "B#1 tcp res") and case 11 (bodies limit 3 on the request, HEAD with an empty chunked body and a trailer: C answers 500, ours 200).
-Repeatable too: random_filters.py seed 4468000 cases 8 and 14.
-From spoe-details, with compare-spoe: `back-filter` (server `smax` 2, C 1); after `tcp-response content reject` in the agents' backend C also closes the connection to the agent; with `pool-max-conn 1` under load ours opens more connections (5% of the requests, C 0.2%); a unix server whose connect fails at once counts in `stot`, not in C.
-Seen by sample_runtime.py on b95935a, repeatable: random_filters.py seed 31529000 case 8; compare-fastcgi's random_cases.py seed 31529000 case 4 (two runs of three).
-Repeatable, of the kind of 424242 62: random_filters.py seed 21292000 case 11 (`set - both`, C logs PH and the server gets the head and the first chunk, ours PR and nothing).
-random_filters.py seed 30237000 case 0 (a chunked request in five pieces, `http bodies limit 3`): C answers 500, ours passes it on (204).
-From the runtime sample of 28 December: random_filters.py REF OURS 25465000 --show 10 of compare-filters (upper_hold on both ways, request with a body of 20,000 bytes) : after a 404 and the first bytes of a chunked response, the client leaving, ours logs `404 49 15348 CL` at once and C has no line yet when the script ends, every time. Find what C still waits for.
-random_filters.py of compare-filters, sample seed 4711, case 7, every time: behind a chunked head C's server gets `1\\r\\nf\\r\\n`, ours a bare `f`: a body changed by a filter goes out without its framing. Do this one first.
-Every time: compare.py of compare-spoe, seed 51828000 case rnd033 (C agrees with itself).
+Left by filtered-bodies-end, whose `counters.py` (compare-filters) finds them; differing cases of 210 with HTTP/1 25, HTTP/2 38, of 80 with HTTP/3 23.
+1. counters.py. `upper` and `hold` with 1000 bytes over HTTP/3: ours counts one byte more, C does not (at 40000 it does; for `hold` new since filtered-bodies-end): the `bare` count in filters/chain.rs. `res.bytes_out` of an
+   empty chunked body 80 in C, 81 in ours. `comp 40000` over HTTP/1: `req.bytes_out` 737 and 817; HTTP/3 more. `three`, `forward` with chunked bodies: `cD` in C, `--` in ours. `set` 1000 and 40000: how much is read before the error.
+2. random_filters.py: 58120000/64 (sizes of chunks, first near byte 114k), 58120000/126, 41760/1 and 48213000/12 (number of `forward=0` calls), 41760/70 and 93021/78 (C stalls or ends `cD`), 55501/2 with content-length (0x3F61 and 0x3F69 bytes).
+   What one read takes in: C `sc_conn_recv`, `channel_recv_max`; ours stream/transfer/response.rs.
+3. A GET through `bwlim` costs 28k instructions above one without a filter, C 6.1k: `Chain::payload`, the walk over blocks, allocations. The filters are already asked only once a side.
+4. The server timeout with split chunks from an HTTP/3 client, and answers in split chunks to an HTTP/2 client: not compared yet.
 """
