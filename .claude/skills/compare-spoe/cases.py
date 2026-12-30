@@ -544,6 +544,14 @@ def drawn(seed, count):
         case("rnd%03d" % number, steps=steps, **kw)
 
 
+# A frame 0 is refused with its header left standing: what comes next is dropped as its payload, a
+# `DISCONNECT` follows, and the rest is read on as frames.
+case("kept-header", processing="600ms", options=ERRS,
+     agent={"acks": [("late", 0.9, set_var("sess", "score", typed("int32", 8))),
+                     ("raw", lambda s, f: frame(103, b"\0" * 11, s, 0)), "ok"]},
+     steps=[get("s0"), ("sleep", 0.1), get("s1"), ("sleep", 0.1), get("s2")])
+
+
 def strays(seed, count):
     """Stray, cut and ill-formed frames between the answers: cases `str000`..., `SPOE_STRAY=seed:count`."""
     r = random.Random(seed)

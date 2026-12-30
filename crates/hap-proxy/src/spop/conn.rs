@@ -671,8 +671,10 @@ impl State {
                     let too_long = head.length < 0 || head.length as u64 > self.max_frame;
                     // What comes before the frames of streams must be an
                     // `AGENT-HELLO` or what closes, and end the connection at
-                    // once otherwise.
-                    if self.phase == Phase::Hello || self.phase == Phase::Closing {
+                    // once otherwise. That is asked of the first frame only:
+                    // one behind a `DISCONNECT` of ours in the same pass is
+                    // looked at like any.
+                    if announced {
                         let hello_or_bye =
                             matches!(head.kind, frame::AGENT_HELLO | frame::AGENT_DISCONNECT);
                         let fin = head.flags & frame::FIN != 0;
@@ -767,7 +769,9 @@ impl State {
                 );
                 break;
             } else {
-                false
+                // None has the frame 0: only a header which an error left
+                // names it, and what comes next is dropped as its payload.
+                head.frame == 0
             };
             // Nothing is made of a `HELLO` or `DISCONNECT` of a stream.
             let skipped = ignored
