@@ -24,6 +24,11 @@ impl Sends {
         self.spare = true;
     }
 
+    /// The wake ends: there is nothing to move.
+    pub fn rest(&mut self) {
+        (self.count, self.spare, self.asked) = (0, false, false);
+    }
+
     /// Whether something waits for the next wake.
     pub fn holds(&self) -> bool {
         self.left.is_some()
@@ -55,7 +60,7 @@ impl Sends {
         if passed.is_empty() && !passed.eom() {
             let again = self.count > 0 && std::mem::take(&mut self.asked) && !idle && !last;
             if !again {
-                (self.count, self.spare, self.asked) = (0, false, false);
+                self.rest();
             }
             return (passed, again);
         }

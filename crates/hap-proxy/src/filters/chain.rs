@@ -81,7 +81,7 @@ struct Flow {
     /// held: C clamps to the free space before it packs the message (`htx_add_data`).
     holes: usize,
     /// How far each filter has passed the body on.
-    passed: Vec<usize>,
+    passed: SmallVec<[usize; 4]>,
     /// The filter a callback which is to be asked again stopped at.
     resume: usize,
     /// The body is being filtered.
@@ -652,16 +652,12 @@ impl Chain {
         Ok(())
     }
 
-    /// Whether the body of `direction` passes the filter `at`.
-    fn wants_body(&self, at: usize, direction: Direction) -> bool {
-        self.filter(at)
-            .is_some_and(|f| f.borrow().wants_body(direction))
-    }
-
     /// Whether one of those which see the body of `direction` is as `test` says.
     fn any_data_filter(&self, direction: Direction, test: impl Fn(&dyn Filter) -> bool) -> bool {
-        self.order(direction).iter().any(|&at| {
-            self.filter(at).is_some_and(|f| {
+        // Borrowed as a whole, not cloned one by one: nothing a filter runs is called here.
+        let (state, filters) = (self.state.borrow(), self.filters.borrow());
+        state.order[side(direction)].iter().any(|&at| {
+            filters.get(at).is_some_and(|f| {
                 let f = f.borrow();
                 f.wants_body(direction) && test(f.as_ref())
             })
@@ -680,11 +676,15 @@ impl Chain {
 
     /// Those which see the body of `direction`, in its order. Asked several times for each piece of a body.
     fn data_filters(&self, direction: Direction) -> SmallVec<[usize; 4]> {
-        let order = self.order(direction);
-        order
+        let (state, filters) = (self.state.borrow(), self.filters.borrow());
+        state.order[side(direction)]
             .iter()
             .copied()
-            .filter(|&at| self.wants_body(at, direction))
+            .filter(|&at| {
+                filters
+                    .get(at)
+                    .is_some_and(|f| f.borrow().wants_body(direction))
+            })
             .collect()
     }
 
@@ -695,12 +695,31 @@ impl Chain {
     /// Whether nothing comes of calling the filters `list` with nothing, once their bodies are under way.
     fn idles(&self, direction: Direction, list: &[usize]) -> bool {
         let flow = &self.state.borrow().flows[side(direction)];
+        let filters = self.filters.borrow();
         flow.in_body
             && !flow.body.ended
             && list.iter().all(|&at| {
-                self.filter(at)
+                filters
+                    .get(at)
                     .is_some_and(|f| f.borrow().idles_on_nothing())
             })
+    }
+
+    /// After a write of the request's body: whether its filters are to be called again, for the room it has
+    /// made. Where that call would find nothing and do nothing, it counts as made and is spared.
+    pub fn again(&self, direction: Direction) -> bool {
+        if !self.moved(direction) || self.sent_end(direction) {
+            return false;
+        }
+        let list = self.data_filters(direction);
+        let idle = self.idles(direction, &list);
+        let flow = &mut self.state.borrow_mut().flows[side(direction)];
+        if !idle || flow.body.len() > 0 || flow.sends.holds() {
+            return true;
+        }
+        flow.moved = false;
+        flow.sends.rest();
+        false
     }
 
     /// The bytes of the buffer which what is held back takes: those of the body, and what a head which
