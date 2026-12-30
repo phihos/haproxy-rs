@@ -283,7 +283,9 @@ pub(crate) fn start(
     let alive = Arc::new(alive);
     let all: Arc<[ThreadInfo]> = places.into();
     let (queues, inboxes) = listener::queues(places.len());
-    crate::watchdog::start(shared);
+    let entering = on_thread_start.clone();
+    // With the processors of thread 1, as the process itself has.
+    crate::watchdog::start(shared, move || entering(0));
     if !hap_sample::expr::tcp_info_asked() {
         hap_net::leave_tcp_info_unasked();
     }

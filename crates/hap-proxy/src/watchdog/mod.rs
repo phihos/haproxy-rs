@@ -162,12 +162,17 @@ pub(crate) fn cpu_nanos(tid: i32) -> u64 {
 
 /// Starts the thread which watches. To be called before the other threads are:
 /// once they all run, a process which may not fork cannot make one either.
-pub(crate) fn start(shared: &Arc<Shared>) {
+/// `entering` gives it on its own thread what a thread which serves gets: C has
+/// no such thread, so it is to differ from none of them.
+pub(crate) fn start(shared: &Arc<Shared>, entering: impl FnOnce() + Send + 'static) {
     let every = warn_every(shared);
     let watched = Arc::downgrade(shared);
     let spawned = std::thread::Builder::new()
         .name("haproxy-wdt".to_owned())
-        .spawn(move || run(&watched, every));
+        .spawn(move || {
+            entering();
+            run(&watched, every);
+        });
     if spawned.is_err() {
         let _ = nix::unistd::write(
             std::io::stderr(),
