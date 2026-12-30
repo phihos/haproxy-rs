@@ -159,6 +159,8 @@ struct Progress {
     /// The client is multiplexed: what arrived with its request head is not yet
     /// in the head sent to the server, as it is for HTTP/1.
     body_follows_head: bool,
+    /// [`crate::filters::Chain::script_look_due`], the request not having arrived whole.
+    look_due: bool,
     /// The client has sent more than its request.
     client_sent: Cell<bool>,
     /// Part of the request was not passed on, or not as announced.

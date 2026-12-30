@@ -419,6 +419,9 @@ async fn forward_body(
     let mut lost = None;
     loop {
         if std::mem::take(&mut due) {
+            // A script sees the response's filters start between this look and what comes of
+            // later reads.
+            let mut before_response = progress.look_due;
             let more = match filtered {
                 None if shared.global.tune.fast_forward => client.announced(),
                 _ => 0,
@@ -532,6 +535,9 @@ async fn forward_body(
                 {
                     sent.renew(message.capacity());
                     message = sent;
+                }
+                if std::mem::take(&mut before_response) {
+                    yield_now().await;
                 }
                 if !again {
                     break;

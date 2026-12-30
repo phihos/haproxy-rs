@@ -488,6 +488,12 @@ impl Chain {
         Ok(())
     }
 
+    /// Whether a script is to see the request looked at again once its head is written, the body
+    /// not being through: C has that look in front of the response's filters.
+    pub fn script_look_due(&self) -> bool {
+        self.scripted() && !self.looked_again.get() && !self.sent_end(Direction::Request)
+    }
+
     /// Whether the callbacks may look at the stream.
     pub fn scripted(&self) -> bool {
         self.scripted.get()
