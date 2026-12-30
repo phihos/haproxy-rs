@@ -14,6 +14,7 @@ mod external;
 pub mod health;
 pub mod load;
 mod observe;
+pub(crate) mod reap;
 mod request;
 mod run;
 pub(crate) use run::strerror;

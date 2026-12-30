@@ -16,12 +16,11 @@ use hap_config::global::ExternalCheck;
 use hap_config::proxy::{Mode, Proxy};
 use hap_core::addr::Address;
 use hap_core::ip::format_ip;
-use nix::sys::signal::{Signal, kill};
+use nix::sys::signal::Signal;
 use nix::unistd::Pid;
-use tokio::process::Child;
-use tokio::task::spawn_local;
 use tokio::time::timeout;
 
+use super::reap;
 use super::schedule::Found;
 use super::status::Status;
 use crate::runtime::Shared;
@@ -43,8 +42,9 @@ pub(super) async fn check(
     };
     let mut command = prepare(shared, server, command.unwrap_or_default(), path);
     (shared.child_setup)(&mut command);
-    let mut child = match tokio::process::Command::from(command).spawn() {
-        Ok(child) => child,
+    let pid = match command.spawn() {
+        // A process number fits.
+        Ok(child) => Pid::from_raw(child.id().cast_signed()),
         Err(error) => {
             let why = hap_config::text::os_error(&error);
             // What `fork()` says, and what `exec()` does.
@@ -78,9 +78,8 @@ pub(super) async fn check(
     if proxy.timeouts.check != 0 && connect != 0 {
         limit = limit.min(Duration::from_millis(connect.into()));
     }
-    match timeout(limit, child.wait()).await {
-        Ok(Ok(status)) => {
-            let code = status.code().unwrap_or(-1);
+    match timeout(limit, reap::watch(pid)).await {
+        Ok(Ok(Ok(code))) => {
             let status = if code == 0 {
                 Status::ProcessOk
             } else {
@@ -88,29 +87,24 @@ pub(super) async fn check(
             };
             say(status, "", code)
         }
-        Ok(Err(error)) => say(Status::SocketError, &hap_config::text::os_error(&error), 0),
+        Ok(Ok(Err(error))) => say(Status::SocketError, &hap_config::text::os_error(&error), 0),
+        // Nothing drops the sender before it has said something.
+        Ok(Err(_)) => say(Status::SocketError, "", 0),
         Err(_) => {
-            end(shared, child);
+            end(shared, pid);
             say(Status::ProcessTimeout, "", 0)
         }
     }
 }
 
-/// Asks a process which took too long to end, and sees that it is collected
-/// whenever it does. One which does not listen is left to run.
-fn end(shared: &Shared, mut child: Child) {
-    let Some(pid) = child.id().and_then(|id| i32::try_from(id).ok()) else {
-        return;
-    };
+/// Asks a process which took too long to end; it is collected whenever it
+/// does. One which does not listen is left to run.
+fn end(shared: &Shared, pid: Pid) {
     let message = format!("kill {pid}");
     crate::usermsgs::say("WARNING", b"", message.as_bytes(), shared.quiet);
-    // It is ours until it has been waited for, so the number is still its own.
-    let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+    reap::signal(pid, Signal::SIGTERM);
     // C signals once more when it forgets a process which has not been seen to end.
-    let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
-    spawn_local(async move {
-        let _ = child.wait().await;
-    });
+    reap::signal(pid, Signal::SIGTERM);
 }
 
 /// The command of one run with its arguments and environment.

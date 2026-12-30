@@ -245,6 +245,7 @@ pub(crate) fn supervise(shared: &Arc<Shared>, running: Running, signals: &Signal
             }
             Event::Resume => control::resume_all(shared),
             Event::Dump => control::dump_state(shared),
+            Event::Child => crate::checks::reap::reap(),
             Event::Due => {
                 timer = match timer.map(|(_, timer)| timer) {
                     Some(Timer::Grace) => {

@@ -20,6 +20,8 @@ pub enum Event {
     Resume,
     /// `SIGHUP`
     Dump,
+    /// `SIGCHLD`: a process of an external check has ended.
+    Child,
     /// Every thread has ended.
     Ended,
     /// The time it was given has come.
@@ -35,6 +37,7 @@ fn handled() -> SigSet {
         Signal::SIGTTIN,
         Signal::SIGHUP,
         Signal::SIGQUIT,
+        Signal::SIGCHLD,
     ] {
         set.add(signal);
     }
@@ -84,6 +87,7 @@ impl Signals {
                     Ok(Ok(Signal::SIGTTOU)) => return Event::Pause,
                     Ok(Ok(Signal::SIGTTIN)) => return Event::Resume,
                     Ok(Ok(Signal::SIGHUP)) => return Event::Dump,
+                    Ok(Ok(Signal::SIGCHLD)) => return Event::Child,
                     _ => {}
                 }
             }

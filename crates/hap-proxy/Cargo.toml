@@ -21,9 +21,9 @@ hap-stick = { path = "../hap-stick" }
 hap-tls = { path = "../hap-tls" }
 libc = "0.2"
 memchr = "2"
-nix = { version = "0.32", features = ["fs", "poll", "signal", "time"] }
+nix = { version = "0.32", features = ["fs", "poll", "process", "signal", "time"] }
 smallvec = { version = "1", features = ["union"] }
 socket2 = "0.6"
 parking_lot = "0.12"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
-tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
