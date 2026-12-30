@@ -58,9 +58,7 @@ impl<F> Recovery<F> {
         // The newly acknowledged packets: range by range, each upwards.
         let mut newly: Vec<SentPacket<F>> = Vec::new();
         for range in ranges {
-            while let Some((&pn, _)) = s.sent.range(range.clone()).next() {
-                newly.extend(s.sent.remove(&pn));
-            }
+            s.sent.take_range(range, &mut newly);
         }
         if newly.is_empty() {
             return Ok(());
@@ -183,7 +181,7 @@ impl<F> Recovery<F> {
             / 8;
         let s = &mut self.spaces[space as usize];
         s.loss_time = 0;
-        let Some(&oldest) = s.sent.keys().next() else {
+        let Some(oldest) = s.sent.first().map(|p| p.pn) else {
             return lost;
         };
         // The threshold grows with the span of the packets in flight. With
@@ -198,12 +196,12 @@ impl<F> Recovery<F> {
         let Some(largest) = s.largest_acked else {
             return lost;
         };
-        while let Some(entry) = s.sent.first_entry() {
-            let pn = *entry.key();
+        while let Some(first) = s.sent.first() {
+            let pn = first.pn;
             if pn > largest {
                 break;
             }
-            let limit = tick::add(entry.get().time.ms, delay);
+            let limit = tick::add(first.time.ms, delay);
             let reordered = largest >= pn.wrapping_add(threshold);
             if reordered {
                 self.reordered_packets += 1;
@@ -212,7 +210,9 @@ impl<F> Recovery<F> {
                 s.loss_time = limit;
                 break;
             }
-            let packet = entry.remove();
+            let Some(packet) = s.sent.pop_first() else {
+                break;
+            };
             if let Controller::Bbr(bbr) = &mut self.controller
                 && packet.ack_eliciting
             {

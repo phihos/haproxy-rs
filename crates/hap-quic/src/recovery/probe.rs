@@ -54,7 +54,7 @@ impl<F> Recovery<F> {
             .sent
             .values()
             .find(|p| !p.coalesced && unacked(&p.frames))?;
-        let second = first.followed_by.and_then(|pn| handshake.sent.get(&pn));
+        let second = first.followed_by.and_then(|pn| handshake.sent.get(pn));
         if let Some(may) = may_send {
             let len =
                 u64::from(first.len) + GROWTH + second.map_or(0, |p| u64::from(p.len) + GROWTH);

@@ -54,12 +54,12 @@ mod newreno;
 mod pacing;
 mod probe;
 mod rtt;
+mod sent;
 #[cfg(test)]
 mod tests;
 mod timer;
 mod window;
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub use ack::{AckError, Closing};
@@ -128,6 +128,7 @@ impl std::fmt::Debug for CcWatcher {
 use controller::Controller;
 use drs::Snapshot;
 use pacing::Pacer;
+use sent::SentPackets;
 
 use crate::Side;
 
@@ -283,7 +284,7 @@ pub trait Owner<F> {
 
 #[derive(Debug)]
 struct NumberSpace<F> {
-    sent: BTreeMap<u64, SentPacket<F>>,
+    sent: SentPackets<F>,
     next_pn: u64,
     largest_acked: Option<u64>,
     /// When the last ack-eliciting packet was sent.
@@ -297,7 +298,7 @@ struct NumberSpace<F> {
 impl<F> Default for NumberSpace<F> {
     fn default() -> Self {
         Self {
-            sent: BTreeMap::new(),
+            sent: SentPackets::default(),
             next_pn: 0,
             largest_acked: None,
             last_eliciting: 0,
@@ -508,7 +509,7 @@ impl<F> Recovery<F> {
         if len != 0 {
             self.set_timer(now.ms);
         }
-        self.spaces[space as usize].sent.insert(packet.pn, packet);
+        self.spaces[space as usize].sent.insert(packet);
     }
 
     /// The keys of the space are gone: its packets are forgotten and no longer

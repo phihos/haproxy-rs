@@ -165,7 +165,7 @@ impl Case {
                 s.next_pn
             )
             .unwrap();
-            for pn in s.sent.keys() {
+            for pn in s.sent.values().map(|p| p.pn) {
                 write!(out, " {pn}").unwrap();
             }
             out.push('\n');
