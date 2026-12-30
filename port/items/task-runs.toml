@@ -1,5 +1,5 @@
 title = "How often tasks run for one request: fewer wakes, timers and polls, for every protocol"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["filtered-bodies-end", "quic-request-cost"]
 touches = ["crates/hap-proxy/src/session/", "crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/quic/"]
