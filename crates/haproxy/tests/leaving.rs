@@ -4,7 +4,7 @@
 //! is reset ends.
 #![allow(clippy::unwrap_used)]
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -60,7 +60,8 @@ fn upload(server: &TcpListener, settings: &str) -> (Proxy, TcpStream, TcpStream)
     let config = std::env::temp_dir().join(format!("{base}.cfg"));
     std::fs::write(&script, FILTER).unwrap();
     let text = format!(
-        "global\n lua-load {}\ndefaults\n mode http\n timeout client 20s\n timeout server 20s\n \
+        "global\n lua-load {}\n log stdout format raw daemon\ndefaults\n mode http\n log global\n \
+         log-format %U\n timeout client 20s\n timeout server 20s\n \
          timeout connect 20s\n \
          {settings}\nlisten l\n bind 127.0.0.1:{port}\n filter lua.slow\n \
          server s 127.0.0.1:{to}\n",
@@ -70,6 +71,7 @@ fn upload(server: &TcpListener, settings: &str) -> (Proxy, TcpStream, TcpStream)
     let proxy = Command::new(env!("CARGO_BIN_EXE_haproxy"))
         .args(["-db", "-f"])
         .arg(&config)
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
@@ -102,15 +104,27 @@ fn received(peer: &mut TcpStream) -> usize {
     body
 }
 
+/// The bytes which the proxy says it has read from the client, from the line it logs at the end.
+fn read_from_client(proxy: &mut Proxy) -> usize {
+    let mut line = String::new();
+    BufReader::new(proxy.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    line.trim().parse().unwrap()
+}
+
 #[test]
 fn a_half_closed_client_ends_its_request_once_the_rest_of_the_body_is_read() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let (_proxy, client, mut peer) = upload(&server, "");
+    let (mut proxy, client, mut peer) = upload(&server, "");
     client.shutdown(Shutdown::Write).unwrap();
-    // All but what the two buffers of a request hold has been passed on by then. The server has less: what is
-    // held back for more to follow is lost with the reset which ends the connection, and how much that is depends
-    // on when the kernel sent its segments, in the reference too.
     let got = received(&mut peer);
+    // All but a buffer at most has been read from the client by then, head included.
+    let read = read_from_client(&mut proxy);
+    assert!((BODY - 16_384..BODY + 100).contains(&read), "{read}");
+    // The server has less than was passed on: what is held back for more to follow is lost with the reset
+    // which ends the connection, and how much that is depends on when the kernel sent its segments, in the
+    // reference too.
     assert!((BODY / 4..BODY - 16_384).contains(&got), "{got}");
 }
 
