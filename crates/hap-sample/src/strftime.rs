@@ -94,18 +94,19 @@ impl Out {
     }
 
     fn text(&mut self, text: &[u8], spec: &Spec) -> Option<()> {
-        let text = if spec.upper {
-            text.to_ascii_uppercase()
-        } else if spec.swap {
-            text.to_ascii_lowercase()
-        } else {
-            text.to_vec()
-        };
+        let from = self.bytes.len();
         self.put(
-            &text,
+            text,
             spec.width,
             spec.pad.filter(|&p| p == b'0').unwrap_or(b' '),
-        )
+        )?;
+        let written = &mut self.bytes[from..];
+        if spec.upper {
+            written.make_ascii_uppercase();
+        } else if spec.swap {
+            written.make_ascii_lowercase();
+        }
+        Some(())
     }
 
     /// A number of at least `digits` digits.
@@ -113,25 +114,39 @@ impl Out {
         let pad = spec.pad.unwrap_or(default_pad);
         let digits = digits.max(spec.width);
         let negative = value < 0;
-        let magnitude = value.unsigned_abs().to_string();
-        if pad == b'-' {
-            let text = format!("{}{}", if negative { "-" } else { "" }, magnitude);
-            return self.put(text.as_bytes(), spec.width, b' ');
+        let mut room = [0; 20];
+        let mut at = room.len();
+        let mut rest = value.unsigned_abs();
+        loop {
+            at -= 1;
+            room[at] = b'0' + (rest % 10) as u8;
+            rest /= 10;
+            if rest == 0 {
+                break;
+            }
         }
-        let sign = usize::from(negative);
-        let fill = digits.saturating_sub(magnitude.len() + sign);
-        let mut text = Vec::new();
-        if pad == b' ' || pad == b'_' {
-            text.resize(fill, b' ');
+        let magnitude = &room[at..];
+        let sign: &[u8] = if negative { b"-" } else { b"" };
+        let length = magnitude.len() + sign.len();
+        // Without padding the field's width is filled as for a text.
+        let (fill, before) = match pad {
+            b'-' => (spec.width.saturating_sub(length), Some(b' ')),
+            b'0' => (digits.saturating_sub(length), None),
+            b' ' | b'_' => (digits.saturating_sub(length), Some(b' ')),
+            _ => (0, None),
+        };
+        if self.bytes.len() + fill + length >= self.limit {
+            return None;
         }
-        if negative {
-            text.push(b'-');
+        if let Some(space) = before {
+            self.bytes.resize(self.bytes.len() + fill, space);
         }
+        self.bytes.extend_from_slice(sign);
         if pad == b'0' {
-            text.resize(text.len() + fill, b'0');
+            self.bytes.resize(self.bytes.len() + fill, b'0');
         }
-        text.extend_from_slice(magnitude.as_bytes());
-        self.put(&text, 0, b' ')
+        self.bytes.extend_from_slice(magnitude);
+        Some(())
     }
 }
 
@@ -262,7 +277,8 @@ fn format_into(out: &mut Out, format: &[u8], time: &LocalTime) -> Option<()> {
 pub fn strftime(format: &[u8], time: &LocalTime, size: usize) -> Vec<u8> {
     let format = format.split(|&c| c == 0).next().unwrap_or_default();
     let mut out = Out {
-        bytes: Vec::new(),
+        // What a date takes, at once.
+        bytes: Vec::with_capacity(size.min(48)),
         limit: size,
     };
     match format_into(&mut out, format, time) {
