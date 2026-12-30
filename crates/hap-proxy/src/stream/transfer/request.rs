@@ -444,9 +444,7 @@ async fn forward_body(
                     None => None,
                 };
                 // What has gone out makes room: the filters are asked again.
-                let again = filtered.is_some_and(|f| {
-                    f.moved(Direction::Request) && !f.sent_end(Direction::Request)
-                });
+                let again = filtered.is_some_and(|f| f.again(Direction::Request));
                 let body = given.as_mut().unwrap_or(&mut message);
                 // Whether these bytes came after the response was through. What
                 // came with the head goes out with it in the reference.
