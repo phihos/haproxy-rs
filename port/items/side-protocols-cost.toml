@@ -1,5 +1,5 @@
 title = "Peers, resolvers, cache and SPOE at size, against C: CPU, memory, how long a thread is held"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["large-tables-cli", "large-config"]
 touches = ["crates/hap-proxy/src/peers/", "crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/spop/", "crates/hap-cache/", "crates/hap-stick/", "crates/hap-proxy/src/services/"]
