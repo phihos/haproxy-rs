@@ -35,11 +35,27 @@ pub fn encode_url(data: &[u8]) -> Vec<u8> {
     encode_with(URL, data, false)
 }
 
-fn value(table: &[u8; 64], c: u8, pad: bool) -> Option<u8> {
+/// The value of each byte in an alphabet, [`NONE`] for those not in it.
+const fn reverse(table: &[u8; 64]) -> [u8; 256] {
+    let mut values = [NONE; 256];
+    let mut i = 0;
+    while i < 64 {
+        values[table[i] as usize] = i as u8;
+        i += 1;
+    }
+    values
+}
+
+const NONE: u8 = 255;
+static STANDARD_VALUES: [u8; 256] = reverse(STANDARD);
+static URL_VALUES: [u8; 256] = reverse(URL);
+
+fn value(table: &[u8; 256], c: u8, pad: bool) -> Option<u8> {
     if c == b'=' && pad {
         return Some(PAD);
     }
-    table.iter().position(|&t| t == c).map(|p| p as u8)
+    let found = table[usize::from(c)];
+    (found != NONE).then_some(found)
 }
 
 fn push_group(out: &mut Vec<u8>, t: [u8; 4], len: usize) {
@@ -62,7 +78,7 @@ pub fn decode(text: &[u8]) -> Result<Vec<u8>, DecodeError> {
         let mut t = [0; 4];
         let mut pads = 0;
         for (i, &c) in group.iter().enumerate() {
-            let v = value(STANDARD, c, true).ok_or(DecodeError)?;
+            let v = value(&STANDARD_VALUES, c, true).ok_or(DecodeError)?;
             // Padding goes on to the end and does not start the group.
             if pads > 0 && (v != PAD || i < 2) {
                 return Err(DecodeError);
@@ -93,7 +109,7 @@ pub fn decode_url(text: &[u8]) -> Result<Vec<u8>, DecodeError> {
             // C: its reverse table also reads '=' as 63.
             *slot = match c {
                 b'=' => 63,
-                _ => value(URL, c, false).ok_or(DecodeError)?,
+                _ => value(&URL_VALUES, c, false).ok_or(DecodeError)?,
             };
         }
         push_group(&mut out, t, 3);
@@ -110,7 +126,7 @@ pub fn encode_30bits(value: u32) -> [u8; 5] {
 /// `b64tos30()`.
 pub fn decode_30bits(text: &[u8]) -> Option<u32> {
     text.get(..5)?.iter().try_fold(0, |v, &c| {
-        Some((v << 6) | u32::from(value(STANDARD, c, false)?))
+        Some((v << 6) | u32::from(value(&STANDARD_VALUES, c, false)?))
     })
 }
 

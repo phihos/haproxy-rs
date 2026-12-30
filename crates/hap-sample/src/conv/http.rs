@@ -269,14 +269,16 @@ fn check_url_enc(args: &mut Vec<Arg>, _: &mut ParseEnv) -> Result<(), Vec<u8>> {
 fn url_enc(_: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let size = ctx.bufsize();
     let input = smp.data.bytes();
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(input.len().min(size));
     // C: encode_chunk stops at the end of the input, and fails if the output
     // does not fit.
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for &c in input {
-        if c.is_ascii_alphanumeric() || b"-._~".contains(&c) {
+        if c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_' | b'~') {
             out.push(c);
         } else {
-            out.extend_from_slice(format!("%{c:02X}").as_bytes());
+            let digit = |d: u8| HEX[usize::from(d & 15)];
+            out.extend_from_slice(&[b'%', digit(c >> 4), digit(c)]);
         }
         if out.len() >= size {
             return false;
