@@ -128,7 +128,12 @@ fn abandon<'a, C: Client>(stream: &'a mut Stream<'_>, client: &'a mut C) -> Rare
 /// received.
 pub(in crate::stream) async fn count_arrived<C: Client>(stream: &mut Stream<'_>, client: &mut C) {
     let shared = stream.shared.clone();
-    stream.record.bytes_in += arrived(&mut client.split().0, &shared).await;
+    let (mut request, _) = client.split();
+    // Attempts which fail come by here with all of a request most have none
+    // of left: only the others pay for reading it, on the heap.
+    if !request.complete() {
+        stream.record.bytes_in += rarely(arrived(&mut request, &shared)).await;
+    }
 }
 
 /// What a request is carried by.
@@ -602,7 +607,7 @@ fn new_connection<'a, C: Client>(
                 stream.end(b"SC");
                 return Connected::Ended(answer(stream, client, Local::Error(503)).await);
             }
-            return opened_stream(stream, client, handle).await;
+            return rarely(opened_stream(stream, client, handle)).await;
         }
         let Some(mut lease) = single else {
             stream.end(b"SC");
@@ -627,7 +632,8 @@ fn new_connection<'a, C: Client>(
         // With early data the multiplexer is there before the handshake.
         let negotiated = tls_on && ssl.negotiates() && agreed.is_none();
         list(stream, &connection, negotiated);
-        opened_stream(stream, client, handle).await
+        // Once for each connection to the server, whose box it is small beside.
+        rarely(opened_stream(stream, client, handle)).await
     }
 }
 
