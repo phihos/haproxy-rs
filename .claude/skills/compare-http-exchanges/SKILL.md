@@ -569,7 +569,8 @@ says which functions and which callers the instructions are (`sum`). What it has
   returned. Between two `epoll_wait` it then reads as a line like `RRRrrsssccc` (recv from server, client; send to
   server, client). Count the sends to one side in a row: `origin woken` follows that, not the length of the turn. The
   reference sends all to servers first and then all to clients (a request's stream is a hop nearer the run queue than a
-  response's). Runtime settings (`event_interval`, events per poll) are tried with an environment variable in one quick
+  response's). A longer turn alone (61 to 280 and more tasks between two polls) changed neither `origin woken` nor the
+  CPU. Runtime settings (`event_interval`, events per poll) are tried with an environment variable in one quick
   build and a wrapper script named `haproxy` per value.
 - That is what `stream/turns.rs` does since: a task goes to the back of the run queue (`wake_by_ref`, not
   `yield_now`, which polls the driver first) ahead of a head, where another connection's task was polled since its own
