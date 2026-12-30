@@ -15,10 +15,9 @@ resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
 HERE = os.path.dirname(os.path.abspath(__file__))
 STALL = os.path.join(HERE, "../compare-http-exchanges/scripts/stall.py")
 ENTRIES = int(os.environ.get("ENTRIES", 1_000_000))
-ALL = ("server_id,gpt0,gpc0,gpc0_rate(10s),gpc1,gpc1_rate(10s),conn_cnt,conn_rate(10s),conn_cur,sess_cnt,"
-       "sess_rate(10s),http_req_cnt,http_req_rate(10s),http_err_cnt,http_err_rate(10s),http_fail_cnt,"
-       "http_fail_rate(10s),bytes_in_cnt,bytes_in_rate(10s),bytes_out_cnt,bytes_out_rate(10s),glitch_cnt,"
-       "glitch_rate(10s),gpc(4),gpt(3),gpc_rate(2,10s)")
+ALL = ("server_id,conn_cnt,conn_rate(10s),conn_cur,sess_cnt,sess_rate(10s),http_req_cnt,http_req_rate(10s),"
+       "http_err_cnt,http_err_rate(10s),http_fail_cnt,http_fail_rate(10s),bytes_in_cnt,bytes_in_rate(10s),"
+       "bytes_out_cnt,bytes_out_rate(10s),glitch_cnt,glitch_rate(10s),server_key,gpc(4),gpt(3),gpc_rate(2,10s)")
 
 
 def free_port():
@@ -145,7 +144,8 @@ def learn(nodes, n, want, limit=90):
 def fill(nodes, n, tables, count):
     begin, used = time.time(), nodes.cpu(n)
     for t in tables:
-        nodes.feed(n, [b"set table %s key key-%08d data.gpc0 %d data.conn_cnt 3\n" % (t.encode(), i, i % 1000)
+        one = b"data.gpc[0]" if os.environ.get("ARRAYS") else b"data.gpc0"
+        nodes.feed(n, [b"set table %s key key-%08d %s %d data.conn_cnt 3\n" % (t.encode(), i, one, i % 1000)
                        for i in range(count)])
     return time.time() - begin, nodes.cpu(n) - used
 
@@ -187,6 +187,7 @@ def teach(binary, tables=("t",), data="gpc0,conn_cnt,http_req_rate(10s)", count=
 
 
 def many(binary):
+    os.environ["ARRAYS"] = "1"
     teach(binary, [f"t{i}" for i in range(10)], ALL, ENTRIES // 10, True)
 
 

@@ -1148,6 +1148,10 @@ async fn messages(
                 break End::Expired;
             }
         }
+        // C: a session does one buffer each time the scheduler comes to it. A
+        // socket which takes and gives at once would hold the thread until
+        // tokio's budget is spent, over a hundred buffers.
+        yield_now().await;
     };
     place(section, &mut later);
     let message = match ending {
