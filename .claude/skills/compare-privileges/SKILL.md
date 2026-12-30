@@ -40,3 +40,15 @@ it a stripped copy named `haproxy`.
   earlier group has; with a `-dc` run of it use `timeout -s KILL`, since it then ignores SIGTERM too.
 - `-W` with thread groups: the master's socket pair has one listener in the worker (thread 1 of group 1), which counts in
   `maxsock` and so in the automatic `maxconn`.
+
+## Descriptors
+
+`descriptors.py HAPROXY` lists `/proc/<pid>/fd` after the start, `descriptor_limits.py HAPROXY` provokes the limits.
+
+- C holds one descriptor for each listener, whatever the number of threads, and three for each thread. Ours holds one per
+  thread more, the signal driver which tokio's `process` feature adds to each runtime, and a handful for the process: the
+  limit on descriptor *numbers* is raised by those (`startup.rs`, `max_fd`), the rlimit is not. So where the rlimit
+  cannot be had, ours serves that many connections fewer. A new descriptor per thread or per listener at the start needs
+  a reason.
+- The opportunistic chroot takes `/bin/sh` from an external check: `chroot /` in a case which runs one.
+
