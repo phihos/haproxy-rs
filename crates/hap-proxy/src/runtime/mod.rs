@@ -346,11 +346,16 @@ async fn busy_poll(shared: Arc<Shared>, index: usize) {
     }
 }
 
+/// The most tasks of one turn, whatever the tuning says.
+const LONGEST_TURN: u32 = 1000;
+
 /// How many tasks a thread runs before it asks for events again
 /// (`tune.runqueue-depth`, C: `RUNQUEUE_DEPTH`), and how many events it takes
 /// at once (`tune.maxpollevents`, C: `MAX_POLL_EVENTS`). The longer the turn,
 /// the more messages for one peer go out while it is still awake. A value of
-/// zero or less is the default, as in C.
+/// zero or less is the default, as in C. The turn has an end at 1000 tasks: one
+/// which queues itself again is run that often before a socket is looked at
+/// (C runs a task once a turn).
 fn turn_limits(depth: Option<NonZeroI32>, events: Option<NonZeroI32>) -> (u32, usize) {
     let set = |value: Option<NonZeroI32>| {
         value
@@ -358,7 +363,7 @@ fn turn_limits(depth: Option<NonZeroI32>, events: Option<NonZeroI32>) -> (u32, u
             .filter(|&n| n > 0)
     };
     (
-        set(depth).unwrap_or(280),
+        set(depth).map_or(280, |n| n.min(LONGEST_TURN)),
         set(events).map_or(200, |n| n as usize),
     )
 }
@@ -503,5 +508,6 @@ mod tests {
         assert_eq!(turn_limits(None, None), (280, 200));
         assert_eq!(turn_limits(n(-1), n(-7)), (280, 200));
         assert_eq!(turn_limits(n(1), n(3)), (1, 3));
+        assert_eq!(turn_limits(n(i32::MAX), n(1_000_000)), (1000, 1_000_000));
     }
 }
