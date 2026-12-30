@@ -116,10 +116,13 @@ pub(super) fn forward<C: Client>(
             let first = matches!(server, Server::H2(_)).then_some(message);
             (written, first)
         };
-        let written = match written {
+        // Read where it is: what is taken out into locals of its own has a place beside it in the future.
+        let mut written = written;
+        let written = match &mut written {
             Ok(written) => written,
             Err(head) => {
                 cold_path();
+                let head = std::mem::take(head);
                 // The server has what preceded the fault.
                 let timeout = stream.timeouts.server(&backend.timeouts);
                 return Some(
@@ -135,20 +138,11 @@ pub(super) fn forward<C: Client>(
                 );
             }
         };
-        let Written {
-            mut head,
-            method: sent_method,
-            generated_key,
-            upgrade_asked,
-            mut exchange,
-            server_name_at,
-            request_flags,
-        } = written;
         // Named anew for each attempt: a request sent again may go elsewhere.
-        if let Some(at) = server_name_at
+        if let Some(at) = written.server_name_at
             && let Some(line) = options::server_name_header(stream)
         {
-            head.splice(at..at, line);
+            written.head.splice(at..at, line);
         }
         let mut parser = Parser::response(
             response_options(
@@ -159,8 +153,8 @@ pub(super) fn forward<C: Client>(
                     .and_then(|at| backend.servers[at].settings.hardening.as_ref()),
                 &shared.global,
             ),
-            sent_method,
-            generated_key,
+            written.method,
+            written.generated_key,
         );
 
         let sent_before = stream.sent.res_out;
@@ -169,9 +163,9 @@ pub(super) fn forward<C: Client>(
             .then(|| shared.proxies[stream.backend].connections.retry_on);
         let attempts_left = stream.record.retries < stream.max_retries();
         let progress = Progress {
-            upgrade_asked,
-            request_flags: request_flags
-                | if server_name_at.is_some() {
+            upgrade_asked: written.upgrade_asked,
+            request_flags: written.request_flags
+                | if written.server_name_at.is_some() {
                     show_errors::stream_flags::HAVE_SRV_NAME
                 } else {
                     0
@@ -243,8 +237,8 @@ pub(super) fn forward<C: Client>(
                         Sink::H1 {
                             server: writer,
                             writer: request_writer,
-                            exchange: exchange.clone(),
-                            head,
+                            exchange: written.exchange.clone(),
+                            head: std::mem::take(&mut written.head),
                             splice: splice.as_ref(),
                         },
                         Source::H1 {
@@ -283,7 +277,7 @@ pub(super) fn forward<C: Client>(
                 &shared,
                 cell,
                 &mut source,
-                &mut exchange,
+                &mut written.exchange,
                 &mut client_response,
                 (&progress, facts),
             ));
@@ -325,7 +319,7 @@ pub(super) fn forward<C: Client>(
         }
         // A tunnel the server has agreed to takes the connection with it; after a
         // `CONNECT` it refused, the connection serves on.
-        let tunnelled = sent_method == Method::Connect
+        let tunnelled = written.method == Method::Connect
             && stream
                 .record
                 .server_status
@@ -336,7 +330,7 @@ pub(super) fn forward<C: Client>(
         let made_up = stream.status < 200
             && stream.status != 0
             && stream.record.server_status != Some(101)
-            && sent_method != Method::Connect;
+            && written.method != Method::Connect;
         if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() && !made_up {
             let end = match server {
                 Server::H1 {
@@ -375,7 +369,7 @@ pub(super) fn forward<C: Client>(
             if matches!(error, ResponseError::Status)
                 && {
                     server.take_what_is_read(&mut parser, stream.response.capacity());
-                    server.serves_again(&parser, exchange.want)
+                    server.serves_again(&parser, written.exchange.want)
                 }
                 && progress.request_done.get()
             {
@@ -463,7 +457,7 @@ pub(super) fn forward<C: Client>(
                     // with the response serves another request.
                     if !stream.abandoned[0]
                         && progress.request_done.get()
-                        && server.serves_again(&parser, exchange.want)
+                        && server.serves_again(&parser, written.exchange.want)
                         && !tunnelled
                         && !shared.leaves(stream.backend)
                     {
@@ -511,7 +505,7 @@ pub(super) fn forward<C: Client>(
                 let reusable = !matches!(upload, Some(Err(_)))
                     && !progress.request_cut.get()
                     && progress.request_done.get()
-                    && server.serves_again(&parser, exchange.want)
+                    && server.serves_again(&parser, written.exchange.want)
                     && !tunnelled
                     && !shared.leaves(stream.backend);
                 if reusable || matches!(server, Server::H2(_)) {
@@ -589,7 +583,7 @@ pub(super) fn forward<C: Client>(
                         | ResponseError::Rule(Intercept::Abort([b'-', b'-']))
                     );
                 if replaced
-                    && server.serves_again(&parser, exchange.want)
+                    && server.serves_again(&parser, written.exchange.want)
                     && progress.request_done.get()
                     && !tunnelled
                     && !shared.leaves(stream.backend)

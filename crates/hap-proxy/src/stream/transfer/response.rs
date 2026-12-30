@@ -38,7 +38,21 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::failure::retried_status;
+use super::request::max_rewrite;
 use super::{Progress, ResponseError, Stage, rest_of_chunk};
+
+// The sizes of the settings are asked for where they are used: a local would have its place in the
+// future of every response.
+
+/// `tune.bufsize`
+fn buffer_size(shared: &Shared) -> usize {
+    shared.global.tune.bufsize as usize
+}
+
+/// How much of a buffer a read fills which counts as full.
+fn filled(shared: &Shared) -> usize {
+    buffer_size(shared).saturating_sub(max_rewrite(shared))
+}
 
 /// Waits for what a filter of the response may be asked again for: the server's bytes or end, the request
 /// being through, or its time. True if the server's time has run out.
@@ -474,9 +488,6 @@ pub(super) fn receive_response<'r>(
         // Of the body of an HTTP/1 server (C: h1_fastfwd).
         let mux = Some(Mux::of_client(client));
         let mut forwarding = stream.forwarding(shared, Direction::Response, mux);
-        let size = shared.global.tune.bufsize as usize;
-        let filled = size.saturating_sub(shared.global.tune.max_rewrite.max(0) as usize);
-        let max_rewrite = shared.global.tune.max_rewrite.max(0) as usize;
         if !content.done() {
             stream.enter_response_scope();
             // The request goes out before the rules look at the server.
@@ -738,7 +749,7 @@ pub(super) fn receive_response<'r>(
                 && source.announced() == 0
                 && !source.is_done()
             {
-                source.top_up(size).await;
+                source.top_up(buffer_size(shared)).await;
                 let held = log::payload(&stream.response);
                 let room = (shared.payload_limit() + stream.response.grown())
                     .saturating_sub(stream.response.used());
@@ -865,7 +876,8 @@ pub(super) fn receive_response<'r>(
             {
                 content.refuse();
             }
-            let finished = closed || head_done && stream.response.free_data() <= max_rewrite;
+            let finished =
+                closed || head_done && stream.response.free_data() <= max_rewrite(shared);
             match content.look(stream, finished) {
                 Look::Go => {}
                 Look::Reject => {
@@ -1332,10 +1344,12 @@ pub(super) fn receive_response<'r>(
                     continue;
                 }
                 let wake = filters.wake(Direction::Response);
-                let limit = shared.message_capacity().saturating_sub(max_rewrite);
+                let limit = shared
+                    .message_capacity()
+                    .saturating_sub(max_rewrite(shared));
                 let reads = !closed
                     && !source.is_done()
-                    && stream.response.free_data() > max_rewrite
+                    && stream.response.free_data() > max_rewrite(shared)
                     && filters.held(Direction::Response) + 32 < limit;
                 let timeout = server_timeout.filter(|_| progress.server_waited_for());
                 progress.response_stuck.set(!reads && wake.is_none());
@@ -1384,8 +1398,9 @@ pub(super) fn receive_response<'r>(
                     Wake::After(millis) => Some(Instant::now() + Duration::from_millis(millis)),
                     Wake::Event | Wake::Sent => None,
                 };
-                let reads =
-                    !closed && !source.is_done() && stream.response.free_data() > max_rewrite;
+                let reads = !closed
+                    && !source.is_done()
+                    && stream.response.free_data() > max_rewrite(shared);
                 let due =
                     progress.server_due(server_timeout.filter(|_| progress.server_waited_for()));
                 if reads {
@@ -1437,7 +1452,7 @@ pub(super) fn receive_response<'r>(
                     && !flushes
                     // C keeps nothing free for rules in front of a body which it forwards.
                     && stream.response.free_data()
-                        > if rules.done && filters.is_none() { 0 } else { max_rewrite };
+                        > if rules.done && filters.is_none() { 0 } else { max_rewrite(shared) };
                 let due =
                     progress.server_due(server_timeout.filter(|_| progress.server_waited_for()));
                 source.read_at_most(usize::MAX);
@@ -1537,7 +1552,8 @@ pub(super) fn receive_response<'r>(
                         stream.record.bytes_out += n as u64;
                         stream.sent.res_out += n as u64;
                         stream.body_sizes[1] = source.body_len();
-                        lane.streamer.received(n, size, filled);
+                        lane.streamer
+                            .received(n, buffer_size(shared), filled(shared));
                         shared.states[stream.backend].back.lock().spliced[0] += n as u64;
                         shared.states[stream.backend].h1_back.received(n as u64);
                         let client_side = &shared.states[stream.session.frontend];
@@ -1609,7 +1625,8 @@ pub(super) fn receive_response<'r>(
                     {
                         forwarding.read(n, left);
                     }
-                    lane.streamer.received(n, size, filled);
+                    lane.streamer
+                        .received(n, buffer_size(shared), filled(shared));
                 }
                 None => {}
                 Some(Err(ReadError::TimedOut))
