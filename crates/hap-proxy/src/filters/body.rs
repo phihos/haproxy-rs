@@ -18,6 +18,9 @@ pub(crate) struct Body {
     /// The trailer section went out before all of it was passed on: the end of the message is then not
     /// told, as in C.
     pub unending: bool,
+    /// The bytes by which C has then written more than the filters had passed on: its count of what it has
+    /// yet to write wraps, and the filters see that much once more, with nothing behind it.
+    pub lost: usize,
 }
 
 fn size(block: &Block) -> usize {
@@ -26,7 +29,7 @@ fn size(block: &Block) -> usize {
 
 impl Body {
     pub fn len(&self) -> usize {
-        self.data.len() + self.trailers.iter().map(size).sum::<usize>()
+        self.data.len() + self.trailers.iter().map(size).sum::<usize>() + self.lost
     }
 
     pub fn push_data(&mut self, data: Vec<u8>) {
@@ -100,6 +103,11 @@ impl Body {
         waiting: usize,
         out: &mut Message,
     ) -> Result<usize, Full> {
+        if self.data.is_empty() && self.trailers.is_empty() {
+            let gone = upto.min(self.lost);
+            self.lost -= gone;
+            return Ok(gone);
+        }
         let mut gone = upto.min(self.data.len());
         if gone > 0 {
             let rest = self.data.split_off(gone);
@@ -139,7 +147,10 @@ impl Body {
             whole += 1;
         }
         let end = self.trailers[..whole].last();
-        self.unending = matches!(end, Some(Block::EndOfTrailers)) && gone > upto + waiting;
+        self.unending = matches!(end, Some(Block::EndOfTrailers)) && gone > upto;
+        if self.unending {
+            self.lost = gone - upto;
+        }
         for block in self.trailers.drain(..whole) {
             out.push(block)?;
         }
@@ -199,6 +210,10 @@ mod tests {
         let mut body = body();
         assert_eq!(body.forward(7, 0, &mut Message::new(100)), Ok(8));
         assert!(body.unending);
+        // What was written past what was passed is seen once more.
+        assert_eq!(body.len(), 1);
+        assert_eq!(body.forward(3, 0, &mut Message::new(100)), Ok(1));
+        assert_eq!(body.len(), 0);
         let mut body = self::body();
         assert_eq!(body.forward(8, 0, &mut Message::new(100)), Ok(8));
         assert!(!body.unending);

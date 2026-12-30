@@ -415,6 +415,8 @@ async fn forward_body(
     // Only the body of a multiplexed client is held back here. What the reference forwards past
     // its stream (C: h1_fastfwd) goes out as the head did, which is at once.
     let corks = progress.body_follows_head;
+    // When the write went which lost the request's end.
+    let mut lost = None;
     loop {
         if std::mem::take(&mut due) {
             let more = match filtered {
@@ -553,6 +555,9 @@ async fn forward_body(
                 yield_now().await;
             }
         }
+        if lost.is_none() && filtered.is_some_and(|f| f.unending(Direction::Request)) {
+            lost = Some(crate::clock::now());
+        }
         let complete = client.complete();
         if complete && filtered.is_none_or(|f| f.sent_end(Direction::Request)) {
             break;
@@ -681,15 +686,17 @@ async fn forward_body(
                 }
             };
             // With the response through, `timeout server` ends a request whose end is not told.
-            let stalls = progress.response_done.get()
-                && filtered.is_some_and(|f| f.unending(Direction::Request));
-            let limit = progress.server_timeout.get().filter(|_| stalls);
+            let stalls = progress.response_done.get() && lost.is_some();
+            let due = lost
+                .zip(progress.server_timeout.get())
+                .filter(|_| stalls)
+                .map(|(lost, limit)| lost + limit);
             tokio::select! {
                 biased;
                 () = turn => Ok(()),
                 () = async {
-                    match limit {
-                        Some(limit) => sleep_until(crate::clock::now() + limit).await,
+                    match due {
+                        Some(due) => sleep_until(due).await,
                         None => std::future::pending().await,
                     }
                 } => return Err(UploadError::ServerStalled),

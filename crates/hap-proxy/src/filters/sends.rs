@@ -29,6 +29,11 @@ impl Sends {
         (self.count, self.spare, self.asked) = (0, false, false);
     }
 
+    /// Whether the wake is one which the stream has asked for.
+    pub fn asked(&self) -> bool {
+        self.asked
+    }
+
     /// Whether something waits for the next wake.
     pub fn holds(&self) -> bool {
         self.left.is_some()

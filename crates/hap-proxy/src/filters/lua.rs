@@ -121,6 +121,7 @@ struct View<'a> {
     headers: usize,
     body: Option<&'a mut Body>,
     closed: bool,
+    shut: bool,
 }
 
 /// What a callback left, besides its return value.
@@ -157,6 +158,7 @@ impl Script {
             headers: view.headers,
             body: view.body,
             closed: view.closed,
+            shut: view.shut,
         };
         let ran = self.shared.lua.call_filter(
             self.state,
@@ -214,6 +216,7 @@ impl Script {
             headers: 0,
             body: None,
             closed: false,
+            shut: false,
         };
         let Some(ran) = self.call(callback, direction, target, view)? else {
             return Ok(Step::Done);
@@ -290,6 +293,7 @@ impl Filter for Script {
             headers: cx.headers,
             body: Some(body),
             closed: cx.closed,
+            shut: cx.shut,
         };
         let ran = self.call(Callback::HttpPayload, direction, target, view)?;
         if let Some(ran) = &ran {
@@ -324,6 +328,7 @@ impl Filter for Script {
             headers: 0,
             body: None,
             closed: ended,
+            shut: false,
         };
         let ran = self.call(Callback::TcpPayload, direction, target, view)?;
         if let Some(ran) = &ran {

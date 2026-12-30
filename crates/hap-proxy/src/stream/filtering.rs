@@ -359,6 +359,7 @@ pub(crate) async fn end(stream: &mut Stream<'_>) {
     let Some(filters) = stream.filters.clone() else {
         return;
     };
+    filters.last_look(stream);
     for direction in [Direction::Request, Direction::Response] {
         while let Ok(Step::Wait) = filters.end_analyze(direction, stream) {
             let Some(at) = filters.wake(direction) else {

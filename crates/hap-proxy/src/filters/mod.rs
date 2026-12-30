@@ -170,6 +170,8 @@ pub(crate) struct Cx<'a> {
     pub headers: usize,
     /// No more will come from where the message comes from.
     pub closed: bool,
+    /// Where the message goes to takes nothing any more.
+    pub shut: bool,
 }
 
 /// What happens to a stream that only an observer of filters is told (`trace`).

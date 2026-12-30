@@ -120,6 +120,8 @@ pub(crate) struct Chain {
     /// A `trace` filter is among them, which is to be told of the analysers.
     traced: Cell<bool>,
     looked_again: Cell<bool>,
+    /// The server's side is shut, as the filters are asked a last time.
+    shut: Cell<bool>,
     /// A fault of the look which C has after it has written the request's head (see [`Chain::fail_later`]).
     failed_later: Cell<Option<Failed>>,
     info: Rc<StreamInfo>,
@@ -216,6 +218,7 @@ impl Chain {
             scripted: Cell::new(false),
             traced: Cell::new(false),
             looked_again: Cell::new(false),
+            shut: Cell::new(false),
             failed_later: Cell::new(None),
             info: Rc::new(info),
             response_analysers: std::cell::Cell::new(0),
@@ -766,7 +769,9 @@ impl Chain {
         let (now, writes) = flow.sends.pace(given, last, idle);
         flow.moved = writes || unwritten;
         // What waits has not met the multiplexer, and the end may pass with it.
-        flow.body.unending &= !flow.sends.holds();
+        if flow.sends.holds() {
+            (flow.body.unending, flow.body.lost) = (false, 0);
+        }
         now
     }
 
@@ -785,6 +790,28 @@ impl Chain {
     /// Whether the end of the message of `direction` is not told (see [`Body::unending`]).
     pub fn unending(&self, direction: Direction) -> bool {
         self.state.borrow().flows[side(direction)].body.unending
+    }
+
+    /// Whether the request's end can no longer be told: the writing of it has emptied C's buffer before
+    /// the filters had passed all of it on (see [`Body::unending`]).
+    pub fn end_lost(&self) -> bool {
+        let flow = &self.state.borrow().flows[0];
+        flow.body.unending && !flow.closed
+    }
+
+    /// The last look which C has at a request whose end is lost: what ends the stream has shut the
+    /// server's side, so nothing can be passed on any more.
+    pub fn last_look(&self, target: &mut dyn Target) {
+        if self.end_lost() {
+            self.shut.set(true);
+            // It ends the stream whatever the filters say.
+            let _ = self.payload(
+                Direction::Request,
+                &mut Message::new(0),
+                Some(target),
+                false,
+            );
+        }
     }
 
     /// Whether the end of the message has gone through.
@@ -808,9 +835,21 @@ impl Chain {
         &self,
         direction: Direction,
         message: &mut Message,
-        mut target: Option<&mut dyn Target>,
+        mut target: Option<&mut (dyn Target + '_)>,
         closed: bool,
     ) -> Result<Option<Message>, Failed> {
+        // A request whose end is lost keeps its analyser, which C runs in each wake that the stream has
+        // asked for itself, in front of the response's.
+        if direction == Direction::Response
+            && self.end_lost()
+            && self.state.borrow().flows[1].sends.asked()
+        {
+            let target = match &mut target {
+                Some(target) => Some(&mut **target),
+                None => None,
+            };
+            self.payload(Direction::Request, &mut Message::new(0), target, false)?;
+        }
         let list = self.data_filters(direction);
         let side = side(direction);
         let held = self.state.borrow().flows[side].body.len();
@@ -890,7 +929,7 @@ impl Chain {
                 len: upto - from,
             };
             let before = body.len();
-            body.ended = ends && !held_end;
+            body.ended = ends && !held_end && !body.unending;
             let result = filter.borrow_mut().payload(
                 direction,
                 &mut body,
@@ -902,6 +941,7 @@ impl Chain {
                     },
                     headers,
                     closed,
+                    shut: self.shut.get(),
                 },
             );
             match result {

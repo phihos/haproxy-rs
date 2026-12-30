@@ -46,6 +46,8 @@ pub(crate) struct FilterView<'a> {
     pub body: Option<&'a mut Body>,
     /// Nothing more comes from where the message comes from.
     pub closed: bool,
+    /// Where the message goes to takes nothing any more.
+    pub shut: bool,
 }
 
 impl FilterView<'_> {
@@ -453,7 +455,7 @@ impl Txn for StreamHost<'_> {
             closed: view.closed,
             may_recv,
             full: room == 0,
-            output_closed: false,
+            output_closed: view.shut,
             room,
         }
     }
