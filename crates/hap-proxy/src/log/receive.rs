@@ -24,7 +24,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 use super::trash::{self, Received};
 use super::{Clock, Metadata, Source, Target, syslog};
 use crate::Owner;
-use crate::runtime::Shared;
+use crate::runtime::{Shared, discard_arrived};
 use crate::server::millis;
 use crate::stream::registry::{Entry, Internal, Listing, Role};
 
@@ -461,12 +461,7 @@ impl Drop for Stream<'_> {
 /// first, so that the client sees an end rather than a reset.
 async fn refuse(mut transport: Transport, chunk: &mut [u8]) {
     let _ = transport.shutdown_write();
-    for _ in 0..4 {
-        let more = timeout(Duration::ZERO, transport.read(chunk)).await;
-        if !matches!(more, Ok(Ok(1..))) {
-            return;
-        }
-    }
+    discard_arrived(&mut transport, chunk, 4);
 }
 
 /// The NetScaler and PROXY protocol headers and the TLS handshake the line
