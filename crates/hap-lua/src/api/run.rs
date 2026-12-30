@@ -83,6 +83,9 @@ struct Kept {
     /// The coroutine of a filter's callbacks in this direction, which C makes once and runs one
     /// callback after the other on.
     coroutine: Option<(ThreadRef, Ref)>,
+    /// That of the fetches and converters, which C runs on the stream's
+    /// coroutine too: one for all the calls of a stream.
+    keyword: Option<(ThreadRef, Ref)>,
 }
 
 impl StreamContext {
@@ -93,7 +96,7 @@ impl StreamContext {
             || self
                 .kept
                 .as_ref()
-                .is_some_and(|kept| kept.coroutine.is_some())
+                .is_some_and(|kept| kept.coroutine.is_some() || kept.keyword.is_some())
     }
 }
 
@@ -491,6 +494,29 @@ impl State {
         lock(&self.data).services.iter().any(|s| s.name == name)
     }
 
+    /// A coroutine about to run `function`: `kept`, one which an earlier call
+    /// has ended, or a new one.
+    fn thread_for(
+        &mut self,
+        function: Value,
+        kept: Option<(ThreadRef, Ref)>,
+    ) -> Result<(ThreadRef, Ref), Outcome> {
+        let out_of_memory = |_| Outcome::OutOfMemory;
+        match kept {
+            Some((thread, anchor)) if self.lua.rearm_thread(thread, function) => {
+                Ok((thread, anchor))
+            }
+            kept => {
+                if let Some((_, anchor)) = kept {
+                    self.lua.release(anchor);
+                }
+                let thread = self.lua.create_thread(function).map_err(out_of_memory)?;
+                let anchor = self.lua.create_ref(Value::Thread(thread));
+                Ok((thread, anchor.map_err(out_of_memory)?))
+            }
+        }
+    }
+
     /// Runs `function`, a callback of a filter, which cannot wait, to its end.
     pub(super) fn run_callback(
         &mut self,
@@ -500,18 +526,8 @@ impl State {
         host: &mut dyn Host,
         keep: bool,
     ) -> Result<Ran, Outcome> {
-        let out_of_memory = |_| Outcome::OutOfMemory;
-        let (thread, anchor) = match context.kept.as_mut().and_then(|kept| kept.coroutine.take()) {
-            Some((thread, anchor)) if self.lua.rearm_thread(thread, function) => (thread, anchor),
-            kept => {
-                if let Some((_, anchor)) = kept {
-                    self.lua.release(anchor);
-                }
-                let thread = self.lua.create_thread(function).map_err(out_of_memory)?;
-                let anchor = self.lua.create_ref(Value::Thread(thread));
-                (thread, anchor.map_err(out_of_memory)?)
-            }
-        };
+        let kept = context.kept.as_mut().and_then(|kept| kept.coroutine.take());
+        let (thread, anchor) = self.thread_for(function, kept)?;
         let mut coroutine = Coroutine {
             thread,
             anchor,
@@ -780,12 +796,8 @@ impl State {
     ) -> Option<Result<Option<Data>, Outcome>> {
         let function = self.keyword(kind, name)?;
         Some(self.with_memory(|state| {
-            let out_of_memory = |_| Outcome::OutOfMemory;
-            let thread = state.lua.create_thread(function).map_err(out_of_memory)?;
-            let anchor = state
-                .lua
-                .create_ref(Value::Thread(thread))
-                .map_err(out_of_memory)?;
+            let kept = context.kept.as_mut().and_then(|kept| kept.keyword.take());
+            let (thread, anchor) = state.thread_for(function, kept)?;
             let mut coroutine = Coroutine {
                 thread,
                 anchor,
@@ -826,7 +838,9 @@ impl State {
                 },
                 Err(_) => Err(Outcome::OutOfMemory),
             };
-            state.lua.release(coroutine.anchor);
+            // One which has not ended goes at the next call.
+            context.kept.get_or_insert_default().keyword =
+                Some((coroutine.thread, coroutine.anchor));
             result
         }))
     }
@@ -874,8 +888,10 @@ impl State {
             return;
         }
         self.with_memory(|state| {
-            if let Some((_, anchor)) = context.kept.and_then(|kept| kept.coroutine) {
-                state.lua.release(anchor);
+            if let Some(kept) = context.kept {
+                for (_, anchor) in [kept.coroutine, kept.keyword].into_iter().flatten() {
+                    state.lua.release(anchor);
+                }
             }
             if let Some(private) = context.private {
                 state.lua.release(private);
