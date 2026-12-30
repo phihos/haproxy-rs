@@ -173,10 +173,10 @@ impl Later {
     pub fn place(self) {
         let bucket = self.table.buckets[usize::from(self.entry.bucket)].read();
         // The lock keeps it in the table while it is placed.
-        let found = bucket.keys.get(&self.entry.key[..]);
-        if found.is_some_and(|found| Arc::ptr_eq(&found.0, &self.entry)) {
+        if !self.entry.gone.load(Ordering::Relaxed) {
             self.table.updated_there(&self.entry);
         }
+        drop(bucket);
     }
 }
 

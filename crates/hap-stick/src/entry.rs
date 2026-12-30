@@ -1,7 +1,7 @@
 //! One entry and the handle that holds it.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use hap_core::freq::tick;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -28,6 +28,8 @@ pub(crate) struct Entry {
     /// [`crate::sync`]. Changed under the lock of the updates.
     pub(crate) update: AtomicU32,
     pub(crate) update_state: AtomicU8,
+    /// It is in its table no more.
+    pub(crate) gone: AtomicBool,
 }
 
 /// Holds an entry of a table: it is neither evicted nor expired while this
