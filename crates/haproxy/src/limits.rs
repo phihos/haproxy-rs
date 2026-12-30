@@ -357,14 +357,15 @@ pub fn compute(
     })
 }
 
-/// `apply_nofile_limit()`. `program` is the name messages start with.
+/// `apply_nofile_limit()`. `program` is the name messages start with. Returns
+/// what `ulimit-n` is afterwards: the limit which was got, if not the wanted one.
 pub fn apply_descriptors(
     input: &Input,
     limits: &Limits,
     fds: &mut dyn Descriptors,
     program: &str,
     diag: &mut Diagnostics,
-) -> Option<()> {
+) -> Option<i64> {
     let wanted = match input.ulimit_n {
         0 => limits.maxsock,
         n => i64::from(n),
@@ -374,12 +375,12 @@ pub fn apply_descriptors(
         n => Some(i64::from(n) as u64),
     };
     if wanted == 0 {
-        return Some(());
+        return Some(0);
     }
     let soft = wanted as u64;
     let too_high = hard_cap.is_some_and(|cap| soft > cap);
     if !too_high && raise(fds, soft, input.boot.1.max(soft)).is_ok() {
-        return Some(());
+        return Some(wanted);
     }
     let cap = |n: u64| hard_cap.map_or(n, |cap| n.min(cap));
     let (current, hard) = fds.get().unwrap_or((soft, soft));
@@ -413,7 +414,7 @@ pub fn apply_descriptors(
         wanted as i32, current as i32
     ));
     diag.warning(message(current));
-    Some(())
+    Some(i64::from(current as i32))
 }
 
 /// `check_nofile_lim_and_prealloc_fd()`, without the preallocation, which the

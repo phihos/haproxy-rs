@@ -233,9 +233,10 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     };
     process::die_on_broken_pipe(false);
-    if limits::apply_descriptors(&input, &limits, &mut OpenFiles, program, diag).is_none() {
+    let Some(ulimit_n) = limits::apply_descriptors(&input, &limits, &mut OpenFiles, program, diag)
+    else {
         return 1;
-    }
+    };
     if input.memory != 0 && process::limit_memory(input.memory).is_err() {
         let message = format!(
             "[{program}.main()] Cannot fix MEM limit to {} megs.",
@@ -315,11 +316,6 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
     let on_thread = restrict.clone();
     let after = restrict.clone();
     let restrict_first = restrict.clone();
-    // What the descriptor limit is to be set to; C has not set it yet when `register_init` runs.
-    let ulimit_n = match input.ulimit_n {
-        0 => limits.maxsock,
-        n => i64::from(n),
-    };
     // `register_init` is told of what has been warned of so far, and of no descriptor limit but a
     // configured one.
     let warned = diag.warnings();

@@ -8,6 +8,7 @@ mod spread;
 
 use hap_config::global::ListenerQueue;
 use hap_config::proxy::options::Flags;
+use hap_core::addr::Address;
 use std::future::{Future, poll_fn};
 use std::os::fd::AsRawFd as _;
 use std::pin::{Pin, pin};
@@ -27,6 +28,7 @@ use tokio::task::{spawn_local, yield_now};
 use crate::watchdog::{watched, watched_in_place};
 use tokio::time::{Instant, sleep};
 
+use crate::log;
 use crate::runtime::counters::{LIMITED_BY_RATE, LIMITED_BY_ROOM};
 use crate::runtime::hard_stopped;
 use crate::runtime::{Shared, State, Status, ThreadInfo};
@@ -678,6 +680,7 @@ pub async fn run(
             // The master is gone: C's worker ends at once.
             Taken::Failed(AcceptError::Closed) if unstoppable => std::process::exit(1),
             Taken::Failed(error) => {
+                say_of_failure(&shared, &socket, error);
                 match error.action() {
                     AcceptAction::Retry => {}
                     AcceptAction::Yield => yield_now().await,
@@ -709,6 +712,34 @@ pub async fn run(
             burst = 0;
             yield_now().await;
         }
+    }
+}
+
+/// `send_log(p, LOG_EMERG, ..)` of `sock_accept_conn()` and of the one of
+/// `sockpair@`, which names `maxsock` where that one names `actconn`. The
+/// frontends of `global` and of `peers` sections have no `log` lines.
+fn say_of_failure(shared: &Shared, socket: &Socket, error: AcceptError) {
+    let maxsock = i32::try_from(shared.process.max_sockets).unwrap_or(i32::MAX);
+    let held = match shared.listeners[socket.at].endpoint.address {
+        Address::Sockpair(_) => maxsock.unsigned_abs(),
+        _ => shared.connections.load(Ordering::Relaxed),
+    };
+    let say = |name: &[u8]| {
+        let name = String::from_utf8_lossy(name);
+        error.log_message(&name, held, maxsock)
+    };
+    match socket.owner {
+        Owner::Frontend { proxy, .. } => {
+            if let Some(line) = say(&shared.proxies[proxy].name) {
+                log::proxy_line(shared, proxy, log::EMERG, line.as_bytes());
+            }
+        }
+        Owner::Forward { section, .. } => {
+            if let Some(line) = say(&shared.logs.forward_sections[section].proxy.name) {
+                log::forward_line(shared, section, log::EMERG, line.as_bytes());
+            }
+        }
+        Owner::Cli { .. } | Owner::Peers { .. } => {}
     }
 }
 
