@@ -1,6 +1,7 @@
 //! `show table`, `set table` and `clear table`.
 //! C: stick_table.c: cli_parse_table_req(), cli_io_handler_table()
 
+use std::io::Write as _;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use hap_sample::{Data, SmpType};
 use hap_stick::{DataType, EntryRef, KeyType, Kind, Table, Values};
 use parking_lot::RwLockReadGuard;
 
-use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
+use super::command::{Answer, Args, Client, Command, Dump, Reply, decimal, error, signed};
 use crate::peers::Sharding;
 use crate::runtime::Shared;
 use crate::runtime::counters::Clock;
@@ -498,14 +499,22 @@ struct Chunk {
 impl Chunk {
     fn new(size: usize) -> Chunk {
         Chunk {
-            text: Vec::new(),
+            // What a line commonly takes.
+            text: Vec::with_capacity(size.min(160)),
             size,
         }
     }
 
     fn append(&mut self, piece: &[u8]) {
-        if piece.len() < self.size.saturating_sub(self.text.len()) {
-            self.text.extend_from_slice(piece);
+        self.add(|text| text.extend_from_slice(piece));
+    }
+
+    /// Adds what `write` puts at the end, or nothing.
+    fn add(&mut self, write: impl FnOnce(&mut Vec<u8>)) {
+        let start = self.text.len();
+        write(&mut self.text);
+        if self.text.len() >= self.size {
+            self.text.truncate(start);
         }
     }
 
@@ -578,7 +587,10 @@ fn line(entry: &EntryRef, sharding: Sharding, size: usize, now: u32) -> Vec<u8> 
     let table = entry.table();
     let key = entry.key();
     let mut chunk = Chunk::new(size);
-    chunk.append(format!("{:#x}:", entry.address()).as_bytes());
+    // Writing to a `Vec` does not fail.
+    chunk.add(|text| {
+        let _ = write!(text, "{:#x}:", entry.address());
+    });
     let key_type = table.settings().key_type;
     let shown = match key_type {
         KeyType::Ip => <[u8; 4]>::try_from(key)
@@ -605,13 +617,15 @@ fn line(entry: &EntryRef, sharding: Sharding, size: usize, now: u32) -> Vec<u8> 
             }
         }
     }
-    let used = format!(
-        " use={} exp={} shard={}",
-        entry.holders() as i32 - 1,
-        entry.remaining(now),
-        sharding.of(key)
-    );
-    chunk.append(used.as_bytes());
+    chunk.add(|text| {
+        let _ = write!(
+            text,
+            " use={} exp={} shard={}",
+            entry.holders() as i32 - 1,
+            entry.remaining(now),
+            sharding.of(key)
+        );
+    });
     for data in DataType::ALL {
         if !table.stores(data) {
             continue;
@@ -624,28 +638,35 @@ fn line(entry: &EntryRef, sharding: Sharding, size: usize, now: u32) -> Vec<u8> 
             1
         };
         for index in 0..elements {
-            let mut label = if data.is_array() {
-                // `gpc3_rate`: the number goes before the first `_`.
-                let (start, end) = name.split_at(name.find('_').unwrap_or(name.len()));
-                format!(" {start}{index}{end}")
-            } else {
-                format!(" {name}")
-            };
-            if rate {
-                label.push_str(&format!("({})", table.period(data)));
-            }
-            label.push('=');
-            chunk.append(label.as_bytes());
+            chunk.add(|text| {
+                text.push(b' ');
+                if data.is_array() {
+                    // `gpc3_rate`: the number goes before the first `_`.
+                    let (start, end) = name.split_at(name.find('_').unwrap_or(name.len()));
+                    text.extend_from_slice(start.as_bytes());
+                    decimal(text, index as u64);
+                    text.extend_from_slice(end.as_bytes());
+                } else {
+                    text.extend_from_slice(name.as_bytes());
+                }
+                if rate {
+                    let _ = write!(text, "({})", table.period(data));
+                }
+                text.push(b'=');
+            });
             match data.kind() {
                 Kind::Dictionary => {
                     let values = entry.values();
                     let server = values.server_key().unwrap_or(b"-");
                     chunk.append(server.split(|&c| c == 0).next().unwrap_or_default());
                 }
-                Kind::Sint => chunk.append(number(entry, data, index, now).to_string().as_bytes()),
+                Kind::Sint => {
+                    let value = number(entry, data, index, now);
+                    chunk.add(|text| signed(text, value));
+                }
                 _ => {
                     let value = number(entry, data, index, now) as u64;
-                    chunk.append(value.to_string().as_bytes());
+                    chunk.add(|text| decimal(text, value));
                 }
             }
         }

@@ -332,7 +332,7 @@ pub(super) fn dump(shared: &Shared, form: Form, floats: bool) -> Vec<u8> {
         let (name, description) = INFO[at];
         if form.format == Format::Plain {
             chunk.append(format!("{name}: ").as_bytes());
-            chunk.value(field, &mut piece);
+            chunk.value(field);
         } else {
             chunk.append(format!("{at}.{name}.1:").as_bytes());
             piece.clear();

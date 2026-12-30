@@ -66,6 +66,30 @@ type Ask = dyn FnMut() -> Option<Wait>;
 /// C gives way whenever its buffer is full.
 pub(super) const PART: usize = 16384;
 
+/// Appends a number in decimal, without the cost of a format: the long
+/// answers are mostly numbers.
+pub(super) fn decimal(out: &mut Vec<u8>, mut value: u64) {
+    let mut digits = [0; 20];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&digits[at..]);
+}
+
+/// The same of one which may be negative.
+pub(super) fn signed(out: &mut Vec<u8>, value: i64) {
+    if value < 0 {
+        out.push(b'-');
+    }
+    decimal(out, value.unsigned_abs());
+}
+
 /// What is waited for before a part can be made.
 pub(super) type Wait = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
 

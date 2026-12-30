@@ -10,7 +10,9 @@ pub(crate) mod tasks;
 use hap_config::bind::AccessLevel;
 use hap_core::encode::{CsvLines, CsvQuote, csv_encode, html_encode};
 
-use super::command::{Answer, Args, Client, Command, Dump, Reply, Severity, error};
+use super::command::{
+    Answer, Args, Client, Command, Dump, Reply, Severity, decimal, error, signed,
+};
 use super::proxies::find;
 use super::servers::target;
 use crate::runtime::counters::Backend;
@@ -109,9 +111,9 @@ impl Field {
     /// The value without its type, as CSV and `show info` write it.
     fn raw(&self, out: &mut Vec<u8>) {
         match &self.value {
-            Value::S32(v) => out.extend_from_slice(v.to_string().as_bytes()),
-            Value::U32(v) => out.extend_from_slice(v.to_string().as_bytes()),
-            Value::U64(v) => out.extend_from_slice(v.to_string().as_bytes()),
+            Value::S32(v) => signed(out, (*v).into()),
+            Value::U32(v) => decimal(out, (*v).into()),
+            Value::U64(v) => decimal(out, *v),
             Value::Float(v) => out.extend_from_slice(float(*v).as_bytes()),
             Value::Str(v) => csv_encode(
                 out,
@@ -249,13 +251,11 @@ impl Chunk {
 
     /// The value of a field as CSV and `show info` write it: text is cut and
     /// anything else left out as a whole (`stats_emit_raw_data_field`).
-    fn value(&mut self, field: &Field, piece: &mut Vec<u8>) {
+    fn value(&mut self, field: &Field) {
         if let Value::Str(text) = field.value() {
             self.csv(text);
         } else {
-            piece.clear();
-            field.raw(piece);
-            self.append(piece);
+            self.add(|data| field.raw(data));
         }
     }
 

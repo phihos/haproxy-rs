@@ -1270,10 +1270,9 @@ fn present(line: &Line) -> impl Iterator<Item = (usize, &Field)> {
 }
 
 fn csv_line(chunk: &mut Chunk, line: &Line) -> bool {
-    let mut piece = Vec::new();
     for (at, field) in line.fields.all().iter().enumerate() {
         if let Some(field) = field {
-            chunk.value(field, &mut piece);
+            chunk.value(field);
         }
         if !chunk.append(b",") || at + 1 == PROXY.len() && !chunk.append(b"-,") {
             return false;
