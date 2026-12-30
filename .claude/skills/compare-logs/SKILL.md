@@ -34,6 +34,13 @@ python3 -B .claude/skills/compare-logs/scripts/log_headers.py $R target/debug/ha
   renames what the path names and makes a new file, as root too: only fresh paths in a directory of the run, never a
   device or a directory, and no `port/configs/` case which gets as far as opening one.
 
+## An HTTP/2 server gets two sends or three
+
+- To an h2 server the preface and request go first, then the SETTINGS ACK and the connection's WINDOW_UPDATE. These two are
+  one send only where the server's SETTINGS and the response arrive in one read, in the reference as in ours: an origin
+  which sends SETTINGS alone first gets `ACK` and `WINDOW_UPDATE` apart from both. So `close_order.py h2srvnever` /
+  `h2srvclose` showing three sends in some runs is the origin's timing, not a finding.
+
 ## The line comes before the connections go
 
 - C logs in `process_stream()` and closes or keeps the server's connection in `stream_free()` (stream.c), also for a

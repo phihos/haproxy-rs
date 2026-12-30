@@ -568,6 +568,13 @@ says which functions and which callers the instructions are (`sum`). What it has
   last poll. `scripts/saturate.py ROUNDS NAME=BINARY...` shows it for 1, 8, 40 and 400 connections with CPU, rate, p50,
   p99 and `origin woken` (`THREADS=4`, `H2=1`, `CONNS=`). A branch of a `select!` which is polled between a task's
   turn and its return sees what has arrived meanwhile: hold it back where that would change which side wins.
+- A response's head goes one hop farther (`turns::after_the_requests`): the stream parks in a list of its thread, and one
+  task per thread, queued at the first of them, wakes them all, so that they come behind the requests of the turn without
+  the stream being polled once more. The same order by a second `back_of_queue` gave the origin's wake-ups but a third of
+  the CPU (item response-order: 40 and 100 connections, a request 26 us before, 24 with the second hop, 22.5 with the
+  list, C 17). To give one kind of work its turn after another, queue one task which wakes them rather than each twice.
+- `sleep` commands put into one message as separate tool calls run side by side, not one after another: to wait for a
+  timing run of 20 minutes, wait for the notification of its background command.
 - What a turn of the loop holds, without a build: preload a throwaway C library (scratchpad, never the tree) which wraps
   `epoll_wait`, `recv`, `recvfrom`, `recvmsg`, `send`, `sendto`, `sendmsg` and `writev` (the reference writes with
   `sendmsg`), and records in a mapped file the call, the side (the peer's port says server or client) and the events
