@@ -665,11 +665,12 @@ pub(super) async fn run<C: Client>(
                 // answer.
                 Err(error) => {
                     stream.both(|c| c.client_aborts += 1);
-                    // One which has been waited for in vain is not waited for again.
-                    if matches!(
-                        error,
-                        RequestError::Closed | RequestError::Reset | RequestError::TimedOut
-                    ) {
+                    // A client which has left has nothing more to send. One which was
+                    // waited for in vain has ended the stream only: what is left
+                    // of the request is the connection's to read.
+                    if matches!(error, RequestError::Closed | RequestError::Reset)
+                        || matches!(error, RequestError::TimedOut) && !drains
+                    {
                         return Outcome::Close;
                     }
                 }
