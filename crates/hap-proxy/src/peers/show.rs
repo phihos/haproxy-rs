@@ -5,7 +5,8 @@
 //! Where C prints the address of a structure, one is made up which is the same
 //! from one run of the command to the next.
 
-use std::fmt::Write;
+use std::fmt::Write as _;
+use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -73,14 +74,50 @@ fn table_of(section: &Section, state: &TableState) -> String {
     String::from_utf8_lossy(&section.tables[state.at].table.settings().name).into_owned()
 }
 
+/// C: chunk_appendf() into a buffer of `tune.bufsize`: a piece which does not
+/// fit is left out whole, and a shorter one after it may still get in.
+struct Chunk {
+    bytes: Vec<u8>,
+    size: usize,
+}
+
+impl Chunk {
+    fn new(size: usize) -> Chunk {
+        let bytes = Vec::new();
+        Chunk { bytes, size }
+    }
+
+    /// One call of chunk_appendf().
+    fn append(&mut self, piece: std::fmt::Arguments<'_>) {
+        let before = self.bytes.len();
+        // Writing into a `Vec` cannot fail.
+        let _ = self.bytes.write_fmt(piece);
+        self.keep_or_drop(before);
+    }
+
+    /// The same for a piece with a value which need not be text.
+    fn append_value(&mut self, piece: std::fmt::Arguments<'_>, value: &[u8]) {
+        let before = self.bytes.len();
+        let _ = self.bytes.write_fmt(piece);
+        self.bytes.extend_from_slice(value);
+        self.keep_or_drop(before);
+    }
+
+    fn keep_or_drop(&mut self, before: usize) {
+        // C's end of string needs a byte too.
+        if self.bytes.len() >= self.size {
+            self.bytes.truncate(before);
+        }
+    }
+}
+
 /// The entries of a dictionary cache, four to a line.
-fn list<'a>(out: &mut Vec<u8>, values: impl Iterator<Item = &'a [u8]>) {
+fn list<'a>(out: &mut Chunk, values: impl Iterator<Item = &'a [u8]>) {
     for (number, value) in values.enumerate() {
         if number % 4 == 0 {
-            out.extend_from_slice(b"\n        ");
+            out.append(format_args!("\n        "));
         }
-        out.extend_from_slice(format!("  {number:3} -> ").as_bytes());
-        out.extend_from_slice(value);
+        out.append_value(format_args!("  {number:3} -> "), value);
     }
 }
 
@@ -89,9 +126,8 @@ fn peer(shared: &Shared, section: &Section, at: usize, dictionary: bool, out: &m
     let config = &section.peers[at];
     let state = section.state.lock();
     let peer = &state.peers[at];
-    let mut text = String::new();
-    let _ = write!(
-        text,
+    let mut text = Chunk::new(shared.global.tune.bufsize as usize);
+    text.append(format_args!(
         "  {}: id={}({},{}) addr={}:{} app_state={} learn_state={} last_status={}",
         address(peer),
         String::from_utf8_lossy(&config.name),
@@ -121,21 +157,19 @@ fn peer(shared: &Shared, section: &Section, at: usize, dictionary: bool, out: &m
             LearnState::Finished => "FINISHED",
         },
         status(peer.status),
-    );
+    ));
     let since = match peer.last_handshake {
         0 => "<NEVER>".into(),
         at => human_time(now.wrapping_sub(at) as i32, 1000),
     };
-    let _ = writeln!(text, " last_hdshk={since}");
-    let _ = write!(
-        text,
-        "        reconnect={} heartbeat={}",
-        from_now(peer.reconnect, now),
-        from_now(peer.heartbeat, now)
-    );
-    let _ = writeln!(
-        text,
-        " confirm={} tx_hbt={} rx_hbt={} no_hbt={} new_conn={} proto_err={} coll={}",
+    text.append(format_args!(" last_hdshk={since}\n"));
+    text.append(format_args!(
+        "        reconnect={}",
+        from_now(peer.reconnect, now)
+    ));
+    text.append(format_args!(" heartbeat={}", from_now(peer.heartbeat, now)));
+    text.append(format_args!(
+        " confirm={} tx_hbt={} rx_hbt={} no_hbt={} new_conn={} proto_err={} coll={}\n",
         peer.confirm,
         peer.tx_heartbeats,
         peer.rx_heartbeats,
@@ -143,83 +177,85 @@ fn peer(shared: &Shared, section: &Section, at: usize, dictionary: bool, out: &m
         peer.new_connections,
         peer.protocol_errors,
         peer.collisions,
-    );
-    let _ = write!(text, "        flags=0x{:x}", peer.flags);
+    ));
+    text.append(format_args!("        flags=0x{:x}", peer.flags));
     if let Some(session) = &peer.session {
-        let _ = write!(
-            text,
-            " appctx:{} st0={} st1=0 task_calls={} state={}",
+        text.append(format_args!(
+            " appctx:{} st0={} st1=0 task_calls={}",
             address(&*session.notify),
             if session.connected { 7 } else { 6 },
             session.turns,
-            session.stream_state,
-        );
+        ));
+        text.append(format_args!(" state={}", session.stream_state));
         // Only a connection which was accepted is one of this process's own.
         if let Some((from, to)) = &session.addresses {
-            let _ = write!(
-                text,
-                "\n        xprt={} src={from} addr={to}",
-                if session.tls { "SSL" } else { "RAW" }
-            );
+            let xprt = if session.tls { "SSL" } else { "RAW" };
+            text.append(format_args!("\n        xprt={xprt}"));
+            text.append(format_args!(" src={from}"));
+            text.append(format_args!(" addr={to}"));
         }
     }
-    let named = |title: &str, index: Option<usize>, text: &mut String| {
+    let named = |title: &str, index: Option<usize>, text: &mut Chunk| {
         if let Some(state) = index.and_then(|i| peer.tables.get(i)) {
-            let _ = write!(
-                text,
+            text.append(format_args!(
                 "\n        {title}:{} id={} local_id={} remote_id={}",
                 address(state),
                 table_of(section, state),
                 state.local_id,
                 state.remote_id
-            );
+            ));
         }
     };
     named("remote_table", peer.remote_table, &mut text);
     named("last_local_table", peer.last_local_table, &mut text);
-    out.extend_from_slice(text.as_bytes());
     if !peer.tables.is_empty() {
-        out.extend_from_slice(b"\n        shared tables:");
+        text.append(format_args!("\n        shared tables:"));
     }
     for state in &peer.tables {
         let table = &section.tables[state.at].table;
-        let mut text = String::new();
-        let _ = write!(
-            text,
-            "\n          {} local_id={} remote_id={} flags=0x{:x} remote_data=0x{:x}\
-             \n              last_acked={} last_pushed={} last_get={} teaching_origin={} update={}\
-             \n              table:{} id={} update={} localupdate={} refcnt={}",
+        text.append(format_args!(
+            "\n          {} local_id={} remote_id={} flags=0x{:x} remote_data=0x{:x}",
             address(state),
             state.local_id,
             state.remote_id,
             state.flags,
             state.remote_data,
+        ));
+        text.append(format_args!(
+            "\n              last_acked={} last_pushed={} last_get={} teaching_origin={} \
+             update={}",
             state.last_acked,
             state.last_pushed,
             state.last_get,
             state.teaching_origin,
             state.update,
+        ));
+        text.append(format_args!(
+            "\n              table:{} id={} update={} localupdate={} refcnt={}",
             address(&**table),
             table_of(section, state),
             table.last_update(),
             table.local_update(),
             u32::from(!section.released.load(Ordering::Acquire)),
-        );
-        out.extend_from_slice(text.as_bytes());
+        ));
         if !dictionary {
-            out.extend_from_slice(
-                b"\n        Dictionary cache not dumped (use \"show peers dict\")",
-            );
+            text.append(format_args!(
+                "\n        Dictionary cache not dumped (use \"show peers dict\")"
+            ));
             continue;
         }
-        out.extend_from_slice(b"\n        TX dictionary cache:");
+        text.append(format_args!("\n        TX dictionary cache:"));
         let sent = peer.dictionary.sent.iter().map_while(Option::as_ref);
-        list(out, sent.map(|value| &value[..]));
-        out.extend_from_slice(b"\n        RX dictionary cache:");
+        list(&mut text, sent.map(|value| &value[..]));
+        text.append(format_args!("\n        RX dictionary cache:"));
         let received = peer.dictionary.received.iter();
-        list(out, received.map(|value| value.as_deref().unwrap_or(b"-")));
+        list(
+            &mut text,
+            received.map(|value| value.as_deref().unwrap_or(b"-")),
+        );
     }
-    out.push(b'\n');
+    text.append(format_args!("\n"));
+    out.extend_from_slice(&text.bytes);
 }
 
 /// What is left to show: the sections in C's order, the last declared first.
@@ -273,5 +309,20 @@ impl Show {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Chunk;
+
+    #[test]
+    fn a_piece_which_does_not_fit_is_left_out_whole() {
+        let mut chunk = Chunk::new(8);
+        chunk.append(format_args!("abcde"));
+        chunk.append(format_args!("fgh"));
+        chunk.append_value(format_args!("f"), b"g");
+        chunk.append(format_args!("h"));
+        assert_eq!(chunk.bytes, b"abcdefg");
     }
 }
