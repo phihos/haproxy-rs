@@ -274,6 +274,10 @@ impl Txn for StreamHost<'_> {
         self.target.set_tos(false, tos);
     }
 
+    fn default_log_level(&mut self) -> Option<u8> {
+        self.target.default_log_level()
+    }
+
     fn set_log_level(&mut self, level: Option<u8>) {
         self.target.set_log_level(level);
     }

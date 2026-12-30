@@ -34,6 +34,7 @@ use hap_config::proxy::logging::{LogTarget, Logger, WireFormat, copy_loggers};
 use hap_config::sections::log_profile::LogProfile;
 use hap_config::sections::loggers::LoggerSection;
 use hap_sample::LocalTime;
+use hap_sample::logformat::{listen, overwrite};
 use parking_lot::{Mutex, RwLock};
 
 pub(crate) use needs::Needs;
@@ -646,6 +647,7 @@ impl Logs {
             return;
         }
         let mut number = 0;
+        let mut line = Cow::Borrowed(message);
         for target in targets {
             let logger = &target.logger;
             if level.is_some_and(|level| level > logger.level) || !target.takes() {
@@ -656,17 +658,24 @@ impl Logs {
                 .as_ref()
                 .and_then(|e| e.profile)
                 .or(target.profile.as_deref());
-            let mut message = Cow::Borrowed(message);
             let mut structured = None;
+            let mut own_line = None;
             if let (Some(profile), Some(event)) = (profile, event.as_deref_mut()) {
-                match profile::apply(profile, event) {
+                // What a script says while the profile's formats are made
+                // lies over the line itself, for this logger and later ones.
+                let (applied, said) = listen(|| profile::apply(profile, event));
+                if !said.is_empty() {
+                    overwrite(line.to_mut(), &said);
+                }
+                match applied {
                     Outcome::Dropped => continue,
                     Outcome::Line(own, data) => {
-                        message = own.map_or(message, Cow::Owned);
+                        own_line = own;
                         structured = data;
                     }
                 }
             }
+            let message = own_line.map_or_else(|| Cow::Borrowed(line.as_ref()), Cow::Owned);
             if received
                 .as_ref()
                 .map_or(message.as_ref(), |r| r.message())

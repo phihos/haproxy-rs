@@ -583,8 +583,14 @@ fn deflog(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 2, "deflog")?;
     check_txn(lua, data)?;
     let message = c_string(lua, 2)?;
-    // The level of the stream, which only `set-log-level` changes.
-    log_line(0, message)
+    Ok(Action::Host(Box::new(move |_, host| {
+        let level = host.txn().and_then(|txn| txn.default_log_level());
+        // Nothing is said of a stream which `set-log-level silent` hushed.
+        if let Some(level) = level {
+            host.log(true, level, &core::printable(&message));
+        }
+        nothing()
+    })))
 }
 
 fn txn_log(lua: &mut Lua, data: &Shared) -> Outcome {

@@ -502,7 +502,11 @@ fn say_line(shared: &Shared, proxy: Option<usize>, level: u8, message: &[u8]) {
 
 /// `send_log()`
 fn send(shared: &Shared, proxy: Option<usize>, level: u8, message: &[u8]) {
-    let cut = &message[..message.len().min(shared.logs.size.saturating_sub(1))];
+    // A line of a stream which is being made is written over.
+    hap_sample::logformat::said(message, shared.logs.size);
+    // C's format ends it with a line feed, so that an empty message is sent.
+    let line = [message, b"\n"].concat();
+    let cut = &line[..line.len().min(shared.logs.size.saturating_sub(1))];
     match proxy {
         Some(at) => shared.logs.send(
             at,

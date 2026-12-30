@@ -186,6 +186,9 @@ pub trait Target: LogContext {
     fn entities(&self) -> &Rc<Entities>;
     /// `set-log-level`, `None` being `silent`.
     fn set_log_level(&mut self, level: Option<u8>);
+
+    /// The level of `txn:deflog()`, `None` of a stream which is silent.
+    fn default_log_level(&mut self) -> Option<u8>;
     /// `do-log`, for the rule set `origin` names.
     fn do_log(&mut self, rule: &crate::log::DoLog<'_>);
     /// `track-sc*` and the `sc-*` actions, in a rule of `proxy`.

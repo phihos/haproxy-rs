@@ -3,6 +3,7 @@
 
 use super::compile::{Format, LogFormat, Node, Typecast};
 use super::options;
+use super::scratch;
 use super::stream::{Counts, LogContext};
 use super::write::{Line, Written};
 use crate::expr::Expr;
@@ -20,8 +21,19 @@ impl LogFormat {
 
     /// [`LogFormat::render`] into the room of `out`, whatever is in it.
     pub fn render_into(&self, ctx: &mut dyn LogContext, size: usize, out: Vec<u8>) -> Vec<u8> {
+        self.build(ctx, size, out, false)
+    }
+
+    /// [`LogFormat::render_into`] for the line of a stream's log, over which
+    /// what is said while it is made goes (see [`scratch::said`]).
+    pub fn render_logline(&self, ctx: &mut dyn LogContext, size: usize, out: Vec<u8>) -> Vec<u8> {
+        scratch::listen(|| self.build(ctx, size, out, true)).0
+    }
+
+    fn build(&self, ctx: &mut dyn LogContext, size: usize, out: Vec<u8>, logline: bool) -> Vec<u8> {
         let mut builder = Builder {
             line: Line::new(size, self.options, out),
+            logline,
             counts: None,
             global: self.options,
             space_done: true,
@@ -36,6 +48,8 @@ impl LogFormat {
 
 pub(super) struct Builder {
     pub line: Line,
+    /// This is the line of a stream's log.
+    logline: bool,
     /// The counters, once a field has asked for them.
     pub counts: Option<Counts>,
     /// The options of the whole format.
@@ -54,6 +68,14 @@ impl Builder {
             Some(format) => (format.options, format.typecast),
             None => (self.global, Typecast::Same),
         };
+    }
+
+    /// Writes what has been said over the line of a log. To be called after
+    /// anything which may run a script, before its value is written.
+    pub(super) fn overwritten(&mut self) {
+        if self.logline {
+            scratch::overwrite(&mut self.line.out, &scratch::take());
+        }
     }
 
     fn build(&mut self, nodes: &[Node], ctx: &mut dyn LogContext) -> Written {
@@ -157,6 +179,8 @@ impl Builder {
         if value.is_none() && !line.has(options::REQ_CAP | options::RES_CAP) {
             value = fetch(opt::DIR_REQ);
         }
+        self.overwritten();
+        let line = &mut self.line;
 
         let had = value.as_ref().map(Data::kind);
         let mut kind = SmpType::Str;

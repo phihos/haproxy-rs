@@ -929,6 +929,15 @@ impl Target for Stream<'_> {
         self.record.level = Some(level);
     }
 
+    fn default_log_level(&mut self) -> Option<u8> {
+        // C: hlua_txn_deflog gives `logs.level` as it keeps it, one above
+        // what `set-log-level` named and 0, `emerg`, without one.
+        match self.record.level {
+            Some(level) => level.map(|level| level + 1),
+            None => Some(0),
+        }
+    }
+
     fn do_log(&mut self, rule: &log::DoLog<'_>) {
         // The `connection` and `session` rules run before C has a stream.
         if matches!(rule.origin, "tcp-req-conn" | "tcp-req-sess") {

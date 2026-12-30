@@ -432,8 +432,10 @@ impl Builder {
             Field::Hostname => line.string(Some(ctx.hostname())),
             Field::Pid => hex_int(line, ctx.pid(), 4),
             Field::UniqueId => {
+                // Its format may run a script too.
                 let id = ctx.log_unique_id().unwrap_or_default();
-                line.bytes(&id)
+                self.overwritten();
+                self.line.bytes(&id)
             }
         }
     }

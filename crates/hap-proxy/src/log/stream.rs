@@ -284,7 +284,7 @@ pub(crate) fn rule_log(stream: &mut Stream<'_>, rule: &DoLog<'_>) {
         .map(|f| f.render(stream, size))
         .unwrap_or_default();
     let line = compiled(&proxy.logging.format)
-        .map(|f| f.render(stream, size))
+        .map(|f| f.render_logline(stream, size, Vec::new()))
         .unwrap_or_default();
     let line = Line {
         level,
@@ -368,16 +368,19 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
         None => INFO,
     };
     stream.record.origin = origin;
-    if stream.record.answered {
-        late_unique_id(stream);
-    }
+    // The unique id of a request which the proxy answered may only be made by
+    // the line, when the reply has wiped the request.
+    stream.record.wiped = stream.record.answered;
     let size = shared.logs.size;
     let structured = compiled(&proxy.logging.structured)
         .map(|f| render(f, stream, size))
         .unwrap_or_default();
     let room = RENDERED.with(Scratch::take);
     let message = match format {
-        Some(format) => render_into(format, stream, size, room),
+        Some(format) => {
+            see_status(stream);
+            format.render_logline(stream, size, room)
+        }
         None => Vec::new(),
     };
     shared.logs.proxies[at]
@@ -399,20 +402,20 @@ fn log(stream: &mut Stream<'_>, origin: &'static str) {
         .logs
         .send_to(targets, line, shared.local_time, Some(&mut event));
     RENDERED.with(|room| room.put(message));
+    stream.record.wiped = false;
     stream.record.pending = false;
 }
 
 /// One line of `strm_log`, which looks for the transaction once, as it begins.
 fn render(format: &LogFormat, stream: &mut Stream<'_>, size: usize) -> Vec<u8> {
-    render_into(format, stream, size, Vec::new())
+    see_status(stream);
+    format.render(stream, size)
 }
 
-/// [`render`] into the room of `room`.
-fn render_into(format: &LogFormat, stream: &mut Stream<'_>, size: usize, room: Vec<u8>) -> Vec<u8> {
+fn see_status(stream: &mut Stream<'_>) {
     if stream.record.accepting {
         stream.no_status = !stream.record.prefetched.get();
     }
-    format.render_into(stream, size, room)
 }
 
 thread_local! {
@@ -429,23 +432,19 @@ pub(crate) fn unique_id(stream: &mut Stream<'_>) -> Option<Vec<u8>> {
         let format = compiled(&proxy.logging.unique_id)?;
         // A format that names itself gets nothing.
         stream.record.unique_id = Some(Vec::new());
+        // Only what the transaction keeps of a wiped request is left: the
+        // method, if it is a known one.
+        let whole = stream.record.wiped.then(|| {
+            let wiped = Message::new(stream.shared.message_capacity());
+            std::mem::replace(&mut stream.request, wiped)
+        });
         let id = format.render(stream, UNIQUE_ID_SIZE);
+        if let Some(request) = whole {
+            stream.request = request;
+        }
         stream.record.unique_id = Some(id);
     }
     stream.record.unique_id.clone()
-}
-
-/// The unique id of a request the proxy answered before it got as far as a
-/// server, made when it is logged: the reply has wiped the request, and only
-/// what the transaction keeps of it is left, the method if it is a known one.
-fn late_unique_id(stream: &mut Stream<'_>) {
-    if stream.record.unique_id.is_some() {
-        return;
-    }
-    let wiped = Message::new(stream.shared.message_capacity());
-    let request = std::mem::replace(&mut stream.request, wiped);
-    unique_id(stream);
-    stream.request = request;
 }
 
 /// A session which fails before it has a stream (`_sess_log`): the request

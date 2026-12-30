@@ -310,6 +310,11 @@ pub trait Txn: Objects {
     fn set_tos(&mut self, _tos: i32) {}
     /// The level of the stream's log line; `None` for none.
     fn set_log_level(&mut self, _level: Option<u8>) {}
+
+    /// The level of `txn:deflog()`, `None` of a stream which is silent.
+    fn default_log_level(&mut self) -> Option<u8> {
+        Some(0)
+    }
     /// The class, or else the offset, by which the stream is queued.
     fn set_priority(&mut self, _class: bool, _value: i64) {}
     /// `txn:done` of an HTTP stream: sends the reply, or closes without one. False when the reply cannot be

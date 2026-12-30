@@ -66,6 +66,8 @@ pub(crate) struct Record {
     pub number: u32,
     /// The log of the end is still to be written (`logwait`).
     pub pending: bool,
+    /// The line being made is that of a request the reply has wiped.
+    pub wiped: bool,
     /// The proxy has answered in place of a server.
     pub answered: bool,
     /// Where the line being built was asked for (`%OG`).
@@ -107,6 +109,7 @@ impl Record {
             server_status: None,
             number: number.fetch_add(1, Ordering::Relaxed),
             pending: true,
+            wiped: false,
             answered: false,
             origin: "unspec",
             accepting: false,
