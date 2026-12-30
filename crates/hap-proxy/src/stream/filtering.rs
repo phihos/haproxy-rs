@@ -305,8 +305,9 @@ async fn look_again<C: Client>(
     }
     stream.record.bytes_in += log::payload(&more);
     stream.body_sizes[0] = client.split().0.body_size();
-    // What came in is followed by one more look, at the wake which the writing of it makes.
-    let rounds = if more.is_empty() { 1 } else { 2 };
+    // What came in is followed by one more look, at the wake which the writing of it makes. With
+    // nothing read there is no look: nothing has happened to the channel.
+    let rounds = if more.is_empty() { 0 } else { 2 };
     for _ in 0..rounds {
         match filters.payload(Direction::Request, &mut more, Some(stream), false) {
             Ok(Some(mut given)) => {

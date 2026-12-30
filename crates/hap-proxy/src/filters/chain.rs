@@ -750,6 +750,11 @@ impl Chain {
         now
     }
 
+    /// The request goes to a connection which is new, over HTTP/1.
+    pub fn fresh_server(&self) {
+        self.state.borrow_mut().flows[0].sends.fresh();
+    }
+
     /// Whether what [`Chain::payload`] has passed on cannot be written to an HTTP/1 peer (see [`Body::torn`]).
     pub fn torn(&self, direction: Direction) -> bool {
         let flow = &self.state.borrow().flows[side(direction)];

@@ -9,11 +9,19 @@ use hap_http::message::{Block, Message};
 pub(crate) struct Sends {
     /// How often something was given out since the filters last had nothing to move.
     count: u8,
+    /// The first wake has one write more: C's first write to a new connection found it not yet open, and
+    /// what it has subscribed to writes once more after that wake. C: h1_wake_stream_for_send
+    spare: bool,
     /// What waits for the next wake.
     left: Option<Message>,
 }
 
 impl Sends {
+    /// The writes go to a connection which is new.
+    pub fn fresh(&mut self) {
+        self.spare = true;
+    }
+
     /// Whether something waits for the next wake.
     pub fn holds(&self) -> bool {
         self.left.is_some()
@@ -39,8 +47,13 @@ impl Sends {
             passed = left;
         }
         if passed.is_empty() && !passed.eom() {
-            self.count = 0;
+            (self.count, self.spare) = (0, false);
             return (passed, false);
+        }
+        if self.count == 2 && std::mem::take(&mut self.spare) {
+            // It ends the wake.
+            self.count = 0;
+            return (passed, true);
         }
         if self.count == 2 && !last {
             self.count = 0;
