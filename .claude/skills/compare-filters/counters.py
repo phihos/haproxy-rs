@@ -312,6 +312,7 @@ def run(binary, reference, protocol, name, size, shape, directory):
             if protocol == "h3":
                 entry = free_port()
                 Path(tmp, "g").write_text(
+                    "global\n expose-experimental-directives\n"
                     "defaults\n mode http\n timeout client 4s\n timeout server 4s\n timeout connect 2s\n"
                     f"listen g\n bind 127.0.0.1:{entry}\n server s quic4@127.0.0.1:{quic} ssl verify none alpn h3\n")
                 processes.append(subprocess.Popen([reference, "-db", "-f", f"{tmp}/g"], stdout=subprocess.DEVNULL,
@@ -327,6 +328,8 @@ def run(binary, reference, protocol, name, size, shape, directory):
                        for line in Path("/proc/net/tcp").read_text().splitlines()[1:]):
                     break
                 time.sleep(0.02)
+            if protocol == "h3" and processes[1].poll() is not None:
+                return "the gateway did not start"
             {"h1": h1_client, "h2": h2_client, "h3": h1_client}[protocol](entry, size, shape)
             found = []
             os.set_blocking(processes[0].stdout.fileno(), False)
