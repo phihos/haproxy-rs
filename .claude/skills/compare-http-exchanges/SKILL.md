@@ -1084,6 +1084,15 @@ and with `idle-ping`: 20 cases, 15 s.
      each step, the largest wait changes.
    - The build for `-Zprint-type-sizes` prints nothing for what incremental compilation reuses: `CARGO_INCREMENTAL=0
      RUSTC_BOOTSTRAP=1`, and keep `RUSTC_BOOTSTRAP=1` on the other dev builds, or every change of it rebuilds the libraries.
+   - A local which lives across the waits of more than one `.await` lies in a part of the future which no wait
+     overlaps, also when two such locals are never alive at once: a scope alone frees nothing for another loop's
+     locals. Two phases of one `async fn` share their room only as two futures awaited in turn, one for the
+     head and one for the body, and a local of the later one which is moved out of its argument is there twice: use the
+     argument's fields where they are (`handed.lane`).
+   - What a rewrite of one future could gain at most, before it is written: replace its body with
+     `async move { let _ = (args); Ok(()) }`, in a throwaway build, and compare `typesize.py` and `idle_memory.py active`
+     of the kinds which do not reach that body. Three minutes; it showed that a response body polled by hand could
+     save 0.2 kB, as the head's future is as large.
 3. Under load `arena_chunks.py PID` tells what is held. Slow readers looked like 4.7 kB of parsed data a connection in
    massif and was in truth one buffer a connection, as in C; the difference to C was the future of the request.
 
