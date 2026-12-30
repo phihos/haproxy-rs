@@ -125,6 +125,15 @@ patch) and sum it by the type of the task. A task which reads until there is not
 A change which makes tasks give up their turn costs throughput: measure MB/s with one connection and with many, and
 remember that a read behind `biased; .. ready(())` must not wait for a turn (`Reader::fill_now`).
 
+## CPU a MB of bodies
+
+`scripts/bulk_streams.py ROUNDS C=REF/haproxy B=before A=after` (release builds, under `quiet.sh`): uploads and
+downloads of HTTP/2 and HTTP/3 clients and of HTTP/2 servers, with 1 and 10 streams and 1 and 4 threads. A high user
+time with few instructions is copies and allocations: `compare-quic-interop/runtime/sample.py PID SECONDS` on a release
+build (`perf_event_open` works, `perf` is missing) shows `memmove` and `__default_morecore`; what HTTP/2 writes is
+kept in the spare buffers of `h1/spare.rs`, since a buffer grown anew for each write showed as both. callgrind of a
+proxy needs `maxconn` set, or it cannot write its file.
+
 ## HTTP/2 from clients
 
 ```sh
