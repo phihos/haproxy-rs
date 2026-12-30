@@ -129,3 +129,62 @@ local caught = #events
 local closed = pcall(function() local t <close> = setmetatable({}, {__close = function() error("c") end}) error("o") end)
 debug.sethook()
 print(ok, message, caught, closed, #events - caught)
+
+--- sethook_removed_in_deep_recursion
+debug.sethook(function() end, "cr")
+debug.sethook()
+local function z(a) return 1 + z(a) end
+print(pcall(z, 1))
+
+--- sethook_removed_and_set_again
+local seen = {}
+local function note(e, line) seen[#seen + 1] = e .. (line and (":" .. line) or "") end
+local function f(n) if n == 0 then return 0 end local x = f(n - 1) return x + math.abs(1) end
+local function step()
+  f(2)
+  print(table.concat(seen, " "), select('#', debug.gethook()))
+  seen = {}
+end
+debug.sethook(note, "cr") step()
+debug.sethook() step()
+debug.sethook(note, "") step()
+debug.sethook(note, "r") step()
+debug.sethook(nil, "crl", 3) step()
+debug.sethook(note, "", 0) step()
+debug.sethook(note, "c") step()
+local c = coroutine.wrap(function()
+  debug.sethook(note, "r")
+  coroutine.yield(f(1))
+  debug.sethook()
+  coroutine.yield(f(1))
+  debug.sethook(note, "r")
+  return f(1)
+end)
+c() step() c() step() c() step()
+local d = coroutine.create(function() f(1) coroutine.yield() return f(1) end)
+debug.sethook(d, note, "c")
+coroutine.resume(d)
+debug.sethook(d)
+debug.sethook()
+coroutine.resume(d)
+step()
+
+--- hooks_are_off_in_a_hook_however_deep_it_goes
+local n = 0
+local function deep(k) if k == 0 then return 0 end return deep(k - 1) + 1 end
+debug.sethook(function() n = n + 1 debug.sethook(function() n = n + 1000 end, "c") deep(3) end, "c")
+deep(0)
+print(n)
+debug.sethook()
+
+--- getinfo_and_traceback_at_every_level_of_a_deep_recursion
+local seen, last = 0, nil
+local function r(n)
+  if n == 0 then
+    last = select(2, debug.traceback():gsub("\n", ""))
+    return 0
+  end
+  if debug.getinfo(1, "l").currentline > 0 and not debug.getinfo(n + 100, "l") then seen = seen + 1 end
+  return 1 + r(n - 1)
+end
+print(r(100000), seen, last)

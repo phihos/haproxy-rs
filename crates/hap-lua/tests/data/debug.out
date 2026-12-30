@@ -192,3 +192,21 @@ false	bad argument #3 to 'debug.sethook' (number expected, got string)
 error 2: case:6: in hook line
 --- sethook_off_for_the_handler_after_a_hook_overflows
 false	error in error handling	596	false	13
+--- sethook_removed_in_deep_recursion
+false	case:3: stack overflow
+--- sethook_removed_and_set_again
+return call call call call return call return return call return return call	3
+return call	1
+	1
+return return return return return return	3
+return	1
+	1
+call call call call call call call	3
+call call return return return return call call call call call call call	3
+call return call call call call call call call	3
+call return return return return call call call call call call call	3
+call call call call call call call call call call	1
+--- hooks_are_off_in_a_hook_however_deep_it_goes
+1
+--- getinfo_and_traceback_at_every_level_of_a_deep_recursion
+100000	50049	22

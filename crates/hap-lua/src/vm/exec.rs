@@ -360,7 +360,7 @@ impl Lua {
     #[inline]
     fn leave_to_lua(&mut self, base: usize, first: usize, n: usize) -> bool {
         let thread = &mut self.thread;
-        if thread.script.is_some() || !thread.to_close.is_empty() {
+        if thread.script.as_ref().is_some_and(|s| s.mask != 0) || !thread.to_close.is_empty() {
             return false;
         }
         let [.., caller, frame] = thread.frames.as_slice() else {
@@ -539,8 +539,8 @@ impl Lua {
             let proto: &Proto = protos.keep(proto);
             let reg = |r: u8| base + r as usize;
             let code: &[Op] = &proto.code;
-            if self.thread.script.is_some() {
-                self.trap_each_instruction();
+            if self.thread.script.is_some() || self.untrapped.is_some() {
+                self.follow_script_hook();
             }
             loop {
                 if self.countdown == 0

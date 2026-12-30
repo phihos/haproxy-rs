@@ -91,6 +91,61 @@ fn host_functions_yield_from_anywhere() {
     );
 }
 
+/// `debug.sethook` without a mask takes the hook from the thread it is called on, the host's too; the
+/// others keep the host's.
+#[test]
+fn a_removed_hook_leaves_the_host_its_hook_elsewhere() {
+    let mut lua = Lua::new();
+    lua.open_all().unwrap();
+    let ticks = Arc::new(Mutex::new(0));
+    let counter = ticks.clone();
+    lua.set_hook(100, move |_| {
+        *counter.lock().unwrap() += 1;
+        Hook::Continue
+    });
+    global_function(&mut lua, "ticks", {
+        let ticks = ticks.clone();
+        move |lua: &mut Lua| {
+            lua.push(Value::Int(*ticks.lock().unwrap()))?;
+            Ok(Action::Return(1))
+        }
+    });
+    let thread = thread_of(
+        &mut lua,
+        "local function spin() local x = 0 for i = 1, 10000 do x = x + math.abs(i) end end
+         local function counted() local before = ticks() spin() return ticks() - before end
+         local c = coroutine.wrap(function()
+           debug.sethook()
+           while true do coroutine.yield(counted()) end
+         end)
+         local a, b = c(), counted()
+         local d = c()
+         debug.sethook()
+         local inner = coroutine.wrap(function() return counted() end)
+         return a, b > 100, d, counted(), inner()",
+    );
+    // The coroutine made under no hook has none either.
+    let outcome = lua.resume(thread, &[]);
+    if let Resume::Error(e) = &outcome {
+        panic!("{}", text(&lua, e.value));
+    }
+    assert_eq!(
+        outcome,
+        Resume::Done(vec![
+            Value::Int(0),
+            Value::Bool(true),
+            Value::Int(0),
+            Value::Int(0),
+            Value::Int(0),
+        ])
+    );
+    // Another thread has the host's as before.
+    let other = thread_of(&mut lua, "for i = 1, 10000 do end");
+    let before = *ticks.lock().unwrap();
+    assert_eq!(lua.resume(other, &[]), Resume::Done(vec![]));
+    assert!(*ticks.lock().unwrap() > before + 50);
+}
+
 #[test]
 fn a_call_from_the_host_cannot_yield() {
     let mut lua = Lua::new();

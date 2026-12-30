@@ -6,7 +6,7 @@ use crate::error::LuaError;
 use crate::heap::{Function, Upvalue};
 use crate::value::{FuncRef, TableRef, ThreadRef, Type, UpvalRef, Value};
 use crate::vm::debug::{FrameInfo, FrameType};
-use crate::vm::thread::{FrameKind, Thread};
+use crate::vm::thread::FrameKind;
 use crate::vm::{Action, CallStatus, Lua, ProtectedBy, hooks};
 
 type Outcome = Result<Action, LuaError>;
@@ -33,17 +33,9 @@ fn thread_argument(lua: &Lua) -> (ThreadRef, usize) {
     }
 }
 
-fn frames_of(lua: &Lua, thread: ThreadRef) -> Option<&Thread> {
-    if thread == lua.current_thread() {
-        Some(&lua.thread)
-    } else {
-        lua.state_of(thread)
-    }
-}
-
 /// The index of the frame `level` calls up from the running one.
 fn frame_index(lua: &Lua, thread: ThreadRef, level: i64) -> Option<usize> {
-    let count = frames_of(lua, thread)?.frames.len();
+    let count = lua.depth_of(thread);
     let level = usize::try_from(level).ok()?;
     count.checked_sub(level.checked_add(1)?)
 }
@@ -123,12 +115,12 @@ fn getinfo(lua: &mut Lua) -> Outcome {
         let Some(index) = frame_index(lua, thread, level) else {
             return give(lua, Value::Nil);
         };
-        function = match frames_of(lua, thread).map(|t| &t.frames[index].kind) {
+        function = match lua.frames_of(thread).map(|t| &t.frames[index].kind) {
             Some(FrameKind::Lua(f)) => Value::Function(f.closure),
             Some(FrameKind::Host(f)) => Value::Function(f.function),
             None => Value::Nil,
         };
-        info = lua.traceback(thread).into_iter().nth(level as usize);
+        info = lua.frame_at(thread, level as usize);
     }
     if !options.iter().all(|c| b"SlutnrfL".contains(c)) {
         return Err(lua.arg_error(skip + 2, "invalid option"));
@@ -186,7 +178,7 @@ fn getinfo(lua: &mut Lua) -> Outcome {
 
 /// The name of local `n` of the frame at `index` and the stack slot it lives in (`luaG_findlocal`).
 fn find_local(lua: &Lua, thread: ThreadRef, index: usize, n: i64) -> Option<(String, usize)> {
-    let t = frames_of(lua, thread)?;
+    let t = lua.frames_of(thread)?;
     let frame = t.frames.get(index)?;
     // Where the values of this frame end: at the function of the next one.
     let limit = t
@@ -239,7 +231,8 @@ fn getlocal(lua: &mut Lua) -> Outcome {
     let Some((name, slot)) = find_local(lua, thread, index, n) else {
         return give(lua, Value::Nil);
     };
-    let value = frames_of(lua, thread)
+    let value = lua
+        .frames_of(thread)
         .and_then(|t| t.stack.get(slot).copied())
         .unwrap_or_default();
     let name = lua.new_string(name)?;
@@ -470,8 +463,7 @@ pub(crate) fn traceback_text(
     message: Option<&[u8]>,
     level: i64,
 ) -> Vec<u8> {
-    let frames = lua.traceback(thread);
-    let last = frames.len() as i64 - 1;
+    let last = lua.depth_of(thread) as i64 - 1;
     let mut skip_at = if last - level > FIRST_LEVELS + LAST_LEVELS {
         FIRST_LEVELS
     } else {
@@ -485,7 +477,7 @@ pub(crate) fn traceback_text(
     out.extend_from_slice(b"stack traceback:");
     let mut level = level;
     while level >= 0
-        && let Some(frame) = frames.get(level as usize)
+        && let Some(frame) = &lua.frame_at(thread, level as usize)
     {
         level += 1;
         let skip = skip_at == 0;
@@ -612,7 +604,7 @@ fn sethook(lua: &mut Lua) -> Outcome {
 /// The hook of the host is an external one to a script.
 fn gethook(lua: &mut Lua) -> Outcome {
     let (thread, _) = thread_argument(lua);
-    let Some(t) = frames_of(lua, thread) else {
+    let Some(t) = lua.frames_of(thread) else {
         return give(lua, Value::Nil);
     };
     let (function, mask, count) = match &t.script {

@@ -154,6 +154,10 @@ pub(crate) struct Thread {
     pub resumer: Option<ThreadRef>,
     /// Running `__gc` frames; no collection starts inside one.
     pub finalizers: usize,
+    /// Running frames of hooks.
+    pub hooks: usize,
+    /// Frames with `c_call`.
+    pub c_calls: usize,
     /// Where the live stack ends for the next collection, when an instruction knows better than `live_top`.
     pub collect_top: Option<usize>,
     /// The instructions between two calls of the host's hook, which a coroutine gets from the one that
@@ -184,6 +188,8 @@ impl Default for Thread {
             c_depth: 0,
             resumer: None,
             finalizers: 0,
+            hooks: 0,
+            c_calls: 0,
             collect_top: None,
             hook_count: 0,
             script: None,
@@ -200,15 +206,15 @@ impl Thread {
 
     /// Whether no events are due: in a hook, or in a finalizer (`GCTM`).
     pub fn hooks_off(&self) -> bool {
-        self.finalizers != 0
-            || self.hook_failed
-            || (self.frames.iter()).any(|f| matches!(f.then, Then::Hook { .. }))
+        self.finalizers != 0 || self.hooks != 0 || self.hook_failed
     }
 
     pub fn push_frame(&mut self, frame: Frame) {
         self.no_yield += usize::from(frame.no_yield);
         self.c_depth += usize::from(frame.c_call);
+        self.c_calls += usize::from(frame.c_call);
         self.finalizers += usize::from(matches!(frame.then, Then::Finalizer { .. }));
+        self.hooks += usize::from(matches!(frame.then, Then::Hook { .. }));
         self.frames.push(frame);
     }
 
@@ -216,7 +222,9 @@ impl Thread {
         let frame = self.frames.pop()?;
         self.no_yield -= usize::from(frame.no_yield);
         self.c_depth -= usize::from(frame.c_call);
+        self.c_calls -= usize::from(frame.c_call);
         self.finalizers -= usize::from(matches!(frame.then, Then::Finalizer { .. }));
+        self.hooks -= usize::from(matches!(frame.then, Then::Hook { .. }));
         Some(frame)
     }
 
@@ -228,7 +236,9 @@ impl Thread {
         let (ret, then) = (frame.ret, frame.then);
         self.no_yield -= usize::from(frame.no_yield);
         self.c_depth -= usize::from(frame.c_call);
+        self.c_calls -= usize::from(frame.c_call);
         self.finalizers -= usize::from(matches!(then, Then::Finalizer { .. }));
+        self.hooks -= usize::from(matches!(then, Then::Hook { .. }));
         self.frames.truncate(self.frames.len() - 1);
         Some((ret, then))
     }

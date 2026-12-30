@@ -74,13 +74,29 @@ impl Lua {
             seen: 0,
         }));
         if current {
-            self.trap_each_instruction();
+            self.follow_script_hook();
+        }
+    }
+
+    /// Sets the count of instructions up to the next stop of the run loop by
+    /// what the running thread has: a script's hook to call, one which the
+    /// script has removed, or the host's.
+    pub(super) fn follow_script_hook(&mut self) {
+        match &self.thread.script {
+            Some(script) if script.mask != 0 => self.trap_each_instruction(),
+            // Neither stops the loop (`lua_sethook` with no mask): the host's
+            // hook is gone too, until it is installed again.
+            Some(_) => {
+                self.untrapped.get_or_insert(self.countdown);
+                self.countdown = u64::MAX;
+            }
+            None => self.countdown = self.untrapped.take().unwrap_or(self.countdown),
         }
     }
 
     /// Makes the run loop stop before the next instruction, keeping the
     /// count of the host's hook for the threads without a script's.
-    pub(super) fn trap_each_instruction(&mut self) {
+    fn trap_each_instruction(&mut self) {
         if self.untrapped.is_none() {
             self.untrapped = Some(self.countdown);
         }
@@ -90,8 +106,8 @@ impl Lua {
     /// Before an instruction at which the run loop has stopped for a script's
     /// hook. Gives the step which calls the hook, if a call is due.
     pub(super) fn script_trap(&mut self) -> Option<Stepped> {
-        if self.thread.script.is_none() {
-            self.countdown = self.untrapped.take().unwrap_or(self.countdown);
+        if !self.thread.script.as_ref().is_some_and(|s| s.mask != 0) {
+            self.follow_script_hook();
             return None;
         }
         // The one instruction, after which the loop stops again.

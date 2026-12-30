@@ -370,17 +370,29 @@ impl Lua {
 
     /// The call frames of a coroutine, the innermost first.
     pub fn traceback(&self, thread: ThreadRef) -> Vec<FrameInfo> {
-        let thread = if thread == self.thread_ref {
+        (0..self.depth_of(thread))
+            .filter_map(|level| self.frame_at(thread, level))
+            .collect()
+    }
+
+    /// How many call frames a coroutine has.
+    pub(crate) fn depth_of(&self, thread: ThreadRef) -> usize {
+        self.frames_of(thread).map_or(0, |t| t.frames.len())
+    }
+
+    /// The call frame `level` calls up from the innermost, without looking at the others.
+    pub(crate) fn frame_at(&self, thread: ThreadRef, level: usize) -> Option<FrameInfo> {
+        let t = self.frames_of(thread)?;
+        let index = t.frames.len().checked_sub(level.checked_add(1)?)?;
+        Some(self.frame_info(t, index))
+    }
+
+    pub(crate) fn frames_of(&self, thread: ThreadRef) -> Option<&Thread> {
+        if thread == self.thread_ref {
             Some(&self.thread)
         } else {
             self.state_of(thread)
-        };
-        thread.map_or(Vec::new(), |t| {
-            (0..t.frames.len())
-                .rev()
-                .map(|i| self.frame_info(t, i))
-                .collect()
-        })
+        }
     }
 }
 

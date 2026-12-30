@@ -154,7 +154,7 @@ impl Lua {
         }
         self.switch_to(thread);
         self.root = thread;
-        self.thread.c_depth = 1 + self.c_calls();
+        self.thread.c_depth = 1 + self.thread.c_calls;
         let step = self.enter_thread(args);
         let outcome = self.run(step, host);
         self.switch_to(home);
@@ -180,11 +180,6 @@ impl Lua {
         self.collect_garbage();
         self.finalize_host_objects();
         self.pinned.truncate(kept);
-    }
-
-    /// How many frames of the running thread count towards the C stack.
-    fn c_calls(&self) -> usize {
-        self.thread.frames.iter().filter(|f| f.c_call).count()
     }
 
     fn refuse(&mut self, message: &str) -> Resume {
@@ -664,7 +659,7 @@ impl Lua {
         self.pinned.extend_from_slice(&values);
         self.switch_to(thread);
         self.thread.resumer = Some(resumer);
-        self.thread.c_depth = depth + self.c_calls();
+        self.thread.c_depth = depth + self.thread.c_calls;
         self.enter_thread(&values)
     }
 
@@ -820,6 +815,7 @@ impl Lua {
         {
             frame.c_call = true;
             self.thread.c_depth += 1;
+            self.thread.c_calls += 1;
         }
     }
 
