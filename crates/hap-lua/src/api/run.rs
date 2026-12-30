@@ -877,7 +877,7 @@ impl State {
                 }
                 _ => Ok(Vec::new()),
             };
-            let result = match values {
+            match values {
                 Ok(values) => match state.drive(&mut coroutine, values, context, host, false).0 {
                     // C takes the top of the stack off and makes the sample of it.
                     End::Returned(_) => {
@@ -892,8 +892,7 @@ impl State {
                     }
                 },
                 Err(_) => Err(Outcome::OutOfMemory),
-            };
-            result
+            }
         }))
     }
 
