@@ -11,18 +11,7 @@ use crate::error::LuaError;
 use crate::heap::{Function, Upvalue};
 use crate::number::float_to_int;
 use crate::table::Table;
-use crate::value::{TableRef, UpvalRef, Value};
-
-/// The arithmetic of two numbers of which one at least is a float.
-fn float_arithmetic(op: ArithOp, x: f64, y: f64) -> Option<Value> {
-    match op {
-        ArithOp::Add => Some(Value::Float(x + y)),
-        ArithOp::Sub => Some(Value::Float(x - y)),
-        ArithOp::Mul => Some(Value::Float(x * y)),
-        ArithOp::Div => Some(Value::Float(x / y)),
-        _ => None,
-    }
-}
+use crate::value::{TableRef, UpvalRef, Value, copy_slot};
 
 /// What a `for` loop does with its limit.
 enum Limit {
@@ -57,14 +46,23 @@ impl Lua {
         }
     }
 
-    /// `table[key]` where the table holds it, so that no metamethod can be asked.
+    /// `stack[dst] = table[key]` where `table` holds it under a string, so that no metamethod can be
+    /// asked. The value goes from the table to the slot without a stop on the way, where it would
+    /// stall the next instruction.
     #[inline]
-    fn present(&self, table: Value, key: Value) -> Option<Value> {
-        let Value::Table(table) = table else {
-            return None;
+    fn present(&mut self, table: Value, key: Value, dst: usize) -> bool {
+        let (Value::Table(table), Value::Str(key)) = (table, key) else {
+            return false;
         };
-        let value = self.heap.raw_get(table, key);
-        (!value.is_nil()).then_some(value)
+        let Some(table) = self.heap.tables.get(table.index()) else {
+            return false;
+        };
+        let value = table.get_str(key);
+        if value.is_nil() {
+            return false;
+        }
+        self.thread.stack[dst] = *value;
+        true
     }
 
     pub(crate) fn upvalue_value(&self, cell: UpvalRef) -> Value {
@@ -417,16 +415,13 @@ impl Lua {
             macro_rules! field {
                 ($t:expr, $key:expr, $a:expr, $source:expr) => {{
                     let (table, key) = ($t, $key);
-                    match self.present(table, key) {
-                        Some(value) => set!($a, value),
-                        None => {
-                            step!(self.index_into(table, key, $source, reg($a)));
-                        }
+                    if !self.present(table, key, reg($a)) {
+                        step!(self.index_into(table, key, $source, reg($a)));
                     }
                 }};
             }
             match code[pc] {
-                Op::Move { a, b } => set!(a, get(self, b)),
+                Op::Move { a, b } => copy_slot(&mut self.thread.stack, reg(b), reg(a)),
                 Op::LoadK { a, k } => set!(a, constant(k)),
                 Op::LoadInt { a, i } => set!(a, Value::Int(i64::from(i))),
                 Op::LoadFloat { a, i } => set!(a, Value::Float(f64::from(i))),
@@ -506,27 +501,57 @@ impl Lua {
                     field!(object, key, a, Source::Register(t));
                 }
                 Op::Arith { op, a, b, c } => {
-                    let (x, y) = (val(self, b), val(self, c));
-                    // The common ones here, without the call.
-                    let fast = match (x, y) {
-                        (Value::Int(x), Value::Int(y)) => match op {
-                            ArithOp::Add => Some(Value::Int(x.wrapping_add(y))),
-                            ArithOp::Sub => Some(Value::Int(x.wrapping_sub(y))),
-                            ArithOp::Mul => Some(Value::Int(x.wrapping_mul(y))),
+                    // The common ones here, without the call. The operands are looked at where they
+                    // are and the result is written into its slot: a value put together on the way
+                    // is read back before the processor has stored it, which stalls it.
+                    let dst = reg(a);
+                    macro_rules! int {
+                        ($v:expr) => {{
+                            let v = $v;
+                            self.thread.stack[dst] = Value::Int(v);
+                            continue;
+                        }};
+                    }
+                    macro_rules! float {
+                        ($v:expr) => {{
+                            let v = $v;
+                            self.thread.stack[dst] = Value::Float(v);
+                            continue;
+                        }};
+                    }
+                    let x = match b {
+                        Rk::R(r) => &self.thread.stack[base + r as usize],
+                        Rk::K(k) => &proto.constants[k as usize],
+                    };
+                    let y = match c {
+                        Rk::R(r) => &self.thread.stack[base + r as usize],
+                        Rk::K(k) => &proto.constants[k as usize],
+                    };
+                    let numbers = match (x, y) {
+                        (&Value::Int(x), &Value::Int(y)) => match op {
+                            ArithOp::Add => int!(x.wrapping_add(y)),
+                            ArithOp::Sub => int!(x.wrapping_sub(y)),
+                            ArithOp::Mul => int!(x.wrapping_mul(y)),
                             // Where the divisor is positive, Lua's is this one.
-                            ArithOp::Mod if y > 0 => Some(Value::Int(x.rem_euclid(y))),
+                            ArithOp::Mod if y > 0 => int!(x.rem_euclid(y)),
                             _ => None,
                         },
-                        (Value::Float(x), Value::Float(y)) => float_arithmetic(op, x, y),
-                        (Value::Float(x), Value::Int(y)) => float_arithmetic(op, x, y as f64),
-                        (Value::Int(x), Value::Float(y)) => float_arithmetic(op, x as f64, y),
+                        (&Value::Float(x), &Value::Float(y)) => Some((x, y)),
+                        (&Value::Float(x), &Value::Int(y)) => Some((x, y as f64)),
+                        (&Value::Int(x), &Value::Float(y)) => Some((x as f64, y)),
                         _ => None,
                     };
-                    let done = match fast {
-                        Some(value) => Ok(value),
-                        None => ops::arithmetic(op, x, y),
-                    };
-                    match done {
+                    if let Some((x, y)) = numbers {
+                        match op {
+                            ArithOp::Add => float!(x + y),
+                            ArithOp::Sub => float!(x - y),
+                            ArithOp::Mul => float!(x * y),
+                            ArithOp::Div => float!(x / y),
+                            _ => {}
+                        }
+                    }
+                    let (x, y) = (val(self, b), val(self, c));
+                    match ops::arithmetic(op, x, y) {
                         Ok(v) => set!(a, v),
                         Err(ops::ArithError::ModByZero) => {
                             return Err(self.error("attempt to perform 'n%0'"));

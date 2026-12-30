@@ -190,20 +190,21 @@ impl Table {
         }
     }
 
-    /// `get` for a string key, which most are.
+    /// `get` for a string key, which most are: the value where it lies.
     #[inline]
-    fn get_str(&self, key: StrRef) -> Value {
+    pub fn get_str(&self, key: StrRef) -> &Value {
+        const NIL: &Value = &Value::Nil;
         if self.nodes.is_empty() {
-            return Value::Nil;
+            return NIL;
         }
         let mut i = mix(u64::from(key.0)) as usize & (self.nodes.len() - 1);
         loop {
             let node = &self.nodes[i];
             if node.key == Value::Str(key) && !node.dead {
-                return node.value;
+                return &node.value;
             }
             match node.next {
-                0 => return Value::Nil,
+                0 => return NIL,
                 n => i = (i as isize + n as isize) as usize,
             }
         }
@@ -212,7 +213,7 @@ impl Table {
     #[inline]
     pub fn get(&self, key: Value) -> Value {
         if let Value::Str(s) = key {
-            return self.get_str(s);
+            return *self.get_str(s);
         }
         match normalise(key) {
             Value::Int(i) => self.get_int(i),

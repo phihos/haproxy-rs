@@ -8,7 +8,7 @@ use super::{Event, Lua, Resume};
 use crate::api::Host;
 use crate::error::{ErrorKind, LuaError};
 use crate::heap::{Function, Upvalue};
-use crate::value::{FuncRef, ThreadRef, Value};
+use crate::value::{FuncRef, ThreadRef, Value, copy_slot};
 
 /// `__call` handlers that are not functions themselves, one behind the other.
 const MAX_CALL_CHAIN: usize = 10_000;
@@ -756,7 +756,10 @@ impl Lua {
             return Ok(Step::Run);
         };
         let from = self.thread.top.saturating_sub(n);
-        self.thread.stack.copy_within(from..from + n, frame.ret);
+        match n {
+            1 => copy_slot(&mut self.thread.stack, from, frame.ret),
+            _ => self.thread.stack.copy_within(from..from + n, frame.ret),
+        }
         self.deliver(frame.then, frame.ret, n)
     }
 

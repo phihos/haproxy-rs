@@ -130,3 +130,15 @@ impl From<f64> for Value {
         Value::Float(f)
     }
 }
+
+/// `stack[to] = stack[from]`, a number as its tag and its value: what arithmetic and a call have just
+/// written is in the processor's store buffer, from where a copy of the whole slot at once cannot be
+/// read, and waiting for it takes longer than the instruction.
+#[inline]
+pub(crate) fn copy_slot(stack: &mut [Value], from: usize, to: usize) {
+    match stack[from] {
+        Value::Int(i) => stack[to] = Value::Int(i),
+        Value::Float(f) => stack[to] = Value::Float(f),
+        other => stack[to] = other,
+    }
+}
