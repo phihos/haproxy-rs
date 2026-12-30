@@ -1,5 +1,5 @@
 title = "A small request of an HTTP/2 client costs a quarter more instructions than in C"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = []
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/hpack/"]
