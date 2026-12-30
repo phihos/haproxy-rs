@@ -5,7 +5,7 @@ use hap_http::h1::{MsgFlags, Options, Parser};
 use hap_http::message::{Block, Message};
 use hap_http::method::Method;
 
-use super::{Exchange, Modes, Want, Writer};
+use super::{Exchange, Modes, Passage, Want, Writer};
 
 fn parsed(mut parser: Parser, input: &str) -> Message {
     let mut input = input.as_bytes().to_vec();
@@ -251,4 +251,26 @@ fn glitch_thresholds() {
     assert_eq!(judge(4, 2), Tolerated);
     assert_eq!(judge(4, 3), Closes);
     assert_eq!(judge(4, 4), Fails);
+}
+
+/// A writer of a chunked request whose head has gone.
+fn chunked_request() -> (Writer, Exchange) {
+    let (mut writer, mut exchange) = (Writer::new(false), Exchange::default());
+    let mut head = request("POST / HTTP/1.1\r\nhost: a\r\ntransfer-encoding: chunked\r\n\r\n");
+    write(&mut writer, &mut exchange, &mut head).expect("written");
+    (writer, exchange)
+}
+
+#[test]
+fn what_is_held_back_at_the_server() {
+    let (mut writer, mut exchange) = chunked_request();
+    assert!(!writer.holds(&exchange, Passage::WithHead, false));
+    // Forwarded data goes as what went before it, which the stream decides.
+    assert!(!writer.holds(&exchange, Passage::Forwarded, false));
+    assert!(writer.holds(&exchange, Passage::Stream, false));
+    assert!(writer.holds(&exchange, Passage::Forwarded, false));
+    assert!(!writer.holds(&exchange, Passage::Stream, true));
+    let mut end = part("x", true);
+    write(&mut writer, &mut exchange, &mut end).expect("written");
+    assert!(!writer.holds(&exchange, Passage::Stream, false));
 }

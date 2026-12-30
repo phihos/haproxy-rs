@@ -9,7 +9,7 @@ pub(crate) mod spare;
 #[cfg(test)]
 mod tests;
 
-pub use encode::{Exchange, Modes, Want, WriteError, Writer};
+pub use encode::{Exchange, Modes, Passage, Want, WriteError, Writer};
 pub use front::{Front, Refused, Sockets};
 pub(crate) use front::{streams_events, unread};
 pub(crate) use h1s::H1s;

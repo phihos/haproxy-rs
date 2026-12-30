@@ -2,15 +2,15 @@
 
 use super::Signal;
 use crate::filters::{Filters, Step};
-use crate::h1::WriteError;
 use crate::h1::spare;
+use crate::h1::{Passage, WriteError};
 use crate::log;
 use crate::runtime::Shared;
 use crate::server;
 use crate::splicing::{self, Lane, Stuck, Taken};
 use crate::stream::Stream;
 use crate::stream::client::{APPLICATION_KEEPS, Client, Request, RequestError, SendError};
-use crate::stream::count::Mux;
+use crate::stream::count::{Forwarding, Mux};
 use crate::stream::rarely::rarely;
 use crate::stream::turns;
 use crate::stream::upstream::Sink;
@@ -378,6 +378,8 @@ async fn forward_body(
 ) -> Result<(), UploadError> {
     // The head, which has yet to be sent with what has arrived.
     let mut head_waits = !out.is_empty();
+    // How the last read of an HTTP/1 client went on.
+    let mut passage = Passage::Stream;
     // What has come with the head of a multiplexed client goes out with it in the reference,
     // which does not hold that back.
     let mut with_head = first_chunk && !client.nothing_waits();
@@ -421,9 +423,6 @@ async fn forward_body(
     };
     let mut unparsed = 0;
     let mut narrowed = false;
-    // Only the body of a multiplexed client is held back here. What the reference forwards past
-    // its stream (C: h1_fastfwd) goes out as the head did, which is at once.
-    let corks = progress.body_follows_head;
     // When the write went which lost the request's end.
     let mut lost = None;
     loop {
@@ -479,17 +478,18 @@ async fn forward_body(
                             // The room holds it: it is empty.
                             let _ = body.push(crate::filters::torn_trailers());
                         }
+                        let part = match std::mem::take(&mut with_head) {
+                            true => Passage::WithHead,
+                            false => passage,
+                        };
                         let written =
                             writer.write(exchange, body, more, shared.closes(backend), &mut out);
                         if writer.cut || written.is_err() {
                             progress.request_cut.set(true);
                         }
-                        // Part of an unfinished request is not sent off by itself
-                        // (C: h1_snd_buf, H1C_F_CO_MSG_MORE).
-                        let wait = !std::mem::take(&mut with_head)
-                            && corks
-                            && !progress.no_delay.get()
-                            && writer.expects_more(exchange);
+                        // Part of an unfinished request may wait for more to follow.
+                        let wait = !out.is_empty()
+                            && writer.holds(exchange, part, progress.no_delay.get());
                         writer.cork(wait);
                         // What could be written before a fault still goes out.
                         let sent = forward_to(server, &out, progress, server_reads).await;
@@ -761,6 +761,14 @@ async fn forward_body(
             && !progress.server_expected.replace(true)
         {
             progress.signals.notify_one(Signal::Changed);
+        }
+        // What was buffered already goes on as the read which brought it did.
+        if read != 0 {
+            passage = match forwarding.as_ref().map_or(0, Forwarding::passed) {
+                0 => Passage::Stream,
+                _ if progress.upgrade_asked => Passage::Stream,
+                _ => Passage::Forwarded,
+            };
         }
         lane.streamer.received(read, size, filled);
         due = true;

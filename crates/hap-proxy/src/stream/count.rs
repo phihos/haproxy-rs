@@ -100,6 +100,8 @@ pub(crate) struct Forwarding<'a> {
     /// C still passes through the stream.
     buffer: u64,
     through: u64,
+    /// Of the last read, the bytes which went past the stream.
+    passed: u64,
 }
 
 impl<'a> Forwarding<'a> {
@@ -126,6 +128,7 @@ impl<'a> Forwarding<'a> {
             // Less `HTX_BUF_OVERHEAD`, which is 56 bytes.
             buffer: u64::from(global.tune.bufsize).saturating_sub(56),
             through: 0,
+            passed: 0,
         })
     }
 
@@ -136,11 +139,18 @@ impl<'a> Forwarding<'a> {
         self
     }
 
+    /// The bytes of the last read which C forwards past its stream; 0 if any
+    /// of its data goes through it first.
+    pub(crate) fn passed(&self) -> u64 {
+        self.passed
+    }
+
     /// `n` bytes have been read behind a head which has been passed on, `left`
     /// being what was then to be read of the data under way, if there was one.
     ///
     /// Whether forwarding reached the end of that data.
     pub(crate) fn read(&mut self, n: usize, left: Option<u64>) -> bool {
+        self.passed = 0;
         let n = n as u64;
         let ended = std::mem::replace(&mut self.inside, false);
         let Some(left) = left.filter(|_| n != 0) else {
@@ -158,6 +168,9 @@ impl<'a> Forwarding<'a> {
             return false;
         }
         self.inside = n < left;
+        if through == 0 {
+            self.passed = data;
+        }
         if let Consumer::H1(consumer) = self.consumer {
             consumer.sent(data);
         }
@@ -975,6 +988,7 @@ mod tests {
             inside: false,
             buffer: 1000,
             through: 0,
+            passed: 0,
         };
         for &(n, left) in reads {
             forwarding.read(n, left);
@@ -994,6 +1008,7 @@ mod tests {
             inside: false,
             buffer: 1000,
             through: 0,
+            passed: 0,
         };
         assert!(!forwarding.read(400, Some(2000)));
         assert!(forwarding.read(1600, Some(1600)));

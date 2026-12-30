@@ -131,6 +131,19 @@ pub enum Progress {
     Tunnel,
 }
 
+/// Which way a part of a request takes to its server, which decides whether it
+/// is held back there (`MSG_MORE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passage {
+    /// With the head, which is never held back (C: `SC_FL_SND_ASAP`, one shot).
+    WithHead,
+    /// Through the stream: an unfinished message waits for more of it (C: `h1_snd_buf`).
+    Stream,
+    /// Past the stream, from one connection to the other: as what went before
+    /// (C: `h1_done_ff`).
+    Forwarded,
+}
+
 /// Why a message could not be written (`H1S_F_PROCESSING_ERROR`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteError {
@@ -200,6 +213,8 @@ pub struct Writer {
     pub(crate) trace: crate::trace::h1::Traced,
     /// The flag of the socket to a server for `MSG_MORE` ([`Writer::cork`]).
     pub more: Option<Arc<AtomicBool>>,
+    /// The last part was held back (C: `H1C_F_CO_MSG_MORE`).
+    held: bool,
 }
 
 impl Writer {
@@ -230,6 +245,7 @@ impl Writer {
             exhausted: false,
             trace: None,
             more: None,
+            held: false,
         }
     }
 
@@ -246,6 +262,20 @@ impl Writer {
         self.progress == Progress::Body
             && !self.skips_payload(ex)
             && (self.chunked() || has(self.flags, MsgFlags::CLEN) && self.remaining != 0)
+    }
+
+    /// Whether what has just been written waits at the server for more, which
+    /// [`Writer::cork`] is then told. `no_delay` is `option http-no-delay`, a
+    /// tunnel or a stream of events (C: `SC_FL_SND_NEVERWAIT`).
+    pub fn holds(&mut self, ex: &Exchange, passage: Passage, no_delay: bool) -> bool {
+        let unfinished = self.expects_more(ex) || self.progress == Progress::Trailers;
+        self.held = unfinished
+            && match passage {
+                Passage::WithHead => false,
+                Passage::Stream => !no_delay,
+                Passage::Forwarded => self.held,
+            };
+        self.held
     }
 
     /// How many bytes of the body may go out next without passing through
