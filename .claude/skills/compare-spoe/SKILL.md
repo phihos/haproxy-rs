@@ -27,6 +27,20 @@ SPOE_RANDOM=seed:100 python3 $S/compare.py $R/haproxy target/debug/haproxy rnd  
 1000 requests waiting for a late or mute agent. The agent's side is `fastagent.rs`; its second argument delays the
 `ACK`s. A script which sets `RLIMIT_AS` hands it to the programs it starts: their threads need small stacks.
 
+`SPOE_STRAY=seed:100 python3 $S/compare.py $R/haproxy target/debug/haproxy str` draws stray, cut and ill-formed
+frames between the answers. The reference differs from itself on about 5 of 100, ours from it on 1.
+
+## Where the CPU goes, on a busy machine
+
+Instructions counted by callgrind do not move with the load, and the reference has symbols. Give both `global` `chroot /`
+(a process run as root makes one of its own and callgrind cannot write its file) and `maxconn 100`, start with
+`valgrind --tool=callgrind --instr-atstart=no --callgrind-out-file=FILE`, turn it on with `callgrind_control -i on PID`
+once it listens (else the loading of CA files is most of it), load with a fixed `h2load -n`, end with `SIGTERM` (bash
+ignores `SIGINT` in a background job). `callgrind_annotate FILE` for both.
+
+A wait of a small request measured by the clock on a busy machine is mostly waiting for a core. The CPU time all threads
+of the proxy used between the request and its answer (`/proc/PID/task/*/schedstat`) says what the thread did first.
+
 ## Which time limit runs for an exchange
 
 The `time-*` cases. Before the connection is ready (the agent's `HELLO`) it is `timeout connect` of the agents'
