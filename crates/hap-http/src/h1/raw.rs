@@ -5,8 +5,7 @@ use super::head::Head;
 use super::options::Options;
 use super::scan::{Context, Cursor, Scanned, scan};
 use super::state::{MsgFlags, State};
-use crate::message::Text;
-use crate::message::{BUFFER_HEADER_SIZE, Block, Field, LineFlags, Message, StatusLine};
+use crate::message::{BUFFER_HEADER_SIZE, Block, LineFlags, Message, StatusLine};
 
 /// Converts `raw`, status line to the last body byte, into a message of at most
 /// `buffer_size` bytes (`tune.bufsize`) with at most `max_headers` fields

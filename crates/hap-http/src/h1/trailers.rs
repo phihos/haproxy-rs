@@ -7,7 +7,6 @@ use super::options::Hardening;
 use super::scan::{Context, Cursor, Scanned, scan};
 use super::state::{MsgFlags, State};
 use crate::chars::{is_token, trim_lws};
-use crate::message::Text;
 use crate::message::{Block, Field, Message};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
