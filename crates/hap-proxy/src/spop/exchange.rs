@@ -73,7 +73,10 @@ pub(crate) fn call(
     if let Some(parent) = parent {
         session.vars.borrow_mut().set_parent(parent);
     }
-    spawn_local(run(shared.clone(), session, task, answer_in, cancelled));
+    // Made where it stays: it is large, and every exchange has one.
+    let slot = Box::new_uninit();
+    let exchange = run(shared.clone(), session, task, answer_in, cancelled);
+    spawn_local(Box::into_pin(Box::write(slot, exchange)));
     Call {
         answer,
         _cancel: cancel,
@@ -113,109 +116,114 @@ fn apart(origin: &Session) -> Session {
     session
 }
 
-async fn run(
+// Not an `async fn`: only the future of an `async` block is made in place.
+#[allow(clippy::manual_async_fn)]
+fn run(
     shared: Arc<Shared>,
-    mut session: Session,
+    session: Session,
     task: Task,
     answer: oneshot::Sender<Answer>,
     cancelled: oneshot::Receiver<()>,
-) {
-    let Task {
-        backend,
-        settings,
-        messages,
-        deadline,
-        poke,
-    } = task;
-    let mut stream = Stream::new(shared.clone(), &mut session, Message::new(0), true);
-    stream.count_stream(true);
-    stream.backend = backend;
-    stream.assign_backend();
-    // The rules of the backend for the request side, which see a frame which
-    // is there as a whole. C: AN_REQ_INSPECT_BE, SRV_RULES, STICKING_RULES
-    let refused = !request_rules(&mut stream);
-    let kill = stream.kill.clone();
-    let progress = Progress::default();
-    // `timeout processing`
-    let expired = async {
-        match deadline {
-            Some(at) => sleep_until(at).await,
-            None => std::future::pending().await,
-        }
-    };
-    let mut cancelled = cancelled;
-    let mut answer = Some(answer);
-    // What the filter is told, once.
-    let mut tell = |result: Answer| {
-        if let Some(answer) = answer.take() {
-            let _ = answer.send(result);
-            poke.notify_one();
-        }
-    };
-    // The stream of the connection, which is let go of once the filter has had
-    // the answer and gone on: what it sends then finds the connection taken.
-    let mut held = None;
-    // One given up before it has begun connects all the same: C's stream has
-    // its backend from the start. It sends if the connection is ready.
-    let gone = matches!(cancelled.try_recv(), Err(TryRecvError::Closed));
-    progress.stopped.set(gone);
-    let (result, given_up) = {
-        let mut attempts = pin!(attempts(
-            &mut stream,
-            refused,
-            &settings,
-            &messages,
-            &progress,
-            &mut held
-        ));
-        let (result, given_up) = tokio::select! {
-            biased;
-            result = &mut attempts => ((!gone).then_some(result), gone),
-            _ = &mut cancelled, if !gone => (None, true),
-            () = expired => (Some(Err(PROCESSING_TIMEOUT)), true),
-            _ = kill.told() => (Some(Err(status(error::IO))), true),
-        };
-        // A connection under way is made all the same, and kept.
-        if given_up && !gone && progress.connecting.get() {
-            progress.stopped.set(true);
-            // The filter does not wait for that.
-            if let Some(result) = &result {
-                tell(result.clone());
+) -> impl Future<Output = ()> {
+    async move {
+        let mut session = session;
+        let Task {
+            backend,
+            settings,
+            messages,
+            deadline,
+            poke,
+        } = task;
+        let mut stream = Stream::new(shared.clone(), &mut session, Message::new(0), true);
+        stream.count_stream(true);
+        stream.backend = backend;
+        stream.assign_backend();
+        // The rules of the backend for the request side, which see a frame which
+        // is there as a whole. C: AN_REQ_INSPECT_BE, SRV_RULES, STICKING_RULES
+        let refused = !request_rules(&mut stream);
+        let kill = stream.kill.clone();
+        let progress = Progress::default();
+        // `timeout processing`
+        let expired = async {
+            match deadline {
+                Some(at) => sleep_until(at).await,
+                None => std::future::pending().await,
             }
-            let _ = attempts.await;
+        };
+        let mut cancelled = cancelled;
+        let mut answer = Some(answer);
+        // What the filter is told, once.
+        let mut tell = |result: Answer| {
+            if let Some(answer) = answer.take() {
+                let _ = answer.send(result);
+                poke.notify_one();
+            }
+        };
+        // The stream of the connection, which is let go of once the filter has had
+        // the answer and gone on: what it sends then finds the connection taken.
+        let mut held = None;
+        // One given up before it has begun connects all the same: C's stream has
+        // its backend from the start. It sends if the connection is ready.
+        let gone = matches!(cancelled.try_recv(), Err(TryRecvError::Closed));
+        progress.stopped.set(gone);
+        let (result, given_up) = {
+            let mut attempts = pin!(attempts(
+                &mut stream,
+                refused,
+                &settings,
+                &messages,
+                &progress,
+                &mut held
+            ));
+            let (result, given_up) = tokio::select! {
+                biased;
+                result = &mut attempts => ((!gone).then_some(result), gone),
+                _ = &mut cancelled, if !gone => (None, true),
+                () = expired => (Some(Err(PROCESSING_TIMEOUT)), true),
+                _ = kill.told() => (Some(Err(status(error::IO))), true),
+            };
+            // A connection under way is made all the same, and kept.
+            if given_up && !gone && progress.connecting.get() {
+                progress.stopped.set(true);
+                // The filter does not wait for that.
+                if let Some(result) = &result {
+                    tell(result.clone());
+                }
+                let _ = attempts.await;
+            }
+            (result, given_up)
+        };
+        let mut bytes = stream.sent;
+        // C counts the frame's type with what it sends, whether or not there is a
+        // server to take it.
+        bytes.req_in = messages.len() as u64 + 1;
+        // An `ACK` with nothing in it is handed on as one `NOOP`.
+        bytes.res_in = match &result {
+            Some(Ok(actions)) => actions.len().max(1) as u64,
+            _ => 0,
+        };
+        stream.both(|c| c.bytes += bytes);
+        let gone_already = given_up && result.is_none();
+        // C: the server is let go of as the `ACK` ends the exchange's side of the stream, and the
+        // stream itself, with the backend's count, only behind the asking stream's next step.
+        if matches!(result, Some(Ok(_))) {
+            stream.release_server();
         }
-        (result, given_up)
-    };
-    let mut bytes = stream.sent;
-    // C counts the frame's type with what it sends, whether or not there is a
-    // server to take it.
-    bytes.req_in = messages.len() as u64 + 1;
-    // An `ACK` with nothing in it is handed on as one `NOOP`.
-    bytes.res_in = match &result {
-        Some(Ok(actions)) => actions.len().max(1) as u64,
-        _ => 0,
-    };
-    stream.both(|c| c.bytes += bytes);
-    let gone_already = given_up && result.is_none();
-    // C: the server is let go of as the `ACK` ends the exchange's side of the stream, and the
-    // stream itself, with the backend's count, only behind the asking stream's next step.
-    if matches!(result, Some(Ok(_))) {
+        if let Some(result) = result {
+            tell(result);
+        }
+        if !gone_already && !gone {
+            let _ = cancelled.await;
+        }
+        yield_now().await;
+        if let Some(call) = held.as_mut().filter(|_| given_up) {
+            call.abandon();
+        }
+        drop(held);
         stream.release_server();
+        stream.release_backend();
+        stream.count_stream(false);
     }
-    if let Some(result) = result {
-        tell(result);
-    }
-    if !gone_already && !gone {
-        let _ = cancelled.await;
-    }
-    yield_now().await;
-    if let Some(call) = held.as_mut().filter(|_| given_up) {
-        call.abandon();
-    }
-    drop(held);
-    stream.release_server();
-    stream.release_backend();
-    stream.count_stream(false);
 }
 
 /// The `tcp-request content` rules of the agents' backend and those which say

@@ -162,24 +162,21 @@ pub(super) fn attach(
 }
 
 impl SpoeContext {
-    fn messages(&self, which: Which) -> Vec<usize> {
+    fn messages(&self, which: Which) -> impl Iterator<Item = usize> {
         let config = &self.agent.config;
-        match which {
-            Which::Event(event) => config
-                .on_event
-                .iter()
-                .copied()
-                .filter(|&at| config.messages[at].event == Some(event))
-                .collect(),
-            Which::Group(at) => config.groups[at].messages.clone(),
-        }
+        let (listed, event) = match which {
+            Which::Event(event) => (&config.on_event, Some(event)),
+            Which::Group(at) => (&config.groups[at].messages, None),
+        };
+        let sent = move |&at: &usize| event.is_none() || config.messages[at].event == event;
+        listed.iter().copied().filter(sent)
     }
 
     /// The messages of a `NOTIFY` (`spoe_encode_messages`), `None` if they
     /// are too long for a frame.
     fn encode(
         &self,
-        list: &[usize],
+        list: impl Iterator<Item = usize>,
         direction: Direction,
         context: &mut dyn Context,
     ) -> Option<Vec<u8>> {
@@ -190,8 +187,9 @@ impl SpoeContext {
         // Room for the header, and the frame's type which C counts.
         let limit = (self.agent.config.agent.max_frame_size as usize)
             .saturating_sub(frame::HEADER_ROOM + 1);
-        let mut out = Vec::new();
-        for &at in list {
+        // What most messages take, at once.
+        let mut out = Vec::with_capacity(limit.min(256));
+        for at in list {
             let message = &self.agent.config.messages[at];
             if let Some(condition) = &message.condition
                 && condition.holds(options, context) != Some(true)
@@ -326,10 +324,9 @@ impl SpoeContext {
             self.started = Some(now);
             self.time = -1;
             self.status = 0;
-            let list = self.messages(which);
             let shared = target.shared().clone();
             let context: &mut dyn Context = target;
-            match self.encode(&list, direction, context) {
+            match self.encode(self.messages(which), direction, context) {
                 None => self.status = TOO_BIG,
                 // No condition holds: nothing is sent.
                 Some(messages) if messages.is_empty() => {
@@ -410,7 +407,8 @@ impl SpoeContext {
         direction: Direction,
         target: &mut dyn Target,
     ) -> Result<Step, Failed> {
-        if matches!(self.state, State::Over) || self.messages(Which::Event(event)).is_empty() {
+        if matches!(self.state, State::Over) || self.messages(Which::Event(event)).next().is_none()
+        {
             return Ok(Step::Done);
         }
         if self.run(Which::Event(event), direction, target).is_none() {
@@ -486,12 +484,12 @@ impl Filter for SpoeContext {
     fn analysers(&self) -> u32 {
         ANALYSERS
             .iter()
-            .filter(|(_, event)| !self.messages(Which::Event(*event)).is_empty())
+            .filter(|(_, event)| self.messages(Which::Event(*event)).next().is_some())
             .fold(0, |bits, (bit, _)| bits | bit)
     }
 
     fn receives_first(&self) -> bool {
-        let sent_on = |event| !self.messages(Which::Event(event)).is_empty();
+        let sent_on = |event| self.messages(Which::Event(event)).next().is_some();
         sent_on(On::ClientSession)
             || sent_on(On::FrontendTcpRequest)
             || !self.agent.config.groups.is_empty()
