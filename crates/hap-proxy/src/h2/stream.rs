@@ -1162,87 +1162,91 @@ impl Response for H2Response<'_> {
 }
 
 /// Serves the request `head` and then lets its stream go.
-pub async fn serve(
+///
+/// Not an `async fn`, whose future would hold what it is given twice.
+pub fn serve(
     link: Link,
     head: Head,
     shared: Arc<Shared>,
     mut session: Session,
     sending: Sending,
-) {
-    let room = shared
-        .message_capacity()
-        .saturating_sub(shared.global.tune.max_rewrite.max(0) as usize + head.message.used());
-    let (gone, malformed) = {
-        let mut conn = link.borrow_mut();
-        if let Some(stream) = conn.streams.get_mut(&head.sid) {
-            stream.started = true;
-        }
-        conn.streams.get(&head.sid).map_or((true, false), |stream| {
-            (conn.gone_seen(stream, room), stream.malformed)
-        })
-    };
-    let mut client = H2Client::new(link.clone(), &head, sending);
-    client.room = room;
-    let sid = head.sid;
-    let mut head = head;
-    // What has arrived of a request given up is part of it, as it is of C's
-    // buffer.
-    if gone && !malformed {
-        let mut conn = link.borrow_mut();
-        if let Some(stream) = conn.streams.get_mut(&sid) {
-            let mut left_over = false;
-            // As much as the request's buffer takes (C: h2_rcv_buf).
-            let mut space = room.saturating_sub(BLOCK_OVERHEAD);
-            while let Some(chunk) = stream.rx.data.pop_front() {
-                let part = &chunk[..chunk.len().min(space)];
-                let taken = head.message.push_data(part, false);
-                space -= taken;
-                left_over |= taken != chunk.len();
+) -> impl Future<Output = ()> {
+    async move {
+        let room = shared
+            .message_capacity()
+            .saturating_sub(shared.global.tune.max_rewrite.max(0) as usize + head.message.used());
+        let (gone, malformed) = {
+            let mut conn = link.borrow_mut();
+            if let Some(stream) = conn.streams.get_mut(&head.sid) {
+                stream.started = true;
             }
-            // A body cut short never ends the message.
-            let short = left_over || stream.flags.content_length && stream.body_len != 0;
-            if stream.flags.end_received && !short {
-                head.message.set_eom();
-            }
-        }
-    }
-    let waits = link
-        .borrow()
-        .streams
-        .get(&sid)
-        .is_some_and(|s| !s.rx.data.is_empty());
-    if waits {
-        client.early = Early::Head(head.message.used());
-    }
-    let complete = head.message.eom();
-    // A request which turned out bad before it was looked at is refused as
-    // one which could not be read.
-    let had = crate::log::payload(&head.message);
-    let message = if malformed {
-        Message::new(shared.message_capacity())
-    } else {
-        head.message
-    };
-    // `mode haterm` never shuts a request's side, which the others do once
-    // the response is complete.
-    let haterm = shared.proxies[session.frontend].haterm;
-    let session = &mut session;
-    let make = move || {
-        let mut stream = Stream::new(shared, session, message, false);
-        if malformed {
-            stream.refuse_head();
-            // What was read of it counts all the same.
-            stream.record.bytes_in = had;
-        }
-        // The client has given up before the request was looked at: the rules
-        // run but nothing is sent.
+            conn.streams.get(&head.sid).map_or((true, false), |stream| {
+                (conn.gone_seen(stream, room), stream.malformed)
+            })
+        };
+        let mut client = H2Client::new(link.clone(), &head, sending);
+        client.room = room;
+        let sid = head.sid;
+        let mut head = head;
+        // What has arrived of a request given up is part of it, as it is of C's
+        // buffer.
         if gone && !malformed {
-            stream.abandoned_by_client(complete);
+            let mut conn = link.borrow_mut();
+            if let Some(stream) = conn.streams.get_mut(&sid) {
+                let mut left_over = false;
+                // As much as the request's buffer takes (C: h2_rcv_buf).
+                let mut space = room.saturating_sub(BLOCK_OVERHEAD);
+                while let Some(chunk) = stream.rx.data.pop_front() {
+                    let part = &chunk[..chunk.len().min(space)];
+                    let taken = head.message.push_data(part, false);
+                    space -= taken;
+                    left_over |= taken != chunk.len();
+                }
+                // A body cut short never ends the message.
+                let short = left_over || stream.flags.content_length && stream.body_len != 0;
+                if stream.flags.end_received && !short {
+                    head.message.set_eom();
+                }
+            }
         }
-        stream
-    };
-    let outcome = Stream::run_made(make, &mut client).await;
-    detach(&link, sid, client.kill, outcome, haterm);
+        let waits = link
+            .borrow()
+            .streams
+            .get(&sid)
+            .is_some_and(|s| !s.rx.data.is_empty());
+        if waits {
+            client.early = Early::Head(head.message.used());
+        }
+        let complete = head.message.eom();
+        // A request which turned out bad before it was looked at is refused as
+        // one which could not be read.
+        let had = crate::log::payload(&head.message);
+        let message = if malformed {
+            Message::new(shared.message_capacity())
+        } else {
+            head.message
+        };
+        // `mode haterm` never shuts a request's side, which the others do once
+        // the response is complete.
+        let haterm = shared.proxies[session.frontend].haterm;
+        let session = &mut session;
+        let make = move || {
+            let mut stream = Stream::new(shared, session, message, false);
+            if malformed {
+                stream.refuse_head();
+                // What was read of it counts all the same.
+                stream.record.bytes_in = had;
+            }
+            // The client has given up before the request was looked at: the rules
+            // run but nothing is sent.
+            if gone && !malformed {
+                stream.abandoned_by_client(complete);
+            }
+            stream
+        };
+        let outcome = Stream::run_made(make, &mut client).await;
+        detach(&link, sid, client.kill, outcome, haterm);
+    }
 }
 
 /// The stream of the application is over (`h2_shut`, `h2_detach`): the client

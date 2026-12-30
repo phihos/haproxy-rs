@@ -514,8 +514,8 @@ async fn serve(
                 let mut stream_session = session.for_stream();
                 stream_session.mux = ClientMux::H2(link.clone(), head.sid);
                 let (link, shared) = (link.clone(), shared.clone());
-                spawn_local(watched_in_place(|| async move {
-                    stream::serve(link, head, shared, stream_session, sending).await;
+                spawn_local(watched_in_place(|| {
+                    stream::serve(link, head, shared, stream_session, sending)
                 }));
             }
             {
