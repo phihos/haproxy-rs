@@ -33,11 +33,18 @@ mode are enough for the build which collects at every instruction.
 ## Hooks
 
 C tells a script's hook of the instructions it fetches, and its compiler and interpreter fetch other ones than
-ours: `vm/hooks.rs` follows it (`untraced`, the second instruction of arithmetic which calls a metamethod,
-`oldpc` after any return). Still not followed, and so kept out of the fuzzer's counted programs (`COUNTED`): C
-loads into a register, as an instruction of its own, a constant which its `<`/`<=` cannot hold (not an integer
-of 8 bits) and a constant left of `-`, `/` and the like, where ours takes it as an operand. To find such a case,
-give the hook count 1 and log `debug.getinfo(2,"l").currentline` for each statement in turn.
+ours. The compiler loads a constant by an instruction of its own where C's has no room for it (`Holds` in
+`compiler/code.rs`); `vm/hooks.rs` follows the rest for a script's hook (`untraced`, the second instruction of
+arithmetic which calls a metamethod, `oldpc` after any return) and `uncount`/`work(1)` in `vm/exec.rs` for the
+host's. The host's count can be asked of liblua with `lua_sethook(s, hook, 8, 1)` (the test
+`the_host_hook_counts_as_liblua_does`), a script's by logging `debug.getinfo(2,"l").currentline` with a count of 1.
+
+## Lua functions which a library function calls
+
+A function which cannot yield there runs inside `call_direct` (`vm/direct.rs`), from the task itself: anything but
+its plain return (error, hook, a yield, a library function which calls Lua) goes to the run loop with the frames of
+an ordinary call. Both ways must be tried by a test: `debug.sethook` and more than `MAX_DIRECT` nested calls take
+the ordinary one (`tests/data/direct.lua`).
 
 ## Cases that reach the outside
 

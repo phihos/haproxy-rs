@@ -275,10 +275,11 @@ end
 debug.sethook(_h, "%s", %d)%s"""
 
 
-# What a `count` hook may watch: constants which are not operands of our comparisons and of subtraction, where C
-# loads them first (a float with a fraction, an integer beyond 8 bits, a constant on the left of `-`), are left out.
+# What a `count` hook may watch: one statement of each kind for which C fetches other instructions than a plain
+# reading of the source suggests.
 COUNTED = [
-    "a = a + 1", "a = a * b", "b = b - 1", "a = -a", "b = #t", "a, b = b, a", "t[#t+1] = a", "t[1] = nil",
+    "b = 10 - a", "a = a - 1000", "b = a / 2.5", "b = 1000 < a", "if a < 2.5 then b = 1 end", "b = a >= 200",
+    "a = 1 << a", "b = a & 1.0", "a = c - 1", "a = a + 1", "a = a * b", "b = b - 1", "a = -a", "b = #t", "a, b = b, a", "t[#t+1] = a", "t[1] = nil",
     "t.x = a", "a = t.x or 2", "a = a == 1 and 2 or 3", "b = not a", "c = a .. 'x'", "a = c + 1", "a = mt + 1",
     "a = 1 + mt", "a = mt == mt", "if a < 3 then b = 2 end", "if a > 100 then b = 3 else b = 4 end",
     "if t.x then b = 5 elseif b then a = 6 end", "while a > 3 do a = a - 2 end", "repeat b = b + 1 until b >= 3",
