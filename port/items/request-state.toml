@@ -1,20 +1,14 @@
-title = "One plain state for both directions of a request: 13.3 kB to below 9, and the rest of the CPU at saturation"
-status = "done"
-priority = 4
-depends_on = ["active-state", "filters-counts"]
-touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/queue.rs", "crates/hap-proxy/src/stream/turns.rs", "crates/hap-proxy/src/session/mod.rs", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/server/"]
+title = "The state of a request: half the memory and half the cache lines"
+status = "ready"
+priority = 9
+depends_on = ["request-misses"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/"]
 subsystems = []
-upstream = ["src/stream.c: stream_new(), process_stream()", "src/ev_epoll.c", "src/mux_h1.c: h1_io_cb(), h1_process()"]
 vtc = []
 details = """
-Left by active-state; docs/analysis/runtime-cost.md has the figures. Performance is rule 5 of docs/ARCHITECTURE.md: the aim is C's figure.
-Where it stands (build we ship, 40 connections at saturation): 18.3 us of CPU a request, C 14.3: 9.1 of user time against 6.5 and about 9.2 of system time against 7.8, though ours runs fewer instructions (36.5k, C 39.0k). First-level misses 462 read and 283 write, C 260 and 87. An active request holds 13.3 kB, C 5.0.
-1. State. `serve_request` 7776 bytes: `phases::run` 5368, `Stream` 1792. `forward` 4712: `send_request` about 1000, `receive_response` 1712, the joint state of both directions 472, progress 208, parser 152, server 136, client halves 256, message 80. Make what both directions share one plain struct which both borrow;
-   box content and rules of `receive_response` for those who have them; put the rare fields of `Stream` (lua, path, cache, forced, vars, captured, record) into one box. Outside of it, per connection: `requests` 1.16 kB, `Connection` 0.52, listener 0.49, `Session` 0.38, message slots 0.38, registry 0.33, lease 0.34.
-2. A request which makes a new server connection holds 7776 + 4680 bytes since active-state, 3.9 kB more than before, for as long as a dead server's `timeout connect`. Bring that future below 4100 bytes (tls 672, opening 696, pending 224, single and lease 328 each) so that it fits in the room which forwarding needs, and take the box away.
-   The forwarding of a body takes 1528 more in a box of its own: fine.
-3. System time: count the calls of each kind a request (reads, writes, epoll_wait, epoll_ctl, timer) at 40 connections for both (`strace -c -f`, or counters), and say which ours has more of. The origin is woken 0.134 times a request, C 0.061 (stream/turns.rs). What a turn does in which order decides this.
-4. The timer around `fill` (h1/reader.rs, `timeout_at`; h1/front.rs 599) is made and dropped for each read: C keeps one task a stream.
-5. After slow readers ours keeps 124 MB, C 91 (`PROXY=1 haterm_memory.py BINARY h1`, debug build): measure a release build, then find who holds it (`massif_peak.py`).
-A change stays when CPU at 40 and 400 connections or memory gets better and neither gets worse.
+An active request takes 10.4 kB in ours and 5.0 in C (30 December, before log-then-release), an idle connection 2.4 kB and 1.2, and a kept request touches 701 lines of data (509 written) where C touches 374 (199). It is the same thing seen twice: the futures of `serve_request`, `transfer::run`, `forward`, `receive_response` and `Stream` itself hold what only some requests need, and are written anew for each request.
+1. Print the layout (sizes of the futures and of their variants, `-Zprint-type-sizes` with RUSTC_BOOTSTRAP=1) and make the list: field or local, bytes, who needs it. Rare parts (retries, L7 buffer, redispatch, tunnels, compression, filters, 1xx, captures, tarpit) go behind an `Option<Box<..>>` made when needed; what lives across a wait only by accident ends before it; values are built in place, not built and moved.
+2. One step at a time, the largest first, each a commit with three figures: memory of an active request and of an idle connection (idle_memory.py and what request-memory used), `footprint.py data` (lines touched and written), instructions (icount.py). A step which makes any of them worse is dropped. No box more for a plain request.
+3. saturate.py at 40 and 400 connections with a quick build of before and after, at the end.
+Behaviour first: most differences from C were once found in this code. Aim: 7 kB and 500 lines.
 """

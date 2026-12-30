@@ -1,0 +1,15 @@
+title = "Batches: ours wakes its peers twice as often a request as C"
+status = "ready"
+priority = 9
+depends_on = ["request-misses"]
+touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/listener/", "crates/hap-net/", "crates/haproxy/src/"]
+subsystems = []
+vtc = []
+details = """
+request-misses, 40 kept connections, one thread, the shipped build: 20.1 us of CPU a request, C 16.7; of these the kernel's 10.2 to 10.8 and 9.6. The origin server is woken 0.135 times a request behind ours and 0.059 behind C. So C hands over some 17 requests before its peer runs, ours 7: a wake-up costs the kernel's time on the sender's side, and later ones find colder data.
+1. Say what a turn of the loop is in both, at 1, 10, 40, 100 and 400 connections: events an `epoll_wait` returns, `epoll_wait` calls a request, tasks run between two of them, requests written to servers and responses to clients in one turn, and in which order (all requests, then all responses, or mixed). C: `run_poll_loop` in src/haproxy.c, `process_runnable_tasks` in src/task.c (`tune.runqueue-depth`, classes of tasklets), `tune.maxpollevents` 200.
+Ours: tokio's current-thread runtime looks at its sockets after `event_interval` tasks (61 by default) and when it has none left; a request may need several tasks or polls.
+2. Bound it before building: the runtime's `event_interval` and `max_io_events_per_tick` read from the environment in one build, timed with saturate.py under quiet.sh, C and both in turns, 8 rounds, 40, 100 and 400 connections; latency at a fixed rate (performance.py) beside it, since a longer turn makes the last of a batch wait.
+3. What follows from that: the interval which C's figures give (`tune.runqueue-depth` and `tune.maxpollevents` are C's settings, are they honoured?), fewer wake-ups of tasks a request, or the order within a turn.
+The median and p99 of latency at a fixed rate must not get worse than now, nor the time a CLI command waits under load. Keep a change only with a figure in the shipped kind of build or a quick build of both sides. If no setting gives 0.5 us, stop and say what a turn looks like in both.
+"""
