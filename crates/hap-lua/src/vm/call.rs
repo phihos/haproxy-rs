@@ -182,13 +182,19 @@ impl Lua {
         if wanted && let Ok(nothing) = self.create_library_function(|_| Ok(Action::Return(0))) {
             let (state, frames, top) =
                 (self.thread.state, self.thread.frames.len(), self.thread.top);
+            // Over the error itself, which the state no longer roots while the hook runs.
+            let error = match state {
+                ThreadState::Error(value, _) => value,
+                _ => Value::Nil,
+            };
             for _ in 0..count {
                 self.thread.state = ThreadState::Active;
-                let at = self.thread.live_top();
-                self.thread.top = at;
-                if self.push_all(&[nothing]).is_err() {
+                let kept = self.thread.live_top();
+                self.thread.top = kept;
+                if self.push_all(&[error, nothing]).is_err() {
                     break;
                 }
+                let at = kept + 1;
                 let step = self.call_frame(at, at, Then::Report, true, true, false);
                 let outcome = self.run(step, host);
                 while self.thread.frames.len() > frames {
