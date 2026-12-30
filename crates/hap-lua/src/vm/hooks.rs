@@ -155,7 +155,9 @@ impl Lua {
             let code = &self.heap.proto(f.closure)?.code;
             if untraced(code, f.pc, script.entered == Some(depth)) {
                 // The return from the iterator leaves C's `oldpc` here all the same.
-                if script.entered == Some(depth) && matches!(code.get(f.pc), Some(Op::TForCall { .. })) {
+                if script.entered == Some(depth)
+                    && matches!(code.get(f.pc), Some(Op::TForCall { .. }))
+                {
                     f.hook_pc = u32::try_from(f.pc + 2).unwrap_or(u32::MAX);
                 }
                 script.entered = None;
@@ -164,7 +166,10 @@ impl Lua {
             // After a tail call of a function of the library C returns at once: only the `return`
             // of this function is told of.
             let at_once_back = matches!(code.get(f.pc), Some(Op::Return { .. }))
-                && matches!(f.pc.checked_sub(1).and_then(|p| code.get(p)), Some(Op::TailCall { .. }));
+                && matches!(
+                    f.pc.checked_sub(1).and_then(|p| code.get(p)),
+                    Some(Op::TailCall { .. })
+                );
             if at_once_back {
                 script.seen = 2;
             }
@@ -320,7 +325,11 @@ fn untraced(code: &[Op], pc: usize, entered: bool) -> bool {
         Some(Op::Jmp { .. }) => matches!(
             before,
             Some(
-                Op::Eq { .. } | Op::Lt { .. } | Op::Le { .. } | Op::Test { .. } | Op::TestSet { .. }
+                Op::Eq { .. }
+                    | Op::Lt { .. }
+                    | Op::Le { .. }
+                    | Op::Test { .. }
+                    | Op::TestSet { .. }
             )
         ),
         Some(Op::TForLoop { .. }) => matches!(before, Some(Op::TForCall { .. })),
