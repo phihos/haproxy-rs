@@ -80,7 +80,7 @@ every op of `bodies.lua` (mode tcp gets its `tcp_payload` from the script); `--c
 
 - What holds a stream is mostly a filter which keeps a full buffer (`upper_hold` with 40000 bytes and more): no read
   is pending then, and a peer's close hides behind the unread bytes. Every wait of a filtered stream needs a time, or
-  an event which can still happen.
+  an event which can still happen; run the same on the reference before calling a held stream a fault.
 - A peer of a load script is gone only after an abort: `close()` waits for bytes the proxy will never read.
 
 ## Writes which end a chunked body
@@ -158,9 +158,14 @@ any change of who reads the body: a proxy whose filters look at no body takes an
   Lua filter of the reference cannot open files here.
 - 150 cases take about five minutes a binary: run them in the background.
 
-- A `forward` script shows C's sending: one run of `process_stream` sends at most twice, the third time it wakes
-  itself instead (`sc_sync_send`, `include/haproxy/sc_strm.h`). So `msg:output()` is 6 every third call, and behind a
-  forwarded part comes one more round of `forward=0`. Ours writes each time: a known difference.
+- A `forward` script shows C's sending (`filters/sends.rs` has its rules): one run of `process_stream` sends at most
+  twice and wakes itself for a third (`sc_sync_send`, `include/haproxy/sc_strm.h`); in the wake it asked for itself
+  every turn runs the analysers (`STRM_EVT_MSG`, `resync_request` of `stream.c`), so one `forward=0` more; the first
+  wake on a new server connection writes three times. `-dt h1:developer,stream:developer` shows which `h1_snd_buf`
+  belongs to which wake: a send after `queuing` is not the stream's own.
+- A diff of the callbacks' lines of a `forward` script is misleading, as the lines are alike: compare
+  `--one` outputs by `wc -l`, `grep -c forward=0` and `uniq -c`. Chunk sizes of the server's request say more: the
+  first place where they differ tells a rule (same place in every run) from timing.
 - To tell timing from behaviour, copy this directory and lengthen `time.sleep(0.02)` in the copy's
   `random_filters.py`. It slows the client's pieces too, so read server timeouts there with care.
 
