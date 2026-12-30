@@ -1147,4 +1147,19 @@ mod tests {
         }
         assert_eq!(&*joined([b"GET", b"", b"HTTP/1.1"], 64), b"GET  HTTP/1.1");
     }
+
+    #[test]
+    fn what_nothing_has_named_is_not_made() {
+        let named = Named::default();
+        assert!(named.save() == (None, None));
+        named.resume();
+        named.gave_up(true);
+        named.restore((None, None));
+        assert!(named.0.get().is_none());
+        assert!(named.last().is_none() && named.waiting().is_none());
+        named.waits(Entity::BufferRequest);
+        assert!(named.waiting() == Some(Entity::BufferRequest));
+        named.resume();
+        assert!(named.waiting().is_none());
+    }
 }

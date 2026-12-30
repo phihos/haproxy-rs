@@ -184,3 +184,22 @@ impl Captured {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_which_captures_nothing_keeps_no_room_for_it() {
+        let mut captured = Captured::default();
+        assert_eq!(captured.request_values(), None);
+        assert_eq!(captured.client_cookie(), None);
+        captured.set_client_cookie(None);
+        captured.set_server_cookie(None);
+        assert!(captured.0.is_none());
+        captured.set_server_cookie(Some(b"a=1".to_vec()));
+        assert_eq!(captured.server_cookie(), Some(&b"a=1"[..]));
+        assert_eq!(captured.take_server_cookie().as_deref(), Some(&b"a=1"[..]));
+        assert_eq!(captured.server_cookie(), None);
+    }
+}
