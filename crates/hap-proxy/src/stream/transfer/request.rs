@@ -526,13 +526,9 @@ async fn forward_body(
                             // With more in the same write, the chunk is closed here.
                             let alone = !now.eom() && now.blocks().nth(1).is_none();
                             writer.passes(if alone { part } else { Passage::Stream });
-                            written = written.and(writer.write(
-                                exchange,
-                                now,
-                                more,
-                                shared.closes(backend),
-                                &mut out,
-                            ));
+                            written = written.and_then(|()| {
+                                writer.write(exchange, now, more, shared.closes(backend), &mut out)
+                            });
                             if writer.cut || written.is_err() {
                                 progress.request_cut.set(true);
                             }
