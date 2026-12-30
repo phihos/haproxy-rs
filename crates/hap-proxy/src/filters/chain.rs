@@ -16,7 +16,7 @@ use std::sync::Arc;
 use hap_config::filters::FilterConfig;
 use hap_config::proxy::options::Flags;
 use hap_config::proxy::{Mode, Proxy};
-use hap_http::message::{BLOCK_OVERHEAD, Block, Field, Message};
+use hap_http::message::{BLOCK_OVERHEAD, Block, Field, LineFlags, Message};
 use hap_sample::Direction;
 use smallvec::SmallVec;
 use tokio::sync::Notify;
@@ -80,6 +80,10 @@ struct Flow {
     /// What the removed blocks of a head still take of C's buffer while data which came with that head is
     /// held: C clamps to the free space before it packs the message (`htx_add_data`).
     holes: usize,
+    /// How an HTTP/1 message said how long it is, before any filter changed that.
+    framing: Option<Framing>,
+    /// What is held keeps a block of its own in C's buffer, and what is read next pays for its own.
+    apart: bool,
     /// How far each filter has passed the body on.
     passed: SmallVec<[usize; 4]>,
     /// The filter a callback which is to be asked again stopped at.
@@ -96,6 +100,36 @@ struct Flow {
     closed: bool,
     /// What goes out when.
     sends: Sends,
+}
+
+/// How the parser finds the end of a body (`h1_parse_msg_data`).
+#[derive(Clone, Copy, PartialEq)]
+enum Framing {
+    Length,
+    Chunked,
+    Close,
+}
+
+impl Framing {
+    fn of(message: &Message) -> Option<Self> {
+        let (flags, version) = match message.status_line() {
+            Some(line) => (line.flags, &line.version),
+            None => {
+                let line = message.request_line()?;
+                (line.flags, &line.version)
+            }
+        };
+        if !version.starts_with(b"HTTP/1") {
+            return None;
+        }
+        Some(if flags.has(LineFlags::CHNK) {
+            Framing::Chunked
+        } else if flags.has(LineFlags::XFER_LEN) {
+            Framing::Length
+        } else {
+            Framing::Close
+        })
+    }
 }
 
 #[derive(Default)]
@@ -614,6 +648,13 @@ impl Chain {
         facts: Facts,
         target: &mut dyn Target,
     ) -> Result<Step, Failed> {
+        let framing = Framing::of(target.message_mut(direction));
+        self.state.borrow_mut().flows[side(direction)]
+            .framing
+            .get_or_insert(match framing {
+                Some(framing) => framing,
+                None => Framing::Length,
+            });
         let list = self.order(direction);
         let step = self.resumable(direction, &list, |filter, _| {
             filter.headers(direction, facts, target)
@@ -729,7 +770,11 @@ impl Chain {
     /// came with it has left there.
     pub fn held(&self, direction: Direction) -> usize {
         let flow = &self.state.borrow().flows[side(direction)];
-        flow.body.len() + flow.holes
+        let block = match flow.apart && flow.body.len() > 0 {
+            true => BLOCK_OVERHEAD,
+            false => 0,
+        };
+        flow.body.len() + flow.holes + block
     }
 
     /// Whether the last [`Chain::payload`] passed anything on, for which C forwards and then calls the
@@ -900,8 +945,16 @@ impl Chain {
         let mut out = std::mem::replace(message, Message::new(0));
         out.lift_limit();
         body.ended |= ended;
-        if headers > 0 && first && body.len() > 0 {
-            self.state.borrow_mut().flows[side].holes = removed * BLOCK_OVERHEAD;
+        {
+            let flow = &mut self.state.borrow_mut().flows[side];
+            let with_head = headers > 0 && first && body.len() > 0;
+            if with_head {
+                flow.holes = removed * BLOCK_OVERHEAD;
+            }
+            // Only the chunk parser, and the read behind the head of a body which the close ends, leave
+            // the block of what is held out of the room.
+            flow.apart |= flow.framing == Some(Framing::Chunked)
+                || with_head && flow.framing == Some(Framing::Close);
         }
         let headers = if first { headers } else { 0 };
         // How far the last filter had come.
