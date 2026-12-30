@@ -1,0 +1,15 @@
+title = "FastCGI servers: how their ends are told, and memory with hostile ones"
+status = "ready"
+priority = 10
+depends_on = ["zero-timeouts"]
+touches = ["crates/hap-proxy/src/fcgi/", "crates/hap-http/src/fcgi"]
+subsystems = []
+upstream = ["src/mux_fcgi.c"]
+vtc = []
+details = """
+Taken out of ends-told, so that it runs beside the items in stream/.
+1. `term_events` (`kinds.py`, `SERVERS=fcgi server_ends.py` of term-events): "fcgi ok" C `S2,E2E1`, ours nothing; "fcgi rst" C `E6E1E6`, ours `E6E1`; "stimeout not reading" C `S7S1s1,E1EC`, ours `S1s1,E1`; "garbage" C `S6S1S9s1`, ours `S2S9s1,E9E1`; waiting for the body C has `s8`. Which of these are events of the multiplexer (fcgi/), which of the stream? What needs stream/ is reported, not changed.
+2. Hostile FastCGI applications: memory grows 4 to 5 MB in 15 s in ours and 1 MB in C (compare-fastcgi). Does it level off in a run of three minutes? If not, find what is held. If it is only the allocator's, say how that is known.
+3. A run of 300 new random cases of compare-fastcgi with every area of the skill, 100 of them under load: what still differs from C on every run?
+4. CPU and latency of a FastCGI request beside C's, kept and closed connections, 1 kB and 1 MB answers, 40 and 400 clients: nobody has measured it since side-protocols-cost. Fix what is more than a tenth worse and has a cause in fcgi/; name the rest with figures.
+"""

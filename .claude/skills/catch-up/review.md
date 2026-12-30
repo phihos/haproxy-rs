@@ -136,3 +136,7 @@ took away a factor of 2 to 17. The fifth, once more the cost of a small request,
 The random sample of the running proxy found a wrong subtraction which all tests passed: it answers in an optimised build and ends the connection in a debug build. Run it on debug builds, where such a thing shows, with new seeds after every full measurement.
 A script which "failed" in the sample is a finding too: `stick.py` got the answer of another script's server, as both had taken the same port from the kernel's range. Its `free_port()` keeps a port to itself; take that one over into any other script whose results
 turn strange only when several run.
+
+Retrospective of 30 December, late (tables-spoe-rest to lua-strings): six merges, no refusal. Two faults came out of the coordinator's own small scripts and not out of the fuzzers or the sample (a quadratic walk after `debug.sethook`; entries missing from a table learnt while they expire was seen by the side of a timing run):
+for each hand-in write one script which mixes the features it touched at a large size. One item was made of a figure taken from two programs one after the other on a busy machine, and found nothing: an item for a wait or a time needs the figure from the same seconds. request-state gave half of a kilobyte for ten thousand seconds of work:
+an aim which asks for half of a spread cost is not reached by moving pieces. Before a hand-in "same on main" is noted, look whether several of them are one cause: five filter cases with a missing callback came from five items.
