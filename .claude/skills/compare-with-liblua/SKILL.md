@@ -13,7 +13,7 @@ cargo run -q -p hap-lua --example lua-run -- /tmp/x.lua # what we do
 python3 -B $S/liblua.py run /tmp/x.lua 16777216          # with a memory limit; lua-run takes the same argument
 python3 -B $S/liblua.py record crates/hap-lua/tests/data/*.lua   # after adding cases
 cargo build --release -p hap-lua --example lua-run && python3 -B $S/fuzz.py mutate 5000 1   # also: expr, program,
-                                                        # pattern, format, pack, table (generated, self-contained)
+                                                        # pattern, format, pack, table, hook (generated)
 ```
 
 `tests/data/<group>.lua` holds cases introduced by `--- name`; `tests/corpus.rs` runs them against the recorded `.out`.
@@ -153,6 +153,8 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
   in a second `global` section below the proxies.
 - Fetches of a CLI stream: one `core.register_cli` command which prints `txn.f[name](txn.f)` for every name, over a
   `unix@` and a TCP stats socket, run twice on the reference first to drop what varies.
+- `dhat` cannot open its output file on a `haproxy` with a small `maxconn`: the lowered descriptor limit is
+  valgrind's too. Set `maxconn 2000` and `chroot /`, and take the difference of 1000 and 2000 requests.
 - `callgrind` fails with "can not open cache simulation output file" on haproxy started as root, which chroots by
   itself: put `chroot /` into `global`.
 - Before profiling a CPU factor, watch VmRSS and the fault count (`/proc/<pid>/stat`) under the same load: a factor
@@ -167,6 +169,13 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
   time. A `Value` written as tag and payload and read back as 16 bytes waits for the store buffer; copy a fresh one
   through `value::copy_slot` or a `match`, and write a result straight into its slot. Measure CPU time of a long
   run (seconds) as well, in turns with liblua.
+- Before building an idea, bound it in a throwaway copy of the tree with its own target directory: add the cost once
+  more (padding in a frame, an extra allocation) or take it out crudely (`Rc` for `Arc` with an `unsafe impl Send`),
+  and time the two binaries in turns. Callgrind shows instructions only, and atomics look cheap there.
+- To tell whether a change slowed scripts down, compare with a build of the commit before (`git archive <commit>`
+  into its own directory), not with a binary left from another item: builds of different trees differ by a tenth.
+- For runs which collect at every instruction and yield whenever allowed: in a throwaway copy set `threshold` to 0 in
+  gc.rs, give `lua-run` `set_hook(1, ..)` returning `Hook::Yield` and resume until it is done, then `LUA_RUN=it`.
 - The order of the headers a Lua service sends is table iteration in C and differs from process to process.
 
 ## Events and CertCache
