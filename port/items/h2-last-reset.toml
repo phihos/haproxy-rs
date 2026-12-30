@@ -1,0 +1,16 @@
+title = "HTTP/2: the last RST_STREAM and GOAWAY which C sends after errors of a client"
+status = "ready"
+priority = 9
+depends_on = []
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/h2"]
+subsystems = []
+upstream = ["src/mux_h2.c"]
+vtc = []
+details = """
+Differences which show on every run and are older than response-order. `h2frames.py cases_h2_random.py` of compare-http-exchanges:
+1. `SEED=91422000 N=20 ... r006`: C sends `GOAWAY sid=1 error 5` and one more `RST_STREAM sid=1 code 5` than ours before the end.
+2. `SEED=55013 ... r039` and `SEED=55014 ... r031` (N=100): C sends one more `RST_STREAM sid=1 code 5`.
+Probably one rule: which frames for a stream which is closed are answered by a reset (h2_handle..., `h2_frame_check_vs_state`), how many while the output is full or the connection is failing, and when the error becomes the connection's with a GOAWAY. Name the C lines first, then change.
+3. Then 600 new cases of `cases_h2_random.py` (six seeds): group what differs in ours and not in C against itself by cause, and mend what has its cause in h2/. Before saying "same on main" of several, look whether they are one cause.
+4. An HTTP/2 client costs more than in C (saturate.py `H2=1`): give the figures at 1, 40 and 400 streams for C and ours in the same run, with instructions by function for the largest gap, and mend what is local to h2/.
+"""
