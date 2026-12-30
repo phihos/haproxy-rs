@@ -73,6 +73,14 @@ shows it, which tells whether our message has C's layout.
 - Allocate all ports of one configuration while holding the sockets: two equal ports make `SO_REUSEPORT` answer with
   the other frontend, which looks like a random difference.
 
+## A wait of a millisecond
+
+`scripts/close_slot.py BINARY [h2|qmux|log|fcgi]`: how long a connection which the proxy closes itself keeps its
+place (`maxconn 1`, a peer which does not close its side). The reference needs 0.05 to 0.1 ms; above 1 ms something
+waits for a timer. `tokio`'s `timeout(Duration::ZERO, ..)` rings with the next millisecond, not at once: use
+`runtime::at_once` for a write or another future, and `runtime::discard_arrived` for the drain before a close
+(it asks the system, as `sock_drain()` does, also where the runtime has not heard of the data yet).
+
 ## Instructions of one side of a proxy
 
 `icount.py BINARY keep ir 3000 K` and `... h2up ir 3000 U`, then `icount.py sum U 3000 diff K`, leaves what the server's
