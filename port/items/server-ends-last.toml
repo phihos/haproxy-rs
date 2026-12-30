@@ -1,0 +1,17 @@
+title = "Ends of server connections: the state mode tcp logs, close_notify at a soft stop, term_events of the ends server_ends.py shows"
+status = "ready"
+priority = 8
+depends_on = ["server-nolinger"]
+touches = ["crates/hap-proxy/src/tcp/", "crates/hap-proxy/src/stream/ends.rs", "crates/hap-net/src/transport.rs", "crates/hap-proxy/src/server/"]
+subsystems = []
+upstream = ["src/stream.c: sess_set_term_flags(), 2661-2779", "src/stconn.c", "src/mux_pt.c", "src/mux_h1.c: h1_shutw_conn()", "src/connection.c: conn_term_events_log"]
+vtc = []
+details = """
+Left by server-nolinger; run each against C twice first, as some rows move from run to run. Scripts: `ends.py ... tcp` and `cases_named.py` of term-events, `server_ends.py` of compare-http-exchanges.
+1. Termination state in the log, first: mode tcp says `CC` where C says `--` for `close`, `t:c:silent` and `t:w:*`. Read when C's stream sets the client as the cause while the connection is being made, and try both orders of client end and connect.
+2. A kept TLS connection to a server at a soft stop: ours sends `close_notify` before the reset, C does not (`"kept soft stop"`, TLS and HTTP/2 over TLS). See `Transport::drop_unannounced`: which other drops of a server's connection does C announce, and which not?
+3. `term_events`, HTTP/1 server: no `M1,F1` for "response says close", "server-close whole", "httpclose whole"; "early response in part" lacks the client's `f1,m1`; "client does not read" its `m1`; "tunnel server shuts" has client mux and endpoint events C lacks. `cases_named.py` "response one read closes": C `S2s1,E2E1,M2M1,FBF1`, ours `s1S1,E1`. `kinds.py` "fcgi ok": C `S2,E2E1`, ours nothing.
+4. `term_events`, HTTP/2 server: `S1s1` where C has `S2S1s1`; `S4S5` of tunnels; `h2 connect client ends` has `m2m1` too much.
+5. `option nolinger` with FastCGI, SPOE agents, unix sockets and SOCKS4 servers: run server_ends.py's rows for them.
+A row which C itself gives differently from run to run is noted in the script as such.
+"""
