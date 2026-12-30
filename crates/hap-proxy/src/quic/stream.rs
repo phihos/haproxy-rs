@@ -753,6 +753,10 @@ fn say_fin(link: &Link, id: u64) {
 
 /// Parts `message` behind its head.
 fn split(mut message: Message, capacity: usize) -> (Message, Message) {
+    // Nothing behind it, as for most requests: the message is its head.
+    if matches!(message.blocks().next_back(), Some(Block::EndOfHeaders)) {
+        return (message, Message::new(capacity));
+    }
     let mut head = Message::new(capacity.max(message.used()));
     // Taking out its last block makes a message forget its end.
     let ends = message.eom();
