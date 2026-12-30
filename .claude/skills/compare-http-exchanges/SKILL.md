@@ -579,6 +579,14 @@ says which functions and which callers the instructions are (`sum`). What it has
   An object made before an `await` and then moved into another future is held twice too: hand that future a closure which
   makes it (`Stream::run_made`). A large future needed for each request and not between them keeps its box per thread
   (`session/recycled.rs`): freeing and allocating 14 kB per request cost 3.5% more instructions.
+- A value moved from one local into another has two places in a future: a result and then what was taken out of it
+  (`match written { Ok(w) => w, .. }` across an `await` in the other arm) kept both. Borrow it where it is
+  (`match &mut written`). What is handed to the future which runs a request, such as its head, lies there for as long
+  as the request lasts: leave it where it was and let the closure which makes the stream take it from there.
+- Case files which differ now and then, or on `main` without any change (30 December): h2 `two`; h2b `upload-big`,
+  `upload-stall`, `upload-stall-head`, `two-*`, `cont`; rules `set-query-empty-abs`; options `cache-status-404`,
+  `name-retry`, and always `name-redispatch`; log `tcp-vars`; nine `*least-large*` and `res-gz-*-70000` of waitbody.
+  Run a build of `main` in the same `cases.sh` call before reading one as yours.
 - The build of main to count against: `git archive main | tar -x -C DIR`, then `cargo build --release` there with
   `CARGO_TARGET_DIR` set to yours. Path packages get the same file names as yours, so `touch` all `.rs` files before
   each of the two builds, or cargo calls the second one fresh and you copy the first binary twice (`cmp` them). Both in
