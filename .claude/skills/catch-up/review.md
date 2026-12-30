@@ -120,3 +120,8 @@ Retrospective of 30 December, morning (exchange-shape to large-config): six merg
 already looked at. large-config, a size nobody had measured, gave the most and found that many bind lines with a small maxconn were refused altogether. So one hand-in in three asks for shapes nobody tried, and lists what is worse than C.
 A bound loosened in a test is sent back once: a sharper fact usually exists beside it. Random cases which differ are now repeated by the script on both sides (`ours 5/5, C 0/5`): in its first run it told two faults from three
 cases of chance without a rerun by hand. Tails (p99) from three rounds are not a finding; ten rounds with the reference twice are.
+
+Retrospective of 30 December, noon (quic-request-cost to side-protocols-cost): eight merges, no refusal. The items which measured something at a size nobody had tried (long command answers, many frontends, a million peers' entries, a hundred kinds
+of rules) took away waits of 60 to 240 ms and a leak; the two which went for the known gap of a small HTTP/1 request gave nothing, because the cause named in the item was a guess: tasks were said to run too often, and run less often than in C.
+An item for a known gap names a measured cause, with the figure, or its first point is to find one and it may end there. Two cheap trials by the coordinator (clock reads, a new code layout) settled two more guesses in an hour without an item.
+Faults which were there before come out of the lists "left" and "the same on main" (a hanging check counted as passed, 69 differing privilege cases): read these lists before the diff.
