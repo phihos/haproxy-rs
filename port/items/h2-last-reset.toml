@@ -1,5 +1,5 @@
 title = "HTTP/2: the last RST_STREAM and GOAWAY which C sends after errors of a client"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = []
 touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/h2"]
