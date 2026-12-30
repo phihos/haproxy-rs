@@ -1,5 +1,5 @@
 title = "Another shape of the exchange: its state in one place, proved on the response"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["request-memory-last", "filtered-bodies-rest"]
 touches = ["crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/upstream.rs"]

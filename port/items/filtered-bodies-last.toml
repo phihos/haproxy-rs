@@ -1,5 +1,5 @@
 title = "Bodies through filters, third part: forwards which end otherwise, eight bytes of a chunked body, cost"
-status = "ready"
+status = "active"
 priority = 10
 depends_on = ["filtered-bodies-rest"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-core/src/slz/"]

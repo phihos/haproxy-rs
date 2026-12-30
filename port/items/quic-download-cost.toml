@@ -1,5 +1,5 @@
 title = "HTTP/3 downloads at 1.6 times C's CPU"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = []
 touches = ["crates/hap-proxy/src/quic/", "crates/hap-quic/src/"]
