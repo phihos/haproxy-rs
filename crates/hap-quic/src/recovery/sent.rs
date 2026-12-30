@@ -72,11 +72,7 @@ impl<F> SentPackets<F> {
     }
 
     /// Moves those numbered within `range` to the end of `out`, oldest first.
-    pub fn take_range(
-        &mut self,
-        range: RangeInclusive<u64>,
-        out: &mut impl Extend<SentPacket<F>>,
-    ) {
+    pub fn take_range(&mut self, range: RangeInclusive<u64>, out: &mut impl Extend<SentPacket<F>>) {
         let start = self.at(*range.start());
         let mut taken = false;
         for (number, place) in self.places.range_mut(start..) {

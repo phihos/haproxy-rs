@@ -2,8 +2,8 @@
 //! `qcc_send_stream()`, `qcc_reset_stream()`, `qcc_abort_stream_read()`,
 //! `qcs_attach_sc()`, `qcm_strm_detach()`, `qcs_destroy()`).
 
-use super::buffer;
 use super::Step;
+use super::buffer;
 use super::send::Control;
 use super::tx::TxBuf;
 use super::watch::tell_holding;
