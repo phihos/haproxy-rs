@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use hap_core::freq::tick;
-use parking_lot::{RwLock, RwLockWriteGuard};
+use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use xxhash_rust::xxh32::xxh32;
 use xxhash_rust::xxh64::xxh64;
 
@@ -18,7 +18,7 @@ use crate::entry::{Entry, EntryRef};
 use crate::key::Key;
 use crate::settings::{DataType, Settings};
 use crate::sync::Sync;
-use crate::values::Layout;
+use crate::values::{Data, Layout, Values};
 
 /// `CONFIG_HAP_TBL_BUCKETS` of the reference. `show table` lists bucket by
 /// bucket, so the number and the hash are part of its output.
@@ -459,6 +459,82 @@ impl Table {
             let found = entries.find(|e| Arc::as_ptr(&e.0) as usize == address)?;
             Some(EntryRef::hold(self, &found.0))
         })
+    }
+
+    /// The next entry after `after` which `wanted` picks by its values, or
+    /// which has expired, so that releasing it removes it as a walk past it
+    /// does. As [`Table::walk`], but those passed over are only looked at,
+    /// all of a bucket under one lock.
+    pub fn walk_where(
+        self: &Arc<Self>,
+        after: Option<&EntryRef>,
+        now: u32,
+        mut wanted: impl FnMut(&Values<'_, RwLockReadGuard<'_, Data>>) -> bool,
+    ) -> Option<EntryRef> {
+        let (first, mut key) = match after {
+            Some(entry) => (usize::from(entry.entry.bucket), Some(entry.key())),
+            None => (0, None),
+        };
+        let expires = self.settings.expire != 0;
+        for at in first..BUCKETS {
+            let bucket = self.buckets[at].read();
+            let from = key.take().map_or(Bound::Unbounded, Bound::Excluded);
+            let found = bucket
+                .keys
+                .range::<[u8], _>((from, Bound::Unbounded))
+                .find(|found| {
+                    let expire = found.0.expire.load(Ordering::Relaxed);
+                    expires && tick::is_expired(expire, now) || wanted(&self.values_of(&found.0))
+                });
+            if let Some(found) = found {
+                return Some(EntryRef::hold(self, &found.0));
+            }
+        }
+        None
+    }
+
+    fn values_of<'a>(&'a self, entry: &'a Entry) -> Values<'a, RwLockReadGuard<'a, Data>> {
+        Values {
+            layout: &self.layout,
+            data: entry.data.read(),
+        }
+    }
+
+    /// `clear table`: removes each entry which `wanted` picks and nobody
+    /// holds, in one go, bucket by bucket. C looks for a holder of the entry
+    /// after it in its bucket too, and leaves it if that one has one.
+    pub fn clear_where(
+        &self,
+        mut wanted: impl FnMut(&Values<'_, RwLockReadGuard<'_, Data>>) -> bool,
+    ) {
+        let held = |entry: &Entry| entry.refs.load(Ordering::Acquire) != 0;
+        let mut doomed = Vec::new();
+        for bucket in &self.buckets {
+            let mut bucket = bucket.write();
+            let Bucket { keys, queue } = &mut *bucket;
+            doomed.clear();
+            let mut entries = keys.iter().peekable();
+            while let Some(entry) = entries.next() {
+                let entry = &entry.0;
+                let free = !held(entry) && !entries.peek().is_some_and(|next| held(&next.0));
+                doomed.push(free && wanted(&self.values_of(entry)) && self.forget(entry));
+            }
+            let mut doomed = doomed.iter();
+            let mut removed = 0;
+            keys.retain(|entry| {
+                let go = doomed.next() == Some(&true);
+                if go {
+                    let place = (
+                        entry.0.queued_at.load(Ordering::Relaxed),
+                        entry.0.queued_seq.load(Ordering::Relaxed),
+                    );
+                    queue.remove(&place);
+                    removed += 1;
+                }
+                !go
+            });
+            self.used.fetch_sub(removed, Ordering::Relaxed);
+        }
     }
 
     /// The entry after `after`, the first one without it: bucket by bucket,

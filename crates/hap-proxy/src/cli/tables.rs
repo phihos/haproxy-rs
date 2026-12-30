@@ -8,7 +8,8 @@ use hap_config::bind::AccessLevel;
 use hap_core::ip::format_ip;
 use hap_core::number::parse_i64;
 use hap_sample::{Data, SmpType};
-use hap_stick::{DataType, EntryRef, KeyType, Kind, Table};
+use hap_stick::{DataType, EntryRef, KeyType, Kind, Table, Values};
+use parking_lot::RwLockReadGuard;
 
 use super::command::{Answer, Args, Client, Command, Dump, Reply, error};
 use crate::peers::Sharding;
@@ -378,8 +379,8 @@ struct Filter {
 }
 
 impl Filter {
-    fn matches(&self, entry: &EntryRef, now: u32) -> bool {
-        let data = number(entry, self.data, self.index, now);
+    fn matches(&self, table: &Table, values: &EntryValues<'_>, now: u32) -> bool {
+        let data = number_of(table, values, self.data, self.index, now);
         match self.operator {
             Operator::Eq => data == self.value,
             Operator::Ne => data != self.value,
@@ -393,13 +394,19 @@ impl Filter {
 
 /// An element of an entry's data as a number, 0 for what is none.
 fn number(entry: &EntryRef, data: DataType, index: u32, now: u32) -> i64 {
+    number_of(entry.table(), &entry.values(), data, index, now)
+}
+
+/// What the values of an entry are read through.
+type EntryValues<'a> = Values<'a, RwLockReadGuard<'a, hap_stick::Data>>;
+
+fn number_of(table: &Table, values: &EntryValues<'_>, data: DataType, index: u32, now: u32) -> i64 {
     let factor = match data {
         DataType::BytesInRate | DataType::BytesOutRate => {
-            i64::from(entry.table().settings().bytes_rate_factor)
+            i64::from(table.settings().bytes_rate_factor)
         }
         _ => 1,
     };
-    let values = entry.values();
     match data.kind() {
         Kind::Sint => values.sint(data, index).map(i64::from),
         Kind::Uint => values.uint(data, index).map(i64::from),
@@ -676,6 +683,7 @@ impl Walk {
             // The walk is slower here than in C: it is warned of as there,
             // and does not end the process where C's would be through.
             crate::watchdog::excuse();
+            let filters = &self.filters;
             let Some(entry) = self.entry.take() else {
                 let Some(found) = self.tables.get(self.at) else {
                     return false;
@@ -685,8 +693,12 @@ impl Walk {
                     if self.action == Action::Show {
                         out.extend(head(table, self.size, self.not_dumped));
                     }
-                    if self.entries {
-                        self.entry = table.walk(None);
+                    if self.entries && self.action == Action::Clear {
+                        table.clear_where(|values| {
+                            filters.iter().all(|f| f.matches(table, values, now))
+                        });
+                    } else if self.entries {
+                        self.entry = first_shown(table, filters, None, now);
                     }
                 }
                 if self.entry.is_none() {
@@ -694,24 +706,17 @@ impl Walk {
                 }
                 continue;
             };
-            let wanted = self.filters.iter().all(|f| f.matches(&entry, now));
-            if self.action == Action::Show && wanted {
+            let table = entry.table().clone();
+            let wanted = {
+                let values = entry.values();
+                filters.iter().all(|f| f.matches(&table, &values, now))
+            };
+            if wanted {
                 let sharding = self.sharding.get(self.at).copied().unwrap_or_default();
                 out.extend(line(&entry, sharding, self.size, now));
             }
-            let next = entry.table().walk(Some(&entry));
-            match self.action {
-                Action::Clear => {
-                    let free = match &next {
-                        Some(next) if next.shares_bucket(&entry) => next.holders() == 1,
-                        _ => true,
-                    };
-                    if wanted && free {
-                        entry.kill();
-                    }
-                }
-                _ => entry.release(now),
-            }
+            let next = first_shown(&table, filters, Some(&entry), now);
+            entry.release(now);
             if next.is_none() {
                 self.at += 1;
             }
@@ -719,6 +724,21 @@ impl Walk {
         }
         true
     }
+}
+
+/// The next entry a `show table` with `filters` has to stop at.
+fn first_shown(
+    table: &Arc<Table>,
+    filters: &[Filter],
+    after: Option<&EntryRef>,
+    now: u32,
+) -> Option<EntryRef> {
+    if filters.is_empty() {
+        return table.walk(after);
+    }
+    table.walk_where(after, now, |values| {
+        filters.iter().all(|f| f.matches(table, values, now))
+    })
 }
 
 impl Drop for Walk {

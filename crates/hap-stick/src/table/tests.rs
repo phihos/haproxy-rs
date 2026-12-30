@@ -312,3 +312,35 @@ fn many_threads_keys_and_evictions() {
         small.expire(u32::MAX / 4);
     }
 }
+
+#[test]
+fn clear_spares_what_is_held_and_what_comes_before_it() {
+    let table = table(8, 0);
+    let names = same_bucket(&table, 4);
+    let mut sorted = names.clone();
+    sorted.sort();
+    for name in &names {
+        drop(table.entry(&key(&table, name), 100));
+    }
+    let held = table.lookup(&key(&table, &sorted[2])).expect("there");
+    table.clear_where(|_| true);
+    assert_eq!(keys(&table), [sorted[1].clone(), sorted[2].clone()]);
+    assert_eq!(table.used(), 2);
+    drop(held);
+    table.clear_where(|_| true);
+    assert_eq!(table.used(), 0);
+}
+
+#[test]
+fn a_picking_walk_stops_at_what_it_is_asked_for_and_at_what_expired() {
+    let table = table(8, 1000);
+    drop(table.entry(&key(&table, "old"), 100));
+    drop(table.entry(&key(&table, "new"), 5000));
+    let first = table.walk_where(None, 2000, |_| false).expect("expired");
+    assert_eq!(first.key(), b"old");
+    assert!(table.walk_where(Some(&first), 2000, |_| false).is_none());
+    first.release(2000);
+    assert_eq!(keys(&table), ["new"]);
+    assert!(table.walk_where(None, 5000, |_| false).is_none());
+    assert!(table.walk_where(None, 5000, |_| true).is_some());
+}
