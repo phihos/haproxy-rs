@@ -188,3 +188,38 @@ fn an_expiry_beyond_an_int_leaves_the_cache_lifetime() {
     assert!(!life.age_relative);
     assert_eq!(stored_age(&response, &mut life), Some(5000));
 }
+
+#[test]
+fn an_expired_variant_on_the_way_to_the_wanted_one_is_dropped() {
+    let cache = Cache::new(
+        b"c".to_vec(),
+        Settings {
+            max_secondary_entries: 4,
+            ..settings(16)
+        },
+    );
+    let variant = |referer: u8| {
+        let mut secondary = [0; 20];
+        secondary[4] = referer;
+        secondary
+    };
+    let put = |referer: u8, now: u32| {
+        let mut writer = cache.begin(&key(1), 2, &variant(referer), now).unwrap();
+        assert!(writer.head(stored(), 100, meta(), now));
+        writer.complete();
+    };
+    put(1, NOW + 10);
+    put(2, NOW);
+    put(3, NOW + 10);
+    // Replacing the third walks past the second, which has expired and leaves
+    // the index under the walk.
+    let later = NOW + 15;
+    put(3, later);
+    let get = |referer: u8| {
+        let found = cache.lookup(&key(1), later, &mut || Some(variant(referer)), true);
+        matches!(found, Found::Hit(_))
+    };
+    assert!(get(1) && !get(2) && get(3));
+    let (shown, _) = cache.show(Position::default(), 10, later);
+    assert_eq!(shown.len(), 1);
+}
