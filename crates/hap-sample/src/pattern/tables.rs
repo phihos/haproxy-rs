@@ -1,7 +1,7 @@
 //! The patterns of one generation arranged for one way of matching.
 //! C: pattern.c: pat_idx_*, pat_match_*
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map, hash_map};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use hap_core::ip;
@@ -28,6 +28,19 @@ pub(super) struct Tables {
     /// Networks by prefix length, masked address and id.
     v4: BTreeSet<(u8, u32, u64)>,
     v6: BTreeSet<(u8, u128, u64)>,
+    /// How many networks there are of each prefix length: only those lengths
+    /// are looked up.
+    lengths4: BTreeMap<u8, usize>,
+    lengths6: BTreeMap<u8, usize>,
+}
+
+fn one_less<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
+    if let btree_map::Entry::Occupied(mut count) = counts.entry(key) {
+        *count.get_mut() -= 1;
+        if *count.get() == 0 {
+            count.remove();
+        }
+    }
 }
 
 pub(super) fn mask4(len: u8) -> u32 {
@@ -58,10 +71,14 @@ impl Tables {
                 }
             },
             Shape::V4(len, addr) => {
-                self.v4.insert((*len, *addr, id));
+                if self.v4.insert((*len, *addr, id)) {
+                    *self.lengths4.entry(*len).or_default() += 1;
+                }
             }
             Shape::V6(len, addr) => {
-                self.v6.insert((*len, u128::from(*addr), id));
+                if self.v6.insert((*len, u128::from(*addr), id)) {
+                    *self.lengths6.entry(*len).or_default() += 1;
+                }
             }
         }
         if let Some(listed) = parsed.listed {
@@ -82,19 +99,18 @@ impl Tables {
                 };
                 if ids.remove(id) {
                     self.keys.remove(&key);
-                    if let Some(count) = self.prefix_lengths.get_mut(&key.len()) {
-                        *count -= 1;
-                        if *count == 0 {
-                            self.prefix_lengths.remove(&key.len());
-                        }
-                    }
+                    one_less(&mut self.prefix_lengths, key.len());
                 }
             }
             Shape::V4(len, addr) => {
-                self.v4.remove(&(len, addr, id));
+                if self.v4.remove(&(len, addr, id)) {
+                    one_less(&mut self.lengths4, len);
+                }
             }
             Shape::V6(len, addr) => {
-                self.v6.remove(&(len, u128::from(addr), id));
+                if self.v6.remove(&(len, u128::from(addr), id)) {
+                    one_less(&mut self.lengths6, len);
+                }
             }
             Shape::Listed => {
                 self.listed.remove(id);
@@ -138,7 +154,7 @@ impl Tables {
 
     fn lookup4(&self, addr: Ipv4Addr) -> Option<u64> {
         let addr = u32::from(addr);
-        (0..=32).rev().find_map(|len| {
+        self.lengths4.keys().rev().find_map(|&len| {
             let net = addr & mask4(len);
             let found = self.v4.range((len, net, 0)..=(len, net, u64::MAX)).next();
             found.map(|&(_, _, id)| id)
@@ -147,7 +163,7 @@ impl Tables {
 
     fn lookup6(&self, addr: Ipv6Addr) -> Option<u64> {
         let addr = u128::from(addr);
-        (0..=128).rev().find_map(|len| {
+        self.lengths6.keys().rev().find_map(|&len| {
             let net = addr & mask6(len);
             let found = self.v6.range((len, net, 0)..=(len, net, u64::MAX)).next();
             found.map(|&(_, _, id)| id)
