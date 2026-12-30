@@ -159,6 +159,10 @@ Reading `early_back.py` differences:
 
 - `runtime/onereq.py BIN ret|proxy`: the system calls of one request on a warm connection, the reference's too. One
   request is a datagram in, one out and the client's acknowledgement 20 ms later, for both.
+- `runtime/steps.py REF OURS N` (two `KEEP=` prefixes): instructions by step of a request (datagram in, frames, QPACK,
+  response encoded, packet built, ACK, wakes), the reference beside ours; `FUNCS="step"` lists a step's functions on both
+  sides. Also good for before against after. `UP=` with `qcg.py` does not finish under callgrind within 300 s for a
+  megabyte and leaves empty dumps, which every tool then reads as negative counts.
 - `runtime/inclusive.py PREFIX [PREFIX2]`: inclusive instructions of the dumps `KEEP=PREFIX qcg.py` left, so that a
   change is seen in the tree it moved. `callgrind_annotate --tree=both PREFIX.high` names callers, memcpy's and
   realloc's above all. A quick build for it takes 3 minutes after an edit of hap-quic or `quic/`.
