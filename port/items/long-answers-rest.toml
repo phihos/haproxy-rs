@@ -1,5 +1,5 @@
 title = "Long answers, second part: thousands of certificates, backends and resolvers; one descriptor less a thread"
-status = "active"
+status = "done"
 priority = 11
 depends_on = ["large-tables-cli", "listener-descriptors"]
 touches = ["crates/hap-proxy/src/cli/", "crates/hap-tls/", "crates/hap-proxy/src/checks/"]
