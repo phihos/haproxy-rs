@@ -35,6 +35,9 @@ pub trait Applet {
     fn responded(&self) -> bool;
 }
 
+/// A header's name and value.
+pub type Line = (Arc<[u8]>, Arc<[u8]>);
+
 /// What `applet:start_response()` sends ahead of the data.
 #[derive(Debug, Default)]
 pub struct ResponseHead {
@@ -43,7 +46,7 @@ pub struct ResponseHead {
     pub reason: Option<Vec<u8>>,
     /// In the order of the script's table, the `transfer-encoding` which is added included. Shared with the
     /// strings of the script.
-    pub headers: Vec<(Arc<[u8]>, Arc<[u8]>)>,
+    pub headers: Vec<Line>,
     /// The end of the body can be told (`XFER_LEN`).
     pub length_known: bool,
     pub content_length: bool,
