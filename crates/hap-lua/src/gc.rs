@@ -308,7 +308,11 @@ impl Marker<'_> {
 }
 
 /// Frees the unmarked objects of an arena and returns the bytes of the others.
-fn sweep<T>(arena: &mut Arena<T>, size: impl Fn(&T) -> usize, mut freed: impl FnMut(T)) -> usize {
+fn sweep<T>(
+    arena: &mut Arena<T>,
+    size: impl Fn(&T) -> usize,
+    mut freed: impl FnMut(T, u32),
+) -> usize {
     let mut total = 0;
     for i in 0..arena.slots.len() {
         let marked = std::mem::replace(&mut arena.marks[i], false);
@@ -316,7 +320,7 @@ fn sweep<T>(arena: &mut Arena<T>, size: impl Fn(&T) -> usize, mut freed: impl Fn
             Some(object) if marked => total += size(object),
             Some(_) => {
                 if let Some(object) = arena.slots[i].take() {
-                    freed(object);
+                    freed(object, i as u32);
                 }
                 arena.free.push(i as u32);
             }
@@ -427,17 +431,17 @@ impl Lua {
         // The slot of the running thread holds an empty placeholder.
         let mut total = protos + self.thread.size_bytes() + self.refs.len() * 16 - THREAD_BYTES;
         let heap = &mut self.heap;
-        total += sweep(&mut heap.tables, Table::size_bytes, drop);
-        total += sweep(&mut heap.functions, Function::size_bytes, drop);
-        total += sweep(&mut heap.upvalues, |_| 40, drop);
-        total += sweep(&mut heap.userdata, UserData::size_bytes, drop);
-        total += sweep(&mut heap.threads, Thread::size_bytes, drop);
+        total += sweep(&mut heap.tables, Table::size_bytes, |_, _| {});
+        total += sweep(&mut heap.functions, Function::size_bytes, |_, _| {});
+        total += sweep(&mut heap.upvalues, |_| 40, |_, _| {});
+        total += sweep(&mut heap.userdata, UserData::size_bytes, |_, _| {});
+        total += sweep(&mut heap.threads, Thread::size_bytes, |_, _| {});
         let interned = &mut heap.interned;
         total += sweep(
             &mut heap.strings,
             |s| 25 + s.len(),
-            |s| {
-                interned.remove(&s);
+            |s, i| {
+                interned.remove(&s, i);
             },
         );
         self.heap.total = total;

@@ -457,6 +457,7 @@ impl Lua {
         table: TableRef,
         key: Value,
     ) -> Result<Option<(Value, Value)>, LuaError> {
+        let key = self.heap.key(key);
         match self.heap.table(table).map_or(Ok(None), |t| t.next(key)) {
             Ok(entry) => Ok(entry),
             Err(()) => Err(self.error("invalid key to 'next'")),

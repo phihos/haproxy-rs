@@ -191,6 +191,7 @@ impl Lua {
             (Value::Int(i), Value::Float(f)) | (Value::Float(f), Value::Int(i)) => {
                 float_to_int(f) == Some(i)
             }
+            (Value::Str(x), Value::Str(y)) => self.heap.same_string(x, y),
             _ => a == b,
         }
     }
@@ -463,6 +464,19 @@ impl Lua {
             .map_err(|_| self.memory_error())
     }
 
+    /// The one value of `texts` which is not the empty string, if it is a string and there is one.
+    fn only_text(&self, texts: &[Value]) -> Option<Value> {
+        let mut only = None;
+        for &value in texts {
+            match value {
+                Value::Str(s) if self.heap.str(s).is_empty() => {}
+                Value::Str(_) if only.is_none() => only = Some(value),
+                _ => return None,
+            }
+        }
+        only
+    }
+
     /// Concatenates the `n` values from slot `a` into slot `a`.
     pub(crate) fn concat(&mut self, a: usize, mut n: usize) -> Stepped {
         let text = |v: Value| matches!(v, Value::Str(_) | Value::Int(_) | Value::Float(_));
@@ -473,6 +487,12 @@ impl Lua {
                 let mut first = n - 2;
                 while first > 0 && text(self.thread.stack[a + first - 1]) {
                     first -= 1;
+                }
+                // Where all but one of them are empty strings, that one is the result, the object itself.
+                if let Some(only) = self.only_text(&self.thread.stack[a + first..=a + n - 1]) {
+                    self.thread.stack[a + first] = only;
+                    n = first + 1;
+                    continue;
                 }
                 // The lengths first, so that the bytes are copied only once. A number counts with room for any.
                 let length = (first..n)

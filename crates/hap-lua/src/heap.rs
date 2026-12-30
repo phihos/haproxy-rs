@@ -115,7 +115,7 @@ impl UserData {
 pub struct OutOfMemory;
 
 /// The longest string which is hashed (`LUAI_MAXSHORTLEN`).
-const MAX_HASHED: usize = 40;
+pub(crate) const MAX_HASHED: usize = 40;
 
 /// The keys of one heap's hash, drawn once from the system's randomness.
 #[derive(Clone, Copy)]
@@ -176,15 +176,19 @@ impl Hasher for Folded {
     }
 }
 
-/// Which strings exist, so that equal ones share a handle.
+/// Where a string is found by its bytes.
 ///
-/// Short ones are found by a keyed hash. Longer ones are never hashed: they are ordered by length, then by bytes, so
-/// that finding one costs a few comparisons which mostly stop at the length or the first differing byte, and whoever
-/// chooses the text cannot make lookups degenerate.
+/// As in C, only short strings are interned: equal ones share a handle, found by a keyed hash. A longer one is an object
+/// of its own each time it is made, so that making it costs no more than copying it, and equality is of bytes
+/// ([`Heap::same_string`]). Tables look keys up by handle, so among equal long strings one is chosen to be the key,
+/// the first that was stored in a table ([`Heap::stored_key`]). Those are ordered by length, then by bytes: they are
+/// never hashed, and whoever chooses the text cannot make lookups degenerate.
 #[derive(Default)]
 pub(crate) struct Interned {
     short: HashMap<Arc<[u8]>, u32, Keys>,
     long: BTreeMap<usize, BTreeMap<Arc<[u8]>, u32>>,
+    /// By handle: the long string is the one chosen as key.
+    chosen: Vec<bool>,
 }
 
 impl Interned {
@@ -196,21 +200,30 @@ impl Interned {
         }
     }
 
-    fn insert(&mut self, data: Arc<[u8]>, index: u32) {
-        if data.len() <= MAX_HASHED {
-            self.short.insert(data, index);
-        } else {
-            self.long.entry(data.len()).or_default().insert(data, index);
-        }
+    fn is_chosen(&self, index: u32) -> bool {
+        self.chosen.get(index as usize) == Some(&true)
     }
 
-    pub fn remove(&mut self, bytes: &[u8]) {
+    fn choose(&mut self, data: Arc<[u8]>, index: u32) {
+        let at = index as usize;
+        if at >= self.chosen.len() {
+            self.chosen.resize(at + 1, false);
+        }
+        self.chosen[at] = true;
+        self.long.entry(data.len()).or_default().insert(data, index);
+    }
+
+    /// Forgets the string at `index`, which is being freed.
+    pub fn remove(&mut self, bytes: &[u8], index: u32) {
         if bytes.len() <= MAX_HASHED {
             self.short.remove(bytes);
-        } else if let Some(same) = self.long.get_mut(&bytes.len()) {
-            same.remove(bytes);
-            if same.is_empty() {
-                self.long.remove(&bytes.len());
+        } else if self.is_chosen(index) {
+            self.chosen[index as usize] = false;
+            if let Some(same) = self.long.get_mut(&bytes.len()) {
+                same.remove(bytes);
+                if same.is_empty() {
+                    self.long.remove(&bytes.len());
+                }
             }
         }
     }
@@ -273,18 +286,60 @@ impl Heap {
     }
 
     pub fn intern(&mut self, bytes: &[u8]) -> Result<StrRef, OutOfMemory> {
-        if let Some(i) = self.interned.get(bytes) {
+        let short = bytes.len() <= MAX_HASHED;
+        if short && let Some(&i) = self.interned.short.get(bytes) {
             return Ok(StrRef(i));
         }
         self.charge(25 + bytes.len())?;
         let data: Arc<[u8]> = Arc::from(bytes);
+        if !short {
+            return Ok(StrRef(self.strings.insert(data)));
+        }
         let i = self.strings.insert(data.clone());
-        self.interned.insert(data, i);
+        self.interned.short.insert(data, i);
         Ok(StrRef(i))
     }
 
+    /// The short string of `bytes`, or the long one which is a key, if there is one.
     pub fn existing(&self, bytes: &[u8]) -> Option<StrRef> {
         self.interned.get(bytes).map(StrRef)
+    }
+
+    /// Whether two strings have the same bytes.
+    pub fn same_string(&self, a: StrRef, b: StrRef) -> bool {
+        a == b || self.str(a) == self.str(b)
+    }
+
+    /// The key under which `t[key]` is to be looked for.
+    #[inline]
+    pub fn key(&self, key: Value) -> Value {
+        if let Value::Str(s) = key
+            && let Some(data) = self.strings.get(s.index())
+            && data.len() > MAX_HASHED
+            && !self.interned.is_chosen(s.0)
+            && let Some(chosen) = self.interned.get(data)
+        {
+            return Value::Str(StrRef(chosen));
+        }
+        key
+    }
+
+    /// The key under which `t[key]` is to be stored: a long string which has no equal among the keys becomes
+    /// the one.
+    #[inline]
+    pub fn stored_key(&mut self, key: Value) -> Value {
+        if let Value::Str(s) = key
+            && let Some(data) = self.strings.get(s.index())
+            && data.len() > MAX_HASHED
+            && !self.interned.is_chosen(s.0)
+        {
+            if let Some(chosen) = self.interned.get(data) {
+                return Value::Str(StrRef(chosen));
+            }
+            let data = data.clone();
+            self.interned.choose(data, s.0);
+        }
+        key
     }
 
     pub fn str(&self, s: StrRef) -> &[u8] {
@@ -324,12 +379,18 @@ impl Heap {
     }
 
     pub fn raw_get(&self, t: TableRef, key: Value) -> Value {
+        let key = self.key(key);
         self.table(t).map_or(Value::Nil, |t| t.get(key))
     }
 
     /// `t[key] = value` without metamethods. Fails with the table unchanged when its growth does not fit.
     pub fn raw_set(&mut self, t: TableRef, key: Value, value: Value) -> Result<(), KeyError> {
         let room = self.room();
+        let key = if value.is_nil() {
+            self.key(key)
+        } else {
+            self.stored_key(key)
+        };
         self.update_table(t, |t| t.set(key, value, room))
             .unwrap_or(Ok(()))
     }
@@ -382,26 +443,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn equal_strings_share_a_handle_at_every_length() {
+    fn short_strings_share_a_handle_and_long_ones_a_key() {
         let mut heap = Heap::default();
-        let lengths = [0, 1, MAX_HASHED, MAX_HASHED + 1, 1000];
-        let made: Vec<StrRef> = lengths
-            .iter()
-            .map(|&n| heap.intern(&vec![b'a'; n]).unwrap())
-            .collect();
-        for (&n, &s) in lengths.iter().zip(&made) {
-            assert_eq!(heap.intern(&vec![b'a'; n]).unwrap(), s);
-            assert_eq!(heap.str(s).len(), n);
-        }
-        let mut other = vec![b'a'; 1000];
-        other[999] = b'b';
-        let other = heap.intern(&other).unwrap();
-        assert_ne!(other, made[4]);
-        for n in lengths {
-            heap.interned.remove(&vec![b'a'; n]);
-        }
-        assert_eq!(heap.interned.long.len(), 1);
-        heap.interned.remove(heap.str(other).to_vec().as_slice());
-        assert!(heap.interned.long.is_empty() && heap.interned.short.is_empty());
+        let short = heap.intern(&[b'a'; MAX_HASHED]).unwrap();
+        assert_eq!(heap.intern(&[b'a'; MAX_HASHED]).unwrap(), short);
+        let text = [b'a'; MAX_HASHED + 1];
+        let (first, second) = (heap.intern(&text).unwrap(), heap.intern(&text).unwrap());
+        assert_ne!(first, second);
+        assert!(heap.same_string(first, second) && !heap.same_string(first, short));
+        assert_eq!(heap.key(Value::Str(second)), Value::Str(second));
+        assert_eq!(heap.stored_key(Value::Str(first)), Value::Str(first));
+        assert_eq!(heap.stored_key(Value::Str(second)), Value::Str(first));
+        assert_eq!(heap.key(Value::Str(second)), Value::Str(first));
+        // Freeing the other leaves the key, freeing the key forgets it.
+        heap.interned.remove(&text, second.0);
+        assert_eq!(heap.key(Value::Str(second)), Value::Str(first));
+        heap.interned.remove(&text, first.0);
+        assert!(heap.interned.long.is_empty() && !heap.interned.is_chosen(first.0));
+        heap.interned.remove(&[b'a'; MAX_HASHED], short.0);
+        assert!(heap.interned.short.is_empty());
     }
 }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::bytecode::Op;
 use crate::bytecode::{LocalVar, Proto, Reg, UpvalDesc};
-use crate::heap::Heap;
+use crate::heap::{Heap, MAX_HASHED};
 use crate::value::StrRef;
 use lexer::{Lexer, Token};
 
@@ -194,6 +194,8 @@ pub(crate) struct Parser<'a> {
     labels: Vec<Label>,
     depth: usize,
     source: Arc<[u8]>,
+    /// The long strings of this chunk: the heap does not share them, C's lexer does.
+    literals: HashMap<Box<[u8]>, StrRef>,
 }
 
 const LUA_IDSIZE: usize = 60;
@@ -248,6 +250,7 @@ pub(crate) fn compile(heap: &mut Heap, input: &[u8], source: &[u8], depth: usize
         labels: Vec::new(),
         depth,
         source,
+        literals: HashMap::new(),
     };
     parser.main_function()
 }
@@ -343,7 +346,14 @@ impl<'a> Parser<'a> {
     }
 
     fn intern(&mut self, s: &[u8]) -> Parsed<StrRef> {
-        self.heap.intern(s).map_err(|_| CompileError::memory())
+        if let Some(&made) = self.literals.get(s) {
+            return Ok(made);
+        }
+        let made = self.heap.intern(s).map_err(|_| CompileError::memory())?;
+        if s.len() > MAX_HASHED {
+            self.literals.insert(s.into(), made);
+        }
+        Ok(made)
     }
 
     fn enter_level(&mut self) -> Parsed<()> {

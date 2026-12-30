@@ -56,3 +56,47 @@ local co = coroutine.wrap(function() return (string.gsub("ab", ".", function(c) 
 --- gsub with garbage
 local t = {} for i = 1, 3 do t[i] = string.gsub(("abcdefgh"):rep(200), ".", function(c) collectgarbage() return c .. "." end) end print(#t[1], t[1] == t[3], t[2]:sub(1, 10))
 local n = 0 print((string.gsub(("k"):rep(5000), "k", setmetatable({}, {__index = function(_, k) n = n + 1 local x = {} return tostring(n % 10) end})):sub(1, 30)), n)
+--- long strings made apart are one value and one key
+local a = string.rep("ab", 30)
+local b = string.rep("a", 1) .. string.rep("ba", 29) .. "b"
+local c = ("x" .. a):sub(2)
+print(a == b, b == c, rawequal(a, c), a ~= b, a < b, a <= b, a == a .. "x", a == string.rep("ba", 30))
+local t = {[a] = 1}
+print(t[b], t[c], rawget(t, b), next(t, b), next(t, c))
+t[b] = 2
+rawset(t, c, t[c] + 1)
+local n = 0
+for k, v in pairs(t) do n = n + 1 print(k == a, v) end
+print(n)
+t[b] = nil
+print(t[a], t[c], next(t, c), next(t))
+collectgarbage()
+t[c] = 4
+print(t[a], t[b])
+local e = ""
+print(a .. e == a, e .. a .. e == a, (e .. e) .. a == b, a .. e .. b == a .. b)
+--- long keys held by a table only, through collections
+local t, long = {}, string.rep("k", 50)
+for i = 1, 200 do t[long .. i] = i end
+collectgarbage()
+local sum = 0
+for i = 1, 200 do sum = sum + t[long .. i] end
+for i = 1, 200, 2 do t[long .. i] = nil end
+collectgarbage()
+for i = 1, 200 do sum = sum + (t[long .. i] or 0) end
+local n = 0
+for k, v in pairs(t) do n = n + 1; assert(t[k:sub(1)] == v) end
+print(sum, n)
+--- long literals and metamethods
+local mt = {__index = function(_, k) return #k end, __newindex = function(t, k, v) rawset(t, k, v .. "!") end}
+local t = setmetatable({}, mt)
+print(t.a_name_which_is_longer_than_forty_bytes_for_sure_and_more)
+t.a_name_which_is_longer_than_forty_bytes_for_sure_and_more = "v"
+print(t.a_name_which_is_longer_than_forty_bytes_for_sure_and_more)
+print(t["a_name_which_is_longer_than_forty_bytes_" .. "for_sure_and_more"])
+local x = "a_long_literal_which_is_written_twice_in_this_chunk_of_code"
+local y = "a_long_literal_which_is_written_twice_in_this_chunk_of_code"
+print(x == y, string.format("%p", x) == string.format("%p", y))
+local z = string.rep("z", 41)
+print(string.format("%p", z) == string.format("%p", string.rep("z", 41)))
+print(string.format("%p", z) == string.format("%p", z .. ""), string.format("%p", z) == string.format("%p", "" .. z))

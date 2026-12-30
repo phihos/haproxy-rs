@@ -164,3 +164,20 @@ nn
 --- gsub with garbage
 3200	true	a.b.c.d.e.
 123456789012345678901234567890	5000
+--- long strings made apart are one value and one key
+true	true	true	false	false	true	false	false
+1	1	1	nil	nil
+true	3
+1
+nil	nil	nil	nil
+4	4
+true	true	true	true
+--- long keys held by a table only, through collections
+30200	100
+--- long literals and metamethods
+57
+v!
+v!
+true	true
+false
+true	true
