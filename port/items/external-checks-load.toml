@@ -1,0 +1,16 @@
+title = "External checks: hundreds at once give other results than C"
+status = "ready"
+priority = 6
+depends_on = ["long-answers-rest"]
+touches = ["crates/hap-proxy/src/checks/"]
+subsystems = []
+vtc = []
+details = """
+Seen by long-answers-rest, older than it. 600 servers with `option external-check`, `inter 1s`, on a busy machine:
+1. A script which ignores TERM and sleeps 2 s is now and then recorded `PROCOK`; C always records `PROCTOUT`. (A server which hangs counts as healthy.) Likely where the end and the time limit are both there when the task runs, late: read which of the two C
+   looks at first, and what it does with a process whose end comes after its time (extcheck.c: process_chk_proc, sigchld_handler). See whether the limit is counted from the same moment as in C.
+2. A few servers show `PROCERR` with `check_code` 0 where C shows the exit code.
+3. Ours completes fewer runs in the same time. Measure runs a second, CPU and the longest wait of other requests with 100 and 600 scripts, C and ours; where the time goes (fork from a process with much memory: vfork or posix_spawn as std does it, the child's
+   setup which prevents that, one thread which starts them all).
+4. `cases_external.py` differs in 2 to 8 of 44 cases under load on both of our builds: tell timing from faults by repeating each case on both sides.
+"""
