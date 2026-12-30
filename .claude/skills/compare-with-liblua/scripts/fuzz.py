@@ -4,9 +4,10 @@
   fuzz.py MODE [COUNT [SEED]]      MODE: mutate (syntax and runtime errors from damaged test cases),
                                    expr (operators on values of every type), program (statements),
                                    pattern (find, match, gmatch, gsub), format (string.format specifications),
-                                   pack (pack, packsize, unpack), table (sort with any order function, table library)
+                                   pack (pack, packsize, unpack), table (sort with any order function, table library),
+                                   hook (programs under `debug.sethook` for calls, returns and lines)
 
-Needs `cargo build --release -p hap-lua --example lua-run`. Differences in table addresses and in the order of string
+Needs `cargo build --release -p hap-lua --example lua-run`, or `LUA_RUN=binary`. Differences in table addresses and in the order of string
 keys are not differences; scripts must not print them.
 """
 import concurrent.futures
@@ -266,6 +267,22 @@ def table_case(rng):
 OUTSIDE = re.compile(r"\bos\b|\bio\b(?!\.write\b)|\bpackage\b|\brequire\b|\bdofile\b|\bloadfile\b|\bdebug\.debug\b")
 
 
+HOOK = """local _ev = {}
+local function _h(e, l)
+  local i = debug.getinfo(2, "nSl")
+  _ev[#_ev+1] = e .. " " .. tostring(l) .. " " .. tostring(i and i.currentline) .. " " .. tostring(i and i.what) .. " " .. tostring(i and i.namewhat)
+end
+debug.sethook(_h, "%s")
+"""
+
+
+def hook_case(rng):
+    """A program under `debug.sethook`, which prints its events at the end. No `count` events: how many
+    there are follows the instructions of each interpreter."""
+    mask = rng.choice(["l", "cr", "crl", "c", "r", "lc"])
+    return HOOK % mask + program_case(rng) + '\ndebug.sethook()\nfor i = 1, #_ev do io.write(_ev[i], "\\n") end\n'
+
+
 def seeds():
     out = []
     for path in sorted(glob.glob(os.path.join(ROOT, "crates/hap-lua/tests/data/*.lua"))):
@@ -315,7 +332,7 @@ def main():
         sources = [mutate_case(rng, pool) for _ in range(count)]
     else:
         make = {"expr": expr_case, "program": program_case, "pattern": pattern_case, "format": format_case,
-                "pack": pack_case, "table": table_case}[mode]
+                "pack": pack_case, "table": table_case, "hook": hook_case}[mode]
         sources = [make(rng) for _ in range(count)]
     liblua.LIMIT = 5
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
