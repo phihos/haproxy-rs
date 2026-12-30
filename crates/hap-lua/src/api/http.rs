@@ -58,7 +58,7 @@ fn get_headers(lua: &mut Lua, data: &Shared, response: bool, name: &str) -> Outc
 /// The headers by name, each with an array of values from index 0 (`hlua_http_get_headers`).
 pub(super) fn header_table(
     lua: &mut Lua,
-    headers: impl Iterator<Item = (Vec<u8>, Vec<u8>)>,
+    headers: impl Iterator<Item = (impl AsRef<[u8]>, impl AsRef<[u8]>)>,
 ) -> Result<TableRef, LuaError> {
     let all = lua.create_table(0, 0)?;
     for (name, value) in headers {

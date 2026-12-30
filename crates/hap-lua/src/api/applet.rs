@@ -121,7 +121,8 @@ pub(crate) fn new(
         lua.set_field(object, "method", value)?;
         let value = lua.new_string(&request.version)?;
         lua.set_field(object, "version", value)?;
-        let headers = super::http::header_table(lua, request.headers.iter().cloned())?;
+        let fields = request.headers.iter().map(|(name, value)| (name, value));
+        let headers = super::http::header_table(lua, fields)?;
         lua.set_field(object, "headers", Value::Table(headers))?;
         if let Some((path, query)) = &request.target {
             let value = lua.new_string(path)?;
