@@ -10,7 +10,6 @@
 //! An entry leaves the order when it leaves the table. A walker holds what it
 //! is given, so that neither happens under its hands.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -18,6 +17,7 @@ use std::sync::atomic::Ordering;
 use parking_lot::Mutex;
 
 use crate::entry::{Entry, EntryRef};
+use crate::sorted::Sorted;
 use crate::table::Table;
 
 /// It has a place.
@@ -32,7 +32,7 @@ const HALF: u32 = 1 << 31;
 
 #[derive(Default)]
 struct Updates {
-    order: BTreeMap<u32, Arc<Entry>>,
+    order: Sorted<u32, Arc<Entry>>,
     /// The last number given.
     last: u32,
     /// The last number given to a change made here.
@@ -55,7 +55,7 @@ impl fmt::Debug for Sync {
 impl Updates {
     fn place(&mut self, entry: &Arc<Entry>, number: u32, state: u8) {
         if entry.update_state.load(Ordering::Relaxed) & PLACED != 0 {
-            self.order.remove(&entry.update.load(Ordering::Relaxed));
+            self.order.remove(entry.update.load(Ordering::Relaxed));
         }
         entry.update.store(number, Ordering::Relaxed);
         entry.update_state.store(state | PLACED, Ordering::Release);
@@ -131,7 +131,7 @@ impl Table {
             return false;
         }
         if entry.update_state.load(Ordering::Acquire) & PLACED != 0 {
-            updates.order.remove(&entry.update.load(Ordering::Relaxed));
+            updates.order.remove(entry.update.load(Ordering::Relaxed));
             entry.update_state.store(0, Ordering::Release);
         }
         true
@@ -150,7 +150,7 @@ impl Table {
     /// The first update of number `from` or later, with its number.
     pub fn update_from(self: &Arc<Self>, from: u32) -> Option<(u32, EntryRef)> {
         let updates = self.sync.get()?.updates.lock();
-        let (&number, entry) = updates.order.range(from..).next()?;
+        let (number, entry) = updates.order.first_from(from)?;
         Some((number, EntryRef::hold(self, entry)))
     }
 

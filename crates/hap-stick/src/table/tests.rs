@@ -344,3 +344,20 @@ fn a_picking_walk_stops_at_what_it_is_asked_for_and_at_what_expired() {
     assert!(table.walk_where(None, 5000, |_| false).is_none());
     assert!(table.walk_where(None, 5000, |_| true).is_some());
 }
+
+#[test]
+fn a_key_has_one_entry_however_it_is_looked_for() {
+    let table = table(8, 1000);
+    let asked = |text: &str| {
+        let made = table.entry_from_peer::<()>(1, 500, || Ok(text.as_bytes()));
+        made.expect("a key").expect("room")
+    };
+    // New, there, there again, new, new: what is thought of each turns with it.
+    let first = asked("a");
+    for text in ["a", "a", "b", "c"] {
+        let again = asked(text);
+        assert_eq!(again.address() == first.address(), text == "a");
+    }
+    assert_eq!(table.used(), 3);
+    assert_eq!(keys(&table), ["a", "b", "c"]);
+}

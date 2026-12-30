@@ -3,7 +3,7 @@
 //! stksess_new(), stktable_trash_oldest(), process_tables_expire()
 
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Bound;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use xxhash_rust::xxh64::xxh64;
 use crate::entry::{Entry, EntryRef};
 use crate::key::Key;
 use crate::settings::{DataType, Settings};
+use crate::sorted::Sorted;
 use crate::sync::Sync;
 use crate::values::{Data, Layout, Values};
 
@@ -62,13 +63,13 @@ type Place = (u32, u64);
 #[derive(Debug, Default)]
 pub(crate) struct Bucket {
     pub(crate) keys: BTreeSet<ByKey>,
-    queue: BTreeMap<Place, Arc<Entry>>,
+    queue: Sorted<Place, Arc<Entry>>,
 }
 
 impl Bucket {
     /// The first place at `from` or later.
     fn place_from(&self, from: Place) -> Option<Place> {
-        self.queue.range(from..).next().map(|(&place, _)| place)
+        self.queue.first_from(from).map(|(place, _)| place)
     }
 
     /// The oldest place as seen at `now`: the ticks wrap, so what is up to
@@ -83,7 +84,7 @@ impl Bucket {
             entry.queued_at.load(Ordering::Relaxed),
             entry.queued_seq.load(Ordering::Relaxed),
         );
-        self.queue.remove(&place);
+        self.queue.remove(place);
         self.drop_key(entry);
     }
 
@@ -115,6 +116,8 @@ pub struct Table {
     /// Numbers the places in the queues.
     queued: AtomicU64,
     random: AtomicU32,
+    /// The last entry asked to be stored was there already.
+    found_last: AtomicBool,
     /// The order of the updates, of a table which peers are told of.
     pub(crate) sync: std::sync::OnceLock<Sync>,
     /// The tick [`Table::expire`] has asked to be called at again, and what
@@ -135,6 +138,7 @@ impl Table {
             queued: AtomicU64::new(0),
             // As the reference, another walk in every process.
             random: AtomicU32::new(RandomState::new().hash_one(seed) as u32 | 1),
+            found_last: AtomicBool::new(false),
             settings,
             sync: std::sync::OnceLock::new(),
             planned: AtomicU32::new(0),
@@ -212,7 +216,9 @@ impl Table {
         // C: the bucket is that of the key asked for, even where the stored
         // one is shorter.
         let at = self.bucket_of(key.bytes());
-        Some(self.insert(at, stored, tick::add(now, self.settings.expire)))
+        let expire = tick::add(now, self.settings.expire);
+        // It has just been looked for in vain.
+        Some(self.insert(at, stored, expire, false))
     }
 
     /// Takes the room of an entry which is to be stored later (`stksess_new`).
@@ -246,7 +252,10 @@ impl Table {
             return Ok(None);
         }
         match key() {
-            Ok(key) => Ok(Some(self.insert(self.bucket_of(key), key, expire))),
+            Ok(key) => {
+                let found = self.found_last.load(Ordering::Relaxed);
+                Ok(Some(self.insert(self.bucket_of(key), key, expire, found)))
+            }
             Err(error) => {
                 self.used.fetch_sub(1, Ordering::Relaxed);
                 Err(error)
@@ -266,9 +275,13 @@ impl Table {
 
     /// The entry of `key` in bucket `at`, made to expire at `expire` if there
     /// is none. Room has been reserved for it.
-    fn insert(self: &Arc<Self>, at: usize, key: &[u8], expire: u32) -> EntryRef {
+    ///
+    /// `likely` says it is thought to be there: then it is looked for first.
+    /// Else it is made and put in at once, which goes down the set only once,
+    /// and thrown away if the key had one.
+    fn insert(self: &Arc<Self>, at: usize, key: &[u8], expire: u32, likely: bool) -> EntryRef {
         let mut bucket = self.buckets[at].write();
-        if let Some(found) = bucket.keys.get(key) {
+        if likely && let Some(found) = bucket.keys.get(key) {
             // there already, or made by another thread meanwhile
             self.used.fetch_sub(1, Ordering::Relaxed);
             return EntryRef::hold(self, &found.0);
@@ -286,8 +299,15 @@ impl Table {
             update_state: AtomicU8::new(0),
             gone: AtomicBool::new(false),
         });
+        let new = bucket.keys.insert(ByKey(entry.clone()));
+        if likely == new {
+            self.found_last.store(!new, Ordering::Relaxed);
+        }
+        if !new && let Some(found) = bucket.keys.get(key) {
+            self.used.fetch_sub(1, Ordering::Relaxed);
+            return EntryRef::hold(self, &found.0);
+        }
         self.queue(&mut bucket, &entry, expire);
-        bucket.keys.insert(ByKey(entry.clone()));
         let made = EntryRef::hold(self, &entry);
         drop(bucket);
         // Only a peer makes an entry which goes before those there are.
@@ -379,7 +399,7 @@ impl Table {
                     break;
                 }
                 search -= 1;
-                let Some(entry) = bucket.queue.remove(&place) else {
+                let Some(entry) = bucket.queue.remove(place) else {
                     break;
                 };
                 next = bucket.place_from((place.0, place.1.wrapping_add(1)));
@@ -449,7 +469,7 @@ impl Table {
             if tick::is_before(now, place.0) {
                 return Some(place.0);
             }
-            let entry = bucket.queue.remove(&place)?;
+            let entry = bucket.queue.remove(place)?;
             let held = entry.refs.load(Ordering::Acquire) != 0;
             let mut expire = entry.expire.load(Ordering::Relaxed);
             if held && tick::is_expired(expire, now) {
@@ -545,7 +565,7 @@ impl Table {
                         entry.0.queued_at.load(Ordering::Relaxed),
                         entry.0.queued_seq.load(Ordering::Relaxed),
                     );
-                    queue.remove(&place);
+                    queue.remove(place);
                     removed += 1;
                 }
                 !go
@@ -634,7 +654,9 @@ impl NewEntry {
     /// the one there is (`stktable_set_entry`).
     pub fn store(mut self) -> EntryRef {
         self.stored = true;
-        self.table.insert(self.bucket, &self.key, self.expire)
+        let found = self.table.found_last.load(Ordering::Relaxed);
+        self.table
+            .insert(self.bucket, &self.key, self.expire, found)
     }
 }
 
