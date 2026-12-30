@@ -315,6 +315,11 @@ fn exchange(
                                 if let Some((treats, at_line)) =
                                     treats.as_ref().and_then(|t| Some((t.function, t.failed?)))
                                 {
+                                    // C: set before it is said.
+                                    let mut of = of;
+                                    if let Some(applet) = &mut of.applet {
+                                        applet.state = St::ErrProto;
+                                    }
                                     of.devel(
                                         events | event::PROTO_ERR,
                                         treats,
