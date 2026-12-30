@@ -1,0 +1,19 @@
+title = "One descriptor for each listener, as in C: connections are refused with many bind lines and a small maxconn"
+status = "ready"
+priority = 5
+depends_on = ["large-config"]
+touches = ["crates/hap-proxy/src/runtime/", "crates/hap-proxy/src/listener/", "crates/hap-proxy/src/lib.rs", "crates/hap-net/src/accept.rs", "crates/hap-net/src/listen.rs"]
+subsystems = []
+vtc = []
+details = """
+A fault users can meet: with 100 frontends of one `bind` line each, `maxconn 100` and `nbthread 4` the reference answers each request 200 and holds 115 descriptors; ours holds 926 and resets every connection.
+The same with 300 frontends and with 1000 at `maxconn 500` (1015 and 9026 descriptors); with one thread it works, with 3014. Each thread duplicates every listener (`try_clone` in runtime/mod.rs) and holds
+more than one descriptor for it, so accepted ones get numbers at or above the limit of sockets and `finish` in hap-net's accept.rs refuses them.
+
+1. One descriptor for each listener in the process, whatever the number of threads: the threads register the same one with their epolls. Mind what relies on a duplicate of its own: a stop or pause of a listener,
+   `disable frontend`, `shards`, `thread` on bind lines, the hand-over at a reload (`_getsocks`), `expose-fd`, abns, sockpair, QUIC listeners, master-worker.
+2. Whatever else ours opens at the start which C does not and which counts against `maxsock`: compare /proc/PID/fd after the start for several shapes (threads 1 and 4, checks, peers, resolvers, logs, stats sockets, QUIC).
+   Compare what C does with a number at the limit, and with a low `ulimit -n`: the warnings, the automatic maxconn, `show info` (Maxsock, Ulimit-n), and accept at EMFILE.
+3. A regression test with 100 frontends, `maxconn 100` and four threads.
+4. Accepts must not get dearer or less even over the threads: saturate.py with THREADS=4 and many connections, short ones (close.py) too, before and after; idle_memory.py; `large_config.py`.
+"""

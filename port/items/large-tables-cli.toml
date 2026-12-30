@@ -1,0 +1,16 @@
+title = "Commands over large tables and many servers: CPU of set table, and threads held up by show table and show stat"
+status = "ready"
+priority = 7
+depends_on = ["large-config"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-stick/"]
+subsystems = []
+vtc = []
+details = """
+From large-config, `large_other.py` of compare-http-exchanges (`table`, `stats`); reference and ours:
+1. `show stat` with 10,000 servers: one thread answers nothing else for 1 ms and 42 ms, `show servers state` 1 and 11 ms, `show table` with a million entries 8 and 36 ms. C writes a buffer at a time and gives way
+   between; so must ours, with the same answer for a table or server which changes meanwhile. This is latency for every connection of that thread, so it comes first. The statistics page and the CSV over HTTP too,
+   `show sess all` with 10,000 sessions, `show map` and `show acl` with 300,000 entries, `clear table`, `show fd`, `show pools`.
+2. A million `set table` over the CLI: 3.0 s and 9.5 to 10.3 s of CPU. Say with callgrind where it goes, mend what is ours. Compare single commands and `;` lists.
+3. Expiry of a million entries: 2.0 and 2.6 s of CPU, and how long it holds up a thread.
+Answers byte for byte as before: compare-cli over random commands, compare-peers if hap-stick changes.
+"""
