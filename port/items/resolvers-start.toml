@@ -1,5 +1,5 @@
 title = "Resolvers: 5000 names take 5 s, C 1 to 2; peers and SPOE leftovers"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["spoe-peers-rest"]
 touches = ["crates/hap-proxy/src/resolvers/", "crates/hap-stick/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/filters/spoe.rs"]
