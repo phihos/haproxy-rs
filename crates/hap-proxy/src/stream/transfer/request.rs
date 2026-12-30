@@ -631,10 +631,12 @@ async fn forward_body(
                 // read which follows them tells.
                 rounds += 1;
                 if rounds.is_multiple_of(UNWATCHED_ROUNDS) {
-                    // Asked anew each time, as the client is read in between.
-                    let mut left = std::pin::pin!(client.given_up(&space));
-                    if poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await {
-                        return Err(RequestError::Closed.into());
+                    // Asked anew each time, as the client is read in between: a turn of the runtime
+                    // lets the answer arrive.
+                    tokio::select! {
+                        biased;
+                        () = client.given_up(&space) => return Err(RequestError::Closed.into()),
+                        () = yield_now() => {}
                     }
                 }
                 yield_now().await;
