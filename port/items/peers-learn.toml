@@ -1,5 +1,5 @@
 title = "Learning a large table: slower than C, and entries are missing where they expire"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["teach-wait"]
 touches = ["crates/hap-stick/", "crates/hap-proxy/src/peers/"]
