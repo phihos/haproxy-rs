@@ -1,5 +1,5 @@
 title = "The cache's cost for hits, misses and replacing; responses counted by compression"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["side-protocols-cost"]
 touches = ["crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/filters/compression", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/services/"]
