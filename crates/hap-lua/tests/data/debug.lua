@@ -188,3 +188,36 @@ local function r(n)
   return 1 + r(n - 1)
 end
 print(r(100000), seen, last)
+--- a count goes on in the hook, and a line follows each count
+local out = {}
+local function note(e, l) out[#out+1] = e .. (l and (":" .. l) or "") end
+local function step()
+  local a = 1
+  a = a + 1
+  return a
+end
+local function f()
+  debug.sethook(note, "crl", 3) step()
+  step()
+  local x = 1
+  x = x + 1
+  debug.sethook()
+end
+f()
+print(table.concat(out, " "))
+--- what C runs as one instruction is counted once, and as two twice
+local out, n = {}, 0
+local function note(e, l) n = n + 1 out[#out+1] = e .. (l and (":" .. l) or "") end
+local mt = setmetatable({}, {__add = function() return 1 end})
+local function tail(x) return type(x) end
+for _, count in ipairs{1, 2, 3} do
+  debug.sethook(note, "crl", count)
+  local a = 1 if a < 3 then a = a + mt end
+  a = "2" + a
+  for k, v in ipairs{1, 2} do a = v end
+  for k in next, {} do end
+  a = tail(a)
+  debug.sethook()
+  print(n, table.concat(out, " "))
+  out, n = {}, 0
+end

@@ -4,7 +4,8 @@
 
 use super::thread::{AfterHook, FrameKind, Then};
 use super::{Lua, call::Stepped};
-use crate::bytecode::Op;
+use crate::bytecode::{ArithOp, Op, Rk};
+use crate::number::float_to_int;
 use crate::value::{ThreadRef, Value};
 
 pub(crate) const CALL: u8 = 1;
@@ -25,6 +26,20 @@ pub(crate) struct ScriptHook {
     left: i32,
     /// How many of the events of the next instruction have been seen to.
     seen: u8,
+    /// The depth of the frame whose generic `for` has just been entered: its first call of the iterator
+    /// is part of the instruction which entered.
+    entered: Option<usize>,
+    /// C follows an arithmetic instruction by another which calls the metamethod or converts strings,
+    /// and tells the hooks of it: whether these are the events of that one, and whether a `count` was
+    /// among them.
+    second: Second,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Second {
+    No,
+    Due,
+    Counted,
 }
 
 impl ScriptHook {
@@ -33,6 +48,8 @@ impl ScriptHook {
             function: None,
             left: self.count,
             seen: 0,
+            entered: None,
+            second: Second::No,
             ..self.clone()
         }
     }
@@ -72,6 +89,8 @@ impl Lua {
             count,
             left: count,
             seen: 0,
+            entered: None,
+            second: Second::No,
         }));
         if current {
             self.follow_script_hook();
@@ -122,9 +141,8 @@ impl Lua {
     }
 
     fn due_event(&mut self) -> Option<(&'static str, Option<u32>)> {
-        if self.thread.hooks_off() {
-            return None;
-        }
+        let off = self.thread.hooks_off();
+        let depth = self.thread.frames.len();
         let tbc = self.thread.to_close.last().copied();
         let script = self.thread.script.as_mut()?;
         let frame = self.thread.frames.last_mut()?;
@@ -133,6 +151,39 @@ impl Lua {
             return None;
         };
         let wanted = script.function.is_some();
+        if off || script.seen == 0 {
+            let code = &self.heap.proto(f.closure)?.code;
+            if untraced(code, f.pc, script.entered == Some(depth)) {
+                // The return from the iterator leaves C's `oldpc` here all the same.
+                if script.entered == Some(depth) && matches!(code.get(f.pc), Some(Op::TForCall { .. })) {
+                    f.hook_pc = u32::try_from(f.pc + 2).unwrap_or(u32::MAX);
+                }
+                script.entered = None;
+                return None;
+            }
+            // After a tail call of a function of the library C returns at once: only the `return`
+            // of this function is told of.
+            let at_once_back = matches!(code.get(f.pc), Some(Op::Return { .. }))
+                && matches!(f.pc.checked_sub(1).and_then(|p| code.get(p)), Some(Op::TailCall { .. }));
+            if at_once_back {
+                script.seen = 2;
+            }
+            // In a hook or a finalizer no event is given, but the instructions count.
+            if off {
+                if at_once_back {
+                    script.seen = 0;
+                    return None;
+                }
+                if matches!(code.get(f.pc), Some(Op::TForPrep { .. })) {
+                    script.entered = Some(depth);
+                }
+                script.left -= 1;
+                if script.left <= 0 {
+                    script.left = script.count;
+                }
+                return None;
+            }
+        }
         loop {
             let seen = script.seen;
             script.seen += 1;
@@ -151,6 +202,9 @@ impl Lua {
                         if script.left <= 0 {
                             script.left = script.count;
                             if wanted {
+                                if script.second == Second::Due {
+                                    script.second = Second::Counted;
+                                }
                                 return Some(("count", None));
                             }
                         }
@@ -163,6 +217,12 @@ impl Lua {
                         let new = last
                             .is_none_or(|last| f.pc <= last || lines.get(f.pc) != lines.get(last));
                         f.hook_pc = u32::try_from(f.pc + 2).unwrap_or(u32::MAX);
+                        // The second instruction of an arithmetic one is on its line, and after it.
+                        let new = match script.second {
+                            Second::No => new,
+                            Second::Due => false,
+                            Second::Counted => true,
+                        };
                         if wanted && new {
                             return Some(("line", lines.get(f.pc).copied()));
                         }
@@ -183,6 +243,22 @@ impl Lua {
                 }
                 _ => {
                     script.seen = 0;
+                    let proto = self.heap.proto(f.closure)?;
+                    match proto.code.get(f.pc) {
+                        Some(Op::TForPrep { .. }) => script.entered = Some(depth),
+                        Some(&Op::Arith { op, b, c, .. }) if script.second == Second::No => {
+                            let operand = |operand| match operand {
+                                Rk::R(r) => self.thread.stack.get(f.base + r as usize).copied(),
+                                Rk::K(k) => proto.constants.get(k as usize).copied(),
+                            };
+                            if !at_once(op, operand(b)?, operand(c)?) {
+                                script.second = Second::Due;
+                                continue;
+                            }
+                        }
+                        _ => {}
+                    }
+                    script.second = Second::No;
                     return None;
                 }
             }
@@ -220,5 +296,35 @@ impl Lua {
         let called = self.call_frame(at, at, Then::Hook { top, after }, true, true, false);
         self.thread.hook_failed |= called.is_err();
         called
+    }
+}
+
+/// Whether arithmetic on these two is done by the one instruction.
+fn at_once(op: ArithOp, x: Value, y: Value) -> bool {
+    let bits = matches!(
+        op,
+        ArithOp::BAnd | ArithOp::BOr | ArithOp::BXor | ArithOp::Shl | ArithOp::Shr
+    );
+    [x, y].iter().all(|&v| match v {
+        Value::Int(_) => true,
+        Value::Float(f) => !bits || float_to_int(f).is_some(),
+        _ => false,
+    })
+}
+
+/// Whether C runs the instruction at `pc` as a part of the one before it, so that no hook hears of it: the
+/// jump after a test which holds, and the instructions of a generic `for` which follow each other.
+fn untraced(code: &[Op], pc: usize, entered: bool) -> bool {
+    let before = pc.checked_sub(1).and_then(|before| code.get(before));
+    match code.get(pc) {
+        Some(Op::Jmp { .. }) => matches!(
+            before,
+            Some(
+                Op::Eq { .. } | Op::Lt { .. } | Op::Le { .. } | Op::Test { .. } | Op::TestSet { .. }
+            )
+        ),
+        Some(Op::TForLoop { .. }) => matches!(before, Some(Op::TForCall { .. })),
+        Some(Op::TForCall { .. }) => entered,
+        _ => false,
     }
 }

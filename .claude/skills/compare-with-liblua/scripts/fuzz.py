@@ -272,15 +272,46 @@ local function _h(e, l)
   local i = debug.getinfo(2, "nSl")
   _ev[#_ev+1] = e .. " " .. tostring(l) .. " " .. tostring(i and i.currentline) .. " " .. tostring(i and i.what) .. " " .. tostring(i and i.namewhat)
 end
-debug.sethook(_h, "%s")
+debug.sethook(_h, "%s", %d)%s"""
+
+
+# What a `count` hook may watch: constants which are not operands of our comparisons and of subtraction, where C
+# loads them first (a float with a fraction, an integer beyond 8 bits, a constant on the left of `-`), are left out.
+COUNTED = [
+    "a = a + 1", "a = a * b", "b = b - 1", "a = -a", "b = #t", "a, b = b, a", "t[#t+1] = a", "t[1] = nil",
+    "t.x = a", "a = t.x or 2", "a = a == 1 and 2 or 3", "b = not a", "c = a .. 'x'", "a = c + 1", "a = mt + 1",
+    "a = 1 + mt", "a = mt == mt", "if a < 3 then b = 2 end", "if a > 100 then b = 3 else b = 4 end",
+    "if t.x then b = 5 elseif b then a = 6 end", "while a > 3 do a = a - 2 end", "repeat b = b + 1 until b >= 3",
+    "for i = 1, 3 do a = a + i end", "for i = 1, 0 do a = 0 end", "for k, v in pairs(t) do a = k end",
+    "for k in next, {}, nil do end", "for i, v in ipairs{1, 2} do b = v end", "_s(a)", "_s(_s(1))", "_v(1, 2, 3)",
+    "a = _t(a)", "_r(3)", "a = select('#', 1, 2)", "b = type(a)", "pcall(_s, a)", "pcall(error, a)",
+    "local function f(...) return select(1, ...) end f(a)", "do local u <close> = closable end",
+    "o:m(a)", "a = o.m(o, 1)", "a = math.max(1, 2)", "local co = coroutine.wrap(function() coroutine.yield(1) end) co()",
+]
+COUNTED_HEAD = """local a, b, c, t = 1, 2, 'x', {x = 1}
+local function _s(x) x = x or 1 return x end
+local function _v(...) local x = ... return x, ... end
+local function _t(x) return _s(x) end
+local function _r(n) if n > 0 then return _r(n - 1) end return n end
+local mt = setmetatable({}, {__add = function() return 1 end, __eq = function() return true end})
+local closable = setmetatable({}, {__close = function() end})
+local o = {m = function(self, x) return x end}
 """
 
 
 def hook_case(rng):
-    """A program under `debug.sethook`, which prints its events at the end. No `count` events: how many
-    there are follows the instructions of each interpreter."""
+    """A program under `debug.sethook`, which prints its events at the end. With a count, the events show the
+    phase of the count, which the hook's own instructions move, and the line which follows each. The program
+    may go on on the line of `sethook`, whose line the hook has not traced yet."""
     mask = rng.choice(["l", "cr", "crl", "c", "r", "lc"])
-    return HOOK % mask + program_case(rng) + '\ndebug.sethook()\nfor i = 1, #_ev do io.write(_ev[i], "\\n") end\n'
+    count = rng.choice([0, 0, 1, 2, 3, 3, 5, 7, 100])
+    same_line = rng.choice(["\n", " ", " "])
+    if count:
+        program = COUNTED_HEAD + "".join(rng.choice(COUNTED) + rng.choice(["\n", " "]) for _ in range(rng.randint(1, 12)))
+    else:
+        program = program_case(rng)
+    return (HOOK % (mask, count, same_line) + program
+            + '\ndebug.sethook()\nfor i = 1, #_ev do io.write(_ev[i], "\\n") end\n')
 
 
 def seeds():
