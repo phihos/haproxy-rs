@@ -18,10 +18,16 @@ For anything that changes what Lua's `core.event_sub` is told (state changes, ch
 python3 -B .claude/skills/compare-checks/scripts/events.py <reference haproxy> target/debug/haproxy
 ```
 
-`scripts/external_load.py BINARY 600 10 hang [threads]` runs many external checks: runs a second, CPU, waits of requests
-beside them and the results. Lateness shows as `check passed` of a script which always runs past its time; with
-`nbthread 1` the reference shows some too. A thread is late when something holds it up: `Command::spawn()` returns only
-once the program runs, C's `fork()` at once.
+`scripts/external_load.py BINARY 600 10 hang [threads]` runs many external checks: runs a second, CPU and page faults
+of the proxy, waits of requests beside them and the results. Lateness shows as `check passed` of a script which always
+runs past its time; with `nbthread 1` the reference shows some too. `scripts/external_leak.py BINARY 30 KIND` watches
+memory, descriptors and processes over some ten thousand runs.
+
+A child is made with `CLONE_VM | CLONE_VFORK` (`process/launch.rs`): std's `Command` forks as soon as it has a
+`pre_exec`, which copies the page tables (400 us and 1300 page faults a run here, 60 us and none so) and waits for the
+program. The thread still waits for `exec()`, about a millisecond on a busy machine, so starts take turns. To time such
+candidates, a program of a few dozen lines which starts `/bin/true` beside threads which write their memory and reads
+`getrusage()` tells in seconds what a whole proxy run hides.
 
 `checks.py` describes the case form in its header. `-v` shows everything both said, which is the quickest way to learn a
 behaviour before writing it. About 100 cases take three minutes.
