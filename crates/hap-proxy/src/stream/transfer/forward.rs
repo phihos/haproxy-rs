@@ -62,6 +62,12 @@ pub(super) fn forward<C: Client>(
             &shared.global,
         );
         let filters = stream.filters.clone();
+        if let Some(filters) = &filters
+            && !reused
+            && matches!(server, Server::H1 { .. })
+        {
+            filters.fresh_server();
+        }
         let request_11 = stream
             .request
             .request_line()

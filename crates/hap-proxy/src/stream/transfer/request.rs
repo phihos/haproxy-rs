@@ -674,8 +674,11 @@ async fn forward_body(
             let ends_alone = progress.response_done.get() || progress.response_stuck.get();
             // With the response through or stuck nothing else ends the stream, and the filters may have left
             // no room to read the client's end into.
+            // With the response through and no room, an HTTP/1 client is not read, as in C.
+            let unheard = !complete && progress.response_done.get() && client.takes_turns();
             let left = async {
                 match ends_alone {
+                    true if unheard => std::future::pending().await,
                     true => client.gone_unread().await,
                     false => client.gone(None).await,
                 }
