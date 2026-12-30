@@ -195,7 +195,6 @@ order, losses as `RcvbufErrors` in `/proc/net/snmp`.
   next datagram, or the response waits the 25 ms the peer delays the acknowledgement of a single packet.
 - `bulk_streams.py` (compare-http-exchanges) makes a new QUIC connection for every request of HTTP/3: a handshake is
   in each MB, about half a millisecond of CPU.
-- The reference as proxy loses requests of 1 MB under `h2load` at some numbers of connections: take another number.
 
 ## CPU and memory of a listener
 
