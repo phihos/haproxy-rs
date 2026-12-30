@@ -28,6 +28,9 @@ NS=4 python3 -B $S/leak.py tlsstall target/debug/haproxy 60    # also tlsok tlsc
 returns `(delay, bytes)` pairs; `reply`, `record`, `a`, `aaaa`, `srv`, `cname`
 build them. `run.py` starts a proxy and asks its stats socket.
 
+`cost.py names|srv|doresolve <binary>...` (release builds): 5000 names, a template from 1000 SRV records, do-resolve a
+request. How long the first round of 5000 names takes goes by how many answers the socket's buffer drops, in C too.
+
 ## Telling a difference from chance
 
 - `compare.py` runs 5 rounds of 200 cases at once; several such runs side by side overload the script's name server and

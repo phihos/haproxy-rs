@@ -726,6 +726,9 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/cache.py 60 1 [plain ch
 python3 -B .claude/skills/compare-http-exchanges/scripts/cacheload.py target/debug/haproxy 20 1 [hints|vary]   # once per proxy
 ```
 
+`cachecost.py hits|misses|many|full|vary <binary>...` measures the cache at size (release builds); `NOCACHE=1` tells what
+the proxying under it costs.
+
 `cache.py` sends random requests, each naming the response the server is to give, so hits show by the server's number;
 it compares what the client and the server see and then `show cache` and the counters. `SECONDS_LIMIT=90` bounds a run;
 several seeds run side by side. Run both after any change to what may be stored or served. What it taught:

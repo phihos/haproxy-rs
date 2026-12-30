@@ -22,6 +22,17 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `hours.py` | Two nodes written all the time for `--minutes`, one restarted, strangers coming and going: VmRSS and entries, C and ours at once. |
 | `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load). |
 
+## Cost
+
+`cost.py teach|reload|rate2|rate5|slow|many <binary>...` (release builds, under `quiet.sh`, C and ours in turns): time,
+CPU, memory and the longest wait of a small request on the thread. Two faults it found, both invisible to the
+comparisons, both a matter for any task which talks over a `Transport`:
+
+- `timeout(Duration::ZERO, future)` to take what is there without waiting costs a millisecond when nothing is there
+  (tokio's timers tick by the millisecond). Poll the future once instead (`at_once` in `peers/session.rs`).
+- A loop around `select!` over a socket which is always ready does not yield until tokio's budget is spent: a peer
+  taught held its thread for a quarter of a second. `strace -tt` shows it as many `sendto` with no `epoll_wait`.
+
 ## What is not a fault
 
 - Which of two connections survives when both sides connect at once, and with it `new_conn`, `coll` and the `xprt=` line of `show peers`.

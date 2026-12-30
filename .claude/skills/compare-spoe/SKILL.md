@@ -23,6 +23,10 @@ SPOE_RANDOM=seed:100 python3 $S/compare.py $R/haproxy target/debug/haproxy rnd  
 - Run as root without a `chroot`, the reference makes a `chroot` of its own, in which a `unix@` server's path is not:
   give the case `"global": ["chroot /"]`.
 
+`cost.py <binary>...` (release builds) measures CPU a request without the filter and with one and five messages, and
+1000 requests waiting for a late or mute agent. The agent's side is `fastagent.rs`; its second argument delays the
+`ACK`s. A script which sets `RLIMIT_AS` hands it to the programs it starts: their threads need small stacks.
+
 ## Which time limit runs for an exchange
 
 The `time-*` cases. Before the connection is ready (the agent's `HELLO`) it is `timeout connect` of the agents'
