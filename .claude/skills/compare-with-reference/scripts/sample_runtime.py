@@ -3,7 +3,7 @@
 
     python3 -B .claude/skills/compare-with-reference/scripts/sample_runtime.py OUT.jsonl
         [--seed S] [--cases N] [--areas NAME,...] [--ours PATH] [--lua-run PATH] [--ref DIR] [--budget SECONDS]
-        [--keep DIR]
+        [--keep DIR] [--again N]
 
 Each area runs the random comparison of a compare-* skill twice on the same seeds: C against C and ours against C.
 Every such script ends with `SAMPLE {"cases": [...], "reached": [...], "differ": [...], "crashed": [...]}`.
@@ -12,7 +12,9 @@ Every such script ends with `SAMPLE {"cases": [...], "reached": [...], "differ":
   C        of the reached ones, on how many C agreed with itself: only these can say anything about ours
   ours     on how many of those ours answered as C
 The figure of an area is `ours` against `C`. A case which goes by timing now and then still counts against ours, so the
-figure is rather too low than too high. An area where fewer than half the cases reach the point, or
+figure is rather too low than too high. Where ours differs, both sides are run up to N times more (default 4, no more
+than four minutes a script) and the case is listed with how often ours differs and how often C from itself: `ours 5/5, C
+0/5` is a difference to look into, `ours 2/5, C 3/5` is C's own timing. That changes no figure. An area where fewer than half the cases reach the point, or
 where C agrees with itself on fewer than half of them, has no figure. The total is the mean of the figures, each area
 weighing the same. Nothing is masked here, nothing is left out for differing, and nothing is a gate.
 
@@ -211,6 +213,21 @@ def one_pass(run, source, seed, count, deadline):
     return total, "\n".join(outputs)
 
 
+def count_again(run_pass, cases, times):
+    """How often each of `cases` differs in up to `times` more turns of both sides, for four minutes at most:
+    {case: {"ours": n, "C": n}} and the turns. `run_pass(label)` gives what `one_pass` found, or None."""
+    counts, turns, began = {case: {"C": 0, "ours": 0} for case in cases}, 0, time.time()
+    while turns < times and (time.time() - began) * (turns + 1) <= 240 * max(turns, 1):
+        found = {label: run_pass(label) for label in ("C", "ours")}
+        if None in found.values():
+            break
+        turns += 1
+        for case in cases:
+            for label in counts[case]:
+                counts[case][label] += case in found[label]["differ"]
+    return counts, turns
+
+
 def area(name, by_clock, sources, runs, args, lanes, deadline, result):
     share = [args.cases // len(sources) + (i < args.cases % len(sources)) for i in range(len(sources))]
     sums = {"cases": 0, "reached": 0, "ours": 0, "C": 0, "crashed": 0}
@@ -252,8 +269,27 @@ def area(name, by_clock, sources, runs, args, lanes, deadline, result):
         sums["ours"] += len(steady - set(ours["differ"]))
         sums["crashed"] += len(crashed)
         script_name = Path(source.argv(runs[1][1], seed, count)[2]).name
-        differ += ["%s seed %d case %s%s" % (script_name, seed, case, "" if case in reached else " (not reached)")
-                   for case in ours["differ"] if case not in set(own["differ"]) and case not in crashed]
+        new = [case for case in ours["differ"] if case not in set(own["differ"]) and case not in crashed]
+
+        def run_pass(label):
+            width = 2 if by_clock or source.wide else 1
+            lanes.take(width)
+            try:
+                found, out = one_pass(dict(runs)[label], source, seed, count, deadline)
+            finally:
+                lanes.give(width)
+            outputs.append("### %s source %d %s seed %d, again\n%s" % (name, number, label, seed, out))
+            return found
+
+        counts, turns = ({}, 0)
+        # Not where the areas still to come would miss the time.
+        if new and time.time() < deadline - 0.4 * args.budget:
+            counts, turns = count_again(run_pass, new, args.again)
+        for case in new:
+            again = "" if not turns else ": ours %d/%d, C %d/%d" % (
+                counts[case]["ours"] + 1, turns + 1, counts[case]["C"], turns + 1)
+            differ.append("%s seed %d case %s%s%s" % (
+                script_name, seed, case, "" if case in reached else " (not reached)", again))
     figure = note = None
     if failed:
         note = "failed: " + "; ".join(failed)
@@ -393,6 +429,7 @@ def main():
     parser.add_argument("--lua-run", default=str(ROOT / "target/debug/examples/lua-run"))
     parser.add_argument("--ref", help="the reference's directory")
     parser.add_argument("--budget", type=float, default=900, help="seconds; no script runs past them")
+    parser.add_argument("--again", type=int, default=4, help="turns of a script in which ours differs")
     parser.add_argument("--keep", help="a directory for the output of the scripts")
     parser.add_argument("--cpu", metavar="BINARY", help="measure CPU per request of this release build instead")
     parser.add_argument("--requests", type=int, default=20000, help="per turn of --cpu")

@@ -388,6 +388,8 @@ It runs the random comparisons of the other skills, each on a new seed, C agains
 area: cases, those which reached the point, equal ones of ours and of C, the figure, and up to three cases where only
 ours differs. `--seed` repeats a run, `--areas a,b --keep DIR` shows one area's whole output. One case can be repeated
 with its script alone: the printed name and seed are its arguments (`sample_runtime.py` shows the command of each area).
+A case which differs is run again on both sides by itself: `ours 5/5, C 0/5` is a difference, `ours 3/5, C 3/5` the reference's own
+timing (the turn which found it counts for ours). The random cases of HTTP/3 with broken or refused bodies are of the second kind.
 
 A new random comparison joins by ending with one line
 `SAMPLE {"cases": [...], "reached": [...], "differ": [...], "crashed": [...]}` and an entry in `areas()`. It takes a seed
