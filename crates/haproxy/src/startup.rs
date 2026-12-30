@@ -642,12 +642,11 @@ fn start_and_serve(start: Start, diag: &mut Diagnostics) -> u8 {
         return 1;
     }
 
-    // C refuses a descriptor numbered from `maxsock` up. Ours holds more than
-    // C does before the first connection: each thread has a descriptor of its
-    // own for every socket it accepts on, and three for its event loop besides
-    // the three C counts. The limit is raised by those.
-    let sockets = bound.iter().filter(|(_, receiver, _)| receiver.is_some());
-    let extra = (sockets.count() + 3) * layout.len() + 8;
+    // C refuses a descriptor numbered from `maxsock` up. Ours holds a few more
+    // than C does before the first connection: for each thread one of the
+    // signal driver of its event loop besides the three C counts, and a handful
+    // for the process. The limit is raised by those.
+    let extra = layout.len() + 8;
     let mut env = env.clone();
     let mut command_sockets: Vec<_> = bound
         .iter()

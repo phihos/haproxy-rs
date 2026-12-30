@@ -519,7 +519,7 @@ async fn limited(
 /// frontend`, and where the listener is stale although this thread has not seen
 /// the frontend paused: `enable frontend` may follow at once.
 fn register(receiver: &Receiver) -> Listener {
-    match receiver.try_clone().and_then(Listener::new) {
+    match Listener::new(receiver.share()) {
         Ok(listener) => listener,
         Err(error) => {
             // Without it the process would look alive and serve nothing.
@@ -530,8 +530,8 @@ fn register(receiver: &Receiver) -> Listener {
 }
 
 /// The accept loops and whether they are to end. C closes its listeners before
-/// any connection says goodbye; here each thread has a descriptor of its own,
-/// and a socket is closed only once all are gone.
+/// any connection says goodbye; here each thread holds the descriptor too,
+/// which is closed only once all have let go of it.
 #[derive(Debug, Default)]
 pub(crate) struct Listening {
     held: AtomicUsize,
@@ -551,8 +551,8 @@ impl Listening {
     }
 }
 
-/// One accept loop of a socket which can be stopped. It is dropped after the
-/// loop's descriptors.
+/// One accept loop of a socket which can be stopped. It is dropped after what
+/// the loop holds of the socket.
 struct Holding(Arc<Shared>);
 
 impl Holding {
@@ -631,7 +631,7 @@ pub async fn run(
         }
         if held.is_none() {
             let shared_socket = shared.listeners[socket.at].socket.lock();
-            held = shared_socket.as_ref().and_then(|s| s.try_clone().ok());
+            held = shared_socket.as_ref().map(Receiver::share);
         }
         let Some(receiver) = &held else {
             // Resumed and paused again before this thread saw it.

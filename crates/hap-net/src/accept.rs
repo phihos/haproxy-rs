@@ -3,6 +3,7 @@
 use std::io;
 use std::os::fd::AsFd as _;
 use std::os::fd::{AsRawFd, RawFd};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hap_core::addr::Address;
@@ -127,7 +128,7 @@ enum Kind {
 /// A connection that waits to be accepted. Dropping it leaves it waiting.
 pub struct Pending<'a> {
     listener: &'a Listener,
-    guard: AsyncFdReadyGuard<'a, Socket>,
+    guard: AsyncFdReadyGuard<'a, Arc<Socket>>,
 }
 
 impl Pending<'_> {
@@ -193,7 +194,7 @@ impl Pending<'_> {
 /// A listening socket registered with the thread's runtime.
 #[derive(Debug)]
 pub struct Listener {
-    io: AsyncFd<Socket>,
+    io: AsyncFd<Arc<Socket>>,
     kind: Kind,
     stale: AtomicBool,
 }
@@ -206,8 +207,8 @@ impl Listener {
             Address::Sockpair(_) => Kind::Sockpair,
             _ => Kind::Unix,
         };
-        // SAFETY: the `Socket` owns its descriptor and is never replaced, so it
-        // stays open and the same for as long as the `AsyncFd`.
+        // SAFETY: the `Socket` owns its descriptor and is never replaced, and
+        // the `AsyncFd` holds it, so it stays open and the same as long.
         let io = unsafe { AsyncFd::register_with_interest(receiver.socket, Interest::READABLE) }?;
         let stale = AtomicBool::new(false);
         Ok(Self { io, kind, stale })

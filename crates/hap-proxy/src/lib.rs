@@ -906,8 +906,6 @@ impl Booting {
         let mut accepted = Vec::new();
         let load: rhttp::Load = threads.iter().map(|_| AtomicU32::new(0)).collect();
         let mut bound = sockets.into_iter();
-        use std::os::fd::AsRawFd as _;
-        let mut copies = Vec::new();
         for (at, &member) in members.iter().enumerate() {
             let owner = shared.listeners[at].owner;
             if let Owner::Frontend { proxy, .. } = owner
@@ -930,7 +928,7 @@ impl Booting {
             if let Some(receiver) = receiver {
                 let listener = &mut shared.listeners[at];
                 listener.endpoint = receiver.endpoint().clone();
-                copies.push((receiver.as_raw_fd(), at, accepted.len()));
+                listener.socket = Mutex::new(Some(receiver.share()));
                 listener.netns = receiver.options().netns.clone();
                 listener.polled = polled(&socket.threads, &threads);
                 accepted.push((socket, receiver));
@@ -950,13 +948,6 @@ impl Booting {
                     shared.reverse.push(Arc::new(listener));
                 }
             }
-        }
-        // `_getsocks` sends the copies in the order of their descriptors,
-        // which has to be that of the sockets: the order of binding.
-        copies.sort_unstable();
-        for (_, at, socket) in copies {
-            let receiver = &accepted[socket].1;
-            shared.listeners[at].socket = Mutex::new(receiver.try_clone().ok());
         }
         shared.logs.detach();
         let shared = Arc::new(shared);

@@ -16,9 +16,8 @@ use hap_config::proxy::logging::Logger;
 use hap_config::proxy::options::Flags;
 use hap_config::sections::log_forward::{HostOption, LogForward};
 use hap_core::addr::Address;
-use hap_net::{Datagrams, Receiver, Transport, recv_netscaler_cip, recv_proxy};
+use hap_net::{Datagrams, Receiver, Transport, UnixDatagrams, recv_netscaler_cip, recv_proxy};
 use tokio::io::AsyncReadExt;
-use tokio::net::UnixDatagram;
 use tokio::task::yield_now;
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -222,7 +221,7 @@ pub(crate) async fn datagrams(shared: Arc<Shared>, at: usize, listener: usize, r
 /// The socket of a `dgram-bind` line, over IP or a UNIX one.
 enum Socket {
     Ip(Datagrams),
-    Unix(UnixDatagram),
+    Unix(UnixDatagrams),
 }
 
 impl Socket {

@@ -106,7 +106,9 @@ pub fn listener_backlog(
 /// A bound socket that does not listen yet.
 #[derive(Debug)]
 pub struct Receiver {
-    pub(crate) socket: Socket,
+    /// Shared by all who accept on it, so that the process has one
+    /// descriptor for each listener, as C has.
+    pub(crate) socket: Arc<Socket>,
     pub(crate) endpoint: Endpoint,
     /// What [`Receiver::listen`] was given, for [`Receiver::rebind`].
     pub(crate) options: Arc<BindOptions>,
@@ -131,7 +133,7 @@ pub enum Suspended {
 impl Receiver {
     fn new(socket: Socket, endpoint: &Endpoint, inherited: bool) -> Receiver {
         Receiver {
-            socket,
+            socket: Arc::new(socket),
             endpoint: endpoint.clone(),
             options: Arc::default(),
             inherited,
@@ -208,14 +210,23 @@ impl Receiver {
         self.options.clone()
     }
 
-    /// Another descriptor of the same socket, for a thread to accept on.
-    pub fn try_clone(&self) -> std::io::Result<Receiver> {
-        Ok(Receiver {
-            socket: self.socket.try_clone()?,
+    /// Another handle of the same descriptor, for a thread to accept on. The
+    /// socket is closed with the last of them.
+    pub fn share(&self) -> Receiver {
+        Receiver {
+            socket: self.socket.clone(),
             endpoint: self.endpoint.clone(),
             options: self.options.clone(),
             inherited: self.inherited,
             from_parent: self.from_parent,
+        }
+    }
+
+    /// Another descriptor of the same socket, where C has one of its own.
+    pub fn try_clone(&self) -> std::io::Result<Receiver> {
+        Ok(Receiver {
+            socket: Arc::new(self.socket.try_clone()?),
+            ..self.share()
         })
     }
 }

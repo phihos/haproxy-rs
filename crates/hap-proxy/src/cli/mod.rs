@@ -493,7 +493,7 @@ fn send_listeners(shared: &Shared, channel: BorrowedFd<'_>) {
             // C knows the names of pure stream listeners only.
             let options = (!listener.endpoint.datagram).then(|| receiver.options());
             let place = (protocol_rank(listener.protocol()), receiver.as_raw_fd());
-            Some((place, receiver.try_clone().ok()?, options))
+            Some((place, receiver.share(), options))
         })
         .collect();
     // In the order of C's descriptors, which it binds protocol by protocol.

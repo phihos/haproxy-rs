@@ -62,4 +62,4 @@ pub use tls::{
 pub use transport::{
     ClientOptions, Detached, ResetDropped, Transport, leave_tcp_info_unasked, leave_unannounced,
 };
-pub use udp::{Datagrams, Received, segmented_bytes};
+pub use udp::{Datagrams, Received, UnixDatagrams, segmented_bytes};

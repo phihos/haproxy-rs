@@ -4,14 +4,15 @@
 use std::cell::RefCell;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
+use std::sync::Arc;
 
 use nix::sys::socket::{
-    ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, recvmsg, sendmsg,
+    ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, recv, recvmsg, sendmsg,
 };
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::Interest;
-use tokio::net::{UdpSocket, UnixDatagram};
+use tokio::io::unix::AsyncFd;
 
 use crate::connect::PortLease;
 use crate::listen::{BindOptions, Receiver};
@@ -59,10 +60,20 @@ pub struct Received {
     pub to: Option<IpAddr>,
 }
 
+/// Watches `socket`, which may be other threads' too, in the runtime of the
+/// calling thread.
+fn register(socket: Arc<Socket>) -> io::Result<AsyncFd<Arc<Socket>>> {
+    let interest = Interest::READABLE | Interest::WRITABLE | Interest::ERROR;
+    // SAFETY: the `Socket` owns its descriptor and is never replaced, and
+    // the `AsyncFd` holds it, so it stays open and the same as long.
+    let io = unsafe { AsyncFd::register_with_interest(socket, interest) }?;
+    Ok(io)
+}
+
 /// A socket of datagrams in the runtime of the calling thread.
 #[derive(Debug)]
 pub struct Datagrams {
-    socket: UdpSocket,
+    socket: AsyncFd<Arc<Socket>>,
     /// The port it is bound to.
     port: u16,
     /// The port of a `source` range, given back with the socket.
@@ -82,27 +93,41 @@ fn address(storage: &SockaddrStorage) -> Option<SocketAddr> {
     )))
 }
 
-impl Receiver {
-    /// Another descriptor of the socket of datagrams, for the calling thread.
-    pub fn datagrams(&self) -> io::Result<Datagrams> {
-        let socket = std::net::UdpSocket::from(self.socket.try_clone()?);
-        socket.set_nonblocking(true)?;
-        let port = socket.local_addr()?.port();
-        Ok(Datagrams {
-            socket: UdpSocket::from_std(socket)?,
-            port,
-            _lease: None,
+/// The same of a UNIX socket of datagrams.
+#[derive(Debug)]
+pub struct UnixDatagrams(AsyncFd<Arc<Socket>>);
+
+impl UnixDatagrams {
+    /// Waits until a datagram can be read.
+    pub async fn readable(&self) -> io::Result<()> {
+        self.0.readable().await.map(drop)
+    }
+
+    /// Reads one datagram into `buffer`, cutting what does not fit.
+    /// `WouldBlock` if there is none.
+    pub fn try_recv(&self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.try_io(Interest::READABLE, |socket| {
+            Ok(recv(socket.as_raw_fd(), buffer, MsgFlags::empty())?)
         })
     }
 }
 
 impl Receiver {
-    /// The same of a UNIX socket of datagrams.
-    pub fn unix_datagrams(&self) -> io::Result<UnixDatagram> {
-        let socket =
-            std::os::unix::net::UnixDatagram::from(OwnedFd::from(self.socket.try_clone()?));
-        socket.set_nonblocking(true)?;
-        UnixDatagram::from_std(socket)
+    /// The socket of datagrams, for the calling thread.
+    pub fn datagrams(&self) -> io::Result<Datagrams> {
+        self.socket.set_nonblocking(true)?;
+        let port = self.socket.local_addr()?.as_socket();
+        Ok(Datagrams {
+            socket: register(self.socket.clone())?,
+            port: port.map_or(0, |address| address.port()),
+            _lease: None,
+        })
+    }
+
+    /// The same of a UNIX socket.
+    pub fn unix_datagrams(&self) -> io::Result<UnixDatagrams> {
+        self.socket.set_nonblocking(true)?;
+        register(self.socket.clone()).map(UnixDatagrams)
     }
 }
 
@@ -122,7 +147,7 @@ impl Datagrams {
         socket.connect(&peer.into())?;
         socket.set_nonblocking(true)?;
         Ok(Datagrams {
-            socket: UdpSocket::from_std(socket.into())?,
+            socket: register(Arc::new(socket))?,
             port: local.port(),
             _lease: None,
         })
@@ -137,8 +162,9 @@ impl Datagrams {
             .local_addr()?
             .as_socket()
             .map_or(0, |address| address.port());
+        socket.set_nonblocking(true)?;
         Ok(Datagrams {
-            socket: UdpSocket::from_std(socket.into())?,
+            socket: register(Arc::new(socket))?,
             port,
             _lease: lease,
         })
@@ -146,7 +172,8 @@ impl Datagrams {
 
     /// The address the socket is bound to.
     pub fn local_address(&self) -> io::Result<SocketAddr> {
-        self.socket.local_addr()
+        let address = self.socket.get_ref().local_addr()?.as_socket();
+        address.ok_or_else(|| io::ErrorKind::Unsupported.into())
     }
 
     /// Its descriptor, which `show quic` names.
@@ -168,11 +195,11 @@ impl Datagrams {
     /// Reads one datagram into `buffer`, cutting what does not fit. `None` if
     /// there is none to read now.
     pub fn try_receive(&self, buffer: &mut [u8]) -> io::Result<Option<Received>> {
-        let read = self.socket.try_io(Interest::READABLE, || {
+        let read = self.socket.try_io(Interest::READABLE, |socket| {
             CONTROL.with_borrow_mut(|control| {
                 let mut iov = [IoSliceMut::new(buffer)];
                 let message = recvmsg::<SockaddrStorage>(
-                    self.socket.as_raw_fd(),
+                    socket.as_raw_fd(),
                     &mut iov,
                     Some(control),
                     MsgFlags::empty(),
@@ -205,8 +232,8 @@ impl Datagrams {
     /// The error which woke [`Datagrams::readable`], if one did. tokio has no
     /// readiness for data and errors at once.
     fn pending_error(&self) -> io::Result<Option<Received>> {
-        let taken = self.socket.try_io(Interest::ERROR, || {
-            match self.socket.take_error()? {
+        let taken = self.socket.try_io(Interest::ERROR, |socket| {
+            match socket.take_error()? {
                 Some(error) => Ok(error),
                 // Seen, so that it wakes nobody again.
                 None => Err(io::ErrorKind::WouldBlock.into()),
@@ -223,7 +250,7 @@ impl Datagrams {
     /// socket is bound to none. Waits for room in the socket's buffer.
     pub async fn send(&self, data: &[u8], to: SocketAddr, from: Option<IpAddr>) -> io::Result<()> {
         self.socket
-            .async_io(Interest::WRITABLE, || self.send_now(&[data], to, from))
+            .async_io(Interest::WRITABLE, |_| self.send_now(&[data], to, from))
             .await
     }
 
@@ -243,7 +270,7 @@ impl Datagrams {
             rest = after;
             let sent = self
                 .socket
-                .async_io(Interest::WRITABLE, || self.send_now(run, to, from))
+                .async_io(Interest::WRITABLE, |_| self.send_now(run, to, from))
                 .await;
             match sent {
                 Ok(()) => {}
@@ -262,7 +289,7 @@ impl Datagrams {
     /// The same, giving up instead of waiting.
     pub fn try_send(&self, data: &[u8], to: SocketAddr, from: Option<IpAddr>) -> io::Result<()> {
         self.socket
-            .try_io(Interest::WRITABLE, || self.send_now(&[data], to, from))
+            .try_io(Interest::WRITABLE, |_| self.send_now(&[data], to, from))
     }
 
     /// One call: several `datagrams` are segments of the size of the first.

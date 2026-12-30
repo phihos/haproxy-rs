@@ -270,8 +270,8 @@ pub(crate) fn supervise(shared: &Arc<Shared>, running: Running, signals: &Signal
     }
 }
 
-/// Starts one thread per place, each accepting on its own copy of every
-/// socket.
+/// Starts one thread per place, each accepting on every socket it is to,
+/// all through the one descriptor of it.
 pub(crate) fn start(
     shared: &Arc<Shared>,
     places: &[ThreadInfo],
@@ -293,7 +293,7 @@ pub(crate) fn start(
             .iter()
             .filter(|(socket, _)| socket.threads.get(place.index) != Some(&false))
         {
-            own.push((socket.clone(), receiver.try_clone()?));
+            own.push((socket.clone(), receiver.share()));
         }
         let shared = shared.clone();
         let on_thread_start = on_thread_start.clone();
