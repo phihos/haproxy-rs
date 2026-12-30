@@ -466,6 +466,12 @@ What a log line costs: `icount.py BINARY log ir 2000 OUT` less `keep` (C 8.3k, o
 `VARIANT=` for other formats and targets, `LOG=1 saturate.py` in time. `sum OUT N calls '__rust_alloc$'` finds what a line allocates.
 A figure for `tcplog` in `mode tcp` is not had this way: it logs a connection, not a request.
 
+A task's turns per request are read off faster than off callgrind: an `eprintln!` of the event behind the `select!`
+of the loop, one request at a time with a pause between them, then taken out again. It showed an HTTP/2 client's
+connection woken twice by one stream (`notify_one` twice before the task ran stores a permit: `Notified::enable` takes
+it). To cost several savings with one release build (6 minutes), put each behind a bit of one variable read once into a
+`LazyLock`: `std::env::var_os` at each use costs more instructions than what is being measured.
+
 What an HTTP/2 server costs: `icount.py BINARY h2up` less `keep`, `saturate.py` with `H2=1`, `h2latency.py --server-h2`.
 With several
 streams each must not write for itself (1.1 writes a request where the task made 0.2): count with `strace -yy` and
