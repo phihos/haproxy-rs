@@ -319,23 +319,27 @@ fn serve(
             }
         };
         let config = made.config;
-        let mut options: Options = shared.client_parser;
-        crate::session::harden(&shared, &mut options, &session);
-        let relaxed = frontend.options.on.contains(Flags::ACCEPT_UNSAFE_REQUEST);
-        options.accept = crate::h1::client_violations(frontend, &shared.global);
-        let parsing = Parsing {
-            options,
-            hardening: crate::session::profile(&shared, &session).clone(),
-            relaxed,
-            max_rewrite: shared.global.tune.max_rewrite.max(0) as usize,
-            capacity: shared.message_capacity(),
-        };
-        let sending = Sending {
-            max_headers: options.max_headers,
-            drop_trailers: frontend
-                .options
-                .on
-                .contains(Flags::HTTP_DROP_RESPONSE_TRAILERS),
+        // In a scope of their own: the connection's future holds what outlives one.
+        let (parsing, sending) = {
+            let mut options: Options = shared.client_parser;
+            crate::session::harden(&shared, &mut options, &session);
+            let relaxed = frontend.options.on.contains(Flags::ACCEPT_UNSAFE_REQUEST);
+            options.accept = crate::h1::client_violations(frontend, &shared.global);
+            let parsing = Parsing {
+                options,
+                hardening: crate::session::profile(&shared, &session).clone(),
+                relaxed,
+                max_rewrite: shared.global.tune.max_rewrite.max(0) as usize,
+                capacity: shared.message_capacity(),
+            };
+            let sending = Sending {
+                max_headers: options.max_headers,
+                drop_trailers: frontend
+                    .options
+                    .on
+                    .contains(Flags::HTTP_DROP_RESPONSE_TRAILERS),
+            };
+            (parsing, sending)
         };
         let timeouts = frontend.timeouts;
         let client = millis(timeouts.client);
@@ -351,12 +355,12 @@ fn serve(
             stopped: false,
             handshaken,
         };
-        let ping = bind_ping(&shared, &session);
+        let interval = bind_ping(&shared, &session).interval;
         // C: without `timeout client` and a handshake the timer of a new connection
         // with `idle-ping` ends at once, which leaves a connection that can say nothing
         // and is closed when something arrives.
-        let mute = ping.interval.is_some()
-            && client.is_none()
+        let mute = interval.is_some()
+            && timers.client.is_none()
             && !handshaken
             && output.is_empty()
             && demux.buffer.is_empty();
@@ -372,7 +376,7 @@ fn serve(
         let attach = session.attach.take();
         {
             let mut conn = link.borrow_mut();
-            conn.ping.interval = ping.interval;
+            conn.ping.interval = interval;
             // One which is to turn around is counted by the side it ends up on.
             if attach.is_some() {
                 conn.turn = Turn::Asked;
@@ -732,7 +736,7 @@ fn serve(
             flush_counts(&shared, session.frontend, &link);
             tokio::select! {
                 _ = transport.readable() => {}
-                () = stopped_for(&shared, session.frontend, client) => {}
+                () = stopped_for(&shared, session.frontend, timers.client) => {}
             }
         }
         if attach.is_none() {
