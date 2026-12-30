@@ -1,5 +1,5 @@
 title = "What resolvers-start left: a stray SPOP frame's error, learning a table, a late agent's CPU"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["resolvers-start"]
 touches = ["crates/hap-stick/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/filters/spoe.rs"]

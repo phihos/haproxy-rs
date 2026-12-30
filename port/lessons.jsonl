@@ -321,3 +321,4 @@
 {"item": "zero-timeouts", "refusals": {}, "lesson": "Measure what waits behind a pause (maxconn 1 and a peer which stays) before calling it harmless: four of five closes held a place for a millisecond."}
 {"item": "request-misses", "refusals": {}, "lesson": "An item to halve something needs a way to take it away crudely first; without one it ends as a list. What showed by the side, twice the wake-ups, was the better lead."}
 {"item": "lua-service-memory", "refusals": {}, "lesson": "Compare what the collector counts with the memory of the process at the same number of waiting clients: the difference is what the program holds without telling it."}
+{"item": "tables-spoe-rest", "refusals": {}, "lesson": "Time a data structure alone in a loop first: a sorted row of chunks beat the tree sixfold for keys which rise, which the profile of the whole did not say."}
