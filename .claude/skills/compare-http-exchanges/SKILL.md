@@ -349,6 +349,12 @@ variable scope and Lua script, and prints what each adds above a plain request; 
 the times: judge one change by them and read the functions from `OUT.LABEL.2` minus `OUT.LABEL.1` (unstripped
 binary; `nm -n -C` names the addresses callgrind leaves).
 
+- `scripts/rules_prof.py OUT.LABEL --minus BASE.LABEL --requests N` lists those functions: what a kind spends
+  above its plain one, beside the same list of the reference.
+- The kinds `w-*` are shapes a plain rule set does not have (many header lines, a long cookie, large captures,
+  expressions which go back a lot, fetches of a body), each with its own `plain-*` request. A client may send
+  101 header lines at most: more are a 400 from both sides, and a figure of nothing.
+- A `--profile quick` build takes 12 to 16 minutes on a loaded machine: make every change you can foresee first.
 - `callgrind_control` does not find a running haproxy (so `--instr-atstart=no` counts nothing): two runs, one with
   twice the requests, and their difference.
 - With `maxconn` set haproxy lowers its descriptor limit and callgrind writes an empty dump; a child of the

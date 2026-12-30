@@ -137,10 +137,10 @@ KINDS = {}
 RET = " http-request return status 200 content-type text/plain string x"
 
 
-def kind(name, rules="", final=RET, body=False, server=False, base="plain", div=1, defs="", log=False):
+def kind(name, rules="", final=RET, body=False, server=False, base="plain", div=1, defs="", log=False, extra=()):
     if isinstance(rules, list):
         rules = "\n".join(" " + r for r in rules)
-    KINDS[name] = dict(rules=rules, final=final, body=body, server=server, base=base, div=div, defs=defs)
+    KINDS[name] = dict(rules=rules, final=final, body=body, server=server, base=base, div=div, defs=defs, extra=list(extra))
 
 
 def sv(exprs, times=1, var="txn.x"):
@@ -255,6 +255,30 @@ kind("response-rules", ["http-response set-header x-s %[status]", "http-response
      final="", server=True, base="plain-server")
 kind("compression", ["filter compression", "compression algo gzip", "compression type text/plain"], final="",
      server=True, base="plain-server")
+
+# unusual shapes: many header lines, a long cookie, large captures, expressions which go back a lot
+MANY = [(f"x-h{i}", f"value-{i}") for i in range(88)]
+kind("plain-h100", base="plain-h100", extra=MANY)
+kind("w-headers100", sv(["hdr(x-h87)", "hdr_cnt(x-h50)", "req.hdr_names", "req.fhdr(accept)"], 2)
+     + ["http-request replace-header x-h50 (.*) \\1x", "http-request del-header x-h7",
+        "http-request set-header x-new %[hdr(x-h86)]"], base="plain-h100", extra=MANY)
+JAR = [("cookie", "; ".join(f"c{i}=0123456789abcdef{i}" for i in range(150)))]
+kind("plain-jar", base="plain-jar", extra=JAR)
+kind("w-cookie-long", sv(["req.cook(c149)", "req.cook(none)", "cook_cnt", "req.cook_val(c0)", "req.cook_names"], 2),
+     base="plain-jar", extra=JAR)
+BIG = [("x-big", "abcdefgh " * 400)]
+kind("plain-big", base="plain-big", extra=BIG)
+kind("w-captures-large", ["http-request capture hdr(x-big) len 4000"] * 5
+     + ["capture request header x-big len 4000"], base="plain-big", extra=BIG)
+BACK = [("x-a", "a" * 18 + "!"), ("x-b", "a" * 600)]
+kind("plain-back", base="plain-back", extra=BACK)
+kind("w-regex-back", [r for i in range(2) for r in (
+    "http-request set-header x-r1 1 if { req.hdr(x-a) -m reg ^(a|aa)+b$ }",
+    "http-request set-header x-r2 1 if { req.hdr(x-b) -m reg a.*a.*b$ }",
+    "http-request set-var(txn.r) 'req.hdr(x-b),regsub(\"(a+)(b?)\",y)'",
+    "http-request replace-header x-a (a+)+(!) \\2\\1")], base="plain-back", extra=BACK, div=4)
+kind("w-body-fetch", ["option http-buffer-request"] and sv(["req.body,length", "req.body_param(last)",
+     "req.body,regsub(p+,q)", "req.body,word(2,&)", "req.body,lower,length"], 2), body=True, base="plain-post")
 
 # ---- Lua -------------------------------------------------------------------------------------------------------------
 LUA = r'''
@@ -430,7 +454,7 @@ def wait_port(port, proc):
 def request(port, k):
     body = BODY.encode() if k["body"] else b""
     head = f"{'POST' if body else 'GET'} {PATH} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\n"
-    head += "".join(f"{n}: {v}\r\n" for n, v in HEADERS)
+    head += "".join(f"{n}: {v}\r\n" for n, v in HEADERS + k["extra"])
     if body:
         head += f"content-type: application/x-www-form-urlencoded\r\ncontent-length: {len(body)}\r\n"
     s = socket.create_connection(("127.0.0.1", port), 5)
@@ -449,7 +473,7 @@ def request(port, k):
 
 def load(port, k, n):
     cmd = ["h2load", "--h1", "-c10", f"-n{n}"]
-    for h, v in HEADERS:
+    for h, v in HEADERS + k["extra"]:
         cmd += ["-H", f"{h}: {v}"]
     if k["body"]:
         cmd += ["-d", f"{W}/body", "-H", "content-type: application/x-www-form-urlencoded"]
