@@ -1,0 +1,15 @@
+title = "Lua: the interpreter's loop, sort, the objects of the API, and what still differs from C"
+status = "ready"
+priority = 9
+depends_on = ["rules-cost"]
+touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
+subsystems = []
+vtc = []
+details = """
+Left by rules-cost; `rules_cost.py` (compare-http-exchanges) measures, `--prof` counts instructions. Differences from C first:
+1. A Lua action runs on a coroutine of its own, C runs it on the stream's (`coroutine.running()` tells). `debug.gethook` is missing. The response headers of a Lua service come in the opposite order to C's: find out what decides C's order
+   (table iteration over what `applet:add_header` made?) and give the same. `tune.lua.maxmem`: 9 of 81 lines differ in where memory runs out; say whether that can be had at all.
+2. Not tried yet: streams of HTTP/2 and QUIC reset while a Lua fetch, action or service waits; leak runs with several threads; a client which goes away during each kind of call (100 kB against 4 in C, measured once).
+3. Instructions, ours against C: computation 1.5 to 2.3 times (some 54 of dispatch for each opcode, vm/exec.rs), `table.sort` with a comparator 2.5 (about 2000 for each comparison through the boxed continuation, stdlib/table/sort.rs),
+   `lua-setvar`, `lua-service`, `lua-noop`, `pcall` 1.4 to 1.8 (setvar: making and collecting the objects of a transaction). Aim: a tenth above C; say what is left and why.
+"""

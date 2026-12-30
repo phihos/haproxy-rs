@@ -13,4 +13,5 @@ Left by filtered-bodies-end, whose `counters.py` (compare-filters) finds them; d
    What one read takes in: C `sc_conn_recv`, `channel_recv_max`; ours stream/transfer/response.rs.
 3. A GET through `bwlim` costs 28k instructions above one without a filter, C 6.1k: `Chain::payload`, the walk over blocks, allocations. The filters are already asked only once a side.
 4. The server timeout with split chunks from an HTTP/3 client, and answers in split chunks to an HTTP/2 client: not compared yet.
+Found by rules-cost, on main too: `random_filters.py` (compare-filters) seed 77123 case 11 and seed 66190 case 7 and seed 71503000 case 6 differ on every run, C on none.
 """
