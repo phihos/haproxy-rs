@@ -337,7 +337,15 @@ impl Handle {
                 state.awaited = true;
                 return Ok(Some(state.settled.clone()));
             }
-            Err(_) => return Err(SendError::Unwritable),
+            Err(_) => {
+                // C: `h2_snd_buf` fails the stream, which is told that the send
+                // failed, then that it closed short of its end.
+                let mut seen = self.ties.seen.get();
+                seen.note(event::SND_ERR);
+                seen.note(event::TRUNCATED_SHUTR);
+                self.ties.seen.set(seen);
+                return Err(SendError::Unwritable);
+            }
         };
         let tunnel = head.tunnel();
         let ends = head_ends_message(message) && !tunnel;

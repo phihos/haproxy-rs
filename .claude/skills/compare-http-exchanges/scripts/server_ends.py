@@ -4,6 +4,10 @@ behind how many bytes, with a `close_notify` over TLS, behind which frames to a 
 `option nolinger` in the backend. Each end (timeouts, aborts, early and complete responses, tunnels, mode tcp, kept
 connections, the CLI, a soft stop) is run against an HTTP/1, a TLS and an HTTP/2 server of a script.
 
+The reference itself gives these differently from run to run: `S2s1` or `S2S1s1` for an HTTP/2 server whose response
+came in one read or two, `101 --` or `101 cD` of "tunnel server shuts", `B` for `2` in a socket's events, and most ends
+of "tcp response ..." and "tcp server not reading".
+
 SHOW=1 prints the whole table, else the lines which differ. OURS=, WORKERS=, SERVERS=h1,tls,h2,h2tls, OPTS=0,1."""
 import itertools, os, re, select, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor

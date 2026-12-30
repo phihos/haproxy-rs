@@ -237,6 +237,9 @@ fn shared_server_end(ends: &mut Ends, server: &ServerStream, failed_elsewhere: b
         .seen
         .events
         .has_of(true, &[event::SHUTR, event::RCV_ERR]);
+    if server.seen.events.has_of(true, &[event::SND_ERR]) {
+        ends.stream.report(Place::Stream, true, event::SND_ERR);
+    }
     if cut {
         ends.stream
             .report(Place::Stream, true, event::TRUNCATED_SHUTR);
@@ -404,6 +407,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         || (cause == b'C' || cause == b'-' && !apart) && !refused_request;
 
     let timed_out = ends.tunnelled && timeout && ends.steps.silence();
+    let mut server_stalled = false;
     if timed_out {
         timed_out_ends(&mut ends, !shared);
     } else if ends.silenced && outline.upgraded.is_some() {
@@ -523,9 +527,21 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
         if let Some(h2) = early {
             shared_server_end(&mut ends, h2, false);
         }
-        if timeout && !unreached && state != b'Q' {
-            ends.stream
-                .report(Place::Stream, cause == b's', event::TIMEOUT);
+        // The server took none of the request for its time (`SH`): its side timed
+        // out, and what it has not taken goes with no shutdown of its socket.
+        server_stalled = cause == b'S'
+            && state == b'H'
+            && connected
+            && !outline.request_complete
+            && !server_eos
+            && !server_reset
+            // Nor has its stream been told of anything.
+            && h2.as_ref().map_or(!shared, |h2| {
+                !h2.failed && !h2.closed && h2.seen.events.is_empty()
+            });
+        if (timeout || server_stalled) && !unreached && state != b'Q' {
+            let server = cause == b's' || server_stalled;
+            ends.stream.report(Place::Stream, server, event::TIMEOUT);
         }
         match cause {
             b'P' | b'L' if outline.response_rule => {
@@ -719,6 +735,7 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     ends.stream = ends.attempts.then(ends.stream);
     if let Some(probe) = &server_probe
         && kills
+        && !server_stalled
         && !server_reset
         && !server_socket.has(event::SND_ERR)
     {
@@ -743,6 +760,10 @@ fn upgraded_ends(
     };
     let multiplexed_server = server.is_some();
     conclude_tcp(ends, &outline, (eos, false), (server_eos, false), true);
+    // The connection of a multiplexed client keeps its own account.
+    if outline.multiplexed {
+        ends.client_mux = TermLog::default();
+    }
     if server_first && !eos {
         unanswered_tunnel(ends);
         return;
