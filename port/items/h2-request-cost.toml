@@ -1,0 +1,16 @@
+title = "A small request of an HTTP/2 client costs a quarter more instructions than in C"
+status = "ready"
+priority = 7
+depends_on = []
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-http/src/hpack/"]
+subsystems = []
+upstream = ["src/mux_h2.c: h2_io_cb(), h2_process_demux(), h2_process_mux(), h2_frt_decode_headers(), h2_snd_buf()", "src/hpack-dec.c", "src/hpack-enc.c", "src/h2.c"]
+vtc = []
+details = """
+Rule 5 of docs/ARCHITECTURE.md. `icount.py`: `h2` 57.0k instructions, C 45.0k; `h2up` (HTTP/2 to the server) 57.7k, C 48.1k. h2-user-time found the difference spread over many functions; so work from a budget, not from a single cause.
+1. A table for one request, C and ours, by step: read and frame, HPACK decoding, stream made, head handed to the stream, response encoded, frames queued, write, stream ended, wakes and timers in between. The step with the largest difference first. What HTTP/1 costs over C in the shared part (stream/) is not this item's: take `keep` away from both.
+2. Known: `Handle::complete` is called 10 times a request, wakes of the connection's task, `tokio::select!` over many branches at each turn, allocations a stream (dhat_live.py).
+3. Many streams at once (100 streams a connection, saturate.py's h2 case), as C's figure falls there faster: instructions a request at 1, 10 and 100 streams.
+4. Memory of a stream and of an idle connection must not grow (idle_memory.py h2).
+Aim: half of the difference. Behaviour stays: which frames go into one write, their order, WINDOW_UPDATEs.
+"""

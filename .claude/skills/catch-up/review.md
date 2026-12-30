@@ -111,3 +111,7 @@ A suspicion from reading the code is run before it is planned: that ours holds b
 Retrospective of 30 December, night (spread-embryonic to bulk-rest): seven merges, no refusal. Two of four hand-ins had their comparisons from before their last commits: repeat the areas they touch on the final build while reading the diff
 (two runs side by side, four minutes); nothing was found so far, so not more than that. A difference seen once under load and not in four reruns is chance; one seen in some runs of both builds gets an item, and was the reference's own.
 Race sweep: three tests fail now and then, each as often with the reference (100 runs a side).
+
+Retrospective of 30 December, early (code-data-placement to filtered-bodies-last): seven merges, no refusal; review to merge now about a quarter of an hour. Each large gain of these items came from a figure nobody had taken
+(HTTP/3 downloads, ends of server connections), not from another round on a figure which was known: when an item gives a tenth of what the one before gave, the next one measures something new. Files are what keeps the fourth
+implementer waiting: before a slot is free, look which directory no active item holds and plan for it.
