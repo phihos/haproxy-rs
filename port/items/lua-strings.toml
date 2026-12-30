@@ -1,0 +1,15 @@
+title = "Lua: long strings, sort and methods still take 1.5 to 2.5 times liblua's time"
+status = "ready"
+priority = 11
+depends_on = ["lua-calls-rest"]
+touches = ["crates/hap-lua/"]
+subsystems = []
+vtc = []
+details = """
+CPU over liblua with a count hook after lua-calls-rest (`speed.py` of compare-with-liblua): many different long strings 2.54, `sort` with an order function 1.94 and by a field 2.04, `__index` methods 1.72, varargs 1.72, `format` 1.70, methods 1.5 to 1.6.
+1. Strings first, the largest. Every string is interned in a `BTreeMap` (heap.rs): comparing, inserting and removing are half of all instructions. liblua interns only up to 40 bytes and by hash. Try crudely what a hash table (hashbrown is there) gives before anything else, with the memory of many small states in view.
+Then whether long strings can stay out of it, which would also give the memory count of C where many hold the same text; that means equality by content where two references differ (keys of tables, `==`), so count what each place costs before building it.
+2. `sort`: nobody has found the cause of the factor of two. Profile one comparison (callgrind with symbols, see the skill) against `auxsort` with `lua_call`; name what each step costs, then take the largest.
+3. Hooks: `debug.sethook(note, "crl", 3) step()` on one line, where `step` calls a function and prints the events: liblua gives `return count line:9 call line:5 count line:5 ..` and names `line:6` again after each `count`; ours `return call count line:5 ..` with fewer `count`. Teach the hook mode of the fuzzer this shape, then find the rule from many outputs (it is about which instruction was traced last).
+Drop what gives less than 3% of a script. Memory of a state and of a waiting service must not grow (service_memory.py).
+"""
