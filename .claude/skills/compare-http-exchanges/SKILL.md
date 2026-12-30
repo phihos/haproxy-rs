@@ -101,6 +101,10 @@ writes which the loop waited for although the socket took them at once, and one 
 - Source lines and types want names in the binary: `CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_PROFILE_RELEASE_STRIP=none`
   gives lines (15 minutes), but no types; a dump of `icount.py` with `VALGRIND=--dump-instr=yes SIM=yes` then has the
   data misses by line (positions are `instr line`).
+- What the allocator costs needs no build: preload a `malloc` and `free` which keep a list per chunk size of up to
+  2 kB for each thread (`((size_t*)p)[-1] & ~7` is the size, `__libc_malloc` fills them) and time both with
+  `saturate.py`. A kept request, December 2026, 11 allocations: nothing beyond the noise. A shim which logs sizes and
+  callers must open its file anew for each line (haproxy closes inherited descriptors) and needs `chroot /`.
 - There is no hardware counter in the sandbox (`perf_event_open` of cycles and caches fails).
 - A crude experiment is one build with the limit or the step read from an environment variable: both sides of the
   comparison are then the same machine code.
