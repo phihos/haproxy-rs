@@ -81,9 +81,36 @@ impl Borrow<[u8]> for Text {
     }
 }
 
+/// The bytes of a short text in their place, taken as two overlapping words:
+/// a copy of a length known only here is a call.
+#[inline]
+fn in_place(bytes: &[u8]) -> Option<[u8; INLINE]> {
+    let len = bytes.len();
+    let mut place = [0; INLINE];
+    if let (Some(first), Some(last)) = (bytes.first_chunk::<8>(), bytes.last_chunk::<8>()) {
+        if len > INLINE {
+            return None;
+        }
+        place[..8].copy_from_slice(first);
+        place[len - 8..len].copy_from_slice(last);
+    } else if let (Some(first), Some(last)) = (bytes.first_chunk::<4>(), bytes.last_chunk::<4>()) {
+        place[..4].copy_from_slice(first);
+        place[len - 4..len].copy_from_slice(last);
+    } else {
+        for (to, &from) in place.iter_mut().zip(bytes) {
+            *to = from;
+        }
+    }
+    Some(place)
+}
+
 impl From<&[u8]> for Text {
+    #[inline]
     fn from(bytes: &[u8]) -> Text {
-        Text(SmallVec::from_slice(bytes))
+        Text(match in_place(bytes) {
+            Some(place) => SmallVec::from_buf_and_len(place, bytes.len()),
+            None => SmallVec::from_slice(bytes),
+        })
     }
 }
 
@@ -154,5 +181,22 @@ impl<const N: usize> PartialEq<[u8; N]> for Text {
 impl<const N: usize> PartialEq<&[u8; N]> for Text {
     fn eq(&self, other: &&[u8; N]) -> bool {
         self.0[..] == other[..]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_bytes_of_every_length() {
+        let all: Vec<u8> = (0..=u8::MAX).collect();
+        for len in 0..=40 {
+            for from in [0, 1, 200] {
+                let bytes = &all[from..from + len];
+                assert_eq!(Text::from(bytes), *bytes);
+                assert_eq!(Text::from(bytes).spilled(), len > INLINE);
+            }
+        }
     }
 }

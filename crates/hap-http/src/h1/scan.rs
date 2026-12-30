@@ -615,6 +615,85 @@ pub(super) fn scan(
 mod tests {
     use super::*;
 
+    /// The scan of the trailers `input` (which alone is resumed with a head) in one piece, or a byte at a time so that no line
+    /// is taken whole, and what it made.
+    fn scanned(input: &[u8], whole: bool) -> (String, Vec<u8>) {
+        let mut ctx = Context {
+            options: Options::default(),
+            flags: MsgFlags(MsgFlags::NO_PHDR | MsgFlags::HDRS_ONLY),
+            captured: None,
+            curr_len: 0,
+            body_len: 0,
+            found: Hardening::NONE,
+            fixed: Hardening::NONE,
+        };
+        let mut head = Head::default();
+        let mut cursor = Cursor::new(State::Trailers, 0);
+        let mut buf = input.to_vec();
+        let ends = if whole {
+            input.len()..=input.len()
+        } else {
+            1..=input.len()
+        };
+        let mut last = None;
+        for end in ends {
+            last = Some(scan(
+                &mut buf[..end],
+                &mut cursor,
+                &mut ctx,
+                Some(&mut head),
+            ));
+            if !matches!(last, Some(Ok(Scanned::NeedMore))) {
+                break;
+            }
+        }
+        let fields = &head.fields;
+        (
+            format!("{last:?} {cursor:?} {fields:?} {:?}", ctx.flags),
+            buf,
+        )
+    }
+
+    #[test]
+    fn a_line_taken_whole_makes_what_its_bytes_do() {
+        let lines: [&[u8]; 14] = [
+            b"a: b",
+            b"a:b",
+            b"a:  \t b ",
+            b"a:",
+            b"a: ",
+            b"a_b: c",
+            b"a b: c",
+            b": c",
+            b"a: b\tc",
+            b"a: b\x00c",
+            b"a: b\r\n c",
+            b"Host: h",
+            b"content-length: 3",
+            b"a: \xe9",
+        ];
+        for first in lines {
+            for second in lines {
+                for end in [&b"\r\n"[..], b"\n", b"\r", b""] {
+                    let input = [first, end, second, b"\r\n\r\n"].concat();
+                    let (whole, unfolded) = scanned(&input, true);
+                    let (bytes, same) = scanned(&input, false);
+                    // Where the scan stopped, and so what it kept, depends on the pieces.
+                    if !whole.starts_with("Some(Ok(NeedMore))") {
+                        let cut = |s: &str| s.split(" Cursor").next().map(str::to_owned);
+                        assert_eq!(cut(&whole), cut(&bytes), "{input:?}");
+                        assert_eq!(
+                            whole.split("} ").nth(1),
+                            bytes.split("} ").nth(1),
+                            "{input:?}"
+                        );
+                        assert_eq!(unfolded, same, "{input:?}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_run_of_printable_bytes_ends_at_the_first_control() {
         let plain = |bytes: &[u8]| run(bytes, |c| c >= 0x20 && c != 0x7f);
