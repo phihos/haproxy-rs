@@ -55,6 +55,12 @@ impl Stored {
         }
     }
 
+    /// Room for `count` headers whose names and values have `bytes` together,
+    /// so that the store holds no more than they take.
+    pub fn expect_headers(&mut self, count: usize, bytes: usize) {
+        self.headers.0.reserve_exact(8 * count + bytes);
+    }
+
     pub fn add_header(&mut self, name: &[u8], value: &[u8]) {
         self.headers.push(name, value);
     }

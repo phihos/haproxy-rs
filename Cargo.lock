@@ -508,6 +508,7 @@ dependencies = [
  "hap-http",
  "parking_lot",
  "sha1",
+ "smallvec",
 ]
 
 [[package]]

@@ -11,6 +11,8 @@
 //! C: cache.c: http_action_req_cache_use, http_action_store_cache,
 //! cache_store_*
 
+mod queue;
+mod rows;
 mod state;
 mod stored;
 
@@ -20,7 +22,8 @@ use parking_lot::Mutex;
 
 use crate::hints::Hints;
 use crate::vary::SecondaryKey;
-use state::{Content, Segment, State, TREES, tree_key};
+use queue::Segment;
+use state::{Content, State, TREES, tree_key};
 pub use stored::Stored;
 
 /// What C's entry takes of the first block (`sizeof(struct cache_entry)`).
@@ -77,7 +80,7 @@ pub struct Miss {
 #[derive(Debug)]
 pub struct Hit {
     cache: Arc<Cache>,
-    row: u64,
+    row: u32,
     pub stored: Arc<Stored>,
     age: u32,
     latest_validation: u32,
@@ -110,7 +113,7 @@ impl Drop for Hit {
 #[derive(Debug)]
 pub struct Writer {
     cache: Arc<Cache>,
-    row: u64,
+    row: u32,
     stored: Option<Stored>,
     /// The bytes of the message in C's buffers so far, the head included, and
     /// the blocks of body data counted for them.
@@ -288,7 +291,7 @@ impl Cache {
             available: settings.blocks,
             ..State::default()
         };
-        state.push_back(Segment::Free(settings.blocks));
+        state.queue.push_back(Segment::Free(settings.blocks));
         Arc::new(Cache {
             name,
             settings,
@@ -334,7 +337,7 @@ impl Cache {
                 } else if let Content::Full(stored) = &entry.content {
                     found.hints = stored.hints(settings.hint_room);
                     let cap = u64::from(settings.blocks) * u64::from(settings.early_hints_ratio);
-                    let cold = state.rows.get(&id).is_some_and(|r| r.holds == 0);
+                    let cold = state.rows.get(id).is_some_and(|r| r.holds == 0);
                     if !found.hints.is_empty() && cold && u64::from(state.hints_blocks) < cap / 100
                     {
                         state.strip(id, found.hints.clone());
@@ -344,13 +347,13 @@ impl Cache {
             return Found::Miss(found);
         }
         let signature = entry.signature;
-        let retain = |state: &mut State, id: u64| {
+        let retain = |state: &mut State, id: u32| {
             if let Some(row) = state.row(id) {
                 row.entry.references += 1;
                 state.hold(id);
             }
         };
-        let release = |state: &mut State, id: u64| {
+        let release = |state: &mut State, id: u32| {
             state.release_entry(id);
             state.reattach(settings, id);
         };
@@ -365,7 +368,7 @@ impl Cache {
                 .filter(|&variant| {
                     state
                         .rows
-                        .get(&variant)
+                        .get(variant)
                         .is_some_and(|r| r.entry.complete && !r.entry.stripped)
                 });
             match variant {
@@ -381,7 +384,7 @@ impl Cache {
                 }
             }
         }
-        let Some(row) = state.rows.get(&id) else {
+        let Some(row) = state.rows.get(id) else {
             return miss();
         };
         let Content::Full(stored) = &row.entry.content else {
@@ -427,7 +430,7 @@ impl Cache {
         }
         if let Some(old) = old {
             // Another is on its way: this one would only take space.
-            if !state.rows.get(&old)?.entry.complete {
+            if !state.rows.get(old)?.entry.complete {
                 return None;
             }
             state.release_entry(old);
@@ -477,12 +480,12 @@ impl Cache {
                     };
                     return (shown, Some(next));
                 }
-                let Some(row) = list.first().and_then(|id| state.rows.get(id)) else {
+                let Some(row) = list.first().and_then(|&id| state.rows.get(id)) else {
                     continue;
                 };
                 if row.entry.expire > now {
                     shown.push(Shown {
-                        id: list[0],
+                        id: u64::from(list[0]) + 1,
                         hash: tree_key(&row.entry.key),
                         secondary: row.entry.secondary,
                         hints: row.entry.stripped,

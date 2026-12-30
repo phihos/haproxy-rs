@@ -318,6 +318,12 @@ fn too_long(response: &Message, most: u32) -> Option<bool> {
 /// to be served from one buffer (`limit`).
 fn stored_head(response: &Message, limit: usize) -> Option<(Stored, usize)> {
     let mut stored = Stored::new(response.status_line()?.clone());
+    let headers = response.blocks().filter_map(|block| match block {
+        Block::Header(field) if field.name != b"age" => Some(field.name.len() + field.value.len()),
+        _ => None,
+    });
+    let (count, bytes) = headers.fold((0, 0), |(n, sum), length| (n + 1, sum + length));
+    stored.expect_headers(count, bytes);
     let (mut in_message, mut in_cache) = (0, 0);
     for block in response.blocks() {
         match block {
