@@ -1,0 +1,12 @@
+title = "What resolvers-start left: a stray SPOP frame's error, learning a table, a late agent's CPU"
+status = "ready"
+priority = 12
+depends_on = ["resolvers-start"]
+touches = ["crates/hap-stick/", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/spop/", "crates/hap-proxy/src/filters/spoe.rs"]
+subsystems = []
+vtc = []
+details = """
+1. A difference on every run: after a stray frame of the agent C counts an error on the next exchange (`st=257`, `eresp=1`), ours does not. `SPOE_STRAY=60772:100 compare-spoe/compare.py <ref> <ours> str084`. What does C's mux do with such a frame, and to whom does the error go (src/mux_spop.c)?
+2. Learning a table: 0.82 to 1.02 G instructions for 100k entries, C 0.63 to 0.69; the sender to five peers 1.24 times C's CPU. Measured: `Table::insert` goes down the ordered set twice (get, then insert), about 200 M, and `learn_data` 200 M. First one descent for both; then the update order, which needs removal from the middle (a list by index through the entries, not a map). `show table` walks in the order of the keys, so the ordered set stays. Memory per entry must not grow.
+3. SPOE with a late agent, 1000 exchanges waiting: 157 to 224 us of CPU a request against 130 to 152, though ours runs fewer instructions (76.7k, 88k). Count data misses (simulated) and page faults first; the guess that it is memory traffic is not measured.
+"""

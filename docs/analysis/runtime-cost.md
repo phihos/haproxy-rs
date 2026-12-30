@@ -159,3 +159,5 @@ A longest prefix among 100,000 `path_beg` patterns: a hash for each length 110 n
 30 December, `log-then-release`: from the response to the line of the access log, median and 99th percentile in us (release builds, `log_gap.py`): C 22 and 67, before 33 and 175, after 21 and 79. A request which closes its connection runs 67.4k instructions, C 55.7k; a kept one 45.8k and 40.3k (builds without a profile).
 
 30 December, `external-checks-fork` (600 servers a second for 8 s, CPU s of the proxy, C, before, after): one thread 1.6 to 1.8, 1.8 to 2.2, 0.7; four threads 2.4 to 3.0, 5.05, 1.1 to 1.3. A fork copies the page tables and every thread then faults on its next write (158k to 485k faults); `clone(CLONE_VM | CLONE_VFORK)` borrows the memory until `exec()` (3k).
+
+30 December, `resolvers-start` (release builds): 5000 server names resolved at start take 1.2 s in every run, as in C; before, 1.2 to 6.2 s. Neither sets `SO_RCVBUF`, so some 256 answers fit in the socket, and ours changed servers between reads while answers were dropped: read until the socket is empty, then apply 100 at a time.
