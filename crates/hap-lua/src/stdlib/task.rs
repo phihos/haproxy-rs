@@ -7,7 +7,7 @@
 //! Values a task keeps between steps must be on the stack of the function, where the collector sees them.
 
 use crate::error::LuaError;
-use crate::value::Value;
+use crate::value::{TableRef, Value};
 use crate::vm::{Action, CallStatus, Lua, ProtectedBy};
 
 type Outcome = Result<Action, LuaError>;
@@ -49,13 +49,39 @@ enum Finish {
 }
 
 pub(crate) fn run(lua: &mut Lua, task: impl Task) -> Outcome {
-    drive(lua, task, Value::Nil)
+    // Boxed once: each call of Lua code moves it into its continuation.
+    drive(lua, Box::new(task), Value::Nil)
 }
 
-fn drive<T: Task>(lua: &mut Lua, mut task: T, mut answer: Value) -> Outcome {
+/// The table itself, when a read or write of `object` can call nothing.
+fn plain(lua: &Lua, object: Value) -> Option<TableRef> {
+    match object {
+        Value::Table(t) => lua.heap.table(t)?.metatable.is_none().then_some(t),
+        _ => None,
+    }
+}
+
+fn drive<T: Task>(lua: &mut Lua, mut task: Box<T>, mut answer: Value) -> Outcome {
     loop {
         lua.work(1);
         let request = task.step(lua, answer)?;
+        // What needs no Lua code and allocates nothing is done here and now.
+        match request {
+            Request::Get(object, key) => {
+                if let Some(table) = plain(lua, object) {
+                    answer = lua.raw_get(table, key);
+                    continue;
+                }
+            }
+            Request::Set(object, key, value) => {
+                if let Some(table) = plain(lua, object) {
+                    lua.raw_set(table, key, value)?;
+                    answer = Value::Nil;
+                    continue;
+                }
+            }
+            _ => {}
+        }
         let pinned = lua.pinned.len();
         // The values of a request are on no stack until the operation has pushed them.
         match request {

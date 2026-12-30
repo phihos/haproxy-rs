@@ -1,8 +1,6 @@
 //! `table.sort`: the quicksort of `ltablib.c`, with the same comparisons in the same order, so that an order function
 //! sees the same calls and an invalid one fails in the same way. Recursion is a list of ranges still to do.
 
-use std::collections::VecDeque;
-
 use super::{LENGTH, Outcome, READ, WRITE, check_table};
 use crate::error::LuaError;
 use crate::stdlib::task::{self, Request, Task};
@@ -17,11 +15,36 @@ const A: usize = 3;
 const B: usize = 4;
 const PIVOT: usize = 5;
 
+#[derive(Clone, Copy)]
 enum Op {
     Read(i64, usize),
     Write(i64, usize),
     /// Ask whether the first slot is less than the second.
     Less(usize, usize),
+}
+
+/// The operations still to do, in order: never more than a partition's swaps and the comparison after them.
+struct Queue {
+    ops: [Op; 16],
+    first: usize,
+    len: usize,
+}
+
+impl Queue {
+    fn push_back(&mut self, op: Op) {
+        self.ops[(self.first + self.len) % 16] = op;
+        self.len += 1;
+    }
+
+    fn pop_front(&mut self) -> Option<Op> {
+        if self.len == 0 {
+            return None;
+        }
+        let op = self.ops[self.first];
+        self.first = (self.first + 1) % 16;
+        self.len -= 1;
+        Some(op)
+    }
 }
 
 /// Which comparison the answer belongs to.
@@ -44,7 +67,7 @@ struct Sort {
     range: Range,
     /// The longer side of each partition above this one, and the length of the shorter side.
     pending: Vec<(Range, i64)>,
-    ops: VecDeque<Op>,
+    ops: Queue,
     wait: Wait,
     pivot: i64,
     i: i64,
@@ -278,7 +301,11 @@ pub(super) fn sort(lua: &mut Lua) -> Outcome {
                 random: 0,
             },
             pending: Vec::new(),
-            ops: VecDeque::new(),
+            ops: Queue {
+                ops: [Op::Less(0, 0); 16],
+                first: 0,
+                len: 0,
+            },
             wait: Wait::Ends,
             pivot: 0,
             i: 0,
