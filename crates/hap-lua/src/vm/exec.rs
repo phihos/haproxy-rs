@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::call::{Step, Stepped};
+use super::call::{Action, Step, Stepped};
 use super::ops::{self, Source};
 use super::thread::{FrameKind, LuaFrame, Then, ThreadState};
 use super::{Event, Hook, Lua, Resume};
@@ -254,6 +254,31 @@ impl Lua {
         }
     }
 
+    /// [`Lua::call_at`] from a running instruction. A function of the library
+    /// which returns at once is finished here, and `None` says to go on with
+    /// the caller: leaving the loop and coming back costs more than most of
+    /// them.
+    fn call_and_go_on(
+        &mut self,
+        func: usize,
+        then: Then,
+        c_call: bool,
+    ) -> Result<Option<Step>, LuaError> {
+        let depth = self.thread.frames.len();
+        let returned = match self.call_at(func, then, c_call)? {
+            Step::Act(Action::Return(n)) => n,
+            other => return Ok(Some(other)),
+        };
+        self.heap.check_limit();
+        Ok(match self.finish(returned)? {
+            Step::Run if self.thread.frames.len() == depth => {
+                self.pinned.clear();
+                None
+            }
+            other => Some(other),
+        })
+    }
+
     /// Runs instructions of the top frame until something else has to happen.
     pub(super) fn execute(&mut self) -> Stepped {
         // Everything an operation was holding is on a stack by now.
@@ -307,6 +332,7 @@ impl Lua {
             };
             let pc = frame.pc;
             let op = proto.code[pc];
+            frame.pc = pc + 1;
             // Instructions that allocate are safe points: collect, and run finalizers before going on.
             if matches!(
                 op,
@@ -326,11 +352,10 @@ impl Lua {
                     self.collect_garbage();
                 }
                 if !self.heap.to_finalize.is_empty() {
+                    // The instruction has not run yet.
+                    self.jump_to(pc);
                     return self.call_finalizer(|| Step::Run);
                 }
-            }
-            if let Some(frame) = self.lua_frame() {
-                frame.pc = pc + 1;
             }
             let rk = |lua: &Lua, x: Rk| match x {
                 Rk::R(r) => (lua.thread.stack[base + r as usize], Source::Register(r)),
@@ -435,10 +460,25 @@ impl Lua {
                 }
                 Op::Arith { op, a, b, c } => {
                     let (x, y) = (rk(self, b), rk(self, c));
+                    // The common ones here, without the call.
                     let fast = match (op, x.0, y.0) {
                         (ArithOp::Add, Value::Int(x), Value::Int(y)) => {
                             Ok(Value::Int(x.wrapping_add(y)))
                         }
+                        (ArithOp::Sub, Value::Int(x), Value::Int(y)) => {
+                            Ok(Value::Int(x.wrapping_sub(y)))
+                        }
+                        (ArithOp::Mul, Value::Int(x), Value::Int(y)) => {
+                            Ok(Value::Int(x.wrapping_mul(y)))
+                        }
+                        // Where the divisor is positive, Lua's is this one.
+                        (ArithOp::Mod, Value::Int(x), Value::Int(y @ 1..)) => {
+                            Ok(Value::Int(x.rem_euclid(y)))
+                        }
+                        (ArithOp::Add, Value::Float(x), Value::Float(y)) => Ok(Value::Float(x + y)),
+                        (ArithOp::Sub, Value::Float(x), Value::Float(y)) => Ok(Value::Float(x - y)),
+                        (ArithOp::Mul, Value::Float(x), Value::Float(y)) => Ok(Value::Float(x * y)),
+                        (ArithOp::Div, Value::Float(x), Value::Float(y)) => Ok(Value::Float(x / y)),
                         (_, x, y) => ops::arithmetic(op, x, y),
                     };
                     match fast {
@@ -520,7 +560,9 @@ impl Lua {
                     }
                     let wanted = (c as usize).checked_sub(1);
                     let then = Then::Results { wanted };
-                    return self.call_at(reg(a), then, false);
+                    if let Some(step) = self.call_and_go_on(reg(a), then, false)? {
+                        return Ok(step);
+                    }
                 }
                 Op::TailCall { a, b } => {
                     if b != 0 {
@@ -571,7 +613,9 @@ impl Lua {
                     let then = Then::Results {
                         wanted: Some(c as usize),
                     };
-                    return self.call_at(at, then, true);
+                    if let Some(step) = self.call_and_go_on(at, then, true)? {
+                        return Ok(step);
+                    }
                 }
                 Op::TForLoop { a, offset } => {
                     let control = self.thread.stack[reg(a) + 4];
