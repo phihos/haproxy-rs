@@ -320,3 +320,4 @@
 {"item": "resolvers-start", "refusals": {}, "lesson": "Look at both sockets' drop counters (drops.py) before looking for lost messages in the code: the answers were lost in the proxy's own full socket."}
 {"item": "zero-timeouts", "refusals": {}, "lesson": "Measure what waits behind a pause (maxconn 1 and a peer which stays) before calling it harmless: four of five closes held a place for a millisecond."}
 {"item": "request-misses", "refusals": {}, "lesson": "An item to halve something needs a way to take it away crudely first; without one it ends as a list. What showed by the side, twice the wake-ups, was the better lead."}
+{"item": "lua-service-memory", "refusals": {}, "lesson": "Compare what the collector counts with the memory of the process at the same number of waiting clients: the difference is what the program holds without telling it."}

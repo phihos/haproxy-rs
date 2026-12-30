@@ -1,5 +1,5 @@
 title = "Lua services: memory of large answers; library calls and sort"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["lua-calls"]
 touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
