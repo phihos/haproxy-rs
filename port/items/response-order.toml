@@ -12,4 +12,5 @@ Sends to the origin in a row with 40 and 100 connections: C 12.7 and 30, ours 4.
 2. Look for a way to the same order without another poll: which run queue does C put each on (task_wakeup of the stream against the tasklet of the connection)? E.g. the response's send waits in a list of the thread which runs at the end of the turn. Keep what gives CPU or latency; if neither moves beyond the spread, keep nothing and say so.
 3. The latency of a single request on an idle connection must not grow (one more hop costs it): performance.py and one connection in saturate.py, median and 99th percentile, and the order in log and close (close_order.py of compare-logs).
 4. Beside it: the burst of datagrams of a QUIC socket is a fixed 200 (`quic/mod.rs`); C takes `tune.maxpollevents` (quic_sock.c, `max_dgrams`).
+5. From request-state: `close_order.py` of compare-logs, cases `h2srvclose` and `h2srvnever`: ours makes three sends to the HTTP/2 server instead of two now and then (request-batches saw it flap in all builds). Which frames are in the third, and does C ever do so?
 """
