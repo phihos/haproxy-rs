@@ -144,3 +144,6 @@ What is left is the head of the response (752 bytes) and what lies around it (`f
 30 December, `lua-speed` (release build, us of CPU above a plain request, C and ours): an action which does nothing 38.6 and 34.9, fetches 38.0 and 38.5, a loop 55.7 and 56.8, garbage 247 and 267, services 12.5 and 17.3, patterns 24 and 35, methods 172 and 316, `sort` 67 and 137, floats 77 and 169. Before it computation took 1.5 to 2.3 times C's instructions. Calls keep a factor of two in time which neither instructions nor simulated misses show.
 
 30 December, `external-checks-load`: `Command::spawn()` waits until the program runs (4 ms, 25 at the 99th percentile under load), so 600 checks due at once held a thread for 1.5 s; now one is started a turn and another request waits 15 to 56 ms (C 33 to 925).
+
+30 December, `many-headers` (release builds, one thread, us a request, C, before, after): 97 header lines 13.6, 27.7, 21.6; without them 8.8, 15.8, 13.0; a browser's headers with 40 connections 18.4, 24.9, 24.4. The parser alone takes 0.56 to 0.65 of its time before, and as many instructions as C's for 97 lines. So the rest of the gap of a usual request, some 6 us, is not in the parser.
+A longest prefix among 100,000 `path_beg` patterns: a hash for each length 110 ns, a search in a `BTreeMap` 200 to 240, so the hashes stay.
