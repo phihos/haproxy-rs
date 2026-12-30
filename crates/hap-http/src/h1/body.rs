@@ -160,7 +160,8 @@ impl Body {
         let count = data.len().min(*max - BLOCK_OVERHEAD);
         let used = out.used();
         let copied = out.push_data(&data[..count], tunnel);
-        *max = max.saturating_sub(out.used() - used);
+        // Less is used than before where the message was packed to make room: that is room again.
+        *max = max.saturating_add(used).saturating_sub(out.used());
         copied
     }
 
@@ -300,6 +301,7 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::message::{Block, Field};
 
     fn line(s: &str) -> SizeLine {
         LineScan::default().read(s.as_bytes())
@@ -349,5 +351,25 @@ mod tests {
             line("fffffffffffff\r\n"),
             SizeLine::Complete { .. }
         ));
+    }
+
+    /// A header taken out of the middle leaves a hole, which goes as soon as data is added to
+    /// data: the message is smaller after it, and what may be added is more.
+    #[test]
+    fn data_packs_a_message_with_a_hole() {
+        let mut out = Message::new(16336);
+        for name in ["a", "expect", "b"] {
+            let field = Field {
+                name: name.into(),
+                value: (&[b'v'; 40]).into(),
+            };
+            out.push(Block::Header(field)).expect("room");
+        }
+        out.push_data(b"xy", false);
+        let mut hole = out.find_header(b"expect", None, true).expect("the header");
+        out.remove_header_value(&mut hole);
+        let mut max = 1000;
+        assert_eq!(Body::copy(b"abc", &mut out, &mut max, false), 3);
+        assert_eq!(max, 1000 - 3 + BLOCK_OVERHEAD);
     }
 }
