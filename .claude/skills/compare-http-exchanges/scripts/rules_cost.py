@@ -395,7 +395,7 @@ def startup():
                 res[label].append((cpu(p.pid), int(status["VmRSS"].split()[0])))
                 p.kill()
                 p.wait()
-        print(f"{what:14}", "  ".join(f"{l}: {statistics.median(c for c, _ in v) / 1e6:6.1f} ms "
+        print(f"{what:14}", "  ".join(f"{l}: {statistics.median(c for c, _ in v) / 1e3:6.1f} ms "
                                        f"{statistics.median(m for _, m in v):7.0f} kB" for l, v in res.items()))
 
 
