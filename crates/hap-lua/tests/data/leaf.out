@@ -2323,3 +2323,37 @@ false	attempt to compare number with string
 false	case:4: bad argument #1 to 'byte' (number expected, got table)
 --- hooks-see-short-functions
 return sethook, call floor, return floor, call type, return type, call sethook
+--- strings-cut-without-a-frame
+-14:h llo world|,,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,h llo world,h llo world,h llo world,h llo world
+-13:h llo world|,,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,h llo world,h llo world,h llo world,h llo world
+-12:h llo world|,,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,h llo world,h llo world,h llo world,h llo world
+-11:h llo world|,,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,h llo world,h llo world,h llo world,h llo world
+-10: llo world|,,,, , l, ll, llo, llo , llo w, llo wo, llo wor, llo worl, llo world,,, , l, ll, llo, llo , llo w, llo wo, llo wor, llo worl, llo world, llo world, llo world, llo world, llo world
+-9:llo world|,,,,,l,ll,llo,llo ,llo w,llo wo,llo wor,llo worl,llo world,,,,l,ll,llo,llo ,llo w,llo wo,llo wor,llo worl,llo world,llo world,llo world,llo world,llo world
+-8:lo world|,,,,,,l,lo,lo ,lo w,lo wo,lo wor,lo worl,lo world,,,,,l,lo,lo ,lo w,lo wo,lo wor,lo worl,lo world,lo world,lo world,lo world,lo world
+-7:o world|,,,,,,,o,o ,o w,o wo,o wor,o worl,o world,,,,,,o,o ,o w,o wo,o wor,o worl,o world,o world,o world,o world,o world
+-6: world|,,,,,,,, , w, wo, wor, worl, world,,,,,,, , w, wo, wor, worl, world, world, world, world, world
+-5:world|,,,,,,,,,w,wo,wor,worl,world,,,,,,,,w,wo,wor,worl,world,world,world,world,world
+-4:orld|,,,,,,,,,,o,or,orl,orld,,,,,,,,,o,or,orl,orld,orld,orld,orld,orld
+-3:rld|,,,,,,,,,,,r,rl,rld,,,,,,,,,,r,rl,rld,rld,rld,rld,rld
+-2:ld|,,,,,,,,,,,,l,ld,,,,,,,,,,,l,ld,ld,ld,ld,ld
+-1:d|,,,,,,,,,,,,,d,,,,,,,,,,,,d,d,d,d,d
+0:h llo world|,,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,h llo world,h llo world,h llo world,h llo world
+1:h llo world|,,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,,h,h ,h l,h ll,h llo,h llo ,h llo w,h llo wo,h llo wor,h llo worl,h llo world,h llo world,h llo world,h llo world,h llo world
+2: llo world|,,,, , l, ll, llo, llo , llo w, llo wo, llo wor, llo worl, llo world,,, , l, ll, llo, llo , llo w, llo wo, llo wor, llo worl, llo world, llo world, llo world, llo world, llo world
+3:llo world|,,,,,l,ll,llo,llo ,llo w,llo wo,llo wor,llo worl,llo world,,,,l,ll,llo,llo ,llo w,llo wo,llo wor,llo worl,llo world,llo world,llo world,llo world,llo world
+4:lo world|,,,,,,l,lo,lo ,lo w,lo wo,lo wor,lo worl,lo world,,,,,l,lo,lo ,lo w,lo wo,lo wor,lo worl,lo world,lo world,lo world,lo world,lo world
+5:o world|,,,,,,,o,o ,o w,o wo,o wor,o worl,o world,,,,,,o,o ,o w,o wo,o wor,o worl,o world,o world,o world,o world,o world
+6: world|,,,,,,,, , w, wo, wor, worl, world,,,,,,, , w, wo, wor, worl, world, world, world, world, world
+7:world|,,,,,,,,,w,wo,wor,worl,world,,,,,,,,w,wo,wor,worl,world,world,world,world,world
+8:orld|,,,,,,,,,,o,or,orl,orld,,,,,,,,,o,or,orl,orld,orld,orld,orld,orld
+9:rld|,,,,,,,,,,,r,rl,rld,,,,,,,,,,r,rl,rld,rld,rld,rld,rld
+10:ld|,,,,,,,,,,,,l,ld,,,,,,,,,,,l,ld,ld,ld,ld,ld
+11:d|,,,,,,,,,,,,,d,,,,,,,,,,,,d,d,d,d,d
+12:|,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+13:|,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+14:|,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+false	true	true	false	bad argument #2 to 'string.sub' (number has no integer representation)
+true		9223372036854775807	h llo world
+h 	nil	nil
+20000	1111111111111111111	00002000020000200002000020000

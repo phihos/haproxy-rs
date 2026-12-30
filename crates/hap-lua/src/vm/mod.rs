@@ -15,7 +15,7 @@ use crate::error::{ErrorKind, LuaError};
 use crate::heap::{Function, Heap, OutOfMemory, Upvalue};
 use crate::system::{NoSystem, System};
 use crate::table::{KeyError, Table};
-use crate::value::{FuncRef, TableRef, ThreadRef, Type, Value};
+use crate::value::{FuncRef, StrRef, TableRef, ThreadRef, Type, Value};
 pub use call::{Action, CallStatus, Continuation, HostCall, ProtectedBy};
 pub(crate) use thread::Thread;
 use thread::{THREAD_BYTES, ThreadState};
@@ -32,7 +32,12 @@ pub enum HostFn {
     Shared(Arc<SharedFn>),
     /// A function of a library which mostly only computes: the second one is tried first, see [`Leaf`].
     Leaf(fn(&mut Lua) -> Result<Action, LuaError>, Leaf),
+    /// The same for a function whose one value is a part of a string it was given.
+    Slice(fn(&mut Lua) -> Result<Action, LuaError>, SliceLeaf),
 }
+
+/// A [`Leaf`] whose value is these bytes of this string.
+pub type SliceLeaf = fn(&Lua, &[Value]) -> Option<(StrRef, std::ops::Range<usize>)>;
 
 /// What a function of a library which returns at once makes of its arguments, if that is one value got without
 /// allocating, failing or calling anything, and the work it has to be charged ([`Lua::work`]). No frame is made
@@ -43,7 +48,7 @@ impl HostFn {
     #[inline]
     pub(crate) fn call(&self, lua: &mut Lua) -> Result<Action, LuaError> {
         match self {
-            HostFn::Plain(f) | HostFn::Leaf(f, _) => f(lua),
+            HostFn::Plain(f) | HostFn::Leaf(f, _) | HostFn::Slice(f, _) => f(lua),
             HostFn::Shared(f) => f(lua),
         }
     }
@@ -669,14 +674,24 @@ impl Lua {
     }
 
     /// Gives a function of a library its short way.
-    pub(crate) fn set_leaf(&mut self, function: Value, leaf: Leaf) {
+    pub(crate) fn shorten(
+        &mut self,
+        function: Value,
+        short: impl FnOnce(fn(&mut Lua) -> Result<Action, LuaError>) -> HostFn,
+    ) {
         if let Value::Function(f) = function
             && let Some(Some(Function::Host { f, .. })) =
                 self.heap.functions.slots.get_mut(f.index())
             && let HostFn::Plain(full) = *f
         {
-            *f = HostFn::Leaf(full, leaf);
+            *f = short(full);
         }
+    }
+
+    /// The string of `part` of the string `of`, if it can be had without collecting.
+    pub(crate) fn part_of(&mut self, of: StrRef, part: std::ops::Range<usize>) -> Option<Value> {
+        let whole = self.heap.shared_str(of);
+        self.heap.intern(whole.get(part)?).ok().map(Value::Str)
     }
 
     fn host_function(&mut self, upvalues: Vec<Value>, f: HostFn) -> Result<Value, LuaError> {

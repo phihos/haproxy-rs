@@ -5,14 +5,15 @@ mod format;
 mod pack;
 mod pattern;
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::buffer::{Buffer, room_for_copy};
 use super::{LibFn, register, set_leaves};
 use crate::error::LuaError;
-use crate::value::{Type, Value};
+use crate::value::{StrRef, Type, Value};
 use crate::vm::thread::MAX_STACK;
-use crate::vm::{Action, CallStatus, Event, Lua, ProtectedBy};
+use crate::vm::{Action, CallStatus, Event, HostFn, Lua, ProtectedBy};
 
 type Outcome = Result<Action, LuaError>;
 
@@ -43,15 +44,7 @@ fn start_position(pos: i64, len: usize) -> usize {
 /// An optional end position, clipped to `0 ..= len` (`getendpos`).
 fn end_position(lua: &mut Lua, index: usize, default: i64, len: usize) -> Result<usize, LuaError> {
     let pos = lua.opt_integer(index, default)?;
-    Ok(if pos > len as i64 {
-        len
-    } else if pos >= 0 {
-        pos as usize
-    } else if pos < -(len as i64) {
-        0
-    } else {
-        len - pos.unsigned_abs() as usize + 1
-    })
+    Ok(clipped_end(pos, len))
 }
 
 fn str_len(lua: &mut Lua) -> Outcome {
@@ -62,6 +55,34 @@ fn str_len(lua: &mut Lua) -> Outcome {
 fn len_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
     let bytes = lua.bytes(*args.first()?)?;
     Some((Value::Int(bytes.len() as i64), 0))
+}
+
+/// `s:sub(i)` and `s:sub(i, j)` of integers, when the part is not empty.
+fn sub_at_once(lua: &Lua, args: &[Value]) -> Option<(StrRef, Range<usize>)> {
+    let (of, first, last) = match *args {
+        [Value::Str(of), Value::Int(i)] | [Value::Str(of), Value::Int(i), Value::Nil] => {
+            (of, i, -1)
+        }
+        [Value::Str(of), Value::Int(i), Value::Int(j)] => (of, i, j),
+        _ => return None,
+    };
+    let len = lua.bytes(Value::Str(of))?.len();
+    let start = start_position(first, len);
+    let end = clipped_end(last, len);
+    (start <= end).then(|| (of, start - 1..end))
+}
+
+/// `getendpos` of a position which is given.
+fn clipped_end(pos: i64, len: usize) -> usize {
+    if pos > len as i64 {
+        len
+    } else if pos >= 0 {
+        pos as usize
+    } else if pos < -(len as i64) {
+        0
+    } else {
+        len - pos.unsigned_abs() as usize + 1
+    }
 }
 
 /// `s:byte()` and `s:byte(i)`, when `i` is inside the string.
@@ -291,6 +312,8 @@ pub(crate) fn open(lua: &mut Lua) -> Result<(), LuaError> {
         library,
         &[("byte", byte_at_once), ("len", len_at_once)],
     )?;
+    let part = lua.get_field(library, "sub")?;
+    lua.shorten(part, |full| HostFn::Slice(full, sub_at_once));
     let metatable = lua.create_table(0, METAMETHODS.len() + 1)?;
     for &(name, f) in METAMETHODS {
         let function = lua.create_function(Vec::new(), f)?;

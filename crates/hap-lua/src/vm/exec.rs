@@ -335,11 +335,16 @@ impl Lua {
         let Value::Function(f) = self.thread.stack[func] else {
             return false;
         };
-        let leaf = match self.function(f) {
+        let short = match self.function(f) {
             Some(Function::Host {
-                f: HostFn::Leaf(_, leaf),
+                f: f @ (HostFn::Leaf(..) | HostFn::Slice(..)),
                 ..
-            }) => *leaf,
+            }) => f,
+            _ => return false,
+        };
+        let (leaf, slice) = match *short {
+            HostFn::Leaf(_, leaf) => (Some(leaf), None),
+            HostFn::Slice(_, slice) => (None, Some(slice)),
             _ => return false,
         };
         let Then::Results { wanted } = then else {
@@ -354,7 +359,20 @@ impl Lua {
         {
             return false;
         }
-        let Some((value, work)) = leaf(self, &self.thread.stack[func + 1..top]) else {
+        let args = &self.thread.stack[func + 1..top];
+        let result = match (leaf, slice) {
+            (Some(leaf), _) => leaf(self, args),
+            (None, Some(slice)) => match slice(self, args) {
+                Some((of, part)) => {
+                    // As `Lua::work_bytes` of the part.
+                    let work = u32::try_from(part.len() / 128).unwrap_or(u32::MAX);
+                    self.part_of(of, part).map(|value| (value, work))
+                }
+                None => None,
+            },
+            _ => None,
+        };
+        let Some((value, work)) = result else {
             return false;
         };
         self.work(u64::from(work));

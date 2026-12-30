@@ -70,3 +70,18 @@ local x = math.floor(1.5)
 x = type(x)
 debug.sethook()
 print(table.concat(seen, ", "))
+
+--- strings-cut-without-a-frame
+local s = "h\0llo world"
+for i = -14, 14 do
+  io.write(i, ":", s:sub(i), "|")
+  for j = -14, 14 do io.write(s:sub(i, j), ",") end
+  print(s:sub(i, nil))
+end
+print(pcall(string.sub, s), pcall(string.sub, s, "2", "3"), pcall(string.sub, s, 1.0, 2), pcall(string.sub, s, 1.5))
+print(pcall(string.sub, 12345, 2, 3), (""):sub(1), math.maxinteger, s:sub(math.mininteger, math.maxinteger))
+local a, b, c = s:sub(1, 2)
+print(a, b, c)
+local t = {}
+for i = 1, 20000 do t[#t + 1] = tostring(i):rep(20):sub(2, 30) end
+print(#t, t[1], t[20000])
