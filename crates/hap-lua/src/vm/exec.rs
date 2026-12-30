@@ -53,6 +53,15 @@ impl Lua {
         }
     }
 
+    /// The running instruction is one which C does not fetch: the host's hook
+    /// does not count it. A script's hook looks for itself (`untraced`).
+    #[inline]
+    fn uncount(&mut self) {
+        if self.untrapped.is_none() {
+            self.countdown += 1;
+        }
+    }
+
     pub(crate) fn skip_instruction(&mut self) {
         if let Some(f) = self.lua_frame() {
             f.pc += 1;
@@ -784,6 +793,11 @@ impl Lua {
                                 return Err(self.error("attempt to divide by zero"));
                             }
                             Err(ops::ArithError::NotNumbers) => {
+                                // C calls the metamethod, or converts a string, by a second
+                                // instruction.
+                                if self.untrapped.is_none() {
+                                    self.work(1);
+                                }
                                 let (x, y) = (rk(self, b), rk(self, c));
                                 step!(self.arithmetic_fallback(op, x, y, reg(a)));
                             }
@@ -825,7 +839,21 @@ impl Lua {
                         }
                     }
                     Op::Jmp { offset } => {
-                        self.jump_to((pc as isize + 1 + offset as isize) as usize)
+                        self.jump_to((pc as isize + 1 + offset as isize) as usize);
+                        // C takes the jump after a test as a part of the test.
+                        let before = pc.checked_sub(1).map(|before| code[before]);
+                        if matches!(
+                            before,
+                            Some(
+                                Op::Eq { .. }
+                                    | Op::Lt { .. }
+                                    | Op::Le { .. }
+                                    | Op::Test { .. }
+                                    | Op::TestSet { .. }
+                            )
+                        ) {
+                            self.uncount();
+                        }
                     }
                     Op::Eq { b, c, k } => {
                         let (x, y) = (val(self, b), val(self, c));
@@ -901,6 +929,13 @@ impl Lua {
                         }
                     }
                     Op::Return { a, b } => {
+                        // After a tail call of a function of the library C returns at once.
+                        if matches!(
+                            pc.checked_sub(1).map(|before| code[before]),
+                            Some(Op::TailCall { .. })
+                        ) {
+                            self.uncount();
+                        }
                         let first = reg(a);
                         let n = match b {
                             0 => self.thread.top - first,
@@ -948,6 +983,8 @@ impl Lua {
                             self.thread.to_close.push(slot);
                         }
                         self.jump_to(pc + 1 + offset as usize);
+                        // The first call of the iterator is part of this instruction.
+                        self.uncount();
                     }
                     Op::TForCall { a, c } => {
                         let at = reg(a) + 4;
@@ -966,6 +1003,7 @@ impl Lua {
                         }
                     }
                     Op::TForLoop { a, offset } => {
+                        self.uncount();
                         let control = self.thread.stack[reg(a) + 4];
                         if !control.is_nil() {
                             self.thread.stack[reg(a) + 2] = control;

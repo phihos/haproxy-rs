@@ -182,9 +182,23 @@ impl Lua {
                 if matches!(code.get(f.pc), Some(Op::TForPrep { .. })) {
                     script.entered = Some(depth);
                 }
-                script.left -= 1;
-                if script.left <= 0 {
-                    script.left = script.count;
+                // The second instruction of an arithmetic one counts here too.
+                let second = match code.get(f.pc) {
+                    Some(&Op::Arith { op, b, c, .. }) => {
+                        let proto = self.heap.proto(f.closure)?;
+                        let operand = |operand| match operand {
+                            Rk::R(r) => self.thread.stack.get(f.base + r as usize).copied(),
+                            Rk::K(k) => proto.constants.get(k as usize).copied(),
+                        };
+                        !at_once(op, operand(b)?, operand(c)?)
+                    }
+                    _ => false,
+                };
+                for _ in 0..1 + u8::from(second) {
+                    script.left -= 1;
+                    if script.left <= 0 {
+                        script.left = script.count;
+                    }
                 }
                 return None;
             }
@@ -335,5 +349,73 @@ fn untraced(code: &[Op], pc: usize, entered: bool) -> bool {
         Some(Op::TForLoop { .. }) => matches!(before, Some(Op::TForCall { .. })),
         Some(Op::TForCall { .. }) => entered,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use crate::{Hook, Lua, Resume, Value};
+
+    /// The instructions liblua counts for a chunk, asked with a count hook of 1: the host's hook
+    /// counts what C fetches, so that a run is preempted where C preempts it.
+    #[test]
+    fn the_host_hook_counts_as_liblua_does() {
+        let cases: &[(&str, u64)] = &[
+            (
+                r#"local x = 0 for i = 1, 20 do if i < 10 then x = x + 1 end end"#,
+                55,
+            ),
+            (
+                r#"local x, i = 0, 0 while i < 20 do i = i + 1 if i == 3 or i > 17 then x = x + 1 end end"#,
+                91,
+            ),
+            (r#"local i = 0 repeat i = i + 1 until i >= 20"#, 42),
+            (
+                r#"local a, b = 1, false for i = 1, 20 do local c = b or a local d = a and i end"#,
+                107,
+            ),
+            (r#"local t = {1,2,3,4,5} for k, v in pairs(t) do end"#, 18),
+            (
+                r#"for k, v in ipairs({}) do end for k, v in ipairs({1,2}) do for a, b in ipairs({1}) do end end"#,
+                32,
+            ),
+            (
+                r#"local function f(x) return tostring(x) end for i = 1, 20 do f(i) end"#,
+                146,
+            ),
+            (
+                r#"local function f(x) return select('#', x) end local function g(x) return f(x) end for i = 1, 20 do g(i) end"#,
+                227,
+            ),
+            (
+                r#"local t = setmetatable({}, {__add = function(a, b) return 1 end}) for i = 1, 20 do local x = t + i end"#,
+                111,
+            ),
+            (
+                r#"local s = '10' for i = 1, 20 do local x = s + i local y = s * 2.5 local z = -s end"#,
+                126,
+            ),
+            (
+                r#"local mt = {__lt = function() return true end, __eq = function() return true end} local a, b = setmetatable({}, mt), setmetatable({}, mt) for i = 1, 20 do if a < b then end if a == b then end end"#,
+                158,
+            ),
+            (
+                r#"local function f(n) if n > 0 then return f(n - 1) end return math.abs(n) end f(30)"#,
+                130,
+            ),
+        ];
+        for (source, expected) in cases {
+            let mut lua = Lua::new();
+            lua.open_all().expect("libraries");
+            let function = lua.load(source.as_bytes(), b"=count").unwrap();
+            let thread = lua.create_thread(function).unwrap();
+            lua.create_ref(Value::Thread(thread)).unwrap();
+            lua.set_hook(1 << 40, |_| Hook::Continue);
+            let before = lua.countdown;
+            assert!(matches!(lua.resume(thread, &[]), Resume::Done(_)));
+            assert_eq!(before - lua.countdown, *expected, "{source}");
+        }
     }
 }

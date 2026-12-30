@@ -176,3 +176,22 @@ for _, c in ipairs({"1", "-127", "-128", "128", "129", "1000", "1.0", "1.5"}) do
     count(c .. " " .. op .. " x")
   end
 end
+print()
+--- direct: arithmetic with a metamethod counts twice inside a hook too
+local function run(count, inside)
+  local seen = {}
+  debug.sethook(function(e) seen[#seen+1] = debug.getinfo(2, "l").currentline; inside() end, "", count)
+  local x = 0
+  for i = 1, 30 do
+    x = x + 1
+  end
+  debug.sethook()
+  return #seen, table.concat(seen, " ")
+end
+local mt = setmetatable({}, {__add = function(a, b) return 1 end})
+for _, count in ipairs({3, 7, 11}) do
+  print(run(count, function() end))
+  print(run(count, function() local a = "1" + 2 end))
+  print(run(count, function() local a = "1" + 2 local b = "3" * 2.5 local c = -"1" end))
+  print(run(count, function() local a = mt + 1 end))
+end

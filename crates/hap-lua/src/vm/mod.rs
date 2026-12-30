@@ -283,7 +283,10 @@ impl Lua {
     pub fn set_hook(&mut self, count: u64, hook: impl FnMut(bool) -> Hook + Send + 'static) {
         let count = count.max(1);
         self.hook = Some((count, Box::new(hook)));
-        self.countdown = count;
+        // C counts an instruction before it runs it, so the first call comes
+        // before the `count`th. One instruction runs in any case: C does not
+        // call the hook again for the one it yielded at.
+        self.countdown = (count - 1).max(1);
         self.untrapped = None;
         self.soon = None;
     }
