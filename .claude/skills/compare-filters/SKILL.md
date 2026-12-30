@@ -181,8 +181,22 @@ any change of who reads the body: a proxy whose filters look at no body takes an
 - A diff of the callbacks' lines of a `forward` script is misleading, as the lines are alike: compare
   `--one` outputs by `wc -l`, `grep -c forward=0` and `uniq -c`. Chunk sizes of the server's request say more: the
   first place where they differ tells a rule (same place in every run) from timing.
+- `--show` joins the chunks of a body before it prints it (`dechunk`): two lines which look alike there may have been
+  framed differently, and `difflib` drops frequent lines from a long diff (`autojunk`). Read the raw bytes of a small
+  server of your own before concluding that the reference frames something differently.
+- For HTTP/2 and a server's side of a filtered exchange, the callbacks' script alone says little: give a small server
+  the bytes to print (the end of a chunked body is what goes missing first).
 - To tell timing from behaviour, copy this directory and lengthen `time.sleep(0.02)` in the copy's
   `random_filters.py`. It slows the client's pieces too, so read server timeouts there with care.
+
+## Byte counts
+
+`counters.py <reference> <ours> [--protocols h1,h2,h3] [--filters ...] [--shapes ...] [--sizes ...] [--all]` puts one
+request through a proxy for each protocol, filter (none included), end of the exchange (whole, cut short by either
+side, stalled) and size, and prints what differs of `req.bytes_in`, `req.bytes_out`, `res.bytes_in`, `res.bytes_out`,
+`%U`, `%B` and the byte columns of `show stat`. Run it after any change of who reads or writes a body: what a client
+and a server receive can be right while these are wrong. h3 goes through the reference as a gateway. A full protocol
+takes several minutes: run the three side by side in the background.
 
 ## What a filter costs
 
