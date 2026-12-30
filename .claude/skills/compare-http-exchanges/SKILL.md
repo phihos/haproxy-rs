@@ -508,7 +508,8 @@ says which functions and which callers the instructions are (`sum`). What it has
   script named `haproxy` which sets `GLIBC_TUNABLES` or `LD_PRELOAD` (a throwaway C library in the scratchpad whose
   constructor moves the program's code onto huge pages, or keeps freed blocks in a list) and `exec`s the one binary.
   Give `saturate.py` the unchanged one twice (`A=.. new=.. A2=..`): the spread of the two is the least gain to believe.
-  Huge pages of code and of the heap, and glibc's tunables, gave nothing (docs/analysis/runtime-cost.md).
+  Huge pages of code and of the heap, glibc's tunables and `-Cllvm-args=-split-machine-functions` gave nothing
+  (item code-data-placement, docs/analysis/runtime-cost.md).
 - PGO: `scripts/release/build.sh` builds, trains (`scripts/release/train/main.rs`, which runs against either proxy:
   `train HAPROXY EMPTYDIR --scale 10` takes 6 s and shows a broken case or configuration) and builds again;
   `--skip h2,tls` says what a kind of load gains without being trained. To judge a way of building, `quiet.sh python3
