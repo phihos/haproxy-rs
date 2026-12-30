@@ -3,7 +3,7 @@
 
 use super::hooks::ScriptHook;
 
-use super::Continuation;
+use super::call::Cont;
 use crate::error::{ErrorKind, LuaError};
 use crate::value::{FuncRef, ThreadRef, UpvalRef, Value};
 
@@ -92,7 +92,7 @@ pub(crate) struct Protect {
 pub(crate) struct HostFrame {
     pub function: FuncRef,
     pub base: usize,
-    pub continuation: Option<Continuation>,
+    pub continuation: Option<Cont>,
     pub protect: Option<Protect>,
 }
 

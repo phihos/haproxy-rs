@@ -8,6 +8,7 @@
 
 use crate::error::LuaError;
 use crate::value::{TableRef, Value};
+use crate::vm::call::Resumable;
 use crate::vm::{Action, CallStatus, Lua, ProtectedBy};
 
 type Outcome = Result<Action, LuaError>;
@@ -49,8 +50,12 @@ enum Finish {
 }
 
 pub(crate) fn run(lua: &mut Lua, task: impl Task) -> Outcome {
-    // Boxed once: each call of Lua code moves it into its continuation.
-    drive(lua, Box::new(task), Value::Nil)
+    // Boxed once: each call of Lua code hands the box to the frame and back.
+    let running = Box::new(Running {
+        task,
+        finish: Finish::Nothing,
+    });
+    drive(lua, running, Value::Nil)
 }
 
 /// The table itself, when a read or write of `object` can call nothing.
@@ -61,10 +66,31 @@ pub(crate) fn plain(lua: &Lua, object: Value) -> Option<TableRef> {
     }
 }
 
-fn drive<T: Task>(lua: &mut Lua, mut task: Box<T>, mut answer: Value) -> Outcome {
+/// A task which waits for a call, and what it makes of the result.
+struct Running<T> {
+    task: T,
+    finish: Finish,
+}
+
+impl<T: Task> Resumable for Running<T> {
+    fn resume(self: Box<Self>, lua: &mut Lua) -> Outcome {
+        let answer = match self.finish {
+            Finish::Nothing => Value::Nil,
+            Finish::Value => lua.pop(),
+            Finish::Truth => Value::Bool(lua.pop().truthy()),
+            Finish::Text => {
+                let result = lua.pop();
+                lua.tostring_result(result)?
+            }
+        };
+        drive(lua, self, answer)
+    }
+}
+
+fn drive<T: Task>(lua: &mut Lua, mut running: Box<Running<T>>, mut answer: Value) -> Outcome {
     loop {
         lua.work(1);
-        let request = task.step(lua, answer)?;
+        let request = running.task.step(lua, answer)?;
         // What needs no Lua code and allocates nothing is done here and now.
         match request {
             Request::Get(object, key) => {
@@ -132,23 +158,11 @@ fn drive<T: Task>(lua: &mut Lua, mut task: Box<T>, mut answer: Value) -> Outcome
                 continue;
             }
         };
-        return Ok(Action::Call {
+        running.finish = finish;
+        lua.bind_task(running);
+        return Ok(Action::CallBound {
             args,
             results: Some(results),
-            protect: ProtectedBy::Nothing,
-            yieldable: false,
-            then: Box::new(move |lua, _: CallStatus| {
-                let answer = match finish {
-                    Finish::Nothing => Value::Nil,
-                    Finish::Value => lua.pop(),
-                    Finish::Truth => Value::Bool(lua.pop().truthy()),
-                    Finish::Text => {
-                        let result = lua.pop();
-                        lua.tostring_result(result)?
-                    }
-                };
-                drive(lua, task, answer)
-            }),
         });
     }
 }

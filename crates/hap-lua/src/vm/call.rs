@@ -31,6 +31,29 @@ pub enum CallStatus {
 pub type Continuation =
     Box<dyn FnOnce(&mut Lua, CallStatus) -> Result<Action, LuaError> + Send + 'static>;
 
+/// A continuation which keeps its box from one call to the next: a library
+/// function which calls Lua in a loop allocates once, not for each call.
+pub(crate) trait Resumable: Send {
+    /// The call it waited for has returned.
+    fn resume(self: Box<Self>, lua: &mut Lua) -> Result<Action, LuaError>;
+}
+
+/// What a host frame does when what it waits for is done.
+pub(crate) enum Cont {
+    Once(Continuation),
+    /// Only for [`Action::CallBound`]: an unprotected call without a yield.
+    Task(Box<dyn Resumable>),
+}
+
+impl Cont {
+    fn run(self, lua: &mut Lua, status: CallStatus) -> Result<Action, LuaError> {
+        match self {
+            Cont::Once(k) => k(lua, status),
+            Cont::Task(task) => task.resume(lua),
+        }
+    }
+}
+
 /// How a call made by a host function treats errors.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ProtectedBy {
@@ -54,6 +77,10 @@ pub enum Action {
         yieldable: bool,
         then: Continuation,
     },
+    /// [`Action::Call`], unprotected and without a yield, for a function whose
+    /// continuation [`Lua::bind_task`] has already given its frame.
+    #[doc(hidden)]
+    CallBound { args: usize, results: Option<usize> },
     /// Suspend the coroutine, passing the top `values` values to the resumer. Without a continuation the arguments of
     /// the next resume are the results of the function.
     Yield {
@@ -236,7 +263,7 @@ impl Lua {
                 match continuation {
                     Some(k) => {
                         self.headroom();
-                        k(self, CallStatus::Resumed(n)).map(Step::Act)
+                        k.run(self, CallStatus::Resumed(n)).map(Step::Act)
                     }
                     None => Ok(Step::Act(Action::Return(n))),
                 }
@@ -502,6 +529,15 @@ impl Lua {
         )
     }
 
+    /// Gives the running host function the task which goes on after its next
+    /// [`Action::CallBound`].
+    pub(crate) fn bind_task(&mut self, task: Box<dyn Resumable>) {
+        if let Some(frame) = self.top_host_frame() {
+            frame.continuation = Some(Cont::Task(task));
+            frame.protect = None;
+        }
+    }
+
     fn top_host_frame(&mut self) -> Option<&mut HostFrame> {
         match self.thread.frames.last_mut().map(|f| &mut f.kind) {
             Some(FrameKind::Host(f)) => Some(f),
@@ -523,7 +559,7 @@ impl Lua {
             } => {
                 let func = self.thread.top.saturating_sub(args + 1);
                 if let Some(frame) = self.top_host_frame() {
-                    frame.continuation = Some(then);
+                    frame.continuation = Some(Cont::Once(then));
                     let base = frame.base;
                     frame.protect = match protect {
                         ProtectedBy::Nothing => None,
@@ -548,6 +584,11 @@ impl Lua {
                     false,
                 )
             }
+            Action::CallBound { args, results } => {
+                let func = self.thread.top.saturating_sub(args + 1);
+                let then = Then::Results { wanted: results };
+                self.call_frame(func, func, then, true, true, false)
+            }
             Action::Yield { values, then } => self.do_yield(values, then),
             Action::Resume { thread, args, then } => self.do_resume(thread, args, then),
             Action::Close { thread, then } => self.do_close(thread, then),
@@ -564,7 +605,7 @@ impl Lua {
             return Err(self.error(message));
         }
         if let Some(frame) = self.top_host_frame() {
-            frame.continuation = then;
+            frame.continuation = then.map(Cont::Once);
         }
         let from = self.thread.top.saturating_sub(values);
         let yielded = self.thread.stack[from..self.thread.top].to_vec();
@@ -589,7 +630,7 @@ impl Lua {
         match continuation {
             Some(k) => {
                 self.headroom();
-                k(self, status).map(Step::Act)
+                k.run(self, status).map(Step::Act)
             }
             None => Ok(Step::Act(Action::Return(values.len()))),
         }
@@ -617,7 +658,7 @@ impl Lua {
         let values = self.thread.stack[from..self.thread.top].to_vec();
         self.thread.top = from;
         if let Some(frame) = self.top_host_frame() {
-            frame.continuation = Some(then);
+            frame.continuation = Some(Cont::Once(then));
         }
         let resumer = self.thread_ref;
         self.pinned.extend_from_slice(&values);
@@ -629,7 +670,7 @@ impl Lua {
 
     fn do_close(&mut self, thread: ThreadRef, then: super::Continuation) -> Stepped {
         if let Some(frame) = self.top_host_frame() {
-            frame.continuation = Some(then);
+            frame.continuation = Some(Cont::Once(then));
         }
         let resumer = self.thread_ref;
         let depth = self.thread.c_depth + 1;
@@ -715,7 +756,7 @@ impl Lua {
         match continuation {
             Some(k) => {
                 self.headroom();
-                k(self, CallStatus::Error(kind)).map(Step::Act)
+                k.run(self, CallStatus::Error(kind)).map(Step::Act)
             }
             None => Ok(Step::Act(Action::Return(1))),
         }
@@ -855,7 +896,7 @@ impl Lua {
                         Some(k) => {
                             f.protect = None;
                             self.headroom();
-                            k(self, CallStatus::Ok(count)).map(Step::Act)
+                            k.run(self, CallStatus::Ok(count)).map(Step::Act)
                         }
                         None => Ok(Step::Act(Action::Return(count))),
                     },
@@ -887,7 +928,7 @@ impl Lua {
                     Some(FrameKind::Host(f)) => match f.continuation.take() {
                         Some(k) => {
                             self.headroom();
-                            k(self, CallStatus::Ok(0)).map(Step::Act)
+                            k.run(self, CallStatus::Ok(0)).map(Step::Act)
                         }
                         None => Ok(Step::Act(Action::Return(0))),
                     },
