@@ -1,5 +1,5 @@
 title = "Fetches, converters, header rules and regular expressions: the cost that is left"
-status = "ready"
+status = "active"
 priority = 9
 depends_on = ["rules-cost"]
 touches = ["crates/hap-sample/", "crates/hap-http/", "crates/hap-proxy/src/http_rules/"]
