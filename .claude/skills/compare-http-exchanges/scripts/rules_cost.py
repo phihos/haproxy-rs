@@ -59,6 +59,11 @@ its sort (see below), so compare a line with `plain`. Times of one build differ 
     c-ip                 9.7   18.6   18.8   1.94
     c-math              12.1   21.0   20.6   1.70
     lp-format           71.7   94.1  104.5   1.46
+
+After item samples-speed (instructions a request above `plain`, `--prof`, `--profile quick` builds; the reference
+last): f-headers 68k, 51k, 49k; f-cookies 103k, 76k, 71k; c-string 89k, 59k, 63k; captures 24k, 16k, 14k; v-chain
+223k, 169k, 176k; c-ip 42k, 35k, 35k; c-regsub 251k, 152k, 154k; replace-header 112k, 103k, 91k; m-beg-100000 7.3k
+against 4.3k (the hash of the standard library). Times of one build differ by a third on a loaded machine.
 """
 import argparse, base64, glob, hashlib, hmac, json, os, re, socket, statistics, subprocess, sys, tempfile, time
 
