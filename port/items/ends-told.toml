@@ -18,4 +18,6 @@ Left by server-ends-last, what the termination state shows first. Scripts of ter
 Seen by task-runs, on main too: `ends.py` of term-events, http mode, `get-shutw /g`: C prints `{f2f1,m2m1,e2e1,s2s1S1,,,}`, ours ends with `E1,M1,F1`.
 From many-headers: (a) the statistics page as the answer to a request with `option httpclose` (timeline.py "stats [option httpclose] GET 1.1 cl CLOSE", seed 9052 of sample_runtime.py): the first chunk is 0x3B44 bytes from C and 0x3B1C from ours, on every run; what does C count which ours does not?
 (b) A response with a status below 100: ours marks the end of the message, C's `h1_postparse_res_hdrs` asks for `code >= 200 || code == 101`. Find what a client, the log and the server's connection see in both, and do as C does.
+From log-then-release (`close_order.py` of compare-logs shows both): (c) a client which shuts its side: C closes its connection before the line of the log, ours behind it. (d) On a server which has already closed, and on some error paths (closed at once, end of file, retries after 503), ours calls `shutdown(SHUT_WR)` or sets linger where C does
+not (stream/transfer/server_side.rs, `Server::close`). (e) An HTTP/2 client gets the response before the line is written in C, behind it in ours: the line says the same, but a command sent upon the response meets another order.
 """
