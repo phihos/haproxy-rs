@@ -96,7 +96,8 @@ writes which the loop waited for although the socket took them at once, and one 
   moved whole), by load and store; no simulated cache shows these. `waits` counts those which lie apart, since the
   pieces of one copy wait together: price that figure, not the loads. A dependent wait is some 15 cycles (measured
   here; a line from the second level cache some 20), so fifty of them are a quarter of a microsecond at most. A kept
-  request, December 2026: ours 238 loads in 73 waits, C 27 loads.
+  request, December 2026: ours 238 loads in 73 waits, C 27 in 20. `footprint.py data` gave ours 701 data lines a
+  request (509 written), C 374 (199): ours lie in a few large futures, the request's box and the forward, not in one field.
 - Source lines and types want names in the binary: `CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_PROFILE_RELEASE_STRIP=none`
   gives lines (15 minutes), but no types; a dump of `icount.py` with `VALGRIND=--dump-instr=yes SIM=yes` then has the
   data misses by line (positions are `instr line`).
