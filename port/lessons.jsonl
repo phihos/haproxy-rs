@@ -318,3 +318,4 @@
 {"item": "log-then-release", "refusals": {}, "lesson": "Trace the system calls of one request in both when a test fails now and then: the order showed in one look what 450 runs only hinted at."}
 {"item": "external-checks-fork", "refusals": {}, "lesson": "Time the ways to make a process in a small program first: fork costs page faults of every thread afterwards, which the caller's own time does not show."}
 {"item": "resolvers-start", "refusals": {}, "lesson": "Look at both sockets' drop counters (drops.py) before looking for lost messages in the code: the answers were lost in the proxy's own full socket."}
+{"item": "zero-timeouts", "refusals": {}, "lesson": "Measure what waits behind a pause (maxconn 1 and a peer which stays) before calling it harmless: four of five closes held a place for a millisecond."}
