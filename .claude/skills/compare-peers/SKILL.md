@@ -21,6 +21,7 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 | `load.py` | Many connections counting requests in a shared table: both nodes must hold the exact number of every key. |
 | `hours.py` | Two nodes written all the time for `--minutes`, one restarted, strangers coming and going: VmRSS and entries, C and ours at once. |
 | `speed.py` | Time a newcomer takes to learn a table, per pairing (release builds; prints the load). |
+| `resync.py` | What a teacher sends a newcomer while entries expire, and what each holds over time (release builds). |
 
 ## Cost
 
@@ -65,6 +66,13 @@ comparisons, both a matter for any task which talks over a `Transport`:
 
 ## Facts which cost time
 
+- A lesson is followed by all of the table once more: the acknowledgements which come while it is taught count for
+  nothing, so the confirm sets the teacher back to what was acknowledged before the request, and it sends from there as
+  plain updates, which give each entry a whole `expire` again. The newcomer keeps what that second round reaches before
+  it expires on the teacher. So what a newcomer of an expiring table holds goes by the speed of the two, not by a rule:
+  with a million entries of 20 s the reference keeps all when asked at 19 s (`resync.py`), and 632,000 when asked at
+  21 s. Compare the time of the lesson and of the confirm before looking for a fault in what is kept. 190,000 entries
+  are learnt at the same speed by both.
 - An accepted session which ends for an error of its own is released only when its peer is next heard from or its
   applet woken (the heartbeat, 3 s); one the process connected is released at once. A session which has been made and
   not yet run (`CONNECT`) is left alone by `peer_session_forceshutdown()` and goes on beside its successor.

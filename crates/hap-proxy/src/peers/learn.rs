@@ -577,3 +577,25 @@ pub(super) fn table_message(
         _ => Ok(None),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_lesson_taught_and_was_not_acknowledged_before_it_is_sent_again() {
+        let mut peer = Peer::new(1);
+        peer.tables[0].update = 7;
+        peer.tables[0].last_pushed = 1000;
+        resync_requested(&mut peer);
+        assert_eq!(peer.tables[0].last_pushed, 7);
+        // The lesson goes to the end, and the acknowledgements of it which come
+        // meanwhile count for nothing.
+        peer.tables[0].last_pushed = 1000;
+        assert!(acknowledgement(&mut peer, &[1, 0, 0, 3, 232]).is_ok());
+        lesson_confirmed(&mut peer);
+        // What changed up to 1000 is told once more, without the time it has
+        // left, so that it lives its whole `expire` again.
+        assert_eq!((peer.tables[0].update, peer.tables[0].last_pushed), (7, 7));
+    }
+}
