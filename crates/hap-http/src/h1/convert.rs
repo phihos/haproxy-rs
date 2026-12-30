@@ -117,24 +117,18 @@ fn is_empty_body(ctx: &Context) -> bool {
 }
 
 /// Moves the fields of a parsed head, which goes with this, into the message.
-fn add_headers(out: &mut Message, fields: &mut [super::head::RawField]) -> Result<(), Refused> {
+fn add_headers(out: &mut Message, fields: &mut Vec<Field>) -> Result<(), Refused> {
     // Room for the headers, what ends them and the few which rules and the body
     // add: the table is not moved again and again as they come.
     // Where the first four hold them there is nothing to move.
     if fields.len() > 2 {
         out.expect_blocks(fields.len() + 4);
     }
-    for f in fields {
-        let mut name = std::mem::take(&mut f.name);
-        name.make_ascii_lowercase();
-        let value = std::mem::take(&mut f.value);
-        let field = Field { name, value };
-        out.push(Block::Header(field)).map_err(|_| Refused(400))?;
-    }
+    out.push_headers(fields).map_err(|_| Refused(400))?;
     out.push(Block::EndOfHeaders).map_err(|_| Refused(400))
 }
 
-fn is_name(field: &super::head::RawField, name: &str) -> bool {
+fn is_name(field: &Field, name: &str) -> bool {
     field.name.eq_ignore_ascii_case(name.as_bytes())
 }
 

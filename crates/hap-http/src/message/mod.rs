@@ -302,6 +302,27 @@ impl Message {
         self.store.append(block).map(drop)
     }
 
+    /// [`Message::push`] of a header for each of `fields`, which are taken: up
+    /// to the first one there is no room for.
+    pub(crate) fn push_headers(&mut self, fields: &mut Vec<Field>) -> Result<(), Full> {
+        let mut total = 0;
+        let mut within = true;
+        for f in fields.iter() {
+            within &= f.name.len() <= MAX_NAME_LEN && f.value.len() <= MAX_VALUE_LEN;
+            total += f.name.len() + f.value.len();
+        }
+        // Where all of them go behind one another, they are not asked one by one.
+        if within && self.store.has_tailroom(fields.len(), total) {
+            self.store
+                .append_behind(fields.drain(..).map(Block::Header), total);
+            return Ok(());
+        }
+        for field in fields.drain(..) {
+            self.push(Block::Header(field))?;
+        }
+        Ok(())
+    }
+
     /// Appends as much of `data` as fits, merging with a data block at the end.
     /// Returns the number of bytes taken.
     pub fn push_data(&mut self, data: &[u8], tunnel: bool) -> usize {

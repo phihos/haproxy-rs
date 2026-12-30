@@ -2,7 +2,7 @@
 //! C: h1_htx.c: h1_parse_msg_tlrs; http_htx.c: http_trailers_to_htx
 
 use super::convert::headers_size;
-use super::head::{Head, RawField};
+use super::head::Head;
 use super::options::Hardening;
 use super::scan::{Context, Cursor, Scanned, scan};
 use super::state::{MsgFlags, State};
@@ -85,7 +85,7 @@ pub(super) fn parse(
     }
 }
 
-fn add(ctx: &mut Context, fields: &[RawField], out: &mut Message) -> Option<()> {
+fn add(ctx: &mut Context, fields: &[Field], out: &mut Message) -> Option<()> {
     // fields that change framing or routing
     const FORBIDDEN: [&[u8]; 8] = [
         b"host",
@@ -133,7 +133,7 @@ fn add(ctx: &mut Context, fields: &[RawField], out: &mut Message) -> Option<()> 
             continue;
         }
         out.push(Block::Trailer(Field {
-            name: Text::lowercased(name),
+            name: name.clone(),
             value: trim_lws(&field.value).into(),
         }))
         .ok()?;

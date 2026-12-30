@@ -22,6 +22,18 @@ pub fn is_token(c: u8) -> bool {
     TOKEN[usize::from(c)]
 }
 
+/// Token bytes but `_`, which header names are asked about.
+const PLAIN_NAME: [bool; 256] = {
+    let mut table = TOKEN;
+    table[b'_' as usize] = false;
+    table
+};
+
+#[inline]
+pub(crate) fn is_plain_name_char(c: u8) -> bool {
+    PLAIN_NAME[usize::from(c)]
+}
+
 /// Space or horizontal tab.
 pub fn is_spht(c: u8) -> bool {
     c == b' ' || c == b'\t'

@@ -8,24 +8,19 @@ use super::scan::{Context, Invalid, StartLine};
 use super::state::{MsgFlags, State};
 use crate::chars::{is_lws, is_token, trim_lws};
 use crate::header::{LengthCheck, parse_content_length};
-use crate::message::Text;
+use crate::message::{Field, Text};
 use crate::method::Method;
 use crate::uri::{self, Form};
 use std::ops::Range;
 
-/// A header as received, after cleaning. `at` is where its value starts.
-#[derive(Debug, Clone)]
-pub(super) struct RawField {
-    pub name: Text,
-    pub value: Text,
-    pub at: usize,
-}
-
 #[derive(Debug, Clone, Default)]
 pub(super) struct Head {
     pub line: StartLine,
-    pub fields: Vec<RawField>,
+    /// The headers as they go into the message: cleaned, names in lower case.
+    pub fields: Vec<Field>,
+    /// Which of them is `Host`, and where its value starts.
     host: Option<usize>,
+    host_at: usize,
 }
 
 impl Head {
@@ -136,6 +131,7 @@ impl Head {
             match self.host {
                 None => {
                     self.host = Some(self.fields.len());
+                    self.host_at = value.start;
                     if uri::authority_has_forbidden_char(v) {
                         return Err(bad_value(value.start));
                     }
@@ -152,10 +148,9 @@ impl Head {
         }
 
         self.expect_fields();
-        self.fields.push(RawField {
-            name: Text::from(&buf[name]),
-            value: Text::from(&buf[value.clone()]),
-            at: value.start,
+        self.fields.push(Field {
+            name: Text::lowercased(&buf[name]),
+            value: Text::from(&buf[value]),
         });
         Ok(())
     }
@@ -165,7 +160,7 @@ impl Head {
     fn expect_fields(&mut self) {
         const AT_HAND: usize = 1024;
         if self.fields.capacity() == 0 {
-            self.fields.reserve_exact(AT_HAND / size_of::<RawField>());
+            self.fields.reserve_exact(AT_HAND / size_of::<Field>());
         }
     }
 
@@ -306,7 +301,7 @@ impl Head {
                 }
                 if let Some(fault) = fault {
                     let position = match (fault, self.host) {
-                        (ConnectFault::Host, Some(i)) => self.fields[i].at,
+                        (ConnectFault::Host, Some(_)) => self.host_at,
                         _ => at,
                     };
                     tolerate(ctx, Violations::CONNECT_AUTHORITY, position)?;
@@ -329,7 +324,7 @@ impl Head {
                     if !authority.eq_ignore_ascii_case(&host.value)
                         && !same_host_but_default_port(scheme, authority, &host.value)
                     {
-                        tolerate(ctx, Violations::AUTHORITY_HOST_MISMATCH, host.at)?;
+                        tolerate(ctx, Violations::AUTHORITY_HOST_MISMATCH, self.host_at)?;
                         valid = false;
                     }
                 }
@@ -351,10 +346,9 @@ impl Head {
             };
             self.host = Some(self.fields.len());
             self.expect_fields();
-            self.fields.push(RawField {
+            self.fields.push(Field {
                 name: Text::from(b"host"),
                 value: Text::from(value),
-                at,
             });
         }
         Ok(())

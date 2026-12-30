@@ -113,11 +113,7 @@ pub fn parse_raw_response(
     }))
     .map_err(no_room)?;
     for field in head.fields {
-        msg.push(Block::Header(Field {
-            name: Text::lowercased(&field.name),
-            value: field.value,
-        }))
-        .map_err(no_room)?;
+        msg.push(Block::Header(field)).map_err(no_room)?;
     }
     msg.push(Block::EndOfHeaders).map_err(no_room)?;
 

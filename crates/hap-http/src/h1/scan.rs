@@ -10,7 +10,7 @@
 use super::head::Head;
 use super::options::{Hardening, Options, Violations};
 use super::state::{MsgFlags, State};
-use crate::chars::{is_crlf, is_lws, is_spht, is_token, is_version_char};
+use crate::chars::{is_crlf, is_lws, is_plain_name_char, is_spht, is_token, is_version_char};
 use std::ops::Range;
 
 /// Where to resume.
@@ -125,6 +125,37 @@ fn printable_run(bytes: &[u8]) -> usize {
         at += 8;
     }
     at + run(&bytes[at..], |c| c >= 0x20 && c != 0x7f)
+}
+
+/// A header line with nothing to ask about: its colon, and the start and end of
+/// its value.
+struct Line {
+    colon: usize,
+    value: Range<usize>,
+}
+
+/// The line at `start`, if it is a whole one of the plainest kind: token bytes
+/// without `_`, a colon, blanks, printable bytes, CR LF, and then a byte which
+/// does not fold it. [`scan`] takes any other line a byte at a time, and would
+/// make the same of these.
+#[inline]
+fn plain_line(buf: &[u8], start: usize) -> Option<Line> {
+    let colon = start + run(buf.get(start..)?, is_plain_name_char);
+    if colon == start || buf.get(colon) != Some(&b':') {
+        return None;
+    }
+    let mut from = colon + 1;
+    while is_spht(*buf.get(from)?) {
+        from += 1;
+    }
+    let end = from + printable_run(&buf[from..]);
+    match buf.get(end..end + 3)? {
+        &[b'\r', b'\n', next] if end > from && !is_spht(next) => Some(Line {
+            colon,
+            value: from..end,
+        }),
+        _ => None,
+    }
 }
 
 /// Scans `buf` from `cursor`. `head` is `None` in the syntax-only pass. A folded
@@ -421,6 +452,31 @@ pub(super) fn scan(
                 };
             }
             State::HdrName => {
+                if p == sol {
+                    let mut taken = false;
+                    while let Some(line) = plain_line(buf, p) {
+                        let next = line.value.end + 2;
+                        if let Some(head) = head.as_deref_mut() {
+                            head.field(ctx, buf, p..line.colon, line.value, next)?;
+                        }
+                        (p, sol, taken) = (next, next, true);
+                    }
+                    if taken {
+                        state = match buf[p] {
+                            b'\r' => {
+                                p += 1;
+                                State::LastLf
+                            }
+                            b'\n' => State::LastLf,
+                            _ => State::HdrName,
+                        };
+                        // A line which is not plain goes on below.
+                        if state != State::HdrName || p >= buf.len() {
+                            continue;
+                        }
+                    }
+                }
+                let c = buf[p];
                 if is_token(c) {
                     let check = if trailers {
                         Hardening::REJ_USCORE_TLR_NAM

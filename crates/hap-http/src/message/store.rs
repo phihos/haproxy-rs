@@ -160,6 +160,34 @@ impl Store {
         Ok(self.slots.len() - 1)
     }
 
+    /// Whether [`Store::append`] of `count` blocks with `total` bytes of
+    /// payload, none of them empty, would put each behind the one before it
+    /// without moving any: the last is the one with the least room.
+    pub fn has_tailroom(&self, count: usize, total: usize) -> bool {
+        let used = self.slots.len() + count;
+        count > 0
+            && !self.slots.is_empty()
+            && self.head_addr == 0
+            && self.data as usize + total + used * OVERHEAD as usize <= self.size as usize
+            && i64::from(self.tail_addr) + total as i64 <= self.table_addr(used - 1)
+    }
+
+    /// Appends the blocks, of `total` bytes of payload, for which
+    /// [`Store::has_tailroom`] holds.
+    pub fn append_behind(&mut self, blocks: impl ExactSizeIterator<Item = Block>, total: usize) {
+        let mut addr = self.tail_addr;
+        self.slots.extend(blocks.map(|block| {
+            let at = addr;
+            addr += to_u32(block.payload_len());
+            Slot {
+                block: Some(block),
+                addr: at,
+            }
+        }));
+        self.tail_addr = addr;
+        self.data += to_u32(total);
+    }
+
     /// Picks the payload address of a block of `len` bytes that there is room
     /// for. C: htx_reserve_nxblk
     fn reserve(&mut self, len: u32) -> u32 {
