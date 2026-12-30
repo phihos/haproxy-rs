@@ -1136,7 +1136,7 @@ four, for the reference against itself too. A factor in the tail is a finding on
 `scripts/large_other.py certs|table|cache|frontends|reload|stats REF OURS` measures the other large sizes, one at a time.
 `scripts/stall.py servers|table|sessions|maps|expiry REF OURS` gives the longest wait of a client of a one thread
 proxy while each long command runs (large_other.py's probe opens a connection a request and reads in the same
-process, which once showed 36 ms where there were 5). Callgrind of a command: ours changes its root as root, so put
+process, so its figure holds the reader's own pauses too). Callgrind of a command: ours changes its root as root, so put
 `chroot /` in `global`, and dump with `callgrind_control -d <pid>` while it runs; the file written at exit is empty.
 To account for memory: dhat of a quick build with `CARGO_PROFILE_QUICK_DEBUG=line-tables-only` (global `chroot /`, end it
 with SIGTERM), 2000 servers or backends and not 5000 (20 s), summed by the hap frames of each allocation; take apart
