@@ -1,5 +1,5 @@
 title = "Filters: the held response is topped up at each wake, scripts which hold a request open, a chunk two bytes longer"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["send-together", "filtered-bodies-last"]
 touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs"]
