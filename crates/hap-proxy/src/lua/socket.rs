@@ -250,8 +250,14 @@ async fn attempt(
         SocketAddr::V4(to) => Address::V4(*to.ip()),
         SocketAddr::V6(to) => Address::V6(*to.ip()),
     };
+    // The stream's server connection, with the buffers every one of them gets (`tune.sndbuf.server`, ...).
+    let tune = &shared.global.tune;
+    let size = |value: u32| (value != 0).then_some(value as i32);
     let options = ConnectOptions {
         max_fd: shared.max_fd,
+        sndbuf: size(tune.server_sndbuf),
+        rcvbuf: size(tune.server_rcvbuf),
+        notsent_lowat: size(tune.server_notsent_lowat),
         ..ConnectOptions::default()
     };
     let connecting = hap_net::connect(&address, to.port(), &options).map_err(|e| {

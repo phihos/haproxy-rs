@@ -2,6 +2,7 @@
 //!
 //! The class objects hold what C keeps of the response until it is started; the bytes go through [`Applet`].
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hap_http::h1::{MsgFlags, parse_transfer_encoding};
@@ -363,8 +364,9 @@ fn tcp_try_receive(lua: &mut Lua, data: &Shared) -> Outcome {
     tcp_read(data.clone(), None, Some(Instant::now()), Vec::new())
 }
 
-/// Writes the rest of `bytes` from `sent` on, and gives their number.
-fn send_step(data: Shared, bytes: Vec<u8>, mut sent: usize) -> Outcome {
+/// Writes the rest of `bytes` from `sent` on, and gives their number. `bytes` is shared with the string of the
+/// script, which waits as long as there is no room for it (`hlua_applet_tcp_send_yield`).
+fn send_step(data: Shared, bytes: Arc<[u8]>, mut sent: usize) -> Outcome {
     on_applet(move |lua, applet| {
         sent += applet.write(&bytes[sent..]);
         if sent >= bytes.len() {
@@ -379,7 +381,7 @@ fn send_step(data: Shared, bytes: Vec<u8>, mut sent: usize) -> Outcome {
 fn tcp_send(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 2, "send")?;
     check(lua, data, false)?;
-    let bytes = lua.check_string(2)?;
+    let bytes = lua.check_bytes(2)?;
     send_step(data.clone(), bytes, 0)
 }
 
@@ -392,7 +394,7 @@ fn http_send(lua: &mut Lua, data: &Shared) -> Outcome {
                 "Lua: 'send' you must call start_response() before sending data.",
             ));
         }
-        let bytes = lua.check_string(2)?;
+        let bytes = lua.check_bytes(2)?;
         send_step(data, bytes, 0)
     })
 }

@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::ThreadId;
@@ -555,17 +556,25 @@ fn receive(lua: &mut Lua, data: &Shared) -> Outcome {
     received(lua, data.clone(), socket, wanted)
 }
 
-fn sent(lua: &mut Lua, data: Shared, socket: Arc<Socket>, bytes: Vec<u8>, at: usize) -> Outcome {
-    let (at, done) = {
+/// Puts `bytes[at..end]` into the buffer of the socket, waiting for room, and gives how much the call wrote.
+fn sent(
+    lua: &mut Lua,
+    data: Shared,
+    socket: Arc<Socket>,
+    bytes: Arc<[u8]>,
+    part: Range<usize>,
+    mut at: usize,
+) -> Outcome {
+    let done = {
         let mut state = socket.lock();
         if state.closed || state.phase != Phase::Connected || state.output_over {
-            (at, Some(-1))
+            Some(-1)
         } else {
             let room = state.room.saturating_sub(state.output.len());
-            let taken = room.min(bytes.len() - at);
+            let taken = room.min(part.end - at);
             state.output.extend(&bytes[at..at + taken]);
-            let at = at + taken;
-            (at, (at == bytes.len()).then_some(at as i64))
+            at += taken;
+            (at == part.end).then_some((at - part.start) as i64)
         }
     };
     socket.wake_io();
@@ -574,7 +583,7 @@ fn sent(lua: &mut Lua, data: Shared, socket: Arc<Socket>, bytes: Vec<u8>, at: us
         None => {
             let (again, held) = (data.clone(), socket.clone());
             wait(lua, &data, &socket, move |lua| {
-                sent(lua, again, held, bytes, at)
+                sent(lua, again, held, bytes, part, at)
             })
         }
     }
@@ -585,7 +594,7 @@ fn send(lua: &mut Lua, data: &Shared) -> Outcome {
     if !(2..=4).contains(&count) {
         return Err(lua.error_from_host("'send' needs between 2 and 4 arguments"));
     }
-    let mut bytes = lua.check_string(2)?.to_vec();
+    let mut bytes = lua.check_bytes(2)?;
     let length = bytes.len() as i64;
     let bound = |lua: &mut Lua, index: usize| -> Result<i64, LuaError> {
         let mut at = i64::from(lua.check_integer(index)? as i32);
@@ -612,14 +621,17 @@ fn send(lua: &mut Lua, data: &Shared) -> Outcome {
         return returns(lua, Value::Int(0));
     }
     // The place after the end holds the byte which ends every string.
-    bytes.push(0);
-    let bytes = bytes[first as usize - 1..last as usize].to_vec();
+    if last > length {
+        bytes = [&bytes[..], &[0]].concat().into();
+    }
+    let part = first as usize - 1..last as usize;
     let socket = own(lua)?;
     if lock(data).running.is_none() {
         let message = "The 'write' function is only allowed in 'frontend', 'backend' or 'task'";
         return Err(lua.error_from_host(message));
     }
-    sent(lua, data.clone(), socket, bytes, 0)
+    let at = part.start;
+    sent(lua, data.clone(), socket, bytes, part, at)
 }
 
 fn close(lua: &mut Lua, data: &Shared) -> Outcome {

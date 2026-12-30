@@ -1,6 +1,8 @@
 //! The Channel class of `txn.req` and `txn.res` (`hlua_channel_*`): the bytes of a TCP stream which have come
 //! and have not been sent on.
 
+use std::sync::Arc;
+
 use super::core::{Method, Outcome, check_args};
 use super::txn::{check_stream, on_txn};
 use super::{ChannelEdit, ChannelState, Shared, Txn, lock};
@@ -329,7 +331,7 @@ fn remove(lua: &mut Lua, data: &Shared) -> Outcome {
 }
 
 /// `hlua_channel_send_yield`: `sent` bytes of `text` are out already.
-fn send_from(data: Shared, chn: Chn, text: Vec<u8>, sent: usize) -> Outcome {
+fn send_from(data: Shared, chn: Chn, text: Arc<[u8]>, sent: usize) -> Outcome {
     on_txn(move |lua, txn| {
         let state = txn.channel(chn.response, chn.own);
         if state.output_closed {
@@ -361,7 +363,7 @@ fn send(lua: &mut Lua, data: &Shared) -> Outcome {
     check_args(lua, 2, "send")?;
     let chn = check(lua, data)?;
     let data = data.clone();
-    let text = lua.check_string(2);
+    let text = lua.check_bytes(2);
     on_txn(move |lua, txn| {
         refuse(lua, txn, chn)?;
         send_from(data, chn, text?, 0)
