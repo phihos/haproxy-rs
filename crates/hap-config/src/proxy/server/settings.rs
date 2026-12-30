@@ -3,7 +3,7 @@
 
 use hap_http::h1::LiveHardening;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use bitflags::bitflags;
 use hap_core::addr::ParsedAddr;
@@ -512,6 +512,24 @@ impl ServerSettings {
             tlv.compiled = None;
         }
         copy
+    }
+
+    /// The built-in settings, one copy of them for the sections which have
+    /// no `default-server` line.
+    pub(crate) fn untouched() -> Arc<Self> {
+        static UNTOUCHED: LazyLock<Arc<ServerSettings>> = LazyLock::new(Arc::default);
+        UNTOUCHED.clone()
+    }
+
+    /// Whether [`Self::inherit`] would give the same again.
+    pub(crate) fn inherits_as_is(&self) -> bool {
+        self.guid.is_none()
+            && self.check.mux.is_none()
+            && self.idle_ping == 0
+            && self.shard == 0
+            && self.log_proto == LogProto::default()
+            && self.tlvs.iter().all(|t| t.compiled.is_none())
+            && !(self.resolve.written && self.resolve.prefer_ipv4.is_none())
     }
 
     /// What being a copy of a written line does to `resolve-prefer`.

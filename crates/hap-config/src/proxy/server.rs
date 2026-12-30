@@ -17,6 +17,7 @@ mod validate;
 pub(crate) use options::listed as listed_options;
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::Arc;
 
 pub use change::{
     NewAddress, STATIC_WEIGHTS, address_changes, address_request, max_conn_request, weight_request,
@@ -294,7 +295,7 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
     if let Some(at) = named {
         parsed.settings = line.proxy.named_defaults[at].settings.clone();
     } else if kind == Kind::Default {
-        parsed.settings = line.proxy.server_defaults.clone();
+        parsed.settings = ServerSettings::clone(&line.proxy.server_defaults);
     }
     next = from(line, kind, &mut prefix, named, next, &mut parsed)?;
 
@@ -325,7 +326,7 @@ fn parse(line: &mut Line, kind: Kind, peer: &mut PeerLine) -> Outcome {
                 Some(at) => line.proxy.named_defaults[at].settings = parsed.settings,
                 None => {
                     line.proxy.unnamed_defaults = true;
-                    line.proxy.server_defaults = parsed.settings;
+                    line.proxy.server_defaults = Arc::new(parsed.settings);
                 }
             }
             outcome
@@ -709,7 +710,7 @@ fn from(
 }
 
 fn unnamed_of(proxy: &Proxy) -> Option<&ServerSettings> {
-    proxy.unnamed_defaults.then_some(&proxy.server_defaults)
+    proxy.unnamed_defaults.then_some(&*proxy.server_defaults)
 }
 
 /// Whether `name` is the backend being read.

@@ -244,8 +244,9 @@ pub struct Proxy {
 
     pub binds: Vec<BindLine>,
     pub servers: Slots<Server>,
-    /// `default-server`
-    pub server_defaults: ServerSettings,
+    /// `default-server`. Shared between the sections which have the same, most
+    /// of which have none: it is some 1300 bytes.
+    pub server_defaults: Arc<ServerSettings>,
     /// `default-server name`
     named_defaults: Vec<server::NamedDefaults>,
     /// Finds a server of the section by its name.
@@ -371,7 +372,7 @@ impl Proxy {
     pub(crate) fn purge_default_servers(&mut self) {
         self.unnamed_defaults = false;
         self.named_defaults.clear();
-        self.server_defaults = ServerSettings::default();
+        self.server_defaults = ServerSettings::untouched();
     }
 
     /// What a line of `add server` may look at of its backend: its settings,
@@ -417,7 +418,7 @@ impl Proxy {
             timeouts: Timeouts::default(),
             binds: Vec::new(),
             servers: Slots::new(),
-            server_defaults: ServerSettings::default(),
+            server_defaults: ServerSettings::untouched(),
             guid: None,
             named_defaults: Vec::new(),
             server_names: Default::default(),
@@ -484,7 +485,11 @@ impl Proxy {
         self.explicit_mode = from.explicit_mode;
         self.mode = from.mode;
         self.haterm = from.haterm;
-        self.server_defaults = from.server_defaults.inherit();
+        self.server_defaults = if from.server_defaults.inherits_as_is() {
+            from.server_defaults.clone()
+        } else {
+            Arc::new(from.server_defaults.inherit())
+        };
         self.unnamed_defaults |= from.unnamed_defaults;
         self.options.inherit(&from.options, self.caps);
         self.checks
@@ -620,7 +625,7 @@ impl Proxies {
             let proxy = &mut current.proxy;
             if !proxy.caps.contains(Caps::DEF) && !proxy.server_defaults.modified {
                 proxy.unnamed_defaults = false;
-                proxy.server_defaults = ServerSettings::default();
+                proxy.server_defaults = ServerSettings::untouched();
             }
         }
         self.put_away();
