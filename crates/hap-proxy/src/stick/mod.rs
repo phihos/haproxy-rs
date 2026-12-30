@@ -180,8 +180,14 @@ async fn expire(table: Arc<Table>, clock: Clock) {
     table.when_sooner(move || notify.notify_one());
     loop {
         let at = now(clock);
-        let Some(next) = table.expire(at) else {
+        let Some(mut run) = table.expiry(at) else {
             return;
+        };
+        let next = loop {
+            if let Some(next) = run.step() {
+                break next;
+            }
+            yield_now().await;
         };
         if tick::is_before(at, next) {
             tokio::select! {

@@ -408,22 +408,30 @@ impl Table {
     /// from now, so that entries made meanwhile need no wake-up. `None` for a
     /// table without `expire`.
     pub fn expire(&self, now: u32) -> Option<u32> {
+        let mut run = self.expiry(now)?;
+        loop {
+            if let Some(next) = run.step() {
+                return Some(next);
+            }
+        }
+    }
+
+    /// [`Table::expire`] a few buckets at a time, so that the caller can give
+    /// others their turn between.
+    pub fn expiry(&self, now: u32) -> Option<Expiry<'_>> {
         let lifetime = self.settings.expire;
         if lifetime == 0 {
             return None;
         }
-        let mut next = tick::add(now, lifetime);
+        let next = tick::add(now, lifetime);
         // What is made while the buckets are gone through is told of too.
         self.planned.store(next, Ordering::Release);
-        for bucket in &self.buckets {
-            if let Some(at) = self.expire_bucket(bucket.write(), now)
-                && tick::is_before(at, next)
-            {
-                next = at;
-            }
-        }
-        self.planned.store(next, Ordering::Release);
-        Some(next)
+        Some(Expiry {
+            table: self,
+            now,
+            at: 0,
+            next,
+        })
     }
 
     /// Returns when the bucket's oldest entry is due.
@@ -560,6 +568,40 @@ impl Table {
             }
         }
         None
+    }
+}
+
+/// How many buckets one [`Expiry::step`] goes through: at most some 800
+/// entries, about a millisecond.
+const EXPIRY_STEP: usize = 8;
+
+/// A pass of [`Table::expire`] over the buckets.
+#[derive(Debug)]
+pub struct Expiry<'a> {
+    table: &'a Table,
+    now: u32,
+    at: usize,
+    next: u32,
+}
+
+impl Expiry<'_> {
+    /// Goes through the next buckets; once all are done, what
+    /// [`Table::expire`] returns.
+    pub fn step(&mut self) -> Option<u32> {
+        let table = self.table;
+        let end = (self.at + EXPIRY_STEP).min(BUCKETS);
+        for bucket in &table.buckets[self.at..end] {
+            if let Some(at) = table.expire_bucket(bucket.write(), self.now)
+                && tick::is_before(at, self.next)
+            {
+                self.next = at;
+            }
+        }
+        self.at = end;
+        (end == BUCKETS).then(|| {
+            table.planned.store(self.next, Ordering::Release);
+            self.next
+        })
     }
 }
 

@@ -45,15 +45,11 @@ if sys.argv[1] == "probe":
     sys.exit()
 
 resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
-try:
-    resource.setrlimit(resource.RLIMIT_NOFILE, (40000, 40000))  # C wants two descriptors a connection of `maxconn`
-except (OSError, ValueError):
-    sys.exit("raise `ulimit -n` to 40000")
 kind, binaries = sys.argv[1], sys.argv[2:]
 folder = tempfile.mkdtemp(prefix="stall-")
 BASE = f"""global
  nbthread 1
- maxconn 12000
+ maxconn 9700
  stats socket {folder}/sock level admin
  stats timeout 300s
  tune.idle-pool.shared off
@@ -233,7 +229,7 @@ def expiry(binary, count=1_000_000):
     return proxy
 
 
-def sessions(binary, count=10000):
+def sessions(binary, count=9500):  # what a limit of 20000 descriptors lets C have
     config = BASE + f"""frontend held
  bind 127.0.0.1:{PORT + 1}
  mode tcp
