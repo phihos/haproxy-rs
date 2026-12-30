@@ -205,6 +205,9 @@ order, losses as `RcvbufErrors` in `/proc/net/snmp`.
   counted as 13k instructions a request.
   Instruction cache misses: `VALGRIND_OPTS=--cache-sim=yes KEEP=P qcg.py BIN`, then `runtime/events.py P 2000`. A
   `proxy` run beside other loads answers 503 now and then: run it again.
+- `TOP=40 qcg.py` for the reference too (its symbols are there): the functions beside ours say which difference is the
+  library's (AES-GCM costs both about the same) and which ours. `COPY=heap FRAMES=12` gives allocations per request by
+  who asked; the default three frames name only the allocator.
 - `runtime/memory.py BIN... [N]` (`KIND=idle|stream`): resident memory of an idle connection, of one with a request which
   is never answered.
 - `speed.py listener BIN 8 3000` with `CLOSE=1` is a resumed handshake a request, with `SRV=no-ssl-reuse` too a full one.

@@ -8,7 +8,8 @@
     UP=bytes                   a request body of that size
     KEEP=prefix                keeps the two dumps (prefix.low, prefix.high), for `qcg.py --again prefix N`
     TOP=n                      also the n functions with the most instructions of their own
-    COPY=1                     instead: what is copied, calls and bytes per request by who asked (DHAT, --mode=copy)
+    COPY=1                     instead: what is copied, calls and bytes per request by who asked (DHAT, --mode=copy); FRAMES=n of them;
+                               COPY=heap the same of allocations
 
 The binary is a release or `quick` build with symbols, made with VALGRIND_BUG_494162=1 (graviola panics at the first
 handshake under valgrind without it):
@@ -85,7 +86,8 @@ frontend f
             procs.append(subprocess.Popen([load, "serve", str(ORIGIN)]))
         tool = ["--tool=callgrind", f"--callgrind-out-file={out}"]
         if COPY:
-            tool = ["--tool=dhat", "--mode=copy", f"--dhat-out-file={out}", "--num-callers=12"]
+            mode = [] if COPY == "heap" else ["--mode=copy"]
+            tool = ["--tool=dhat", *mode, f"--dhat-out-file={out}", "--num-callers=12"]
         under = subprocess.Popen(["valgrind", *tool, binary, "-f",
                                   f"{W}/under.cfg", "-db"], stdout=subprocess.DEVNULL, stderr=open(W + "/vg.log", "w"))
         procs.append(under)
@@ -117,15 +119,15 @@ def copies(low, high, n):
         found = collections.defaultdict(lambda: [0, 0])
         for point in dump["pps"]:
             who = [names[f] for f in point["fs"]]
-            who = [f for f in who if not re.match(r"(memcpy|memmove|memset|__mem|bcopy)", f)]
-            key = " < ".join(re.sub(r"<[^<>]*>|::h[0-9a-f]{16}", "", f)[:90] for f in who[:3])
+            who = [f for f in who if not re.match(r"(memcpy|memmove|memset|__mem|bcopy|malloc|realloc|calloc|.*(__rdl|__rustc|alloc::raw_vec|alloc::alloc|<alloc::))", f)]
+            key = " < ".join(re.sub(r"<[^<>]*>|::h[0-9a-f]{16}", "", f)[:90] for f in who[:int(os.environ.get("FRAMES") or 3)])
             found[key][0] += point["tbk"]
             found[key][1] += point["tb"]
         return found
     a, b = parse(low), parse(high)
     rows = sorted(((v[0] - a[k][0] if k in a else v[0], v[1] - a[k][1] if k in a else v[1], k) for k, v in b.items()),
                   key=lambda r: -r[1])
-    print(f"copies per request {sum(r[0] for r in rows) / n:.1f}, bytes {sum(r[1] for r in rows) / n:.0f}")
+    print(f"{'allocations' if COPY == 'heap' else 'copies'} per request {sum(r[0] for r in rows) / n:.1f}, bytes {sum(r[1] for r in rows) / n:.0f}")
     for calls, size, who in rows[:int(os.environ.get("TOP") or 60)]:
         print(f"{calls / n:8.2f} calls {size / n:9.0f} B  {who}")
 
