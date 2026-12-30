@@ -7,7 +7,7 @@ use crate::log;
 use crate::stream::Stream;
 use crate::stream::client::{Client, Request};
 use hap_config::proxy::connections::RetryOn;
-use hap_http::message::Message;
+use hap_http::message::{LineFlags, Message};
 use hap_http::method::Method;
 use hap_sample::Direction;
 
@@ -66,11 +66,18 @@ pub(super) async fn outgoing_request<C: Client>(
     let filtered = filters
         .as_ref()
         .is_some_and(|f| f.filters_data(Direction::Request));
-    let announced = if filtered {
-        0
-    } else {
-        client.split().0.announced()
-    };
+    // Nor is it where C does not forward past its stream (`sc_ep_fwd_kip_when_committed`).
+    let upgrades = stream
+        .request
+        .request_line()
+        .is_some_and(|line| line.flags.has(LineFlags::CONN_UPG));
+    let announced =
+        if filtered || !shared.global.tune.fast_forward || upgrades && !client.split().0.complete()
+        {
+            0
+        } else {
+            client.split().0.announced()
+        };
     // Once the server is there nothing is kept free for rules any more,
     // and the application is sent what the whole buffer takes.
     if for_application {

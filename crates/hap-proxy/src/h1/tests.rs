@@ -274,3 +274,22 @@ fn what_is_held_back_at_the_server() {
     write(&mut writer, &mut exchange, &mut end).expect("written");
     assert!(!writer.holds(&exchange, Passage::Stream, false));
 }
+
+#[test]
+fn a_forwarded_chunk_is_closed_by_what_follows() {
+    let (mut writer, mut exchange) = chunked_request();
+    writer.passes(Passage::Forwarded);
+    let out = write(&mut writer, &mut exchange, &mut part("abc", false));
+    assert_eq!(out.as_deref(), Ok("3\r\nabc"));
+    writer.passes(Passage::Stream);
+    let out = write(&mut writer, &mut exchange, &mut part("de", false));
+    assert_eq!(out.as_deref(), Ok("\r\n2\r\nde\r\n"));
+    writer.passes(Passage::Forwarded);
+    let out = write(&mut writer, &mut exchange, &mut part("f", false));
+    assert_eq!(out.as_deref(), Ok("1\r\nf"));
+    writer.passes(Passage::Stream);
+    let mut end = Message::new(16_000);
+    end.set_eom();
+    let out = write(&mut writer, &mut exchange, &mut end);
+    assert_eq!(out.as_deref(), Ok("\r\n0\r\n\r\n"));
+}

@@ -140,7 +140,7 @@ pub enum Passage {
     /// Through the stream: an unfinished message waits for more of it (C: `h1_snd_buf`).
     Stream,
     /// Past the stream, from one connection to the other: as what went before
-    /// (C: `h1_done_ff`).
+    /// (C: `h1_done_ff`), and a chunk is closed only by what follows.
     Forwarded,
 }
 
@@ -215,6 +215,8 @@ pub struct Writer {
     pub more: Option<Arc<AtomicBool>>,
     /// The last part was held back (C: `H1C_F_CO_MSG_MORE`).
     held: bool,
+    /// What is being written goes past the stream ([`Passage::Forwarded`]).
+    forwarded: bool,
 }
 
 impl Writer {
@@ -246,6 +248,7 @@ impl Writer {
             trace: None,
             more: None,
             held: false,
+            forwarded: false,
         }
     }
 
@@ -262,6 +265,11 @@ impl Writer {
         self.progress == Progress::Body
             && !self.skips_payload(ex)
             && (self.chunked() || has(self.flags, MsgFlags::CLEN) && self.remaining != 0)
+    }
+
+    /// Says how what is written next goes to the server.
+    pub fn passes(&mut self, passage: Passage) {
+        self.forwarded = passage == Passage::Forwarded;
     }
 
     /// Whether what has just been written waits at the server for more, which
@@ -894,6 +902,9 @@ impl Writer {
         let mut data = data;
         while !data.is_empty() {
             if self.chunk_left == 0 {
+                if std::mem::take(&mut self.crlf_due) {
+                    out.extend_from_slice(b"\r\n");
+                }
                 self.chunk_left = data.len() as u64 + announced;
                 serialize::chunk_size(self.chunk_left, out);
             }
@@ -903,7 +914,9 @@ impl Writer {
             out.extend_from_slice(&data[..take]);
             data = &data[take..];
             self.chunk_left -= take as u64;
-            if self.chunk_left == 0 {
+            if self.chunk_left == 0 && self.forwarded {
+                self.crlf_due = true;
+            } else if self.chunk_left == 0 {
                 out.extend_from_slice(b"\r\n");
             }
         }

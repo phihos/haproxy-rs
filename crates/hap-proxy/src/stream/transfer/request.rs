@@ -14,7 +14,7 @@ use crate::stream::count::{Forwarding, Mux};
 use crate::stream::rarely::rarely;
 use crate::stream::turns;
 use crate::stream::upstream::Sink;
-use hap_http::message::{BLOCK_OVERHEAD, Message};
+use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use hap_net::SpliceHandle;
 use hap_net::Transport;
 use hap_sample::Direction;
@@ -102,6 +102,33 @@ async fn take_in(client: &mut impl Request, message: &mut Message) {
             break;
         }
     }
+}
+
+/// Takes off `message` the first `passed` bytes of its data, which were forwarded
+/// by a read which brought more. The parser has made one block of both.
+fn split_forwarded(message: &mut Message, passed: u64) -> Option<Message> {
+    let passed = usize::try_from(passed).ok().filter(|&passed| passed != 0)?;
+    let more = message.blocks().nth(1).is_some();
+    if !matches!(message.blocks().next(), Some(Block::Data(data)) if data.len() > passed || data.len() == passed && more)
+    {
+        return None;
+    }
+    let Some(Block::Data(mut data)) = message.pop_front() else {
+        return None;
+    };
+    let behind = data.split_off(passed);
+    let mut rest = Message::new(message.capacity());
+    let mut first = Message::new(message.capacity());
+    // The rooms hold them: they are empty, and no more goes in than came out.
+    let _ = first.push(Block::Data(data));
+    if !behind.is_empty() {
+        let _ = rest.push(Block::Data(behind));
+    }
+    while let Some(block) = message.pop_front() {
+        let _ = rest.push(block);
+    }
+    *message = rest;
+    Some(first)
 }
 
 /// Every how many times the filters are asked again it is looked whether the client has given the request up.
@@ -380,6 +407,7 @@ async fn forward_body(
     let mut head_waits = !out.is_empty();
     // How the last read of an HTTP/1 client went on.
     let mut passage = Passage::Stream;
+    let mut passed = 0;
     // What has come with the head of a multiplexed client goes out with it in the reference,
     // which does not hold that back.
     let mut with_head = first_chunk && !client.nothing_waits();
@@ -431,7 +459,9 @@ async fn forward_body(
             // later reads.
             let mut before_response = progress.look_due;
             let more = match filtered {
-                None if shared.global.tune.fast_forward => client.announced(),
+                None if shared.global.tune.fast_forward && !progress.upgrade_asked => {
+                    client.announced()
+                }
                 _ => 0,
             };
             // Kept over the rounds. Made when needed, as every request would hold its room.
@@ -482,19 +512,44 @@ async fn forward_body(
                             true => Passage::WithHead,
                             false => passage,
                         };
-                        let written =
-                            writer.write(exchange, body, more, shared.closes(backend), &mut out);
-                        if writer.cut || written.is_err() {
-                            progress.request_cut.set(true);
+                        // What was forwarded leaves before what the same read brought
+                        // behind it through the stream.
+                        let mut first = (part == Passage::Forwarded && !body.eom())
+                            .then(|| split_forwarded(body, std::mem::take(&mut passed)))
+                            .flatten();
+                        let mut written = Ok(());
+                        let mut part = part;
+                        loop {
+                            let behind = first.is_none();
+                            let now = first.as_mut().unwrap_or(&mut *body);
+                            // With more in the same write, the chunk is closed here.
+                            let alone = !now.eom() && now.blocks().nth(1).is_none();
+                            writer.passes(if alone { part } else { Passage::Stream });
+                            written = written.and(writer.write(
+                                exchange,
+                                now,
+                                more,
+                                shared.closes(backend),
+                                &mut out,
+                            ));
+                            if writer.cut || written.is_err() {
+                                progress.request_cut.set(true);
+                            }
+                            // Part of an unfinished request may wait for more to follow.
+                            let wait = !out.is_empty()
+                                && writer.holds(exchange, part, progress.no_delay.get());
+                            writer.cork(wait);
+                            // What could be written before a fault still goes out.
+                            let sent = forward_to(server, &out, progress, server_reads).await;
+                            writer.cork(false);
+                            sent?;
+                            if behind {
+                                break;
+                            }
+                            out.clear();
+                            first = None;
+                            part = Passage::Stream;
                         }
-                        // Part of an unfinished request may wait for more to follow.
-                        let wait = !out.is_empty()
-                            && writer.holds(exchange, part, progress.no_delay.get());
-                        writer.cork(wait);
-                        // What could be written before a fault still goes out.
-                        let sent = forward_to(server, &out, progress, server_reads).await;
-                        writer.cork(false);
-                        sent?;
                         if !*server_reads && !progress.response_done.get() {
                             progress.server_failed.set(true);
                         }
@@ -764,7 +819,8 @@ async fn forward_body(
         }
         // What was buffered already goes on as the read which brought it did.
         if read != 0 {
-            passage = match forwarding.as_ref().map_or(0, Forwarding::passed) {
+            passed = forwarding.as_ref().map_or(0, Forwarding::passed);
+            passage = match passed {
                 0 => Passage::Stream,
                 _ if progress.upgrade_asked => Passage::Stream,
                 _ => Passage::Forwarded,
@@ -964,5 +1020,23 @@ async fn give_server(
             *reads = false;
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_forwarded_is_split_from_what_came_behind_it() {
+        let data = |bytes: &[u8]| Block::Data(bytes.to_vec());
+        let mut message = Message::new(1000);
+        message.push(data(b"abcde")).expect("fits");
+        let first = split_forwarded(&mut message, 3).expect("split");
+        assert_eq!(first.blocks().collect::<Vec<_>>(), [&data(b"abc")]);
+        assert_eq!(message.blocks().collect::<Vec<_>>(), [&data(b"de")]);
+        // All of it, or none of it, is one write.
+        assert!(split_forwarded(&mut message, 2).is_none());
+        assert!(split_forwarded(&mut message, 0).is_none());
     }
 }
