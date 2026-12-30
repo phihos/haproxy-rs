@@ -28,6 +28,11 @@ the log line has no `x1` in it.
 Noise, the reference against itself: `fB`/`FB` for `f2`/`F2` (`poll()` saw the hang-up first; ours never says
 `B`), `fA` in the same way, and in `tcp` mode lines of two cases joined. Compare lines with `B` read as `2`.
 
+A change is measured against a build of `main` run on the same sets: `cases_h2b_tunnel_end.py` (35 to 47 of 102),
+`cli_ends.py` and `cases_h2srv.py` differ from the reference in rows which change from run to run, so compare which
+cases differ in several runs, not one count. All sets for three binaries take 5 minutes under
+`catch-up/side.py -j 6`; `exchange.py`/`h2backend.py` sets take `OURS=` and need no reference run of their own.
+
 Sets beside `ends.py`, each run with both binaries (their first lines say how):
 
 - `cases_named.py` (`exchange.py`), `cases_named_h2.py` (`h2backend.py`): single ends with exact order;
