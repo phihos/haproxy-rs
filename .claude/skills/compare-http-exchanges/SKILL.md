@@ -613,6 +613,10 @@ says which functions and which callers the instructions are (`sum`). What it has
   With `--profile quick` and a `CARGO_TARGET_DIR` of its own it runs beside a build (3 minutes); the sizes of the
   variants of one future come in the lines after its name, and a box is as large as the largest.
   `scripts/typesize.py SIZES 'phases::run<h1::front::Front>'` prints the tree of the largest waits below one future.
+- The session's recycled box of a request is as large as its largest chain of waits. Siblings of a `max` (the arm which
+  connects and the arm which forwards) must both shrink before it does, so look at both after each step. A generic future
+  is listed once per client type: compare the same one (`front::Front` is HTTP/1). `footprint.py data` of one binary
+  takes more than the two minutes `side.py` waits: run it alone in the background.
 - An `async fn` holds a future it takes by value twice, also where it returns it at once (`if !on { return work.await }`):
   `counting` did, and every tunnel was 8 kB the larger. Take `Pin<&mut F>` and let the caller pin.
 - A change of what a future holds can make the compiler build a neighbouring one on the stack and copy it in, kilobytes a
