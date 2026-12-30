@@ -22,6 +22,7 @@ pub enum NameMatch<'a> {
 }
 
 impl NameMatch<'_> {
+    #[inline]
     pub fn matches(&self, name: &[u8]) -> bool {
         let eq =
             |part: Option<&[u8]>, want: &[u8]| part.is_some_and(|p| p.eq_ignore_ascii_case(want));
@@ -138,10 +139,27 @@ impl Message {
                 }
             }
         }
+        match name {
+            // The usual search, whose loop then asks nothing but the names.
+            NameMatch::Exact(want) if !want.is_empty() => {
+                self.first_field(next, full, |name| name.eq_ignore_ascii_case(want))
+            }
+            name => self.first_field(next, full, |field| name.matches(field)),
+        }
+    }
+
+    /// The first value of the first header from `next` on whose name is wanted.
+    #[inline]
+    fn first_field(
+        &self,
+        next: usize,
+        full: bool,
+        wanted: impl Fn(&[u8]) -> bool,
+    ) -> Option<HeaderPos> {
         for (i, block) in self.store.iter_from(next) {
             match block {
                 Block::EndOfHeaders => break,
-                Block::Header(f) if name.matches(&f.name) => {
+                Block::Header(f) if wanted(&f.name) => {
                     return Some(HeaderPos::value_at(i, &f.value, 0, full));
                 }
                 _ => {}
@@ -169,6 +187,10 @@ impl Message {
         let back = occurrence.unsigned_abs() as usize;
         if back > MAX_HEADER_HISTORY {
             return None;
+        }
+        // A fetch asks for this one unless told otherwise: nothing is kept.
+        if back == 1 {
+            return found.last();
         }
         let mut last = std::collections::VecDeque::with_capacity(back);
         for pos in found {

@@ -5,6 +5,7 @@
 //! http_cookie_merge
 
 use crate::chars::is_spht;
+use crate::header::quoted_end;
 use crate::message::{Block, Field, Full, Message};
 
 /// Adds one `cookie` header with all `values` joined, if there is any. The
@@ -22,21 +23,15 @@ pub fn merge(values: &[&[u8]], out: &mut Message) -> Result<(), Full> {
 /// Offset of the `;` or `,` ending a cookie value, or the length. Those in
 /// quoted strings do not count.
 pub fn value_end(text: &[u8]) -> usize {
-    let mut quoted = false;
-    let mut escaped = false;
-    for (i, &c) in text.iter().enumerate() {
-        if escaped {
-            escaped = false;
-        } else if quoted {
-            match c {
-                b'\\' => escaped = true,
-                b'"' => quoted = false,
-                _ => {}
-            }
-        } else if c == b'"' {
-            quoted = true;
-        } else if c == b',' || c == b';' {
-            return i;
+    let mut at = 0;
+    while let Some(found) = memchr::memchr3(b',', b';', b'"', text.get(at..).unwrap_or_default()) {
+        let found = at + found;
+        if text[found] != b'"' {
+            return found;
+        }
+        match quoted_end(text, found + 1) {
+            Some(end) => at = end,
+            None => break,
         }
     }
     text.len()
@@ -62,11 +57,12 @@ struct Pair<'a> {
 /// Takes the first pair of `text`. With `list`, commas delimit too.
 fn pair(text: &[u8], list: bool) -> Pair<'_> {
     let start = skip_spht(text, 0);
-    let delimiter = |c: u8| c == b'=' || c == b';' || (list && c == b',');
-    let equal = text[start..]
-        .iter()
-        .position(|&c| delimiter(c))
-        .map_or(text.len(), |i| start + i);
+    let equal = if list {
+        memchr::memchr3(b'=', b';', b',', &text[start..])
+    } else {
+        memchr::memchr2(b'=', b';', &text[start..])
+    };
+    let equal = equal.map_or(text.len(), |i| start + i);
     let name_end = text[start..equal]
         .iter()
         .rposition(|&c| !is_spht(c))

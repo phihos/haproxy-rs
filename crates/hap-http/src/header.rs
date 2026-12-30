@@ -9,29 +9,32 @@ use std::ops::Range;
 /// Offset of the comma ending the first element of a list, or the length. Commas
 /// in quoted strings do not count; an unclosed quote is taken literally.
 pub fn value_end(list: &[u8]) -> usize {
-    let mut quoted: Option<usize> = None;
-    let mut escaped = false;
-    for (i, &c) in list.iter().enumerate() {
-        if escaped {
-            escaped = false;
-        } else if quoted.is_some() {
-            match c {
-                b'\\' => escaped = true,
-                b'"' => quoted = None,
-                _ => {}
+    let mut at = 0;
+    while let Some(found) = memchr::memchr2(b',', b'"', list.get(at..).unwrap_or_default()) {
+        let found = at + found;
+        if list[found] == b',' {
+            return found;
+        }
+        match quoted_end(list, found + 1) {
+            Some(end) => at = end,
+            None => {
+                return memchr::memchr(b',', &list[found + 1..])
+                    .map_or(list.len(), |i| found + 1 + i);
             }
-        } else if c == b'"' {
-            quoted = Some(i);
-        } else if c == b',' {
-            return i;
         }
     }
-    match quoted {
-        Some(q) => list[q + 1..]
-            .iter()
-            .position(|&c| c == b',')
-            .map_or(list.len(), |i| q + 1 + i),
-        None => list.len(),
+    list.len()
+}
+
+/// Past the quote which closes the string that starts at `at`, if it is there.
+/// A backslash takes the byte which follows it.
+pub(crate) fn quoted_end(text: &[u8], mut at: usize) -> Option<usize> {
+    loop {
+        let found = at + memchr::memchr2(b'"', b'\\', text.get(at..)?)?;
+        if text[found] == b'"' {
+            return Some(found + 1);
+        }
+        at = found + 2;
     }
 }
 
@@ -329,6 +332,48 @@ mod tests {
         assert_eq!(v, [&b"a"[..], b"\"b,c\"", b"d \"e", b"f"]);
         assert_eq!(value_end(b"\"a\\\",b\",c"), 7);
         assert_eq!(values(b" , ,").count(), 0);
+    }
+
+    /// The searches which skip give what a walk byte by byte does, over every
+    /// short text of the bytes which matter.
+    #[test]
+    fn value_ends_as_a_walk_finds_them() {
+        fn walk(text: &[u8], delimiters: &[u8], literal_quote: bool) -> usize {
+            let (mut quoted, mut escaped) = (None, false);
+            for (i, &c) in text.iter().enumerate() {
+                if escaped {
+                    escaped = false;
+                } else if quoted.is_some() {
+                    escaped = c == b'\\';
+                    if c == b'"' {
+                        quoted = None;
+                    }
+                } else if c == b'"' {
+                    quoted = Some(i);
+                } else if delimiters.contains(&c) {
+                    return i;
+                }
+            }
+            match quoted.filter(|_| literal_quote) {
+                Some(q) => text[q + 1..]
+                    .iter()
+                    .position(|&c| c == b',')
+                    .map_or(text.len(), |i| q + 1 + i),
+                None => text.len(),
+            }
+        }
+        let mut texts = vec![Vec::new()];
+        for _ in 0..6 {
+            texts = texts
+                .iter()
+                .flat_map(|t| b"a,;\"\\".iter().map(|&c| [&t[..], &[c]].concat()))
+                .collect();
+            for text in &texts {
+                assert_eq!(value_end(text), walk(text, b",", true), "{text:?}");
+                let cookie = crate::cookie::value_end(text);
+                assert_eq!(cookie, walk(text, b",;", false), "{text:?}");
+            }
+        }
     }
 
     #[test]
