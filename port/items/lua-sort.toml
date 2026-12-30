@@ -1,0 +1,14 @@
+title = "Lua: a comparison of sort costs twice liblua's; instructions counted for constants"
+status = "ready"
+priority = 12
+depends_on = ["lua-strings"]
+touches = ["crates/hap-lua/"]
+subsystems = []
+vtc = []
+details = """
+Left by lua-strings.
+1. `sort` with an order function takes 2.0 times liblua's time: 1600 instructions a comparison and 755. By step: the round trip of the call (run loop, `call_frame`, `deliver`, `finish`, `drive`, `bind_task`, `resume`) 500, `Sort::step` 325 (90 of them `arg` and `push`), the comparator with entering `execute` 250 to 360, table reads and writes 150. No single piece is large, so try another shape:
+the comparator is a Lua function which cannot yield there, so the sort may run `execute` for it directly, bounded by the depth C counts (`LUAI_MAXCCALLS`), with errors, hooks, time limits and a forced yield as today. Trial first, with the time of the whole script; the same way would serve `gsub` with a function and `__index` functions. Methods take 1.6, varargs 1.7, `format` 1.65: name their causes in the same way or leave them.
+2. C's compiler loads a constant by an instruction of its own where `<` or `<=` cannot hold it (not an 8 bit integer) and left of `-` and `/` (lcode.c: codeorder, codearith); ours has it as an operand, so `count` events of `debug.sethook(f, "", 1)` differ, and with them the points of a forced yield (`tune.lua.forced-yield`) and what a run may do in its time. Give such an instruction the count of two.
+3. The host's own count hook still counts what C does not trace (the jump after a test, the first call of an iterator, the return after a tail call into the library), and arithmetic with a metamethod inside a hook counts once and not twice.
+"""
