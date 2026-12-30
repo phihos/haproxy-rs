@@ -1,0 +1,13 @@
+title = "External checks: start a process without waiting for its program"
+status = "ready"
+priority = 13
+depends_on = ["external-checks-load"]
+touches = ["crates/hap-proxy/src/checks/", "crates/haproxy/src/process"]
+subsystems = []
+vtc = []
+details = """
+Left by external-checks-load (`external_load.py` of compare-checks): 600 servers, `inter 1s`, one thread: 422 runs a second, C 597; four threads: C's number of runs for 1.9 times its CPU. `Command::spawn()` waits until the program runs, some 4 ms, C's `fork()` does not
+(extcheck.c: connect_proc_chk). A fork which does not wait has to tell of a program that cannot be run as C does (`exec()` fails in the child, which says so and exits with its code). `unsafe` only in the binary's process module, behind `child_setup`, or in hap-net.
+The CPU: some 80,000 page faults a thread; is it the memory which is copied while the child still shares it? `vfork` or `posix_spawn` would not copy.
+Also: a check which waits for its turn starts although the server has gone to maintenance or `disable health` came meanwhile.
+"""
