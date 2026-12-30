@@ -274,476 +274,485 @@ pub(crate) async fn turned(
     serve(shared, Box::new(session), transport, start).await;
 }
 
-async fn serve(
+///
+/// Not an `async fn`, whose future would hold what it is given twice.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "an `async fn` would hold its arguments twice"
+)]
+fn serve(
     shared: Arc<Shared>,
     mut session: Box<Session>,
     mut transport: Transport,
     start: Start,
-) {
-    let frontend = &shared.proxies[session.frontend];
-    let turned_round = matches!(start, Start::Turned(_));
-    let handshaken = matches!(start, Start::New(_, true));
-    let (made, mut demux, mut output) = match start {
-        Start::New(received, _) => {
-            let mut conn = Conn::new(Config::new(&shared));
-            let elasticity = crate::quic::elasticity(&shared, session.thread);
-            conn.limit_concurrency(&shared, elasticity);
-            conn.tracing = Some(h2t::Tracing {
-                shared: shared.clone(),
-                session: usize::try_from(transport.as_raw_fd()).map_or(0, |fd| fd + 1),
-                proxy: session.frontend,
-                listener: session.socket + 1,
-            });
-            if conn.traced() {
-                conn.trace(&h2t::IN_INIT, None);
-                conn.trace(&h2t::NEW_CONNECTION, None);
-                conn.trace(&h2t::OUT_INIT, None);
+) -> impl Future<Output = ()> {
+    async move {
+        let frontend = &shared.proxies[session.frontend];
+        let turned_round = matches!(start, Start::Turned(_));
+        let handshaken = matches!(start, Start::New(_, true));
+        let (made, mut demux, mut output) = match start {
+            Start::New(received, _) => {
+                let mut conn = Conn::new(Config::new(&shared));
+                let elasticity = crate::quic::elasticity(&shared, session.thread);
+                conn.limit_concurrency(&shared, elasticity);
+                conn.tracing = Some(h2t::Tracing {
+                    shared: shared.clone(),
+                    session: usize::try_from(transport.as_raw_fd()).map_or(0, |fd| fd + 1),
+                    proxy: session.frontend,
+                    listener: session.socket + 1,
+                });
+                if conn.traced() {
+                    conn.trace(&h2t::IN_INIT, None);
+                    conn.trace(&h2t::NEW_CONNECTION, None);
+                    conn.trace(&h2t::OUT_INIT, None);
+                }
+                (conn, Demux::new(received), Vec::new())
             }
-            (conn, Demux::new(received), Vec::new())
-        }
-        Start::Turned(turned) => {
-            let (mut conn, demux, output) = *turned;
-            // One which was dialled out is a client's from here on, with
-            // the streams it had as a connection to a server.
-            if let Some(elasticity) = crate::quic::elasticity(&shared, session.thread) {
-                conn.commit_streams(elasticity);
-            }
-            (conn, demux, output)
-        }
-    };
-    let config = made.config;
-    let mut options: Options = shared.client_parser;
-    crate::session::harden(&shared, &mut options, &session);
-    let relaxed = frontend.options.on.contains(Flags::ACCEPT_UNSAFE_REQUEST);
-    options.accept = crate::h1::client_violations(frontend, &shared.global);
-    let parsing = Parsing {
-        options,
-        hardening: crate::session::profile(&shared, &session).clone(),
-        relaxed,
-        max_rewrite: shared.global.tune.max_rewrite.max(0) as usize,
-        capacity: shared.message_capacity(),
-    };
-    let sending = Sending {
-        max_headers: options.max_headers,
-        drop_trailers: frontend
-            .options
-            .on
-            .contains(Flags::HTTP_DROP_RESPONSE_TRAILERS),
-    };
-    let timeouts = frontend.timeouts;
-    let client = millis(timeouts.client);
-    let mut timers = Timers {
-        client,
-        fin: millis(timeouts.client_fin).or(client),
-        request: millis(timeouts.http_request),
-        keep_alive: millis(timeouts.http_keep_alive),
-        deadline: None,
-        settled: None,
-        blocked: false,
-        spread_end: None,
-        stopped: false,
-        handshaken,
-    };
-    let ping = bind_ping(&shared, &session);
-    // C: without `timeout client` and a handshake the timer of a new connection
-    // with `idle-ping` ends at once, which leaves a connection that can say nothing
-    // and is closed when something arrives.
-    let mute = ping.interval.is_some()
-        && client.is_none()
-        && !handshaken
-        && output.is_empty()
-        && demux.buffer.is_empty();
-    // Unsent data is not waited for with more.
-    let _ = transport.more_flag();
-    let mut made = made;
-    made.haterm = frontend.haterm;
-    let link: Link = Rc::new(RefCell::new(made));
-    let _listed = crate::cli::muxes::list(session.client_fd.unwrap_or(-1), &link);
-    // `session_add_glitch_ctr`: what has been counted of them.
-    let mut glitches_counted = 0;
-    session.glitches = link.borrow().glitches.clone();
-    let attach = session.attach.take();
-    {
-        let mut conn = link.borrow_mut();
-        conn.ping.interval = ping.interval;
-        // One which is to turn around is counted by the side it ends up on.
-        if attach.is_some() {
-            conn.turn = Turn::Asked;
-        } else {
-            conn.count(h2::OPEN_CONNECTIONS);
-            // A turned one has been counted as it changed sides.
-            if !turned_round {
-                conn.count(h2::CONNECTIONS);
-            }
-        }
-    }
-    let wake = link.borrow().wake.clone();
-    let (mut reader, mut writer) = tokio::io::split(transport);
-    let state = shared.state.subscribe();
-    let mut watching = true;
-    // The client has closed its side, or the connection broke.
-    let mut closed = false;
-    let mut aborted = false;
-    let mut written = 0;
-    link.borrow_mut().writing = output.len();
-    let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
-    // C looks at a stopped frontend when it is at work on the connection, and
-    // wakes it for that once, as the process begins to stop: with `grace` no
-    // proxy is stopped yet then. `shutdown frontend` wakes none.
-    let mut looks = true;
-    let mut woken_for_stop = shared.stopping();
-    // A GOAWAY for a stopped frontend is on its way out.
-    let mut farewell = false;
-    if mute {
-        flush_counts(&shared, session.frontend, &link);
-        let _ = reader.read(&mut [0; 1]).await;
-    }
-    // A PING has just been put among the output: its timer is already set.
-    let mut pinged = false;
-    // `silent-drop` has put the socket in repair mode.
-    let mut repaired = false;
-    let mut reads = ReadTurn::default();
-    // Waited for across the turns of the loop, not anew in each: that registers
-    // and unregisters a waiter in a list behind a lock.
-    let woken = wake.notified();
-    let changed = state_changed(state);
-    // The timer too. It is moved to an earlier deadline at once and to a later
-    // one when it ends, not for each request.
-    let sleep = sleep_until(Instant::now() + LONG);
-    tokio::pin!(woken, changed, sleep);
-    let turned = !mute
-        && loop {
-            let mut events = Events::default();
-            {
-                let mut conn = link.borrow_mut();
-                let conn = &mut *conn;
-                if demux.too_many && conn.attached <= config.streams {
-                    demux.too_many = false;
+            Start::Turned(turned) => {
+                let (mut conn, demux, output) = *turned;
+                // One which was dialled out is a client's from here on, with
+                // the streams it had as a connection to a server.
+                if let Some(elasticity) = crate::quic::elasticity(&shared, session.thread) {
+                    conn.commit_streams(elasticity);
                 }
-                let running = conn.phase < Phase::Error;
-                demux.run(conn, &parsing, closed, &mut events);
-                reads.looked_at(demux.in_progress());
-                // What the end of the input was to the multiplexer, ahead of
-                // any GOAWAY of ours.
-                events.term = conn.term;
-                if closed && running && !conn.streams.values().any(|s| s.unparsed) {
-                    conn.note_end(demux.in_progress());
-                }
-                // One which was due before anything could be said goes out now.
-                if conn.ping.is_waiting() && conn.phase == Phase::Open {
-                    conn.send_ping();
-                }
-                // A frontend which stops says so once.
-                if std::mem::take(&mut looks)
-                    && shared.closing(session.frontend)
-                    && timers.says_goodbye(&shared)
-                    && !conn.goaway_sent
-                    && !conn.goaway_failed
-                    && conn.phase < Phase::Error
-                {
-                    // C says so with every later read too.
-                    conn.trace(&h2t::PROXY_STOPPED_SENDING_GOAWAY, None);
-                    conn.last_sid.get_or_insert((1 << 31) - 1);
-                    conn.goaway();
-                    farewell = true;
-                    pinged = false;
-                    // C sets its timer with this still to be written, which
-                    // then stands until something else happens.
-                    timers.blocked = true;
-                }
-                if conn.phase == Phase::Error {
-                    conn.goaway();
-                    conn.phase = Phase::Failed;
-                }
-            }
-            if link.borrow().turn == Turn::Now {
-                break true;
-            }
-            // Ahead of what the stream which was dropped still has to say. In
-            // repair mode that fails to be written, which ends the connection
-            // at once; else it goes on.
-            let dropped = link.borrow_mut().silent_drop.take();
-            if let Some(ttl) = dropped {
-                let mut transport = reader.unsplit(writer);
-                repaired = transport.mute(ttl);
-                (reader, writer) = tokio::io::split(transport);
-            }
-            let (log_errors, preface_seen) = (config.log, link.borrow().preface_seen);
-            let mut lines = 0;
-            if log_errors != H2LogErrors::None {
-                lines += events.logs;
-            }
-            if log_errors == H2LogErrors::Stream {
-                lines += events.stream_logs;
-            }
-            if let Some(data) = events.bad_preface {
-                let options = &shared.proxies[session.frontend].options.on;
-                let mut conn = link.borrow_mut();
-                if data || !options.contains(Flags::HTTP_IGNORE_PROBES) {
-                    conn.count(h2::CONNECTION_ERRORS);
-                }
-                // Said once by the preface's reader and once by its caller.
-                if data || !options.intersects(Flags::DONTLOGNULL | Flags::HTTP_IGNORE_PROBES) {
-                    conn.glitch(1);
-                }
-            }
-            for _ in 0..lines {
-                let empty = demux.buffer.is_empty();
-                let ignored = shared.proxies[session.frontend]
-                    .options
-                    .on
-                    .contains(Flags::HTTP_IGNORE_PROBES);
-                if preface_seen || !empty || !ignored {
-                    let received = preface_seen || !empty;
-                    log::mux_error(&shared, &mut session, events.term, received);
-                }
-            }
-            let counters = &session.counters;
-            for _ in 0..events.refused {
-                counters.count(Counted::HttpReq, shared.clock);
-            }
-            for _ in 0..events.refused + events.errors {
-                counters.count(Counted::HttpErr, shared.clock);
-            }
-            let glitches = session.glitches.load(Ordering::Relaxed);
-            if glitches != glitches_counted {
-                counters.count(Counted::Glitches(glitches - glitches_counted), shared.clock);
-                glitches_counted = glitches;
-            }
-            for head in events.new.drain(..) {
-                let mut stream_session = session.for_stream();
-                stream_session.mux = ClientMux::H2(link.clone(), head.sid);
-                let (link, shared) = (link.clone(), shared.clone());
-                spawn_local(watched_in_place(|| {
-                    stream::serve(link, head, shared, stream_session, sending)
-                }));
-            }
-            {
-                let mut conn = link.borrow_mut();
-                let conn = &mut *conn;
-                conn.discard_output();
-                // A close is noted once the demultiplexer is through with
-                // what came before it (`H2_CF_END_REACHED`).
-                let through = closed && !conn.streams.values().any(|s| s.unparsed);
-                if !aborted && (through || conn.phase == Phase::Failed || conn.goaway_failed) {
-                    aborted = true;
-                    conn.abort_streams(conn.phase == Phase::Failed);
-                }
-                if repaired {
-                    break false;
-                }
-                let over = closed
-                    || conn.phase == Phase::Failed
-                    || conn.goaway_failed
-                    || conn.streams.is_empty() && conn.reached_last_stream();
-                if over && conn.attached == 0 && conn.pending() == 0 {
-                    break false;
-                }
-                if written == output.len() && !conn.out.is_empty() {
-                    // The room of what has been written is the next one's,
-                    // unless a transfer has made it large.
-                    if output.capacity() <= OUTPUT_KEPT {
-                        output.clear();
-                        std::mem::swap(&mut output, &mut conn.out);
-                    } else {
-                        output = std::mem::take(&mut conn.out);
-                    }
-                    written = 0;
-                    conn.writing = output.len();
-                }
-                if std::mem::take(&mut conn.closed_streams)
-                    && conn.attached == 0
-                    && conn.pending() == 0
-                {
-                    conn.idle_start = Instant::now();
-                }
-                timers.stopped = shared.closing(session.frontend);
-                if !std::mem::take(&mut pinged) {
-                    timers.update(conn, demux.in_frame());
-                }
-                conn.in_frame = demux.in_progress();
-                conn.unread = demux.buffer.len();
-                conn.expires = timers.deadline;
-            }
-            flush_counts(&shared, session.frontend, &link);
-            // Not kept over the wait, and the new heads of a usual turn with it
-            // are none or one.
-            let yielded = events.yielded;
-            drop(events);
-            let room = read_room(config.bufsize, demux.buffer.len());
-            let reading =
-                !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
-            let writing = written < output.len();
-            let deadline = timers.deadline;
-            let event = tokio::select! {
-                biased;
-                wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
-                () = &mut woken => {
-                    woken.set(wake.notified());
-                    // What was said again before now is looked at in the same
-                    // turn: a stream which answers and ends says it twice.
-                    if woken.as_mut().enable() {
-                        woken.set(wake.notified());
-                    }
-                    Event::Woken
-                }
-                // Frames are left over: the rest of the thread gets a turn first.
-                () = yield_now(), if yielded && !reads.spent => Event::Woken,
-                () = back_of_queue(), if reads.spent => Event::Turn,
-                read = read_lent(&mut reader, &mut demux.buffer, room, limit), if reading => {
-                    if read.is_err() {
-                        link.borrow_mut().broken = true;
-                    }
-                    Event::Read(read.unwrap_or(0))
-                }
-                (state, open) = &mut changed, if watching => {
-                    changed.set(state_changed(state));
-                    Event::Stopping(open)
-                }
-                () = expired(sleep.as_mut(), deadline) => Event::TimedOut,
-            };
-            if writing && !matches!(event, Event::Wrote(n) if written + n == output.len()) {
-                timers.blocked = true;
-            }
-            match event {
-                Event::Read(0) => {
-                    closed = true;
-                    let mut conn = link.borrow_mut();
-                    conn.goaway_failed |= conn.err_pending;
-                }
-                Event::Read(n) => {
-                    looks = true;
-                    reads.read(n, room, config.bufsize);
-                }
-                Event::Turn => reads = ReadTurn::default(),
-                // A stream has something to say, which C's connection is at
-                // work on too.
-                Event::Woken => looks |= timers.stopped,
-                // The channel goes with the process.
-                Event::Stopping(open) => {
-                    watching = open;
-                    let stopping = shared.stopping();
-                    if stopping && !woken_for_stop {
-                        looks = true;
-                    } else if !stopping {
-                        // Not for this connection: its timer stays as it is.
-                        pinged = true;
-                    }
-                    woken_for_stop = stopping;
-                }
-                // What has arrived is still read and dealt with.
-                Event::Wrote(0) => {
-                    let mut conn = link.borrow_mut();
-                    conn.note(event::SND_ERR);
-                    conn.err_pending = true;
-                    conn.out.clear();
-                    conn.writing = 0;
-                    output.clear();
-                    written = 0;
-                    conn.wake_sender();
-                }
-                Event::Wrote(n) => {
-                    written += n;
-                    let mut conn = link.borrow_mut();
-                    conn.writing = output.len() - written;
-                    if written == output.len() {
-                        retire(&mut output);
-                        written = 0;
-                        // Nothing is left to look at the timer again for.
-                        if std::mem::take(&mut farewell) && conn.attached == 0 {
-                            timers.settled = timers.deadline;
-                            timers.blocked = false;
-                            pinged = true;
-                        }
-                        // Only what the streams send counts as activity.
-                        if conn.out.is_empty()
-                            && conn.attached == 0
-                            && std::mem::take(&mut conn.stream_output)
-                        {
-                            conn.idle_start = Instant::now();
-                        }
-                    }
-                    conn.wake_sender();
-                }
-                Event::TimedOut => {
-                    let expiry = link.borrow_mut().ping.expired();
-                    match expiry {
-                        Expiry::Ping => {
-                            let mut conn = link.borrow_mut();
-                            if conn.phase == Phase::Open {
-                                conn.send_ping();
-                            }
-                            timers.deadline = conn.ping.interval.map(|i| Instant::now() + i);
-                            // Not to be set anew before something happens.
-                            pinged = true;
-                            looks |= timers.stopped;
-                        }
-                        Expiry::Unanswered => {
-                            link.borrow().trace(&h2t::EXPIRED_ON_IDLE_PING, None);
-                            // One GOAWAY, unless output is stuck, and the end.
-                            let last = {
-                                let mut conn = link.borrow_mut();
-                                (conn.pending() == 0).then(|| {
-                                    conn.error = ErrorCode::NoError;
-                                    conn.last_sid = Some(conn.max_id);
-                                    conn.goaway();
-                                    std::mem::take(&mut conn.out)
-                                })
-                            };
-                            if let Some(goaway) = last {
-                                drop(last_words(&mut writer, goaway).await);
-                            }
-                            break false;
-                        }
-                        Expiry::Other => {
-                            let (reader, writer) = (&mut reader, &mut writer);
-                            Box::pin(time_out(&link, &mut demux, reader, writer, &timers)).await;
-                            break false;
-                        }
-                    }
-                }
+                (conn, demux, output)
             }
         };
-    if turned && let Some(attach) = attach {
-        flush_counts(&shared, session.frontend, &link);
-        let mut conn = std::mem::replace(&mut *link.borrow_mut(), Conn::new(config));
-        conn.turn = Turn::No;
-        // Only a client's connection is counted.
-        conn.committed = None;
-        conn.writing = 0;
-        output.drain(..written);
-        output.append(&mut conn.out);
-        conn.writing = output.len();
-        let transport = reader.unsplit(writer);
-        crate::rhttp::attached(&shared, &session, *attach, transport, conn, demux, output);
-        return;
-    }
-    let mut transport = reader.unsplit(writer);
-    if repaired {
-        // In repair mode C closes it when its socket is looked at again.
-        flush_counts(&shared, session.frontend, &link);
-        tokio::select! {
-            _ = transport.readable() => {}
-            () = stopped_for(&shared, session.frontend, client) => {}
+        let config = made.config;
+        let mut options: Options = shared.client_parser;
+        crate::session::harden(&shared, &mut options, &session);
+        let relaxed = frontend.options.on.contains(Flags::ACCEPT_UNSAFE_REQUEST);
+        options.accept = crate::h1::client_violations(frontend, &shared.global);
+        let parsing = Parsing {
+            options,
+            hardening: crate::session::profile(&shared, &session).clone(),
+            relaxed,
+            max_rewrite: shared.global.tune.max_rewrite.max(0) as usize,
+            capacity: shared.message_capacity(),
+        };
+        let sending = Sending {
+            max_headers: options.max_headers,
+            drop_trailers: frontend
+                .options
+                .on
+                .contains(Flags::HTTP_DROP_RESPONSE_TRAILERS),
+        };
+        let timeouts = frontend.timeouts;
+        let client = millis(timeouts.client);
+        let mut timers = Timers {
+            client,
+            fin: millis(timeouts.client_fin).or(client),
+            request: millis(timeouts.http_request),
+            keep_alive: millis(timeouts.http_keep_alive),
+            deadline: None,
+            settled: None,
+            blocked: false,
+            spread_end: None,
+            stopped: false,
+            handshaken,
+        };
+        let ping = bind_ping(&shared, &session);
+        // C: without `timeout client` and a handshake the timer of a new connection
+        // with `idle-ping` ends at once, which leaves a connection that can say nothing
+        // and is closed when something arrives.
+        let mute = ping.interval.is_some()
+            && client.is_none()
+            && !handshaken
+            && output.is_empty()
+            && demux.buffer.is_empty();
+        // Unsent data is not waited for with more.
+        let _ = transport.more_flag();
+        let mut made = made;
+        made.haterm = frontend.haterm;
+        let link: Link = Rc::new(RefCell::new(made));
+        let _listed = crate::cli::muxes::list(session.client_fd.unwrap_or(-1), &link);
+        // `session_add_glitch_ctr`: what has been counted of them.
+        let mut glitches_counted = 0;
+        session.glitches = link.borrow().glitches.clone();
+        let attach = session.attach.take();
+        {
+            let mut conn = link.borrow_mut();
+            conn.ping.interval = ping.interval;
+            // One which is to turn around is counted by the side it ends up on.
+            if attach.is_some() {
+                conn.turn = Turn::Asked;
+            } else {
+                conn.count(h2::OPEN_CONNECTIONS);
+                // A turned one has been counted as it changed sides.
+                if !turned_round {
+                    conn.count(h2::CONNECTIONS);
+                }
+            }
         }
-    }
-    if attach.is_none() {
-        let mut conn = link.borrow_mut();
-        conn.counts[h2::OPEN_CONNECTIONS] -= 1;
-    }
-    flush_counts(&shared, session.frontend, &link);
-    if repaired {
-        // In repair mode nothing is said as it closes.
-        return;
-    }
-    let _ = transport.shutdown().await;
-    // What the client has sent already is taken, so that closing does not
-    // reset what it has not read yet.
-    let mut scratch = vec![0; 4096];
-    for _ in 0..16 {
-        match timeout(Duration::ZERO, transport.read(&mut scratch)).await {
-            Ok(Ok(n)) if n > 0 => {}
-            _ => break,
+        let wake = link.borrow().wake.clone();
+        let (mut reader, mut writer) = tokio::io::split(transport);
+        let state = shared.state.subscribe();
+        let mut watching = true;
+        // The client has closed its side, or the connection broke.
+        let mut closed = false;
+        let mut aborted = false;
+        let mut written = 0;
+        link.borrow_mut().writing = output.len();
+        let limit = config.bufsize + hap_http::h2::FRAME_HEADER_SIZE + 1;
+        // C looks at a stopped frontend when it is at work on the connection, and
+        // wakes it for that once, as the process begins to stop: with `grace` no
+        // proxy is stopped yet then. `shutdown frontend` wakes none.
+        let mut looks = true;
+        let mut woken_for_stop = shared.stopping();
+        // A GOAWAY for a stopped frontend is on its way out.
+        let mut farewell = false;
+        if mute {
+            flush_counts(&shared, session.frontend, &link);
+            let _ = reader.read(&mut [0; 1]).await;
+        }
+        // A PING has just been put among the output: its timer is already set.
+        let mut pinged = false;
+        // `silent-drop` has put the socket in repair mode.
+        let mut repaired = false;
+        let mut reads = ReadTurn::default();
+        // Waited for across the turns of the loop, not anew in each: that registers
+        // and unregisters a waiter in a list behind a lock.
+        let woken = wake.notified();
+        let changed = state_changed(state);
+        // The timer too. It is moved to an earlier deadline at once and to a later
+        // one when it ends, not for each request.
+        let sleep = sleep_until(Instant::now() + LONG);
+        tokio::pin!(woken, changed, sleep);
+        let turned = !mute
+            && loop {
+                let mut events = Events::default();
+                {
+                    let mut conn = link.borrow_mut();
+                    let conn = &mut *conn;
+                    if demux.too_many && conn.attached <= config.streams {
+                        demux.too_many = false;
+                    }
+                    let running = conn.phase < Phase::Error;
+                    demux.run(conn, &parsing, closed, &mut events);
+                    reads.looked_at(demux.in_progress());
+                    // What the end of the input was to the multiplexer, ahead of
+                    // any GOAWAY of ours.
+                    events.term = conn.term;
+                    if closed && running && !conn.streams.values().any(|s| s.unparsed) {
+                        conn.note_end(demux.in_progress());
+                    }
+                    // One which was due before anything could be said goes out now.
+                    if conn.ping.is_waiting() && conn.phase == Phase::Open {
+                        conn.send_ping();
+                    }
+                    // A frontend which stops says so once.
+                    if std::mem::take(&mut looks)
+                        && shared.closing(session.frontend)
+                        && timers.says_goodbye(&shared)
+                        && !conn.goaway_sent
+                        && !conn.goaway_failed
+                        && conn.phase < Phase::Error
+                    {
+                        // C says so with every later read too.
+                        conn.trace(&h2t::PROXY_STOPPED_SENDING_GOAWAY, None);
+                        conn.last_sid.get_or_insert((1 << 31) - 1);
+                        conn.goaway();
+                        farewell = true;
+                        pinged = false;
+                        // C sets its timer with this still to be written, which
+                        // then stands until something else happens.
+                        timers.blocked = true;
+                    }
+                    if conn.phase == Phase::Error {
+                        conn.goaway();
+                        conn.phase = Phase::Failed;
+                    }
+                }
+                if link.borrow().turn == Turn::Now {
+                    break true;
+                }
+                // Ahead of what the stream which was dropped still has to say. In
+                // repair mode that fails to be written, which ends the connection
+                // at once; else it goes on.
+                let dropped = link.borrow_mut().silent_drop.take();
+                if let Some(ttl) = dropped {
+                    let mut transport = reader.unsplit(writer);
+                    repaired = transport.mute(ttl);
+                    (reader, writer) = tokio::io::split(transport);
+                }
+                let (log_errors, preface_seen) = (config.log, link.borrow().preface_seen);
+                let mut lines = 0;
+                if log_errors != H2LogErrors::None {
+                    lines += events.logs;
+                }
+                if log_errors == H2LogErrors::Stream {
+                    lines += events.stream_logs;
+                }
+                if let Some(data) = events.bad_preface {
+                    let options = &shared.proxies[session.frontend].options.on;
+                    let mut conn = link.borrow_mut();
+                    if data || !options.contains(Flags::HTTP_IGNORE_PROBES) {
+                        conn.count(h2::CONNECTION_ERRORS);
+                    }
+                    // Said once by the preface's reader and once by its caller.
+                    if data || !options.intersects(Flags::DONTLOGNULL | Flags::HTTP_IGNORE_PROBES) {
+                        conn.glitch(1);
+                    }
+                }
+                for _ in 0..lines {
+                    let empty = demux.buffer.is_empty();
+                    let ignored = shared.proxies[session.frontend]
+                        .options
+                        .on
+                        .contains(Flags::HTTP_IGNORE_PROBES);
+                    if preface_seen || !empty || !ignored {
+                        let received = preface_seen || !empty;
+                        log::mux_error(&shared, &mut session, events.term, received);
+                    }
+                }
+                let counters = &session.counters;
+                for _ in 0..events.refused {
+                    counters.count(Counted::HttpReq, shared.clock);
+                }
+                for _ in 0..events.refused + events.errors {
+                    counters.count(Counted::HttpErr, shared.clock);
+                }
+                let glitches = session.glitches.load(Ordering::Relaxed);
+                if glitches != glitches_counted {
+                    counters.count(Counted::Glitches(glitches - glitches_counted), shared.clock);
+                    glitches_counted = glitches;
+                }
+                for head in events.new.drain(..) {
+                    let mut stream_session = session.for_stream();
+                    stream_session.mux = ClientMux::H2(link.clone(), head.sid);
+                    let (link, shared) = (link.clone(), shared.clone());
+                    spawn_local(watched_in_place(|| {
+                        stream::serve(link, head, shared, stream_session, sending)
+                    }));
+                }
+                {
+                    let mut conn = link.borrow_mut();
+                    let conn = &mut *conn;
+                    conn.discard_output();
+                    // A close is noted once the demultiplexer is through with
+                    // what came before it (`H2_CF_END_REACHED`).
+                    let through = closed && !conn.streams.values().any(|s| s.unparsed);
+                    if !aborted && (through || conn.phase == Phase::Failed || conn.goaway_failed) {
+                        aborted = true;
+                        conn.abort_streams(conn.phase == Phase::Failed);
+                    }
+                    if repaired {
+                        break false;
+                    }
+                    let over = closed
+                        || conn.phase == Phase::Failed
+                        || conn.goaway_failed
+                        || conn.streams.is_empty() && conn.reached_last_stream();
+                    if over && conn.attached == 0 && conn.pending() == 0 {
+                        break false;
+                    }
+                    if written == output.len() && !conn.out.is_empty() {
+                        // The room of what has been written is the next one's,
+                        // unless a transfer has made it large.
+                        if output.capacity() <= OUTPUT_KEPT {
+                            output.clear();
+                            std::mem::swap(&mut output, &mut conn.out);
+                        } else {
+                            output = std::mem::take(&mut conn.out);
+                        }
+                        written = 0;
+                        conn.writing = output.len();
+                    }
+                    if std::mem::take(&mut conn.closed_streams)
+                        && conn.attached == 0
+                        && conn.pending() == 0
+                    {
+                        conn.idle_start = Instant::now();
+                    }
+                    timers.stopped = shared.closing(session.frontend);
+                    if !std::mem::take(&mut pinged) {
+                        timers.update(conn, demux.in_frame());
+                    }
+                    conn.in_frame = demux.in_progress();
+                    conn.unread = demux.buffer.len();
+                    conn.expires = timers.deadline;
+                }
+                flush_counts(&shared, session.frontend, &link);
+                // Not kept over the wait, and the new heads of a usual turn with it
+                // are none or one.
+                let yielded = events.yielded;
+                drop(events);
+                let room = read_room(config.bufsize, demux.buffer.len());
+                let reading =
+                    !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
+                let writing = written < output.len();
+                let deadline = timers.deadline;
+                let event = tokio::select! {
+                    biased;
+                    wrote = writer.write(&output[written..]), if writing => Event::Wrote(wrote.unwrap_or(0)),
+                    () = &mut woken => {
+                        woken.set(wake.notified());
+                        // What was said again before now is looked at in the same
+                        // turn: a stream which answers and ends says it twice.
+                        if woken.as_mut().enable() {
+                            woken.set(wake.notified());
+                        }
+                        Event::Woken
+                    }
+                    // Frames are left over: the rest of the thread gets a turn first.
+                    () = yield_now(), if yielded && !reads.spent => Event::Woken,
+                    () = back_of_queue(), if reads.spent => Event::Turn,
+                    read = read_lent(&mut reader, &mut demux.buffer, room, limit), if reading => {
+                        if read.is_err() {
+                            link.borrow_mut().broken = true;
+                        }
+                        Event::Read(read.unwrap_or(0))
+                    }
+                    (state, open) = &mut changed, if watching => {
+                        changed.set(state_changed(state));
+                        Event::Stopping(open)
+                    }
+                    () = expired(sleep.as_mut(), deadline) => Event::TimedOut,
+                };
+                if writing && !matches!(event, Event::Wrote(n) if written + n == output.len()) {
+                    timers.blocked = true;
+                }
+                match event {
+                    Event::Read(0) => {
+                        closed = true;
+                        let mut conn = link.borrow_mut();
+                        conn.goaway_failed |= conn.err_pending;
+                    }
+                    Event::Read(n) => {
+                        looks = true;
+                        reads.read(n, room, config.bufsize);
+                    }
+                    Event::Turn => reads = ReadTurn::default(),
+                    // A stream has something to say, which C's connection is at
+                    // work on too.
+                    Event::Woken => looks |= timers.stopped,
+                    // The channel goes with the process.
+                    Event::Stopping(open) => {
+                        watching = open;
+                        let stopping = shared.stopping();
+                        if stopping && !woken_for_stop {
+                            looks = true;
+                        } else if !stopping {
+                            // Not for this connection: its timer stays as it is.
+                            pinged = true;
+                        }
+                        woken_for_stop = stopping;
+                    }
+                    // What has arrived is still read and dealt with.
+                    Event::Wrote(0) => {
+                        let mut conn = link.borrow_mut();
+                        conn.note(event::SND_ERR);
+                        conn.err_pending = true;
+                        conn.out.clear();
+                        conn.writing = 0;
+                        output.clear();
+                        written = 0;
+                        conn.wake_sender();
+                    }
+                    Event::Wrote(n) => {
+                        written += n;
+                        let mut conn = link.borrow_mut();
+                        conn.writing = output.len() - written;
+                        if written == output.len() {
+                            retire(&mut output);
+                            written = 0;
+                            // Nothing is left to look at the timer again for.
+                            if std::mem::take(&mut farewell) && conn.attached == 0 {
+                                timers.settled = timers.deadline;
+                                timers.blocked = false;
+                                pinged = true;
+                            }
+                            // Only what the streams send counts as activity.
+                            if conn.out.is_empty()
+                                && conn.attached == 0
+                                && std::mem::take(&mut conn.stream_output)
+                            {
+                                conn.idle_start = Instant::now();
+                            }
+                        }
+                        conn.wake_sender();
+                    }
+                    Event::TimedOut => {
+                        let expiry = link.borrow_mut().ping.expired();
+                        match expiry {
+                            Expiry::Ping => {
+                                let mut conn = link.borrow_mut();
+                                if conn.phase == Phase::Open {
+                                    conn.send_ping();
+                                }
+                                timers.deadline = conn.ping.interval.map(|i| Instant::now() + i);
+                                // Not to be set anew before something happens.
+                                pinged = true;
+                                looks |= timers.stopped;
+                            }
+                            Expiry::Unanswered => {
+                                link.borrow().trace(&h2t::EXPIRED_ON_IDLE_PING, None);
+                                // One GOAWAY, unless output is stuck, and the end.
+                                let last = {
+                                    let mut conn = link.borrow_mut();
+                                    (conn.pending() == 0).then(|| {
+                                        conn.error = ErrorCode::NoError;
+                                        conn.last_sid = Some(conn.max_id);
+                                        conn.goaway();
+                                        std::mem::take(&mut conn.out)
+                                    })
+                                };
+                                if let Some(goaway) = last {
+                                    drop(last_words(&mut writer, goaway).await);
+                                }
+                                break false;
+                            }
+                            Expiry::Other => {
+                                let (reader, writer) = (&mut reader, &mut writer);
+                                Box::pin(time_out(&link, &mut demux, reader, writer, &timers))
+                                    .await;
+                                break false;
+                            }
+                        }
+                    }
+                }
+            };
+        if turned && let Some(attach) = attach {
+            flush_counts(&shared, session.frontend, &link);
+            let mut conn = std::mem::replace(&mut *link.borrow_mut(), Conn::new(config));
+            conn.turn = Turn::No;
+            // Only a client's connection is counted.
+            conn.committed = None;
+            conn.writing = 0;
+            output.drain(..written);
+            output.append(&mut conn.out);
+            conn.writing = output.len();
+            let transport = reader.unsplit(writer);
+            crate::rhttp::attached(&shared, &session, *attach, transport, conn, demux, output);
+            return;
+        }
+        let mut transport = reader.unsplit(writer);
+        if repaired {
+            // In repair mode C closes it when its socket is looked at again.
+            flush_counts(&shared, session.frontend, &link);
+            tokio::select! {
+                _ = transport.readable() => {}
+                () = stopped_for(&shared, session.frontend, client) => {}
+            }
+        }
+        if attach.is_none() {
+            let mut conn = link.borrow_mut();
+            conn.counts[h2::OPEN_CONNECTIONS] -= 1;
+        }
+        flush_counts(&shared, session.frontend, &link);
+        if repaired {
+            // In repair mode nothing is said as it closes.
+            return;
+        }
+        let _ = transport.shutdown().await;
+        // What the client has sent already is taken, so that closing does not
+        // reset what it has not read yet.
+        let mut scratch = vec![0; 4096];
+        for _ in 0..16 {
+            match timeout(Duration::ZERO, transport.read(&mut scratch)).await {
+                Ok(Ok(n)) if n > 0 => {}
+                _ => break,
+            }
         }
     }
 }
