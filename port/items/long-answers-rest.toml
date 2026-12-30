@@ -1,0 +1,15 @@
+title = "Long answers, second part: thousands of certificates, backends and resolvers; one descriptor less a thread"
+status = "ready"
+priority = 11
+depends_on = ["large-tables-cli", "listener-descriptors"]
+touches = ["crates/hap-proxy/src/cli/", "crates/hap-tls/", "crates/hap-proxy/src/checks/"]
+subsystems = []
+vtc = []
+details = """
+Left by large-tables-cli (`stall.py` of compare-http-exchanges: the longest wait of a small request on one thread) and listener-descriptors.
+1. Still built in one go, not measured: `show ssl cert`, `crt-list`, `sni`, `ca-file`, `crl-file`, `ocsp-response` with 5000 certificates (cli/ssl/), `show backend` with 5000 backends (cli/backends.rs), `show resolvers` and `show stat domain resolvers`,
+   `show env`; `show errors`, `show cache`, `show peers`, `show events`, `dump stats-file` with 10,000 GUIDs. Also `commit ssl cert` of a certificate which 1000 crt-list lines use, `add ssl crt-list`, `reload`-like changes.
+2. CPU of `show stat` with 10,000 servers (debug 122 ms, C 58), `show table` with a million entries (release 1.1 s, C 0.88). A release build decides what is worth it.
+3. tokio's `process` feature gives each thread's runtime a signal driver with a descriptor of its own, for external checks alone: with `ulimit -n 60` C serves 52 connections and ours 44. Wait for the child without it (a pidfd, or SIGCHLD as the process
+   handles it already).
+"""
