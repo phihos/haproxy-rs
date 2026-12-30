@@ -12,4 +12,5 @@ hits of 1 kB 11 and 13.5, 100 kB 42 and 73, 5 MB 2145 and 3333; misses of 100 kB
 2. Profile hits of 100 kB and 5 MB: how often the bytes are copied and sent, compared with C (which copies each block into the channel's buffer once and sends 16 kB at a time?), system calls a MB. 100 kB misses fault ten pages a request: memory which goes back to the system
    and comes again.
 3. Memory: C's cache is one shared area; ours with 100,000 objects?
+4. Compression: 95k instructions above a plain request, C 82k, but in CPU time 33.6 us against 18.8 for the whole request (`rules_cost.py`, kind compression): find where the time goes which the instructions do not show (zeroed or freshly faulted memory of the encoder?).
 """

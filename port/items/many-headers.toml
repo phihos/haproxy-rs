@@ -1,0 +1,15 @@
+title = "Requests and responses with many header lines cost half as much again as in C"
+status = "ready"
+priority = 9
+depends_on = ["samples-speed"]
+touches = ["crates/hap-http/", "crates/hap-sample/src/pattern/", "crates/hap-proxy/src/h1/"]
+subsystems = []
+vtc = []
+details = """
+Left by samples-speed (`rules_cost.py`, compare-http-exchanges).
+1. `plain-h100`, a request with 97 header lines and no rules: 114k instructions, C 77k; CPU 20.2 and 10.7 us. hap-http/src/h1/scan.rs `scan`, head.rs `Head::field`; C h1.c `h1_headers_to_hdr_list`, http_htx.c. Then the same for responses, for the headers of a browser
+   (`HEADERS=browser` of saturate.py: 15 lines, the common case), for HTTP/2 and HTTP/3 heads, and what forwarding a head costs (the store, `Writer`).
+2. The parser misses the code cache and mispredicts branches more than any function of its size (259 misses, 56 and 29 mispredictions for each request and response of a kept request): fewer, simpler loops.
+3. `path_beg` on a map with 100,000 entries: 1.7 times C, each prefix length is hashed (pattern/tables.rs `first_key`); C walks one tree. The keys may come from requests (`set-map`): no weaker hash, but a tree or trie would do.
+Judge by user time of an optimised build (saturate.py, binaries taking turns), instructions second.
+"""
