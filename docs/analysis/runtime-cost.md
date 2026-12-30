@@ -157,3 +157,5 @@ A longest prefix among 100,000 `path_beg` patterns: a hash for each length 110 n
 30 December, `lua-calls`, CPU of a script against liblua, before and after: closures 1.83 and 1.30, methods 2.2 to 2.5 and 1.7 to 2.15, `sort` 2.28 and 1.93, varargs 1.62 and 1.20, `pcall` 1.40 and 1.18, `math.sqrt` 2.34 and 2.08, floats 2.83 and 2.19, strings 2.0 and 2.0. Counting the holders of a prototype and of a library function at each call (atomic operations) was the largest cause.
 
 30 December, `log-then-release`: from the response to the line of the access log, median and 99th percentile in us (release builds, `log_gap.py`): C 22 and 67, before 33 and 175, after 21 and 79. A request which closes its connection runs 67.4k instructions, C 55.7k; a kept one 45.8k and 40.3k (builds without a profile).
+
+30 December, `external-checks-fork` (600 servers a second for 8 s, CPU s of the proxy, C, before, after): one thread 1.6 to 1.8, 1.8 to 2.2, 0.7; four threads 2.4 to 3.0, 5.05, 1.1 to 1.3. A fork copies the page tables and every thread then faults on its next write (158k to 485k faults); `clone(CLONE_VM | CLONE_VFORK)` borrows the memory until `exec()` (3k).

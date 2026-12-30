@@ -125,3 +125,9 @@ Retrospective of 30 December, noon (quic-request-cost to side-protocols-cost): e
 of rules) took away waits of 60 to 240 ms and a leak; the two which went for the known gap of a small HTTP/1 request gave nothing, because the cause named in the item was a guess: tasks were said to run too often, and run less often than in C.
 An item for a known gap names a measured cause, with the figure, or its first point is to find one and it may end there. Two cheap trials by the coordinator (clock reads, a new code layout) settled two more guesses in an hour without an item.
 Faults which were there before come out of the lists "left" and "the same on main" (a hanging check counted as passed, 69 differing privilege cases): read these lists before the diff.
+
+Retrospective of 30 December, evening (samples-speed to log-then-release): eight merges, no refusal by a gate. A test lost in `port parity` which "is known to fail when its port is held" was a fault of ours after all, 5 of 450 runs: a name on the list of known
+races is a reason to repeat it alone, not to wave it through; one strace of a single request then gave the cause. A test with a fixed port blocks its own copies, so 12 jobs say nothing.
+Four of eight samples of my own showed one case which differed on every run and on `main` too: run the case against the binary of `main` first (`$S/par/haproxy`), then merge and note it. Figures of a build without a profile are not the shipped build's: the gap of a kept request
+is 2.5 us there and 6 without, so say which build a figure is of. Memory after clients which leave was found by a leak run beside a speed item: keep asking for one.
+
