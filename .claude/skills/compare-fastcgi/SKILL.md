@@ -73,6 +73,25 @@ read the socket empty or had had to wait for the body; and a read stops short wh
 takes its 8 bytes (`htx_add_data` clamps before it defrags). Both show as the sizes of the first `STDIN` records: vary
 the body around 16 kB and 32 kB, and send it at once and in two parts.
 
+## Memory and cost
+
+`hostile.py ref|ours SECONDS MODES [mpxs] [long]` prints every tenth of the time VmRSS, its anonymous and its file
+part. Much of the first burst's growth in ours is the binary's own code paged in (the file part), which C's smaller
+binary shows less of; only the anonymous part is memory which something holds. With `long` one burst lasts the whole
+time, which shows whether it levels off; `SMAPS=1` prints where the memory is at the end.
+
+`performance.py WORK NAME=BINARY...` times requests through `fcgi_app.rs`, a FastCGI application fast enough to
+measure against (CPU per request, latency at a fixed rate); `../compare-http-exchanges/scripts/icount.py BINARY fcgi
+ir 3000 OUT` counts instructions per kept request, which holds on a loaded machine.
+
+## Ends (`term_events`)
+
+The server's mux and endpoint slots come from two places of mux_fcgi.c: `fcgi_conn_report_term_evt` (the connection:
+read ends at the end of `fcgi_process_demux`, send errors in `fcgi_send`, the timeout task, `fcgi_release`, the aborts
+of a soft stop) and `se_report_term_evt` (the stream's endpoint: `fcgi_strm_propagate_term_flags`, which runs again
+with each `rcv_buf` which leaves nothing, hence `E6E1E6`; `fcgi_strm_send_abort`: `C`; `fcgi_snd_buf` of a stream in
+error). Ours tells both from `stream/ends.rs`.
+
 ## The random cases
 
 `random_cases.py SEED COUNT` runs both at once. Run it first with `OURS` set to the reference: those which differ there

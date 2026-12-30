@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CPU and latency of a FastCGI request, the reference and others in turns.
 
-    .claude/skills/catch-up/quiet.sh python3 -B performance.py WORK NAME=BINARY... [--rounds 3] [--only TEXT]
+    .claude/skills/catch-up/quiet.sh python3 -B performance.py WORK NAME=BINARY... [--rounds 3] [--only TEXT,TEXT]
 
 Release builds, h2load, fcgi_app.rs (built into WORK with rustc). One proxy thread. Kinds: `kept` (client and application connections kept),
 `no keep-conn` (an application connection a request) and `client closes` (`Connection: close`, which takes a new application connection too under
@@ -79,7 +79,7 @@ def measure(binary, port, extra, clients, size):
     process = subprocess.Popen([binary, "-db", "-f", str(work / "perf.cfg")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.3)
-        load(port, clients, extra + [f"-n{total // 10}"])
+        load(port, clients, extra + [f"-n{max(total // 10, clients)}"])
         before = cpu(process)
         done, failed = load(port, clients, extra + [f"-n{total}"])
         each = (cpu(process) - before) / len(done) * 1e6
@@ -100,7 +100,7 @@ try:
         for size in SIZES:
             for clients in (40, 400):
                 label = f"{kind:14} {size} {clients:3} clients"
-                if args.only not in label:
+                if not any(part in label for part in args.only.split(",")):
                     continue
                 found = {name: [] for name, _ in binaries}
                 for _ in range(args.rounds):
