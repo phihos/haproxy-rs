@@ -49,10 +49,16 @@ pub const MINOR: u64 = 1;
 /// A stick-table message of type `kind` with `body`.
 pub fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 2 + MAX_LENGTH_BYTES);
-    out.extend_from_slice(&[STICKTABLE, kind]);
-    encode_varint(&mut out, body.len() as u64);
-    out.extend_from_slice(body);
+    frame_into(&mut out, kind, body);
     out
+}
+
+/// [`frame`], written over what `out` holds.
+pub fn frame_into(out: &mut Vec<u8>, kind: u8, body: &[u8]) {
+    out.clear();
+    out.extend_from_slice(&[STICKTABLE, kind]);
+    encode_varint(out, body.len() as u64);
+    out.extend_from_slice(body);
 }
 
 /// A message without a body.

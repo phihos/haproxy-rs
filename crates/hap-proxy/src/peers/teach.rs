@@ -118,15 +118,21 @@ struct Update<'a> {
 }
 
 impl Update<'_> {
-    /// The message, and the number in the dictionary it tells of for the first
-    /// time.
-    fn message(&self, peer: &mut Peer, last_pushed: u32) -> (Vec<u8>, Option<usize>) {
+    /// Writes the message into `message`, by way of `body`, and gives the
+    /// number in the dictionary it tells of for the first time.
+    fn message(
+        &self,
+        peer: &mut Peer,
+        last_pushed: u32,
+        body: &mut Vec<u8>,
+        message: &mut Vec<u8>,
+    ) -> Option<usize> {
         let table = self.entry.table();
         let identified = self.identified
             || last_pushed == 0
             || self.number < last_pushed
             || self.number.wrapping_sub(last_pushed) != 1;
-        let mut body = Vec::new();
+        body.clear();
         if identified {
             body.extend_from_slice(&self.number.to_be_bytes());
         }
@@ -137,7 +143,7 @@ impl Update<'_> {
         let key = self.entry.key();
         match table.settings().key_type {
             KeyType::Str => {
-                encode_varint(&mut body, key.len() as u64);
+                encode_varint(body, key.len() as u64);
                 body.extend_from_slice(key);
             }
             KeyType::Integer => {
@@ -158,22 +164,22 @@ impl Update<'_> {
                 match data.kind() {
                     Kind::Sint => {
                         let value = values.sint(data, index).unwrap_or(0);
-                        encode_varint(&mut body, i64::from(value) as u64);
+                        encode_varint(body, i64::from(value) as u64);
                     }
                     Kind::Uint => {
                         let value = values.uint(data, index).unwrap_or(0);
-                        encode_varint(&mut body, value.into());
+                        encode_varint(body, value.into());
                     }
-                    Kind::Ull => encode_varint(&mut body, values.ull(data).unwrap_or(0)),
+                    Kind::Ull => encode_varint(body, values.ull(data).unwrap_or(0)),
                     Kind::Rate => {
                         let counter = values.freq(data, index).unwrap_or_default();
-                        encode_varint(&mut body, self.now.wrapping_sub(counter.tick).into());
-                        encode_varint(&mut body, counter.curr.into());
-                        encode_varint(&mut body, counter.prev.into());
+                        encode_varint(body, self.now.wrapping_sub(counter.tick).into());
+                        encode_varint(body, counter.curr.into());
+                        encode_varint(body, counter.prev.into());
                     }
                     Kind::Dictionary => {
                         let Some(value) = values.server_key_shared() else {
-                            encode_varint(&mut body, 0);
+                            encode_varint(body, 0);
                             continue;
                         };
                         let numbered = peer.dictionary.number(value);
@@ -185,7 +191,7 @@ impl Update<'_> {
                             content.extend_from_slice(value);
                             told = Some(numbered.number);
                         }
-                        encode_varint(&mut body, content.len() as u64);
+                        encode_varint(body, content.len() as u64);
                         body.extend_from_slice(&content);
                     }
                 }
@@ -197,7 +203,8 @@ impl Update<'_> {
             (false, true) => wire::UPDATE,
             (false, false) => wire::INC_UPDATE,
         };
-        (wire::frame(kind, &body), told)
+        wire::frame_into(message, kind, body);
+        told
     }
 }
 
@@ -338,6 +345,8 @@ impl Teaching<'_> {
         // The first message says its number.
         let mut identified = true;
         let mut sent = 0;
+        // Written over for each entry.
+        let (mut body, mut message) = (Vec::with_capacity(64), Vec::with_capacity(64));
         loop {
             let found = lookup(lesson, shared, &mut self.peer.tables[at]);
             let Some((number, entry)) = found else {
@@ -362,7 +371,7 @@ impl Teaching<'_> {
                 now: self.now,
             };
             let last_pushed = self.peer.tables[at].last_pushed;
-            let (message, told) = update.message(self.peer, last_pushed);
+            let told = update.message(self.peer, last_pushed, &mut body, &mut message);
             let what = (event::UPDATE, "src/peers.c:1448", "send update message");
             if let Err(stop) = self.send(&message, Some(at), what) {
                 // The peer would never learn the value.
