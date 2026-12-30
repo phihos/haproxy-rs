@@ -11,4 +11,5 @@ Left by cache-cost.
 visible in the output). Find when C calls the filter's payload callback and its flush for chunked messages (flt_http_comp.c `comp_http_payload`, `htx_compression_buffer_end`; filters.c) and do the same. `random_filters.py` seed 61415 cases 9 and 44 too.
 2. `show cache`: C's `cli_io_handler_show_cache` moves its key on before `applet_putchk`, so the line for which there is no room is lost at each yield (496 of 500 entries printed, 7936 of 8000), and an expired entry leaves the line before it in the buffer, which is then printed again (read, not run).
 Copy both: which lines are lost follows from the room of the applet's buffer. Hashes are seeded by process, so compare counts, for several sizes and numbers of entries, in one read and with a slow reader.
+3. compression of 1600 bytes adds 2 to 12 us more than C's: no page faults, the same system calls, no hot spot. Try with a simulated cache (icount.py SIM=yes) which part misses.
 """

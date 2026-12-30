@@ -21,6 +21,8 @@ import vtc  # noqa: E402
 UPSTREAM = (ROOT / "../upstream/ref").resolve()
 if not UPSTREAM.exists():
     UPSTREAM = Path("/home/user/upstream/ref")
+if len(sys.argv) < 2 or not Path(sys.argv[1]).is_file():
+    sys.exit(__doc__)
 ours = Path(sys.argv[1]).resolve()
 rounds, jobs = int((sys.argv[2:3] or ["8"])[0]), int((sys.argv[3:4] or ["12"])[0])
 tests = (ROOT / "port/parity/passing.txt").read_text().split()

@@ -1,8 +1,8 @@
-title = "Cache: storing, replacing and `vary`; compression of small bodies"
+title = "Cache: storing, replacing and `vary`"
 status = "ready"
 priority = 11
-depends_on = ["compressed-chunks"]
-touches = ["crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/filters/compression.rs", "crates/hap-proxy/src/stream/service.rs"]
+depends_on = ["cache-cost"]
+touches = ["crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs"]
 subsystems = []
 vtc = []
 details = """
@@ -12,5 +12,5 @@ Left by cache-cost, C and ours, us of CPU a request (`cachecost.py`, `rules_cost
 3. 100,000 objects: fill 28.6 and 37.5, hits 19.5 and 27.2.
 4. a hit with `vary` 9 to 11 and 13 to 17, swinging to 29.
 5. a hit of 100 kB 35.7 and 44.3: a 16 kB allocation and copy for each chunk.
-6. compression of 1600 bytes adds 2 to 12 us more than C's: no page faults, the same system calls, no hot spot. Try with a simulated cache (icount.py SIM=yes) which part misses.
+If the cause of a point lies in stream/, report it with its evidence instead of changing it: another item works there.
 """
