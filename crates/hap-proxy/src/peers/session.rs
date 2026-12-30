@@ -1242,8 +1242,3 @@ async fn messages(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-}
