@@ -21,6 +21,9 @@ pub(crate) struct Body {
     /// The bytes by which C has then written more than the filters had passed on: they see that much once
     /// more, with nothing behind it.
     pub lost: usize,
+    /// A filter has removed all there was of a message which had ended: C's buffer keeps a block of one
+    /// byte then to carry the end, which the byte counts see. C: htx_set_eom
+    pub emptied: bool,
 }
 
 fn size(block: &Block) -> usize {

@@ -39,7 +39,12 @@ pub(super) fn both_directions<'r>(
                 | u8::from(progress.client_left.get().is_some()) << 2;
             let (due, next) = stream.woken(events, false);
             if due {
-                stream.count_running(progress.received.get(), 0);
+                let read = progress.received.get();
+                let wrote = match stream.filters {
+                    Some(_) => progress.written.get(),
+                    None => read,
+                };
+                stream.count_running((read, wrote), 0);
             }
             Some(next)
         };

@@ -482,7 +482,11 @@ impl Txn for StreamHost<'_> {
             BodyEdit::Splice { at, remove, insert } => {
                 let from = window.offset + at;
                 let before = body.len();
-                body.splice(from, (from + remove).min(window.end()), &insert);
+                let to = (from + remove).min(window.end());
+                // C: _hlua_http_msg_delete
+                body.emptied |=
+                    body.ended && from == 0 && to > 0 && to == body.data_len() && to == body.len();
+                body.splice(from, to, &insert);
                 window.len = (window.len + body.len()).saturating_sub(before);
             }
             BodyEdit::Pass(count) => {

@@ -1146,7 +1146,8 @@ pub(super) fn receive_response<'r>(
                         if progress.client_sent.get() {
                             client.early_data();
                         }
-                        stream.sent.res_out += log::payload(&message);
+                        stream.sent.res_out += log::payload(&message)
+                            + data_filters.map_or(0, |f| f.take_bare(Direction::Response));
                         let multiplexed = client.multiplexed();
                         // With filters on the stream, what `act.ABORT` left of `http-response` is never passed on,
                         // and what it left of `tcp-response content` only if the server goes on with it. Without

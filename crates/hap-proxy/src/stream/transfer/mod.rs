@@ -175,6 +175,8 @@ struct Progress {
     request_flags: u32,
     /// The bytes of the request read after its head.
     received: Cell<u64>,
+    /// What of the body has gone to the server, where filters stand between.
+    written: Cell<u64>,
     /// What [`Request::hardening`] says, trailers included.
     client_hardening: Cell<Option<(Hardening, Hardening)>>,
     /// `tcp-response content close` has run.

@@ -631,6 +631,10 @@ impl Drop for Uploaded<'_, '_> {
         let received = self.progress.received.get();
         let stream = self.stream.get_mut();
         stream.record.bytes_in += received;
-        stream.sent.req_out += received;
+        stream.sent.req_out += if stream.filters.is_some() {
+            self.progress.written.get()
+        } else {
+            received
+        };
     }
 }

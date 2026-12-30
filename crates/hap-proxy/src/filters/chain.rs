@@ -100,6 +100,8 @@ struct Flow {
     closed: bool,
     /// What goes out when.
     sends: Sends,
+    /// Bytes of blocks which carry no body, which the next write takes along (see [`Body::emptied`]).
+    bare: u64,
 }
 
 /// How the parser finds the end of a body (`h1_parse_msg_data`).
@@ -865,6 +867,11 @@ impl Chain {
         }
     }
 
+    /// What a write of `direction` takes besides head and body, to be counted once.
+    pub fn take_bare(&self, direction: Direction) -> u64 {
+        std::mem::take(&mut self.state.borrow_mut().flows[side(direction)].bare)
+    }
+
     /// Whether the end of the message has gone through.
     pub fn sent_end(&self, direction: Direction) -> bool {
         self.state.borrow().flows[side(direction)].sent_end
@@ -1052,6 +1059,15 @@ impl Chain {
             flow.body = body;
             flow.passed = passed;
             flow.moved = moved;
+            // A head in front, data which waits, or the block which ends a chunked body leaves C's
+            // buffer something else to carry the end.
+            if std::mem::take(&mut flow.body.emptied)
+                && headers == 0
+                && flow.sends.waiting() == 0
+                && flow.framing != Some(Framing::Chunked)
+            {
+                flow.bare += 1;
+            }
             let already = flow.sent_end;
             flow.sent_end |= complete;
             already

@@ -809,14 +809,14 @@ impl Stream<'_> {
         (true, next)
     }
 
-    /// With `option contstats`: counts what has passed so far, `up` and
-    /// `down` being bytes of the two directions which are not in the
-    /// stream's record yet.
-    pub(crate) fn count_running(&mut self, up: u64, down: u64) {
+    /// With `option contstats`: counts what has passed so far, `up` (read
+    /// from the client and written to the server) and `down` being bytes of
+    /// the two directions which are not in the stream's record yet.
+    pub(crate) fn count_running(&mut self, up: (u64, u64), down: u64) {
         if self.assigned && self.counts_running() {
             let total = counters::Bytes {
-                req_in: self.record.bytes_in + up,
-                req_out: self.sent.req_out + up,
+                req_in: self.record.bytes_in + up.0,
+                req_out: self.sent.req_out + up.1,
                 res_in: self.record.bytes_out + down,
                 res_out: self.sent.res_out + down,
             };

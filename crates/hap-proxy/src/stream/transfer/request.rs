@@ -490,6 +490,11 @@ async fn forward_body(
                 // What has gone out makes room: the filters are asked again.
                 let again = filtered.is_some_and(|f| f.again(Direction::Request));
                 let body = given.as_mut().unwrap_or(&mut message);
+                // Filtered, what is written is not what was read. C: stream_process_counters
+                if let Some(filters) = filtered {
+                    let wrote = log::payload(body) + filters.take_bare(Direction::Request);
+                    progress.written.set(progress.written.get() + wrote);
+                }
                 // Whether these bytes came after the response was through. What
                 // came with the head goes out with it in the reference.
                 let through = !std::mem::take(&mut first_chunk) && progress.response_done.get();

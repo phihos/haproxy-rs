@@ -859,7 +859,9 @@ pub(super) async fn run(
             | u8::from(activity.server_closed.get()) << 1;
         let (due, next) = counted.stream.woken(events, true);
         if due {
-            counted.stream.count_running(sent.get(), received.get());
+            counted
+                .stream
+                .count_running((sent.get(), sent.get()), received.get());
         }
         Some(next)
     })
