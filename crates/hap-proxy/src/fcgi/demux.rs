@@ -216,6 +216,9 @@ impl Conn {
                     stream.news = true;
                     stream.readable.notify_one();
                     self.held_up = true;
+                    // The reference closes the connection once the stream has
+                    // left: nothing behind the record can be read.
+                    self.keep_conn = false;
                     return false;
                 };
                 stream.received_end = true;

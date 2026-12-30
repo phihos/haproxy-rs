@@ -124,6 +124,15 @@ fn a_stream_takes_no_more_than_a_buffer() {
 }
 
 #[test]
+fn an_end_of_request_which_cannot_be_read_ends_the_connection() {
+    let mut conn = conn(false);
+    conn.keep_conn = true;
+    feed(&mut conn, &record(kind::END_REQUEST, 1, &[0; 2]), 64);
+    assert!(conn.streams[&1].error);
+    assert!(!conn.keep_conn);
+}
+
+#[test]
 fn a_stdin_record_takes_what_the_buffer_has_left() {
     use super::handle::stdin_room;
     // The parameters wait in the buffer: C's first record of a body which ends with this.
