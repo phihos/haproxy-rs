@@ -1,0 +1,13 @@
+title = "Bodies of the cache reach the client without a copy per chunk"
+status = "ready"
+priority = 11
+depends_on = ["cache-cost-rest", "response-order"]
+touches = ["crates/hap-http/src/message/store", "crates/hap-cache/", "crates/hap-proxy/src/service", "crates/hap-proxy/src/stream/transfer"]
+subsystems = []
+vtc = []
+details = """
+Left by cache-cost-rest. A hit of 100 kB costs 47 us of CPU and 37 in C (100 kB is 7 chunks; at 5 MB we are level, at 1 kB below). `Delivery::run` calls `Io::write`, which ends in `Store::push_data`: a new 16 kB `Vec` and a copy for each chunk, 103k instructions a request against 94.5k.
+C copies once too, into a buffer of its pool. Try first the cheap way, buffers which are used again (does the transport give them back?), then sharing the stored body (`Arc` and a range) as a chunk of the message. Same bytes, same chunk borders on the wire, same accounting of `tune.bufsize` and of slow readers' memory.
+Memory: a full cache of 100 kB objects stands at 96 to 104 MB (C 98), since glibc keeps what was freed; bodies in pieces of one size may cure it and serve the above as well.
+The same for other bodies we hold whole: errorfile, `return ... file`, the statistics page. Measure with `cachecost.py hits`, `CALLGRIND=`, `NOCACHE=1`.
+"""

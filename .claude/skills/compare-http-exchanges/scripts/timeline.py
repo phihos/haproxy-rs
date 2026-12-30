@@ -212,7 +212,11 @@ listen li
 def norm(events):
     # order within the same half second is not fixed between proxies
     if not all(re.match(r" *[\d.]+ ", e) for e in events): return events
-    return sorted(events, key=lambda e: (float(e[:4]), e[5:].split()[0]))
+    # Each connection of the server has a thread of its own: which of two writes first within a moment is chance.
+    def place(e):
+        words = e[5:].split()
+        return float(e[:4]), words[0], words[1] if words[0] == "SERVER" else ""
+    return sorted(events, key=place)
 
 def main():
     scope = {"OK": OK, "BASE": BASE}
