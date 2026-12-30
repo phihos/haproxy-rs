@@ -145,8 +145,12 @@ def drawn(seed, count):
 
 def excluded(front, words):
     """Whether the client offers nothing but suites which docs/DEVIATIONS.md excludes: static RSA, CBC, NULL,
-    PSK and SRP. Only a client held to TLS 1.2 does, by itself or by the frontend. No frontend here has DH
+    PSK and SRP, or nothing but signatures with SHA-224. Only a client held to TLS 1.2 does, by itself or by the frontend. No frontend here has DH
     parameters, so a DHE suite does not count."""
+    # Held to TLS 1.2 with SHA-224 as the only algorithm for the certificate's key: rustls signs with none.
+    if "-sigalgs" in words and ("-tls1_2" in words or front == "v12") and "-tls1_3" not in words and \
+            words[words.index("-sigalgs") + 1] == "RSA+SHA224":
+        return True
     if "-cipher" not in words or not ("-tls1_2" in words or front == "v12") or "-tls1_3" in words:
         return False
     asked = words[words.index("-cipher") + 1]
@@ -317,7 +321,7 @@ def main():
         for proxy in proxies:
             proxy.process.kill()
         shutil.rmtree(directory, ignore_errors=True)
-    print("%d of %d cases differ; %d left out, which offer only suites that are not served" % (different, total, left_out))
+    print("%d of %d cases differ; %d left out, which offer only suites or signatures that are not served" % (different, total, left_out))
     if random_cases:
         print("SAMPLE " + json.dumps(sample))
     return 1 if different else 0

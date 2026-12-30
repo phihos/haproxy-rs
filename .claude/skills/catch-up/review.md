@@ -115,3 +115,8 @@ Race sweep: three tests fail now and then, each as often with the reference (100
 Retrospective of 30 December, early (code-data-placement to filtered-bodies-last): seven merges, no refusal; review to merge now about a quarter of an hour. Each large gain of these items came from a figure nobody had taken
 (HTTP/3 downloads, ends of server connections), not from another round on a figure which was known: when an item gives a tenth of what the one before gave, the next one measures something new. Files are what keeps the fourth
 implementer waiting: before a slot is free, look which directory no active item holds and plan for it.
+
+Retrospective of 30 December, morning (exchange-shape to large-config): six merges, no refusal. Two of the six gave less than their figure promised (exchange-shape nothing, h2-request-cost a third): both went once more over a cost
+already looked at. large-config, a size nobody had measured, gave the most and found that many bind lines with a small maxconn were refused altogether. So one hand-in in three asks for shapes nobody tried, and lists what is worse than C.
+A bound loosened in a test is sent back once: a sharper fact usually exists beside it. Random cases which differ are now repeated by the script on both sides (`ours 5/5, C 0/5`): in its first run it told two faults from three
+cases of chance without a rerun by hand. Tails (p99) from three rounds are not a finding; ten rounds with the reference twice are.
