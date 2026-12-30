@@ -175,8 +175,19 @@ pub struct ProcessInfo {
     pub listeners: u32,
 }
 
-/// Prepares a command of the runtime before it is started.
-pub type ChildSetup = Arc<dyn Fn(&mut std::process::Command) + Send + Sync>;
+/// The program of one run of an external check.
+pub struct Program<'a> {
+    /// `external-check command`, searched for in `PATH` of `environment` if it
+    /// has no slash.
+    pub command: &'a [u8],
+    pub args: [&'a [u8]; 4],
+    /// `name=value`, in the order the program sees them.
+    pub environment: Vec<std::ffi::CString>,
+}
+
+/// Starts such a program as a process of ours and gives its number. It does not
+/// wait for the program to run: one which cannot be run ends with code 255.
+pub type ChildSetup = Arc<dyn Fn(Program<'_>) -> std::io::Result<i32> + Send + Sync>;
 
 /// Everything start-up hands over.
 pub struct Setup {
@@ -208,8 +219,8 @@ pub struct Setup {
     pub max_fd: Option<i32>,
     /// Converts to local time, which needs the system.
     pub local_time: fn(i64) -> LocalTime,
-    /// What only the binary may do to the command of an external check: the
-    /// descriptors and limits it starts with.
+    /// How only the binary may start the program of an external check: with
+    /// which descriptors, limits and signals.
     pub child_setup: ChildSetup,
     /// Run first in every thread: what only the binary may do to it.
     pub on_thread_start: Arc<dyn Fn(usize) + Send + Sync>,

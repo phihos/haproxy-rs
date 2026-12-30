@@ -5,9 +5,7 @@
 //! process_chk_proc()
 
 use std::ffi::{CString, OsStr, OsString};
-use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -22,7 +20,8 @@ use tokio::time::{Instant, timeout_at};
 
 use super::schedule::Found;
 use super::status::Status;
-use super::{Kind, reap, spawner};
+use super::{Kind, reap};
+use crate::Program;
 use crate::runtime::Shared;
 
 /// Runs the command of a server once and says what came of it.
@@ -42,42 +41,32 @@ pub(super) async fn check(
     };
     // What no process has said leaves the code of the run before.
     let before = || run.check(Kind::Health).lock().code;
-    // In one piece, so that the run takes the server as it is when the process
-    // is made, and its duration and time limit count from there, as C's do.
-    let start = || {
-        let mut command = prepare(shared, server, command.unwrap_or_default(), path);
-        (shared.child_setup)(&mut command);
-        run.check(Kind::Health).lock().start();
-        let began = Instant::now();
-        command.spawn().map(|child| (began, child.id()))
-    };
-    let (began, pid) = match spawner::in_turn(start).await {
-        // A process number fits.
-        Ok((began, pid)) => (began, Pid::from_raw(pid.cast_signed())),
+    // The run takes the server as it is when the process is made, and its
+    // duration and time limit count from there, as C's do.
+    let program = prepare(shared, server, path);
+    run.check(Kind::Health).lock().start();
+    let began = Instant::now();
+    let args = program.args.each_ref().map(Vec::as_slice);
+    let started = (shared.child_setup)(Program {
+        command: command.unwrap_or_default(),
+        args,
+        environment: program.environment,
+    });
+    let pid = match started {
+        Ok(pid) => Pid::from_raw(pid),
         Err(error) => {
             let why = hap_config::text::os_error(&error);
-            // What `fork()` says, and what `exec()` does.
-            let forked = !matches!(
-                error.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::OutOfMemory
+            let allowed = shared.global.insecure_fork;
+            let cause = if allowed {
+                ""
+            } else {
+                " (likely caused by missing 'insecure-fork-wanted')"
+            };
+            let message = format!(
+                "Failed to fork process for external health check{cause}: {why}. Aborting."
             );
-            let message = if forked {
-                format!("Failed to exec process for external health check: {why}. Aborting.")
-            } else {
-                let allowed = shared.global.insecure_fork;
-                let cause = if allowed {
-                    ""
-                } else {
-                    " (likely caused by missing 'insecure-fork-wanted')"
-                };
-                format!("Failed to fork process for external health check{cause}: {why}. Aborting.")
-            };
             crate::usermsgs::say("ALERT", b"", message.as_bytes(), shared.quiet);
-            return if forked {
-                say(Status::ProcessError, "", 255)
-            } else {
-                say(Status::SocketError, &why, before())
-            };
+            return say(Status::SocketError, &why, before());
         }
     };
     // `timeout check` only says that `timeout connect` counts too.
@@ -121,13 +110,13 @@ fn end(shared: &Shared, pid: Pid) {
     reap::signal(pid, Signal::SIGTERM);
 }
 
-/// The command of one run with its arguments and environment.
-fn prepare(
-    shared: &Shared,
-    (at, number): (usize, usize),
-    command: &[u8],
-    path: Option<&[u8]>,
-) -> Command {
+/// The arguments and environment of one run.
+struct Run {
+    args: [Vec<u8>; 4],
+    environment: Vec<CString>,
+}
+
+fn prepare(shared: &Shared, (at, number): (usize, usize), path: Option<&[u8]>) -> Run {
     let proxy = &shared.proxies[at];
     let server = &proxy.servers[number];
     let run = &shared.states[at].servers[number];
@@ -191,15 +180,15 @@ fn prepare(
         ("HAPROXY_SERVER_PROTO", variable(mode.as_bytes())),
     ];
 
-    let mut child = Command::new(OsStr::from_bytes(command));
-    child.args([&proxy_address, &proxy_port, &address, &port].map(|a| OsStr::from_bytes(a)));
     let preserved = shared.global.external_check == Some(ExternalCheck::PreserveEnv);
     let kept = preserved
         .then(|| shared.env.entries())
         .into_iter()
         .flatten();
-    hap_net::ordered_environment(&mut child, environment(kept, &set));
-    child
+    Run {
+        environment: environment(kept, &set),
+        args: [proxy_address, proxy_port, address, port],
+    }
 }
 
 /// The variables of a run as C passes them: those of the process it keeps in
