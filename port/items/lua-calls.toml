@@ -1,0 +1,17 @@
+title = "Lua: what a call costs, and a log line which a script overwrites"
+status = "ready"
+priority = 11
+depends_on = ["lua-speed"]
+touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
+subsystems = []
+vtc = []
+details = """
+Left by lua-speed; `rules_cost.py` (compare-http-exchanges), `hooked.py` and `lua-run` (compare-with-liblua).
+1. A difference first: in C `core.Info` (and its like) called by a fetch inside a `log-format` overwrites the access log line which is being made, as both use one buffer (hlua.c `hlua_sendlog`, log.c); ours prints both lines whole. Find out exactly what C
+   gives (which part is lost, with short and long messages, for each log function, `http-request lua` in the same request), and copy it if it is the same from run to run; else say so for docs/DEVIATIONS.md.
+2. `debug.sethook` is missing.
+3. Calls cost twice liblua's CPU at 1.0 to 1.5 times its instructions (float 2.2, sort 2.05, string library 2.0, closures and methods 1.84, varargs 1.8, tables 1.5). No misses of cache or branches: values copied in pieces and read back whole, and
+   atomics. Take one thing out at a time and time it before building: `Arc` cloned for each call (`Proto` twice, the library's function once), `Frame` moved by value (vm/call.rs `call_frame`, `finish`, `deliver`), comparisons of `sort` through
+   a boxed continuation.
+4. A service costs 1.4 times C's (110 allocations a request).
+"""
