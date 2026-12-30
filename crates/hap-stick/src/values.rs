@@ -48,7 +48,7 @@ impl Layout {
 
     pub(crate) fn empty(&self) -> Data {
         Data {
-            words: vec![0; self.words as usize].into(),
+            words: Words::zero(self.words as usize),
             server_key: None,
         }
     }
@@ -63,9 +63,50 @@ fn width(kind: Kind) -> u32 {
     }
 }
 
+/// The words of an entry, in place for as many as a few counters and a rate
+/// take: one allocation less for each entry.
+#[derive(Debug)]
+enum Words {
+    Short(u8, [u32; SHORT]),
+    Long(Box<[u32]>),
+}
+
+/// The most [`Words`] keeps in place.
+const SHORT: usize = 5;
+
+impl Words {
+    fn zero(len: usize) -> Words {
+        if len <= SHORT {
+            Words::Short(len as u8, [0; SHORT])
+        } else {
+            Words::Long(vec![0; len].into())
+        }
+    }
+}
+
+impl Deref for Words {
+    type Target = [u32];
+
+    fn deref(&self) -> &[u32] {
+        match self {
+            Words::Short(len, words) => &words[..usize::from(*len)],
+            Words::Long(words) => words,
+        }
+    }
+}
+
+impl DerefMut for Words {
+    fn deref_mut(&mut self) -> &mut [u32] {
+        match self {
+            Words::Short(len, words) => &mut words[..usize::from(*len)],
+            Words::Long(words) => words,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Data {
-    words: Box<[u32]>,
+    words: Words,
     server_key: Option<Arc<[u8]>>,
 }
 

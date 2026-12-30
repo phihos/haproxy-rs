@@ -39,7 +39,7 @@ impl Borrow<[u8]> for ByKey {
 
 impl PartialEq for ByKey {
     fn eq(&self, other: &ByKey) -> bool {
-        self.0.key == other.0.key
+        *self.0.key == *other.0.key
     }
 }
 
@@ -53,7 +53,7 @@ impl PartialOrd for ByKey {
 
 impl Ord for ByKey {
     fn cmp(&self, other: &ByKey) -> std::cmp::Ordering {
-        self.0.key.cmp(&other.0.key)
+        self.0.key.cmp(&*other.0.key)
     }
 }
 

@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use hap_core::freq::tick;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use crate::key::Stored;
 use crate::table::Table;
 use crate::values::{Data, Values};
 
 #[derive(Debug)]
 pub(crate) struct Entry {
-    pub(crate) key: Box<[u8]>,
+    pub(crate) key: Stored,
     /// That of the key it was asked for with.
     pub(crate) bucket: u8,
     /// The holders (`ref_cnt`). It only grows under the lock of the bucket or

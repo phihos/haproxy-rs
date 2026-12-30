@@ -79,6 +79,43 @@ impl Table {
     }
 }
 
+/// The bytes of a key as its entry keeps them. Short ones, which addresses,
+/// numbers and most names are, lie in the entry itself: comparing keys then
+/// reads no other memory, and there is one allocation less.
+#[derive(Debug)]
+pub(crate) enum Stored {
+    Short(u8, [u8; SHORT]),
+    Long(Box<[u8]>),
+}
+
+/// The most a [`Stored`] keeps in place, with which it is no larger than for a
+/// long one.
+const SHORT: usize = 22;
+
+impl From<&[u8]> for Stored {
+    fn from(key: &[u8]) -> Stored {
+        let mut bytes = [0; SHORT];
+        match bytes.get_mut(..key.len()) {
+            Some(room) => {
+                room.copy_from_slice(key);
+                Stored::Short(key.len() as u8, bytes)
+            }
+            None => Stored::Long(key.into()),
+        }
+    }
+}
+
+impl std::ops::Deref for Stored {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Stored::Short(len, bytes) => &bytes[..usize::from(*len)],
+            Stored::Long(bytes) => bytes,
+        }
+    }
+}
+
 /// The string `text` up to a NUL, at most `most` bytes of it.
 fn cut_string(text: &[u8], most: usize) -> &[u8] {
     let text = text.get(..most).unwrap_or(text);
