@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """cork.py HAPROXY [name-part...]: when the parts of a request reach an HTTP/1 server (seconds, bytes), per kind of client and option.
 
-Each case also with tune.disable-fast-forward (`/noff`). Run it with both binaries and diff. A 1.2 for 1.0 is a part which was sent with MSG_MORE: the system held it 200 ms."""
+Each case also with tune.disable-fast-forward (`/noff`). RANDOM=seed N=count: random requests instead, to be
+compared with cork_compare.py, which says where the server has something later than from the reference. Run it with both binaries and diff. A 1.2 for 1.0 is a part which was sent with MSG_MORE: the system held it 200 ms."""
 import socket,sys,time,subprocess,threading,struct,tempfile,concurrent.futures
 def frame(t,f,sid,p): return struct.pack('>I',len(p))[1:]+bytes([t,f])+struct.pack('>I',sid)+p
 def lit(n,v): return b'\x00'+bytes([len(n)])+n+bytes([len(v)])+v
@@ -70,7 +71,25 @@ def run(name):
         return got
     finally:
         p.kill(); p.wait()
+def random_case(r):
+    """An HTTP/1 request of random framing and small parts, cut anywhere."""
+    opt=r.choice(['','','','filter trace quiet','option http-no-delay'])
+    head=b'connection: upgrade\r\nupgrade: foo\r\n' if r.random()<.1 else b''
+    if r.random()<.5:
+        sizes=[r.choice([1,7,100,900]) for _ in range(r.randint(1,4))]
+        body=b''.join(chunk(n) for n in sizes)+b'0\r\n'+r.choice([b'',b'',b'x-t: 1\r\n'])+b'\r\n'; cl=CH
+    else: body=b'x'*r.choice([10,200,1000,5000]); cl=b'content-length: %d\r\n'%len(body)
+    whole=H1(head,cl)+body; first=len(H1(head,cl))
+    cuts=sorted({r.choice([first,r.randint(first,len(whole))]) for _ in range(r.randint(1,4))})
+    pieces=[whole[a:b] for a,b in zip([0]+cuts,cuts+[len(whole)]) if b>a]
+    if r.random()<.2 and len(pieces)>1: pieces.pop()
+    return ('',opt,pieces,None)
+if 'RANDOM' in __import__('os').environ:
+    import random
+    for i in range(int(__import__('os').environ.get('N','100'))):
+        r=random.Random(int(__import__('os').environ['RANDOM'])*1000+i); cases['r%03d'%i]=random_case(r)
 with concurrent.futures.ThreadPoolExecutor(4) as ex:
     names=list(cases)+[n+'/noff' for n in cases]
+    if 'RANDOM' in __import__('os').environ: names=[n+('/noff' if int(n[1:])%4==3 else '') for n in cases if n[0]=='r']
     if len(sys.argv)>2: names=[n for n in names if any(w in n for w in sys.argv[2:])]
     for n,r in zip(names,ex.map(run,names)): print(n,r)

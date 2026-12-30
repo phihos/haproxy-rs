@@ -199,7 +199,8 @@ what was a matter of copies was worth 0.01 to 0.05 ms a MB, the sends to the ser
 when it is a segment of its own, and almost nothing when the flag holds both back. `scripts/cork.py HAPROXY [name-part...]`
 shows which parts of a request wait (1.2 s for 1.0 s), per kind of client and also without fast-forwarding. What C forwards
 past its stream (HTTP/1 with a length, the inside of a chunk) goes as the part before it; everything else of an unfinished
-request waits (`Writer::holds`). `strace -e trace=sendto,sendmsg -v` shows the flag on each send (C uses `sendmsg`).
+request waits (`Writer::holds`). `RANDOM=seed N=150 cork.py BINARY` sends random requests cut anywhere;
+`cork_compare.py REF.txt OURS.txt` lists those where the server has something later than from C (none may be). `strace -e trace=sendto,sendmsg -v` shows the flag on each send (C uses `sendmsg`).
 Held data is lost with a reset, so how much a server receives of an aborted request depends on it, and on the peer's
 window: what is more than half of it leaves all the same (32 kB on loopback). `crates/haproxy/tests/leaving.rs` sees
 this: run it after a change here. A debugging print of the proxy is lost under `-q`, and as root it cannot open files
