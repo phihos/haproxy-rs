@@ -1,0 +1,16 @@
+title = "Another shape of the exchange: its state in one place, proved on the response"
+status = "ready"
+priority = 7
+depends_on = ["request-memory-last", "filtered-bodies-rest"]
+touches = ["crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/upstream.rs"]
+subsystems = []
+upstream = ["src/stream.c: process_stream()", "include/haproxy/stream-t.h"]
+vtc = []
+details = """
+Rule 5 of docs/ARCHITECTURE.md. An active request takes 8.4 kB, C 5.0 (4336 bytes of pools); a kept request touches 491 lines of heap, C 159, and writes 494, C 200; CPU at saturation is 1.1 to 1.4 times C's although the instructions are nearly the same (docs/analysis/runtime-cost.md: request-memory-last, code-data-placement). Of the 3.4 kB, almost all is the state of nested futures: `forward` 2984 (the response's future 1168: 840 of locals which live over every wait, 320 the largest wait; the request's 336; both directions 248), then phases, `run_prepared`, `serve_request` around it. Three items have taken what could be taken without changing the shape.
+Estimate of the implementer, not built: one struct for each exchange (server, written head, parser, progress, the state of both directions: about 1000 bytes), polled by hand, the client halves made anew at each poll: the future from 4760 to about 2400 bytes, an active request to about 6 kB.
+1. Split `receive_response` into the head (with its rules, retries and captures) and the body. The body's loop is what most of the time runs, and needs few of the head's locals: put what the head leaves in a struct in place, and end the head's locals there. This may already give a good part: measure.
+2. Write the body's phase, for HTTP/1 on both sides without filters, as a struct with a `poll` of its own; all else goes on through the async code. Measure what this gives: bytes of the future, `idle_memory.py active`, `footprint.py data`, `icount.py keep`, `saturate.py` at 40 and 400.
+3. Then decide with the figures: less than 0.5 kB and nothing in CPU time says the shape is not worth its price: say so with the table, and keep only what is simpler than before. If it pays, name the next steps in order with their estimates; do not begin them.
+Behaviour stays as it is, the order of events included: most differences from C were found in this code. No `unsafe` outside hap-net.
+"""

@@ -103,3 +103,6 @@ What differs is how much a request touches (`footprint.py`): 521 lines of heap (
 CPU at saturation with 40 connections then 19.0 to 20.8 us, C 17.3 to 17.7; user time 9.6 to 10.4, C 7.8 to 7.9.
 
 30 December, `filtered-bodies-rest`: instructions above a request without filters: `bwlim` on a POST 57.0k, now 43.4k (C 26.7k), on a GET 18.6k, now 16.8k (6.1k), compression 223k, now 217k (195k). CPU of the POST 165 to 170 us, now 135 to 160 (C 99 to 126).
+
+30 December, `request-memory-last`: an active request from 8.6 to 8.4 kB, C 5.0; waiting for its connection 9.9 to 9.6, C 9.2. C's pools for one: stream and transaction 1288, connections and addresses 912, both h1s and h1c 800, tasks, connectors and descriptors 1056, session 184. Ours has about the same in each of these but the last two: the async state of the exchange, without the `Stream`, is 3.4 kB (`forward` 2984, of it the response 1168 and the request 336).
+CPU did not move, nor what a request touches (491 lines of heap, 500 before). Next step: exchange-shape.
