@@ -1,0 +1,15 @@
+title = "HTTP/3 downloads at 1.6 times C's CPU"
+status = "ready"
+priority = 7
+depends_on = []
+touches = ["crates/hap-proxy/src/quic/", "crates/hap-quic/src/"]
+subsystems = []
+upstream = ["src/quic_tx.c", "src/quic_sock.c: qc_snd_buf()", "src/mux_quic.c: qcc_io_send(), qcs_send()", "src/h3.c: h3_resp_data_send()", "src/quic_tp.c", "src/quic_cc_cubic.c"]
+vtc = []
+details = """
+Rule 5 of docs/ARCHITECTURE.md. Large responses to HTTP/3 clients, four threads, one stream a connection: 4.64 ms of CPU a MB (user 2.83), C 2.91 (1.60); with one thread ours 4.39, with ten streams 5.10 (`bulk_streams.py`, cases h3down-*, release builds; from h2-user-time). Uploads are level (3.41, C 3.62).
+1. Account for it, a MB: system calls and their sizes (segments for each `sendmsg` with UDP_SEGMENT, C's and ours), packets and their sizes, ACKs received and what each costs, encryption and header protection (bytes a call), copies from the server's buffer to the packet, wakes and timers. Take the largest first.
+2. Look at the same with small responses (`h2load --h3` or runtime/ of compare-quic-interop, 100 bytes, 1 and 40 connections) and at the memory of a connection, idle and during a download.
+3. With loss (compare-quic-interop) nothing may get worse: throughput and what is sent again, before and after.
+The packets on the wire stay as C's where they are now: sizes, coalescing, frames in their order.
+"""

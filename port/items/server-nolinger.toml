@@ -1,0 +1,16 @@
+title = "option nolinger towards servers: the connection is reset wherever C ends it early"
+status = "ready"
+priority = 8
+depends_on = []
+touches = ["crates/hap-proxy/src/server/", "crates/hap-net/src/transport.rs", "crates/hap-net/src/connect.rs", "crates/hap-proxy/src/tcp/"]
+subsystems = []
+upstream = ["src/backend.c 2206, 2781, 3006", "src/stconn.c 675-740: sc_app_abort_conn(), sc_app_shut_conn()", "src/stream.c 1800-1819, 2661-2779", "src/http_ana.c 1372-1468, 1816, 2168"]
+vtc = []
+details = """
+With `option nolinger` in a backend C sets SC_FL_NOLINGER on the server side as it connects, so that its shutdowns are silent and the close resets. Ours has it for clients (`nolinger` of the bind line, hap-net transport.rs) and not for every end of a server connection.
+Case: timeline.py as sample_runtime.py calls it, `--seed 33801 --cases 12 --areas http1-exchange`, case 11 (`504 [option nolinger] PUT 1.1 chunk stop`): the client stops within its body, 400 after `timeout client`; the server sees a reset in C, a close in ours. Every run.
+1. List where C sets SC_FL_NOLINGER and what follows from it, with and without the option, and which ends ours has right: for each end (client timeout, client abort, server timeout, response complete with the request unfinished, tunnel ends, TCP, a kept connection) let a server of a script say reset or close, and how much it had been sent. A table for both sides, both proxies; HTTP/1, TLS and HTTP/2 servers.
+2. Mend what differs, with the fewest places: a flag of the transport set where the connection is made and cleared where it is given back to the pool, if that is what the table shows.
+3. A script which compares the table (compare-http-exchanges), with and without the option, and random cases of timeline.py with it: 200.
+stream/ is held by exchange-shape: a line or two only, and say so.
+"""

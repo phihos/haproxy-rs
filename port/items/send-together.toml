@@ -1,0 +1,15 @@
+title = "What C sends in one piece: head with the first data, parts of an HTTP/1 request with MSG_MORE"
+status = "ready"
+priority = 10
+depends_on = ["exchange-shape", "bulk-rest", "h2-user-time"]
+touches = ["crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/tunnel.rs", "crates/hap-proxy/src/h1/"]
+subsystems = []
+upstream = ["src/mux_h1.c: h1_snd_buf(), h1_make_data(), h1_make_chunk(), h1_fastfwd()"]
+vtc = []
+details = """
+`cork.py` of compare-http-exchanges shows all of it.
+1. HTTP/2 client to an HTTP/1 server: C writes the head and the first data together (`h2-together` 150 bytes, `h2-nocl-together` 162), ours the head alone: the `Sink::H1` arm of `send_request` (stream/transfer/request.rs) forwards the head before it takes anything.
+2. C holds back parts with MSG_MORE (the server has them 0.2 s later when the client stalls) and ours sends them at once: `h1-ch-*`, `h1-upgrade`, `h1-trace`, `h1-comp`, and with `tune.disable-fast-forward` every `h1-*`. For bodies through filters mind crates/haproxy/tests/leaving.rs: C has passed 49 kB before it holds, ours 28.
+3. A split chunk is cut 95/7 in C, 97/5 in ours.
+4. A tunnel of an HTTP/2 client (stream/tunnel.rs, about line 520) sends the rest of a frame by itself: the wait of one turn which `H2Request::receive` has now does it (133 sends a MB instead of 196).
+"""
