@@ -8,7 +8,8 @@ The reference itself gives these differently from run to run: `S2s1` or `S2S1s1`
 came in one read or two, `101 --` or `101 cD` of "tunnel server shuts", `B` for `2` in a socket's events, and most ends
 of "tcp response ..." and "tcp server not reading".
 
-SHOW=1 prints the whole table, else the lines which differ. OURS=, WORKERS=, SERVERS=h1,tls,h2,h2tls, OPTS=0,1."""
+SHOW=1 prints the whole table, else the lines which differ. OURS=, WORKERS=, SERVERS=h1,tls,h2,h2tls,unix,socks4,fcgi, OPTS=0,1. A unix socket, a server behind a SOCKS4 proxy
+and a FastCGI application are not in the default set; the latter has no rows of tunnels and of mode tcp."""
 import itertools, os, re, select, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -48,9 +49,11 @@ class Server:
     sleep, "shut", "stall" (read nothing for that long). Everything else is read until the connection ends."""
     def __init__(self, kind, case):
         self.kind, self.case = kind, case
-        self.s = socket.socket(); self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
-        self.s.bind(("127.0.0.1", 0)); self.s.listen(64)
-        self.port = self.s.getsockname()[1]
+        unix = kind == "unix"
+        self.s = socket.socket(socket.AF_UNIX if unix else socket.AF_INET)
+        self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+        self.s.bind(os.path.join(HERE, "s%d" % next(NEXT_PORT)) if unix else ("127.0.0.1", 0)); self.s.listen(64)
+        self.port = self.s.getsockname() if unix else self.s.getsockname()[1]
         self.seen = {}; self.threads = []
         threading.Thread(target=self.accept, daemon=True).start()
 
@@ -111,7 +114,17 @@ class Server:
                         inc.write(d)
                 c.sendall(out.read())
                 tls = (obj, inc, out)
-            if self.kind.startswith("h2"):
+            if self.kind == "socks4":
+                # The request, which no user name lengthens, is granted.
+                asked = b""
+                while len(asked) < 9:
+                    d = c.recv(9 - len(asked))
+                    if not d: raise EOFError
+                    asked += d
+                c.sendall(b"\0\x5a" + bytes(6))
+            if self.kind == "fcgi":
+                self.fcgi(c, seen)
+            elif self.kind.startswith("h2"):
                 self.h2(send, recv, seen)
             else:
                 self.h1(c, send, recv, seen)
@@ -154,6 +167,48 @@ class Server:
                 total += len(d)
         finally:
             seen.append("got %s" % size(total))
+
+    def fcgi(self, c, seen):
+        buf, body, ended = b"", 0, False
+        def record(kind, rid, data):
+            c.sendall(struct.pack("!BBHHBB", 1, kind, rid, len(data), 0, 0) + data)
+        def take():
+            """The next record as (type, id, content), or None at the end of the connection."""
+            nonlocal buf
+            while len(buf) < 8 or len(buf) < 8 + int.from_bytes(buf[4:6], "big") + buf[6]:
+                d = c.recv(65536)
+                if not d: return None
+                buf += d
+            kind, rid, n, pad = buf[1], int.from_bytes(buf[2:4], "big"), int.from_bytes(buf[4:6], "big"), buf[6]
+            content, buf = buf[8:8 + n], buf[8 + n + pad:]
+            return kind, rid, content
+        try:
+            stall = any(isinstance(s, tuple) for s in self.case.get("reply", []))
+            while True:
+                got = take()
+                if got is None: return
+                if got[0] == 1: seen.append("begin")
+                if got[0] == 2: seen.append("abort")
+                # The request is answered once its parameters are through.
+                if got[0] == 4 and not got[2]:
+                    rid = got[1]
+                    for step in self.case.get("reply", []):
+                        if isinstance(step, float): time.sleep(step)
+                        elif step == "shut": return
+                        elif isinstance(step, bytes):
+                            head, _, data = step.partition(b"\r\n\r\n")
+                            if not head.startswith(b"HTTP/"): record(6, rid, step); continue
+                            lines = head.split(b"\r\n")
+                            out = b"Status: " + lines[0].split()[1] + b"\r\n"
+                            out += b"".join(l + b"\r\n" for l in lines[1:]) + b"\r\n" + data
+                            for at in range(0, len(out), 32768): record(6, rid, out[at:at + 32768])
+                            length = re.search(rb"Content-Length: (\d+)", head)
+                            if length and len(data) == int(length.group(1)):
+                                record(6, rid, b""); record(3, rid, bytes(8))
+                    if stall: time.sleep(2.5)
+                if got[0] == 5: body += len(got[2])
+        finally:
+            seen.append("stdin %s" % size(body))
 
     def h2(self, send, recv, seen):
         buf = b""
@@ -219,7 +274,13 @@ def size(n):
     return str(n) if n < 4096 else ">4k"
 
 def config(case, kind, opt, port, sport, stats):
-    server = {"h1": "", "tls": "ssl verify none", "h2": "proto h2", "h2tls": "ssl verify none alpn h2"}[kind]
+    server = {"h1": "", "tls": "ssl verify none", "h2": "proto h2", "h2tls": "ssl verify none alpn h2",
+              "unix": "", "socks4": "", "fcgi": "proto fcgi"}[kind]
+    address = "unix@%s" % sport if kind == "unix" else "127.0.0.1:%d" % sport
+    app = ""
+    if kind == "socks4":
+        # The server's address is never met: the proxy is the script.
+        address, server = "127.0.0.2:80", "socks4 127.0.0.1:%d" % sport
     mode = case.get("mode", "http")
     return """global
     nbthread 1
@@ -240,10 +301,11 @@ frontend fe
 backend li
     %s
     %s
-    server s1 127.0.0.1:%d %s %s
-""" % (stats, mode, case.get("tc", "900ms"), case.get("ts", "900ms"), case.get("defaults", ""), port,
+    server s1 %s %s %s
+%s""" % (stats, mode, case.get("tc", "900ms"), case.get("ts", "900ms"), case.get("defaults", ""), port,
        "proto h2" if case.get("h2client") else "", "option nolinger" if opt else "",
-       case.get("rules", ""), sport, server, case.get("server", ""))
+       case.get("rules", "") + ("\n    use-fcgi-app a" if kind == "fcgi" else ""), address, server,
+       case.get("server", ""), "fcgi-app a\n    docroot /r\n" if kind == "fcgi" else "")
 
 def run(binary, case, kind, opt):
     server = Server(kind, case)
@@ -473,7 +535,9 @@ def main():
     opts = [int(o) for o in os.environ.get("OPTS", "0,1").split(",")]
     jobs = [(c, kind, opt) for c in CASES for kind in servers for opt in opts
             if (not words or any(w in c["name"] for w in words))
-            and not (c.get("mode") == "tcp" and kind.startswith("h2"))]
+            and not (c.get("mode") == "tcp" and (kind.startswith("h2") or kind == "fcgi"))
+            and not (kind == "fcgi" and ("tunnel" in c["name"] or "connect" in c["name"]))
+            and not ("handshake" in c and kind not in ("tls", "h2tls"))]
     def both(job):
         with ThreadPoolExecutor(2) as p:
             r = p.submit(run, REF, *job)

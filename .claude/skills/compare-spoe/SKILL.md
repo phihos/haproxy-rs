@@ -10,6 +10,7 @@ S=.claude/skills/compare-spoe
 R=<reference dir>            # port.py where
 python3 $S/compare.py $R/haproxy target/debug/haproxy              # all cases
 python3 $S/compare.py $R/haproxy target/debug/haproxy ack-disco0   # one, with its diff
+python3 $S/ends.py $R/haproxy target/debug/haproxy            # fin or reset on each way out, with `option nolinger`
 python3 $S/mem.py $R/haproxy                                       # memory per misbehaviour
 python3 $S/speed.py $R/haproxy 4 64 8 [close]                       # requests a second, agent which answers at once
 SPOE_RANDOM=seed:100 python3 $S/compare.py $R/haproxy target/debug/haproxy rnd   # random cases only
