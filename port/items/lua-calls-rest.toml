@@ -1,0 +1,16 @@
+title = "What lua-service-memory left: sort, method calls, functions which allocate"
+status = "ready"
+priority = 12
+depends_on = ["lua-service-memory"]
+touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
+subsystems = []
+vtc = []
+details = """
+Times of ours over liblua's, both with a count hook. Take the largest first, a commit for each with its figure:
+1. `sort` with an order function: 2.0 to 2.5. `drive` in stdlib/task.rs boxes a continuation for each comparison.
+2. Calls of methods and Lua functions: 1.6 to 2.3, in `call_frame` and `finish`.
+3. `format`, `upper`, `rep`, `tostring` and others which allocate still make a frame.
+4. 58 allocations for a request to a small service; 9 are tables. What does liblua allocate there?
+5. Equal long strings are one object in ours, one each in liblua: `collectgarbage("count")` and `tune.lua.maxmem` differ where many services hold the same megabyte (at 50 clients and `maxmem 64` C fails a quarter of the requests, ours none). What it takes to count them as C does, and what that costs, before it is changed.
+6. The hook's events after an error in the message handler and after a timeout were not compared.
+"""

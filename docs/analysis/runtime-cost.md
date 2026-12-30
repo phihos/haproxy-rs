@@ -161,3 +161,7 @@ A longest prefix among 100,000 `path_beg` patterns: a hash for each length 110 n
 30 December, `external-checks-fork` (600 servers a second for 8 s, CPU s of the proxy, C, before, after): one thread 1.6 to 1.8, 1.8 to 2.2, 0.7; four threads 2.4 to 3.0, 5.05, 1.1 to 1.3. A fork copies the page tables and every thread then faults on its next write (158k to 485k faults); `clone(CLONE_VM | CLONE_VFORK)` borrows the memory until `exec()` (3k).
 
 30 December, `resolvers-start` (release builds): 5000 server names resolved at start take 1.2 s in every run, as in C; before, 1.2 to 6.2 s. Neither sets `SO_RCVBUF`, so some 256 answers fit in the socket, and ours changed servers between reads while answers were dropped: read until the socket is empty, then apply 100 at a time.
+
+30 December, `lua-service-memory`: largest memory in MB of 100 clients which ask a service for 1 MiB and reset, before, after, C: 711, 42, 248 where all get the same string (ours keeps equal strings once), 236 after and 332 in C where each gets its own. A waiting `send` held a copy which the collector did not know of. A loop of `math.floor` costs what liblua's does (before 1.3 to 1.8 times), math and strings mixed 1.2 to 1.4 (2.2 to 2.5).
+
+30 December, `zero-timeouts` (`maxconn 1`, the proxy closes first, time until the next connection is taken, median ms; before, after, C): HTTP/2 1.31, 0.087, 0.092; FastCGI 1.50, 0.094, 0.058; a refused log connection 1.16, 0.15, 0.088.
