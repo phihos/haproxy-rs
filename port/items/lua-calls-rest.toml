@@ -1,5 +1,5 @@
 title = "What lua-service-memory left: sort, method calls, functions which allocate"
-status = "active"
+status = "done"
 priority = 12
 depends_on = ["lua-service-memory"]
 touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
