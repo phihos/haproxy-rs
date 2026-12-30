@@ -1,5 +1,5 @@
 title = "The state of a request: half the memory and half the cache lines"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["request-misses"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/session/", "crates/hap-proxy/src/h1/"]
