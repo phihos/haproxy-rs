@@ -531,7 +531,7 @@ pub(super) fn receive_response<'r>(
                             )
                             .await
                         );
-                        if late {
+                        if late && !progress.server_has_time(server_timeout) {
                             return Err(ResponseError::ServerTimeout);
                         }
                         continue;
@@ -1389,7 +1389,7 @@ pub(super) fn receive_response<'r>(
                     .await
                 );
                 from_read = source.buffered() > had;
-                if late {
+                if late && !progress.server_has_time(timeout) {
                     return Err(ResponseError::ServerTimeout);
                 }
                 continue;
@@ -1443,7 +1443,7 @@ pub(super) fn receive_response<'r>(
                             }
                             Err(ReadError::TimedOut) => {
                                 woken = true;
-                                late = true;
+                                late = !progress.server_has_time(server_timeout);
                             }
                             Err(_) => {
                                 closed = true;
@@ -1498,6 +1498,7 @@ pub(super) fn receive_response<'r>(
                 guard = cell.borrow_mut();
                 stream = &mut guard;
                 match read {
+                    Some(Err(ReadError::TimedOut)) if progress.server_has_time(server_timeout) => {}
                     Some(Err(ReadError::TimedOut)) => return Err(ResponseError::ServerTimeout),
                     Some(Err(ReadError::Failed)) => closed = true,
                     // The server's close is taken once the data is out, as the socket then says
@@ -1652,6 +1653,12 @@ pub(super) fn receive_response<'r>(
                 Some(Err(ReadError::TimedOut))
                     if content.expired()
                         || content.wake().is_some_and(|at| at <= Instant::now()) => {}
+                Some(Err(ReadError::TimedOut))
+                    if progress.server_has_time(timeout)
+                        && !rules
+                            .waiting
+                            .and_then(|wait| wait.deadline)
+                            .is_some_and(|at| at <= Instant::now()) => {}
                 Some(Err(ReadError::TimedOut)) => match rules.waiting {
                     Some(wait) if wait.no_fail => rules.waiting = None,
                     Some(wait) => {

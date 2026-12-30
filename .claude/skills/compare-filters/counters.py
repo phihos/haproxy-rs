@@ -134,7 +134,10 @@ def request_head(size, shape):
 
 
 def h1_client(port, size, shape):
-    conn = socket.create_connection(("127.0.0.1", port), 5)
+    try:
+        conn = socket.create_connection(("127.0.0.1", port), 5)
+    except OSError:
+        return
     body = b"q" * size
     try:
         if shape == "chunked":
@@ -194,7 +197,10 @@ def literal(name, value):
 
 
 def h2_client(port, size, shape):
-    conn = socket.create_connection(("127.0.0.1", port), 5)
+    try:
+        conn = socket.create_connection(("127.0.0.1", port), 5)
+    except OSError:
+        return
     fields = [(b":method", b"POST"), (b":scheme", b"http"), (b":path", b"/"), (b":authority", b"h"),
               (b"content-type", b"text/plain"), (b"accept-encoding", b"gzip")]
     if shape != "chunked":

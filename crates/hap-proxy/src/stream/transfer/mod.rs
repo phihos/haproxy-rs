@@ -236,6 +236,13 @@ impl Progress {
     fn server_due(&self, limit: Option<Duration>) -> Option<Instant> {
         Some(self.server_active.get()? + limit?)
     }
+
+    /// Whether a wait which was to end with the server's time has ended too soon: what has gone to the
+    /// server meanwhile started the time anew.
+    fn server_has_time(&self, limit: Option<Duration>) -> bool {
+        self.server_due(limit)
+            .is_some_and(|due| due > crate::clock::now())
+    }
 }
 
 pub(super) async fn run<C: Client>(stream: &mut Stream<'_>, client: &mut C) -> Outcome {
