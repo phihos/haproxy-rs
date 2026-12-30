@@ -10,6 +10,7 @@ use hap_http::h2::{
 };
 use hap_http::header_list::{Checks, TrailerError, trailers_to_message};
 use hap_http::message::Message;
+use smallvec::SmallVec;
 
 use super::backend::receive;
 use super::conn::{Conn, ErrorCode, Flags, H2s, Lookup, OTHER_ERR, Phase, Received, State, Turn};
@@ -30,7 +31,7 @@ pub struct Head {
 /// What reading the frames calls for beyond the connection's state.
 #[derive(Default)]
 pub struct Events {
-    pub new: Vec<Head>,
+    pub new: SmallVec<[Head; 1]>,
     /// Lines of the session to log for errors of the connection
     /// (`h2_sess_log_conn`) and of streams (`h2_sess_log_strm`).
     pub logs: u32,

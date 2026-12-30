@@ -566,6 +566,10 @@ async fn serve(
                 conn.expires = timers.deadline;
             }
             flush_counts(&shared, session.frontend, &link);
+            // Not kept over the wait, and the new heads of a usual turn with it
+            // are none or one.
+            let yielded = events.yielded;
+            drop(events);
             let room = read_room(config.bufsize, demux.buffer.len());
             let reading =
                 !closed && !reads.spent && room != 0 && link.borrow().phase < Phase::Error;
@@ -584,7 +588,7 @@ async fn serve(
                     Event::Woken
                 }
                 // Frames are left over: the rest of the thread gets a turn first.
-                () = yield_now(), if events.yielded && !reads.spent => Event::Woken,
+                () = yield_now(), if yielded && !reads.spent => Event::Woken,
                 () = back_of_queue(), if reads.spent => Event::Turn,
                 read = read_lent(&mut reader, &mut demux.buffer, room, limit), if reading => {
                     if read.is_err() {
