@@ -13,6 +13,17 @@ use crate::number::float_to_int;
 use crate::table::Table;
 use crate::value::{TableRef, UpvalRef, Value};
 
+/// The arithmetic of two numbers of which one at least is a float.
+fn float_arithmetic(op: ArithOp, x: f64, y: f64) -> Option<Value> {
+    match op {
+        ArithOp::Add => Some(Value::Float(x + y)),
+        ArithOp::Sub => Some(Value::Float(x - y)),
+        ArithOp::Mul => Some(Value::Float(x * y)),
+        ArithOp::Div => Some(Value::Float(x / y)),
+        _ => None,
+    }
+}
+
 /// What a `for` loop does with its limit.
 enum Limit {
     Skip,
@@ -44,6 +55,16 @@ impl Lua {
             Function::Lua { upvalues, .. } => upvalues.get(up as usize).copied(),
             Function::Host { .. } => None,
         }
+    }
+
+    /// `table[key]` where the table holds it, so that no metamethod can be asked.
+    #[inline]
+    fn present(&self, table: Value, key: Value) -> Option<Value> {
+        let Value::Table(table) = table else {
+            return None;
+        };
+        let value = self.heap.raw_get(table, key);
+        (!value.is_nil()).then_some(value)
     }
 
     pub(crate) fn upvalue_value(&self, cell: UpvalRef) -> Value {
@@ -279,6 +300,28 @@ impl Lua {
         })
     }
 
+    /// Whether an instruction which allocates has to collect or finalize first.
+    #[inline]
+    fn safepoint_due(&self) -> bool {
+        (self.heap.total > self.heap.threshold || !self.heap.to_finalize.is_empty())
+            && !self.in_finalizer()
+    }
+
+    /// Collects, and runs finalizers before the instruction at `pc`, which has not run yet. The
+    /// registers from `dead_from`, which it is about to fill, and those above hold nothing.
+    #[cold]
+    fn safepoint(&mut self, pc: usize, dead_from: usize) -> Option<Stepped> {
+        if self.heap.total > self.heap.threshold && !self.gc_stopped {
+            self.thread.collect_top = Some(dead_from);
+            self.collect_garbage();
+        }
+        if self.heap.to_finalize.is_empty() {
+            return None;
+        }
+        self.jump_to(pc);
+        Some(self.call_finalizer(|| Step::Run))
+    }
+
     /// Runs instructions of the top frame until something else has to happen.
     pub(super) fn execute(&mut self) -> Stepped {
         // Everything an operation was holding is on a stack by now.
@@ -289,6 +332,7 @@ impl Lua {
         let proto: Arc<Proto> = frame.proto.clone();
         let (base, frame_top, closure) = (frame.base, frame.top, frame.closure);
         let reg = |r: u8| base + r as usize;
+        let code: &[Op] = &proto.code;
         loop {
             if self.countdown == 0 {
                 let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
@@ -331,35 +375,14 @@ impl Lua {
                 return Ok(Step::Run);
             };
             let pc = frame.pc;
-            let op = proto.code[pc];
             frame.pc = pc + 1;
-            // Instructions that allocate are safe points: collect, and run finalizers before going on.
-            if matches!(
-                op,
-                Op::NewTable { .. } | Op::Concat { .. } | Op::Closure { .. } | Op::Call { .. }
-            ) && (self.heap.total > self.heap.threshold || !self.heap.to_finalize.is_empty())
-                && !self.in_finalizer()
-            {
-                if self.heap.total > self.heap.threshold && !self.gc_stopped {
-                    // Registers the instruction is about to fill, and those above, hold nothing.
-                    let dead_from = match op {
-                        Op::NewTable { a, .. } | Op::Closure { a, .. } => reg(a),
-                        Op::Concat { a, n } => reg(a) + n as usize,
-                        Op::Call { a, b, .. } if b != 0 => reg(a) + b as usize,
-                        _ => self.thread.top,
-                    };
-                    self.thread.collect_top = Some(dead_from);
-                    self.collect_garbage();
-                }
-                if !self.heap.to_finalize.is_empty() {
-                    // The instruction has not run yet.
-                    self.jump_to(pc);
-                    return self.call_finalizer(|| Step::Run);
-                }
-            }
             let rk = |lua: &Lua, x: Rk| match x {
                 Rk::R(r) => (lua.thread.stack[base + r as usize], Source::Register(r)),
                 Rk::K(k) => (proto.constants[k as usize], Source::None),
+            };
+            let val = |lua: &Lua, x: Rk| match x {
+                Rk::R(r) => lua.thread.stack[base + r as usize],
+                Rk::K(k) => proto.constants[k as usize],
             };
             let get = |lua: &Lua, r: u8| lua.thread.stack[base + r as usize];
             let constant = |k: u32| proto.constants[k as usize];
@@ -368,6 +391,17 @@ impl Lua {
                     let value = $v;
                     self.thread.stack[base + $r as usize] = value;
                 }};
+            }
+            /* Instructions that allocate are safe points. */
+            macro_rules! safepoint {
+                ($dead_from:expr) => {
+                    if self.safepoint_due() {
+                        let dead_from = $dead_from;
+                        if let Some(step) = self.safepoint(pc, dead_from) {
+                            return step;
+                        }
+                    }
+                };
             }
             /* Runs something that may push a frame or leave the loop. */
             macro_rules! step {
@@ -379,7 +413,19 @@ impl Lua {
                     }
                 }};
             }
-            match op {
+            /* A field of a table which has it, without the general way. */
+            macro_rules! field {
+                ($t:expr, $key:expr, $a:expr, $source:expr) => {{
+                    let (table, key) = ($t, $key);
+                    match self.present(table, key) {
+                        Some(value) => set!($a, value),
+                        None => {
+                            step!(self.index_into(table, key, $source, reg($a)));
+                        }
+                    }
+                }};
+            }
+            match code[pc] {
                 Op::Move { a, b } => set!(a, get(self, b)),
                 Op::LoadK { a, k } => set!(a, constant(k)),
                 Op::LoadInt { a, i } => set!(a, Value::Int(i64::from(i))),
@@ -408,20 +454,20 @@ impl Lua {
                     let t = self
                         .upvalue_cell(closure, up)
                         .map_or(Value::Nil, |c| self.upvalue_value(c));
-                    step!(self.index_into(t, constant(k), Source::Upvalue(up), reg(a)));
+                    field!(t, constant(k), a, Source::Upvalue(up));
                 }
                 Op::GetTable { a, t, key } => {
                     let (table, key) = (get(self, t), get(self, key));
-                    step!(self.index_into(table, key, Source::Register(t), reg(a)));
+                    field!(table, key, a, Source::Register(t));
                 }
                 Op::GetI { a, t, i } => {
                     let table = get(self, t);
                     let key = Value::Int(i64::from(i));
-                    step!(self.index_into(table, key, Source::Register(t), reg(a)));
+                    field!(table, key, a, Source::Register(t));
                 }
                 Op::GetField { a, t, k } => {
                     let table = get(self, t);
-                    step!(self.index_into(table, constant(k), Source::Register(t), reg(a)));
+                    field!(table, constant(k), a, Source::Register(t));
                 }
                 Op::SetTabUp { up, k, v } => {
                     let t = self
@@ -444,6 +490,7 @@ impl Lua {
                     step!(self.assign(table, constant(k), value, Source::Register(t)));
                 }
                 Op::NewTable { a, array, hash } => {
+                    safepoint!(reg(a));
                     let (array, hash) = (array as usize, hash as usize);
                     self.make_room(Table::size_for(array, hash), &[])?;
                     let table: TableRef = self
@@ -456,32 +503,30 @@ impl Lua {
                     let object = get(self, t);
                     let key = rk(self, key).0;
                     set!(a + 1, object);
-                    step!(self.index_into(object, key, Source::Register(t), reg(a)));
+                    field!(object, key, a, Source::Register(t));
                 }
                 Op::Arith { op, a, b, c } => {
-                    let (x, y) = (rk(self, b), rk(self, c));
+                    let (x, y) = (val(self, b), val(self, c));
                     // The common ones here, without the call.
-                    let fast = match (op, x.0, y.0) {
-                        (ArithOp::Add, Value::Int(x), Value::Int(y)) => {
-                            Ok(Value::Int(x.wrapping_add(y)))
-                        }
-                        (ArithOp::Sub, Value::Int(x), Value::Int(y)) => {
-                            Ok(Value::Int(x.wrapping_sub(y)))
-                        }
-                        (ArithOp::Mul, Value::Int(x), Value::Int(y)) => {
-                            Ok(Value::Int(x.wrapping_mul(y)))
-                        }
-                        // Where the divisor is positive, Lua's is this one.
-                        (ArithOp::Mod, Value::Int(x), Value::Int(y @ 1..)) => {
-                            Ok(Value::Int(x.rem_euclid(y)))
-                        }
-                        (ArithOp::Add, Value::Float(x), Value::Float(y)) => Ok(Value::Float(x + y)),
-                        (ArithOp::Sub, Value::Float(x), Value::Float(y)) => Ok(Value::Float(x - y)),
-                        (ArithOp::Mul, Value::Float(x), Value::Float(y)) => Ok(Value::Float(x * y)),
-                        (ArithOp::Div, Value::Float(x), Value::Float(y)) => Ok(Value::Float(x / y)),
-                        (_, x, y) => ops::arithmetic(op, x, y),
+                    let fast = match (x, y) {
+                        (Value::Int(x), Value::Int(y)) => match op {
+                            ArithOp::Add => Some(Value::Int(x.wrapping_add(y))),
+                            ArithOp::Sub => Some(Value::Int(x.wrapping_sub(y))),
+                            ArithOp::Mul => Some(Value::Int(x.wrapping_mul(y))),
+                            // Where the divisor is positive, Lua's is this one.
+                            ArithOp::Mod if y > 0 => Some(Value::Int(x.rem_euclid(y))),
+                            _ => None,
+                        },
+                        (Value::Float(x), Value::Float(y)) => float_arithmetic(op, x, y),
+                        (Value::Float(x), Value::Int(y)) => float_arithmetic(op, x, y as f64),
+                        (Value::Int(x), Value::Float(y)) => float_arithmetic(op, x as f64, y),
+                        _ => None,
                     };
-                    match fast {
+                    let done = match fast {
+                        Some(value) => Ok(value),
+                        None => ops::arithmetic(op, x, y),
+                    };
+                    match done {
                         Ok(v) => set!(a, v),
                         Err(ops::ArithError::ModByZero) => {
                             return Err(self.error("attempt to perform 'n%0'"));
@@ -490,6 +535,7 @@ impl Lua {
                             return Err(self.error("attempt to divide by zero"));
                         }
                         Err(ops::ArithError::NotNumbers) => {
+                            let (x, y) = (rk(self, b), rk(self, c));
                             step!(self.arithmetic_fallback(op, x, y, reg(a)));
                         }
                     }
@@ -507,6 +553,7 @@ impl Lua {
                     step!(self.length_into(v, Source::Register(b), reg(a)));
                 }
                 Op::Concat { a, n } => {
+                    safepoint!(reg(a) + n as usize);
                     self.thread.top = frame_top;
                     step!(self.concat(reg(a), n as usize));
                 }
@@ -530,17 +577,29 @@ impl Lua {
                 }
                 Op::Jmp { offset } => self.jump_to((pc as isize + 1 + offset as isize) as usize),
                 Op::Eq { b, c, k } => {
-                    let (x, y) = (rk(self, b).0, rk(self, c).0);
+                    let (x, y) = (val(self, b), val(self, c));
                     step!(self.equal(x, y, k));
                 }
-                Op::Lt { b, c, k } => {
-                    let (x, y) = (rk(self, b).0, rk(self, c).0);
-                    step!(self.order(x, y, false, k));
-                }
-                Op::Le { b, c, k } => {
-                    let (x, y) = (rk(self, b).0, rk(self, c).0);
-                    step!(self.order(x, y, true, k));
-                }
+                Op::Lt { b, c, k } => match (val(self, b), val(self, c)) {
+                    (Value::Int(x), Value::Int(y)) => {
+                        if (x < y) != k {
+                            self.skip_instruction();
+                        }
+                    }
+                    (x, y) => {
+                        step!(self.order(x, y, false, k));
+                    }
+                },
+                Op::Le { b, c, k } => match (val(self, b), val(self, c)) {
+                    (Value::Int(x), Value::Int(y)) => {
+                        if (x <= y) != k {
+                            self.skip_instruction();
+                        }
+                    }
+                    (x, y) => {
+                        step!(self.order(x, y, true, k));
+                    }
+                },
                 Op::Test { a, k } => {
                     if get(self, a).truthy() != k {
                         self.skip_instruction();
@@ -555,6 +614,11 @@ impl Lua {
                     }
                 }
                 Op::Call { a, b, c } => {
+                    safepoint!(if b != 0 {
+                        reg(a) + b as usize
+                    } else {
+                        self.thread.top
+                    });
                     if b != 0 {
                         self.thread.top = reg(a) + b as usize;
                     }
@@ -652,6 +716,7 @@ impl Lua {
                     self.thread.top = frame_top;
                 }
                 Op::Closure { a, proto: index } => {
+                    safepoint!(reg(a));
                     // Room for the function and its upvalues at once: `closure` cannot collect half way.
                     let upvalues = proto
                         .protos

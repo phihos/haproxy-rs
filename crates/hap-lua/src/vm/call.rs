@@ -212,11 +212,16 @@ impl Lua {
     }
 
     /// Makes slots below `size` exist. `keep` is what the caller holds that is not on the stack.
+    #[inline]
     fn ensure_stack_keeping(&mut self, size: usize, keep: &[Value]) -> Result<(), LuaError> {
-        let len = self.thread.stack.len();
-        if size <= len {
+        if size <= self.thread.stack.len() {
             return Ok(());
         }
+        self.grow_stack(size, keep)
+    }
+
+    fn grow_stack(&mut self, size: usize, keep: &[Value]) -> Result<(), LuaError> {
+        let len = self.thread.stack.len();
         if size > MAX_STACK {
             if self.thread.overflowed {
                 return Err(self.handler_error()?);
@@ -270,8 +275,17 @@ impl Lua {
     }
 
     /// Pushes a value on the stack of the running function. The first 20 pushes of a host function cannot fail.
+    #[inline]
     pub fn push(&mut self, value: Value) -> Result<(), LuaError> {
-        self.push_all(&[value])
+        let top = self.thread.top;
+        match self.thread.stack.get_mut(top) {
+            Some(slot) => {
+                *slot = value;
+                self.thread.top = top + 1;
+                Ok(())
+            }
+            None => self.push_all(&[value]),
+        }
     }
 
     /// `LUA_ERRERR`

@@ -7,7 +7,7 @@
 use std::cell::Cell;
 
 use crate::number::float_to_int;
-use crate::value::{TableRef, Value};
+use crate::value::{StrRef, TableRef, Value};
 
 /// Largest key that may live in the array part.
 const MAX_ARRAY: u64 = 1 << 31;
@@ -190,7 +190,30 @@ impl Table {
         }
     }
 
+    /// `get` for a string key, which most are.
+    #[inline]
+    fn get_str(&self, key: StrRef) -> Value {
+        if self.nodes.is_empty() {
+            return Value::Nil;
+        }
+        let mut i = mix(u64::from(key.0)) as usize & (self.nodes.len() - 1);
+        loop {
+            let node = &self.nodes[i];
+            if node.key == Value::Str(key) && !node.dead {
+                return node.value;
+            }
+            match node.next {
+                0 => return Value::Nil,
+                n => i = (i as isize + n as isize) as usize,
+            }
+        }
+    }
+
+    #[inline]
     pub fn get(&self, key: Value) -> Value {
+        if let Value::Str(s) = key {
+            return self.get_str(s);
+        }
         match normalise(key) {
             Value::Int(i) => self.get_int(i),
             Value::Nil => Value::Nil,
