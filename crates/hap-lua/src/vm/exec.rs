@@ -418,463 +418,491 @@ impl Lua {
 
     /// Runs instructions of the top frame until something else has to happen.
     pub(super) fn execute(&mut self, protos: &mut Protos) -> Stepped {
-        // Everything an operation was holding is on a stack by now.
-        self.pinned.clear();
-        let Some(frame) = self.lua_frame() else {
-            return Ok(Step::Exit(Resume::Done(Vec::new())));
-        };
-        let (base, frame_top, closure) = (frame.base, frame.top, frame.closure);
-        let Some(proto) = self.heap.proto(closure) else {
-            return Ok(Step::Exit(Resume::Done(Vec::new())));
-        };
-        let proto: &Proto = protos.keep(proto);
-        let reg = |r: u8| base + r as usize;
-        let code: &[Op] = &proto.code;
-        if self.thread.script.is_some() {
-            self.trap_each_instruction();
-        }
-        loop {
-            if self.countdown == 0
-                && self.untrapped.is_some()
-                && let Some(step) = self.script_trap()
-            {
-                return step;
+        // Calls of Lua functions and returns to them go round here: leaving for
+        // `run` and coming back costs more than the call itself.
+        'frame: loop {
+            // Everything an operation was holding is on a stack by now.
+            self.pinned.clear();
+            let Some(frame) = self.lua_frame() else {
+                return Ok(Step::Exit(Resume::Done(Vec::new())));
+            };
+            let (base, frame_top, closure) = (frame.base, frame.top, frame.closure);
+            let Some(proto) = self.heap.proto(closure) else {
+                return Ok(Step::Exit(Resume::Done(Vec::new())));
+            };
+            let proto: &Proto = protos.keep(proto);
+            let reg = |r: u8| base + r as usize;
+            let code: &[Op] = &proto.code;
+            if self.thread.script.is_some() {
+                self.trap_each_instruction();
             }
-            if self.countdown == 0 {
-                let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
-                let hook = match self.soon {
-                    // Not here: the count goes on until it can.
-                    Some(rest) if !yieldable && rest > 0 => {
-                        self.soon = Some(rest - 1);
-                        self.countdown = 1;
-                        Hook::Continue
-                    }
-                    Some(_) => {
-                        let hook = self.run_hook(yieldable);
-                        if yieldable {
-                            self.soon = None;
-                        } else {
-                            self.soon = Some(self.countdown);
+            loop {
+                if self.countdown == 0
+                    && self.untrapped.is_some()
+                    && let Some(step) = self.script_trap()
+                {
+                    return step;
+                }
+                if self.countdown == 0 {
+                    let yieldable = self.thread.yieldable() && self.thread_ref == self.root;
+                    let hook = match self.soon {
+                        // Not here: the count goes on until it can.
+                        Some(rest) if !yieldable && rest > 0 => {
+                            self.soon = Some(rest - 1);
                             self.countdown = 1;
+                            Hook::Continue
                         }
-                        hook
-                    }
-                    None => self.run_hook(yieldable),
-                };
-                match hook {
-                    Hook::Continue => {}
-                    Hook::Yield => {
-                        if yieldable {
-                            self.thread.state = ThreadState::Preempted;
-                            return Ok(Step::Exit(Resume::Preempted));
+                        Some(_) => {
+                            let hook = self.run_hook(yieldable);
+                            if yieldable {
+                                self.soon = None;
+                            } else {
+                                self.soon = Some(self.countdown);
+                                self.countdown = 1;
+                            }
+                            hook
                         }
-                    }
-                    Hook::Inspect(look) => look(self, self.thread_ref),
-                    Hook::Abort(message) => {
-                        let value = self.new_string(message)?;
-                        return Err(LuaError::runtime(value));
+                        None => self.run_hook(yieldable),
+                    };
+                    match hook {
+                        Hook::Continue => {}
+                        Hook::Yield => {
+                            if yieldable {
+                                self.thread.state = ThreadState::Preempted;
+                                return Ok(Step::Exit(Resume::Preempted));
+                            }
+                        }
+                        Hook::Inspect(look) => look(self, self.thread_ref),
+                        Hook::Abort(message) => {
+                            let value = self.new_string(message)?;
+                            return Err(LuaError::runtime(value));
+                        }
                     }
                 }
-            }
-            self.countdown -= 1;
-            let Some(frame) = self.lua_frame() else {
-                return Ok(Step::Run);
-            };
-            let pc = frame.pc;
-            frame.pc = pc + 1;
-            let rk = |lua: &Lua, x: Rk| match x {
-                Rk::R(r) => (lua.thread.stack[base + r as usize], Source::Register(r)),
-                Rk::K(k) => (proto.constants[k as usize], Source::None),
-            };
-            let val = |lua: &Lua, x: Rk| match x {
-                Rk::R(r) => lua.thread.stack[base + r as usize],
-                Rk::K(k) => proto.constants[k as usize],
-            };
-            let get = |lua: &Lua, r: u8| lua.thread.stack[base + r as usize];
-            let constant = |k: u32| proto.constants[k as usize];
-            macro_rules! set {
-                ($r:expr, $v:expr) => {{
-                    let value = $v;
-                    self.thread.stack[base + $r as usize] = value;
-                }};
-            }
-            /* Instructions that allocate are safe points. */
-            macro_rules! safepoint {
-                ($dead_from:expr) => {
-                    if self.safepoint_due() {
-                        let dead_from = $dead_from;
-                        if let Some(step) = self.safepoint(pc, dead_from) {
+                self.countdown -= 1;
+                let Some(frame) = self.lua_frame() else {
+                    return Ok(Step::Run);
+                };
+                let pc = frame.pc;
+                frame.pc = pc + 1;
+                let rk = |lua: &Lua, x: Rk| match x {
+                    Rk::R(r) => (lua.thread.stack[base + r as usize], Source::Register(r)),
+                    Rk::K(k) => (proto.constants[k as usize], Source::None),
+                };
+                let val = |lua: &Lua, x: Rk| match x {
+                    Rk::R(r) => lua.thread.stack[base + r as usize],
+                    Rk::K(k) => proto.constants[k as usize],
+                };
+                let get = |lua: &Lua, r: u8| lua.thread.stack[base + r as usize];
+                let constant = |k: u32| proto.constants[k as usize];
+                macro_rules! set {
+                    ($r:expr, $v:expr) => {{
+                        let value = $v;
+                        self.thread.stack[base + $r as usize] = value;
+                    }};
+                }
+                /* Instructions that allocate are safe points. */
+                macro_rules! safepoint {
+                    ($dead_from:expr) => {
+                        if self.safepoint_due() {
+                            let dead_from = $dead_from;
+                            if let Some(step) = self.safepoint(pc, dead_from) {
+                                return step;
+                            }
+                        }
+                    };
+                }
+                /* Runs something that may push a frame or leave the loop. */
+                macro_rules! step {
+                    ($e:expr) => {{
+                        let depth = self.thread.frames.len();
+                        match $e? {
+                            Step::Run if self.thread.frames.len() == depth => {}
+                            other => return Ok(other),
+                        }
+                    }};
+                }
+                /* A field of a table which has it, without the general way. */
+                macro_rules! field {
+                    ($t:expr, $key:expr, $a:expr, $source:expr) => {{
+                        let (table, key) = ($t, $key);
+                        if !self.present(table, key, reg($a)) {
+                            step!(self.index_into(table, key, $source, reg($a)));
+                        }
+                    }};
+                }
+                match code[pc] {
+                    Op::Move { a, b } => copy_slot(&mut self.thread.stack, reg(b), reg(a)),
+                    Op::LoadK { a, k } => set!(a, constant(k)),
+                    Op::LoadInt { a, i } => set!(a, Value::Int(i64::from(i))),
+                    Op::LoadFloat { a, i } => set!(a, Value::Float(f64::from(i))),
+                    Op::LoadBool { a, b } => set!(a, Value::Bool(b)),
+                    Op::LoadFalseSkip { a } => {
+                        set!(a, Value::Bool(false));
+                        self.skip_instruction();
+                    }
+                    Op::LoadNil { a, n } => {
+                        self.thread.stack[reg(a)..=reg(a) + n as usize].fill(Value::Nil);
+                    }
+                    Op::GetUpval { a, up } => {
+                        let value = self
+                            .upvalue_cell(closure, up)
+                            .map_or(Value::Nil, |c| self.upvalue_value(c));
+                        set!(a, value);
+                    }
+                    Op::SetUpval { a, up } => {
+                        let value = get(self, a);
+                        if let Some(cell) = self.upvalue_cell(closure, up) {
+                            self.set_upvalue(cell, value);
+                        }
+                    }
+                    Op::GetTabUp { a, up, k } => {
+                        let t = self
+                            .upvalue_cell(closure, up)
+                            .map_or(Value::Nil, |c| self.upvalue_value(c));
+                        field!(t, constant(k), a, Source::Upvalue(up));
+                    }
+                    Op::GetTable { a, t, key } => {
+                        let (table, key) = (get(self, t), get(self, key));
+                        field!(table, key, a, Source::Register(t));
+                    }
+                    Op::GetI { a, t, i } => {
+                        let table = get(self, t);
+                        let key = Value::Int(i64::from(i));
+                        field!(table, key, a, Source::Register(t));
+                    }
+                    Op::GetField { a, t, k } => {
+                        let table = get(self, t);
+                        field!(table, constant(k), a, Source::Register(t));
+                    }
+                    Op::SetTabUp { up, k, v } => {
+                        let t = self
+                            .upvalue_cell(closure, up)
+                            .map_or(Value::Nil, |c| self.upvalue_value(c));
+                        let value = rk(self, v).0;
+                        step!(self.assign(t, constant(k), value, Source::Upvalue(up)));
+                    }
+                    Op::SetTable { t, key, v } => {
+                        let (table, key, value) = (get(self, t), get(self, key), rk(self, v).0);
+                        step!(self.assign(table, key, value, Source::Register(t)));
+                    }
+                    Op::SetI { t, i, v } => {
+                        let (table, value) = (get(self, t), rk(self, v).0);
+                        let key = Value::Int(i64::from(i));
+                        step!(self.assign(table, key, value, Source::Register(t)));
+                    }
+                    Op::SetField { t, k, v } => {
+                        let (table, value) = (get(self, t), rk(self, v).0);
+                        step!(self.assign(table, constant(k), value, Source::Register(t)));
+                    }
+                    Op::NewTable { a, array, hash } => {
+                        safepoint!(reg(a));
+                        let (array, hash) = (array as usize, hash as usize);
+                        self.make_room(Table::size_for(array, hash), &[])?;
+                        let table: TableRef = self
+                            .heap
+                            .new_table(Table::with_capacity(array, hash))
+                            .map_err(|_| self.memory_error())?;
+                        set!(a, Value::Table(table));
+                    }
+                    Op::Method { a, t, key } => {
+                        let object = get(self, t);
+                        let key = rk(self, key).0;
+                        set!(a + 1, object);
+                        field!(object, key, a, Source::Register(t));
+                    }
+                    Op::Arith { op, a, b, c } => {
+                        // The common ones here, without the call. The operands are looked at where they
+                        // are and the result is written into its slot: a value put together on the way
+                        // is read back before the processor has stored it, which stalls it.
+                        let dst = reg(a);
+                        macro_rules! int {
+                            ($v:expr) => {{
+                                let v = $v;
+                                self.thread.stack[dst] = Value::Int(v);
+                                continue;
+                            }};
+                        }
+                        macro_rules! float {
+                            ($v:expr) => {{
+                                let v = $v;
+                                self.thread.stack[dst] = Value::Float(v);
+                                continue;
+                            }};
+                        }
+                        let x = match b {
+                            Rk::R(r) => &self.thread.stack[base + r as usize],
+                            Rk::K(k) => &proto.constants[k as usize],
+                        };
+                        let y = match c {
+                            Rk::R(r) => &self.thread.stack[base + r as usize],
+                            Rk::K(k) => &proto.constants[k as usize],
+                        };
+                        let numbers = match (x, y) {
+                            (&Value::Int(x), &Value::Int(y)) => match op {
+                                ArithOp::Add => int!(x.wrapping_add(y)),
+                                ArithOp::Sub => int!(x.wrapping_sub(y)),
+                                ArithOp::Mul => int!(x.wrapping_mul(y)),
+                                // Where the divisor is positive, Lua's is this one.
+                                ArithOp::Mod if y > 0 => int!(x.rem_euclid(y)),
+                                _ => None,
+                            },
+                            (&Value::Float(x), &Value::Float(y)) => Some((x, y)),
+                            (&Value::Float(x), &Value::Int(y)) => Some((x, y as f64)),
+                            (&Value::Int(x), &Value::Float(y)) => Some((x as f64, y)),
+                            _ => None,
+                        };
+                        if let Some((x, y)) = numbers {
+                            match op {
+                                ArithOp::Add => float!(x + y),
+                                ArithOp::Sub => float!(x - y),
+                                ArithOp::Mul => float!(x * y),
+                                ArithOp::Div => float!(x / y),
+                                _ => {}
+                            }
+                        }
+                        let (x, y) = (val(self, b), val(self, c));
+                        match ops::arithmetic(op, x, y) {
+                            Ok(v) => set!(a, v),
+                            Err(ops::ArithError::ModByZero) => {
+                                return Err(self.error("attempt to perform 'n%0'"));
+                            }
+                            Err(ops::ArithError::DivByZero) => {
+                                return Err(self.error("attempt to divide by zero"));
+                            }
+                            Err(ops::ArithError::NotNumbers) => {
+                                let (x, y) = (rk(self, b), rk(self, c));
+                                step!(self.arithmetic_fallback(op, x, y, reg(a)));
+                            }
+                        }
+                    }
+                    Op::Unary { op, a, b } => {
+                        let x = (get(self, b), Source::Register(b));
+                        match ops::arithmetic(op, x.0, x.0) {
+                            Ok(v) => set!(a, v),
+                            Err(_) => step!(self.arithmetic_fallback(op, x, x, reg(a))),
+                        }
+                    }
+                    Op::Not { a, b } => set!(a, Value::Bool(!get(self, b).truthy())),
+                    Op::Len { a, b } => {
+                        let v = get(self, b);
+                        step!(self.length_into(v, Source::Register(b), reg(a)));
+                    }
+                    Op::Concat { a, n } => {
+                        safepoint!(reg(a) + n as usize);
+                        self.thread.top = frame_top;
+                        step!(self.concat(reg(a), n as usize));
+                    }
+                    Op::Close { a } => {
+                        let level = reg(a);
+                        if let Some(step) = self.close_one(level, self.thread.top) {
                             return step;
                         }
+                        self.close_upvalues(level);
                     }
-                };
-            }
-            /* Runs something that may push a frame or leave the loop. */
-            macro_rules! step {
-                ($e:expr) => {{
-                    let depth = self.thread.frames.len();
-                    match $e? {
-                        Step::Run if self.thread.frames.len() == depth => {}
-                        other => return Ok(other),
-                    }
-                }};
-            }
-            /* A field of a table which has it, without the general way. */
-            macro_rules! field {
-                ($t:expr, $key:expr, $a:expr, $source:expr) => {{
-                    let (table, key) = ($t, $key);
-                    if !self.present(table, key, reg($a)) {
-                        step!(self.index_into(table, key, $source, reg($a)));
-                    }
-                }};
-            }
-            match code[pc] {
-                Op::Move { a, b } => copy_slot(&mut self.thread.stack, reg(b), reg(a)),
-                Op::LoadK { a, k } => set!(a, constant(k)),
-                Op::LoadInt { a, i } => set!(a, Value::Int(i64::from(i))),
-                Op::LoadFloat { a, i } => set!(a, Value::Float(f64::from(i))),
-                Op::LoadBool { a, b } => set!(a, Value::Bool(b)),
-                Op::LoadFalseSkip { a } => {
-                    set!(a, Value::Bool(false));
-                    self.skip_instruction();
-                }
-                Op::LoadNil { a, n } => {
-                    self.thread.stack[reg(a)..=reg(a) + n as usize].fill(Value::Nil);
-                }
-                Op::GetUpval { a, up } => {
-                    let value = self
-                        .upvalue_cell(closure, up)
-                        .map_or(Value::Nil, |c| self.upvalue_value(c));
-                    set!(a, value);
-                }
-                Op::SetUpval { a, up } => {
-                    let value = get(self, a);
-                    if let Some(cell) = self.upvalue_cell(closure, up) {
-                        self.set_upvalue(cell, value);
-                    }
-                }
-                Op::GetTabUp { a, up, k } => {
-                    let t = self
-                        .upvalue_cell(closure, up)
-                        .map_or(Value::Nil, |c| self.upvalue_value(c));
-                    field!(t, constant(k), a, Source::Upvalue(up));
-                }
-                Op::GetTable { a, t, key } => {
-                    let (table, key) = (get(self, t), get(self, key));
-                    field!(table, key, a, Source::Register(t));
-                }
-                Op::GetI { a, t, i } => {
-                    let table = get(self, t);
-                    let key = Value::Int(i64::from(i));
-                    field!(table, key, a, Source::Register(t));
-                }
-                Op::GetField { a, t, k } => {
-                    let table = get(self, t);
-                    field!(table, constant(k), a, Source::Register(t));
-                }
-                Op::SetTabUp { up, k, v } => {
-                    let t = self
-                        .upvalue_cell(closure, up)
-                        .map_or(Value::Nil, |c| self.upvalue_value(c));
-                    let value = rk(self, v).0;
-                    step!(self.assign(t, constant(k), value, Source::Upvalue(up)));
-                }
-                Op::SetTable { t, key, v } => {
-                    let (table, key, value) = (get(self, t), get(self, key), rk(self, v).0);
-                    step!(self.assign(table, key, value, Source::Register(t)));
-                }
-                Op::SetI { t, i, v } => {
-                    let (table, value) = (get(self, t), rk(self, v).0);
-                    let key = Value::Int(i64::from(i));
-                    step!(self.assign(table, key, value, Source::Register(t)));
-                }
-                Op::SetField { t, k, v } => {
-                    let (table, value) = (get(self, t), rk(self, v).0);
-                    step!(self.assign(table, constant(k), value, Source::Register(t)));
-                }
-                Op::NewTable { a, array, hash } => {
-                    safepoint!(reg(a));
-                    let (array, hash) = (array as usize, hash as usize);
-                    self.make_room(Table::size_for(array, hash), &[])?;
-                    let table: TableRef = self
-                        .heap
-                        .new_table(Table::with_capacity(array, hash))
-                        .map_err(|_| self.memory_error())?;
-                    set!(a, Value::Table(table));
-                }
-                Op::Method { a, t, key } => {
-                    let object = get(self, t);
-                    let key = rk(self, key).0;
-                    set!(a + 1, object);
-                    field!(object, key, a, Source::Register(t));
-                }
-                Op::Arith { op, a, b, c } => {
-                    // The common ones here, without the call. The operands are looked at where they
-                    // are and the result is written into its slot: a value put together on the way
-                    // is read back before the processor has stored it, which stalls it.
-                    let dst = reg(a);
-                    macro_rules! int {
-                        ($v:expr) => {{
-                            let v = $v;
-                            self.thread.stack[dst] = Value::Int(v);
-                            continue;
-                        }};
-                    }
-                    macro_rules! float {
-                        ($v:expr) => {{
-                            let v = $v;
-                            self.thread.stack[dst] = Value::Float(v);
-                            continue;
-                        }};
-                    }
-                    let x = match b {
-                        Rk::R(r) => &self.thread.stack[base + r as usize],
-                        Rk::K(k) => &proto.constants[k as usize],
-                    };
-                    let y = match c {
-                        Rk::R(r) => &self.thread.stack[base + r as usize],
-                        Rk::K(k) => &proto.constants[k as usize],
-                    };
-                    let numbers = match (x, y) {
-                        (&Value::Int(x), &Value::Int(y)) => match op {
-                            ArithOp::Add => int!(x.wrapping_add(y)),
-                            ArithOp::Sub => int!(x.wrapping_sub(y)),
-                            ArithOp::Mul => int!(x.wrapping_mul(y)),
-                            // Where the divisor is positive, Lua's is this one.
-                            ArithOp::Mod if y > 0 => int!(x.rem_euclid(y)),
-                            _ => None,
-                        },
-                        (&Value::Float(x), &Value::Float(y)) => Some((x, y)),
-                        (&Value::Float(x), &Value::Int(y)) => Some((x, y as f64)),
-                        (&Value::Int(x), &Value::Float(y)) => Some((x as f64, y)),
-                        _ => None,
-                    };
-                    if let Some((x, y)) = numbers {
-                        match op {
-                            ArithOp::Add => float!(x + y),
-                            ArithOp::Sub => float!(x - y),
-                            ArithOp::Mul => float!(x * y),
-                            ArithOp::Div => float!(x / y),
-                            _ => {}
+                    Op::Tbc { a } => {
+                        let v = get(self, a);
+                        if v.truthy() {
+                            if self.metamethod(v, Event::Close).is_nil() {
+                                let name = proto.local_name(a as usize, pc).unwrap_or("?");
+                                let message = format!("variable '{name}' got a non-closable value");
+                                return Err(self.error(&message));
+                            }
+                            self.thread.to_close.push(reg(a));
                         }
                     }
-                    let (x, y) = (val(self, b), val(self, c));
-                    match ops::arithmetic(op, x, y) {
-                        Ok(v) => set!(a, v),
-                        Err(ops::ArithError::ModByZero) => {
-                            return Err(self.error("attempt to perform 'n%0'"));
-                        }
-                        Err(ops::ArithError::DivByZero) => {
-                            return Err(self.error("attempt to divide by zero"));
-                        }
-                        Err(ops::ArithError::NotNumbers) => {
-                            let (x, y) = (rk(self, b), rk(self, c));
-                            step!(self.arithmetic_fallback(op, x, y, reg(a)));
-                        }
+                    Op::Jmp { offset } => {
+                        self.jump_to((pc as isize + 1 + offset as isize) as usize)
                     }
-                }
-                Op::Unary { op, a, b } => {
-                    let x = (get(self, b), Source::Register(b));
-                    match ops::arithmetic(op, x.0, x.0) {
-                        Ok(v) => set!(a, v),
-                        Err(_) => step!(self.arithmetic_fallback(op, x, x, reg(a))),
+                    Op::Eq { b, c, k } => {
+                        let (x, y) = (val(self, b), val(self, c));
+                        step!(self.equal(x, y, k));
                     }
-                }
-                Op::Not { a, b } => set!(a, Value::Bool(!get(self, b).truthy())),
-                Op::Len { a, b } => {
-                    let v = get(self, b);
-                    step!(self.length_into(v, Source::Register(b), reg(a)));
-                }
-                Op::Concat { a, n } => {
-                    safepoint!(reg(a) + n as usize);
-                    self.thread.top = frame_top;
-                    step!(self.concat(reg(a), n as usize));
-                }
-                Op::Close { a } => {
-                    let level = reg(a);
-                    if let Some(step) = self.close_one(level, self.thread.top) {
-                        return step;
-                    }
-                    self.close_upvalues(level);
-                }
-                Op::Tbc { a } => {
-                    let v = get(self, a);
-                    if v.truthy() {
-                        if self.metamethod(v, Event::Close).is_nil() {
-                            let name = proto.local_name(a as usize, pc).unwrap_or("?");
-                            let message = format!("variable '{name}' got a non-closable value");
-                            return Err(self.error(&message));
+                    Op::Lt { b, c, k } => match (val(self, b), val(self, c)) {
+                        (Value::Int(x), Value::Int(y)) => {
+                            if (x < y) != k {
+                                self.skip_instruction();
+                            }
                         }
-                        self.thread.to_close.push(reg(a));
-                    }
-                }
-                Op::Jmp { offset } => self.jump_to((pc as isize + 1 + offset as isize) as usize),
-                Op::Eq { b, c, k } => {
-                    let (x, y) = (val(self, b), val(self, c));
-                    step!(self.equal(x, y, k));
-                }
-                Op::Lt { b, c, k } => match (val(self, b), val(self, c)) {
-                    (Value::Int(x), Value::Int(y)) => {
-                        if (x < y) != k {
+                        (x, y) => {
+                            step!(self.order(x, y, false, k));
+                        }
+                    },
+                    Op::Le { b, c, k } => match (val(self, b), val(self, c)) {
+                        (Value::Int(x), Value::Int(y)) => {
+                            if (x <= y) != k {
+                                self.skip_instruction();
+                            }
+                        }
+                        (x, y) => {
+                            step!(self.order(x, y, true, k));
+                        }
+                    },
+                    Op::Test { a, k } => {
+                        if get(self, a).truthy() != k {
                             self.skip_instruction();
                         }
                     }
-                    (x, y) => {
-                        step!(self.order(x, y, false, k));
-                    }
-                },
-                Op::Le { b, c, k } => match (val(self, b), val(self, c)) {
-                    (Value::Int(x), Value::Int(y)) => {
-                        if (x <= y) != k {
+                    Op::TestSet { a, b, k } => {
+                        let v = get(self, b);
+                        if v.truthy() != k {
                             self.skip_instruction();
+                        } else {
+                            set!(a, v);
                         }
                     }
-                    (x, y) => {
-                        step!(self.order(x, y, true, k));
-                    }
-                },
-                Op::Test { a, k } => {
-                    if get(self, a).truthy() != k {
-                        self.skip_instruction();
-                    }
-                }
-                Op::TestSet { a, b, k } => {
-                    let v = get(self, b);
-                    if v.truthy() != k {
-                        self.skip_instruction();
-                    } else {
-                        set!(a, v);
-                    }
-                }
-                Op::Call { a, b, c } => {
-                    safepoint!(if b != 0 {
-                        reg(a) + b as usize
-                    } else {
-                        self.thread.top
-                    });
-                    if b != 0 {
-                        self.thread.top = reg(a) + b as usize;
-                    }
-                    let wanted = (c as usize).checked_sub(1);
-                    let then = Then::Results { wanted };
-                    if let Some(step) = self.call_and_go_on(reg(a), then, false)? {
-                        return Ok(step);
-                    }
-                }
-                Op::TailCall { a, b } => {
-                    if b != 0 {
-                        self.thread.top = reg(a) + b as usize;
-                    }
-                    return self.tail_call(reg(a));
-                }
-                Op::Return { a, b } => {
-                    let first = reg(a);
-                    let n = match b {
-                        0 => self.thread.top - first,
-                        b => b as usize - 1,
-                    };
-                    if let Some(step) = self.close_one(base, first + n) {
-                        return step;
-                    }
-                    self.close_upvalues(base);
-                    self.thread.top = first + n;
-                    return self.finish(n);
-                }
-                Op::ForPrep { a, offset } => {
-                    if self.for_prepare(reg(a))? {
-                        self.jump_to(pc + offset as usize + 2);
-                    }
-                }
-                Op::ForLoop { a, offset } => {
-                    if self.for_step(reg(a)) {
-                        self.jump_to(pc + 1 - offset as usize);
-                    }
-                }
-                Op::TForPrep { a, offset } => {
-                    // The fourth value of the loop is closed when it ends.
-                    let slot = reg(a) + 3;
-                    let v = self.thread.stack[slot];
-                    if v.truthy() {
-                        if self.metamethod(v, Event::Close).is_nil() {
-                            let message = "variable '(for state)' got a non-closable value";
-                            return Err(self.error(message));
+                    Op::Call { a, b, c } => {
+                        safepoint!(if b != 0 {
+                            reg(a) + b as usize
+                        } else {
+                            self.thread.top
+                        });
+                        if b != 0 {
+                            self.thread.top = reg(a) + b as usize;
                         }
-                        self.thread.to_close.push(slot);
+                        let wanted = (c as usize).checked_sub(1);
+                        let then = Then::Results { wanted };
+                        match self.call_and_go_on(reg(a), then, false)? {
+                            None => {}
+                            Some(Step::Run) => {
+                                self.heap.check_limit();
+                                continue 'frame;
+                            }
+                            Some(step) => return Ok(step),
+                        }
                     }
-                    self.jump_to(pc + 1 + offset as usize);
-                }
-                Op::TForCall { a, c } => {
-                    let at = reg(a) + 4;
-                    self.thread.stack.copy_within(reg(a)..reg(a) + 3, at);
-                    self.thread.top = at + 3;
-                    let then = Then::Results {
-                        wanted: Some(c as usize),
-                    };
-                    if let Some(step) = self.call_and_go_on(at, then, true)? {
-                        return Ok(step);
+                    Op::TailCall { a, b } => {
+                        if b != 0 {
+                            self.thread.top = reg(a) + b as usize;
+                        }
+                        match self.tail_call(reg(a))? {
+                            Step::Run => {
+                                self.heap.check_limit();
+                                continue 'frame;
+                            }
+                            step => return Ok(step),
+                        }
                     }
-                }
-                Op::TForLoop { a, offset } => {
-                    let control = self.thread.stack[reg(a) + 4];
-                    if !control.is_nil() {
-                        self.thread.stack[reg(a) + 2] = control;
-                        self.jump_to(pc + 1 - offset as usize);
+                    Op::Return { a, b } => {
+                        let first = reg(a);
+                        let n = match b {
+                            0 => self.thread.top - first,
+                            b => b as usize - 1,
+                        };
+                        if let Some(step) = self.close_one(base, first + n) {
+                            return step;
+                        }
+                        self.close_upvalues(base);
+                        self.thread.top = first + n;
+                        match self.finish(n)? {
+                            Step::Run => {
+                                self.heap.check_limit();
+                                continue 'frame;
+                            }
+                            step => return Ok(step),
+                        }
                     }
-                }
-                Op::SetList { a, n, first } => {
-                    let count = match n {
-                        0 => self.thread.top - reg(a) - 1,
-                        n => n as usize,
-                    };
-                    let Value::Table(table) = get(self, a) else {
-                        return Err(self.error("attempt to fill a value that is not a table"));
-                    };
-                    let first = first as usize;
-                    let grown = Table::size_for(first + count, 0);
-                    let size = self
-                        .heap
-                        .table(table)
-                        .map_or(0, |t| t.array.len() * 16 + 56);
-                    self.make_room(grown.saturating_sub(size), &[])?;
-                    let room = self.heap.room();
-                    let stack = &self.thread.stack[reg(a) + 1..reg(a) + 1 + count];
-                    let filled = self.heap.update_table(table, |t| {
-                        t.reserve_array(first + count, room)?;
-                        t.array[first..first + count].copy_from_slice(stack);
-                        Ok::<_, crate::table::KeyError>(())
-                    });
-                    if let Some(Err(e)) = filled {
-                        return Err(self.key_error(e));
+                    Op::ForPrep { a, offset } => {
+                        if self.for_prepare(reg(a))? {
+                            self.jump_to(pc + offset as usize + 2);
+                        }
                     }
-                    self.thread.top = frame_top;
-                }
-                Op::Closure { a, proto: index } => {
-                    safepoint!(reg(a));
-                    // Room for the function and its upvalues at once: `closure` cannot collect half way.
-                    let upvalues = proto
-                        .protos
-                        .get(index as usize)
-                        .map_or(0, |p| p.upvalues.len());
-                    self.make_room(32 + 48 * upvalues, &[])?;
-                    let function = self.closure(proto, index)?;
-                    set!(a, function);
-                }
-                Op::Vararg { a, c } => {
-                    let Some(n) = self.lua_frame().map(|f| f.varargs) else {
-                        continue;
-                    };
-                    let wanted = (c as usize).checked_sub(1);
-                    let count = wanted.unwrap_or(n);
-                    let dst = reg(a);
-                    if dst + count + 2 > self.thread.stack.len() {
-                        self.reserve_stack(dst + count + 2)?;
+                    Op::ForLoop { a, offset } => {
+                        if self.for_step(reg(a)) {
+                            self.jump_to(pc + 1 - offset as usize);
+                        }
                     }
-                    let from = base - 1 - n;
-                    let copied = count.min(n);
-                    self.thread.stack.copy_within(from..from + copied, dst);
-                    self.thread.stack[dst + copied..dst + count].fill(Value::Nil);
-                    if wanted.is_none() {
-                        self.thread.top = dst + count;
+                    Op::TForPrep { a, offset } => {
+                        // The fourth value of the loop is closed when it ends.
+                        let slot = reg(a) + 3;
+                        let v = self.thread.stack[slot];
+                        if v.truthy() {
+                            if self.metamethod(v, Event::Close).is_nil() {
+                                let message = "variable '(for state)' got a non-closable value";
+                                return Err(self.error(message));
+                            }
+                            self.thread.to_close.push(slot);
+                        }
+                        self.jump_to(pc + 1 + offset as usize);
+                    }
+                    Op::TForCall { a, c } => {
+                        let at = reg(a) + 4;
+                        self.thread.stack.copy_within(reg(a)..reg(a) + 3, at);
+                        self.thread.top = at + 3;
+                        let then = Then::Results {
+                            wanted: Some(c as usize),
+                        };
+                        match self.call_and_go_on(at, then, true)? {
+                            None => {}
+                            Some(Step::Run) => {
+                                self.heap.check_limit();
+                                continue 'frame;
+                            }
+                            Some(step) => return Ok(step),
+                        }
+                    }
+                    Op::TForLoop { a, offset } => {
+                        let control = self.thread.stack[reg(a) + 4];
+                        if !control.is_nil() {
+                            self.thread.stack[reg(a) + 2] = control;
+                            self.jump_to(pc + 1 - offset as usize);
+                        }
+                    }
+                    Op::SetList { a, n, first } => {
+                        let count = match n {
+                            0 => self.thread.top - reg(a) - 1,
+                            n => n as usize,
+                        };
+                        let Value::Table(table) = get(self, a) else {
+                            return Err(self.error("attempt to fill a value that is not a table"));
+                        };
+                        let first = first as usize;
+                        let grown = Table::size_for(first + count, 0);
+                        let size = self
+                            .heap
+                            .table(table)
+                            .map_or(0, |t| t.array.len() * 16 + 56);
+                        self.make_room(grown.saturating_sub(size), &[])?;
+                        let room = self.heap.room();
+                        let stack = &self.thread.stack[reg(a) + 1..reg(a) + 1 + count];
+                        let filled = self.heap.update_table(table, |t| {
+                            t.reserve_array(first + count, room)?;
+                            t.array[first..first + count].copy_from_slice(stack);
+                            Ok::<_, crate::table::KeyError>(())
+                        });
+                        if let Some(Err(e)) = filled {
+                            return Err(self.key_error(e));
+                        }
+                        self.thread.top = frame_top;
+                    }
+                    Op::Closure { a, proto: index } => {
+                        safepoint!(reg(a));
+                        // Room for the function and its upvalues at once: `closure` cannot collect half way.
+                        let upvalues = proto
+                            .protos
+                            .get(index as usize)
+                            .map_or(0, |p| p.upvalues.len());
+                        self.make_room(32 + 48 * upvalues, &[])?;
+                        let function = self.closure(proto, index)?;
+                        set!(a, function);
+                    }
+                    Op::Vararg { a, c } => {
+                        let Some(n) = self.lua_frame().map(|f| f.varargs) else {
+                            continue;
+                        };
+                        let wanted = (c as usize).checked_sub(1);
+                        let count = wanted.unwrap_or(n);
+                        let dst = reg(a);
+                        if dst + count + 2 > self.thread.stack.len() {
+                            self.reserve_stack(dst + count + 2)?;
+                        }
+                        let from = base - 1 - n;
+                        let copied = count.min(n);
+                        self.thread.stack.copy_within(from..from + copied, dst);
+                        self.thread.stack[dst + copied..dst + count].fill(Value::Nil);
+                        if wanted.is_none() {
+                            self.thread.top = dst + count;
+                        }
                     }
                 }
             }
