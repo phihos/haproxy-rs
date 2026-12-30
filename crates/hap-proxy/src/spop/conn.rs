@@ -18,6 +18,7 @@ use tokio::task::spawn_local;
 use tokio::time::Instant;
 
 use super::frame::{self, error};
+use crate::h1::read_lent;
 use crate::runtime::{Shared, ThreadInfo};
 use crate::server::idle::{self, Claim, Handed, Key, Lease, Place};
 use crate::trace::spop::{self as st, Seen, Site, Tracing};
@@ -302,16 +303,17 @@ fn spawn(
 /// with streams and room first, then one which waits (`be_reuse_connection`).
 pub(crate) fn find(place: Place, key: &Key) -> Option<Rc<Conn>> {
     CONNS.with_borrow(|list| {
-        let fits = |c: &&Rc<Conn>| c.place == place && c.key == *key && c.room() > 0;
+        // What tells most connections apart is looked at before the key,
+        // whose comparison costs with a thousand of them.
+        let fits = |c: &Rc<Conn>| c.place == place && c.room() > 0 && c.key == *key;
         let available = list
             .iter()
-            .filter(fits)
-            .find(|c| c.state.borrow().available);
+            .find(|c| c.state.borrow().available && fits(c));
         available.cloned().or_else(|| {
             // Of those which wait, the one which has for the longest.
             let since = |c: &&Rc<Conn>| c.state.borrow().parked.as_ref().map(|p| p.1);
-            let oldest = list.iter().filter(fits).filter(|c| since(c).is_some());
-            let oldest = oldest.min_by_key(since)?;
+            let parked = list.iter().filter(|c| since(c).is_some() && fits(c));
+            let oldest = parked.min_by_key(since)?;
             oldest.unpark().then(|| oldest.clone())
         })
     })
@@ -847,7 +849,6 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
     let (mut reader, mut writer) = tokio::io::split(transport);
     // A frame and its length fit a buffer.
     let size = conn.state.borrow().max_frame as usize + 4 + frame::HEADER_ROOM;
-    let mut scratch = vec![0; size];
     // `timeout server-fin` has been applied.
     let mut shutting = false;
     // A frame has closed it, and only its time is left.
@@ -876,8 +877,8 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
         let room = size.saturating_sub(input.len());
         let woken = tokio::select! {
             () = conn.wake.notified() => Woken::Told,
-            // The buffers of a held one are gone.
-            read = reader.read(scratch.get_mut(..room).unwrap_or_default()), if room > 0 && !held => Woken::Read(read),
+            // The buffers of a held one are gone. One which waits holds none.
+            read = read_lent(&mut reader, &mut input, room, size), if room > 0 && !held => Woken::Read(read),
             written = poll_fn(|context| match conn.state.borrow().out.front() {
                 Some(head) => {
                     let written = Pin::new(&mut writer).poll_write(context, head);
@@ -938,10 +939,7 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
                 state.end(false);
                 break;
             }
-            woken @ (Woken::Told | Woken::Read(Ok(_))) => {
-                if let Woken::Read(Ok(read)) = woken {
-                    input.extend_from_slice(&scratch[..read]);
-                }
+            Woken::Told | Woken::Read(Ok(_)) => {
                 let mut state = conn.state.borrow_mut();
                 state.receive(&mut input);
                 state.answer();
@@ -958,7 +956,6 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
                     drop(state);
                     conn.hold();
                     // Nothing more is read, and what is held is small.
-                    scratch = Vec::new();
                     input = Vec::new();
                 }
             }

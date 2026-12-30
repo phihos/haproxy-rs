@@ -1,4 +1,5 @@
 // A SPOP agent which answers at once: one thread per connection, one write per read.
+// `fastagent ADDRESS [MS]`: with MS the answer to a NOTIFY is written that much later (TCP).
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixListener;
@@ -19,7 +20,8 @@ fn frame(o: &mut Vec<u8>, kind: u8, sid: u64, fid: u64, payload: &[u8]) {
     let mut b = vec![kind, 0, 0, 0, 1]; varint(&mut b, sid); varint(&mut b, fid); b.extend_from_slice(payload);
     o.extend_from_slice(&(b.len() as u32).to_be_bytes()); o.extend_from_slice(&b)
 }
-fn serve<S: Read + Write>(mut s: S) {
+type Late = Option<std::sync::mpsc::Sender<(std::time::Instant, Vec<u8>)>>;
+fn serve<S: Read + Write>(mut s: S, delay: u64, late: Late) {
     let mut input = Vec::new(); let mut buf = vec![0u8; 65536];
     loop {
         let n = match s.read(&mut buf) { Ok(0) | Err(_) => return, Ok(n) => n };
@@ -38,7 +40,13 @@ fn serve<S: Read + Write>(mut s: S) {
                     string(&mut p, b"capabilities"); p.push(8); string(&mut p, b"pipelining");
                     frame(&mut out, 101, 0, 0, &p)
                 }
-                3 => { let mut p = vec![1, 3, 1]; string(&mut p, b"score"); p.push(3); varint(&mut p, 42); frame(&mut out, 103, sid, fid, &p) }
+                3 => {
+                    let mut p = vec![1, 3, 1]; string(&mut p, b"score"); p.push(3); varint(&mut p, 42);
+                    match &late {
+                        Some(late) => { let mut ack = Vec::new(); frame(&mut ack, 103, sid, fid, &p); let _ = late.send((std::time::Instant::now() + std::time::Duration::from_millis(delay), ack)); }
+                        None => frame(&mut out, 103, sid, fid, &p),
+                    }
+                }
                 2 => { let mut p = Vec::new(); string(&mut p, b"status-code"); p.push(3); p.push(0); string(&mut p, b"message"); p.push(8); string(&mut p, b"ok"); frame(&mut out, 102, 0, 0, &p); bye = true }
                 _ => {}
             }
@@ -49,9 +57,22 @@ fn serve<S: Read + Write>(mut s: S) {
 }
 fn main() {
     let a = std::env::args().nth(1).unwrap();
+    let delay: u64 = std::env::args().nth(2).map_or(0, |d| d.parse().unwrap());
     if let Ok(port) = a.parse::<u16>() {
-        for c in TcpListener::bind(("127.0.0.1", port)).unwrap().incoming() { let c: TcpStream = c.unwrap(); c.set_nodelay(true).ok(); std::thread::spawn(move || serve(c)); }
+        for c in TcpListener::bind(("127.0.0.1", port)).unwrap().incoming() {
+            let c: TcpStream = c.unwrap(); c.set_nodelay(true).ok();
+            let late = (delay > 0).then(|| {
+                let (send, take) = std::sync::mpsc::channel::<(std::time::Instant, Vec<u8>)>();
+                let mut out = c.try_clone().unwrap();
+                std::thread::Builder::new().stack_size(1 << 17).spawn(move || for (at, ack) in take {
+                    std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+                    if out.write_all(&ack).is_err() { return }
+                }).unwrap();
+                send
+            });
+            std::thread::Builder::new().stack_size(1 << 18).spawn(move || serve(c, delay, late)).unwrap();
+        }
     } else {
-        for c in UnixListener::bind(a).unwrap().incoming() { let c = c.unwrap(); std::thread::spawn(move || serve(c)); }
+        for c in UnixListener::bind(a).unwrap().incoming() { let c = c.unwrap(); std::thread::spawn(move || serve(c, 0, None)); }
     }
 }
