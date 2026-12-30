@@ -1,5 +1,5 @@
 title = "Lua: the interpreter's loop, sort, the objects of the API, and what still differs from C"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["rules-cost"]
 touches = ["crates/hap-lua/", "crates/hap-proxy/src/lua/"]
