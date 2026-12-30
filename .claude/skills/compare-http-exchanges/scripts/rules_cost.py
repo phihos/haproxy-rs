@@ -8,6 +8,52 @@ taking turns; CPU from /proc/PID/task/*/schedstat. Prints us of CPU a request (m
 above its plain request and the factor of each label against the first (give the reference first). Before the timing
 one request a kind goes to each proxy and the answers are compared. `--startup` measures instead the start with a
 large Lua script (CPU seconds and VmRSS). Run alone under catch-up's quiet.sh.
+
+The first table (item rules-cost, December 2026, release builds, a shared machine): us of CPU a request, the
+reference, ours before the item's changes, and the factor of the two totals. A kind holds several rules of its sort
+(see below), so compare a line with `plain`.
+
+    kind                  C   ours factor
+    plain                9.2   14.5  1.58
+    f-headers           18.1   28.5  1.57
+    f-cookies           19.5   32.8  1.68
+    c-string            15.1   23.3  1.54
+    c-encode            13.2   24.3  1.84
+    c-time              13.0   25.5  1.96
+    c-regsub            33.1   48.9  1.48
+    replace-header      24.4   32.2  1.32
+    m-ip-100000          6.5   12.2  1.88
+    m-beg-100000         7.1   16.3  2.30
+    m-int-100000      1699.1  428.4  0.25
+    acl-200             26.5   35.7  1.35
+    v-proc              18.7   32.1  1.72
+    v-txn               16.5   23.9  1.45
+    v-chain             26.6   33.3  1.25
+    log-many            14.2   16.1  1.13
+    use-backend-500     55.9   68.2  1.22
+    use-server-500      52.8   69.5  1.32
+    response-rules      24.6   29.8  1.21
+    compression         24.0   33.1  1.38
+    lua-noop            36.0   50.8  1.41
+    lua-setvar          43.9   70.1  1.60
+    lua-headers         38.9   51.2  1.32
+    lua-fetch           52.0   51.6  0.99
+    lua-conv            18.3   22.6  1.23
+    lua-service         20.0   24.5  1.23
+    lua-filter          64.8   70.6  1.09
+    lp-loop             65.5  135.1  2.06
+    lp-float            94.9  203.6  2.15
+    lp-tconcat          60.1   87.2  1.45
+    lp-table            62.1  111.3  1.79
+    lp-sort             77.3  197.2  2.55
+    lp-pattern          20.0   49.6  2.48
+    lp-strlib          100.9  254.8  2.53
+    lp-oop             177.1  349.4  1.97
+    lp-closures        122.3  229.1  1.87
+    lp-pcall            53.8   97.1  1.80
+    lp-coroutine        20.8   24.5  1.18
+    lp-garbage         249.8  286.3  1.15
+    lp-vararg           55.1  119.6  2.17
 """
 import argparse, base64, glob, hashlib, hmac, json, os, re, socket, statistics, subprocess, sys, tempfile, time
 

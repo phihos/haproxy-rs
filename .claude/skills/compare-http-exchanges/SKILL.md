@@ -341,6 +341,21 @@ picks one of three queues by chance.
 - Started as root haproxy chroots into an empty directory: what a file of the system is read for late (time zones)
   is not found, though the same run as another user finds it.
 
+## What rules and Lua cost
+
+`scripts/rules_cost.py LABEL=BINARY...` (reference first) has one frontend a kind of rule, converter, matching method,
+variable scope and Lua script, and prints what each adds above a plain request; its docstring holds the first table.
+`--kinds '^v-txn$' --prof OUT` gives instructions a request under callgrind, which do not move with the load, unlike
+the times: judge one change by them and read the functions from `OUT.LABEL.2` minus `OUT.LABEL.1` (unstripped
+binary; `nm -n -C` names the addresses callgrind leaves).
+
+- `callgrind_control` does not find a running haproxy (so `--instr-atstart=no` counts nothing): two runs, one with
+  twice the requests, and their difference.
+- With `maxconn` set haproxy lowers its descriptor limit and callgrind writes an empty dump; a child of the
+  reference writes one of its own (`--callgrind-out-file=F.%p`, take the largest).
+- One `CARGO_TARGET_DIR` for two source trees of this workspace takes the second for built already when its files are
+  older than the first build: `touch` what differs.
+
 ## Compression and other filters that change bytes
 
 `exchange.py cases_compression.py` compares the compressed bytes. They are the same only where both proxies flush at
