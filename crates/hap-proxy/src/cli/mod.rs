@@ -152,6 +152,10 @@ async fn serve(
     // Whether a command of this connection has run.
     let mut ran = false;
     let mut answered = None;
+    // What C has in its buffer: the answers of a line leave together, so that
+    // a command which ends the process takes those before it along, and so do
+    // those of lines which have arrived together.
+    let mut pending = Vec::new();
     'connection: loop {
         let limit = client.timeout;
         let unread = buffer.len();
@@ -162,10 +166,6 @@ async fn serve(
                     let read = unread.saturating_sub(buffer.len());
                     entry.doing.lock().bytes[0] += read as u64;
                 }
-                // What C has in its buffer: the answers of a line leave
-                // together, so that a command which ends the process takes
-                // those before it along.
-                let mut pending = Vec::new();
                 for command in line.commands() {
                     let last = command.last;
                     let reply = client.execute(&command);
@@ -333,7 +333,7 @@ async fn serve(
                         pending.append(&mut out);
                     }
                     // `buffer_almost_full()` of C's.
-                    if (last || pending.len() >= bufsize - bufsize / 4)
+                    if (last && !buffer.contains(&b'\n') || pending.len() >= bufsize - bufsize / 4)
                         && flush(&mut writer, &mut pending, client.timeout)
                             .await
                             .is_err()
@@ -349,11 +349,15 @@ async fn serve(
                 }
             }
             Parsed::Error(text) => {
+                let _ = flush(&mut writer, &mut pending, limit).await;
                 let out = message(&client, Severity::Err, text.as_bytes());
                 let _ = write_all(&mut writer, &out, limit).await;
                 break;
             }
             Parsed::More => {
+                if flush(&mut writer, &mut pending, limit).await.is_err() {
+                    break;
+                }
                 // A payload which is not complete asks for more.
                 if std::mem::take(&mut arrived)
                     && input.in_payload()
@@ -399,6 +403,7 @@ async fn serve(
         }
         return;
     }
+    let _ = flush(&mut writer, &mut pending, client.timeout).await;
     let _ = writer.shutdown().await;
     if ended {
         return;

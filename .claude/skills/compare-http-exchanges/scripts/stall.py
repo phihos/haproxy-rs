@@ -45,6 +45,10 @@ if sys.argv[1] == "probe":
     sys.exit()
 
 resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
+try:
+    resource.setrlimit(resource.RLIMIT_NOFILE, (40000, 40000))  # C wants two descriptors a connection of `maxconn`
+except (OSError, ValueError):
+    sys.exit("raise `ulimit -n` to 40000")
 kind, binaries = sys.argv[1], sys.argv[2:]
 folder = tempfile.mkdtemp(prefix="stall-")
 BASE = f"""global
