@@ -165,3 +165,7 @@ A longest prefix among 100,000 `path_beg` patterns: a hash for each length 110 n
 30 December, `lua-service-memory`: largest memory in MB of 100 clients which ask a service for 1 MiB and reset, before, after, C: 711, 42, 248 where all get the same string (ours keeps equal strings once), 236 after and 332 in C where each gets its own. A waiting `send` held a copy which the collector did not know of. A loop of `math.floor` costs what liblua's does (before 1.3 to 1.8 times), math and strings mixed 1.2 to 1.4 (2.2 to 2.5).
 
 30 December, `zero-timeouts` (`maxconn 1`, the proxy closes first, time until the next connection is taken, median ms; before, after, C): HTTP/2 1.31, 0.087, 0.092; FastCGI 1.50, 0.094, 0.058; a refused log connection 1.16, 0.15, 0.088.
+
+30 December, `request-misses` (the optimised build 5b1a671, us of CPU a request, C and ours): 40 connections 16.7 and 20.1, 100 connections 16.7 and 18.7 to 19.3. A request touches 701 data lines and writes 509, in C 374 and 199. The origin is woken 0.135 times a request behind ours and 0.059 behind C. Another allocator and other pool sizes give nothing.
+
+30 December, `tables-spoe-rest` (instructions an entry of a table which a peer learns, before, after, C): 3815, 3126, 2675; storing the entry 1730, 1218, 865. Order and expiry are sorted chunks now: an append takes 15 ns, in a `BTreeMap` 100. Memory of 100,000 learnt entries 25.7 MB before, 22.4 after. SPOE with 1000 exchanges waiting: as many instructions as C, but twice the data write misses.

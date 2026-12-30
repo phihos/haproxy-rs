@@ -1,0 +1,13 @@
+title = "A small request beside a filled peer waits milliseconds"
+status = "ready"
+priority = 10
+depends_on = ["tables-spoe-rest"]
+touches = ["crates/hap-stick/", "crates/hap-proxy/src/peers/"]
+subsystems = []
+vtc = []
+details = """
+Seen in tables-spoe-rest and not looked into: in `cost.py teach` of compare-peers, the longest wait of a small request on an otherwise idle node whose table is filled is 4 to 6 ms with ours and 0.5 to 1 ms with C, the same before and after that item.
+1. Find the cause before changing anything: `stall.py` (compare-http-exchanges) and `strace -r` of the proxy at rest with a full table, with and without peers. Suspects, none measured: a run of the expiry or of the walk for updates which is not cut into turns, or a timer rounded to tokio's next millisecond. If it is the script (its first request opens the connection), say so and end this point.
+2. Bring the wait to C's. Repeat with 1 million entries and several tables.
+3. The sender of a lesson to five peers used 1.24 times C's CPU before tables-spoe-rest: measure again, and take away what is left if a cause shows.
+"""
