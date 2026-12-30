@@ -10,6 +10,8 @@ The largest gap left of small requests. Of an HTTP/3 request timers, wakes and t
 and watches a second one. For HTTP/1 with 40 connections the optimised build takes 19.1 us of CPU, C 16.1, all of the difference in user time; earlier rounds went over instructions, allocations, the layout of code and the size of futures.
 Nobody has counted how often things run.
 
+0. A fault first, in the timers this item touches: `http-request set-timeout client 700ms` where the proxy answers itself (a statistics page) and more follows on the connection: C closes at 2.5 s, ours at 0.5 s.
+   `timeline.py random` of compare-http-exchanges, seeds 97701000 cases 6 and 13, 90577000 case 3, 26417000 case 2, every run. A commit of its own with a test; then the same for other answers of the proxy and `set-timeout tunnel`.
 1. Measure first, C and ours, for HTTP/1, HTTP/2 and HTTP/3 clients to HTTP/1 servers, one and forty connections: tasks run and wakes a request (C: `show activity`, tasks and tasklets by function from `show profiling tasks`;
    ours: counted at tokio's poll in callgrind or by a counter in a build of your own), polls which found nothing to do, timers made, moved and dropped, epoll_wait and epoll_ctl calls, reads which got EAGAIN. A table of these goes into the skill.
 2. Take the ones which find nothing: name each with its reason. Where C also runs once more to keep an order (the yield after a receive), it stays.
