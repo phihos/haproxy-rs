@@ -34,6 +34,11 @@ one entry ran (`Table::insert`, C's `stktable_set_entry`), with their inclusive 
 be the measured binary (`instr.py learn $R/haproxy $R/haproxy out`). Before a structure is changed, time it alone: a
 single file with the old and the new one, `rustc -O`, 100,000 entries.
 
+To time the table without the program, depend on `hap-stick` by path from a crate of your own in the scratchpad
+(copy `Cargo.lock`, build `--release --offline` with a `CARGO_TARGET_DIR` there) and call what `learn.rs` calls
+(`entry_from_peer`, `touch_remote_later`, `place` every 200) at 100k, 1M and 3M keys, in order and shuffled; under
+callgrind add `--cache-sim=yes`. Sequential keys hide most of the misses of a lookup.
+
 `cost.py teach|five|reload|rate2|rate5|slow|many|expiry <binary>...` (release builds, under `quiet.sh`, C and ours in
 turns): time, CPU, memory and the wait of a small request on the thread (longest/p99). `cost.py idle <binary>...` asks
 all binaries' filled nodes in the same seconds. Waits of 4 to 6 ms on an idle node are the machine's: one window per
