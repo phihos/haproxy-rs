@@ -9,50 +9,56 @@ above its plain request and the factor of each label against the first (give the
 one request a kind goes to each proxy and the answers are compared. `--startup` measures instead the start with a
 large Lua script (CPU seconds and VmRSS). Run alone under catch-up's quiet.sh.
 
-The first table (item rules-cost, December 2026, release builds, a shared machine): us of CPU a request, the
-reference, ours before the item's changes, and the factor of the two totals. A kind holds several rules of its sort
-(see below), so compare a line with `plain`.
+The first tables (item rules-cost, December 2026, release builds, a shared machine): us of CPU a request, the
+reference, ours before the item's changes and after, and after against the reference. A kind holds several rules of
+its sort (see below), so compare a line with `plain`. Times of one build differ by a third from run to run here.
 
-    kind                  C   ours factor
-    plain                9.2   14.5  1.58
-    f-headers           18.1   28.5  1.57
-    f-cookies           19.5   32.8  1.68
-    c-string            15.1   23.3  1.54
-    c-encode            13.2   24.3  1.84
-    c-time              13.0   25.5  1.96
-    c-regsub            33.1   48.9  1.48
-    replace-header      24.4   32.2  1.32
-    m-ip-100000          6.5   12.2  1.88
-    m-beg-100000         7.1   16.3  2.30
-    m-int-100000      1699.1  428.4  0.25
-    acl-200             26.5   35.7  1.35
-    v-proc              18.7   32.1  1.72
-    v-txn               16.5   23.9  1.45
-    v-chain             26.6   33.3  1.25
-    log-many            14.2   16.1  1.13
-    use-backend-500     55.9   68.2  1.22
-    use-server-500      52.8   69.5  1.32
-    response-rules      24.6   29.8  1.21
-    compression         24.0   33.1  1.38
-    lua-noop            36.0   50.8  1.41
-    lua-setvar          43.9   70.1  1.60
-    lua-headers         38.9   51.2  1.32
-    lua-fetch           52.0   51.6  0.99
-    lua-conv            18.3   22.6  1.23
-    lua-service         20.0   24.5  1.23
-    lua-filter          64.8   70.6  1.09
-    lp-loop             65.5  135.1  2.06
-    lp-float            94.9  203.6  2.15
-    lp-tconcat          60.1   87.2  1.45
-    lp-table            62.1  111.3  1.79
-    lp-sort             77.3  197.2  2.55
-    lp-pattern          20.0   49.6  2.48
-    lp-strlib          100.9  254.8  2.53
-    lp-oop             177.1  349.4  1.97
-    lp-closures        122.3  229.1  1.87
-    lp-pcall            53.8   97.1  1.80
-    lp-garbage         249.8  286.3  1.15
-    lp-vararg           55.1  119.6  2.17
+    kind                  C before  after factor
+    plain                8.9   14.3   14.1   1.58
+    f-headers           21.7   31.9   29.0   1.34
+    f-cookies           23.0   20.7   31.1   1.35
+    c-string            20.7   33.5   28.6   1.38
+    c-encode            23.1   41.5   32.3   1.40
+    c-time              25.4   43.8   33.4   1.31
+    c-regsub            37.9   44.5   50.0   1.32
+    replace-header      26.3   22.0   24.0   0.91
+    m-ip-100000          9.5   26.0   16.7   1.76
+    m-beg-100000         9.9   19.5   18.4   1.86
+    m-int-100000      1765.7  451.9  440.2   0.25
+    acl-200             28.2   32.8   31.5   1.12
+    v-proc              26.3   25.3   33.5   1.27
+    v-txn               28.5   38.6   35.6   1.25
+    v-chain             28.0   52.3   46.3   1.65
+    log-many            15.3   23.8   18.3   1.20
+    use-backend-500     60.8   82.4   71.2   1.17
+    use-server-500      59.8   73.8   74.8   1.25
+    response-rules      29.3   34.0   30.5   1.04
+    compression         23.2   34.6   33.6   1.45
+    lua-noop            48.6   67.0   67.3   1.38
+    lua-setvar          43.9   81.0   79.2   1.80
+    lua-headers         48.0   60.4   49.6   1.03
+    lua-fetch           52.7   62.9   53.7   1.02
+    lua-conv            23.7   39.7   33.3   1.41
+    lua-service         23.3   41.6   37.5   1.61
+    lua-filter          78.3   79.2   88.7   1.13
+    lp-loop             64.2  139.9  129.6   2.02
+    lp-float            91.3  219.6  207.6   2.27
+    lp-tconcat          73.5  104.1  103.6   1.41
+    lp-table            66.7  104.1  100.8   1.51
+    lp-sort             78.1  195.9  193.4   2.48
+    lp-pattern          36.5   47.6   47.6   1.30
+    lp-strlib          118.9  262.9  262.5   2.21
+    lp-oop             186.6  372.4  368.9   1.98
+    lp-closures        130.1  230.3  229.8   1.77
+    lp-pcall            72.8  103.1  103.9   1.43
+    lp-garbage         256.5  312.5  308.1   1.20
+    lp-vararg           61.7  121.5  115.4   1.87
+    m-ip-1000            7.8   23.1   17.7   2.27
+    v-req               26.7   38.7   24.5   0.92
+    captures             8.4   15.8   15.1   1.80
+    c-ip                 9.7   18.6   18.8   1.94
+    c-math              12.1   21.0   20.6   1.70
+    lp-format           71.7   94.1  104.5   1.46
 """
 import argparse, base64, glob, hashlib, hmac, json, os, re, socket, statistics, subprocess, sys, tempfile, time
 
