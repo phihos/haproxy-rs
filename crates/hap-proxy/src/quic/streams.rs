@@ -474,6 +474,9 @@ impl App {
         if stream.head && !stream.served && !stream.failed {
             stream.served = true;
             let message = std::mem::replace(&mut stream.message, Message::new(self.capacity));
+            if self.heads.capacity() == 0 {
+                self.heads = HEADS.take();
+            }
             self.heads.push(Head {
                 id,
                 message,
@@ -693,6 +696,19 @@ impl App {
             limit.map(|t| self.idle_start + t)
         };
         own.or(fallback)
+    }
+}
+
+thread_local! {
+    /// An empty list of requests to spawn with room, for the next of any
+    /// connection: one which waits holds none.
+    static HEADS: std::cell::Cell<Vec<Head>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Takes the list of a connection for the next, once all of it is spawned.
+pub(super) fn keep_heads(heads: &mut Vec<Head>) {
+    if heads.is_empty() && heads.capacity() <= 4 {
+        HEADS.set(std::mem::take(heads));
     }
 }
 

@@ -38,7 +38,7 @@ use super::qmux::Wire;
 use super::show::{self, List, Membership, MuxView, View};
 use super::stats::{Account, Totals};
 use super::stream::{self, Sending};
-use super::streams::{App, Head, Timeouts};
+use super::streams::{self, App, Timeouts};
 use super::{BURST, DATAGRAM_LIMIT, Datagram, Listener, Listening, Wake, next_change, tx_memory};
 use crate::filters::load;
 use crate::h2::within;
@@ -862,8 +862,8 @@ struct Task {
 #[derive(Default)]
 struct Turn {
     datagrams: Vec<Vec<u8>>,
-    /// Requests to spawn, each with its session.
-    requests: Vec<(Head, Session)>,
+    /// How many of the requests whose head is there are to be spawned.
+    requests: usize,
     /// The handshake of a connection served with early data is complete:
     /// its requests are to be told once these have begun.
     completed: Option<Arc<EarlyData>>,
@@ -983,9 +983,7 @@ impl Task {
                         conn.closing.get_or_insert(code);
                     }
                 }
-                for head in std::mem::take(&mut app.heads) {
-                    turn.requests.push((head, app.session.for_stream()));
-                }
+                turn.requests = app.heads.len();
                 let expired = app
                     .deadline(&self.timeouts, quic.streams().wants_to_send(), self.active)
                     .is_some_and(|at| at <= crate::clock::now());
@@ -1128,6 +1126,27 @@ impl Task {
             tracing.turned(quic.state());
         }
         Some(turn)
+    }
+
+    /// Gives the first `count` requests whose head is there a task each.
+    fn spawn_requests(&self, count: usize, shared: &Arc<Shared>) {
+        let mut conn = self.link.borrow_mut();
+        let Some(app) = conn.app.as_mut() else {
+            return;
+        };
+        let count = count.min(app.heads.len());
+        for head in app.heads.drain(..count) {
+            let mut session = app.session.for_stream();
+            session.mux = ClientMux::Quic(self.link.clone(), head.id);
+            spawn_local(watched(stream::serve(
+                self.link.clone(),
+                head,
+                shared.clone(),
+                session,
+                self.sending,
+            )));
+        }
+        streams::keep_heads(&mut app.heads);
     }
 
     fn segmented(&self, bytes: u64) {
@@ -1444,15 +1463,8 @@ pub(super) async fn run(
         let Some(turn) = task.turn() else {
             break;
         };
-        for (head, mut session) in turn.requests {
-            session.mux = ClientMux::Quic(task.link.clone(), head.id);
-            spawn_local(watched(stream::serve(
-                task.link.clone(),
-                head,
-                shared.clone(),
-                session,
-                task.sending,
-            )));
+        if turn.requests != 0 {
+            task.spawn_requests(turn.requests, &shared);
         }
         // `qcc_wait_for_hs()` runs after the streams of the same datagrams,
         // which see the handshake still going on (`ssl_fc_has_early`).

@@ -4,6 +4,7 @@
 use std::ops::RangeInclusive;
 
 use hap_core::freq::tick;
+use smallvec::SmallVec;
 
 use super::bbr::Acked;
 use super::controller::Controller;
@@ -12,6 +13,9 @@ use super::{Owner, Recovery, SentPacket, Space, Time};
 /// Packets this far behind the newest acknowledged one are lost
 /// (`QUIC_LOSS_PACKET_THRESHOLD`).
 const PACKET_THRESHOLD: u64 = 3;
+
+/// The packets one ACK frame acknowledges.
+pub(super) type Newly<F> = SmallVec<[SentPacket<F>; 2]>;
 
 /// The connection is to be closed with INTERNAL_ERROR.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,7 +60,8 @@ impl<F> Recovery<F> {
         let new_largest = s.largest_acked.is_none_or(|acked| largest > acked);
 
         // The newly acknowledged packets: range by range, each upwards.
-        let mut newly: Vec<SentPacket<F>> = Vec::new();
+        // Mostly one or two, which need no list on the heap.
+        let mut newly: Newly<F> = SmallVec::new();
         for range in ranges {
             s.sent.take_range(range, &mut newly);
         }
@@ -118,7 +123,7 @@ impl<F> Recovery<F> {
     fn count_acked(
         &mut self,
         space: Space,
-        newly: Vec<SentPacket<F>>,
+        newly: Newly<F>,
         rtt: Option<u32>,
         lost: u32,
         now: Time,
