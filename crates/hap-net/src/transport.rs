@@ -1012,8 +1012,9 @@ impl Drop for Transport {
             let asked = !TCP_INFO_UNASKED.load(Ordering::Relaxed);
             ending.keep(asked.then(|| self.options().tcp_info()).flatten());
         }
-        HELD.with_borrow_mut(|held| {
-            if let Some(held) = held {
+        // Not there any more once the thread's own values go.
+        let _ = HELD.try_with(|held| {
+            if let Some(held) = held.borrow_mut().as_mut() {
                 held.push((self.io.clone(), self._port.take()));
             }
         });
