@@ -44,7 +44,6 @@ pub use app::{Event, OpenError};
 pub use elasticity::{Elasticity, Load};
 pub use send::Record;
 
-use buffer::RxBuf;
 use tx::TxStream;
 
 /// What the streams need beside the transport parameters.
@@ -149,7 +148,7 @@ struct Stream {
     /// Read offset and highest offset received.
     offset: u64,
     offset_max: u64,
-    buffers: BTreeMap<u64, RxBuf>,
+    buffers: buffer::RxBufs,
     buffers_most: usize,
     /// The limit announced and the one before the last raise.
     max_data: u64,
@@ -183,7 +182,7 @@ impl Stream {
             critical: None,
             offset: 0,
             offset_max: 0,
-            buffers: BTreeMap::new(),
+            buffers: Vec::new(),
             buffers_most: 0,
             max_data,
             max_data_base: 0,

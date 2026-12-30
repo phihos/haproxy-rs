@@ -623,6 +623,7 @@ dependencies = [
  "rustls",
  "rustls-graviola",
  "sha1",
+ "smallvec",
  "thiserror",
 ]
 

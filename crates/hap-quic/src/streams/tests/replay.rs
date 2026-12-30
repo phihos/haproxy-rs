@@ -303,7 +303,7 @@ impl Peer {
                 s.credit.real,
                 s.credit.soft,
             );
-            for buffer in s.buffers.values() {
+            for buffer in s.buffers.iter() {
                 let _ = write!(out, " [{} {}", buffer.base, buffer.end);
                 for (start, data) in buffer.pieces() {
                     let _ = write!(out, " {start}+{}:{}", data.len(), hash(data));

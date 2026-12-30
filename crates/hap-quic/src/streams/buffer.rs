@@ -5,7 +5,7 @@
 //! cannot be shorter than [`MIN_GAP`]: a frame which would leave one is
 //! refused. That also bounds the number of pieces.
 
-use std::collections::BTreeMap;
+use smallvec::SmallVec;
 
 /// `NCB_GAP_MIN_SZ`
 const MIN_GAP: u64 = 8;
@@ -18,6 +18,47 @@ pub(super) enum AddError {
     Data,
 }
 
+type Pieces = SmallVec<[(u64, u64); 1]>;
+
+/// How many pieces start at or before `offset`.
+fn upto(pieces: &Pieces, offset: u64) -> usize {
+    pieces.partition_point(|&(start, _)| start <= offset)
+}
+
+/// The last piece which starts at or before `offset`.
+fn holding(pieces: &Pieces, offset: u64) -> Option<(u64, u64)> {
+    pieces.get(..upto(pieces, offset))?.last().copied()
+}
+
+/// The first piece which starts at or behind `offset`.
+fn behind(pieces: &Pieces, offset: u64) -> Option<(u64, u64)> {
+    let at = pieces.partition_point(|&(start, _)| start < offset);
+    pieces.get(at).copied()
+}
+
+/// The receive buffers of a stream, by their `base`: mostly one, which is
+/// room for one and not a node of a tree.
+pub(super) type RxBufs = Vec<RxBuf>;
+
+/// The place of the last buffer which starts at or before `offset`.
+pub(super) fn last_upto(buffers: &[RxBuf], offset: u64) -> Option<usize> {
+    buffers.partition_point(|b| b.base <= offset).checked_sub(1)
+}
+
+/// Puts `buffer` in its place, instead of one with the same start.
+pub(super) fn put(buffers: &mut RxBufs, buffer: RxBuf) {
+    let at = buffers.partition_point(|b| b.base < buffer.base);
+    match buffers.get_mut(at) {
+        Some(same) if same.base == buffer.base => *same = buffer,
+        _ => {
+            if buffers.capacity() == 0 {
+                buffers.reserve_exact(1);
+            }
+            buffers.insert(at, buffer);
+        }
+    }
+}
+
 /// The stream data from `base` to `end`.
 #[derive(Debug)]
 pub(super) struct RxBuf {
@@ -25,8 +66,9 @@ pub(super) struct RxBuf {
     pub end: u64,
     /// From `base` to the highest byte received.
     data: Vec<u8>,
-    /// The pieces of data, apart from each other.
-    pieces: BTreeMap<u64, u64>,
+    /// The pieces of data, apart from each other: start and end, by their
+    /// start. Data mostly comes in order, which is one piece and no memory.
+    pieces: Pieces,
 }
 
 impl RxBuf {
@@ -35,7 +77,7 @@ impl RxBuf {
             base,
             end,
             data: Vec::new(),
-            pieces: BTreeMap::new(),
+            pieces: SmallVec::new(),
         }
     }
 
@@ -45,7 +87,7 @@ impl RxBuf {
 
     /// The bytes ready at `offset` without a gap.
     pub fn ready(&self, offset: u64) -> &[u8] {
-        let Some((_, &end)) = self.pieces.range(..=offset).next_back() else {
+        let Some((_, end)) = holding(&self.pieces, offset) else {
             return &[];
         };
         if end <= offset {
@@ -65,18 +107,19 @@ impl RxBuf {
         }
         let last = offset + data.len() as u64;
         // The gap the insertion starts in.
-        let before = self.pieces.range(..=offset).next_back();
+        let before = holding(&self.pieces, offset);
         let gap = match before {
-            Some((_, &end)) if end >= offset => None,
-            Some((_, &end)) => Some(end),
+            Some((_, end)) if end >= offset => None,
+            Some((_, end)) => Some(end),
             None => Some(head),
         };
         if gap.is_some_and(|gap| offset > gap && offset - gap < MIN_GAP) {
             return Err(AddError::Gap);
         }
         // What overlaps must say the same.
-        let first = before.map_or(offset, |(&start, _)| start);
-        for (&start, &end) in self.pieces.range(first..last) {
+        let first = before.map_or(offset, |(start, _)| start);
+        let at = self.pieces.partition_point(|&(start, _)| start < first);
+        for &(start, end) in self.pieces.iter().skip(at).take_while(|p| p.0 < last) {
             let from = start.max(offset);
             let to = end.min(last);
             if from < to {
@@ -87,13 +130,9 @@ impl RxBuf {
             }
         }
         // The gap the insertion ends in.
-        let covered = self
-            .pieces
-            .range(..=last)
-            .next_back()
-            .is_some_and(|(_, &end)| end >= last);
+        let covered = holding(&self.pieces, last).is_some_and(|(_, end)| end >= last);
         if !covered
-            && let Some((&next, _)) = self.pieces.range(last..).next()
+            && let Some((next, _)) = behind(&self.pieces, last)
             && next - last < MIN_GAP
         {
             return Err(AddError::Gap);
@@ -108,24 +147,36 @@ impl RxBuf {
 
         let mut start = offset;
         let mut end = last;
-        if let Some((&s, &e)) = self.pieces.range(..=offset).next_back()
+        if let Some((s, e)) = holding(&self.pieces, offset)
             && e >= offset
         {
             start = s;
             end = end.max(e);
         }
-        while let Some((&s, &e)) = self.pieces.range(start..=end).next() {
+        // Those which the new one takes in, one behind the other.
+        let from = self.pieces.partition_point(|&(s, _)| s < start);
+        let mut upto = from;
+        while let Some(&(s, e)) = self.pieces.get(upto)
+            && s <= end
+        {
             end = end.max(e);
-            self.pieces.remove(&s);
+            upto += 1;
         }
-        self.pieces.insert(start, end);
+        if upto == from {
+            self.pieces.insert(from, (start, end));
+        } else {
+            self.pieces.drain(from + 1..upto);
+            if let Some(piece) = self.pieces.get_mut(from) {
+                *piece = (start, end);
+            }
+        }
         Ok(())
     }
 
     /// The pieces of data and where they start.
     #[cfg(test)]
     pub fn pieces(&self) -> impl Iterator<Item = (u64, &[u8])> {
-        self.pieces.iter().map(|(&start, &end)| {
+        self.pieces.iter().map(|&(start, end)| {
             let data = &self.data[(start - self.base) as usize..(end - self.base) as usize];
             (start, data)
         })
@@ -133,14 +184,15 @@ impl RxBuf {
 
     /// Drops what is before `offset`, which is within the first piece.
     pub fn advance(&mut self, offset: u64) {
-        while let Some((&start, &end)) = self.pieces.iter().next() {
-            if start >= offset {
+        while let Some(first) = self.pieces.first_mut() {
+            if first.0 >= offset {
                 break;
             }
-            self.pieces.remove(&start);
-            if end > offset {
-                self.pieces.insert(offset, end);
+            if first.1 > offset {
+                first.0 = offset;
+                break;
             }
+            self.pieces.remove(0);
         }
     }
 
@@ -160,7 +212,7 @@ impl RxBuf {
         self.end = head + have + take;
         self.pieces.clear();
         if !data.is_empty() {
-            self.pieces.insert(head, self.end);
+            self.pieces.push((head, self.end));
         }
         self.data = data;
 

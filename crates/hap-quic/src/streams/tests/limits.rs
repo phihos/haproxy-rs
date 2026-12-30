@@ -46,7 +46,7 @@ fn check(mux: &Mux) {
             "{id}: {} buffers for {window}",
             stream.buffers.len()
         );
-        for buffer in stream.buffers.values() {
+        for buffer in stream.buffers.iter() {
             assert!(buffer.end - buffer.base <= size, "{id}");
             // Pieces are apart by 8 bytes at least.
             assert!(buffer.pieces().count() as u64 <= size / 9 + 1, "{id}");

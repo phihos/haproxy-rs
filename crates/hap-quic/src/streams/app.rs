@@ -2,6 +2,7 @@
 //! `qcc_send_stream()`, `qcc_reset_stream()`, `qcc_abort_stream_read()`,
 //! `qcs_attach_sc()`, `qcm_strm_detach()`, `qcs_destroy()`).
 
+use super::buffer;
 use super::Step;
 use super::send::Control;
 use super::tx::TxBuf;
@@ -190,30 +191,29 @@ impl Mux {
             return false;
         };
         let offset = stream.offset;
-        let mut keys = stream.buffers.keys().copied();
-        let (Some(first), Some(second)) = (keys.next(), keys.next()) else {
+        if stream.buffers.len() < 2 {
             return false;
-        };
+        }
         let ready = stream.ready().len() as u64;
-        let (Some(mut buffer), Some(mut next)) = (
-            stream.buffers.remove(&first),
-            stream.buffers.remove(&second),
-        ) else {
+        let mut two = stream.buffers.drain(..2);
+        let (Some(mut buffer), Some(mut next)) = (two.next(), two.next()) else {
             return false;
         };
+        drop(two);
+        let first = buffer.base;
         let moved = first <= offset
             && offset + ready == buffer.end
             && buffer.take_over(&mut next, offset, size);
-        stream.buffers.insert(buffer.base, buffer);
+        buffer::put(&mut stream.buffers, buffer);
         if next.base < next.end {
-            stream.buffers.insert(next.base, next);
+            buffer::put(&mut stream.buffers, next);
         }
         if moved
             && stream.flags.size_known
             && stream
                 .buffers
-                .first_key_value()
-                .is_some_and(|(_, b)| b.end == stream.offset_max)
+                .first()
+                .is_some_and(|b| b.end == stream.offset_max)
         {
             self.close_remote(id);
         }

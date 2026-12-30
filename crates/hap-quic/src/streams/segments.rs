@@ -7,6 +7,10 @@ use std::collections::VecDeque;
 /// is copied: the pieces of a buffer stay few.
 const JOIN: usize = 1024;
 
+/// The room a new piece has at least: a response's head, the header of its
+/// `DATA` frame and a short body are one piece then.
+const ROOM: usize = 256;
+
 #[derive(Debug)]
 struct Segment {
     bytes: Vec<u8>,
@@ -42,10 +46,9 @@ impl Segments {
                 return;
             }
         }
-        self.list.push_back(Segment {
-            bytes: data.to_vec(),
-            start: 0,
-        });
+        let mut bytes = Vec::with_capacity(data.len().max(ROOM));
+        bytes.extend_from_slice(data);
+        self.list.push_back(Segment { bytes, start: 0 });
     }
 
     /// Appends what `block` holds from `start` on, and takes the block itself

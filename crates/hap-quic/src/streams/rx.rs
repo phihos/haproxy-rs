@@ -1,6 +1,6 @@
 //! The frames of the peer (`qcc_recv()` and its siblings).
 
-use super::buffer::{AddError, RxBuf};
+use super::buffer::{self, AddError, RxBuf};
 use super::send::Control;
 use super::watch::tell_holding;
 use super::{Mux, Step, Stream};
@@ -171,23 +171,19 @@ impl Mux {
 
         let size = stream_rx_bufsize(self.settings.bufsize).max(1);
         while !data.is_empty() {
-            let found = stream
-                .buffers
-                .range(..=offset)
-                .next_back()
-                .filter(|(_, b)| offset < b.end)
-                .map(|(&key, _)| key);
-            let key = match found {
-                Some(key) => key,
+            let found = buffer::last_upto(&stream.buffers, offset)
+                .filter(|&at| stream.buffers.get(at).is_some_and(|b| offset < b.end));
+            let at = match found {
+                Some(at) => at,
                 None => {
                     let aligned = offset - offset % size;
                     let end = aligned.saturating_add(size);
-                    stream.buffers.insert(aligned, RxBuf::new(aligned, end));
+                    buffer::put(&mut stream.buffers, RxBuf::new(aligned, end));
                     stream.buffers_most = stream.buffers_most.max(stream.buffers.len());
-                    aligned
+                    stream.buffers.partition_point(|b| b.base < aligned)
                 }
             };
-            let Some(buffer) = stream.buffers.get_mut(&key) else {
+            let Some(buffer) = stream.buffers.get_mut(at) else {
                 break;
             };
             let fits = (data.len() as u64).min(buffer.end - offset) as usize;
@@ -257,11 +253,11 @@ impl Mux {
 
     fn drop_empty_buffer(&mut self, id: u64) {
         if let Some(stream) = self.streams.get_mut(&id)
-            && let Some(entry) = stream.buffers.first_entry()
-            && *entry.key() <= stream.offset
-            && entry.get().is_empty()
+            && let Some(first) = stream.buffers.first()
+            && first.base <= stream.offset
+            && first.is_empty()
         {
-            entry.remove();
+            stream.buffers.remove(0);
         }
     }
 
@@ -271,10 +267,10 @@ impl Mux {
         let Some(stream) = self.streams.get_mut(&id) else {
             return;
         };
-        let Some((&key, buffer)) = stream.buffers.iter_mut().next() else {
+        let Some(buffer) = stream.buffers.first_mut() else {
             return;
         };
-        if stream.offset < key || length == 0 {
+        if stream.offset < buffer.base || length == 0 {
             return;
         }
         let length = length.min(buffer.ready(stream.offset).len()) as u64;
@@ -289,7 +285,7 @@ impl Mux {
         if !empty {
             return;
         }
-        stream.buffers.remove(&key);
+        stream.buffers.remove(0);
         if stream.flags.size_known && !stream.buffers.is_empty() {
             let ready = stream.ready().len() as u64;
             if ready != 0 && stream.offset + ready == stream.offset_max {
@@ -473,8 +469,8 @@ impl Mux {
 impl Stream {
     /// The data which can be read now.
     pub(super) fn ready(&self) -> &[u8] {
-        match self.buffers.first_key_value() {
-            Some((&key, buffer)) if key <= self.offset => buffer.ready(self.offset),
+        match self.buffers.first() {
+            Some(buffer) if buffer.base <= self.offset => buffer.ready(self.offset),
             _ => &[],
         }
     }
