@@ -735,6 +735,15 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/cacheload.py target/deb
 `cachecost.py hits|misses|many|full|vary <binary>...` measures the cache at size (release builds); `NOCACHE=1` tells what
 the proxying under it costs.
 
+- `max-object-size` is checked against `content-length` and again against what the blocks take, some 0.03 % more: a
+  "hit" of 5 MB with a margin of 1000 bytes is a miss on every request, silently and in both proxies. Ask the server.
+- `scripts/filtered_tails.py BINARY` after any change to how a response passes data filters: a filter which stops
+  looking at the last bytes, or a turn which parses nothing, leaves them in the read buffer with no read to come. The
+  server must hand head and body over together, or it does not show.
+- `strace -c -p` from a script which runs in the background ignores SIGINT: stop it with SIGTERM.
+- `show cache` of the reference leaves one entry out each time its answer fills a buffer (500 small entries: 4), so do
+  not count what a cache holds by its lines.
+
 `cache.py` sends random requests, each naming the response the server is to give, so hits show by the server's number;
 it compares what the client and the server see and then `show cache` and the counters. `SECONDS_LIMIT=90` bounds a run;
 several seeds run side by side. Run both after any change to what may be stored or served. What it taught:
