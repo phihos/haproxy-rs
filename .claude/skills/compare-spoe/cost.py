@@ -73,6 +73,9 @@ spoe-agent ag
             f = open(f"/proc/{p.pid}/stat").read().rsplit(") ", 1)[1].split()
             return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
 
+        def faults():
+            return int(open(f"/proc/{p.pid}/stat").read().rsplit(") ", 1)[1].split()[7])
+
         def rss():
             return int(re.search(r"VmRSS:\s+(\d+)", open(f"/proc/{p.pid}/status").read())[1]) // 1024
 
@@ -82,7 +85,7 @@ spoe-agent ag
             time.sleep(0.3)
             probe.stdin.write(b"m\n")
             probe.stdin.flush()
-        before, start = cpu(), rss()
+        before, start, faulted = cpu(), rss(), faults()
         load = subprocess.Popen(["h2load", "--h1", "-c", str(connections), "-D", str(SECONDS),
                                  f"http://127.0.0.1:{front}/"], stdout=subprocess.PIPE, text=True)
         most = start
@@ -91,6 +94,7 @@ spoe-agent ag
             time.sleep(0.2)
         out = load.stdout.read()
         used = cpu() - before
+        faulted = faults() - faulted
         wait = "-"
         if probe:
             probe.stdin.write(b"r\n")
@@ -102,6 +106,7 @@ spoe-agent ag
         longest = re.search(r"time for request:\s+\S+\s+(\S+)", out)[1]
         time.sleep(1)
         print(f"  {what:12} c={connections:<5} req/s {rate:7.0f}  cpu us/req {used / max(done, 1) * 1e6:6.1f}  "
+              f"faults/req {faulted / max(done, 1):5.2f}  "
               f"longest {longest:>8}  wait ms {wait:>6}  rss MB {start}->{most}, {rss()} after  "
               f"fds {len(os.listdir(f'/proc/{p.pid}/fd'))}" + ("" if good == done else f"  NOT 2xx {done - good}"),
               flush=True)

@@ -10,7 +10,14 @@ const CHUNK: usize = 128;
 /// No chunk is empty.
 #[derive(Debug)]
 pub(crate) struct Sorted<K, V> {
-    chunks: VecDeque<VecDeque<(K, V)>>,
+    chunks: VecDeque<Chunk<K, V>>,
+}
+
+#[derive(Debug)]
+struct Chunk<K, V> {
+    /// Its last key, here so that looking for a chunk reads no other memory.
+    last: K,
+    entries: VecDeque<(K, V)>,
 }
 
 impl<K, V> Default for Sorted<K, V> {
@@ -24,54 +31,66 @@ impl<K, V> Default for Sorted<K, V> {
 impl<K: Ord + Copy, V> Sorted<K, V> {
     /// The first chunk which ends at `key` or later.
     fn chunk_of(&self, key: K) -> usize {
-        self.chunks
-            .partition_point(|chunk| chunk.back().is_some_and(|last| last.0 < key))
+        self.chunks.partition_point(|chunk| chunk.last < key)
     }
 
     /// Puts `value` at `key`, and gives back what was there.
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        let last = self.chunks.back().and_then(VecDeque::back);
-        let at = if last.is_some_and(|last| last.0 >= key) {
+        let at = if self.chunks.back().is_some_and(|chunk| chunk.last >= key) {
             self.chunk_of(key)
         } else {
             match self.chunks.back_mut() {
-                Some(chunk) if chunk.len() < CHUNK => chunk.push_back((key, value)),
-                _ => self.chunks.push_back(VecDeque::from([(key, value)])),
+                Some(chunk) if chunk.entries.len() < CHUNK => {
+                    chunk.last = key;
+                    chunk.entries.push_back((key, value));
+                }
+                _ => self.chunks.push_back(Chunk {
+                    last: key,
+                    entries: VecDeque::from([(key, value)]),
+                }),
             }
             return None;
         };
         let chunk = &mut self.chunks[at];
-        match chunk.binary_search_by_key(&key, |e| e.0) {
-            Ok(found) => Some(std::mem::replace(&mut chunk[found].1, value)),
-            Err(place) if chunk.len() < CHUNK => {
-                chunk.insert(place, (key, value));
-                None
-            }
-            Err(place) => {
-                let mut rest = chunk.split_off(CHUNK / 2);
-                match place.checked_sub(CHUNK / 2) {
-                    Some(place) => rest.insert(place, (key, value)),
-                    None => chunk.insert(place, (key, value)),
-                }
-                self.chunks.insert(at + 1, rest);
-                None
-            }
+        let place = match chunk.entries.binary_search_by_key(&key, |e| e.0) {
+            Ok(found) => return Some(std::mem::replace(&mut chunk.entries[found].1, value)),
+            Err(place) => place,
+        };
+        if chunk.entries.len() < CHUNK {
+            chunk.entries.insert(place, (key, value));
+            return None;
         }
+        let mut rest = Chunk {
+            last: chunk.last,
+            entries: chunk.entries.split_off(CHUNK / 2),
+        };
+        match place.checked_sub(CHUNK / 2) {
+            Some(place) => rest.entries.insert(place, (key, value)),
+            None => chunk.entries.insert(place, (key, value)),
+        }
+        chunk.last = chunk.entries.back().map_or(key, |e| e.0);
+        self.chunks.insert(at + 1, rest);
+        None
     }
 
     pub(crate) fn remove(&mut self, key: K) -> Option<V> {
         let at = self.chunk_of(key);
         let chunk = self.chunks.get_mut(at)?;
-        let found = chunk.binary_search_by_key(&key, |e| e.0).ok()?;
-        let (_, value) = chunk.remove(found)?;
-        let left = chunk.len();
-        if left == 0 {
-            self.chunks.remove(at);
-        } else if left < CHUNK / 2 {
+        let found = chunk.entries.binary_search_by_key(&key, |e| e.0).ok()?;
+        let (_, value) = chunk.entries.remove(found)?;
+        let left = chunk.entries.len();
+        match chunk.entries.back() {
+            Some(last) => chunk.last = last.0,
+            None => {
+                self.chunks.remove(at);
+                return Some(value);
+            }
+        }
+        if left < CHUNK / 2 {
             // Two neighbours which fit one chunk become one, so that the
             // chunks stay half full.
             let fits = |other: usize| {
-                let there = self.chunks.get(other).map(VecDeque::len);
+                let there = self.chunks.get(other).map(|c| c.entries.len());
                 there.is_some_and(|there| there + left <= CHUNK)
             };
             let first = if fits(at + 1) {
@@ -82,7 +101,9 @@ impl<K: Ord + Copy, V> Sorted<K, V> {
             if let Some(first) = first
                 && let Some(mut next) = self.chunks.remove(first + 1)
             {
-                self.chunks[first].append(&mut next);
+                let chunk = &mut self.chunks[first];
+                chunk.last = next.last;
+                chunk.entries.append(&mut next.entries);
             }
         }
         Some(value)
@@ -91,8 +112,8 @@ impl<K: Ord + Copy, V> Sorted<K, V> {
     /// The first entry of `key` or later.
     pub(crate) fn first_from(&self, key: K) -> Option<(K, &V)> {
         let chunk = self.chunks.get(self.chunk_of(key))?;
-        let at = chunk.partition_point(|e| e.0 < key);
-        chunk.get(at).map(|e| (e.0, &e.1))
+        let at = chunk.entries.partition_point(|e| e.0 < key);
+        chunk.entries.get(at).map(|e| (e.0, &e.1))
     }
 }
 
@@ -135,7 +156,11 @@ mod tests {
             assert_eq!(sorted.first_from(from), want);
         }
         let chunks = &sorted.chunks;
-        assert!(chunks.iter().all(|c| !c.is_empty() && c.len() <= CHUNK));
-        assert_eq!(chunks.iter().map(VecDeque::len).sum::<usize>(), map.len());
+        for chunk in chunks {
+            assert!(chunk.entries.len() <= CHUNK);
+            assert_eq!(chunk.entries.back().map(|e| e.0), Some(chunk.last));
+        }
+        let held = chunks.iter().map(|c| c.entries.len()).sum::<usize>();
+        assert_eq!(held, map.len());
     }
 }
