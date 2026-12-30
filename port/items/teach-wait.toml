@@ -1,5 +1,5 @@
 title = "A small request beside a filled peer waits milliseconds"
-status = "active"
+status = "done"
 priority = 10
 depends_on = ["tables-spoe-rest"]
 touches = ["crates/hap-stick/", "crates/hap-proxy/src/peers/"]
