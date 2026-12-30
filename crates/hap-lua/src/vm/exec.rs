@@ -17,7 +17,7 @@ use crate::value::{TableRef, UpvalRef, Value, copy_slot};
 /// between a few functions, and counting the holders of one at each of them
 /// costs more than looking here.
 #[derive(Default)]
-pub(super) struct Protos {
+pub(crate) struct Protos {
     held: [Option<Arc<Proto>>; 4],
     next: usize,
 }
@@ -904,6 +904,9 @@ impl Lua {
                         if self.leave_to_lua(base, first, n) {
                             self.heap.check_limit();
                             continue 'frame;
+                        }
+                        if self.leave_direct(base, first, n) {
+                            return Ok(Step::Back);
                         }
                         if let Some(step) = self.close_one(base, first + n) {
                             return step;

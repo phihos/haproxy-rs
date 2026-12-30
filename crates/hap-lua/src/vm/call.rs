@@ -81,6 +81,10 @@ pub enum Action {
     /// continuation [`Lua::bind_task`] has already given its frame.
     #[doc(hidden)]
     CallBound { args: usize, results: Option<usize> },
+    /// What the run loop does next, for a function which has begun a call
+    /// itself ([`Lua::call_direct`]).
+    #[doc(hidden)]
+    Go(Box<GoStep>),
     /// Suspend the coroutine, passing the top `values` values to the resumer. Without a continuation the arguments of
     /// the next resume are the results of the function.
     Yield {
@@ -107,6 +111,9 @@ pub enum Action {
 pub type HostCall =
     Box<dyn FnOnce(&mut Lua, &mut dyn Host) -> Result<Action, LuaError> + Send + 'static>;
 
+/// [`Action::Go`]'s step.
+pub struct GoStep(pub(crate) Stepped);
+
 /// What the run loop does next.
 pub(crate) enum Step {
     /// The top frame is a Lua function: execute it.
@@ -114,6 +121,8 @@ pub(crate) enum Step {
     /// The top frame is a host function that returned this.
     Act(Action),
     Exit(Resume),
+    /// A function which [`Lua::call_direct`] runs has returned.
+    Back,
 }
 
 pub(crate) type Stepped = Result<Step, LuaError>;
@@ -271,7 +280,8 @@ impl Lua {
         loop {
             self.heap.check_limit();
             step = match step {
-                Ok(Step::Run) => self.execute(&mut protos),
+                // No function which `call_direct` runs is left to the loop.
+                Ok(Step::Run | Step::Back) => self.execute(&mut protos),
                 Ok(Step::Act(Action::Host(call))) => call(self, host).map(Step::Act),
                 Ok(Step::Act(action)) => self.act(action),
                 Ok(Step::Exit(outcome)) => return outcome,
@@ -314,7 +324,7 @@ impl Lua {
     }
 
     /// Room for what a continuation pushes, if there is memory for it.
-    fn headroom(&mut self) {
+    pub(super) fn headroom(&mut self) {
         // Pushing reports the failure.
         let _ = self.ensure_stack(self.thread.top + HEADROOM);
     }
@@ -524,6 +534,15 @@ impl Lua {
         )
     }
 
+    /// [`Lua::bind_task`] for the frame `host`, above which a call runs.
+    pub(crate) fn bind_task_at(&mut self, host: usize, task: Box<dyn Resumable>) {
+        let frame = self.thread.frames.get_mut(host);
+        if let Some(FrameKind::Host(frame)) = frame.map(|f| &mut f.kind) {
+            frame.continuation = Some(Cont::Task(task));
+            frame.protect = None;
+        }
+    }
+
     /// Gives the running host function the task which goes on after its next
     /// [`Action::CallBound`].
     pub(crate) fn bind_task(&mut self, task: Box<dyn Resumable>) {
@@ -584,6 +603,7 @@ impl Lua {
                 let then = Then::Results { wanted: results };
                 self.call_frame(func, func, then, true, true, false)
             }
+            Action::Go(step) => step.0,
             Action::Yield { values, then } => self.do_yield(values, then),
             Action::Resume { thread, args, then } => self.do_resume(thread, args, then),
             Action::Close { thread, then } => self.do_close(thread, then),
@@ -900,6 +920,14 @@ impl Lua {
                     },
                     None => self.thread_done(ret, count),
                 }
+            }
+            Then::Direct { wanted } => {
+                self.ensure_stack(ret + wanted)?;
+                if wanted > n {
+                    self.thread.stack[ret + n..ret + wanted].fill(Value::Nil);
+                }
+                self.thread.top = ret + wanted;
+                Ok(Step::Back)
             }
             Then::Meta { meta, top } => {
                 let result = if n == 0 {

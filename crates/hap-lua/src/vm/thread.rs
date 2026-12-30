@@ -36,6 +36,10 @@ pub(crate) enum Meta {
 pub(crate) enum Then {
     /// An ordinary call: results go to the function's slot, adjusted to the number wanted.
     Results { wanted: Option<usize> },
+    /// A call which [`Lua::call_direct`] runs: its return goes back there.
+    ///
+    /// [`Lua::call_direct`]: super::Lua::call_direct
+    Direct { wanted: usize },
     /// A metamethod called by the instruction the caller was executing; `top` is restored.
     Meta { meta: Meta, top: usize },
     /// `__close` called by `Close` or `Return`, which run again afterwards.

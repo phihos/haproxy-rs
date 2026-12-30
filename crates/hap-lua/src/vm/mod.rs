@@ -2,7 +2,8 @@
 
 pub(crate) mod call;
 pub(crate) mod debug;
-mod exec;
+pub(crate) mod direct;
+pub(crate) mod exec;
 pub(crate) mod hooks;
 pub(crate) mod ops;
 pub(crate) mod thread;
@@ -159,6 +160,8 @@ pub struct Lua {
     pub(crate) event_names: Vec<Value>,
     pub(crate) memory_message: Value,
     hook: Option<(u64, HookFn)>,
+    /// Functions [`Lua::call_direct`] is running, one inside the other.
+    directs: u8,
     pub(crate) countdown: u64,
     /// The count of the host's hook while the running thread has a script's,
     /// which is looked at before every instruction.
@@ -228,6 +231,7 @@ impl Lua {
             event_names,
             memory_message,
             hook: None,
+            directs: 0,
             countdown: u64::MAX,
             untrapped: None,
             soon: None,

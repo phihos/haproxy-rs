@@ -8,13 +8,14 @@
 
 use crate::error::LuaError;
 use crate::value::{TableRef, Value};
-use crate::vm::call::Resumable;
+use crate::vm::call::{GoStep, Resumable, Stepped};
+use crate::vm::direct::Direct;
+use crate::vm::exec::Protos;
 use crate::vm::{Action, CallStatus, Lua, ProtectedBy};
 
 type Outcome = Result<Action, LuaError>;
 
 /// What a task needs next.
-#[derive(Clone, Copy)]
 pub(crate) enum Request {
     /// `object[key]` with metamethods.
     Get(Value, Value),
@@ -32,6 +33,8 @@ pub(crate) enum Request {
     Equal(Value, Value),
     /// Return the top `n` values.
     Done(usize),
+    /// A call which [`call`] has begun goes on in the run loop.
+    Underway { host: usize, step: Stepped },
 }
 
 pub(crate) trait Task: Send + Sized + 'static {
@@ -54,6 +57,7 @@ pub(crate) fn run(lua: &mut Lua, task: impl Task) -> Outcome {
     let running = Box::new(Running {
         task,
         finish: Finish::Nothing,
+        protos: Protos::default(),
     });
     drive(lua, running, Value::Nil)
 }
@@ -70,20 +74,36 @@ pub(crate) fn plain(lua: &Lua, object: Value) -> Option<TableRef> {
 struct Running<T> {
     task: T,
     finish: Finish,
+    protos: Protos,
 }
 
 impl<T: Task> Resumable for Running<T> {
     fn resume(self: Box<Self>, lua: &mut Lua) -> Outcome {
-        let answer = match self.finish {
-            Finish::Nothing => Value::Nil,
-            Finish::Value => lua.pop(),
-            Finish::Truth => Value::Bool(lua.pop().truthy()),
-            Finish::Text => {
-                let result = lua.pop();
-                lua.tostring_result(result)?
-            }
-        };
+        let answer = answered(lua, self.finish)?;
         drive(lua, self, answer)
+    }
+}
+
+/// What the returned call gives the task.
+fn answered(lua: &mut Lua, finish: Finish) -> Result<Value, LuaError> {
+    Ok(match finish {
+        Finish::Nothing => Value::Nil,
+        Finish::Value => lua.pop(),
+        Finish::Truth => Value::Bool(lua.pop().truthy()),
+        Finish::Text => {
+            let result = lua.pop();
+            lua.tostring_result(result)?
+        }
+    })
+}
+
+/// `Call { args: 2 }` for a task which goes on at once: the function is run here
+/// and its result is given, or what the task is to ask for instead.
+pub(crate) fn call(lua: &mut Lua, protos: &mut Protos) -> Result<Value, Request> {
+    match lua.call_direct(protos, 2, 1) {
+        Direct::Returned => Ok(lua.pop()),
+        Direct::Not => Err(Request::Call { args: 2 }),
+        Direct::Left { host, step } => Err(Request::Underway { host, step }),
     }
 }
 
@@ -119,6 +139,11 @@ fn drive<T: Task>(lua: &mut Lua, mut running: Box<Running<T>>, mut answer: Value
             _ => {}
         }
         let performed = match request {
+            Request::Underway { host, step } => {
+                running.finish = Finish::Value;
+                lua.bind_task_at(host, running);
+                return Ok(Action::Go(Box::new(GoStep(step))));
+            }
             Request::Done(n) => return Ok(Action::Return(n)),
             Request::Get(object, key) => {
                 if lua.fetch(object, key)? {
@@ -159,6 +184,17 @@ fn drive<T: Task>(lua: &mut Lua, mut running: Box<Running<T>>, mut answer: Value
             }
         };
         running.finish = finish;
+        match lua.call_direct(&mut running.protos, args, results) {
+            Direct::Returned => {
+                answer = answered(lua, finish)?;
+                continue;
+            }
+            Direct::Left { host, step } => {
+                lua.bind_task_at(host, running);
+                return Ok(Action::Go(Box::new(GoStep(step))));
+            }
+            Direct::Not => {}
+        }
         lua.bind_task(running);
         return Ok(Action::CallBound {
             args,

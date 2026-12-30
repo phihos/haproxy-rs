@@ -5,6 +5,7 @@ use super::{LENGTH, Outcome, READ, WRITE, check_table};
 use crate::error::LuaError;
 use crate::stdlib::task::{self, Request, Task};
 use crate::value::{Type, Value};
+use crate::vm::exec::Protos;
 use crate::vm::{Action, Lua};
 
 /// Ranges longer than this may get a random pivot.
@@ -260,7 +261,8 @@ impl Task for Sort {
         let table = lua.arg(1);
         // Without a metatable nothing can be asked: the elements are read and written here. The
         // order function may give the table one at any call.
-        let plain = task::plain(lua, table);
+        let mut plain = task::plain(lua, table);
+        let mut protos = Protos::default();
         let next = loop {
             match (self.ops.pop_front(), plain) {
                 (Some(Op::Read(i, slot)), Some(table)) => {
@@ -269,6 +271,22 @@ impl Task for Sort {
                 }
                 (Some(Op::Write(i, slot)), Some(table)) => {
                     lua.raw_set(table, Value::Int(i), lua.arg(slot))?;
+                }
+                (Some(Op::Less(a, b)), _) if !lua.arg(2).is_nil() => {
+                    let (order, a, b) = (lua.arg(2), lua.arg(a), lua.arg(b));
+                    lua.push(order)?;
+                    lua.push(a)?;
+                    lua.push(b)?;
+                    self.asking = true;
+                    let less = match task::call(lua, &mut protos) {
+                        Ok(less) => less.truthy(),
+                        Err(request) => return Ok(request),
+                    };
+                    self.asking = false;
+                    // As `drive` counts a step which follows a call.
+                    lua.work(1);
+                    self.answered(lua, less)?;
+                    plain = task::plain(lua, table);
                 }
                 (next, _) => break next,
             }
@@ -279,17 +297,10 @@ impl Task for Sort {
                 Ok(Request::Get(table, Value::Int(i)))
             }
             Some(Op::Write(i, slot)) => Ok(Request::Set(table, Value::Int(i), lua.arg(slot))),
+            // With an order function they are asked above.
             Some(Op::Less(a, b)) => {
                 self.asking = true;
-                let (a, b) = (lua.arg(a), lua.arg(b));
-                let order = lua.arg(2);
-                if order.is_nil() {
-                    return Ok(Request::Less(a, b));
-                }
-                lua.push(order)?;
-                lua.push(a)?;
-                lua.push(b)?;
-                Ok(Request::Call { args: 2 })
+                Ok(Request::Less(lua.arg(a), lua.arg(b)))
             }
             None => Ok(Request::Done(0)),
         }
