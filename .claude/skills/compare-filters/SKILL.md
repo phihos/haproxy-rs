@@ -95,8 +95,8 @@ every op of `bodies.lua` (mode tcp gets its `tcp_payload` from the script); `--c
   (`grep forward= | uniq -c`).
 - C's request analysers run in each wake which the stream asks for itself, also while the response is what moves,
   and they run in front of the response's: a request held by a filter is called then with nothing.
-- A request which is not through can lose its end: the writer takes a trailer section as a whole, past what the
-  filters passed on. The stream then ends at `timeout server` with `sD`, after one last payload call.
+- A request can lose its end (`Body::unending`): the stream then ends at `timeout server` with `sD`, after one
+  last payload call.
 
 ## Writes which end a chunked body
 
