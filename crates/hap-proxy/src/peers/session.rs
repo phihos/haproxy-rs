@@ -86,12 +86,7 @@ impl Input {
         }
         // An end found now is found again by the next call.
         while !self.broken && self.space() > 0 {
-            let mut more = pin!(self.read_once(reader));
-            let read = poll_fn(|context| match more.as_mut().poll(context) {
-                Poll::Ready(read) => Poll::Ready(read),
-                Poll::Pending => Poll::Ready(false),
-            });
-            if !read.await {
+            if at_once(self.read_once(reader)).await != Some(true) {
                 break;
             }
         }
@@ -1027,6 +1022,17 @@ fn refused(shared: &Shared, section: &Section, at: usize, peer: &Peer, flags: u3
     of.sent();
 }
 
+/// What `future` gives without being waited for. A timer of no length would
+/// wait for the next millisecond, and a turn is that much shorter.
+async fn at_once<F: Future>(future: F) -> Option<F::Output> {
+    let mut future = pin!(future);
+    poll_fn(|context| match future.as_mut().poll(context) {
+        Poll::Ready(output) => Poll::Ready(Some(output)),
+        Poll::Pending => Poll::Ready(None),
+    })
+    .await
+}
+
 /// Speaks the protocol until the session is over.
 async fn messages(
     shared: &Shared,
@@ -1061,24 +1067,24 @@ async fn messages(
                 // C's stream fills the buffer up between the turns, so that
                 // each has its full number of messages.
                 if !closed && input.space() > 0 {
-                    match timeout(Duration::ZERO, input.read(&mut reader)).await {
-                        Ok(true) => heard = Instant::now(),
-                        Ok(false) if input.broken => break End::Broken,
-                        Ok(false) => closed = true,
-                        Err(_) => {}
+                    match at_once(input.read(&mut reader)).await {
+                        Some(true) => heard = Instant::now(),
+                        Some(false) if input.broken => break End::Broken,
+                        Some(false) => closed = true,
+                        None => {}
                     }
                 }
                 if !out.bytes.is_empty() {
                     // as much as goes without waiting
-                    match timeout(Duration::ZERO, writer.write(&out.bytes)).await {
-                        Ok(Ok(n @ 1..)) => {
+                    match at_once(writer.write(&out.bytes)).await {
+                        Some(Ok(n @ 1..)) => {
                             out.bytes.drain(..n);
                             written = Instant::now();
-                            let _ = timeout(Duration::ZERO, writer.flush()).await;
+                            let _ = at_once(writer.flush()).await;
                         }
                         // The peer does not take it.
-                        Err(_) => place(section, &mut later),
-                        Ok(_) => {}
+                        None => place(section, &mut later),
+                        Some(_) => {}
                     }
                     if written.elapsed() < IDLE_TIMEOUT {
                         continue;
@@ -1098,16 +1104,16 @@ async fn messages(
             if out.bytes.is_empty() {
                 place(section, &mut later);
             } else {
-                match timeout(Duration::ZERO, writer.write(&out.bytes)).await {
-                    Ok(Ok(n @ 1..)) => {
+                match at_once(writer.write(&out.bytes)).await {
+                    Some(Ok(n @ 1..)) => {
                         out.bytes.drain(..n);
                         written = Instant::now();
-                        let _ = timeout(Duration::ZERO, writer.flush()).await;
+                        let _ = at_once(writer.flush()).await;
                         yield_now().await;
                         continue;
                     }
-                    Err(_) => place(section, &mut later),
-                    Ok(_) => break End::Close,
+                    None => place(section, &mut later),
+                    Some(_) => break End::Close,
                 }
             }
         }
@@ -1181,7 +1187,7 @@ async fn messages(
     // applet; one which has connected takes its stream with it.
     let lasts = left == Left::Terminated && accepted;
     // What has been asked of it before is seen to.
-    let _ = timeout(Duration::ZERO, notify.notified()).await;
+    let _ = at_once(notify.notified()).await;
     if !lasts {
         // C: the stream of one which another has replaced goes after what
         // that one has to say.
