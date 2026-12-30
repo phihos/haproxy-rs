@@ -1,5 +1,5 @@
 title = "Requests go out before responses in a turn, as in C: fewer wake-ups of the origin"
-status = "active"
+status = "done"
 priority = 9
 depends_on = ["request-batches", "request-state"]
 touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/quic/"]
