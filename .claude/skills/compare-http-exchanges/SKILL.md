@@ -563,6 +563,11 @@ says which functions and which callers the instructions are (`sum`). What it has
   reference receives from every ready connection before its tasks send, so its sends to a server come in a run, while a
   task which receives, processes and sends in one go spaces them by a whole request's work. A `yield_now()` right before
   a send shows the effect (origin sleeps 0.4 to 0.02 per request); one farther back, with other awaits between, does not.
+- That is what `stream/turns.rs` does since: a task goes to the back of the run queue (`wake_by_ref`, not
+  `yield_now`, which polls the driver first) ahead of a head, where another connection's task was polled since its own
+  last poll. `scripts/saturate.py ROUNDS NAME=BINARY...` shows it for 1, 8, 40 and 400 connections with CPU, rate, p50,
+  p99 and `origin woken` (`THREADS=4`, `H2=1`, `CONNS=`). A branch of a `select!` which is polled between a task's
+  turn and its return sees what has arrived meanwhile: hold it back where that would change which side wins.
 - What a turn of the loop holds, without a build: preload a throwaway C library (scratchpad, never the tree) which wraps
   `epoll_wait`, `recv`, `recvfrom`, `recvmsg`, `send`, `sendto`, `sendmsg` and `writev` (the reference writes with
   `sendmsg`), and records in a mapped file the call, the side (the peer's port says server or client) and the events
@@ -572,11 +577,6 @@ says which functions and which callers the instructions are (`sum`). What it has
   response's). A longer turn alone (61 to 280 and more tasks between two polls) changed neither `origin woken` nor the
   CPU. Runtime settings (`event_interval`, events per poll) are tried with an environment variable in one quick
   build and a wrapper script named `haproxy` per value.
-- That is what `stream/turns.rs` does since: a task goes to the back of the run queue (`wake_by_ref`, not
-  `yield_now`, which polls the driver first) ahead of a head, where another connection's task was polled since its own
-  last poll. `scripts/saturate.py ROUNDS NAME=BINARY...` shows it for 1, 8, 40 and 400 connections with CPU, rate, p50,
-  p99 and `origin woken` (`THREADS=4`, `H2=1`, `CONNS=`). A branch of a `select!` which is polled between a task's
-  turn and its return sees what has arrived meanwhile: hold it back where that would change which side wins.
 - Where user time goes beyond what instructions say: `SIM=yes VALGRIND=--LL=2097152,16,64 icount.py .. keep ir` with
   `CONNS=1`, `40` and `400`, then `EVENT=D1mr icount.py sum DUMP 4000 self` (also `D1mw`, `I1mr`, and `callers
   memcpy`). `saturate.py` prints user, system and the proxy's own sleeps: with 4 threads the gap is user time alone.
