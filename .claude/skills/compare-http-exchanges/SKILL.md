@@ -189,7 +189,8 @@ what was a matter of copies was worth 0.01 to 0.05 ms a MB, the sends to the ser
 `MSG_MORE` does not show in bytes and hardly in `strace -c`: a send of 48 bytes behind one of 16 kB costs as much as a large one
 when it is a segment of its own, and almost nothing when the flag holds both back. `scripts/cork.py HAPROXY` shows which parts of
 a request wait (1.2 s for 1.0 s), per kind of client; the reference holds back what goes through its stream (multiplexed clients,
-filtered bodies) and not what it forwards past it (HTTP/1 with a length).
+filtered bodies) and not what it forwards past it (HTTP/1 with a length). Held data is lost with a reset, so
+`crates/haproxy/tests/leaving.rs` sees how much had been passed on, not only when: run it after a change here.
 
 ## Sizes of the DATA frames towards a client
 

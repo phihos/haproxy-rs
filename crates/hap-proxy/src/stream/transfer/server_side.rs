@@ -60,8 +60,7 @@ impl Server {
                 let splice = transport.splice_handle();
                 // Only a request whose end is not there yet is ever held back: the others
                 // are spared the flag.
-                let more = (!stream.request.eom() || stream.filters.is_some())
-                    .then(|| transport.more_flag());
+                let more = (!stream.request.eom()).then(|| transport.more_flag());
                 let (read, writer) = tokio::io::split(*transport);
                 let mut request_writer = Writer::new(false);
                 request_writer.drop_trailers = drop_trailers;

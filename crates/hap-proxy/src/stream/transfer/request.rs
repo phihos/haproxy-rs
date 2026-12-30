@@ -412,9 +412,9 @@ async fn forward_body(
     };
     let mut unparsed = 0;
     let mut narrowed = false;
-    // What the reference forwards past its stream (C: h1_fastfwd) goes out as the head did,
-    // which is at once. Only the body of an HTTP/1 client does that.
-    let corks = progress.body_follows_head || forwarding.is_none();
+    // Only the body of a multiplexed client is held back here. What the reference forwards past
+    // its stream (C: h1_fastfwd) goes out as the head did, which is at once.
+    let corks = progress.body_follows_head;
     loop {
         if std::mem::take(&mut due) {
             let more = match filtered {
