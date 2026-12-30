@@ -740,10 +740,11 @@ impl Chain {
     /// what is to be written now (see [`Sends`]).
     pub fn pace(&self, direction: Direction, given: Message) -> Message {
         let last = self.sent_end(direction);
+        let idle = given.is_empty() && self.idles(direction, &self.data_filters(direction));
         let flow = &mut self.state.borrow_mut().flows[side(direction)];
         // A trailer field passed in part moves on with nothing to write.
         let unwritten = flow.moved && given.is_empty();
-        let (now, writes) = flow.sends.pace(given, last);
+        let (now, writes) = flow.sends.pace(given, last, idle);
         flow.moved = writes || unwritten;
         // What waits has not met the multiplexer, and the end may pass with it.
         flow.body.unending &= !flow.sends.holds();

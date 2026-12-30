@@ -12,6 +12,8 @@ pub(crate) struct Sends {
     /// The first wake has one write more: C's first write to a new connection found it not yet open, and
     /// what it has subscribed to writes once more after that wake. C: h1_wake_stream_for_send
     spare: bool,
+    /// The wake is one which the stream has asked for itself, for what was held back.
+    asked: bool,
     /// What waits for the next wake.
     left: Option<Message>,
 }
@@ -41,14 +43,21 @@ impl Sends {
 
     /// Takes what the filters have passed on and gives what is to be written now. True if they are to be
     /// called again, because something is or will be written. With `last` nothing is kept back.
-    pub fn pace(&mut self, mut passed: Message, last: bool) -> (Message, bool) {
+    ///
+    /// The stream wakes itself for what is held back, and in such a wake C's analysers run at every turn,
+    /// whether or not anything has happened: after what was written there is a look which finds nothing
+    /// and another one. `idle` says that the filters would do nothing at that one, which is then spared.
+    pub fn pace(&mut self, mut passed: Message, last: bool, idle: bool) -> (Message, bool) {
         if let Some(mut left) = self.left.take() {
             append(&mut left, &mut passed);
             passed = left;
         }
         if passed.is_empty() && !passed.eom() {
-            (self.count, self.spare) = (0, false);
-            return (passed, false);
+            let again = self.count > 0 && std::mem::take(&mut self.asked) && !idle && !last;
+            if !again {
+                (self.count, self.spare, self.asked) = (0, false, false);
+            }
+            return (passed, again);
         }
         if self.count == 2 && std::mem::take(&mut self.spare) {
             // It ends the wake.
@@ -56,7 +65,7 @@ impl Sends {
             return (passed, true);
         }
         if self.count == 2 && !last {
-            self.count = 0;
+            (self.count, self.asked) = (0, true);
             let room = Message::new(u32::MAX as usize);
             self.left = Some(passed);
             return (room, true);
@@ -104,7 +113,7 @@ mod tests {
         let mut sends = Sends::default();
         let mut out = Vec::new();
         for data in [b"a", b"b", b"c", b"d", b"e"] {
-            let (now, again) = sends.pace(part(data), false);
+            let (now, again) = sends.pace(part(data), false, true);
             assert!(again);
             out.push(sent(&now));
         }
@@ -114,7 +123,23 @@ mod tests {
             [data(b"a"), data(b"b"), vec![], data(b"cd"), data(b"e")]
         );
         // Nothing to move ends the wake, and the count with it.
-        assert!(!sends.pace(Message::new(100), false).1);
+        assert!(!sends.pace(Message::new(100), false, true).1);
         assert_eq!(sends.count, 0);
+    }
+
+    #[test]
+    fn the_wake_asked_for_has_one_look_more() {
+        let mut sends = Sends::default();
+        let nothing = || Message::new(100);
+        for data in [b"a", b"b", b"c"] {
+            assert!(sends.pace(part(data), false, false).1);
+        }
+        // The wake for what was held: a write, then two looks which find nothing.
+        assert!(sends.pace(nothing(), false, false).1);
+        assert!(sends.pace(nothing(), false, false).1);
+        assert!(!sends.pace(nothing(), false, false).1);
+        // Another wake has one.
+        assert!(sends.pace(part(b"d"), false, false).1);
+        assert!(!sends.pace(nothing(), false, false).1);
     }
 }
