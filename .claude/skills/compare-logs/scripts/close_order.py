@@ -71,7 +71,14 @@ backend b
 """)
     out=f'{S}/{tag}.strace'
     h=subprocess.Popen(['strace','-D','-f','-qq','-o',out,'-e','trace=sendto,sendmsg,write,writev,recvfrom,close,shutdown,setsockopt,epoll_ctl,fcntl,socket,connect,accept4,splice',binary,'-db','-f',f],stderr=subprocess.DEVNULL)
-    time.sleep(.7)
+    # A loaded machine is slow to start it: a port which cannot be taken is listened on.
+    for _ in range(100):
+        time.sleep(.1)
+        probe=socket.socket()
+        try: probe.bind(('127.0.0.1',p))
+        except OSError: break
+        finally: probe.close()
+    time.sleep(.3)
     try:
         if client: client(p)
         else:
