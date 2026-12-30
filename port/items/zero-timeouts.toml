@@ -1,0 +1,12 @@
+title = "`timeout(Duration::ZERO, ..)` waits for the next millisecond: HTTP/2, FastCGI, QMux, logs"
+status = "ready"
+priority = 13
+depends_on = ["side-protocols-cost"]
+touches = ["crates/hap-proxy/src/h2/", "crates/hap-proxy/src/fcgi/", "crates/hap-proxy/src/quic/", "crates/hap-proxy/src/log/"]
+subsystems = []
+vtc = []
+details = """
+side-protocols-cost found that a timer of no length fires with tokio's next millisecond, not at once: teaching a million entries took 7.9 s in place of 1.6. `at_once` in peers/session.rs polls once instead; move it to one place for all.
+Left, all of them where a connection is closed, so no request waits for them; the connection stays up to a millisecond longer: spop/conn.rs, log/receive.rs, fcgi/task.rs, h2/mod.rs, quic/qmux.rs (two), quic/backend/qmux.rs; look for other timers of no length too (`sleep`, `timeout_at(now)`, a computed duration which can be 0, `sleep(1ms)` as a way to give up the turn).
+For each: when does it run in normal traffic, what does it cost there (latency at one connection and under load, before and after), and what does C do at that point. An order which came only from the wait must be kept another way (`stream/turns.rs`, `yield_now`).
+"""

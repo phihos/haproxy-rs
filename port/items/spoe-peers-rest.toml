@@ -1,0 +1,15 @@
+title = "SPOE, peers and resolvers: an agent's stray frame, and the CPU that is left"
+status = "ready"
+priority = 9
+depends_on = ["side-protocols-cost"]
+touches = ["crates/hap-proxy/src/spop/", "crates/hap-proxy/src/filters/spoe.rs", "crates/hap-proxy/src/peers/", "crates/hap-proxy/src/resolvers/", "crates/hap-stick/"]
+subsystems = []
+vtc = []
+details = """
+Left by side-protocols-cost; its `cost.py` in compare-spoe, compare-peers and compare-resolvers measure.
+1. `SPOE_RANDOM=90552000:16 compare.py REF OURS rnd006` (compare-spoe): after a stray frame of two bytes C sends DISCONNECT (status 9) and ends the next exchange with 257 after some 100 ms, ours waits for `timeout processing`. Then more random cases of stray and short frames.
+2. With 1000 requests which wait for a late or mute agent another request waits 120 to 210 ms, in C 13 to 15: find what holds the thread (all woken in one turn?), then give way as C does.
+3. Five messages with one connection 80 us, C 53 (one turn each: measure first). Every exchange makes a task, a `Stream` and a copy of the session (spop/exchange.rs); the encoding of the arguments is in filters/spoe.rs.
+4. Peers: the learner takes 1.4 to 1.5 times C's CPU, the teacher with shards 1.6, a sender to five peers 1.3. callgrind with a file for its output elsewhere (`--callgrind-out-file`) works where the process may not write its directory.
+5. Resolvers: 1.37 times C's CPU while 5000 names are asked again (`Engine::process`, `update_expire`: SipHash look-ups of all that wait).
+"""

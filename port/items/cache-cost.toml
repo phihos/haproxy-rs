@@ -1,0 +1,15 @@
+title = "The cache's cost for hits, misses and replacing; responses counted by compression"
+status = "ready"
+priority = 9
+depends_on = ["side-protocols-cost"]
+touches = ["crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/filters/compression", "crates/hap-proxy/src/stream/service.rs", "crates/hap-proxy/src/services/"]
+subsystems = []
+vtc = []
+details = """
+Left by side-protocols-cost; `cachecost.py hits|misses|full|vary` (compare-http-exchanges), CPU a request in us, four threads, C and ours:
+hits of 1 kB 11 and 13.5, 100 kB 42 and 73, 5 MB 2145 and 3333; misses of 100 kB 85 and 125 (of 1 kB equal); a full cache which replaces 16 to 20 and 24 to 27; `vary` was not measured with ours, nor 100,000 objects.
+1. A fault first: with `compression` and a cache `show stat` counts `comp_rsp` 3 where C has 2: `cache.py` through sample_runtime.py, area cache, seeds 90441 and 90552, case 12.
+2. Profile hits of 100 kB and 5 MB: how often the bytes are copied and sent, compared with C (which copies each block into the channel's buffer once and sends 16 kB at a time?), system calls a MB. 100 kB misses fault ten pages a request: memory which goes back to the system
+   and comes again.
+3. Memory: C's cache is one shared area; ours with 100,000 objects?
+"""
