@@ -123,6 +123,9 @@ impl Buffer {
 #[derive(Debug, Default)]
 struct End {
     io: Option<Transport>,
+    /// The connection once it is closed: the descriptor goes with the stream, behind the line of
+    /// the log (`mux_pt_shut` only shuts, `stream_free` closes).
+    done: Option<Transport>,
     received: Buffer,
     /// What it has sent and is in a pipe of the kernel, on its way to the
     /// other. Nothing more is read while there is some.
@@ -178,15 +181,14 @@ impl End {
     }
 
     fn close(&mut self) {
-        if let Some(mut io) = self.io.take()
-            && !self.no_linger
-        {
-            if self.eos {
+        if let Some(mut io) = self.io.take() {
+            if !self.no_linger && self.eos {
                 // The peer has closed; C still says that the data is over.
                 io.close_notify();
-            } else {
+            } else if !self.no_linger {
                 let _ = io.shutdown_write();
             }
+            self.done = Some(io);
         }
         self.closed = true;
         self.shut = true;
@@ -632,6 +634,11 @@ impl Pipe {
     pub fn flush_to_client(&mut self) {
         let mut cx = Context::from_waker(Waker::noop());
         self.poll_forward(Side::Client, &mut cx);
+    }
+
+    /// Lets go of the server's connection, which C's `stream_free()` does ahead of the client's.
+    pub fn release_server(&mut self) {
+        self.server.done = None;
     }
 
     /// Drops everything, closing both connections as a refused stream does.

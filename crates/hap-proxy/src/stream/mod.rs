@@ -549,6 +549,13 @@ impl<'a> Stream<'a> {
         }
     }
 
+    /// Has `held` closed once the line is written. Where an exchange has left its
+    /// connection, the future it was in had nothing open any more.
+    pub(crate) fn keep_open(&mut self, held: hap_net::Held) {
+        self.parting
+            .get_or_insert_with(|| Box::new(transfer::Parting::Ended(held)));
+    }
+
     /// Closes or keeps the HTTP/1 server connection the exchange has left.
     pub(crate) fn release_server_connection(&mut self) {
         if let Some(parting) = self.parting.take() {
@@ -803,9 +810,7 @@ impl<'a> Stream<'a> {
             };
             drop(reset);
             if let Some(held) = held {
-                let held = held.take();
-                me.parting
-                    .get_or_insert_with(|| Box::new(transfer::Parting::Ended(held)));
+                me.keep_open(held.take());
             }
             let outcome = match ran {
                 Ok(outcome) => outcome,

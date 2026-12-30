@@ -1058,6 +1058,8 @@ pub(crate) async fn run(
     let mut held = None;
     let kill = stream.kill.clone();
     stream.timed();
+    // A stream ended from outside closes its connections behind the line of the log too.
+    let mut ended = None;
     let ran = {
         let served = std::pin::pin!(async {
             tokio::select! {
@@ -1065,7 +1067,11 @@ pub(crate) async fn run(
                 cause = kill.told() => Err(cause),
             }
         });
-        crate::stream::counted(&kill, served).await
+        let ran = crate::stream::counted(&kill, served).await;
+        if ran.is_err() {
+            ended = Some(hap_net::HoldDropped::new());
+        }
+        ran
     };
     let next = ran.unwrap_or_else(|cause| {
         stream.shut_down(cause);
@@ -1074,6 +1080,9 @@ pub(crate) async fn run(
         }
         Next::End
     });
+    if let Some(ended) = ended {
+        stream.keep_open(ended.take());
+    }
     let switches = matches!(next, Next::ToHttp | Next::ToHttpBackend);
     if switches && fixed {
         refuse_upgrade(&mut stream, matches!(next, Next::ToHttpBackend));
@@ -1101,10 +1110,14 @@ pub(crate) async fn run(
             }
             pt::closed(&shared, traced(&stream, false));
         }
-        drop(held);
         crate::stream::ends::conclude(&mut stream, true, true);
         log::stream_ended(&mut stream);
         stream.count_stream(false);
+        stream.release_server_connection();
+        if let Some(pipe) = &mut stream.pipe {
+            pipe.release_server();
+        }
+        drop(held);
         return None;
     }
     // C: `conn_upgrade_mux_fe` comes before the stream looks at its client.
