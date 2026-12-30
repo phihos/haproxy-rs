@@ -5,6 +5,7 @@
 //! h3_resp_data_send
 
 use hap_core::varint;
+use smallvec::SmallVec;
 
 use super::connection::Stream;
 use super::frame_type;
@@ -76,11 +77,11 @@ fn section(room: usize, reserve: usize) -> Result<Section, Unsendable> {
     Ok(section)
 }
 
-type Fields<'a> = Vec<(&'a [u8], &'a [u8])>;
+type Fields<'a> = SmallVec<[(&'a [u8], &'a [u8]); 16]>;
 
 /// The headers after the start line, at most `2 * max_headers - 1`.
 fn headers(msg: &Message, max_headers: usize) -> Result<Fields<'_>, Unsendable> {
-    let mut list = Vec::new();
+    let mut list = Fields::new();
     for block in msg.blocks().skip(1) {
         match block {
             Block::EndOfHeaders => break,

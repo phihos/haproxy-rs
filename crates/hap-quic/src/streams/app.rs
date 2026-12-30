@@ -401,6 +401,12 @@ impl Mux {
         self.write_as(id, Source::Slice(data), fin, Kind::Head)
     }
 
+    /// [`Self::write_head`] of a block which may be taken over, which leaves
+    /// it empty.
+    pub fn write_head_block(&mut self, id: u64, block: &mut Vec<u8>, fin: bool) -> usize {
+        self.write_as(id, Source::Block(block, 0), fin, Kind::Head)
+    }
+
     /// [`Self::write`] for the body of an HTTP/3 message: each buffer gets
     /// what fits of it as a `DATA` frame of its own, so `data` is taken without
     /// frame headers (`h3_resp_data_send()`). Returns the bytes of the body

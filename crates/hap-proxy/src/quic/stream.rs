@@ -412,7 +412,7 @@ async fn write_part(
             let writable = stream.writable.clone();
             let streams = conn.quic.streams();
             let taken = match part {
-                Part::Head if at == 0 => streams.write_head(id, data, fin),
+                Part::Head if at == 0 => streams.write_head_block(id, data, fin),
                 Part::Body => streams.write_block(id, data, at, fin, false),
                 Part::Forwarded => streams.write_block(id, data, at, fin, true),
                 Part::Head | Part::Raw => streams.write(id, &data[at..], fin),

@@ -55,6 +55,17 @@ impl Segments {
     /// where that is worth it, which leaves it empty.
     pub fn take(&mut self, block: &mut Vec<u8>, start: usize) {
         let length = block.len().saturating_sub(start);
+        // A first piece with the room a new one would be given: the head of a
+        // response, which the body then goes behind.
+        let first = self.list.is_empty() && start == 0 && length != 0;
+        if first && (ROOM..=JOIN).contains(&block.capacity()) {
+            self.len += length;
+            self.list.push_back(Segment {
+                bytes: std::mem::take(block),
+                start,
+            });
+            return;
+        }
         if length < JOIN || block.capacity() / 2 > length {
             self.extend(block.get(start..).unwrap_or_default());
             return;
