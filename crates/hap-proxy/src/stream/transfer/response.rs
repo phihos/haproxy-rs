@@ -1396,7 +1396,8 @@ pub(super) fn receive_response<'r>(
             }
             // A message which was full of what the client had not taken has had no room for what the
             // server's bytes hold: that is parsed before more is waited for.
-            if parsed.consumed != 0 && source.has_more()
+            // A turn which only asked the filters has parsed nothing, so no read is waited for either.
+            if (parsed.consumed != 0 || asks_again) && source.has_more()
                 || narrowed && before != 0 && stream.response.is_empty() && source.buffered() > 0
                 || held_back == 0 && stream.response.is_empty() && source.left_over()
             {
