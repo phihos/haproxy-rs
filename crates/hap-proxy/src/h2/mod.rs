@@ -414,6 +414,8 @@ fn serve(
         // `silent-drop` has put the socket in repair mode.
         let mut repaired = false;
         let mut reads = ReadTurn::default();
+        // Nothing is left to do but what a last read may still bring.
+        let mut last_look;
         // Waited for across the turns of the loop, not anew in each: that registers
         // and unregisters a waiter in a list behind a lock.
         let woken = wake.notified();
@@ -543,11 +545,13 @@ fn serve(
                     if repaired {
                         break false;
                     }
-                    let over = closed
-                        || conn.phase == Phase::Failed
-                        || conn.goaway_failed
-                        || conn.streams.is_empty() && conn.reached_last_stream();
-                    if over && conn.attached == 0 && conn.pending() == 0 {
+                    let over = closed || conn.phase == Phase::Failed || conn.goaway_failed;
+                    let done = conn.streams.is_empty() && conn.reached_last_stream();
+                    let idle = conn.attached == 0 && conn.pending() == 0;
+                    // C looks whether the last stream is gone once it has
+                    // read on to the end of the frame at hand (`h2_process`).
+                    last_look = !over && done && idle && reads.reads_on(demux.in_progress());
+                    if (over || done) && idle && !last_look {
                         break false;
                     }
                     if written == output.len() && !conn.out.is_empty() {
@@ -607,6 +611,7 @@ fn serve(
                         }
                         Event::Read(read.unwrap_or(0))
                     }
+                    () = std::future::ready(()), if last_look => break false,
                     (state, open) = &mut changed, if watching => {
                         changed.set(state_changed(state));
                         Event::Stopping(open)
@@ -783,6 +788,8 @@ struct ReadTurn {
     spent: bool,
     /// The reads which may still follow one that ends within a frame.
     extra: u32,
+    /// The last read took all there was room for.
+    full: bool,
 }
 
 impl Default for ReadTurn {
@@ -792,6 +799,7 @@ impl Default for ReadTurn {
             fresh: false,
             spent: false,
             extra: 12,
+            full: false,
         }
     }
 }
@@ -800,7 +808,14 @@ impl ReadTurn {
     /// `n` bytes of `room` have been read, of buffers of `size`.
     fn read(&mut self, n: usize, room: usize, size: usize) {
         self.held += n;
-        self.fresh = n >= room || self.held >= size;
+        self.full = n >= room;
+        self.fresh = self.full || self.held >= size;
+    }
+
+    /// Whether C reads again at once, the demultiplexer being `within` a frame,
+    /// and may find something.
+    fn reads_on(&self, within: bool) -> bool {
+        within && self.full && !self.spent
     }
 
     /// The demultiplexer has been over what there is, and is `within` a frame
@@ -813,6 +828,24 @@ impl ReadTurn {
                 self.spent = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::ReadTurn;
+
+    #[test]
+    fn a_full_read_within_a_frame_is_followed_by_another() {
+        let mut reads = ReadTurn::default();
+        reads.read(100, 100, 200);
+        assert!(!reads.reads_on(false));
+        assert!(reads.reads_on(true));
+        reads.looked_at(true);
+        assert!(reads.reads_on(true));
+        // A short one leaves nothing to read.
+        reads.read(10, 100, 200);
+        assert!(!reads.reads_on(true));
     }
 }
 
