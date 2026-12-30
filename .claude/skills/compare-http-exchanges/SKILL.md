@@ -772,8 +772,17 @@ python3 -B .claude/skills/compare-http-exchanges/scripts/cache.py 60 1 [plain ch
 python3 -B .claude/skills/compare-http-exchanges/scripts/cacheload.py target/debug/haproxy 20 1 [hints|vary]   # once per proxy
 ```
 
-`cachecost.py hits|misses|many|full|vary <binary>...` measures the cache at size (release builds); `NOCACHE=1` tells what
-the proxying under it costs.
+`cachecost.py hits|misses|many|full|store|vary|footprint <binary>...` measures the cache at size (release builds);
+`NOCACHE=1` tells what the proxying under it costs, `THREADS=1` steadies the figures. `CALLGRIND=PREFIX` counts each
+load's instructions, ours and C's (`icount.py sum`; callgrind writes nothing and `callgrind_control` hangs without
+`chroot /`, which the script adds). What it taught:
+
+- h2load has every client start at the top of its `-i` list, so eight connections ask for the same name at once and a
+  "miss" or "full cache" load is mostly hits. Give each its own part of the names (one h2load a connection).
+- C writes the headers of all its blocks at the start: its whole `total-max-size` is resident from the first moment.
+  Ours must stay below that when full, small objects and large (`footprint`).
+- Most of what our hit or miss costs above C's is the proxy's own factor, which `NOCACHE=1` shows: subtract before
+  looking in the cache.
 
 - `max-object-size` is checked against `content-length` and again against what the blocks take, some 0.03 % more: a
   "hit" of 5 MB with a margin of 1000 bytes is a miss on every request, silently and in both proxies. Ask the server.
