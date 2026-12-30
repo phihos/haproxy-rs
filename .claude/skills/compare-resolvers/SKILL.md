@@ -24,6 +24,10 @@ python3 -B $S/reconnect.py $REF $REF target/debug/haproxy      # how often a fai
 NS=4 python3 -B $S/leak.py tlsstall target/debug/haproxy 60    # also tlsok tlsclose tlsjunk tlslate tlsslow
 ```
 
+`--mode sequence` and `--mode tcp` go by the clock: with other work on the machine the reference differs from itself on
+30 to 300 of 1000 sequence cases. Run ours, C against C and a build from before in turns, several times, and judge the
+spread; a tcp case which differs only in a whole run is printed equal by `--only N` (two sections, not a diff).
+
 `dns.py` is the name server (UDP and TCP on one port): `answer(query, tcp, times)`
 returns `(delay, bytes)` pairs; `reply`, `record`, `a`, `aaaa`, `srv`, `cname`
 build them. `run.py` starts a proxy and asks its stats socket.
