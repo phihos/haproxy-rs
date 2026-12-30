@@ -14,6 +14,7 @@ mod tests;
 
 use std::cell::RefCell;
 use std::os::fd::AsRawFd;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -28,7 +29,7 @@ use hap_stick::Event as Counted;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use tokio::task::{spawn_local, yield_now};
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, Sleep, sleep_until, timeout};
 
 use crate::Owner;
 use crate::h1::{back_of_queue, read_lent};
@@ -86,6 +87,27 @@ pub(crate) fn refused_stream(link: &Link, sid: u32) -> bool {
 pub fn preface(buffer: &[u8]) -> Option<bool> {
     let length = buffer.len().min(PREFACE.len());
     (length != 0 && buffer[..length] == PREFACE[..length]).then_some(length == PREFACE.len())
+}
+
+/// Further off than any timeout: the kept timer of a connection starts here.
+const LONG: Duration = Duration::from_secs(86400 * 365);
+
+/// Waits for `deadline`, if there is one, with `sleep`, which is left as it is
+/// where it ends no later.
+async fn expired(mut sleep: Pin<&mut Sleep>, deadline: Option<Instant>) {
+    let Some(at) = deadline else {
+        return std::future::pending().await;
+    };
+    if sleep.deadline() > at {
+        sleep.as_mut().reset(at);
+    }
+    loop {
+        sleep.as_mut().await;
+        if sleep.deadline() >= at {
+            return;
+        }
+        sleep.as_mut().reset(at);
+    }
 }
 
 /// What a connection waits for.
@@ -385,7 +407,10 @@ async fn serve(
     // and unregisters a waiter in a list behind a lock.
     let woken = wake.notified();
     let changed = state_changed(state);
-    tokio::pin!(woken, changed);
+    // The timer too. It is moved to an earlier deadline at once and to a later
+    // one when it ends, not for each request.
+    let sleep = sleep_until(Instant::now() + LONG);
+    tokio::pin!(woken, changed, sleep);
     let turned = !mute
         && loop {
             let mut events = Events::default();
@@ -571,12 +596,7 @@ async fn serve(
                     changed.set(state_changed(state));
                     Event::Stopping(open)
                 }
-                () = async {
-                    match deadline {
-                        Some(at) => sleep_until(at).await,
-                        None => std::future::pending().await,
-                    }
-                } => Event::TimedOut,
+                () = expired(sleep.as_mut(), deadline) => Event::TimedOut,
             };
             if writing && !matches!(event, Event::Wrote(n) if written + n == output.len()) {
                 timers.blocked = true;
