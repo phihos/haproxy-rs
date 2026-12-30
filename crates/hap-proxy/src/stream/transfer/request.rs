@@ -408,6 +408,7 @@ async fn forward_body(
     // How the last read of an HTTP/1 client went on.
     let mut passage = Passage::Stream;
     let mut passed = 0;
+    let mut read_yet = false;
     // What has come with the head of a multiplexed client goes out with it in the reference,
     // which does not hold that back.
     let mut with_head = first_chunk && !client.nothing_waits();
@@ -669,6 +670,8 @@ async fn forward_body(
         let left = forwarding
             .as_ref()
             .and_then(|_| client.unbuffered_body_left());
+        // What the chunk under way still takes, buffered or not.
+        let under_way = forwarding.as_ref().and_then(|_| client.body_left());
         let received = if head_waits {
             take_in(client, &mut message).await;
             Ok(())
@@ -818,12 +821,21 @@ async fn forward_body(
             progress.signals.notify_one(Signal::Changed);
         }
         // What was buffered already goes on as the read which brought it did.
+        // Until something more is read, what came with the head is parsed. C has taken
+        // no more than it could parse: the rest of data under way it forwards.
+        if read == 0 && !read_yet && left.is_some() && !progress.upgrade_asked {
+            passage = Passage::Forwarded;
+        }
         if read != 0 {
-            passed = forwarding.as_ref().map_or(0, Forwarding::passed);
-            passage = match passed {
+            read_yet = true;
+            passed = 0;
+            passage = match forwarding.as_ref().map_or(0, Forwarding::passed) {
                 0 => Passage::Stream,
                 _ if progress.upgrade_asked => Passage::Stream,
-                _ => Passage::Forwarded,
+                _ => {
+                    passed = under_way.unwrap_or(0);
+                    Passage::Forwarded
+                }
             };
         }
         lane.streamer.received(read, size, filled);
