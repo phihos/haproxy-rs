@@ -1130,3 +1130,6 @@ differs from itself in about one case of a hundred (run it with `OURS=` the refe
 believing it. `NOLINGER=1` puts the option on `reuseload.py` and `cases_timeline_random.py`.
 
 `scripts/large_config.py servers 5000 REF OURS` (or `map 300000`): time of `-c`, time to be ready, memory and idle CPU with a large configuration.
+
+`performance.py`: its p99 at 16,000 requests is the 160 slowest, as many as the first requests of 40 connections with four streams, and three rounds of it spread by a factor of
+four, for the reference against itself too. A factor in the tail is a finding only after ten rounds with the reference twice (30 December, HTTP/2 over TLS: 1.3 to 3.4 in three runs, 4.7 against 4.9 and 4.9 ms in ten rounds).
