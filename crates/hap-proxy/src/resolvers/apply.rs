@@ -19,8 +19,8 @@ use crate::server::state::Change;
 /// The level of `LOG_NOTICE`.
 const NOTICE: u8 = 5;
 
-/// The servers as the engine sees them. New addresses wait in `addresses`
-/// until it is done, as C applies them from a task of their own.
+/// The servers as the engine sees them. New addresses are collected in
+/// `addresses` and applied later, as C applies them from a task of their own.
 pub struct Servers<'a> {
     pub shared: &'a Arc<Shared>,
     pub addresses: Vec<(ServerId, Target, bool)>,

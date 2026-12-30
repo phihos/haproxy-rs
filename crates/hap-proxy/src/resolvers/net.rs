@@ -41,6 +41,10 @@ const RECONNECT: Duration = Duration::from_secs(1);
 /// What the queries waiting for room to be sent may take (`dns_ring_new()`).
 const WAITING: usize = 2 * (MAX_MESSAGE + 5);
 
+/// What is read of a name server before the thread's other tasks get a turn.
+/// C reads until the socket is empty, without end under a flood.
+const TURN: usize = 4096;
+
 /// What `sun_path` holds.
 const SUN_PATH: usize = 108;
 
@@ -84,6 +88,10 @@ impl Peer {
 /// Where the answers go.
 pub trait Deliver: Clone + 'static {
     fn deliver(&self, nameserver: usize, stream: bool, messages: &[Vec<u8>]);
+
+    /// Applies some of what the answers of datagrams have changed. True while
+    /// there is more.
+    fn apply(&self) -> bool;
 
     /// No socket could be connected to the name server.
     fn unreachable(&self, name: &[u8]);
@@ -473,6 +481,37 @@ impl<D: Deliver> Transmit for Rc<Net<D>> {
     }
 }
 
+/// Takes what the socket has, up to [`TURN`]: whether that was all, and
+/// whether the socket is of no more use.
+fn read_turn(
+    socket: &Socket,
+    buffer: &mut [u8],
+    number: usize,
+    deliver: &impl Deliver,
+) -> (bool, bool) {
+    let mut read = 0;
+    while read < TURN {
+        // In pieces, so that few are kept in memory.
+        let mut messages = Vec::new();
+        let mut error = None;
+        while messages.len() < 64 {
+            match socket.receive(buffer) {
+                Ok(length) => messages.push(buffer[..length].to_vec()),
+                Err(e) => {
+                    error = Some(e.kind());
+                    break;
+                }
+            }
+        }
+        read += messages.len();
+        deliver.deliver(number, false, &messages);
+        if let Some(kind) = error {
+            return (true, kind != io::ErrorKind::WouldBlock);
+        }
+    }
+    (false, false)
+}
+
 async fn read_datagrams(
     socket: Rc<Socket>,
     of: std::rc::Weak<Datagram>,
@@ -480,25 +519,21 @@ async fn read_datagrams(
     deliver: impl Deliver,
 ) {
     let mut buffer = vec![0; MAX_MESSAGE];
-    loop {
+    let mut broken = false;
+    while !broken {
         if socket.readable().await.is_err() {
             break;
         }
-        // All that has arrived, so that addresses change once for it.
-        let mut messages = Vec::new();
-        let mut broken = false;
-        while messages.len() < 64 {
-            match socket.receive(&mut buffer) {
-                Ok(length) => messages.push(buffer[..length].to_vec()),
-                Err(error) => {
-                    broken = error.kind() != io::ErrorKind::WouldBlock;
-                    break;
-                }
+        // All that has arrived is read before any server changes, and again
+        // between changes: an answer the socket has no room for is lost.
+        loop {
+            let (drained, error) = read_turn(&socket, &mut buffer, number, &deliver);
+            broken = error;
+            let more = deliver.apply();
+            if !more && (drained || broken) {
+                break;
             }
-        }
-        deliver.deliver(number, false, &messages);
-        if broken {
-            break;
+            tokio::task::yield_now().await;
         }
     }
     // The next query opens another.

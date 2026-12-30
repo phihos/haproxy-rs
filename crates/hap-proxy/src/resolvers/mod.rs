@@ -41,6 +41,7 @@ pub use engine::{Target, Text};
 use members::Member;
 use net::{Deliver, Endpoints, Net, Peer, Secured, Told};
 
+use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -52,6 +53,9 @@ struct Section {
     engine: Mutex<Engine>,
     /// Something was asked of its task.
     wake: Notify,
+    /// New addresses of servers, in the order the engine gave them, which wait
+    /// to be applied (the queue of `server_atomic_sync`).
+    unapplied: Mutex<VecDeque<(ServerId, Target, bool)>>,
     endpoints: Vec<Endpoints>,
 }
 
@@ -159,6 +163,7 @@ impl Resolvers {
                     name: section.name.clone(),
                     engine: Mutex::new(engine),
                     wake: Notify::new(),
+                    unapplied: Mutex::default(),
                     endpoints,
                 }
             })
@@ -294,6 +299,17 @@ fn with_engine<R>(
     section: usize,
     work: impl FnOnce(&mut Engine, &mut Servers<'_>, u64) -> R,
 ) -> R {
+    let result = ask_engine(shared, section, work);
+    apply_addresses(shared, section, usize::MAX);
+    result
+}
+
+/// [`with_engine`] which leaves the new addresses to wait.
+fn ask_engine<R>(
+    shared: &Arc<Shared>,
+    section: usize,
+    work: impl FnOnce(&mut Engine, &mut Servers<'_>, u64) -> R,
+) -> R {
     let resolvers = &shared.resolvers;
     let now = resolvers.now();
     let mut world = Servers {
@@ -305,15 +321,26 @@ fn with_engine<R>(
         let mut engine = this.engine.lock();
         let before = engine.expire;
         let result = work(&mut engine, &mut world, now);
+        // Under the lock of the engine, so that they keep its order.
+        this.unapplied.lock().extend(world.addresses);
         (result, engine.expire != before)
     };
-    for (server, target, resolved) in world.addresses {
-        change_address(shared, server, target, resolved);
-    }
     if moved || this.engine.lock().wake {
         this.wake.notify_one();
     }
     result
+}
+
+/// Applies up to `most` of the new addresses. True if some still wait.
+fn apply_addresses(shared: &Arc<Shared>, section: usize, most: usize) -> bool {
+    let unapplied = &shared.resolvers.sections[section].unapplied;
+    for _ in 0..most {
+        let Some((server, target, resolved)) = unapplied.lock().pop_front() else {
+            return false;
+        };
+        change_address(shared, server, target, resolved);
+    }
+    !unapplied.lock().is_empty()
 }
 
 /// A stream's wait for the address of a name (`do-resolve`). Dropping it takes
@@ -498,12 +525,20 @@ impl Deliver for Inbox {
         let Some(mut net) = self.net.get().and_then(std::rc::Weak::upgrade) else {
             return;
         };
-        with_engine(&self.shared, self.section, |engine, world, now| {
+        ask_engine(&self.shared, self.section, |engine, world, now| {
             for message in messages {
                 engine.response(world, &mut net, (nameserver, stream), message, now);
             }
             engine.update_expire(now);
         });
+        // Those of datagrams are applied between reads of the socket.
+        if stream {
+            apply_addresses(&self.shared, self.section, usize::MAX);
+        }
+    }
+
+    fn apply(&self) -> bool {
+        apply_addresses(&self.shared, self.section, EVENTS_AT_ONCE)
     }
 
     /// C: dns_connect_nameserver, which names the name server twice.
@@ -515,6 +550,10 @@ impl Deliver for Inbox {
         logs.send_global(WARNING, line.as_bytes(), self.shared.local_time);
     }
 }
+
+/// `EVENT_HDL_MAX_AT_ONCE`: the addresses applied before C looks at its
+/// sockets again.
+const EVENTS_AT_ONCE: usize = 100;
 
 /// The level of `LOG_WARNING`.
 const WARNING: u8 = 4;
