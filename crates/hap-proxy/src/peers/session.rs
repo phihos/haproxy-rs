@@ -1247,3 +1247,18 @@ async fn messages(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_taken_at_once_waits_for_no_timer() {
+        // No timer is running: one would panic here.
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        runtime.expect("a runtime").block_on(async {
+            assert_eq!(at_once(async { 1 }).await, Some(1));
+            assert_eq!(at_once(std::future::pending::<()>()).await, None);
+        });
+    }
+}

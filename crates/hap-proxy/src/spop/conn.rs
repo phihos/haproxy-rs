@@ -306,9 +306,7 @@ pub(crate) fn find(place: Place, key: &Key) -> Option<Rc<Conn>> {
         // What tells most connections apart is looked at before the key,
         // whose comparison costs with a thousand of them.
         let fits = |c: &Rc<Conn>| c.place == place && c.room() > 0 && c.key == *key;
-        let available = list
-            .iter()
-            .find(|c| c.state.borrow().available && fits(c));
+        let available = list.iter().find(|c| c.state.borrow().available && fits(c));
         available.cloned().or_else(|| {
             // Of those which wait, the one which has for the longest.
             let since = |c: &&Rc<Conn>| c.state.borrow().parked.as_ref().map(|p| p.1);
