@@ -779,15 +779,15 @@ impl Lua {
 
     #[inline(always)]
     fn finish_unhooked(&mut self, n: usize) -> Stepped {
-        let Some(frame) = self.thread.pop_frame() else {
+        let Some((ret, then)) = self.thread.leave_frame() else {
             return Ok(Step::Run);
         };
         let from = self.thread.top.saturating_sub(n);
         match n {
-            1 => copy_slot(&mut self.thread.stack, from, frame.ret),
-            _ => self.thread.stack.copy_within(from..from + n, frame.ret),
+            1 => copy_slot(&mut self.thread.stack, from, ret),
+            _ => self.thread.stack.copy_within(from..from + n, ret),
         }
-        self.deliver(frame.then, frame.ret, n)
+        self.deliver(then, ret, n)
     }
 
     /// `n` results are at `ret`; `then` says what happens to them.

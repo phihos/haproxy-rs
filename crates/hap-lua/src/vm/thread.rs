@@ -205,6 +205,19 @@ impl Thread {
         Some(frame)
     }
 
+    /// Ends the top frame and gives where its results go and what becomes of
+    /// them, without moving the whole frame out to read those two.
+    #[inline]
+    pub fn leave_frame(&mut self) -> Option<(usize, Then)> {
+        let frame = self.frames.last()?;
+        let (ret, then) = (frame.ret, frame.then);
+        self.no_yield -= usize::from(frame.no_yield);
+        self.c_depth -= usize::from(frame.c_call);
+        self.finalizers -= usize::from(matches!(then, Then::Finalizer { .. }));
+        self.frames.truncate(self.frames.len() - 1);
+        Some((ret, then))
+    }
+
     /// One past the last slot that can still be read.
     pub fn live_top(&self) -> usize {
         match self.frames.last().map(|f| &f.kind) {
