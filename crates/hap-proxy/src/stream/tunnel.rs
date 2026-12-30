@@ -17,12 +17,15 @@ use tokio::time::{Instant, sleep_until};
 use super::client::{Request, RequestError, Response};
 use super::count::{Forwarding, Mux, counting};
 use super::ends::{Step, Steps};
+use super::transfer::Parting;
 use super::{Outcome, Stream};
 use crate::h1::{ReadError, Reader, write_all};
 use crate::h2::backend::Taken;
 use crate::log;
 use crate::runtime::Shared;
+use crate::runtime::counters::H1Stream;
 use crate::server::handle::Handle;
+use crate::server::idle::Lease;
 use crate::server::millis;
 use crate::splicing::{self, Lane, Taken as Spliced};
 
@@ -33,6 +36,7 @@ pub(super) enum Server {
         Box<Parser>,
         WriteHalf<Transport>,
         Option<SpliceHandle>,
+        (H1Stream, Box<Lease>),
     ),
     H2(Box<Handle>),
 }
@@ -741,7 +745,7 @@ pub(super) async fn run(
     };
     let both = async {
         match &mut server {
-            Server::H1(reader, parser, writer, socket) if gone => {
+            Server::H1(reader, parser, writer, socket, _) if gone => {
                 let silent = server_gone(
                     &shared,
                     (reader, parser),
@@ -779,7 +783,7 @@ pub(super) async fn run(
                 }
                 Ok(())
             }
-            Server::H1(reader, parser, writer, socket) => tokio::try_join!(
+            Server::H1(reader, parser, writer, socket, _) => tokio::try_join!(
                 up(
                     &shared,
                     &mut client_request,
@@ -891,7 +895,7 @@ pub(super) async fn run(
     stream.ends.tunnel = ended.is_ok().then(|| activity.server_first.get());
     // A tunnel given up for its silence is closed towards the server, not reset.
     if ended == Err(Broken::Idle)
-        && let Server::H1(_, _, writer, _) = &mut server
+        && let Server::H1(_, _, writer, ..) = &mut server
     {
         let _ = writer.shutdown().await;
     }
@@ -910,6 +914,9 @@ pub(super) async fn run(
         // The side still open is the one that was waited for.
         Err(Broken::Idle) if activity.client_closed.get() => stream.end(b"sD"),
         Err(Broken::Idle) => stream.end(b"cD"),
+    }
+    if let Server::H1(reader, _, writer, _, (counted, lease)) = server {
+        stream.parting = Some(Parting::new(counted, reader, writer, lease, false));
     }
     Outcome::Close
 }

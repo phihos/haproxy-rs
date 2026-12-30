@@ -256,6 +256,8 @@ pub struct Stream<'a> {
     connected: bool,
     /// The server's response ties its connection to this session.
     server_private: bool,
+    /// The server's connection the stream is done with, until the access log is written.
+    pub(crate) parting: Option<Box<transfer::Parting>>,
     /// The filters of the two proxies, if they have any.
     pub(crate) filters: Option<filters::Filters>,
     /// What answers in place of a server (`use-service`).
@@ -404,6 +406,7 @@ impl<'a> Stream<'a> {
             wakes: Default::default(),
             connected: false,
             server_private: false,
+            parting: None,
             filters: None,
             service: None,
             service_name: None,
@@ -543,6 +546,13 @@ impl<'a> Stream<'a> {
         if std::mem::take(&mut self.assigned) {
             let state = &self.shared.states[self.backend];
             state.current.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Closes or keeps the HTTP/1 server connection the exchange has left.
+    pub(crate) fn release_server_connection(&mut self) {
+        if let Some(parting) = self.parting.take() {
+            parting.release(self);
         }
     }
 
@@ -835,6 +845,7 @@ impl<'a> Stream<'a> {
                 log::stream_ended(&mut me);
             }
             me.count_stream(false);
+            me.release_server_connection();
             // Before what is left of the request is read.
             me.lua = None;
             if !me.unread {

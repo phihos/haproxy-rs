@@ -23,6 +23,7 @@ pub(super) use connect::count_arrived;
 pub(super) use reply::{Local, answer, refuse};
 
 pub(crate) use connect::connect_options;
+pub(crate) use server_side::Parting;
 
 pub(super) use request::{client_has_left, drain_request};
 

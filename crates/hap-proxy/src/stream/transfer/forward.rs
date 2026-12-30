@@ -131,7 +131,7 @@ pub(super) fn forward<C: Client>(
                         if let Server::H1 { writer, .. } = &mut server {
                             let _ = write_all(writer, &head, timeout).await;
                         }
-                        server.close(true).await;
+                        server.close(stream, true).await;
                         stream.end(b"IH");
                         answer(stream, client, Local::Error(500)).await
                     })
@@ -338,11 +338,16 @@ pub(super) fn forward<C: Client>(
         if matches!(response_result, Some(Ok(()))) && client_response.is_tunnel() && !made_up {
             let end = match server {
                 Server::H1 {
+                    _counted,
                     reader,
                     writer,
                     splice,
+                    lease,
                     ..
-                } => tunnel::Server::H1(reader, Box::new(parser), writer, splice),
+                } => {
+                    let held = (_counted, lease);
+                    tunnel::Server::H1(reader, Box::new(parser), writer, splice, held)
+                }
                 Server::H2(handle) => tunnel::Server::H2(handle),
             };
             // Boxed: an upgrade is rare and a tunnel large.
@@ -398,8 +403,10 @@ pub(super) fn forward<C: Client>(
                         _ => handle.shut_before_leaving(),
                     }
                 }
-                server.close(reset).await;
+                server.close(stream, reset).await;
             }
+            // The next attempt comes behind it.
+            stream.release_server_connection();
             if let Some(kept) = replay {
                 stream.request.clone_from(&kept.request);
             }
@@ -466,9 +473,12 @@ pub(super) fn forward<C: Client>(
                         && !shared.leaves(stream.backend)
                     {
                         server.keep(stream);
-                    } else if let Server::H1 { writer, .. } = &mut server {
-                        // Closed, not reset, as far as this side still can.
-                        let _ = writer.shutdown().await;
+                    } else {
+                        if let Server::H1 { writer, .. } = &mut server {
+                            // Closed, not reset, as far as this side still can.
+                            let _ = writer.shutdown().await;
+                        }
+                        server.leave(stream);
                     }
                     Outcome::Close
                 })
@@ -526,7 +536,9 @@ pub(super) fn forward<C: Client>(
                             && progress.response_whole.get()
                             && parser.flags().has(MsgFlags::XFER_LEN);
                     stream.ends.server_dropped = true;
-                    server.close(reset).await;
+                    server.close(stream, reset).await;
+                } else {
+                    server.leave(stream);
                 }
                 // `act.DONE` sent nothing of a response which the close ends (`unsent` in `response.rs`).
                 let unsent =
@@ -561,7 +573,9 @@ pub(super) fn forward<C: Client>(
                     && !retry_on.is_some_and(|on| on.contains(RetryOn::DISCONNECTED)) =>
             {
                 if result.is_none() {
-                    server.close(true).await;
+                    server.close(stream, true).await;
+                } else {
+                    server.leave(stream);
                 }
                 stream.end(b"SH");
                 stream.unlogged = true;
@@ -601,7 +615,7 @@ pub(super) fn forward<C: Client>(
                     let late = matches!(error, ResponseError::ClientTimeout(_));
                     let reset = !failed && !late && !early_refused(stream);
                     stream.ends.server_dropped = true;
-                    server.close(reset).await;
+                    server.close(stream, reset).await;
                 }
                 response_failed(stream, client, &progress, error).await
             }

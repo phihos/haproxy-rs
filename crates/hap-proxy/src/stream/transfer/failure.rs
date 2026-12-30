@@ -370,7 +370,7 @@ pub(super) fn request_stopped<'a, C: Client>(
     rarely(async move {
         match upload {
             Some(Err(UploadError::Unwritable { short })) => {
-                server.close(true).await;
+                server.close(stream, true).await;
                 // The side which was written to is blamed (`SH`), or else the
                 // proxy itself (`IH`).
                 let (cause, status) = if short { (b'S', 502) } else { (b'I', 500) };
@@ -383,7 +383,7 @@ pub(super) fn request_stopped<'a, C: Client>(
                 }
             }
             Some(Err(UploadError::NotWhole)) => {
-                server.close(true).await;
+                server.close(stream, true).await;
                 stream.end(b"PH");
                 answer(stream, client, Local::Error(400)).await
             }
@@ -397,7 +397,9 @@ pub(super) fn request_stopped<'a, C: Client>(
                 // The server of a client which is late, or has sent what cannot
                 // be, is closed and not reset.
                 if matches!(error, RequestError::TimedOut | RequestError::Invalid(_)) {
-                    server.close(false).await;
+                    server.close(stream, false).await;
+                } else {
+                    server.leave(stream);
                 }
                 request_failed(stream, client, progress, (error, last)).await
             }
@@ -408,6 +410,7 @@ pub(super) fn request_stopped<'a, C: Client>(
                     (_, false) => b"SH",
                     (_, true) => b"sD",
                 });
+                server.leave(stream);
                 if progress.head_sent.get() {
                     Outcome::Close
                 } else {
@@ -415,9 +418,13 @@ pub(super) fn request_stopped<'a, C: Client>(
                 }
             }
             Some(Err(UploadError::Filter(failed))) => {
+                server.leave(stream);
                 request_filter_failed(stream, client, progress, failed).await
             }
-            _ => Outcome::Close,
+            _ => {
+                server.leave(stream);
+                Outcome::Close
+            }
         }
     })
 }
