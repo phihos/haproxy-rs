@@ -30,6 +30,21 @@ reached byte-exact agreement this way; hand-written cases had missed most differ
 5. Record a few hundred C dumps as test data, so `cargo test` holds the result without C. See
    `crates/hap-http/tests/data/record.py`, which also records the proxy's answers.
 
+## The HTTP/1 parser (`scripts/h1_heads.py`)
+
+The harness reads the case lines of `crates/hap-http/tests/support/mod.rs` and prints the same dump; the Rust side is a
+small cargo project outside the tree whose binary includes that file with `#[path]` (release: 6,000 cases a second).
+The C side is `h1_parse_msg_hdrs()`, `h1_parse_msg_data()`, `h1_parse_msg_tlrs()` and `h1_format_htx_msg()` in the loop
+of `h1_process_demux()`, which takes about 200 lines. What it must take from `mux_h1.c`, or differences appear:
+- `H1_MF_NO_PHDR|H1_MF_CLEAN_CONN_HDR` in the flags, and `H1_MF_METH_HEAD`/`CONNECT` for such a response from the start
+  and again after an interim one; `h1m.err_pos` is -1 with violations accepted and -2 without.
+- The checks of `h1_handle_headers()` after the parser: HTTP/1.0 payload (413), unknown coding (422), the websocket key.
+- A call records at most one `cap`, the last one, and none if it fails.
+- `HTX_BLK_FL_EOM` of the last block is the end of message; `global.tune.max_http_hdr` is the header limit.
+Build both again after a change and run it, `h1_heads.py SEED 30 harness dumper`: a change of how the parser takes bytes
+is compared here over some 150,000 heads before anything runs as a proxy. For the parser's own speed, time it alone in
+a loop over real heads in the same project: under load a proxy's figures swing by more than what a change gains.
+
 ## Several static functions from several C files (`crates/hap-quic/src/testdata/record.py`)
 
 - Two reference C files cannot be included in one translation unit (pool, initcall and trace names clash). Give each its
