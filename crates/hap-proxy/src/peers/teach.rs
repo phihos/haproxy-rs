@@ -395,7 +395,7 @@ impl Teaching<'_> {
 
     /// The shard of an entry (`stktable_get_key_shard`).
     fn shard(&self, shared: &SharedTable, entry: &EntryRef) -> i32 {
-        shard_of(shared.seed, self.section.shards, entry.key())
+        entry.shard(|key| shard_of(shared.seed, self.section.shards, key) as u32) as i32
     }
 
     /// Writes what there is to write (`peer_send_msgs`). `peers` is the flags

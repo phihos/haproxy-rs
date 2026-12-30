@@ -274,6 +274,7 @@ impl Table {
             return EntryRef::hold(self, &found.0);
         }
         let entry = Arc::new(Entry {
+            shard: AtomicU32::new(0),
             key: key.into(),
             bucket: at as u8,
             refs: AtomicU32::new(0),

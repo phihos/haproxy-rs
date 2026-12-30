@@ -30,6 +30,8 @@ pub(crate) struct Entry {
     pub(crate) update_state: AtomicU8,
     /// It is in its table no more.
     pub(crate) gone: AtomicBool,
+    /// Its shard among the peers, from 1; 0 until it has been asked for.
+    pub(crate) shard: AtomicU32,
 }
 
 /// Holds an entry of a table: it is neither evicted nor expired while this
@@ -57,6 +59,20 @@ impl EntryRef {
     /// The bytes of the key; see [`Table::key`].
     pub fn key(&self) -> &[u8] {
         &self.entry.key
+    }
+
+    /// Its shard among the peers (`stksess->shard`): what `of` gives for the
+    /// key, asked once. The table's peers section, and with it the answer,
+    /// never changes.
+    pub fn shard(&self, of: impl FnOnce(&[u8]) -> u32) -> u32 {
+        match self.entry.shard.load(Ordering::Relaxed) {
+            0 => {
+                let shard = of(&self.entry.key);
+                self.entry.shard.store(shard, Ordering::Relaxed);
+                shard
+            }
+            shard => shard,
+        }
     }
 
     /// The tick it expires at.
