@@ -12,14 +12,14 @@ use std::task::Poll;
 use std::time::Duration;
 
 use hap_net::{Detached, Transport};
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::spawn_local;
 use tokio::time::Instant;
 
 use super::frame::{self, error};
 use crate::h1::read_lent;
-use crate::runtime::{Shared, ThreadInfo};
+use crate::runtime::{Shared, ThreadInfo, discard_arrived};
 use crate::server::idle::{self, Claim, Handed, Key, Lease, Place};
 use crate::trace::spop::{self as st, Seen, Site, Tracing};
 
@@ -1075,6 +1075,5 @@ async fn run(conn: Rc<Conn>, transport: Transport, mut input: Vec<u8>) {
     }
     // What has arrived is taken, so that the end is not one more reset than it
     // has to be.
-    let mut rest = [0; 1024];
-    let _ = tokio::time::timeout(Duration::ZERO, reader.read(&mut rest)).await;
+    discard_arrived(&mut reader.unsplit(writer), &mut [0; 1024], 1);
 }

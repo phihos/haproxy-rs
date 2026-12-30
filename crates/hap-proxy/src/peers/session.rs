@@ -2,7 +2,7 @@
 //! both ways.
 //! C: peers.c: peer_io_handler(), peer_session_init(), init_connected_peer()
 
-use std::future::{Future, poll_fn};
+use std::future::poll_fn;
 use std::os::fd::AsRawFd;
 use std::pin::pin;
 use std::sync::Arc;
@@ -24,7 +24,7 @@ use super::wire;
 use super::{AppState, Peer, Section, SessionRef, flag};
 use crate::Owner;
 use crate::log::receive::Stream;
-use crate::runtime::Shared;
+use crate::runtime::{Shared, at_once};
 use crate::server;
 use crate::stream::registry::{Entry, Internal, Listing, Role};
 use crate::trace::peers::{Applet, Of, St, event};
@@ -1022,17 +1022,6 @@ fn refused(shared: &Shared, section: &Section, at: usize, peer: &Peer, flags: u3
     of.sent();
 }
 
-/// What `future` gives without being waited for. A timer of no length would
-/// wait for the next millisecond, and a turn is that much shorter.
-async fn at_once<F: Future>(future: F) -> Option<F::Output> {
-    let mut future = pin!(future);
-    poll_fn(|context| match future.as_mut().poll(context) {
-        Poll::Ready(output) => Poll::Ready(Some(output)),
-        Poll::Pending => Poll::Ready(None),
-    })
-    .await
-}
-
 /// Speaks the protocol until the session is over.
 async fn messages(
     shared: &Shared,
@@ -1257,14 +1246,4 @@ async fn messages(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn what_is_taken_at_once_waits_for_no_timer() {
-        // No timer is running: one would panic here.
-        let runtime = tokio::runtime::Builder::new_current_thread().build();
-        runtime.expect("a runtime").block_on(async {
-            assert_eq!(at_once(async { 1 }).await, Some(1));
-            assert_eq!(at_once(std::future::pending::<()>()).await, None);
-        });
-    }
 }
