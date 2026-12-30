@@ -328,3 +328,4 @@
 {"item": "teach-wait", "refusals": {}, "lesson": "A figure taken from one program after the other on a busy machine made an item of nothing: ask both in the same seconds before planning one."}
 {"item": "lua-strings", "refusals": {}, "lesson": "Try the obvious structure crudely before building it: a hash table made one script twice as fast and another fifteen times slower, which showed that long strings should not be looked up at all."}
 {"item": "cache-cost-rest", "refusals": {}, "lesson": "Check that a load does what its name says before optimising for it: the cache's miss load was mostly hits, since every client of h2load starts at the same name."}
+{"item": "peers-learn", "refusals": {}, "lesson": "What a newcomer keeps of a table which expires meanwhile is a race between two programs, not a rule: pair each program with itself and with the other before looking for a rule."}
