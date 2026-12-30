@@ -1,0 +1,17 @@
+title = "Bodies through filters, third part: forwards which end otherwise, eight bytes of a chunked body, cost"
+status = "ready"
+priority = 10
+depends_on = ["filtered-bodies-rest"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/filtering.rs", "crates/hap-core/src/slz/"]
+subsystems = []
+upstream = ["src/filters.c: flt_analyze_http_payload(), flt_http_payload()", "src/flt_bwlim.c", "src/slz.c", "src/h1_htx.c: h1_parse_full_contig_chunks(), htx_reserve_max_data()"]
+vtc = []
+details = """
+Left by filtered-bodies-rest; `random_filters.py SEED --one N` (compare-filters), each compared with C against itself first.
+1. `forward - both` (77310000/143, 58120000/44): C ends with `sD` in two runs each, ours with `--`; in case 44 C calls the filter 680 times with `forward=0`, ours 12. Read why C goes on calling, and what its timeout runs from.
+2. `probe` (77310000/9, 66, 97, 108, 115; 58120000/50, 97, 112; sample_runtime.py seed 6620931, filters case 5): one pair of `payload req` calls falls elsewhere relative to the callbacks of the response.
+3. 90125/104, 77310000/99 (`upper_hold - res`): C logs 15362 bytes, ours 15370: C holds 8 bytes less of a chunked response, and of one which ends by the close and came with its head. The chain does not know whether the message was chunked once a filter has set the length: have the reader say it.
+4. 58120000/64 (`limit 1 both`): the server's chunk sizes differ after some 9500 chunks. 77310000/68: 6 calls with `forward=0`, C 4. 58120000/126: two callback lines fewer in C.
+5. Cost, instructions above a request without filters (`cost.py ir`): bwlim on a POST 43.4k, C 26.7k; on a GET 16.8k, C 6.1k; compression 217k, C 195k (`common_prefix` 17.8k, `text` 15.5k). Left: `Chain::payload` itself, the allocations, the copy of a piece of two blocks, the box of `forward_body`, `Chain::again` for the response too.
+A request without filters gets no dearer.
+"""
