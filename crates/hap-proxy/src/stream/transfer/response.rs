@@ -690,7 +690,23 @@ pub(super) fn receive_response<'r>(
             // The filters are asked again for the room they have made before any more is taken in.
             let asks_again = std::mem::take(&mut made_room) && !closed && !source.is_done();
             reads_on = asks_again;
-            let room = if asks_again { 0 } else { room };
+            // Once a wake, what has been written has made room which is filled first.
+            let tops_up = asks_again
+                && filters
+                    .as_ref()
+                    .is_some_and(|f| f.wake_over(Direction::Response));
+            let room = match (asks_again, tops_up) {
+                (true, false) => 0,
+                // Beside the entry of what is held, to which the data goes.
+                (true, true)
+                    if !filters
+                        .as_ref()
+                        .is_some_and(|f| f.apart(Direction::Response)) =>
+                {
+                    room.saturating_sub(BLOCK_OVERHEAD)
+                }
+                _ => room,
+            };
             // What of the chunk under way C passes on without parsing it, once
             // part of it has gone from one connection of HTTP/1 to the other.
             let unparsed = if progress.head_sent.get()

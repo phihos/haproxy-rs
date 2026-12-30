@@ -774,6 +774,17 @@ impl Chain {
         false
     }
 
+    /// Whether C's stream has used up the writes of its wake: what has arrived is taken in before the
+    /// filters are asked again.
+    pub fn wake_over(&self, direction: Direction) -> bool {
+        self.state.borrow().flows[side(direction)].sends.holds()
+    }
+
+    /// Whether what is held counts an entry of its own already (see [`Chain::held`]).
+    pub fn apart(&self, direction: Direction) -> bool {
+        self.state.borrow().flows[side(direction)].apart
+    }
+
     /// The bytes of the buffer which what is held back takes: those of the body, and what a head which
     /// came with it has left there.
     pub fn held(&self, direction: Direction) -> usize {

@@ -468,7 +468,6 @@ async fn forward_body(
             // Kept over the rounds. Made when needed, as every request would hold its room.
             let space =
                 move || limit.saturating_sub(filtered.map_or(0, |f| f.held(Direction::Request)));
-            let (mut watched, mut left) = (Some(&mut *client), None);
             let mut rounds = 0_u32;
             loop {
                 let mut given = match filtered {
@@ -611,19 +610,30 @@ async fn forward_body(
                 if !again {
                     break;
                 }
+                // Once a wake, what has been written has made room which what has arrived fills.
+                if let Some(filters) = filtered.filter(|f| f.wake_over(Direction::Request))
+                    && message.is_empty()
+                    && !client.complete()
+                {
+                    let entry = match filters.apart(Direction::Request) {
+                        true => 0,
+                        false => BLOCK_OVERHEAD,
+                    };
+                    let held = filters.held(Direction::Request) + entry;
+                    message = Message::new(limit.saturating_sub(held));
+                    take_in(client, &mut message).await;
+                    progress
+                        .received
+                        .set(progress.received.get() + log::payload(&message));
+                }
                 // The filters may move what they hold for long without the client being read, and what
                 // they move for one which has given up is dropped. Short drains are not looked at: the
                 // read which follows them tells.
                 rounds += 1;
                 if rounds.is_multiple_of(UNWATCHED_ROUNDS) {
-                    let left = left.get_or_insert_with(|| {
-                        watched
-                            .take()
-                            .map(|client| Box::pin(client.given_up(&space)))
-                    });
-                    if let Some(left) = left
-                        && poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await
-                    {
+                    // Asked anew each time, as the client is read in between.
+                    let mut left = std::pin::pin!(client.given_up(&space));
+                    if poll_fn(|cx| Poll::Ready(left.as_mut().poll(cx).is_ready())).await {
                         return Err(RequestError::Closed.into());
                     }
                 }
