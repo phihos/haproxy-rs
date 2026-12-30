@@ -475,3 +475,31 @@ fn a_frame_as_large_as_a_buffer_takes_two_reads() {
     assert_eq!(super::read_room(16384, 100), 16284);
     assert_eq!(super::read_room(16384, 16384), 0);
 }
+
+#[test]
+fn the_kept_timer_ends_at_the_deadline_it_is_asked_for() {
+    use std::time::Duration;
+    use tokio::time::{Instant, sleep_until, timeout};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        let start = Instant::now();
+        let sleep = sleep_until(start + super::LONG);
+        tokio::pin!(sleep);
+        // An earlier one, a later one, which it ends before, and a past one.
+        for after in [5, 25, 1] {
+            let at = start + Duration::from_millis(after);
+            let waited = timeout(
+                Duration::from_secs(10),
+                super::expired(sleep.as_mut(), Some(at)),
+            );
+            waited.await.expect("it ends");
+            assert!(Instant::now() >= at);
+        }
+        let never = super::expired(sleep.as_mut(), None);
+        assert!(timeout(Duration::from_millis(5), never).await.is_err());
+    });
+}
