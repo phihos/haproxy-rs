@@ -1,6 +1,6 @@
 //! The base library (`lbaselib.c`). `dofile` and `loadfile` are in the `load` module.
 
-use super::{LibFn, register, set_leaves};
+use super::{LibFn, register, set_leaves, set_make_leaves};
 use crate::error::LuaError;
 use crate::number::is_space;
 use crate::value::{Type, Value};
@@ -361,6 +361,21 @@ fn tostring(lua: &mut Lua) -> Outcome {
     lua.with_string_of(value, give)
 }
 
+/// [`tostring`] of a string or a number without `__tostring`, as a [`MakeLeaf`](crate::vm::MakeLeaf).
+fn tostring_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
+    let value = *args.first()?;
+    if !matches!(value, Value::Str(_) | Value::Int(_) | Value::Float(_))
+        || !lua.metamethod(value, Event::ToString).is_nil()
+    {
+        return None;
+    }
+    if let Value::Str(_) = value {
+        return Some((value, 0));
+    }
+    let text = lua.plain_text(value);
+    lua.intern_at_once(&text).map(|value| (value, 0))
+}
+
 /// What `load` does once it has the whole source.
 fn load_source(
     lua: &mut Lua,
@@ -587,6 +602,7 @@ pub(crate) fn open_base(lua: &mut Lua) {
             ("type", kind_of_at_once),
         ];
         set_leaves(lua, globals, &leaves)?;
+        set_make_leaves(lua, globals, &[("tostring", tostring_at_once)])?;
         let next = lua.get_field(globals, "next")?;
         let step = lua.create_function(Vec::new(), ipairs_step)?;
         for (name, f, upvalue) in [("pairs", pairs as LibFn, next), ("ipairs", ipairs, step)] {

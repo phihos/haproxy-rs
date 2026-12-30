@@ -85,3 +85,49 @@ print(a, b, c)
 local t = {}
 for i = 1, 20000 do t[#t + 1] = tostring(i):rep(20):sub(2, 30) end
 print(#t, t[1], t[20000])
+
+--- strings-made-without-a-frame
+local long = string.rep("aB", 200)
+local args = {"", "a", "Hello World", "\0Z\255", long, 1, -7, 1.5, 0.0, 1e100, true, false, nil, {}}
+local function show(...)
+  local out = {}
+  for i = 1, select('#', ...) do
+    local v = tostring((select(i, ...)))
+    if v:match("^%a+: ") then v = v:match("^%a+") end
+    if #v > 40 then v = #v .. ":" .. v:sub(1, 20) .. ".." .. v:sub(-20) end
+    out[#out + 1] = v
+  end
+  return table.concat(out, " ")
+end
+for i = 1, #args + 1 do
+  local a = args[i]
+  print(i, show(pcall(function() local x = string.upper(a) return x end)))
+  print(i, show(pcall(function() local x = string.lower(a) return x end)))
+  print(i, show(pcall(function() local x = tostring(a) return x end)))
+  for _, n in ipairs({-1, 0, 1, 2, 3, 127, 128, 129, 300, 2.0, "2", 1.5}) do
+    print(n, show(pcall(function() local x = string.rep(a, n) return x end)))
+    print(show(pcall(function() local x = string.rep(a, n, ", ") return x end)),
+      show(pcall(function() local x = string.rep(a, n, 7, "more") return x end)))
+  end
+end
+print(pcall(string.upper), pcall(string.rep, "a"), pcall(string.rep, "a", math.maxinteger))
+print(string.rep("", 5), string.rep("", 5, ""), string.rep("x", 3, nil), string.upper("x", "y"), tostring("x", 2))
+print(select('#', string.upper("a")), select('#', tostring(1)), select('#', string.rep("a", 2)))
+
+--- tostring-of-a-string-or-number-with-a-metamethod
+getmetatable("").__tostring = function(s) return "string " .. s end
+local x = tostring("s")
+print(x, tostring(1), string.upper("s"))
+getmetatable("").__tostring = nil
+debug.setmetatable(1, {__tostring = function() return "a number" end, __name = "N"})
+x = tostring(1)
+print(x, tostring("s"), tostring(2.5))
+debug.setmetatable(1, nil)
+x = tostring(1)
+print(x)
+
+--- strings-made-near-the-memory-limit
+local made = {}
+for i = 1, 2000 do made[#made + 1] = string.upper("some text " .. i) end
+for i = 1, 2000 do made[#made + 1] = string.rep("ab", 40, i % 7 == 0 and "," or "") .. tostring(i * 1.5) end
+print(#made, made[1], made[2000], #made[4000])

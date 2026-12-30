@@ -9,11 +9,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::buffer::{Buffer, room_for_copy};
-use super::{LibFn, register, set_leaves};
+use super::{LibFn, register, set_leaves, set_make_leaves};
 use crate::error::LuaError;
 use crate::value::{StrRef, Type, Value};
 use crate::vm::thread::MAX_STACK;
-use crate::vm::{Action, CallStatus, Event, HostFn, Lua, ProtectedBy};
+use crate::vm::{Action, CallStatus, Event, HostFn, Lua, ProtectedBy, SHORT_RESULT};
 
 type Outcome = Result<Action, LuaError>;
 
@@ -115,15 +115,11 @@ fn sub(lua: &mut Lua) -> Outcome {
     }
 }
 
-/// Up to this length a mapped string is built on the stack: most results exist
-/// already, and then nothing has to be allocated.
-const MAPPED_INLINE: usize = 256;
-
 fn mapped(lua: &mut Lua, map: impl Fn(&[u8], &mut [u8])) -> Outcome {
     let s = lua.check_bytes(1)?;
     room_for_copy(lua, s.len())?;
     lua.work_bytes(s.len());
-    let mut inline = [0; MAPPED_INLINE];
+    let mut inline = [0; SHORT_RESULT];
     let mut heap = Vec::new();
     let out = match inline.get_mut(..s.len()) {
         Some(out) => out,
@@ -134,6 +130,60 @@ fn mapped(lua: &mut Lua, map: impl Fn(&[u8], &mut [u8])) -> Outcome {
     };
     map(&s, out);
     give_bytes(lua, out)
+}
+
+/// The mapped string of a short one, as a [`MakeLeaf`](crate::vm::MakeLeaf).
+fn mapped_at_once(lua: &mut Lua, args: &[Value], map: impl Fn(&mut [u8])) -> Option<(Value, u32)> {
+    let &Value::Str(s) = args.first()? else {
+        return None;
+    };
+    let mut inline = [0; SHORT_RESULT];
+    let s = lua.heap.str(s);
+    let out = inline.get_mut(..s.len())?;
+    out.copy_from_slice(s);
+    map(out);
+    lua.intern_at_once(out).map(|value| (value, 0))
+}
+
+fn lower_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
+    mapped_at_once(lua, args, <[u8]>::make_ascii_lowercase)
+}
+
+fn upper_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
+    mapped_at_once(lua, args, <[u8]>::make_ascii_uppercase)
+}
+
+/// `rep` of something short: what [`rep`] does for it, the rest and the errors are left to it.
+fn rep_at_once(lua: &mut Lua, args: &[Value]) -> Option<(Value, u32)> {
+    let (&Value::Str(s), &Value::Int(n)) = (args.first()?, args.get(1)?) else {
+        return None;
+    };
+    let s = lua.heap.str(s);
+    let sep = match args.get(2) {
+        None | Some(Value::Nil) => &[],
+        Some(&Value::Str(sep)) => lua.heap.str(sep),
+        _ => return None,
+    };
+    let n = usize::try_from(n)
+        .ok()
+        .filter(|&n| n > 0 && n <= SHORT_RESULT)?;
+    let total = s
+        .len()
+        .checked_mul(n)?
+        .checked_add(sep.len().checked_mul(n - 1)?)?;
+    // The full function asks for the room of its buffer even if the string exists.
+    if total > SHORT_RESULT || total == 0 || total > lua.heap.room() {
+        return None;
+    }
+    let mut out = [0; SHORT_RESULT];
+    let unit = s.len() + sep.len();
+    for i in 0..n {
+        out[i * unit..][..s.len()].copy_from_slice(s);
+        if i + 1 < n {
+            out[i * unit + s.len()..][..sep.len()].copy_from_slice(sep);
+        }
+    }
+    lua.intern_at_once(&out[..total]).map(|value| (value, 0))
 }
 
 fn reverse(lua: &mut Lua) -> Outcome {
@@ -329,6 +379,15 @@ pub(crate) fn open(lua: &mut Lua) -> Result<(), LuaError> {
         lua,
         library,
         &[("byte", byte_at_once), ("len", len_at_once)],
+    )?;
+    set_make_leaves(
+        lua,
+        library,
+        &[
+            ("lower", lower_at_once),
+            ("rep", rep_at_once),
+            ("upper", upper_at_once),
+        ],
     )?;
     let part = lua.get_field(library, "sub")?;
     lua.shorten(part, |full| HostFn::Slice(full, sub_at_once));

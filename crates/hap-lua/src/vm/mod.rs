@@ -34,7 +34,17 @@ pub enum HostFn {
     Leaf(fn(&mut Lua) -> Result<Action, LuaError>, Leaf),
     /// The same for a function whose one value is a part of a string it was given.
     Slice(fn(&mut Lua) -> Result<Action, LuaError>, SliceLeaf),
+    /// The same for a function which makes a short string of its arguments.
+    Make(fn(&mut Lua) -> Result<Action, LuaError>, MakeLeaf),
 }
+
+/// A [`Leaf`] which may intern a string of at most [`SHORT_RESULT`] bytes. It does not collect: the call
+/// instruction has just been a safe point, and a result which does not fit under the memory limit is left to the
+/// full function. It gets the first three arguments at most.
+pub type MakeLeaf = fn(&mut Lua, &[Value]) -> Option<(Value, u32)>;
+
+/// What a [`MakeLeaf`] builds on the stack.
+pub const SHORT_RESULT: usize = 256;
 
 /// A [`Leaf`] whose value is these bytes of this string.
 pub type SliceLeaf = fn(&Lua, &[Value]) -> Option<(StrRef, std::ops::Range<usize>)>;
@@ -48,7 +58,9 @@ impl HostFn {
     #[inline]
     pub(crate) fn call(&self, lua: &mut Lua) -> Result<Action, LuaError> {
         match self {
-            HostFn::Plain(f) | HostFn::Leaf(f, _) | HostFn::Slice(f, _) => f(lua),
+            HostFn::Plain(f) | HostFn::Leaf(f, _) | HostFn::Slice(f, _) | HostFn::Make(f, _) => {
+                f(lua)
+            }
             HostFn::Shared(f) => f(lua),
         }
     }

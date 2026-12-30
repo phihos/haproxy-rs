@@ -2357,3 +2357,418 @@ false	true	true	false	bad argument #2 to 'string.sub' (number has no integer rep
 true		9223372036854775807	h llo world
 h 	nil	nil
 20000	1111111111111111111	00002000020000200002000020000
+--- strings-made-without-a-frame
+1	true 
+1	true 
+1	true 
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true 
+true 	true 
+2	true 
+true , 	true 7
+3	true 
+true , , 	true 77
+127	true 
+true 252:, , , , , , , , , , .., , , , , , , , , , 	true 126:77777777777777777777..77777777777777777777
+128	true 
+true 254:, , , , , , , , , , .., , , , , , , , , , 	true 127:77777777777777777777..77777777777777777777
+129	true 
+true 256:, , , , , , , , , , .., , , , , , , , , , 	true 128:77777777777777777777..77777777777777777777
+300	true 
+true 598:, , , , , , , , , , .., , , , , , , , , , 	true 299:77777777777777777777..77777777777777777777
+2.0	true 
+true , 	true 7
+2	true 
+true , 	true 7
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+2	true A
+2	true a
+2	true a
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true a
+true a	true a
+2	true aa
+true a, a	true a7a
+3	true aaa
+true a, a, a	true a7a7a
+127	true 127:aaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaa
+true 379:a, a, a, a, a, a, a,.. a, a, a, a, a, a, a	true 253:a7a7a7a7a7a7a7a7a7a7..7a7a7a7a7a7a7a7a7a7a
+128	true 128:aaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaa
+true 382:a, a, a, a, a, a, a,.. a, a, a, a, a, a, a	true 255:a7a7a7a7a7a7a7a7a7a7..7a7a7a7a7a7a7a7a7a7a
+129	true 129:aaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaa
+true 385:a, a, a, a, a, a, a,.. a, a, a, a, a, a, a	true 257:a7a7a7a7a7a7a7a7a7a7..7a7a7a7a7a7a7a7a7a7a
+300	true 300:aaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaa
+true 898:a, a, a, a, a, a, a,.. a, a, a, a, a, a, a	true 599:a7a7a7a7a7a7a7a7a7a7..7a7a7a7a7a7a7a7a7a7a
+2.0	true aa
+true a, a	true a7a
+2	true aa
+true a, a	true a7a
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+3	true HELLO WORLD
+3	true hello world
+3	true Hello World
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true Hello World
+true Hello World	true Hello World
+2	true Hello WorldHello World
+true Hello World, Hello World	true Hello World7Hello World
+3	true Hello WorldHello WorldHello World
+true Hello World, Hello World, Hello World	true Hello World7Hello World7Hello World
+127	true 1397:Hello WorldHello Wor..llo WorldHello World
+true 1649:Hello World, Hello W..o World, Hello World	true 1523:Hello World7Hello Wo..lo World7Hello World
+128	true 1408:Hello WorldHello Wor..llo WorldHello World
+true 1662:Hello World, Hello W..o World, Hello World	true 1535:Hello World7Hello Wo..lo World7Hello World
+129	true 1419:Hello WorldHello Wor..llo WorldHello World
+true 1675:Hello World, Hello W..o World, Hello World	true 1547:Hello World7Hello Wo..lo World7Hello World
+300	true 3300:Hello WorldHello Wor..llo WorldHello World
+true 3898:Hello World, Hello W..o World, Hello World	true 3599:Hello World7Hello Wo..lo World7Hello World
+2.0	true Hello WorldHello World
+true Hello World, Hello World	true Hello World7Hello World
+2	true Hello WorldHello World
+true Hello World, Hello World	true Hello World7Hello World
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+4	true  Zÿ
+4	true  zÿ
+4	true  Zÿ
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true  Zÿ
+true  Zÿ	true  Zÿ
+2	true  Zÿ Zÿ
+true  Zÿ,  Zÿ	true  Zÿ7 Zÿ
+3	true  Zÿ Zÿ Zÿ
+true  Zÿ,  Zÿ,  Zÿ	true  Zÿ7 Zÿ7 Zÿ
+127	true 381: Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ Z..Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ
+true 633: Zÿ,  Zÿ,  Zÿ,  Zÿ, ..,  Zÿ,  Zÿ,  Zÿ,  Zÿ	true 507: Zÿ7 Zÿ7 Zÿ7 Zÿ7 Zÿ7..7 Zÿ7 Zÿ7 Zÿ7 Zÿ7 Zÿ
+128	true 384: Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ Z..Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ
+true 638: Zÿ,  Zÿ,  Zÿ,  Zÿ, ..,  Zÿ,  Zÿ,  Zÿ,  Zÿ	true 511: Zÿ7 Zÿ7 Zÿ7 Zÿ7 Zÿ7..7 Zÿ7 Zÿ7 Zÿ7 Zÿ7 Zÿ
+129	true 387: Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ Z..Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ
+true 643: Zÿ,  Zÿ,  Zÿ,  Zÿ, ..,  Zÿ,  Zÿ,  Zÿ,  Zÿ	true 515: Zÿ7 Zÿ7 Zÿ7 Zÿ7 Zÿ7..7 Zÿ7 Zÿ7 Zÿ7 Zÿ7 Zÿ
+300	true 900: Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ Z..Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ Zÿ
+true 1498: Zÿ,  Zÿ,  Zÿ,  Zÿ, ..,  Zÿ,  Zÿ,  Zÿ,  Zÿ	true 1199: Zÿ7 Zÿ7 Zÿ7 Zÿ7 Zÿ7..7 Zÿ7 Zÿ7 Zÿ7 Zÿ7 Zÿ
+2.0	true  Zÿ Zÿ
+true  Zÿ,  Zÿ	true  Zÿ7 Zÿ
+2	true  Zÿ Zÿ
+true  Zÿ,  Zÿ	true  Zÿ7 Zÿ
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+5	true 400:ABABABABABABABABABAB..ABABABABABABABABABAB
+5	true 400:abababababababababab..abababababababababab
+5	true 400:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true 400:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 400:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 400:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+2	true 800:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 802:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 801:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+3	true 1200:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 1204:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 1202:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+127	true 50800:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 51052:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 50926:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+128	true 51200:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 51454:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 51327:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+129	true 51600:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 51856:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 51728:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+300	true 120000:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 120598:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 120299:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+2.0	true 800:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 802:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 801:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+2	true 800:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+true 802:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB	true 801:aBaBaBaBaBaBaBaBaBaB..aBaBaBaBaBaBaBaBaBaB
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+6	true 1
+6	true 1
+6	true 1
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true 1
+true 1	true 1
+2	true 11
+true 1, 1	true 171
+3	true 111
+true 1, 1, 1	true 17171
+127	true 127:11111111111111111111..11111111111111111111
+true 379:1, 1, 1, 1, 1, 1, 1,.. 1, 1, 1, 1, 1, 1, 1	true 253:17171717171717171717..71717171717171717171
+128	true 128:11111111111111111111..11111111111111111111
+true 382:1, 1, 1, 1, 1, 1, 1,.. 1, 1, 1, 1, 1, 1, 1	true 255:17171717171717171717..71717171717171717171
+129	true 129:11111111111111111111..11111111111111111111
+true 385:1, 1, 1, 1, 1, 1, 1,.. 1, 1, 1, 1, 1, 1, 1	true 257:17171717171717171717..71717171717171717171
+300	true 300:11111111111111111111..11111111111111111111
+true 898:1, 1, 1, 1, 1, 1, 1,.. 1, 1, 1, 1, 1, 1, 1	true 599:17171717171717171717..71717171717171717171
+2.0	true 11
+true 1, 1	true 171
+2	true 11
+true 1, 1	true 171
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+7	true -7
+7	true -7
+7	true -7
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true -7
+true -7	true -7
+2	true -7-7
+true -7, -7	true -77-7
+3	true -7-7-7
+true -7, -7, -7	true -77-77-7
+127	true 254:-7-7-7-7-7-7-7-7-7-7..-7-7-7-7-7-7-7-7-7-7
+true 506:-7, -7, -7, -7, -7, .., -7, -7, -7, -7, -7	true 380:-77-77-77-77-77-77-7..-77-77-77-77-77-77-7
+128	true 256:-7-7-7-7-7-7-7-7-7-7..-7-7-7-7-7-7-7-7-7-7
+true 510:-7, -7, -7, -7, -7, .., -7, -7, -7, -7, -7	true 383:-77-77-77-77-77-77-7..-77-77-77-77-77-77-7
+129	true 258:-7-7-7-7-7-7-7-7-7-7..-7-7-7-7-7-7-7-7-7-7
+true 514:-7, -7, -7, -7, -7, .., -7, -7, -7, -7, -7	true 386:-77-77-77-77-77-77-7..-77-77-77-77-77-77-7
+300	true 600:-7-7-7-7-7-7-7-7-7-7..-7-7-7-7-7-7-7-7-7-7
+true 1198:-7, -7, -7, -7, -7, .., -7, -7, -7, -7, -7	true 899:-77-77-77-77-77-77-7..-77-77-77-77-77-77-7
+2.0	true -7-7
+true -7, -7	true -77-7
+2	true -7-7
+true -7, -7	true -77-7
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+8	true 1.5
+8	true 1.5
+8	true 1.5
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true 1.5
+true 1.5	true 1.5
+2	true 1.51.5
+true 1.5, 1.5	true 1.571.5
+3	true 1.51.51.5
+true 1.5, 1.5, 1.5	true 1.571.571.5
+127	true 381:1.51.51.51.51.51.51....51.51.51.51.51.51.5
+true 633:1.5, 1.5, 1.5, 1.5, .., 1.5, 1.5, 1.5, 1.5	true 507:1.571.571.571.571.57..71.571.571.571.571.5
+128	true 384:1.51.51.51.51.51.51....51.51.51.51.51.51.5
+true 638:1.5, 1.5, 1.5, 1.5, .., 1.5, 1.5, 1.5, 1.5	true 511:1.571.571.571.571.57..71.571.571.571.571.5
+129	true 387:1.51.51.51.51.51.51....51.51.51.51.51.51.5
+true 643:1.5, 1.5, 1.5, 1.5, .., 1.5, 1.5, 1.5, 1.5	true 515:1.571.571.571.571.57..71.571.571.571.571.5
+300	true 900:1.51.51.51.51.51.51....51.51.51.51.51.51.5
+true 1498:1.5, 1.5, 1.5, 1.5, .., 1.5, 1.5, 1.5, 1.5	true 1199:1.571.571.571.571.57..71.571.571.571.571.5
+2.0	true 1.51.5
+true 1.5, 1.5	true 1.571.5
+2	true 1.51.5
+true 1.5, 1.5	true 1.571.5
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+9	true 0.0
+9	true 0.0
+9	true 0.0
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true 0.0
+true 0.0	true 0.0
+2	true 0.00.0
+true 0.0, 0.0	true 0.070.0
+3	true 0.00.00.0
+true 0.0, 0.0, 0.0	true 0.070.070.0
+127	true 381:0.00.00.00.00.00.00....00.00.00.00.00.00.0
+true 633:0.0, 0.0, 0.0, 0.0, .., 0.0, 0.0, 0.0, 0.0	true 507:0.070.070.070.070.07..70.070.070.070.070.0
+128	true 384:0.00.00.00.00.00.00....00.00.00.00.00.00.0
+true 638:0.0, 0.0, 0.0, 0.0, .., 0.0, 0.0, 0.0, 0.0	true 511:0.070.070.070.070.07..70.070.070.070.070.0
+129	true 387:0.00.00.00.00.00.00....00.00.00.00.00.00.0
+true 643:0.0, 0.0, 0.0, 0.0, .., 0.0, 0.0, 0.0, 0.0	true 515:0.070.070.070.070.07..70.070.070.070.070.0
+300	true 900:0.00.00.00.00.00.00....00.00.00.00.00.00.0
+true 1498:0.0, 0.0, 0.0, 0.0, .., 0.0, 0.0, 0.0, 0.0	true 1199:0.070.070.070.070.07..70.070.070.070.070.0
+2.0	true 0.00.0
+true 0.0, 0.0	true 0.070.0
+2	true 0.00.0
+true 0.0, 0.0	true 0.070.0
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+10	true 1E+100
+10	true 1e+100
+10	true 1e+100
+-1	true 
+true 	true 
+0	true 
+true 	true 
+1	true 1e+100
+true 1e+100	true 1e+100
+2	true 1e+1001e+100
+true 1e+100, 1e+100	true 1e+10071e+100
+3	true 1e+1001e+1001e+100
+true 1e+100, 1e+100, 1e+100	true 1e+10071e+10071e+100
+127	true 762:1e+1001e+1001e+1001e..001e+1001e+1001e+100
+true 1014:1e+100, 1e+100, 1e+1..+100, 1e+100, 1e+100	true 888:1e+10071e+10071e+100..1e+10071e+10071e+100
+128	true 768:1e+1001e+1001e+1001e..001e+1001e+1001e+100
+true 1022:1e+100, 1e+100, 1e+1..+100, 1e+100, 1e+100	true 895:1e+10071e+10071e+100..1e+10071e+10071e+100
+129	true 774:1e+1001e+1001e+1001e..001e+1001e+1001e+100
+true 1030:1e+100, 1e+100, 1e+1..+100, 1e+100, 1e+100	true 902:1e+10071e+10071e+100..1e+10071e+10071e+100
+300	true 1800:1e+1001e+1001e+1001e..001e+1001e+1001e+100
+true 2398:1e+100, 1e+100, 1e+1..+100, 1e+100, 1e+100	true 2099:1e+10071e+10071e+100..1e+10071e+10071e+100
+2.0	true 1e+1001e+100
+true 1e+100, 1e+100	true 1e+10071e+100
+2	true 1e+1001e+100
+true 1e+100, 1e+100	true 1e+10071e+100
+1.5	false 72:case:19: bad argumen..eger representation)
+false 72:case:20: bad argumen..eger representation)	false 72:case:21: bad argumen..eger representation)
+11	false 66:case:15: bad argumen..pected, got boolean)
+11	false 66:case:16: bad argumen..pected, got boolean)
+11	true true
+-1	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+0	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+1	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+2	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+3	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+127	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+128	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+129	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+300	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+2.0	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+2	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+1.5	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+12	false 66:case:15: bad argumen..pected, got boolean)
+12	false 66:case:16: bad argumen..pected, got boolean)
+12	true false
+-1	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+0	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+1	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+2	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+3	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+127	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+128	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+129	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+300	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+2.0	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+2	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+1.5	false 64:case:19: bad argumen..pected, got boolean)
+false 64:case:20: bad argumen..pected, got boolean)	false 64:case:21: bad argumen..pected, got boolean)
+13	false 62:case:15: bad argumen..g expected, got nil)
+13	false 62:case:16: bad argumen..g expected, got nil)
+13	true nil
+-1	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+0	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+1	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+2	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+3	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+127	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+128	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+129	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+300	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+2.0	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+2	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+1.5	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+14	false 64:case:15: bad argumen..expected, got table)
+14	false 64:case:16: bad argumen..expected, got table)
+14	true table
+-1	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+0	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+1	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+2	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+3	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+127	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+128	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+129	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+300	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+2.0	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+2	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+1.5	false 62:case:19: bad argumen..expected, got table)
+false 62:case:20: bad argumen..expected, got table)	false 62:case:21: bad argumen..expected, got table)
+15	false 62:case:15: bad argumen..g expected, got nil)
+15	false 62:case:16: bad argumen..g expected, got nil)
+15	true nil
+-1	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+0	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+1	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+2	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+3	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+127	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+128	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+129	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+300	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+2.0	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+2	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+1.5	false 60:case:19: bad argumen..g expected, got nil)
+false 60:case:20: bad argumen..g expected, got nil)	false 60:case:21: bad argumen..g expected, got nil)
+false	false	false	resulting string too large
+		xxx	X	x
+1	1	1
+--- tostring-of-a-string-or-number-with-a-metamethod
+string string s	string 1	string S
+a number	s	a number
+1
+--- strings-made-near-the-memory-limit
+4000	SOME TEXT 1	SOME TEXT 2000	86

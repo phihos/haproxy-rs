@@ -21,7 +21,7 @@ pub(crate) use coroutine::open_coroutine;
 use crate::error::LuaError;
 use crate::system::SysError;
 use crate::value::{TableRef, Value};
-use crate::vm::{Action, HostFn, Leaf, Lua};
+use crate::vm::{Action, HostFn, Leaf, Lua, MakeLeaf};
 
 /// The libraries that are opened one by one (`tune.lua.openlibs`); base and coroutine are always there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -120,6 +120,19 @@ pub(crate) fn set_leaves(
     for &(name, leaf) in leaves {
         let function = lua.get_field(library, name)?;
         lua.shorten(function, |full| HostFn::Leaf(full, leaf));
+    }
+    Ok(())
+}
+
+/// The same for the functions which make a short string (see [`MakeLeaf`]).
+pub(crate) fn set_make_leaves(
+    lua: &mut Lua,
+    library: TableRef,
+    leaves: &[(&str, MakeLeaf)],
+) -> Result<(), LuaError> {
+    for &(name, leaf) in leaves {
+        let function = lua.get_field(library, name)?;
+        lua.shorten(function, |full| HostFn::Make(full, leaf));
     }
     Ok(())
 }

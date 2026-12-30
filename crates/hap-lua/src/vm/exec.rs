@@ -101,6 +101,11 @@ impl Lua {
         table.is_some_and(|table| table.replace_str(key, value))
     }
 
+    /// The string of `bytes`, if it can be had without collecting.
+    pub(crate) fn intern_at_once(&mut self, bytes: &[u8]) -> Option<Value> {
+        self.heap.intern(bytes).ok().map(Value::Str)
+    }
+
     pub(crate) fn upvalue_value(&self, cell: UpvalRef) -> Value {
         match self.heap.upvalues.get(cell.index()) {
             Some(&Upvalue::Closed(v)) => v,
@@ -430,14 +435,15 @@ impl Lua {
         };
         let short = match self.function(f) {
             Some(Function::Host {
-                f: f @ (HostFn::Leaf(..) | HostFn::Slice(..)),
+                f: f @ (HostFn::Leaf(..) | HostFn::Slice(..) | HostFn::Make(..)),
                 ..
             }) => f,
             _ => return false,
         };
-        let (leaf, slice) = match *short {
-            HostFn::Leaf(_, leaf) => (Some(leaf), None),
-            HostFn::Slice(_, slice) => (None, Some(slice)),
+        let (leaf, slice, make) = match *short {
+            HostFn::Leaf(_, leaf) => (Some(leaf), None, None),
+            HostFn::Slice(_, slice) => (None, Some(slice), None),
+            HostFn::Make(_, make) => (None, None, Some(make)),
             _ => return false,
         };
         let Then::Results { wanted } = then else {
@@ -453,17 +459,24 @@ impl Lua {
             return false;
         }
         let args = &self.thread.stack[func + 1..top];
-        let result = match (leaf, slice) {
-            (Some(leaf), _) => leaf(self, args),
-            (None, Some(slice)) => match slice(self, args) {
+        let result = if let Some(leaf) = leaf {
+            leaf(self, args)
+        } else if let Some(slice) = slice {
+            match slice(self, args) {
                 Some((of, part)) => {
                     // As `Lua::work_bytes` of the part.
                     let work = u32::try_from(part.len() / 128).unwrap_or(u32::MAX);
                     self.part_of(of, part).map(|value| (value, work))
                 }
                 None => None,
-            },
-            _ => None,
+            }
+        } else if let Some(make) = make {
+            let mut first = [Value::Nil; 3];
+            let n = args.len().min(first.len());
+            first[..n].copy_from_slice(&args[..n]);
+            make(self, &first[..n])
+        } else {
+            None
         };
         let Some((value, work)) = result else {
             return false;
