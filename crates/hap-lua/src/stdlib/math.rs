@@ -4,11 +4,12 @@
 use std::f64::consts::PI;
 
 use super::task::{self, Request, Task};
-use super::{LibFn, register};
+use super::{LibFn, register, set_leaves};
 use crate::error::LuaError;
 use crate::number::float_to_int;
 use crate::value::{Type, Value};
-use crate::vm::{Action, Lua};
+use crate::vm::ops::number_order;
+use crate::vm::{Action, Leaf, Lua};
 
 type Outcome = Result<Action, LuaError>;
 
@@ -100,6 +101,105 @@ fn floor(lua: &mut Lua) -> Outcome {
     rounded(lua, f64::floor)
 }
 
+/// A number argument which needs no conversion from a string.
+fn number(args: &[Value], index: usize) -> Option<f64> {
+    match *args.get(index)? {
+        Value::Int(i) => Some(i as f64),
+        Value::Float(f) => Some(f),
+        _ => None,
+    }
+}
+
+fn at_once(value: Value) -> Option<(Value, u32)> {
+    Some((value, 0))
+}
+
+fn rounded_at_once(args: &[Value], round: fn(f64) -> f64) -> Option<(Value, u32)> {
+    match *args.first()? {
+        v @ Value::Int(_) => at_once(v),
+        Value::Float(x) => at_once(integer_or_float(round(x))),
+        _ => None,
+    }
+}
+
+macro_rules! unary_at_once {
+    ($($name:ident => $of:path),*) => {
+        $(fn $name(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+            at_once(Value::Float($of(number(args, 0)?)))
+        })*
+    };
+}
+
+unary_at_once!(
+    sin_at_once => f64::sin,
+    cos_at_once => f64::cos,
+    tan_at_once => f64::tan,
+    sqrt_at_once => f64::sqrt,
+    exp_at_once => f64::exp
+);
+
+fn floor_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    rounded_at_once(args, f64::floor)
+}
+
+fn ceil_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    rounded_at_once(args, f64::ceil)
+}
+
+fn abs_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    match *args.first()? {
+        Value::Int(n) => at_once(Value::Int(n.wrapping_abs())),
+        Value::Float(x) => at_once(Value::Float(x.abs())),
+        _ => None,
+    }
+}
+
+fn fmod_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    if let (Some(&Value::Int(n)), Some(&Value::Int(d))) = (args.first(), args.get(1)) {
+        return match d {
+            0 => None,
+            -1 => at_once(Value::Int(0)),
+            _ => at_once(Value::Int(n % d)),
+        };
+    }
+    at_once(Value::Float(number(args, 0)? % number(args, 1)?))
+}
+
+fn kind_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    match *args.first()? {
+        Value::Int(_) => at_once(lua.existing_string(b"integer")?),
+        Value::Float(_) => at_once(lua.existing_string(b"float")?),
+        _ => at_once(Value::Nil),
+    }
+}
+
+/// [`Extreme`] over numbers, which calls nothing: a step of it for each argument.
+fn extreme_at_once(args: &[Value], greatest: bool) -> Option<(Value, u32)> {
+    let mut best = *args.first()?;
+    if !matches!(best, Value::Int(_) | Value::Float(_)) {
+        return None;
+    }
+    for &other in &args[1..] {
+        let better = if greatest {
+            number_order(best, other, false)?
+        } else {
+            number_order(other, best, false)?
+        };
+        if better {
+            best = other;
+        }
+    }
+    Some((best, u32::try_from(args.len()).unwrap_or(u32::MAX)))
+}
+
+fn min_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    extreme_at_once(args, false)
+}
+
+fn max_at_once(_: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    extreme_at_once(args, true)
+}
+
 fn ceil(lua: &mut Lua) -> Outcome {
     rounded(lua, f64::ceil)
 }
@@ -112,8 +212,9 @@ fn fmod(lua: &mut Lua) -> Outcome {
             _ => give(lua, Value::Int(n % d)),
         };
     }
-    let x = lua.check_number(1)?;
+    // Both checks are arguments of one call in C, which checks the second first.
     let y = lua.check_number(2)?;
+    let x = lua.check_number(1)?;
     float(lua, x % y)
 }
 
@@ -389,6 +490,21 @@ pub(crate) fn open(lua: &mut Lua) -> Result<(), LuaError> {
         ("log10", log10),
     ];
     let library = register(lua, "math", &functions)?;
+    let leaves: [(&str, Leaf); 12] = [
+        ("abs", abs_at_once),
+        ("ceil", ceil_at_once),
+        ("cos", cos_at_once),
+        ("exp", exp_at_once),
+        ("floor", floor_at_once),
+        ("fmod", fmod_at_once),
+        ("max", max_at_once),
+        ("min", min_at_once),
+        ("sin", sin_at_once),
+        ("sqrt", sqrt_at_once),
+        ("tan", tan_at_once),
+        ("type", kind_at_once),
+    ];
+    set_leaves(lua, library, &leaves)?;
     lua.set_field(library, "pi", Value::Float(PI))?;
     lua.set_field(library, "huge", Value::Float(f64::INFINITY))?;
     lua.set_field(library, "maxinteger", Value::Int(i64::MAX))?;

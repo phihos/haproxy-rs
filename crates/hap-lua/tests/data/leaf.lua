@@ -1,0 +1,72 @@
+--- math-functions-over-every-kind-of-argument
+local t = {}
+local args = {0, 1, -1, 7, -7, math.maxinteger, math.mininteger, 0.0, -0.0, 1.5, -1.5, 3.0, 1e300, -1e300,
+  1/0, -1/0, 0/0, 2^63, "3", "3.5", "x", "", true, false, {}, print, nil}
+local names = {"abs", "ceil", "cos", "exp", "floor", "sin", "sqrt", "tan", "type"}
+local function show(...)
+  local out = {}
+  for i = 1, select('#', ...) do
+    local v = select(i, ...)
+    v = tostring(v)
+    if v:match("^-?nan") then v = "nan" end
+    if v:match("^%a+: ") then v = v:match("^%a+") end
+    out[#out + 1] = v
+  end
+  return table.concat(out, " ")
+end
+for _, n in ipairs(names) do
+  local f = math[n]
+  for i = 1, #args + 1 do
+    local a = args[i]
+    print(n, i, show(pcall(function() local x = f(a) return x, math.type(x) end)))
+  end
+  print(n, show(pcall(function() return f() end)))
+end
+for _, n in ipairs({"fmod", "max", "min"}) do
+  local f = math[n]
+  for i = 1, #args do
+    for j = 1, #args do
+      local a, b = args[i], args[j]
+      print(n, i, j, show(pcall(function() local x = f(a, b) return x, math.type(x) end)))
+    end
+  end
+  print(n, show(pcall(function() return f() end)), show(pcall(function() return f(4) end)))
+  print(n, show(pcall(function() return f(3, 9, 1.5, -2, 9.0, -2.0) end)))
+end
+
+--- what-a-call-leaves-in-the-registers
+local function count(...) return select('#', ...), ... end
+local a, b, c = math.floor(1.5)
+print(a, b, c)
+local d, e = math.abs(-1), math.abs(-2)
+print(d, e, count(math.ceil(1.5)))
+print(count(math.floor(2.5), math.floor(3.5)))
+local x, y, z = string.len("abc"), rawlen({1, 2}), type(nil)
+print(x, y, z, count(type(1), type("s"), type({}), type(print), type(true), type(nil)))
+local t = {math.max(1, 2), math.min(1, 2)}
+print(#t, t[1], t[2])
+print(rawequal(t, t), rawequal(1, 1.0), rawequal("a", "a"), rawget(t, 1), rawget(t, "no"), rawget(t, nil))
+print(pcall(rawequal, 1), pcall(rawget, 1, 2), pcall(rawget, t), pcall(rawlen, 1))
+print(select('#'), select('#', nil, nil), select('#x', 1), select(2, 'a', 'b', 'c'))
+print(pcall(type))
+
+--- strings-by-byte-and-length
+local s = "h\0llo"
+for i = -8, 8 do print(i, s:byte(i)) end
+print(s:byte(), s:byte(nil), s:byte(2, 4), s:byte(2, nil), ("x"):len(), string.len(""), string.len(12.5))
+print(("").byte(""), pcall(string.byte), pcall(string.byte, s, "2"), pcall(string.byte, s, 1.5))
+print(pcall(string.len), pcall(string.len, {}))
+
+--- errors-of-short-functions-name-them
+print(pcall(function() local x = math.floor("x") end))
+print(pcall(function() local x = math.fmod(1, 0) end))
+print(pcall(function() local m = math local x = m.max(1, "a") end))
+print(pcall(function() local s = "abc" local x = s:len() local y = s:byte({}) end))
+
+--- hooks-see-short-functions
+local seen = {}
+debug.sethook(function(e) seen[#seen + 1] = e .. " " .. tostring(debug.getinfo(2, "n").name) end, "cr")
+local x = math.floor(1.5)
+x = type(x)
+debug.sethook()
+print(table.concat(seen, ", "))

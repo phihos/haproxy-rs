@@ -30,13 +30,20 @@ pub enum HostFn {
     /// holders to keep.
     Plain(fn(&mut Lua) -> Result<Action, LuaError>),
     Shared(Arc<SharedFn>),
+    /// A function of a library which mostly only computes: the second one is tried first, see [`Leaf`].
+    Leaf(fn(&mut Lua) -> Result<Action, LuaError>, Leaf),
 }
+
+/// What a function of a library which returns at once makes of its arguments, if that is one value got without
+/// allocating, failing or calling anything, and the work it has to be charged ([`Lua::work`]). No frame is made
+/// for it then; `None` calls the function as usual, which says what is wrong or does the rest.
+pub type Leaf = fn(&Lua, &[Value]) -> Option<(Value, u32)>;
 
 impl HostFn {
     #[inline]
     pub(crate) fn call(&self, lua: &mut Lua) -> Result<Action, LuaError> {
         match self {
-            HostFn::Plain(f) => f(lua),
+            HostFn::Plain(f) | HostFn::Leaf(f, _) => f(lua),
             HostFn::Shared(f) => f(lua),
         }
     }
@@ -654,6 +661,22 @@ impl Lua {
         f: fn(&mut Lua) -> Result<Action, LuaError>,
     ) -> Result<Value, LuaError> {
         self.host_function(Vec::new(), HostFn::Plain(f))
+    }
+
+    /// The string value of `bytes`, if there is one already.
+    pub(crate) fn existing_string(&self, bytes: &[u8]) -> Option<Value> {
+        self.heap.existing(bytes).map(Value::Str)
+    }
+
+    /// Gives a function of a library its short way.
+    pub(crate) fn set_leaf(&mut self, function: Value, leaf: Leaf) {
+        if let Value::Function(f) = function
+            && let Some(Some(Function::Host { f, .. })) =
+                self.heap.functions.slots.get_mut(f.index())
+            && let HostFn::Plain(full) = *f
+        {
+            *f = HostFn::Leaf(full, leaf);
+        }
     }
 
     fn host_function(&mut self, upvalues: Vec<Value>, f: HostFn) -> Result<Value, LuaError> {

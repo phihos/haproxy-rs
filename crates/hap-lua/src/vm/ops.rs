@@ -159,7 +159,7 @@ fn float_less(f: f64, i: i64, or_equal: bool) -> bool {
 }
 
 /// `a < b` or `a <= b` on two numbers.
-fn number_order(a: Value, b: Value, or_equal: bool) -> Option<bool> {
+pub(crate) fn number_order(a: Value, b: Value, or_equal: bool) -> Option<bool> {
     Some(match (a, b) {
         (Value::Int(x), Value::Int(y)) => {
             if or_equal {

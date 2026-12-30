@@ -8,7 +8,7 @@ mod pattern;
 use std::sync::Arc;
 
 use super::buffer::{Buffer, room_for_copy};
-use super::{LibFn, register};
+use super::{LibFn, register, set_leaves};
 use crate::error::LuaError;
 use crate::value::{Type, Value};
 use crate::vm::thread::MAX_STACK;
@@ -57,6 +57,28 @@ fn end_position(lua: &mut Lua, index: usize, default: i64, len: usize) -> Result
 fn str_len(lua: &mut Lua) -> Outcome {
     let s = lua.check_bytes(1)?;
     give(lua, Value::Int(s.len() as i64))
+}
+
+fn len_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    let bytes = lua.bytes(*args.first()?)?;
+    Some((Value::Int(bytes.len() as i64), 0))
+}
+
+/// `s:byte()` and `s:byte(i)`, when `i` is inside the string.
+fn byte_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    let s = lua.bytes(*args.first()?)?;
+    let first = match args {
+        [_] | [_, Value::Nil] => 1,
+        &[_, Value::Int(i)] => i,
+        _ => return None,
+    };
+    let at = start_position(first, s.len());
+    // The end is the position asked for, clipped as `end_position` clips it.
+    let from_end = first < 0 && first >= -(s.len() as i64);
+    if !(from_end || first > 0 && first <= s.len() as i64) {
+        return None;
+    }
+    Some((Value::Int(i64::from(*s.get(at - 1)?)), 0))
 }
 
 fn sub(lua: &mut Lua) -> Outcome {
@@ -264,6 +286,11 @@ const FUNCTIONS: &[(&str, LibFn)] = &[
 
 pub(crate) fn open(lua: &mut Lua) -> Result<(), LuaError> {
     let library = register(lua, "string", FUNCTIONS)?;
+    set_leaves(
+        lua,
+        library,
+        &[("byte", byte_at_once), ("len", len_at_once)],
+    )?;
     let metatable = lua.create_table(0, METAMETHODS.len() + 1)?;
     for &(name, f) in METAMETHODS {
         let function = lua.create_function(Vec::new(), f)?;

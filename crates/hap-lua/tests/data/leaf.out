@@ -1,0 +1,2325 @@
+--- math-functions-over-every-kind-of-argument
+abs	1	true 0 integer
+abs	2	true 1 integer
+abs	3	true 1 integer
+abs	4	true 7 integer
+abs	5	true 7 integer
+abs	6	true 9223372036854775807 integer
+abs	7	true -9223372036854775808 integer
+abs	8	true 0.0 float
+abs	9	true 0.0 float
+abs	10	true 1.5 float
+abs	11	true 1.5 float
+abs	12	true 3.0 float
+abs	13	true 1e+300 float
+abs	14	true 1e+300 float
+abs	15	true inf float
+abs	16	true inf float
+abs	17	true nan float
+abs	18	true 9.2233720368548e+18 float
+abs	19	true 3.0 float
+abs	20	true 3.5 float
+abs	21	false case:20: bad argument #1 to 'f' (number expected, got string)
+abs	22	false case:20: bad argument #1 to 'f' (number expected, got string)
+abs	23	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+abs	24	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+abs	25	false case:20: bad argument #1 to 'f' (number expected, got table)
+abs	26	false case:20: bad argument #1 to 'f' (number expected, got function)
+abs	27	false case:20: bad argument #1 to 'f' (number expected, got nil)
+abs	false case:22: bad argument #1 to 'f' (number expected, got no value)
+ceil	1	true 0 integer
+ceil	2	true 1 integer
+ceil	3	true -1 integer
+ceil	4	true 7 integer
+ceil	5	true -7 integer
+ceil	6	true 9223372036854775807 integer
+ceil	7	true -9223372036854775808 integer
+ceil	8	true 0 integer
+ceil	9	true 0 integer
+ceil	10	true 2 integer
+ceil	11	true -1 integer
+ceil	12	true 3 integer
+ceil	13	true 1e+300 float
+ceil	14	true -1e+300 float
+ceil	15	true inf float
+ceil	16	true -inf float
+ceil	17	true nan float
+ceil	18	true 9.2233720368548e+18 float
+ceil	19	true 3 integer
+ceil	20	true 4 integer
+ceil	21	false case:20: bad argument #1 to 'f' (number expected, got string)
+ceil	22	false case:20: bad argument #1 to 'f' (number expected, got string)
+ceil	23	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+ceil	24	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+ceil	25	false case:20: bad argument #1 to 'f' (number expected, got table)
+ceil	26	false case:20: bad argument #1 to 'f' (number expected, got function)
+ceil	27	false case:20: bad argument #1 to 'f' (number expected, got nil)
+ceil	false case:22: bad argument #1 to 'f' (number expected, got no value)
+cos	1	true 1.0 float
+cos	2	true 0.54030230586814 float
+cos	3	true 0.54030230586814 float
+cos	4	true 0.7539022543433 float
+cos	5	true 0.7539022543433 float
+cos	6	true 0.0118000765128 float
+cos	7	true 0.0118000765128 float
+cos	8	true 1.0 float
+cos	9	true 1.0 float
+cos	10	true 0.070737201667703 float
+cos	11	true 0.070737201667703 float
+cos	12	true -0.98999249660045 float
+cos	13	true -0.57538611195755 float
+cos	14	true -0.57538611195755 float
+cos	15	true nan float
+cos	16	true nan float
+cos	17	true nan float
+cos	18	true 0.0118000765128 float
+cos	19	true -0.98999249660045 float
+cos	20	true -0.9364566872908 float
+cos	21	false case:20: bad argument #1 to 'f' (number expected, got string)
+cos	22	false case:20: bad argument #1 to 'f' (number expected, got string)
+cos	23	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+cos	24	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+cos	25	false case:20: bad argument #1 to 'f' (number expected, got table)
+cos	26	false case:20: bad argument #1 to 'f' (number expected, got function)
+cos	27	false case:20: bad argument #1 to 'f' (number expected, got nil)
+cos	false case:22: bad argument #1 to 'f' (number expected, got no value)
+exp	1	true 1.0 float
+exp	2	true 2.718281828459 float
+exp	3	true 0.36787944117144 float
+exp	4	true 1096.6331584285 float
+exp	5	true 0.00091188196555452 float
+exp	6	true inf float
+exp	7	true 0.0 float
+exp	8	true 1.0 float
+exp	9	true 1.0 float
+exp	10	true 4.4816890703381 float
+exp	11	true 0.22313016014843 float
+exp	12	true 20.085536923188 float
+exp	13	true inf float
+exp	14	true 0.0 float
+exp	15	true inf float
+exp	16	true 0.0 float
+exp	17	true nan float
+exp	18	true inf float
+exp	19	true 20.085536923188 float
+exp	20	true 33.115451958692 float
+exp	21	false case:20: bad argument #1 to 'f' (number expected, got string)
+exp	22	false case:20: bad argument #1 to 'f' (number expected, got string)
+exp	23	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+exp	24	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+exp	25	false case:20: bad argument #1 to 'f' (number expected, got table)
+exp	26	false case:20: bad argument #1 to 'f' (number expected, got function)
+exp	27	false case:20: bad argument #1 to 'f' (number expected, got nil)
+exp	false case:22: bad argument #1 to 'f' (number expected, got no value)
+floor	1	true 0 integer
+floor	2	true 1 integer
+floor	3	true -1 integer
+floor	4	true 7 integer
+floor	5	true -7 integer
+floor	6	true 9223372036854775807 integer
+floor	7	true -9223372036854775808 integer
+floor	8	true 0 integer
+floor	9	true 0 integer
+floor	10	true 1 integer
+floor	11	true -2 integer
+floor	12	true 3 integer
+floor	13	true 1e+300 float
+floor	14	true -1e+300 float
+floor	15	true inf float
+floor	16	true -inf float
+floor	17	true nan float
+floor	18	true 9.2233720368548e+18 float
+floor	19	true 3 integer
+floor	20	true 3 integer
+floor	21	false case:20: bad argument #1 to 'f' (number expected, got string)
+floor	22	false case:20: bad argument #1 to 'f' (number expected, got string)
+floor	23	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+floor	24	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+floor	25	false case:20: bad argument #1 to 'f' (number expected, got table)
+floor	26	false case:20: bad argument #1 to 'f' (number expected, got function)
+floor	27	false case:20: bad argument #1 to 'f' (number expected, got nil)
+floor	false case:22: bad argument #1 to 'f' (number expected, got no value)
+sin	1	true 0.0 float
+sin	2	true 0.8414709848079 float
+sin	3	true -0.8414709848079 float
+sin	4	true 0.65698659871879 float
+sin	5	true -0.65698659871879 float
+sin	6	true 0.99993037667344 float
+sin	7	true -0.99993037667344 float
+sin	8	true 0.0 float
+sin	9	true -0.0 float
+sin	10	true 0.99749498660405 float
+sin	11	true -0.99749498660405 float
+sin	12	true 0.14112000805987 float
+sin	13	true -0.81788191211591 float
+sin	14	true 0.81788191211591 float
+sin	15	true nan float
+sin	16	true nan float
+sin	17	true nan float
+sin	18	true 0.99993037667344 float
+sin	19	true 0.14112000805987 float
+sin	20	true -0.35078322768962 float
+sin	21	false case:20: bad argument #1 to 'f' (number expected, got string)
+sin	22	false case:20: bad argument #1 to 'f' (number expected, got string)
+sin	23	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+sin	24	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+sin	25	false case:20: bad argument #1 to 'f' (number expected, got table)
+sin	26	false case:20: bad argument #1 to 'f' (number expected, got function)
+sin	27	false case:20: bad argument #1 to 'f' (number expected, got nil)
+sin	false case:22: bad argument #1 to 'f' (number expected, got no value)
+sqrt	1	true 0.0 float
+sqrt	2	true 1.0 float
+sqrt	3	true nan float
+sqrt	4	true 2.6457513110646 float
+sqrt	5	true nan float
+sqrt	6	true 3037000499.976 float
+sqrt	7	true nan float
+sqrt	8	true 0.0 float
+sqrt	9	true -0.0 float
+sqrt	10	true 1.2247448713916 float
+sqrt	11	true nan float
+sqrt	12	true 1.7320508075689 float
+sqrt	13	true 1e+150 float
+sqrt	14	true nan float
+sqrt	15	true inf float
+sqrt	16	true nan float
+sqrt	17	true nan float
+sqrt	18	true 3037000499.976 float
+sqrt	19	true 1.7320508075689 float
+sqrt	20	true 1.870828693387 float
+sqrt	21	false case:20: bad argument #1 to 'f' (number expected, got string)
+sqrt	22	false case:20: bad argument #1 to 'f' (number expected, got string)
+sqrt	23	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+sqrt	24	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+sqrt	25	false case:20: bad argument #1 to 'f' (number expected, got table)
+sqrt	26	false case:20: bad argument #1 to 'f' (number expected, got function)
+sqrt	27	false case:20: bad argument #1 to 'f' (number expected, got nil)
+sqrt	false case:22: bad argument #1 to 'f' (number expected, got no value)
+tan	1	true 0.0 float
+tan	2	true 1.5574077246549 float
+tan	3	true -1.5574077246549 float
+tan	4	true 0.87144798272432 float
+tan	5	true -0.87144798272432 float
+tan	6	true 84.739312968756 float
+tan	7	true -84.739312968756 float
+tan	8	true 0.0 float
+tan	9	true -0.0 float
+tan	10	true 14.101419947172 float
+tan	11	true -14.101419947172 float
+tan	12	true -0.14254654307428 float
+tan	13	true 1.4214488238747 float
+tan	14	true -1.4214488238747 float
+tan	15	true nan float
+tan	16	true nan float
+tan	17	true nan float
+tan	18	true 84.739312968756 float
+tan	19	true -0.14254654307428 float
+tan	20	true 0.37458564015859 float
+tan	21	false case:20: bad argument #1 to 'f' (number expected, got string)
+tan	22	false case:20: bad argument #1 to 'f' (number expected, got string)
+tan	23	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+tan	24	false case:20: bad argument #1 to 'f' (number expected, got boolean)
+tan	25	false case:20: bad argument #1 to 'f' (number expected, got table)
+tan	26	false case:20: bad argument #1 to 'f' (number expected, got function)
+tan	27	false case:20: bad argument #1 to 'f' (number expected, got nil)
+tan	false case:22: bad argument #1 to 'f' (number expected, got no value)
+type	1	true integer nil
+type	2	true integer nil
+type	3	true integer nil
+type	4	true integer nil
+type	5	true integer nil
+type	6	true integer nil
+type	7	true integer nil
+type	8	true float nil
+type	9	true float nil
+type	10	true float nil
+type	11	true float nil
+type	12	true float nil
+type	13	true float nil
+type	14	true float nil
+type	15	true float nil
+type	16	true float nil
+type	17	true float nil
+type	18	true float nil
+type	19	true nil nil
+type	20	true nil nil
+type	21	true nil nil
+type	22	true nil nil
+type	23	true nil nil
+type	24	true nil nil
+type	25	true nil nil
+type	26	true nil nil
+type	27	true nil nil
+type	false case:22: bad argument #1 to 'f' (value expected)
+fmod	1	1	false case:29: bad argument #2 to 'f' (zero)
+fmod	1	2	true 0 integer
+fmod	1	3	true 0 integer
+fmod	1	4	true 0 integer
+fmod	1	5	true 0 integer
+fmod	1	6	true 0 integer
+fmod	1	7	true 0 integer
+fmod	1	8	true nan float
+fmod	1	9	true nan float
+fmod	1	10	true 0.0 float
+fmod	1	11	true 0.0 float
+fmod	1	12	true 0.0 float
+fmod	1	13	true 0.0 float
+fmod	1	14	true 0.0 float
+fmod	1	15	true 0.0 float
+fmod	1	16	true 0.0 float
+fmod	1	17	true nan float
+fmod	1	18	true 0.0 float
+fmod	1	19	true 0.0 float
+fmod	1	20	true 0.0 float
+fmod	1	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	1	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	1	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	1	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	1	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	1	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	2	1	false case:29: bad argument #2 to 'f' (zero)
+fmod	2	2	true 0 integer
+fmod	2	3	true 0 integer
+fmod	2	4	true 1 integer
+fmod	2	5	true 1 integer
+fmod	2	6	true 1 integer
+fmod	2	7	true 1 integer
+fmod	2	8	true nan float
+fmod	2	9	true nan float
+fmod	2	10	true 1.0 float
+fmod	2	11	true 1.0 float
+fmod	2	12	true 1.0 float
+fmod	2	13	true 1.0 float
+fmod	2	14	true 1.0 float
+fmod	2	15	true 1.0 float
+fmod	2	16	true 1.0 float
+fmod	2	17	true nan float
+fmod	2	18	true 1.0 float
+fmod	2	19	true 1.0 float
+fmod	2	20	true 1.0 float
+fmod	2	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	2	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	2	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	2	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	2	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	2	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	3	1	false case:29: bad argument #2 to 'f' (zero)
+fmod	3	2	true 0 integer
+fmod	3	3	true 0 integer
+fmod	3	4	true -1 integer
+fmod	3	5	true -1 integer
+fmod	3	6	true -1 integer
+fmod	3	7	true -1 integer
+fmod	3	8	true nan float
+fmod	3	9	true nan float
+fmod	3	10	true -1.0 float
+fmod	3	11	true -1.0 float
+fmod	3	12	true -1.0 float
+fmod	3	13	true -1.0 float
+fmod	3	14	true -1.0 float
+fmod	3	15	true -1.0 float
+fmod	3	16	true -1.0 float
+fmod	3	17	true nan float
+fmod	3	18	true -1.0 float
+fmod	3	19	true -1.0 float
+fmod	3	20	true -1.0 float
+fmod	3	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	3	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	3	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	3	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	3	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	3	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	4	1	false case:29: bad argument #2 to 'f' (zero)
+fmod	4	2	true 0 integer
+fmod	4	3	true 0 integer
+fmod	4	4	true 0 integer
+fmod	4	5	true 0 integer
+fmod	4	6	true 7 integer
+fmod	4	7	true 7 integer
+fmod	4	8	true nan float
+fmod	4	9	true nan float
+fmod	4	10	true 1.0 float
+fmod	4	11	true 1.0 float
+fmod	4	12	true 1.0 float
+fmod	4	13	true 7.0 float
+fmod	4	14	true 7.0 float
+fmod	4	15	true 7.0 float
+fmod	4	16	true 7.0 float
+fmod	4	17	true nan float
+fmod	4	18	true 7.0 float
+fmod	4	19	true 1.0 float
+fmod	4	20	true 0.0 float
+fmod	4	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	4	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	4	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	4	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	4	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	4	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	5	1	false case:29: bad argument #2 to 'f' (zero)
+fmod	5	2	true 0 integer
+fmod	5	3	true 0 integer
+fmod	5	4	true 0 integer
+fmod	5	5	true 0 integer
+fmod	5	6	true -7 integer
+fmod	5	7	true -7 integer
+fmod	5	8	true nan float
+fmod	5	9	true nan float
+fmod	5	10	true -1.0 float
+fmod	5	11	true -1.0 float
+fmod	5	12	true -1.0 float
+fmod	5	13	true -7.0 float
+fmod	5	14	true -7.0 float
+fmod	5	15	true -7.0 float
+fmod	5	16	true -7.0 float
+fmod	5	17	true nan float
+fmod	5	18	true -7.0 float
+fmod	5	19	true -1.0 float
+fmod	5	20	true -0.0 float
+fmod	5	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	5	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	5	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	5	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	5	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	5	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	6	1	false case:29: bad argument #2 to 'f' (zero)
+fmod	6	2	true 0 integer
+fmod	6	3	true 0 integer
+fmod	6	4	true 0 integer
+fmod	6	5	true 0 integer
+fmod	6	6	true 0 integer
+fmod	6	7	true 9223372036854775807 integer
+fmod	6	8	true nan float
+fmod	6	9	true nan float
+fmod	6	10	true 0.5 float
+fmod	6	11	true 0.5 float
+fmod	6	12	true 2.0 float
+fmod	6	13	true 9.2233720368548e+18 float
+fmod	6	14	true 9.2233720368548e+18 float
+fmod	6	15	true 9.2233720368548e+18 float
+fmod	6	16	true 9.2233720368548e+18 float
+fmod	6	17	true nan float
+fmod	6	18	true 0.0 float
+fmod	6	19	true 2.0 float
+fmod	6	20	true 1.0 float
+fmod	6	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	6	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	6	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	6	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	6	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	6	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	7	1	false case:29: bad argument #2 to 'f' (zero)
+fmod	7	2	true 0 integer
+fmod	7	3	true 0 integer
+fmod	7	4	true -1 integer
+fmod	7	5	true -1 integer
+fmod	7	6	true -1 integer
+fmod	7	7	true 0 integer
+fmod	7	8	true nan float
+fmod	7	9	true nan float
+fmod	7	10	true -0.5 float
+fmod	7	11	true -0.5 float
+fmod	7	12	true -2.0 float
+fmod	7	13	true -9.2233720368548e+18 float
+fmod	7	14	true -9.2233720368548e+18 float
+fmod	7	15	true -9.2233720368548e+18 float
+fmod	7	16	true -9.2233720368548e+18 float
+fmod	7	17	true nan float
+fmod	7	18	true -0.0 float
+fmod	7	19	true -2.0 float
+fmod	7	20	true -1.0 float
+fmod	7	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	7	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	7	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	7	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	7	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	7	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	8	1	true nan float
+fmod	8	2	true 0.0 float
+fmod	8	3	true 0.0 float
+fmod	8	4	true 0.0 float
+fmod	8	5	true 0.0 float
+fmod	8	6	true 0.0 float
+fmod	8	7	true 0.0 float
+fmod	8	8	true nan float
+fmod	8	9	true nan float
+fmod	8	10	true 0.0 float
+fmod	8	11	true 0.0 float
+fmod	8	12	true 0.0 float
+fmod	8	13	true 0.0 float
+fmod	8	14	true 0.0 float
+fmod	8	15	true 0.0 float
+fmod	8	16	true 0.0 float
+fmod	8	17	true nan float
+fmod	8	18	true 0.0 float
+fmod	8	19	true 0.0 float
+fmod	8	20	true 0.0 float
+fmod	8	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	8	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	8	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	8	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	8	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	8	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	9	1	true nan float
+fmod	9	2	true -0.0 float
+fmod	9	3	true -0.0 float
+fmod	9	4	true -0.0 float
+fmod	9	5	true -0.0 float
+fmod	9	6	true -0.0 float
+fmod	9	7	true -0.0 float
+fmod	9	8	true nan float
+fmod	9	9	true nan float
+fmod	9	10	true -0.0 float
+fmod	9	11	true -0.0 float
+fmod	9	12	true -0.0 float
+fmod	9	13	true -0.0 float
+fmod	9	14	true -0.0 float
+fmod	9	15	true -0.0 float
+fmod	9	16	true -0.0 float
+fmod	9	17	true nan float
+fmod	9	18	true -0.0 float
+fmod	9	19	true -0.0 float
+fmod	9	20	true -0.0 float
+fmod	9	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	9	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	9	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	9	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	9	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	9	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	10	1	true nan float
+fmod	10	2	true 0.5 float
+fmod	10	3	true 0.5 float
+fmod	10	4	true 1.5 float
+fmod	10	5	true 1.5 float
+fmod	10	6	true 1.5 float
+fmod	10	7	true 1.5 float
+fmod	10	8	true nan float
+fmod	10	9	true nan float
+fmod	10	10	true 0.0 float
+fmod	10	11	true 0.0 float
+fmod	10	12	true 1.5 float
+fmod	10	13	true 1.5 float
+fmod	10	14	true 1.5 float
+fmod	10	15	true 1.5 float
+fmod	10	16	true 1.5 float
+fmod	10	17	true nan float
+fmod	10	18	true 1.5 float
+fmod	10	19	true 1.5 float
+fmod	10	20	true 1.5 float
+fmod	10	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	10	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	10	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	10	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	10	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	10	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	11	1	true nan float
+fmod	11	2	true -0.5 float
+fmod	11	3	true -0.5 float
+fmod	11	4	true -1.5 float
+fmod	11	5	true -1.5 float
+fmod	11	6	true -1.5 float
+fmod	11	7	true -1.5 float
+fmod	11	8	true nan float
+fmod	11	9	true nan float
+fmod	11	10	true -0.0 float
+fmod	11	11	true -0.0 float
+fmod	11	12	true -1.5 float
+fmod	11	13	true -1.5 float
+fmod	11	14	true -1.5 float
+fmod	11	15	true -1.5 float
+fmod	11	16	true -1.5 float
+fmod	11	17	true nan float
+fmod	11	18	true -1.5 float
+fmod	11	19	true -1.5 float
+fmod	11	20	true -1.5 float
+fmod	11	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	11	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	11	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	11	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	11	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	11	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	12	1	true nan float
+fmod	12	2	true 0.0 float
+fmod	12	3	true 0.0 float
+fmod	12	4	true 3.0 float
+fmod	12	5	true 3.0 float
+fmod	12	6	true 3.0 float
+fmod	12	7	true 3.0 float
+fmod	12	8	true nan float
+fmod	12	9	true nan float
+fmod	12	10	true 0.0 float
+fmod	12	11	true 0.0 float
+fmod	12	12	true 0.0 float
+fmod	12	13	true 3.0 float
+fmod	12	14	true 3.0 float
+fmod	12	15	true 3.0 float
+fmod	12	16	true 3.0 float
+fmod	12	17	true nan float
+fmod	12	18	true 3.0 float
+fmod	12	19	true 0.0 float
+fmod	12	20	true 3.0 float
+fmod	12	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	12	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	12	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	12	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	12	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	12	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	13	1	true nan float
+fmod	13	2	true 0.0 float
+fmod	13	3	true 0.0 float
+fmod	13	4	true 1.0 float
+fmod	13	5	true 1.0 float
+fmod	13	6	true 0.0 float
+fmod	13	7	true 0.0 float
+fmod	13	8	true nan float
+fmod	13	9	true nan float
+fmod	13	10	true 0.0 float
+fmod	13	11	true 0.0 float
+fmod	13	12	true 0.0 float
+fmod	13	13	true 0.0 float
+fmod	13	14	true 0.0 float
+fmod	13	15	true 1e+300 float
+fmod	13	16	true 1e+300 float
+fmod	13	17	true nan float
+fmod	13	18	true 0.0 float
+fmod	13	19	true 0.0 float
+fmod	13	20	true 1.0 float
+fmod	13	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	13	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	13	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	13	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	13	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	13	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	14	1	true nan float
+fmod	14	2	true -0.0 float
+fmod	14	3	true -0.0 float
+fmod	14	4	true -1.0 float
+fmod	14	5	true -1.0 float
+fmod	14	6	true -0.0 float
+fmod	14	7	true -0.0 float
+fmod	14	8	true nan float
+fmod	14	9	true nan float
+fmod	14	10	true -0.0 float
+fmod	14	11	true -0.0 float
+fmod	14	12	true -0.0 float
+fmod	14	13	true -0.0 float
+fmod	14	14	true -0.0 float
+fmod	14	15	true -1e+300 float
+fmod	14	16	true -1e+300 float
+fmod	14	17	true nan float
+fmod	14	18	true -0.0 float
+fmod	14	19	true -0.0 float
+fmod	14	20	true -1.0 float
+fmod	14	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	14	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	14	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	14	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	14	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	14	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	15	1	true nan float
+fmod	15	2	true nan float
+fmod	15	3	true nan float
+fmod	15	4	true nan float
+fmod	15	5	true nan float
+fmod	15	6	true nan float
+fmod	15	7	true nan float
+fmod	15	8	true nan float
+fmod	15	9	true nan float
+fmod	15	10	true nan float
+fmod	15	11	true nan float
+fmod	15	12	true nan float
+fmod	15	13	true nan float
+fmod	15	14	true nan float
+fmod	15	15	true nan float
+fmod	15	16	true nan float
+fmod	15	17	true nan float
+fmod	15	18	true nan float
+fmod	15	19	true nan float
+fmod	15	20	true nan float
+fmod	15	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	15	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	15	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	15	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	15	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	15	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	16	1	true nan float
+fmod	16	2	true nan float
+fmod	16	3	true nan float
+fmod	16	4	true nan float
+fmod	16	5	true nan float
+fmod	16	6	true nan float
+fmod	16	7	true nan float
+fmod	16	8	true nan float
+fmod	16	9	true nan float
+fmod	16	10	true nan float
+fmod	16	11	true nan float
+fmod	16	12	true nan float
+fmod	16	13	true nan float
+fmod	16	14	true nan float
+fmod	16	15	true nan float
+fmod	16	16	true nan float
+fmod	16	17	true nan float
+fmod	16	18	true nan float
+fmod	16	19	true nan float
+fmod	16	20	true nan float
+fmod	16	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	16	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	16	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	16	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	16	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	16	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	17	1	true nan float
+fmod	17	2	true nan float
+fmod	17	3	true nan float
+fmod	17	4	true nan float
+fmod	17	5	true nan float
+fmod	17	6	true nan float
+fmod	17	7	true nan float
+fmod	17	8	true nan float
+fmod	17	9	true nan float
+fmod	17	10	true nan float
+fmod	17	11	true nan float
+fmod	17	12	true nan float
+fmod	17	13	true nan float
+fmod	17	14	true nan float
+fmod	17	15	true nan float
+fmod	17	16	true nan float
+fmod	17	17	true nan float
+fmod	17	18	true nan float
+fmod	17	19	true nan float
+fmod	17	20	true nan float
+fmod	17	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	17	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	17	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	17	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	17	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	17	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	18	1	true nan float
+fmod	18	2	true 0.0 float
+fmod	18	3	true 0.0 float
+fmod	18	4	true 1.0 float
+fmod	18	5	true 1.0 float
+fmod	18	6	true 0.0 float
+fmod	18	7	true 0.0 float
+fmod	18	8	true nan float
+fmod	18	9	true nan float
+fmod	18	10	true 0.5 float
+fmod	18	11	true 0.5 float
+fmod	18	12	true 2.0 float
+fmod	18	13	true 9.2233720368548e+18 float
+fmod	18	14	true 9.2233720368548e+18 float
+fmod	18	15	true 9.2233720368548e+18 float
+fmod	18	16	true 9.2233720368548e+18 float
+fmod	18	17	true nan float
+fmod	18	18	true 0.0 float
+fmod	18	19	true 2.0 float
+fmod	18	20	true 1.0 float
+fmod	18	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	18	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	18	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	18	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	18	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	18	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	19	1	true nan float
+fmod	19	2	true 0.0 float
+fmod	19	3	true 0.0 float
+fmod	19	4	true 3.0 float
+fmod	19	5	true 3.0 float
+fmod	19	6	true 3.0 float
+fmod	19	7	true 3.0 float
+fmod	19	8	true nan float
+fmod	19	9	true nan float
+fmod	19	10	true 0.0 float
+fmod	19	11	true 0.0 float
+fmod	19	12	true 0.0 float
+fmod	19	13	true 3.0 float
+fmod	19	14	true 3.0 float
+fmod	19	15	true 3.0 float
+fmod	19	16	true 3.0 float
+fmod	19	17	true nan float
+fmod	19	18	true 3.0 float
+fmod	19	19	true 0.0 float
+fmod	19	20	true 3.0 float
+fmod	19	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	19	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	19	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	19	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	19	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	19	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	20	1	true nan float
+fmod	20	2	true 0.5 float
+fmod	20	3	true 0.5 float
+fmod	20	4	true 3.5 float
+fmod	20	5	true 3.5 float
+fmod	20	6	true 3.5 float
+fmod	20	7	true 3.5 float
+fmod	20	8	true nan float
+fmod	20	9	true nan float
+fmod	20	10	true 0.5 float
+fmod	20	11	true 0.5 float
+fmod	20	12	true 0.5 float
+fmod	20	13	true 3.5 float
+fmod	20	14	true 3.5 float
+fmod	20	15	true 3.5 float
+fmod	20	16	true 3.5 float
+fmod	20	17	true nan float
+fmod	20	18	true 3.5 float
+fmod	20	19	true 0.5 float
+fmod	20	20	true 0.0 float
+fmod	20	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	20	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	20	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	20	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	20	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	20	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	21	1	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	2	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	3	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	4	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	5	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	6	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	7	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	8	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	9	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	10	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	11	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	12	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	13	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	14	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	15	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	16	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	17	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	18	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	19	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	20	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	21	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	21	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	21	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	21	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	21	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	21	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	22	1	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	2	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	3	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	4	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	5	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	6	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	7	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	8	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	9	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	10	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	11	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	12	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	13	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	14	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	15	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	16	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	17	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	18	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	19	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	20	false case:29: bad argument #1 to 'f' (number expected, got string)
+fmod	22	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	22	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	22	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	22	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	22	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	22	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	23	1	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	2	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	3	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	4	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	5	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	6	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	7	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	8	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	9	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	10	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	11	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	12	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	13	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	14	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	15	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	16	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	17	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	18	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	19	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	20	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	23	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	23	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	23	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	23	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	23	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	23	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	24	1	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	2	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	3	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	4	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	5	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	6	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	7	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	8	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	9	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	10	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	11	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	12	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	13	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	14	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	15	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	16	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	17	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	18	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	19	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	20	false case:29: bad argument #1 to 'f' (number expected, got boolean)
+fmod	24	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	24	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	24	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	24	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	24	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	24	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	25	1	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	2	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	3	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	4	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	5	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	6	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	7	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	8	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	9	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	10	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	11	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	12	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	13	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	14	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	15	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	16	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	17	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	18	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	19	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	20	false case:29: bad argument #1 to 'f' (number expected, got table)
+fmod	25	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	25	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	25	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	25	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	25	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	25	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	26	1	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	2	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	3	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	4	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	5	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	6	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	7	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	8	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	9	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	10	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	11	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	12	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	13	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	14	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	15	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	16	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	17	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	18	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	19	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	20	false case:29: bad argument #1 to 'f' (number expected, got function)
+fmod	26	21	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	26	22	false case:29: bad argument #2 to 'f' (number expected, got string)
+fmod	26	23	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	26	24	false case:29: bad argument #2 to 'f' (number expected, got boolean)
+fmod	26	25	false case:29: bad argument #2 to 'f' (number expected, got table)
+fmod	26	26	false case:29: bad argument #2 to 'f' (number expected, got function)
+fmod	false case:32: bad argument #2 to 'f' (number expected, got no value)	false case:32: bad argument #2 to 'f' (number expected, got no value)
+fmod	true 3
+max	1	1	true 0 integer
+max	1	2	true 1 integer
+max	1	3	true 0 integer
+max	1	4	true 7 integer
+max	1	5	true 0 integer
+max	1	6	true 9223372036854775807 integer
+max	1	7	true 0 integer
+max	1	8	true 0 integer
+max	1	9	true 0 integer
+max	1	10	true 1.5 float
+max	1	11	true 0 integer
+max	1	12	true 3.0 float
+max	1	13	true 1e+300 float
+max	1	14	true 0 integer
+max	1	15	true inf float
+max	1	16	true 0 integer
+max	1	17	true 0 integer
+max	1	18	true 9.2233720368548e+18 float
+max	1	19	false attempt to compare number with string
+max	1	20	false attempt to compare number with string
+max	1	21	false attempt to compare number with string
+max	1	22	false attempt to compare number with string
+max	1	23	false attempt to compare number with boolean
+max	1	24	false attempt to compare number with boolean
+max	1	25	false attempt to compare number with table
+max	1	26	false attempt to compare number with function
+max	2	1	true 1 integer
+max	2	2	true 1 integer
+max	2	3	true 1 integer
+max	2	4	true 7 integer
+max	2	5	true 1 integer
+max	2	6	true 9223372036854775807 integer
+max	2	7	true 1 integer
+max	2	8	true 1 integer
+max	2	9	true 1 integer
+max	2	10	true 1.5 float
+max	2	11	true 1 integer
+max	2	12	true 3.0 float
+max	2	13	true 1e+300 float
+max	2	14	true 1 integer
+max	2	15	true inf float
+max	2	16	true 1 integer
+max	2	17	true 1 integer
+max	2	18	true 9.2233720368548e+18 float
+max	2	19	false attempt to compare number with string
+max	2	20	false attempt to compare number with string
+max	2	21	false attempt to compare number with string
+max	2	22	false attempt to compare number with string
+max	2	23	false attempt to compare number with boolean
+max	2	24	false attempt to compare number with boolean
+max	2	25	false attempt to compare number with table
+max	2	26	false attempt to compare number with function
+max	3	1	true 0 integer
+max	3	2	true 1 integer
+max	3	3	true -1 integer
+max	3	4	true 7 integer
+max	3	5	true -1 integer
+max	3	6	true 9223372036854775807 integer
+max	3	7	true -1 integer
+max	3	8	true 0.0 float
+max	3	9	true -0.0 float
+max	3	10	true 1.5 float
+max	3	11	true -1 integer
+max	3	12	true 3.0 float
+max	3	13	true 1e+300 float
+max	3	14	true -1 integer
+max	3	15	true inf float
+max	3	16	true -1 integer
+max	3	17	true -1 integer
+max	3	18	true 9.2233720368548e+18 float
+max	3	19	false attempt to compare number with string
+max	3	20	false attempt to compare number with string
+max	3	21	false attempt to compare number with string
+max	3	22	false attempt to compare number with string
+max	3	23	false attempt to compare number with boolean
+max	3	24	false attempt to compare number with boolean
+max	3	25	false attempt to compare number with table
+max	3	26	false attempt to compare number with function
+max	4	1	true 7 integer
+max	4	2	true 7 integer
+max	4	3	true 7 integer
+max	4	4	true 7 integer
+max	4	5	true 7 integer
+max	4	6	true 9223372036854775807 integer
+max	4	7	true 7 integer
+max	4	8	true 7 integer
+max	4	9	true 7 integer
+max	4	10	true 7 integer
+max	4	11	true 7 integer
+max	4	12	true 7 integer
+max	4	13	true 1e+300 float
+max	4	14	true 7 integer
+max	4	15	true inf float
+max	4	16	true 7 integer
+max	4	17	true 7 integer
+max	4	18	true 9.2233720368548e+18 float
+max	4	19	false attempt to compare number with string
+max	4	20	false attempt to compare number with string
+max	4	21	false attempt to compare number with string
+max	4	22	false attempt to compare number with string
+max	4	23	false attempt to compare number with boolean
+max	4	24	false attempt to compare number with boolean
+max	4	25	false attempt to compare number with table
+max	4	26	false attempt to compare number with function
+max	5	1	true 0 integer
+max	5	2	true 1 integer
+max	5	3	true -1 integer
+max	5	4	true 7 integer
+max	5	5	true -7 integer
+max	5	6	true 9223372036854775807 integer
+max	5	7	true -7 integer
+max	5	8	true 0.0 float
+max	5	9	true -0.0 float
+max	5	10	true 1.5 float
+max	5	11	true -1.5 float
+max	5	12	true 3.0 float
+max	5	13	true 1e+300 float
+max	5	14	true -7 integer
+max	5	15	true inf float
+max	5	16	true -7 integer
+max	5	17	true -7 integer
+max	5	18	true 9.2233720368548e+18 float
+max	5	19	false attempt to compare number with string
+max	5	20	false attempt to compare number with string
+max	5	21	false attempt to compare number with string
+max	5	22	false attempt to compare number with string
+max	5	23	false attempt to compare number with boolean
+max	5	24	false attempt to compare number with boolean
+max	5	25	false attempt to compare number with table
+max	5	26	false attempt to compare number with function
+max	6	1	true 9223372036854775807 integer
+max	6	2	true 9223372036854775807 integer
+max	6	3	true 9223372036854775807 integer
+max	6	4	true 9223372036854775807 integer
+max	6	5	true 9223372036854775807 integer
+max	6	6	true 9223372036854775807 integer
+max	6	7	true 9223372036854775807 integer
+max	6	8	true 9223372036854775807 integer
+max	6	9	true 9223372036854775807 integer
+max	6	10	true 9223372036854775807 integer
+max	6	11	true 9223372036854775807 integer
+max	6	12	true 9223372036854775807 integer
+max	6	13	true 1e+300 float
+max	6	14	true 9223372036854775807 integer
+max	6	15	true inf float
+max	6	16	true 9223372036854775807 integer
+max	6	17	true 9223372036854775807 integer
+max	6	18	true 9.2233720368548e+18 float
+max	6	19	false attempt to compare number with string
+max	6	20	false attempt to compare number with string
+max	6	21	false attempt to compare number with string
+max	6	22	false attempt to compare number with string
+max	6	23	false attempt to compare number with boolean
+max	6	24	false attempt to compare number with boolean
+max	6	25	false attempt to compare number with table
+max	6	26	false attempt to compare number with function
+max	7	1	true 0 integer
+max	7	2	true 1 integer
+max	7	3	true -1 integer
+max	7	4	true 7 integer
+max	7	5	true -7 integer
+max	7	6	true 9223372036854775807 integer
+max	7	7	true -9223372036854775808 integer
+max	7	8	true 0.0 float
+max	7	9	true -0.0 float
+max	7	10	true 1.5 float
+max	7	11	true -1.5 float
+max	7	12	true 3.0 float
+max	7	13	true 1e+300 float
+max	7	14	true -9223372036854775808 integer
+max	7	15	true inf float
+max	7	16	true -9223372036854775808 integer
+max	7	17	true -9223372036854775808 integer
+max	7	18	true 9.2233720368548e+18 float
+max	7	19	false attempt to compare number with string
+max	7	20	false attempt to compare number with string
+max	7	21	false attempt to compare number with string
+max	7	22	false attempt to compare number with string
+max	7	23	false attempt to compare number with boolean
+max	7	24	false attempt to compare number with boolean
+max	7	25	false attempt to compare number with table
+max	7	26	false attempt to compare number with function
+max	8	1	true 0.0 float
+max	8	2	true 1 integer
+max	8	3	true 0.0 float
+max	8	4	true 7 integer
+max	8	5	true 0.0 float
+max	8	6	true 9223372036854775807 integer
+max	8	7	true 0.0 float
+max	8	8	true 0.0 float
+max	8	9	true 0.0 float
+max	8	10	true 1.5 float
+max	8	11	true 0.0 float
+max	8	12	true 3.0 float
+max	8	13	true 1e+300 float
+max	8	14	true 0.0 float
+max	8	15	true inf float
+max	8	16	true 0.0 float
+max	8	17	true 0.0 float
+max	8	18	true 9.2233720368548e+18 float
+max	8	19	false attempt to compare number with string
+max	8	20	false attempt to compare number with string
+max	8	21	false attempt to compare number with string
+max	8	22	false attempt to compare number with string
+max	8	23	false attempt to compare number with boolean
+max	8	24	false attempt to compare number with boolean
+max	8	25	false attempt to compare number with table
+max	8	26	false attempt to compare number with function
+max	9	1	true -0.0 float
+max	9	2	true 1 integer
+max	9	3	true -0.0 float
+max	9	4	true 7 integer
+max	9	5	true -0.0 float
+max	9	6	true 9223372036854775807 integer
+max	9	7	true -0.0 float
+max	9	8	true -0.0 float
+max	9	9	true -0.0 float
+max	9	10	true 1.5 float
+max	9	11	true -0.0 float
+max	9	12	true 3.0 float
+max	9	13	true 1e+300 float
+max	9	14	true -0.0 float
+max	9	15	true inf float
+max	9	16	true -0.0 float
+max	9	17	true -0.0 float
+max	9	18	true 9.2233720368548e+18 float
+max	9	19	false attempt to compare number with string
+max	9	20	false attempt to compare number with string
+max	9	21	false attempt to compare number with string
+max	9	22	false attempt to compare number with string
+max	9	23	false attempt to compare number with boolean
+max	9	24	false attempt to compare number with boolean
+max	9	25	false attempt to compare number with table
+max	9	26	false attempt to compare number with function
+max	10	1	true 1.5 float
+max	10	2	true 1.5 float
+max	10	3	true 1.5 float
+max	10	4	true 7 integer
+max	10	5	true 1.5 float
+max	10	6	true 9223372036854775807 integer
+max	10	7	true 1.5 float
+max	10	8	true 1.5 float
+max	10	9	true 1.5 float
+max	10	10	true 1.5 float
+max	10	11	true 1.5 float
+max	10	12	true 3.0 float
+max	10	13	true 1e+300 float
+max	10	14	true 1.5 float
+max	10	15	true inf float
+max	10	16	true 1.5 float
+max	10	17	true 1.5 float
+max	10	18	true 9.2233720368548e+18 float
+max	10	19	false attempt to compare number with string
+max	10	20	false attempt to compare number with string
+max	10	21	false attempt to compare number with string
+max	10	22	false attempt to compare number with string
+max	10	23	false attempt to compare number with boolean
+max	10	24	false attempt to compare number with boolean
+max	10	25	false attempt to compare number with table
+max	10	26	false attempt to compare number with function
+max	11	1	true 0 integer
+max	11	2	true 1 integer
+max	11	3	true -1 integer
+max	11	4	true 7 integer
+max	11	5	true -1.5 float
+max	11	6	true 9223372036854775807 integer
+max	11	7	true -1.5 float
+max	11	8	true 0.0 float
+max	11	9	true -0.0 float
+max	11	10	true 1.5 float
+max	11	11	true -1.5 float
+max	11	12	true 3.0 float
+max	11	13	true 1e+300 float
+max	11	14	true -1.5 float
+max	11	15	true inf float
+max	11	16	true -1.5 float
+max	11	17	true -1.5 float
+max	11	18	true 9.2233720368548e+18 float
+max	11	19	false attempt to compare number with string
+max	11	20	false attempt to compare number with string
+max	11	21	false attempt to compare number with string
+max	11	22	false attempt to compare number with string
+max	11	23	false attempt to compare number with boolean
+max	11	24	false attempt to compare number with boolean
+max	11	25	false attempt to compare number with table
+max	11	26	false attempt to compare number with function
+max	12	1	true 3.0 float
+max	12	2	true 3.0 float
+max	12	3	true 3.0 float
+max	12	4	true 7 integer
+max	12	5	true 3.0 float
+max	12	6	true 9223372036854775807 integer
+max	12	7	true 3.0 float
+max	12	8	true 3.0 float
+max	12	9	true 3.0 float
+max	12	10	true 3.0 float
+max	12	11	true 3.0 float
+max	12	12	true 3.0 float
+max	12	13	true 1e+300 float
+max	12	14	true 3.0 float
+max	12	15	true inf float
+max	12	16	true 3.0 float
+max	12	17	true 3.0 float
+max	12	18	true 9.2233720368548e+18 float
+max	12	19	false attempt to compare number with string
+max	12	20	false attempt to compare number with string
+max	12	21	false attempt to compare number with string
+max	12	22	false attempt to compare number with string
+max	12	23	false attempt to compare number with boolean
+max	12	24	false attempt to compare number with boolean
+max	12	25	false attempt to compare number with table
+max	12	26	false attempt to compare number with function
+max	13	1	true 1e+300 float
+max	13	2	true 1e+300 float
+max	13	3	true 1e+300 float
+max	13	4	true 1e+300 float
+max	13	5	true 1e+300 float
+max	13	6	true 1e+300 float
+max	13	7	true 1e+300 float
+max	13	8	true 1e+300 float
+max	13	9	true 1e+300 float
+max	13	10	true 1e+300 float
+max	13	11	true 1e+300 float
+max	13	12	true 1e+300 float
+max	13	13	true 1e+300 float
+max	13	14	true 1e+300 float
+max	13	15	true inf float
+max	13	16	true 1e+300 float
+max	13	17	true 1e+300 float
+max	13	18	true 1e+300 float
+max	13	19	false attempt to compare number with string
+max	13	20	false attempt to compare number with string
+max	13	21	false attempt to compare number with string
+max	13	22	false attempt to compare number with string
+max	13	23	false attempt to compare number with boolean
+max	13	24	false attempt to compare number with boolean
+max	13	25	false attempt to compare number with table
+max	13	26	false attempt to compare number with function
+max	14	1	true 0 integer
+max	14	2	true 1 integer
+max	14	3	true -1 integer
+max	14	4	true 7 integer
+max	14	5	true -7 integer
+max	14	6	true 9223372036854775807 integer
+max	14	7	true -9223372036854775808 integer
+max	14	8	true 0.0 float
+max	14	9	true -0.0 float
+max	14	10	true 1.5 float
+max	14	11	true -1.5 float
+max	14	12	true 3.0 float
+max	14	13	true 1e+300 float
+max	14	14	true -1e+300 float
+max	14	15	true inf float
+max	14	16	true -1e+300 float
+max	14	17	true -1e+300 float
+max	14	18	true 9.2233720368548e+18 float
+max	14	19	false attempt to compare number with string
+max	14	20	false attempt to compare number with string
+max	14	21	false attempt to compare number with string
+max	14	22	false attempt to compare number with string
+max	14	23	false attempt to compare number with boolean
+max	14	24	false attempt to compare number with boolean
+max	14	25	false attempt to compare number with table
+max	14	26	false attempt to compare number with function
+max	15	1	true inf float
+max	15	2	true inf float
+max	15	3	true inf float
+max	15	4	true inf float
+max	15	5	true inf float
+max	15	6	true inf float
+max	15	7	true inf float
+max	15	8	true inf float
+max	15	9	true inf float
+max	15	10	true inf float
+max	15	11	true inf float
+max	15	12	true inf float
+max	15	13	true inf float
+max	15	14	true inf float
+max	15	15	true inf float
+max	15	16	true inf float
+max	15	17	true inf float
+max	15	18	true inf float
+max	15	19	false attempt to compare number with string
+max	15	20	false attempt to compare number with string
+max	15	21	false attempt to compare number with string
+max	15	22	false attempt to compare number with string
+max	15	23	false attempt to compare number with boolean
+max	15	24	false attempt to compare number with boolean
+max	15	25	false attempt to compare number with table
+max	15	26	false attempt to compare number with function
+max	16	1	true 0 integer
+max	16	2	true 1 integer
+max	16	3	true -1 integer
+max	16	4	true 7 integer
+max	16	5	true -7 integer
+max	16	6	true 9223372036854775807 integer
+max	16	7	true -9223372036854775808 integer
+max	16	8	true 0.0 float
+max	16	9	true -0.0 float
+max	16	10	true 1.5 float
+max	16	11	true -1.5 float
+max	16	12	true 3.0 float
+max	16	13	true 1e+300 float
+max	16	14	true -1e+300 float
+max	16	15	true inf float
+max	16	16	true -inf float
+max	16	17	true -inf float
+max	16	18	true 9.2233720368548e+18 float
+max	16	19	false attempt to compare number with string
+max	16	20	false attempt to compare number with string
+max	16	21	false attempt to compare number with string
+max	16	22	false attempt to compare number with string
+max	16	23	false attempt to compare number with boolean
+max	16	24	false attempt to compare number with boolean
+max	16	25	false attempt to compare number with table
+max	16	26	false attempt to compare number with function
+max	17	1	true nan float
+max	17	2	true nan float
+max	17	3	true nan float
+max	17	4	true nan float
+max	17	5	true nan float
+max	17	6	true nan float
+max	17	7	true nan float
+max	17	8	true nan float
+max	17	9	true nan float
+max	17	10	true nan float
+max	17	11	true nan float
+max	17	12	true nan float
+max	17	13	true nan float
+max	17	14	true nan float
+max	17	15	true nan float
+max	17	16	true nan float
+max	17	17	true nan float
+max	17	18	true nan float
+max	17	19	false attempt to compare number with string
+max	17	20	false attempt to compare number with string
+max	17	21	false attempt to compare number with string
+max	17	22	false attempt to compare number with string
+max	17	23	false attempt to compare number with boolean
+max	17	24	false attempt to compare number with boolean
+max	17	25	false attempt to compare number with table
+max	17	26	false attempt to compare number with function
+max	18	1	true 9.2233720368548e+18 float
+max	18	2	true 9.2233720368548e+18 float
+max	18	3	true 9.2233720368548e+18 float
+max	18	4	true 9.2233720368548e+18 float
+max	18	5	true 9.2233720368548e+18 float
+max	18	6	true 9.2233720368548e+18 float
+max	18	7	true 9.2233720368548e+18 float
+max	18	8	true 9.2233720368548e+18 float
+max	18	9	true 9.2233720368548e+18 float
+max	18	10	true 9.2233720368548e+18 float
+max	18	11	true 9.2233720368548e+18 float
+max	18	12	true 9.2233720368548e+18 float
+max	18	13	true 1e+300 float
+max	18	14	true 9.2233720368548e+18 float
+max	18	15	true inf float
+max	18	16	true 9.2233720368548e+18 float
+max	18	17	true 9.2233720368548e+18 float
+max	18	18	true 9.2233720368548e+18 float
+max	18	19	false attempt to compare number with string
+max	18	20	false attempt to compare number with string
+max	18	21	false attempt to compare number with string
+max	18	22	false attempt to compare number with string
+max	18	23	false attempt to compare number with boolean
+max	18	24	false attempt to compare number with boolean
+max	18	25	false attempt to compare number with table
+max	18	26	false attempt to compare number with function
+max	19	1	false attempt to compare string with number
+max	19	2	false attempt to compare string with number
+max	19	3	false attempt to compare string with number
+max	19	4	false attempt to compare string with number
+max	19	5	false attempt to compare string with number
+max	19	6	false attempt to compare string with number
+max	19	7	false attempt to compare string with number
+max	19	8	false attempt to compare string with number
+max	19	9	false attempt to compare string with number
+max	19	10	false attempt to compare string with number
+max	19	11	false attempt to compare string with number
+max	19	12	false attempt to compare string with number
+max	19	13	false attempt to compare string with number
+max	19	14	false attempt to compare string with number
+max	19	15	false attempt to compare string with number
+max	19	16	false attempt to compare string with number
+max	19	17	false attempt to compare string with number
+max	19	18	false attempt to compare string with number
+max	19	19	true 3 nil
+max	19	20	true 3.5 nil
+max	19	21	true x nil
+max	19	22	true 3 nil
+max	19	23	false attempt to compare string with boolean
+max	19	24	false attempt to compare string with boolean
+max	19	25	false attempt to compare string with table
+max	19	26	false attempt to compare string with function
+max	20	1	false attempt to compare string with number
+max	20	2	false attempt to compare string with number
+max	20	3	false attempt to compare string with number
+max	20	4	false attempt to compare string with number
+max	20	5	false attempt to compare string with number
+max	20	6	false attempt to compare string with number
+max	20	7	false attempt to compare string with number
+max	20	8	false attempt to compare string with number
+max	20	9	false attempt to compare string with number
+max	20	10	false attempt to compare string with number
+max	20	11	false attempt to compare string with number
+max	20	12	false attempt to compare string with number
+max	20	13	false attempt to compare string with number
+max	20	14	false attempt to compare string with number
+max	20	15	false attempt to compare string with number
+max	20	16	false attempt to compare string with number
+max	20	17	false attempt to compare string with number
+max	20	18	false attempt to compare string with number
+max	20	19	true 3.5 nil
+max	20	20	true 3.5 nil
+max	20	21	true x nil
+max	20	22	true 3.5 nil
+max	20	23	false attempt to compare string with boolean
+max	20	24	false attempt to compare string with boolean
+max	20	25	false attempt to compare string with table
+max	20	26	false attempt to compare string with function
+max	21	1	false attempt to compare string with number
+max	21	2	false attempt to compare string with number
+max	21	3	false attempt to compare string with number
+max	21	4	false attempt to compare string with number
+max	21	5	false attempt to compare string with number
+max	21	6	false attempt to compare string with number
+max	21	7	false attempt to compare string with number
+max	21	8	false attempt to compare string with number
+max	21	9	false attempt to compare string with number
+max	21	10	false attempt to compare string with number
+max	21	11	false attempt to compare string with number
+max	21	12	false attempt to compare string with number
+max	21	13	false attempt to compare string with number
+max	21	14	false attempt to compare string with number
+max	21	15	false attempt to compare string with number
+max	21	16	false attempt to compare string with number
+max	21	17	false attempt to compare string with number
+max	21	18	false attempt to compare string with number
+max	21	19	true x nil
+max	21	20	true x nil
+max	21	21	true x nil
+max	21	22	true x nil
+max	21	23	false attempt to compare string with boolean
+max	21	24	false attempt to compare string with boolean
+max	21	25	false attempt to compare string with table
+max	21	26	false attempt to compare string with function
+max	22	1	false attempt to compare string with number
+max	22	2	false attempt to compare string with number
+max	22	3	false attempt to compare string with number
+max	22	4	false attempt to compare string with number
+max	22	5	false attempt to compare string with number
+max	22	6	false attempt to compare string with number
+max	22	7	false attempt to compare string with number
+max	22	8	false attempt to compare string with number
+max	22	9	false attempt to compare string with number
+max	22	10	false attempt to compare string with number
+max	22	11	false attempt to compare string with number
+max	22	12	false attempt to compare string with number
+max	22	13	false attempt to compare string with number
+max	22	14	false attempt to compare string with number
+max	22	15	false attempt to compare string with number
+max	22	16	false attempt to compare string with number
+max	22	17	false attempt to compare string with number
+max	22	18	false attempt to compare string with number
+max	22	19	true 3 nil
+max	22	20	true 3.5 nil
+max	22	21	true x nil
+max	22	22	true  nil
+max	22	23	false attempt to compare string with boolean
+max	22	24	false attempt to compare string with boolean
+max	22	25	false attempt to compare string with table
+max	22	26	false attempt to compare string with function
+max	23	1	false attempt to compare boolean with number
+max	23	2	false attempt to compare boolean with number
+max	23	3	false attempt to compare boolean with number
+max	23	4	false attempt to compare boolean with number
+max	23	5	false attempt to compare boolean with number
+max	23	6	false attempt to compare boolean with number
+max	23	7	false attempt to compare boolean with number
+max	23	8	false attempt to compare boolean with number
+max	23	9	false attempt to compare boolean with number
+max	23	10	false attempt to compare boolean with number
+max	23	11	false attempt to compare boolean with number
+max	23	12	false attempt to compare boolean with number
+max	23	13	false attempt to compare boolean with number
+max	23	14	false attempt to compare boolean with number
+max	23	15	false attempt to compare boolean with number
+max	23	16	false attempt to compare boolean with number
+max	23	17	false attempt to compare boolean with number
+max	23	18	false attempt to compare boolean with number
+max	23	19	false attempt to compare boolean with string
+max	23	20	false attempt to compare boolean with string
+max	23	21	false attempt to compare boolean with string
+max	23	22	false attempt to compare boolean with string
+max	23	23	false attempt to compare two boolean values
+max	23	24	false attempt to compare two boolean values
+max	23	25	false attempt to compare boolean with table
+max	23	26	false attempt to compare boolean with function
+max	24	1	false attempt to compare boolean with number
+max	24	2	false attempt to compare boolean with number
+max	24	3	false attempt to compare boolean with number
+max	24	4	false attempt to compare boolean with number
+max	24	5	false attempt to compare boolean with number
+max	24	6	false attempt to compare boolean with number
+max	24	7	false attempt to compare boolean with number
+max	24	8	false attempt to compare boolean with number
+max	24	9	false attempt to compare boolean with number
+max	24	10	false attempt to compare boolean with number
+max	24	11	false attempt to compare boolean with number
+max	24	12	false attempt to compare boolean with number
+max	24	13	false attempt to compare boolean with number
+max	24	14	false attempt to compare boolean with number
+max	24	15	false attempt to compare boolean with number
+max	24	16	false attempt to compare boolean with number
+max	24	17	false attempt to compare boolean with number
+max	24	18	false attempt to compare boolean with number
+max	24	19	false attempt to compare boolean with string
+max	24	20	false attempt to compare boolean with string
+max	24	21	false attempt to compare boolean with string
+max	24	22	false attempt to compare boolean with string
+max	24	23	false attempt to compare two boolean values
+max	24	24	false attempt to compare two boolean values
+max	24	25	false attempt to compare boolean with table
+max	24	26	false attempt to compare boolean with function
+max	25	1	false attempt to compare table with number
+max	25	2	false attempt to compare table with number
+max	25	3	false attempt to compare table with number
+max	25	4	false attempt to compare table with number
+max	25	5	false attempt to compare table with number
+max	25	6	false attempt to compare table with number
+max	25	7	false attempt to compare table with number
+max	25	8	false attempt to compare table with number
+max	25	9	false attempt to compare table with number
+max	25	10	false attempt to compare table with number
+max	25	11	false attempt to compare table with number
+max	25	12	false attempt to compare table with number
+max	25	13	false attempt to compare table with number
+max	25	14	false attempt to compare table with number
+max	25	15	false attempt to compare table with number
+max	25	16	false attempt to compare table with number
+max	25	17	false attempt to compare table with number
+max	25	18	false attempt to compare table with number
+max	25	19	false attempt to compare table with string
+max	25	20	false attempt to compare table with string
+max	25	21	false attempt to compare table with string
+max	25	22	false attempt to compare table with string
+max	25	23	false attempt to compare table with boolean
+max	25	24	false attempt to compare table with boolean
+max	25	25	false attempt to compare two table values
+max	25	26	false attempt to compare table with function
+max	26	1	false attempt to compare function with number
+max	26	2	false attempt to compare function with number
+max	26	3	false attempt to compare function with number
+max	26	4	false attempt to compare function with number
+max	26	5	false attempt to compare function with number
+max	26	6	false attempt to compare function with number
+max	26	7	false attempt to compare function with number
+max	26	8	false attempt to compare function with number
+max	26	9	false attempt to compare function with number
+max	26	10	false attempt to compare function with number
+max	26	11	false attempt to compare function with number
+max	26	12	false attempt to compare function with number
+max	26	13	false attempt to compare function with number
+max	26	14	false attempt to compare function with number
+max	26	15	false attempt to compare function with number
+max	26	16	false attempt to compare function with number
+max	26	17	false attempt to compare function with number
+max	26	18	false attempt to compare function with number
+max	26	19	false attempt to compare function with string
+max	26	20	false attempt to compare function with string
+max	26	21	false attempt to compare function with string
+max	26	22	false attempt to compare function with string
+max	26	23	false attempt to compare function with boolean
+max	26	24	false attempt to compare function with boolean
+max	26	25	false attempt to compare function with table
+max	26	26	false attempt to compare two function values
+max	false case:32: bad argument #1 to 'f' (value expected)	true 4
+max	true 9
+min	1	1	true 0 integer
+min	1	2	true 0 integer
+min	1	3	true -1 integer
+min	1	4	true 0 integer
+min	1	5	true -7 integer
+min	1	6	true 0 integer
+min	1	7	true -9223372036854775808 integer
+min	1	8	true 0 integer
+min	1	9	true 0 integer
+min	1	10	true 0 integer
+min	1	11	true -1.5 float
+min	1	12	true 0 integer
+min	1	13	true 0 integer
+min	1	14	true -1e+300 float
+min	1	15	true 0 integer
+min	1	16	true -inf float
+min	1	17	true 0 integer
+min	1	18	true 0 integer
+min	1	19	false attempt to compare string with number
+min	1	20	false attempt to compare string with number
+min	1	21	false attempt to compare string with number
+min	1	22	false attempt to compare string with number
+min	1	23	false attempt to compare boolean with number
+min	1	24	false attempt to compare boolean with number
+min	1	25	false attempt to compare table with number
+min	1	26	false attempt to compare function with number
+min	2	1	true 0 integer
+min	2	2	true 1 integer
+min	2	3	true -1 integer
+min	2	4	true 1 integer
+min	2	5	true -7 integer
+min	2	6	true 1 integer
+min	2	7	true -9223372036854775808 integer
+min	2	8	true 0.0 float
+min	2	9	true -0.0 float
+min	2	10	true 1 integer
+min	2	11	true -1.5 float
+min	2	12	true 1 integer
+min	2	13	true 1 integer
+min	2	14	true -1e+300 float
+min	2	15	true 1 integer
+min	2	16	true -inf float
+min	2	17	true 1 integer
+min	2	18	true 1 integer
+min	2	19	false attempt to compare string with number
+min	2	20	false attempt to compare string with number
+min	2	21	false attempt to compare string with number
+min	2	22	false attempt to compare string with number
+min	2	23	false attempt to compare boolean with number
+min	2	24	false attempt to compare boolean with number
+min	2	25	false attempt to compare table with number
+min	2	26	false attempt to compare function with number
+min	3	1	true -1 integer
+min	3	2	true -1 integer
+min	3	3	true -1 integer
+min	3	4	true -1 integer
+min	3	5	true -7 integer
+min	3	6	true -1 integer
+min	3	7	true -9223372036854775808 integer
+min	3	8	true -1 integer
+min	3	9	true -1 integer
+min	3	10	true -1 integer
+min	3	11	true -1.5 float
+min	3	12	true -1 integer
+min	3	13	true -1 integer
+min	3	14	true -1e+300 float
+min	3	15	true -1 integer
+min	3	16	true -inf float
+min	3	17	true -1 integer
+min	3	18	true -1 integer
+min	3	19	false attempt to compare string with number
+min	3	20	false attempt to compare string with number
+min	3	21	false attempt to compare string with number
+min	3	22	false attempt to compare string with number
+min	3	23	false attempt to compare boolean with number
+min	3	24	false attempt to compare boolean with number
+min	3	25	false attempt to compare table with number
+min	3	26	false attempt to compare function with number
+min	4	1	true 0 integer
+min	4	2	true 1 integer
+min	4	3	true -1 integer
+min	4	4	true 7 integer
+min	4	5	true -7 integer
+min	4	6	true 7 integer
+min	4	7	true -9223372036854775808 integer
+min	4	8	true 0.0 float
+min	4	9	true -0.0 float
+min	4	10	true 1.5 float
+min	4	11	true -1.5 float
+min	4	12	true 3.0 float
+min	4	13	true 7 integer
+min	4	14	true -1e+300 float
+min	4	15	true 7 integer
+min	4	16	true -inf float
+min	4	17	true 7 integer
+min	4	18	true 7 integer
+min	4	19	false attempt to compare string with number
+min	4	20	false attempt to compare string with number
+min	4	21	false attempt to compare string with number
+min	4	22	false attempt to compare string with number
+min	4	23	false attempt to compare boolean with number
+min	4	24	false attempt to compare boolean with number
+min	4	25	false attempt to compare table with number
+min	4	26	false attempt to compare function with number
+min	5	1	true -7 integer
+min	5	2	true -7 integer
+min	5	3	true -7 integer
+min	5	4	true -7 integer
+min	5	5	true -7 integer
+min	5	6	true -7 integer
+min	5	7	true -9223372036854775808 integer
+min	5	8	true -7 integer
+min	5	9	true -7 integer
+min	5	10	true -7 integer
+min	5	11	true -7 integer
+min	5	12	true -7 integer
+min	5	13	true -7 integer
+min	5	14	true -1e+300 float
+min	5	15	true -7 integer
+min	5	16	true -inf float
+min	5	17	true -7 integer
+min	5	18	true -7 integer
+min	5	19	false attempt to compare string with number
+min	5	20	false attempt to compare string with number
+min	5	21	false attempt to compare string with number
+min	5	22	false attempt to compare string with number
+min	5	23	false attempt to compare boolean with number
+min	5	24	false attempt to compare boolean with number
+min	5	25	false attempt to compare table with number
+min	5	26	false attempt to compare function with number
+min	6	1	true 0 integer
+min	6	2	true 1 integer
+min	6	3	true -1 integer
+min	6	4	true 7 integer
+min	6	5	true -7 integer
+min	6	6	true 9223372036854775807 integer
+min	6	7	true -9223372036854775808 integer
+min	6	8	true 0.0 float
+min	6	9	true -0.0 float
+min	6	10	true 1.5 float
+min	6	11	true -1.5 float
+min	6	12	true 3.0 float
+min	6	13	true 9223372036854775807 integer
+min	6	14	true -1e+300 float
+min	6	15	true 9223372036854775807 integer
+min	6	16	true -inf float
+min	6	17	true 9223372036854775807 integer
+min	6	18	true 9223372036854775807 integer
+min	6	19	false attempt to compare string with number
+min	6	20	false attempt to compare string with number
+min	6	21	false attempt to compare string with number
+min	6	22	false attempt to compare string with number
+min	6	23	false attempt to compare boolean with number
+min	6	24	false attempt to compare boolean with number
+min	6	25	false attempt to compare table with number
+min	6	26	false attempt to compare function with number
+min	7	1	true -9223372036854775808 integer
+min	7	2	true -9223372036854775808 integer
+min	7	3	true -9223372036854775808 integer
+min	7	4	true -9223372036854775808 integer
+min	7	5	true -9223372036854775808 integer
+min	7	6	true -9223372036854775808 integer
+min	7	7	true -9223372036854775808 integer
+min	7	8	true -9223372036854775808 integer
+min	7	9	true -9223372036854775808 integer
+min	7	10	true -9223372036854775808 integer
+min	7	11	true -9223372036854775808 integer
+min	7	12	true -9223372036854775808 integer
+min	7	13	true -9223372036854775808 integer
+min	7	14	true -1e+300 float
+min	7	15	true -9223372036854775808 integer
+min	7	16	true -inf float
+min	7	17	true -9223372036854775808 integer
+min	7	18	true -9223372036854775808 integer
+min	7	19	false attempt to compare string with number
+min	7	20	false attempt to compare string with number
+min	7	21	false attempt to compare string with number
+min	7	22	false attempt to compare string with number
+min	7	23	false attempt to compare boolean with number
+min	7	24	false attempt to compare boolean with number
+min	7	25	false attempt to compare table with number
+min	7	26	false attempt to compare function with number
+min	8	1	true 0.0 float
+min	8	2	true 0.0 float
+min	8	3	true -1 integer
+min	8	4	true 0.0 float
+min	8	5	true -7 integer
+min	8	6	true 0.0 float
+min	8	7	true -9223372036854775808 integer
+min	8	8	true 0.0 float
+min	8	9	true 0.0 float
+min	8	10	true 0.0 float
+min	8	11	true -1.5 float
+min	8	12	true 0.0 float
+min	8	13	true 0.0 float
+min	8	14	true -1e+300 float
+min	8	15	true 0.0 float
+min	8	16	true -inf float
+min	8	17	true 0.0 float
+min	8	18	true 0.0 float
+min	8	19	false attempt to compare string with number
+min	8	20	false attempt to compare string with number
+min	8	21	false attempt to compare string with number
+min	8	22	false attempt to compare string with number
+min	8	23	false attempt to compare boolean with number
+min	8	24	false attempt to compare boolean with number
+min	8	25	false attempt to compare table with number
+min	8	26	false attempt to compare function with number
+min	9	1	true -0.0 float
+min	9	2	true -0.0 float
+min	9	3	true -1 integer
+min	9	4	true -0.0 float
+min	9	5	true -7 integer
+min	9	6	true -0.0 float
+min	9	7	true -9223372036854775808 integer
+min	9	8	true -0.0 float
+min	9	9	true -0.0 float
+min	9	10	true -0.0 float
+min	9	11	true -1.5 float
+min	9	12	true -0.0 float
+min	9	13	true -0.0 float
+min	9	14	true -1e+300 float
+min	9	15	true -0.0 float
+min	9	16	true -inf float
+min	9	17	true -0.0 float
+min	9	18	true -0.0 float
+min	9	19	false attempt to compare string with number
+min	9	20	false attempt to compare string with number
+min	9	21	false attempt to compare string with number
+min	9	22	false attempt to compare string with number
+min	9	23	false attempt to compare boolean with number
+min	9	24	false attempt to compare boolean with number
+min	9	25	false attempt to compare table with number
+min	9	26	false attempt to compare function with number
+min	10	1	true 0 integer
+min	10	2	true 1 integer
+min	10	3	true -1 integer
+min	10	4	true 1.5 float
+min	10	5	true -7 integer
+min	10	6	true 1.5 float
+min	10	7	true -9223372036854775808 integer
+min	10	8	true 0.0 float
+min	10	9	true -0.0 float
+min	10	10	true 1.5 float
+min	10	11	true -1.5 float
+min	10	12	true 1.5 float
+min	10	13	true 1.5 float
+min	10	14	true -1e+300 float
+min	10	15	true 1.5 float
+min	10	16	true -inf float
+min	10	17	true 1.5 float
+min	10	18	true 1.5 float
+min	10	19	false attempt to compare string with number
+min	10	20	false attempt to compare string with number
+min	10	21	false attempt to compare string with number
+min	10	22	false attempt to compare string with number
+min	10	23	false attempt to compare boolean with number
+min	10	24	false attempt to compare boolean with number
+min	10	25	false attempt to compare table with number
+min	10	26	false attempt to compare function with number
+min	11	1	true -1.5 float
+min	11	2	true -1.5 float
+min	11	3	true -1.5 float
+min	11	4	true -1.5 float
+min	11	5	true -7 integer
+min	11	6	true -1.5 float
+min	11	7	true -9223372036854775808 integer
+min	11	8	true -1.5 float
+min	11	9	true -1.5 float
+min	11	10	true -1.5 float
+min	11	11	true -1.5 float
+min	11	12	true -1.5 float
+min	11	13	true -1.5 float
+min	11	14	true -1e+300 float
+min	11	15	true -1.5 float
+min	11	16	true -inf float
+min	11	17	true -1.5 float
+min	11	18	true -1.5 float
+min	11	19	false attempt to compare string with number
+min	11	20	false attempt to compare string with number
+min	11	21	false attempt to compare string with number
+min	11	22	false attempt to compare string with number
+min	11	23	false attempt to compare boolean with number
+min	11	24	false attempt to compare boolean with number
+min	11	25	false attempt to compare table with number
+min	11	26	false attempt to compare function with number
+min	12	1	true 0 integer
+min	12	2	true 1 integer
+min	12	3	true -1 integer
+min	12	4	true 3.0 float
+min	12	5	true -7 integer
+min	12	6	true 3.0 float
+min	12	7	true -9223372036854775808 integer
+min	12	8	true 0.0 float
+min	12	9	true -0.0 float
+min	12	10	true 1.5 float
+min	12	11	true -1.5 float
+min	12	12	true 3.0 float
+min	12	13	true 3.0 float
+min	12	14	true -1e+300 float
+min	12	15	true 3.0 float
+min	12	16	true -inf float
+min	12	17	true 3.0 float
+min	12	18	true 3.0 float
+min	12	19	false attempt to compare string with number
+min	12	20	false attempt to compare string with number
+min	12	21	false attempt to compare string with number
+min	12	22	false attempt to compare string with number
+min	12	23	false attempt to compare boolean with number
+min	12	24	false attempt to compare boolean with number
+min	12	25	false attempt to compare table with number
+min	12	26	false attempt to compare function with number
+min	13	1	true 0 integer
+min	13	2	true 1 integer
+min	13	3	true -1 integer
+min	13	4	true 7 integer
+min	13	5	true -7 integer
+min	13	6	true 9223372036854775807 integer
+min	13	7	true -9223372036854775808 integer
+min	13	8	true 0.0 float
+min	13	9	true -0.0 float
+min	13	10	true 1.5 float
+min	13	11	true -1.5 float
+min	13	12	true 3.0 float
+min	13	13	true 1e+300 float
+min	13	14	true -1e+300 float
+min	13	15	true 1e+300 float
+min	13	16	true -inf float
+min	13	17	true 1e+300 float
+min	13	18	true 9.2233720368548e+18 float
+min	13	19	false attempt to compare string with number
+min	13	20	false attempt to compare string with number
+min	13	21	false attempt to compare string with number
+min	13	22	false attempt to compare string with number
+min	13	23	false attempt to compare boolean with number
+min	13	24	false attempt to compare boolean with number
+min	13	25	false attempt to compare table with number
+min	13	26	false attempt to compare function with number
+min	14	1	true -1e+300 float
+min	14	2	true -1e+300 float
+min	14	3	true -1e+300 float
+min	14	4	true -1e+300 float
+min	14	5	true -1e+300 float
+min	14	6	true -1e+300 float
+min	14	7	true -1e+300 float
+min	14	8	true -1e+300 float
+min	14	9	true -1e+300 float
+min	14	10	true -1e+300 float
+min	14	11	true -1e+300 float
+min	14	12	true -1e+300 float
+min	14	13	true -1e+300 float
+min	14	14	true -1e+300 float
+min	14	15	true -1e+300 float
+min	14	16	true -inf float
+min	14	17	true -1e+300 float
+min	14	18	true -1e+300 float
+min	14	19	false attempt to compare string with number
+min	14	20	false attempt to compare string with number
+min	14	21	false attempt to compare string with number
+min	14	22	false attempt to compare string with number
+min	14	23	false attempt to compare boolean with number
+min	14	24	false attempt to compare boolean with number
+min	14	25	false attempt to compare table with number
+min	14	26	false attempt to compare function with number
+min	15	1	true 0 integer
+min	15	2	true 1 integer
+min	15	3	true -1 integer
+min	15	4	true 7 integer
+min	15	5	true -7 integer
+min	15	6	true 9223372036854775807 integer
+min	15	7	true -9223372036854775808 integer
+min	15	8	true 0.0 float
+min	15	9	true -0.0 float
+min	15	10	true 1.5 float
+min	15	11	true -1.5 float
+min	15	12	true 3.0 float
+min	15	13	true 1e+300 float
+min	15	14	true -1e+300 float
+min	15	15	true inf float
+min	15	16	true -inf float
+min	15	17	true inf float
+min	15	18	true 9.2233720368548e+18 float
+min	15	19	false attempt to compare string with number
+min	15	20	false attempt to compare string with number
+min	15	21	false attempt to compare string with number
+min	15	22	false attempt to compare string with number
+min	15	23	false attempt to compare boolean with number
+min	15	24	false attempt to compare boolean with number
+min	15	25	false attempt to compare table with number
+min	15	26	false attempt to compare function with number
+min	16	1	true -inf float
+min	16	2	true -inf float
+min	16	3	true -inf float
+min	16	4	true -inf float
+min	16	5	true -inf float
+min	16	6	true -inf float
+min	16	7	true -inf float
+min	16	8	true -inf float
+min	16	9	true -inf float
+min	16	10	true -inf float
+min	16	11	true -inf float
+min	16	12	true -inf float
+min	16	13	true -inf float
+min	16	14	true -inf float
+min	16	15	true -inf float
+min	16	16	true -inf float
+min	16	17	true -inf float
+min	16	18	true -inf float
+min	16	19	false attempt to compare string with number
+min	16	20	false attempt to compare string with number
+min	16	21	false attempt to compare string with number
+min	16	22	false attempt to compare string with number
+min	16	23	false attempt to compare boolean with number
+min	16	24	false attempt to compare boolean with number
+min	16	25	false attempt to compare table with number
+min	16	26	false attempt to compare function with number
+min	17	1	true nan float
+min	17	2	true nan float
+min	17	3	true nan float
+min	17	4	true nan float
+min	17	5	true nan float
+min	17	6	true nan float
+min	17	7	true nan float
+min	17	8	true nan float
+min	17	9	true nan float
+min	17	10	true nan float
+min	17	11	true nan float
+min	17	12	true nan float
+min	17	13	true nan float
+min	17	14	true nan float
+min	17	15	true nan float
+min	17	16	true nan float
+min	17	17	true nan float
+min	17	18	true nan float
+min	17	19	false attempt to compare string with number
+min	17	20	false attempt to compare string with number
+min	17	21	false attempt to compare string with number
+min	17	22	false attempt to compare string with number
+min	17	23	false attempt to compare boolean with number
+min	17	24	false attempt to compare boolean with number
+min	17	25	false attempt to compare table with number
+min	17	26	false attempt to compare function with number
+min	18	1	true 0 integer
+min	18	2	true 1 integer
+min	18	3	true -1 integer
+min	18	4	true 7 integer
+min	18	5	true -7 integer
+min	18	6	true 9223372036854775807 integer
+min	18	7	true -9223372036854775808 integer
+min	18	8	true 0.0 float
+min	18	9	true -0.0 float
+min	18	10	true 1.5 float
+min	18	11	true -1.5 float
+min	18	12	true 3.0 float
+min	18	13	true 9.2233720368548e+18 float
+min	18	14	true -1e+300 float
+min	18	15	true 9.2233720368548e+18 float
+min	18	16	true -inf float
+min	18	17	true 9.2233720368548e+18 float
+min	18	18	true 9.2233720368548e+18 float
+min	18	19	false attempt to compare string with number
+min	18	20	false attempt to compare string with number
+min	18	21	false attempt to compare string with number
+min	18	22	false attempt to compare string with number
+min	18	23	false attempt to compare boolean with number
+min	18	24	false attempt to compare boolean with number
+min	18	25	false attempt to compare table with number
+min	18	26	false attempt to compare function with number
+min	19	1	false attempt to compare number with string
+min	19	2	false attempt to compare number with string
+min	19	3	false attempt to compare number with string
+min	19	4	false attempt to compare number with string
+min	19	5	false attempt to compare number with string
+min	19	6	false attempt to compare number with string
+min	19	7	false attempt to compare number with string
+min	19	8	false attempt to compare number with string
+min	19	9	false attempt to compare number with string
+min	19	10	false attempt to compare number with string
+min	19	11	false attempt to compare number with string
+min	19	12	false attempt to compare number with string
+min	19	13	false attempt to compare number with string
+min	19	14	false attempt to compare number with string
+min	19	15	false attempt to compare number with string
+min	19	16	false attempt to compare number with string
+min	19	17	false attempt to compare number with string
+min	19	18	false attempt to compare number with string
+min	19	19	true 3 nil
+min	19	20	true 3 nil
+min	19	21	true 3 nil
+min	19	22	true  nil
+min	19	23	false attempt to compare boolean with string
+min	19	24	false attempt to compare boolean with string
+min	19	25	false attempt to compare table with string
+min	19	26	false attempt to compare function with string
+min	20	1	false attempt to compare number with string
+min	20	2	false attempt to compare number with string
+min	20	3	false attempt to compare number with string
+min	20	4	false attempt to compare number with string
+min	20	5	false attempt to compare number with string
+min	20	6	false attempt to compare number with string
+min	20	7	false attempt to compare number with string
+min	20	8	false attempt to compare number with string
+min	20	9	false attempt to compare number with string
+min	20	10	false attempt to compare number with string
+min	20	11	false attempt to compare number with string
+min	20	12	false attempt to compare number with string
+min	20	13	false attempt to compare number with string
+min	20	14	false attempt to compare number with string
+min	20	15	false attempt to compare number with string
+min	20	16	false attempt to compare number with string
+min	20	17	false attempt to compare number with string
+min	20	18	false attempt to compare number with string
+min	20	19	true 3 nil
+min	20	20	true 3.5 nil
+min	20	21	true 3.5 nil
+min	20	22	true  nil
+min	20	23	false attempt to compare boolean with string
+min	20	24	false attempt to compare boolean with string
+min	20	25	false attempt to compare table with string
+min	20	26	false attempt to compare function with string
+min	21	1	false attempt to compare number with string
+min	21	2	false attempt to compare number with string
+min	21	3	false attempt to compare number with string
+min	21	4	false attempt to compare number with string
+min	21	5	false attempt to compare number with string
+min	21	6	false attempt to compare number with string
+min	21	7	false attempt to compare number with string
+min	21	8	false attempt to compare number with string
+min	21	9	false attempt to compare number with string
+min	21	10	false attempt to compare number with string
+min	21	11	false attempt to compare number with string
+min	21	12	false attempt to compare number with string
+min	21	13	false attempt to compare number with string
+min	21	14	false attempt to compare number with string
+min	21	15	false attempt to compare number with string
+min	21	16	false attempt to compare number with string
+min	21	17	false attempt to compare number with string
+min	21	18	false attempt to compare number with string
+min	21	19	true 3 nil
+min	21	20	true 3.5 nil
+min	21	21	true x nil
+min	21	22	true  nil
+min	21	23	false attempt to compare boolean with string
+min	21	24	false attempt to compare boolean with string
+min	21	25	false attempt to compare table with string
+min	21	26	false attempt to compare function with string
+min	22	1	false attempt to compare number with string
+min	22	2	false attempt to compare number with string
+min	22	3	false attempt to compare number with string
+min	22	4	false attempt to compare number with string
+min	22	5	false attempt to compare number with string
+min	22	6	false attempt to compare number with string
+min	22	7	false attempt to compare number with string
+min	22	8	false attempt to compare number with string
+min	22	9	false attempt to compare number with string
+min	22	10	false attempt to compare number with string
+min	22	11	false attempt to compare number with string
+min	22	12	false attempt to compare number with string
+min	22	13	false attempt to compare number with string
+min	22	14	false attempt to compare number with string
+min	22	15	false attempt to compare number with string
+min	22	16	false attempt to compare number with string
+min	22	17	false attempt to compare number with string
+min	22	18	false attempt to compare number with string
+min	22	19	true  nil
+min	22	20	true  nil
+min	22	21	true  nil
+min	22	22	true  nil
+min	22	23	false attempt to compare boolean with string
+min	22	24	false attempt to compare boolean with string
+min	22	25	false attempt to compare table with string
+min	22	26	false attempt to compare function with string
+min	23	1	false attempt to compare number with boolean
+min	23	2	false attempt to compare number with boolean
+min	23	3	false attempt to compare number with boolean
+min	23	4	false attempt to compare number with boolean
+min	23	5	false attempt to compare number with boolean
+min	23	6	false attempt to compare number with boolean
+min	23	7	false attempt to compare number with boolean
+min	23	8	false attempt to compare number with boolean
+min	23	9	false attempt to compare number with boolean
+min	23	10	false attempt to compare number with boolean
+min	23	11	false attempt to compare number with boolean
+min	23	12	false attempt to compare number with boolean
+min	23	13	false attempt to compare number with boolean
+min	23	14	false attempt to compare number with boolean
+min	23	15	false attempt to compare number with boolean
+min	23	16	false attempt to compare number with boolean
+min	23	17	false attempt to compare number with boolean
+min	23	18	false attempt to compare number with boolean
+min	23	19	false attempt to compare string with boolean
+min	23	20	false attempt to compare string with boolean
+min	23	21	false attempt to compare string with boolean
+min	23	22	false attempt to compare string with boolean
+min	23	23	false attempt to compare two boolean values
+min	23	24	false attempt to compare two boolean values
+min	23	25	false attempt to compare table with boolean
+min	23	26	false attempt to compare function with boolean
+min	24	1	false attempt to compare number with boolean
+min	24	2	false attempt to compare number with boolean
+min	24	3	false attempt to compare number with boolean
+min	24	4	false attempt to compare number with boolean
+min	24	5	false attempt to compare number with boolean
+min	24	6	false attempt to compare number with boolean
+min	24	7	false attempt to compare number with boolean
+min	24	8	false attempt to compare number with boolean
+min	24	9	false attempt to compare number with boolean
+min	24	10	false attempt to compare number with boolean
+min	24	11	false attempt to compare number with boolean
+min	24	12	false attempt to compare number with boolean
+min	24	13	false attempt to compare number with boolean
+min	24	14	false attempt to compare number with boolean
+min	24	15	false attempt to compare number with boolean
+min	24	16	false attempt to compare number with boolean
+min	24	17	false attempt to compare number with boolean
+min	24	18	false attempt to compare number with boolean
+min	24	19	false attempt to compare string with boolean
+min	24	20	false attempt to compare string with boolean
+min	24	21	false attempt to compare string with boolean
+min	24	22	false attempt to compare string with boolean
+min	24	23	false attempt to compare two boolean values
+min	24	24	false attempt to compare two boolean values
+min	24	25	false attempt to compare table with boolean
+min	24	26	false attempt to compare function with boolean
+min	25	1	false attempt to compare number with table
+min	25	2	false attempt to compare number with table
+min	25	3	false attempt to compare number with table
+min	25	4	false attempt to compare number with table
+min	25	5	false attempt to compare number with table
+min	25	6	false attempt to compare number with table
+min	25	7	false attempt to compare number with table
+min	25	8	false attempt to compare number with table
+min	25	9	false attempt to compare number with table
+min	25	10	false attempt to compare number with table
+min	25	11	false attempt to compare number with table
+min	25	12	false attempt to compare number with table
+min	25	13	false attempt to compare number with table
+min	25	14	false attempt to compare number with table
+min	25	15	false attempt to compare number with table
+min	25	16	false attempt to compare number with table
+min	25	17	false attempt to compare number with table
+min	25	18	false attempt to compare number with table
+min	25	19	false attempt to compare string with table
+min	25	20	false attempt to compare string with table
+min	25	21	false attempt to compare string with table
+min	25	22	false attempt to compare string with table
+min	25	23	false attempt to compare boolean with table
+min	25	24	false attempt to compare boolean with table
+min	25	25	false attempt to compare two table values
+min	25	26	false attempt to compare function with table
+min	26	1	false attempt to compare number with function
+min	26	2	false attempt to compare number with function
+min	26	3	false attempt to compare number with function
+min	26	4	false attempt to compare number with function
+min	26	5	false attempt to compare number with function
+min	26	6	false attempt to compare number with function
+min	26	7	false attempt to compare number with function
+min	26	8	false attempt to compare number with function
+min	26	9	false attempt to compare number with function
+min	26	10	false attempt to compare number with function
+min	26	11	false attempt to compare number with function
+min	26	12	false attempt to compare number with function
+min	26	13	false attempt to compare number with function
+min	26	14	false attempt to compare number with function
+min	26	15	false attempt to compare number with function
+min	26	16	false attempt to compare number with function
+min	26	17	false attempt to compare number with function
+min	26	18	false attempt to compare number with function
+min	26	19	false attempt to compare string with function
+min	26	20	false attempt to compare string with function
+min	26	21	false attempt to compare string with function
+min	26	22	false attempt to compare string with function
+min	26	23	false attempt to compare boolean with function
+min	26	24	false attempt to compare boolean with function
+min	26	25	false attempt to compare table with function
+min	26	26	false attempt to compare two function values
+min	false case:32: bad argument #1 to 'f' (value expected)	true 4
+min	true -2
+--- what-a-call-leaves-in-the-registers
+1	nil	nil
+1	2	1	2
+2	2	3
+3	2	nil	6	number	string	table	function	boolean	nil
+2	2	1
+true	true	true	2	nil	nil
+false	false	false	false	bad argument #1 to 'rawlen' (table or string expected, got number)
+0	2	1	b	c
+false	bad argument #1 to 'type' (value expected)
+--- strings-by-byte-and-length
+-8
+-7
+-6
+-5	104
+-4	0
+-3	108
+-2	108
+-1	111
+0
+1	104
+2	0
+3	108
+4	108
+5	111
+6
+7
+8
+104	104	0	0	1	0	4
+nil	false	true	false	bad argument #2 to 'string.byte' (number has no integer representation)
+false	false	bad argument #1 to 'string.len' (string expected, got table)
+--- errors-of-short-functions-name-them
+false	case:1: bad argument #1 to 'floor' (number expected, got string)
+false	case:2: bad argument #2 to 'fmod' (zero)
+false	attempt to compare number with string
+false	case:4: bad argument #1 to 'byte' (number expected, got table)
+--- hooks-see-short-functions
+return sethook, call floor, return floor, call type, return type, call sethook

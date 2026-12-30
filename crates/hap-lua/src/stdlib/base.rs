@@ -1,10 +1,10 @@
 //! The base library (`lbaselib.c`). `dofile` and `loadfile` are in the `load` module.
 
-use super::{LibFn, register};
+use super::{LibFn, register, set_leaves};
 use crate::error::LuaError;
 use crate::number::is_space;
 use crate::value::{Type, Value};
-use crate::vm::{Action, CallStatus, Event, Lua, ProtectedBy};
+use crate::vm::{Action, CallStatus, Event, Leaf, Lua, ProtectedBy};
 
 type Outcome = Result<Action, LuaError>;
 
@@ -138,6 +138,39 @@ fn kind_of(lua: &mut Lua) -> Outcome {
     let value = lua.check_any(1)?;
     let name = lua.new_string(value.type_name())?;
     give(lua, name)
+}
+
+fn kind_of_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    Some((
+        lua.existing_string(args.first()?.type_name().as_bytes())?,
+        0,
+    ))
+}
+
+fn rawequal_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    let equal = lua.raw_equal(*args.first()?, *args.get(1)?);
+    Some((Value::Bool(equal), 0))
+}
+
+fn rawlen_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    let length = match *args.first()? {
+        Value::Table(t) => lua.raw_len(t),
+        value => lua.bytes(value)?.len() as i64,
+    };
+    Some((Value::Int(length), 0))
+}
+
+fn rawget_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    match args {
+        &[Value::Table(t), key, ..] => Some((lua.raw_get(t, key), 0)),
+        _ => None,
+    }
+}
+
+/// `select('#', ...)`
+fn select_at_once(lua: &Lua, args: &[Value]) -> Option<(Value, u32)> {
+    let (&first, rest) = args.split_first()?;
+    (lua.bytes(first)?.first() == Some(&b'#')).then_some((Value::Int(rest.len() as i64), 0))
 }
 
 fn getmetatable(lua: &mut Lua) -> Outcome {
@@ -546,6 +579,14 @@ pub(crate) fn open_base(lua: &mut Lua) {
     // A state without a memory limit cannot fail to open a library.
     let open = |lua: &mut Lua| -> Result<(), LuaError> {
         let globals = register(lua, "_G", &functions)?;
+        let leaves: [(&str, Leaf); 5] = [
+            ("rawequal", rawequal_at_once),
+            ("rawget", rawget_at_once),
+            ("rawlen", rawlen_at_once),
+            ("select", select_at_once),
+            ("type", kind_of_at_once),
+        ];
+        set_leaves(lua, globals, &leaves)?;
         let next = lua.get_field(globals, "next")?;
         let step = lua.create_function(Vec::new(), ipairs_step)?;
         for (name, f, upvalue) in [("pairs", pairs as LibFn, next), ("ipairs", ipairs, step)] {

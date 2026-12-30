@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use super::call::{Action, Step, Stepped};
 use super::ops::{self, Source};
-use super::thread::{FrameKind, LuaFrame, Then, ThreadState};
-use super::{Event, Hook, Lua, Resume};
+use super::thread::{FrameKind, HEADROOM, LuaFrame, Then, ThreadState};
+use super::{Event, Hook, HostFn, Lua, Resume, hooks};
 use crate::bytecode::{ArithOp, Op, Proto, Rk};
 use crate::error::LuaError;
 use crate::heap::{Function, Upvalue};
@@ -309,6 +309,9 @@ impl Lua {
         then: Then,
         c_call: bool,
     ) -> Result<Option<Step>, LuaError> {
+        if !c_call && self.call_leaf(func, then) {
+            return Ok(None);
+        }
         let depth = self.thread.frames.len();
         let returned = match self.call_at(func, then, c_call)? {
             Step::Act(Action::Return(n)) => n,
@@ -322,6 +325,55 @@ impl Lua {
             }
             other => Some(other),
         })
+    }
+
+    /// Calls the function in slot `func` without a frame, if it has a [`Leaf`](super::Leaf) which takes these
+    /// arguments and nothing could tell: no hook wants the call, and a frame could be had without growing
+    /// anything.
+    #[inline]
+    fn call_leaf(&mut self, func: usize, then: Then) -> bool {
+        let Value::Function(f) = self.thread.stack[func] else {
+            return false;
+        };
+        let leaf = match self.function(f) {
+            Some(Function::Host {
+                f: HostFn::Leaf(_, leaf),
+                ..
+            }) => *leaf,
+            _ => return false,
+        };
+        let Then::Results { wanted } = then else {
+            return false;
+        };
+        let top = self.thread.top;
+        let end = func + wanted.unwrap_or(1).max(1);
+        if self.thread.frames.len() >= self.thread.frame_room
+            || end.max(top + HEADROOM) > self.thread.stack.len()
+            || self.thread.script.is_some()
+                && (self.hook_wants(hooks::CALL) || self.hook_wants(hooks::RETURN))
+        {
+            return false;
+        }
+        let Some((value, work)) = leaf(self, &self.thread.stack[func + 1..top]) else {
+            return false;
+        };
+        self.work(u64::from(work));
+        self.thread.stack[func] = value;
+        // As `deliver` leaves the stack of a Lua caller.
+        match wanted {
+            Some(count) => {
+                if count > 1 {
+                    self.thread.stack[func + 1..func + count].fill(Value::Nil);
+                }
+                self.thread.top = match self.thread.frames.last().map(|f| &f.kind) {
+                    Some(FrameKind::Lua(frame)) => frame.top,
+                    _ => func + count,
+                };
+            }
+            None => self.thread.top = func + 1,
+        }
+        self.pinned.clear();
+        true
     }
 
     /// Whether an instruction which allocates has to collect or finalize first.

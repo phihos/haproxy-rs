@@ -283,6 +283,10 @@ impl Heap {
         Ok(StrRef(i))
     }
 
+    pub fn existing(&self, bytes: &[u8]) -> Option<StrRef> {
+        self.interned.get(bytes).map(StrRef)
+    }
+
     pub fn str(&self, s: StrRef) -> &[u8] {
         self.strings.get(s.index()).map_or(&[], |b| b)
     }

@@ -21,7 +21,7 @@ pub(crate) use coroutine::open_coroutine;
 use crate::error::LuaError;
 use crate::system::SysError;
 use crate::value::{TableRef, Value};
-use crate::vm::{Action, Lua};
+use crate::vm::{Action, Leaf, Lua};
 
 /// The libraries that are opened one by one (`tune.lua.openlibs`); base and coroutine are always there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -110,6 +110,19 @@ fn file_result(
 
 /// A library function.
 pub type LibFn = fn(&mut Lua) -> Result<Action, LuaError>;
+
+/// Gives functions of `library` their short way (see [`Leaf`]).
+pub(crate) fn set_leaves(
+    lua: &mut Lua,
+    library: TableRef,
+    leaves: &[(&str, Leaf)],
+) -> Result<(), LuaError> {
+    for &(name, leaf) in leaves {
+        let function = lua.get_field(library, name)?;
+        lua.set_leaf(function, leaf);
+    }
+    Ok(())
+}
 
 /// Puts `functions` into the table of library `name`, creating it as a global, or into the globals for `_G`.
 pub fn register(
