@@ -35,6 +35,9 @@ Sets beside `ends.py`, each run with both binaries (their first lines say how):
   to its connection;
 - `h3ends.py`: HTTP/3 clients, and with `--server` QUIC servers (the reference is the other end);
 - `kinds.py`: connect timeouts, queues, `option abortonclose`, FastCGI applications;
+- `scripts/tcp_connect_ends.py`: what `mode tcp` logs when the client ends before, during and after the connect.
+  An orderly end known before the attempt shuts nothing (`--`/`sC`), one heard of while it is made is `CC`; a failed
+  attempt with a delay ahead, and a queue, end an end known before with `--`;
 - `TLS=1 ends.py` (with `s.pem`): the same ends with TLS on both sides.
 
 `ends.py` (copy to a scratch directory): run once with `../upstream/ref/haproxy`, once with `target/debug/haproxy`,

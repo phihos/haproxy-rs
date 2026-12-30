@@ -131,6 +131,8 @@ class Server:
         for step in self.case.get("reply", []):
             if isinstance(step, float): time.sleep(step)
             elif step == "shut": c.shutdown(socket.SHUT_WR)
+            # ("stall",): nothing is read for as long as the sleep which follows.
+            elif isinstance(step, tuple): pass
             elif step == "again":
                 # A second request on the same connection.
                 buf = buf.split(mark, 1)[1]

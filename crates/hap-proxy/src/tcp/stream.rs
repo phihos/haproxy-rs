@@ -528,22 +528,36 @@ struct Watch {
     /// the content rules had waited for it.
     on: bool,
     held: usize,
-    /// Its close had ended the wait of the content rules: that is no news any
+    /// Its end was known before the connection was begun: that is no news any
     /// more.
     shut: bool,
 }
 
 impl Watch {
+    /// C: the stream reads what is there before it connects (`sc_sync_recv`), and an end which it
+    /// learns of then shuts no connection which is being made (`back_handle_st_con`).
     fn new(stream: &mut Stream<'_>) -> Watch {
         let waited = stream.rules_waited;
+        if let Some(client) = pipe(stream)
+            && client.received(Side::Client).is_empty()
+        {
+            client.sync_receive(Side::Client);
+        }
         let (held, ended) = pipe(stream).map_or((0, false), |p| {
             (p.received(Side::Client).len(), p.ended(Side::Client))
         });
         Watch {
             on: waited || held == 0,
             held,
-            shut: waited && ended,
+            shut: ended,
         }
+    }
+
+    /// Whether the stream shuts the server's side before another attempt and so ends without a
+    /// cause: its client had sent nothing and ended before the first one was begun (`sc_shutdown`
+    /// of a stream connector which waits for its turn).
+    fn over(&self, client: &Pipe) -> bool {
+        self.shut && client.received(Side::Client).is_empty() && !client.closed(Side::Client)
     }
 
     /// Whether the client has given up: with nothing of it here its close
@@ -577,6 +591,7 @@ impl Watch {
 /// A server for the stream, waited for in a queue if need be, while the client
 /// is watched.
 async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
+    let known = Watch::new(stream).shut;
     let refused = loop {
         let ticket = match queue::assign(stream, None) {
             Assign::Ready(server) => return Some(server),
@@ -612,7 +627,11 @@ async fn server_for(stream: &mut Stream<'_>) -> Option<usize> {
         (Refusal::Gone, Some(cause)) => stream.end(&[cause, b'Q']),
         // One which closed in order is not counted as an abort.
         (Refusal::Gone, None) => {
-            stream.end(b"CQ");
+            // Known before it was queued, its end shuts the server's side there, which is no
+            // cause.
+            if !known {
+                stream.end(b"CQ");
+            }
             return None;
         }
         _ => {}
@@ -751,6 +770,9 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
                 Retry::Again { delay, choose } => {
                     stream.server_conn = None;
                     let delay = delay.unwrap_or_default();
+                    if !delay.is_zero() && pipe(stream).is_some_and(|client| watch.over(client)) {
+                        return Next::End;
+                    }
                     // Told once the client will send nothing and there is
                     // nothing to send: then no attempt is repeated.
                     let gone = Watch { ..watch }.gone(pipe(stream));
