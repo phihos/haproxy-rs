@@ -1164,6 +1164,10 @@ impl Response for H2Response<'_> {
 /// Serves the request `head` and then lets its stream go.
 ///
 /// Not an `async fn`, whose future would hold what it is given twice.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "an `async fn` would hold its arguments twice"
+)]
 pub fn serve(
     link: Link,
     head: Head,
