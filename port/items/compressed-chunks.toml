@@ -1,0 +1,14 @@
+title = "Compressed responses cut into C's chunks; what `show cache` leaves out"
+status = "ready"
+priority = 10
+depends_on = ["cache-cost", "log-then-release"]
+touches = ["crates/hap-proxy/src/filters/compression.rs", "crates/hap-proxy/src/filters/chain.rs", "crates/hap-proxy/src/stream/transfer", "crates/hap-proxy/src/cli/cache.rs", "crates/hap-core/src/slz"]
+subsystems = []
+vtc = []
+details = """
+Left by cache-cost.
+1. `exchange.py cases_compression.py` (compare-http-exchanges): 11 of 182 cases differ on every run, the reference against itself never: the chunked ones (chunked-*, trailers, minsize-chunked-*, req-chunked-*, drop-*-trailers). The compressed output is cut elsewhere, so the client sees other chunks and perhaps other bytes (a flush of the encoder is
+visible in the output). Find when C calls the filter's payload callback and its flush for chunked messages (flt_http_comp.c `comp_http_payload`, `htx_compression_buffer_end`; filters.c) and do the same. `random_filters.py` seed 61415 cases 9 and 44 too.
+2. `show cache`: C's `cli_io_handler_show_cache` moves its key on before `applet_putchk`, so the line for which there is no room is lost at each yield (496 of 500 entries printed, 7936 of 8000), and an expired entry leaves the line before it in the buffer, which is then printed again (read, not run).
+Copy both: which lines are lost follows from the room of the applet's buffer. Hashes are seeded by process, so compare counts, for several sizes and numbers of entries, in one read and with a slow reader.
+"""

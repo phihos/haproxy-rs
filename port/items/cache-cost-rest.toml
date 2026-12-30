@@ -1,0 +1,16 @@
+title = "Cache: storing, replacing and `vary`; compression of small bodies"
+status = "ready"
+priority = 11
+depends_on = ["compressed-chunks"]
+touches = ["crates/hap-cache/", "crates/hap-proxy/src/filters/cache.rs", "crates/hap-proxy/src/filters/compression.rs", "crates/hap-proxy/src/stream/service.rs"]
+subsystems = []
+vtc = []
+details = """
+Left by cache-cost, C and ours, us of CPU a request (`cachecost.py`, `rules_cost.py` kind compression; quick build on a loaded machine, so measure again with a release build first and drop what is not there):
+1. storing 100 kB in a full 16 MB cache: 85 and 110 (without a cache 70 and 52, so storing costs 15 and 57). Bodies are allocated anew; C writes into blocks of 1 kB of one area. Is it memory touched for the first time, copies, or freeing the evicted?
+2. replacing 1 kB objects in a full cache 15.5 and 25.8, mixed sizes 18.8 and 31.4; not profiled.
+3. 100,000 objects: fill 28.6 and 37.5, hits 19.5 and 27.2.
+4. a hit with `vary` 9 to 11 and 13 to 17, swinging to 29.
+5. a hit of 100 kB 35.7 and 44.3: a 16 kB allocation and copy for each chunk.
+6. compression of 1600 bytes adds 2 to 12 us more than C's: no page faults, the same system calls, no hot spot. Try with a simulated cache (icount.py SIM=yes) which part misses.
+"""

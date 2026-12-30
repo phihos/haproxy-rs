@@ -147,3 +147,5 @@ What is left is the head of the response (752 bytes) and what lies around it (`f
 
 30 December, `many-headers` (release builds, one thread, us a request, C, before, after): 97 header lines 13.6, 27.7, 21.6; without them 8.8, 15.8, 13.0; a browser's headers with 40 connections 18.4, 24.9, 24.4. The parser alone takes 0.56 to 0.65 of its time before, and as many instructions as C's for 97 lines. So the rest of the gap of a usual request, some 6 us, is not in the parser.
 A longest prefix among 100,000 `path_beg` patterns: a hash for each length 110 ns, a search in a `BTreeMap` 200 to 240, so the hashes stay.
+
+30 December, `cache-cost` (release builds, us a hit, C, before, after): 1 kB 12.2, 11.4, 13.1 (one run after); 100 kB 35.7, 53 to 59, 44.3; 5 MB 2260, 3000 to 3100, 2054. Each 16 kB went out as two sends and was copied; now blocks move, and 5 MB take 308 sends (before 586, C 307).
