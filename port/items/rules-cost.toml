@@ -1,0 +1,18 @@
+title = "What rules, converters, maps, variables and Lua cost for one request, against C"
+status = "ready"
+priority = 7
+depends_on = ["quic-request-cost"]
+touches = ["crates/hap-sample/", "crates/hap-proxy/src/http_rules/", "crates/hap-lua/", "crates/hap-proxy/src/lua/"]
+subsystems = []
+vtc = []
+details = """
+All tracked figures are of a proxy without rules; nobody has measured what the rules of a real configuration add. A first look at the optimised build (one thread, ten connections, us of CPU a request, C and ours):
+a `return` alone 5.0 and 5.5; 50 `set-var(txn.x) hdr(host),lower,concat` 21.0 and 26.0; ten `replace-header` with a greedy pattern 12.5 and 14.5; `map_beg` with 1000 entries 5.5 and 7.0; 200 pairs of ACLs 21.5 and 21.0; 200 patterns of
+`map_reg` 5.5 and 5.5; tracking a counter 5.5 and 6.0.
+1. A script (rules_cost.py, one frontend a kind, C and ours taking turns) which gives what a kind adds above a plain request: fetches (headers, cookies, url params, body), every group of converters, each matching method with 1, 1000 and
+   100,000 entries, variables of each scope, captures, log-format with many fields, replace and regsub, json and jwt converters, stick table counters, `use_backend` and `use-server` lists, deny, redirect, compression.
+2. Lua, which has an interpreter of our own: actions, fetches, services and filters which do little, and pure computation (loops, string building, tables, string.format, patterns, garbage) against C with liblua5.4, startup of large scripts and
+   memory of a state. Probably the largest gap; if so, most of the time goes there.
+3. Mend what is more than a tenth above C, largest first, each with its figure before and after; what stays goes into the report as a list with factors.
+Results of expressions stay as they are: the comparison scripts of record-reference-samples and compare-with-liblua over fresh seeds.
+"""
