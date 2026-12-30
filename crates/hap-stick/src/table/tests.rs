@@ -187,6 +187,22 @@ fn keys_are_cut_and_filled() {
     assert!(long.key(KeyValue::Binary(b"abcdefghi")).is_some());
 }
 
+#[test]
+fn keys_kept_in_place_and_outside_are_found_alike() {
+    let mut settings = Settings::new(b"t".to_vec(), KeyType::Str, 100);
+    (settings.key_size, settings.bufsize, settings.message_size) = (101, 16384, 24);
+    let table = Table::new(settings);
+    let texts: Vec<String> = [0, 1, 21, 22, 23, 90].map(|n| "x".repeat(n)).into();
+    for text in &texts {
+        drop(table.entry(&key(&table, text), 1).expect("room"));
+    }
+    assert_eq!(keys(&table), texts);
+    for text in &texts {
+        let found = table.lookup(&key(&table, text)).expect("there");
+        assert_eq!(found.key(), text.as_bytes());
+    }
+}
+
 /// A string longer than a whole update can carry is stored cut, so that looking
 /// for it does not find what asking for it gave.
 #[test]
