@@ -182,6 +182,15 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
 - C runs every script with a count hook, which makes its interpreter trap each instruction: compare against
   `scripts/hooked.py`, not against a plain `lua_pcall`, with `cargo build --profile quick -p hap-lua --example
   lua-run` on our side.
+- `scripts/speed.py BEFORE,AFTER a.lua b.lua` does this: whole scripts, in turns, the least of `N` runs less an
+  empty script's. Other people's load moves single figures by a tenth: compare builds in one call, never with a
+  figure from before.
+- Callgrind of `lua-run` needs symbols: `CARGO_PROFILE_QUICK_STRIP=false CARGO_PROFILE_QUICK_DEBUG=line-tables-only`.
+  In `hooked.py` under callgrind python itself is some 59 M instructions; subtract them.
+- A `Frame` (vm/thread.rs) beyond 128 bytes is written with `memcpy` at every call; a const assert holds it there.
+- Allocations of a request to a Lua service: ours is the difference of the blocks `valgrind --tool=dhat` counts
+  for 1000 and 2000 requests; liblua's that of the calls of `hlua_alloc` which callgrind of the reference counts
+  (`callgrind_annotate --tree=both`), where calls which free are among them.
 - Instructions do not show the whole cost: loops of arithmetic had 1.06 times liblua's and 2.3 times its CPU
   time. A `Value` written as tag and payload and read back as 16 bytes waits for the store buffer; copy a fresh one
   through `value::copy_slot` or a `match`, and write a result straight into its slot. Measure CPU time of a long
