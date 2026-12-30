@@ -719,7 +719,7 @@ impl Lua {
             self.thread.to_close.pop();
             let protect = self.top_host_frame().and_then(|f| f.protect.as_mut());
             if let Some(p) = protect {
-                p.unwinding = error;
+                p.unwinding = error.map(Box::new);
             }
             // The call goes above everything still to be closed.
             let top = slot + 1;
@@ -978,7 +978,7 @@ impl Lua {
                 let (level, error) = match &mut self.thread.frames[catcher].kind {
                     FrameKind::Host(HostFrame {
                         protect: Some(p), ..
-                    }) => (p.level, p.unwinding.take()),
+                    }) => (p.level, p.unwinding.take().map(|e| *e)),
                     _ => (0, None),
                 };
                 self.close_level(catcher, level, error)

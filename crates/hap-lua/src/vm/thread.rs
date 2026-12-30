@@ -85,8 +85,9 @@ pub(crate) struct Protect {
     pub handler: Option<usize>,
     /// Slot of the protected function; everything from here is unwound.
     pub level: usize,
-    /// The error being propagated while `__close` methods run.
-    pub unwinding: Option<LuaError>,
+    /// The error being propagated while `__close` methods run. Boxed, as is what
+    /// is rare in a frame: one of more than 128 bytes is copied by a call.
+    pub unwinding: Option<Box<LuaError>>,
 }
 
 pub(crate) struct HostFrame {
@@ -113,6 +114,9 @@ pub(crate) struct Frame {
     /// A coroutine cannot yield across this frame.
     pub no_yield: bool,
 }
+
+// Entering a function writes one in place; beyond 128 bytes it is a `memcpy`.
+const _: () = assert!(std::mem::size_of::<Frame>() <= 128);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum ThreadState {

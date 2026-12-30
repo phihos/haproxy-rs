@@ -108,7 +108,7 @@ impl Marker<'_> {
                 }
                 FrameKind::Host(f) => {
                     self.mark(Value::Function(f.function));
-                    if let Some(e) = f.protect.as_ref().and_then(|p| p.unwinding) {
+                    if let Some(e) = f.protect.as_ref().and_then(|p| p.unwinding.as_deref()) {
                         self.mark(e.value);
                     }
                 }
