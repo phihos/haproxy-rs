@@ -1,5 +1,5 @@
 title = "External checks: hundreds at once give other results than C"
-status = "ready"
+status = "active"
 priority = 6
 depends_on = ["long-answers-rest"]
 touches = ["crates/hap-proxy/src/checks/"]
