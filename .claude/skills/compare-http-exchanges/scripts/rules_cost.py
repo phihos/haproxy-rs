@@ -51,7 +51,6 @@ reference, ours before the item's changes, and the factor of the two totals. A k
     lp-oop             177.1  349.4  1.97
     lp-closures        122.3  229.1  1.87
     lp-pcall            53.8   97.1  1.80
-    lp-coroutine        20.8   24.5  1.18
     lp-garbage         249.8  286.3  1.15
     lp-vararg           55.1  119.6  2.17
 """
@@ -349,8 +348,9 @@ pure("pcall", function()
   end
   return n
 end)
+-- A script cannot make a coroutine while a stream runs it.
+local co = coroutine.wrap(function() while true do coroutine.yield(1) end end)
 pure("coroutine", function()
-  local co = coroutine.wrap(function() while true do coroutine.yield(1) end end)
   local n = 0 for i = 1, 300 do n = n + co() end
   return n
 end)
