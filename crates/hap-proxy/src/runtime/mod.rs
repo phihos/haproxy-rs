@@ -178,19 +178,6 @@ pub(crate) struct Running {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_turn_is_what_the_tuning_says_or_as_long_as_in_c() {
-        let n = NonZeroI32::new;
-        assert_eq!(turn_limits(None, None), (280, 200));
-        assert_eq!(turn_limits(n(-1), n(-7)), (280, 200));
-        assert_eq!(turn_limits(n(1), n(3)), (1, 3));
-    }
-}
-
-#[cfg(test)]
 impl Running {
     /// Waits for every thread to end. False if `limit` passes first.
     pub(crate) fn wait(self, limit: Duration) -> bool {
@@ -504,4 +491,17 @@ fn run_thread(
     // Idle connections to servers go with the runtime.
     hap_net::leave_unannounced();
     filters::trace::thread(proxies.proxies.live().map(|(_, p)| p), place.index, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_is_what_the_tuning_says_or_as_long_as_in_c() {
+        let n = NonZeroI32::new;
+        assert_eq!(turn_limits(None, None), (280, 200));
+        assert_eq!(turn_limits(n(-1), n(-7)), (280, 200));
+        assert_eq!(turn_limits(n(1), n(3)), (1, 3));
+    }
 }
