@@ -142,6 +142,8 @@ async fn serve(
     let probe = transport.probe();
     let (mut reader, mut writer) = tokio::io::split(transport);
     let mut buffer = Vec::new();
+    // How much of `buffer` has been read as commands.
+    let mut taken = 0;
     // Those of the stream, for the commands of scripts.
     let mut variables = crate::lua::cli_stream::CliVars::default();
     let mut chunk = vec![0; bufsize];
@@ -158,17 +160,25 @@ async fn serve(
     let mut pending = Vec::new();
     'connection: loop {
         let limit = client.timeout;
-        let unread = buffer.len();
-        match input.parse(&mut buffer) {
+        let mut rest = &buffer[taken..];
+        let unread = rest.len();
+        let parsed = input.parse(&mut rest);
+        let left = rest.len();
+        taken = buffer.len() - left;
+        match parsed {
             Parsed::Line(line) => {
                 // What `show sess` says the stream has read.
                 if let Some(entry) = &client.stream {
-                    let read = unread.saturating_sub(buffer.len());
+                    let read = unread - left;
                     entry.doing.lock().bytes[0] += read as u64;
                 }
                 for command in line.commands() {
                     let last = command.last;
                     let reply = client.execute(&command);
+                    // What goes on to read takes the rest of the buffer.
+                    if matches!(reply, Reply::Wait(_) | Reply::Http(_) | Reply::Script(_)) {
+                        buffer.drain(..std::mem::take(&mut taken));
+                    }
                     // What waits or writes by itself has them leave first.
                     let writes = matches!(
                         reply,
@@ -333,7 +343,8 @@ async fn serve(
                         pending.append(&mut out);
                     }
                     // `buffer_almost_full()` of C's.
-                    if (last && !buffer.contains(&b'\n') || pending.len() >= bufsize - bufsize / 4)
+                    if (last && !buffer[taken..].contains(&b'\n')
+                        || pending.len() >= bufsize - bufsize / 4)
                         && flush(&mut writer, &mut pending, client.timeout)
                             .await
                             .is_err()
@@ -366,6 +377,7 @@ async fn serve(
                 {
                     break;
                 }
+                buffer.drain(..std::mem::take(&mut taken));
                 let room = bufsize.saturating_sub(buffer.len());
                 if ended || room == 0 {
                     if ended {

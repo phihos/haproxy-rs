@@ -138,7 +138,11 @@ impl Applet {
     pub async fn feed(&mut self, master: &Master, data: &mut Vec<u8>) -> Outcome {
         let mut outcome = Outcome::default();
         while !outcome.close && outcome.reload.is_none() {
-            let line = match self.input.parse(data) {
+            let mut rest = &data[..];
+            let parsed = self.input.parse(&mut rest);
+            let taken = data.len() - rest.len();
+            data.drain(..taken);
+            let line = match parsed {
                 Parsed::More => break,
                 Parsed::Line(line) => line,
                 Parsed::Error(message) => {

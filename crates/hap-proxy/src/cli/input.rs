@@ -93,6 +93,13 @@ fn delimited(data: &[u8], room: usize) -> Option<usize> {
     None
 }
 
+/// Takes the first `len` bytes of `input`.
+fn take<'a>(input: &mut &'a [u8], len: usize) -> &'a [u8] {
+    let (taken, rest) = input.split_at(len);
+    *input = rest;
+    taken
+}
+
 impl Input {
     pub fn new(bufsize: usize, max_payload: usize) -> Input {
         Input {
@@ -109,8 +116,10 @@ impl Input {
     }
 
     /// Takes from the front of `input` what makes up the next command line.
-    /// The caller keeps at most `tune.bufsize` bytes there.
-    pub fn parse(&mut self, input: &mut Vec<u8>) -> Parsed {
+    /// The caller keeps at most `tune.bufsize` bytes there, and drops what
+    /// is taken when it likes: moving the rest up for every line costs more
+    /// than the line.
+    pub fn parse(&mut self, input: &mut &[u8]) -> Parsed {
         while !input.is_empty() {
             let parsed = if self.payload.is_some() {
                 self.payload_line(input)
@@ -124,7 +133,7 @@ impl Input {
         Parsed::More
     }
 
-    fn command_segment(&mut self, input: &mut Vec<u8>) -> Option<Parsed> {
+    fn command_segment(&mut self, input: &mut &[u8]) -> Option<Parsed> {
         let room = self.bufsize.saturating_sub(self.line.len());
         let Some(len) = delimited(input, room) else {
             if room == 0 || input.len() > room - 1 {
@@ -133,7 +142,7 @@ impl Input {
             return Some(Parsed::More);
         };
         let start = self.line.len();
-        self.line.extend(input.drain(..len));
+        self.line.extend_from_slice(take(input, len));
         // The delimiter becomes a NUL.
         let end = self.line.len() - 1;
         let delimiter = std::mem::replace(&mut self.line[end], 0);
@@ -184,7 +193,7 @@ impl Input {
         None
     }
 
-    fn payload_line(&mut self, input: &mut Vec<u8>) -> Option<Parsed> {
+    fn payload_line(&mut self, input: &mut &[u8]) -> Option<Parsed> {
         let payload = self.payload.as_mut()?;
         loop {
             let room = payload.size.saturating_sub(payload.data.len());
@@ -195,7 +204,7 @@ impl Input {
                 .position(|&c| c == b'\n');
             if let Some(at) = found {
                 let start = payload.data.len();
-                payload.data.extend(input.drain(..=at));
+                payload.data.extend_from_slice(take(input, at + 1));
                 let start = payload.partial.take().unwrap_or(start);
                 let line = &payload.data[start..payload.data.len() - 1];
                 let ends = line.len() == payload.pattern.len()
@@ -216,7 +225,7 @@ impl Input {
             if room != 0 && input.len() < room {
                 // The start of a line: kept, to make room for the rest.
                 payload.partial.get_or_insert(payload.data.len());
-                payload.data.append(input);
+                payload.data.extend_from_slice(take(input, input.len()));
                 return Some(Parsed::More);
             }
             let wanted = input.len() + payload.data.len();
@@ -286,7 +295,7 @@ mod tests {
     type Commands = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
     fn lines(input: &mut Input, data: &[u8]) -> Result<Vec<Commands>, &'static str> {
-        let mut buffer = data.to_vec();
+        let mut buffer = data;
         let mut lines = Vec::new();
         loop {
             match input.parse(&mut buffer) {
