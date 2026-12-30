@@ -35,7 +35,7 @@ use crate::Owner;
 use crate::h1::{back_of_queue, read_lent};
 use crate::log;
 use crate::runtime::counters::{H2_COUNTERS, h2};
-use crate::runtime::{Shared, State};
+use crate::runtime::{Shared, State, discard_arrived};
 use crate::server::millis;
 use crate::session::{ClientMux, MuxFacts, Session};
 use crate::trace::h2 as h2t;
@@ -752,12 +752,7 @@ fn serve(
         // What the client has sent already is taken, so that closing does not
         // reset what it has not read yet.
         let mut scratch = vec![0; 4096];
-        for _ in 0..16 {
-            match timeout(Duration::ZERO, transport.read(&mut scratch)).await {
-                Ok(Ok(n)) if n > 0 => {}
-                _ => break,
-            }
-        }
+        discard_arrived(&mut transport, &mut scratch, 16);
     }
 }
 

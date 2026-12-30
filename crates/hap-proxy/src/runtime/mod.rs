@@ -7,6 +7,7 @@
 
 pub mod control;
 pub mod counters;
+mod once;
 mod shared;
 pub mod shm_stats;
 mod signals;
@@ -25,6 +26,7 @@ use hap_net::Receiver;
 use nix::fcntl::{FcntlArg, fcntl};
 use tokio::task::spawn_local;
 
+pub(crate) use once::{at_once, discard_arrived};
 pub(crate) use shared::NO_CONNECTION;
 pub use shared::{ListenerState, ProxyState, Shared, Status, ThreadInfo, Totals, is_untrusted};
 
