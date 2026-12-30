@@ -28,8 +28,9 @@
 use crate::sample::{Data, Sample};
 use hap_core::msg;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use xxhash_rust::xxh3::xxh3_64;
 
 /// `sizeof(struct var)` of the C build, which the size limits count.
@@ -66,8 +67,8 @@ pub struct VarDesc {
     pub scope: Scope,
     /// The variable of the parent stream (`psess.` and friends).
     pub parent: bool,
-    /// The name after the scope.
-    pub name: Vec<u8>,
+    /// The name after the scope, which every variable made from this shares.
+    pub name: Arc<[u8]>,
     pub hash: u64,
 }
 
@@ -136,7 +137,7 @@ impl VarDesc {
         VarDesc {
             scope,
             parent,
-            name: name.to_vec(),
+            name: name.into(),
             hash: xxh3_64(name),
         }
     }
@@ -193,7 +194,7 @@ pub struct VarLimits {
 #[derive(Debug, Clone)]
 struct Var {
     /// Lost when a variable which is kept is unset (`var_clear`).
-    name: Option<Vec<u8>>,
+    name: Option<Arc<[u8]>>,
     /// `None` when unset but kept.
     data: Option<Data>,
     permanent: bool,
@@ -228,7 +229,7 @@ pub struct Vars {
 
 #[derive(Debug, Default)]
 struct Held {
-    map: HashMap<u64, Var>,
+    map: HashMap<u64, Var, Keys>,
     /// Made once something is counted.
     size: Option<Count>,
     /// What the wider lists count of this one's variables.
@@ -236,6 +237,51 @@ struct Held {
     /// In the session's list of an SPOE agent's stream: the lists of the
     /// stream which asks it.
     parent: Option<Box<Parent>>,
+}
+
+/// The key of the lists' hash, drawn once: names come from scripts too, which
+/// may take them from a request.
+#[derive(Debug, Clone, Copy)]
+struct Keys(u64);
+
+impl Default for Keys {
+    fn default() -> Keys {
+        static KEY: OnceLock<u64> = OnceLock::new();
+        Keys(*KEY.get_or_init(|| RandomState::new().hash_one(0_u8) | 1))
+    }
+}
+
+impl BuildHasher for Keys {
+    type Hasher = Folded;
+
+    fn build_hasher(&self) -> Folded {
+        Folded {
+            hash: 0,
+            key: self.0,
+        }
+    }
+}
+
+/// A keyed multiply-and-fold of a name's hash: SipHash of a number which is a
+/// hash already costs several times as much.
+struct Folded {
+    hash: u64,
+    key: u64,
+}
+
+impl Hasher for Folded {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&b| self.write_u64(u64::from(b)));
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        let product = u128::from(self.hash ^ value) * u128::from(self.key);
+        self.hash = product as u64 ^ (product >> 64) as u64;
+    }
+
+    fn finish(&self) -> u64 {
+        self.hash
+    }
 }
 
 /// The lists of the stream an agent's stream works for (`strm->parent`), as
@@ -553,13 +599,15 @@ impl VarScopes<'_> {
                 );
             }
         }
-        let previous = self
-            .list(desc.scope)
-            .and_then(|l| l.var(desc.hash))
-            .and_then(|v| v.data.clone());
-        if (flags & cond::IFSET != 0 && previous.is_none())
-            || (flags & cond::IFNOTSET != 0 && previous.is_some())
-        {
+        // What the conditions and the accounting ask of the value there is.
+        let previous = self.list(desc.scope).and_then(|l| l.get(desc.hash));
+        let was_set = previous.is_some();
+        let old_size = previous.map_or(0, value_size);
+        let old_number = match previous {
+            Some(&Data::Sint(old)) => Some(old),
+            _ => None,
+        };
+        if (flags & cond::IFSET != 0 && !was_set) || (flags & cond::IFNOTSET != 0 && was_set) {
             return false;
         }
         let bytes = matches!(data, Some(Data::Str(_) | Data::Bin(_)));
@@ -572,13 +620,11 @@ impl VarScopes<'_> {
                 return false;
             }
         }
-        if let (Some(Data::Sint(new)), Some(Data::Sint(old))) = (data, &previous)
-            && ((flags & cond::IFGT != 0 && *old <= *new)
-                || (flags & cond::IFLT != 0 && *old >= *new))
+        if let (Some(&Data::Sint(new)), Some(old)) = (data, old_number)
+            && ((flags & cond::IFGT != 0 && old <= new) || (flags & cond::IFLT != 0 && old >= new))
         {
             return false;
         }
-        let old_size = previous.as_ref().map_or(0, value_size);
         self.account(desc.scope, -(old_size as i64), limits);
         let new_size = data.map_or(0, value_size);
         let fits = new_size == 0 || self.reserve(desc.scope, new_size, limits);
@@ -693,7 +739,7 @@ mod tests {
     #[test]
     fn names() {
         let ok = VarDesc::parse(b"txn.a.b_1").expect("name");
-        assert_eq!((ok.scope, ok.name.as_slice()), (Scope::Txn, &b"a.b_1"[..]));
+        assert_eq!((ok.scope, &ok.name[..]), (Scope::Txn, &b"a.b_1"[..]));
         assert!(VarDesc::parse(b"psess.x").expect("name").parent);
         assert_eq!(VarDesc::parse(b"foo.x").map(drop), Err(None));
         assert_eq!(VarDesc::parse(b"txn.").map(drop), Err(None));
