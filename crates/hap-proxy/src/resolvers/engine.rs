@@ -5,6 +5,7 @@
 //! C: resolvers.c: process_resolvers(), resolv_process_responses()
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -230,11 +231,36 @@ pub enum Poll {
 /// reads 0.
 const TICK_ZERO: u64 = 20_000;
 
+/// Those of one kind by their numbers, which the engine gives out itself: no
+/// name server chooses them, and all which wait are looked up every time the
+/// section's task runs.
+pub type ById<T> = HashMap<u64, T, BuildHasherDefault<IdHasher>>;
+
+/// Spreads a number over the bits of a hash.
+#[derive(Debug, Default)]
+pub struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&byte| self.write_u64(byte.into()));
+    }
+
+    fn write_u64(&mut self, number: u64) {
+        // Fibonacci hashing: the map takes its bits from both ends.
+        let spread = (self.0 ^ number).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = spread.rotate_left(26);
+    }
+}
+
 pub struct Engine {
     pub config: Config,
     pub nameservers: Vec<Nameserver>,
-    pub resolutions: HashMap<u64, Resolution>,
-    pub requests: HashMap<u64, Request>,
+    pub resolutions: ById<Resolution>,
+    pub requests: ById<Request>,
     pub members: HashMap<ServerId, Member>,
     pub srvrqs: Vec<Srvrq>,
     asking: BTreeMap<i64, u64>,
@@ -258,8 +284,8 @@ impl Engine {
         Engine {
             config,
             nameservers,
-            resolutions: HashMap::new(),
-            requests: HashMap::new(),
+            resolutions: ById::default(),
+            requests: ById::default(),
             members: HashMap::new(),
             srvrqs: Vec::new(),
             asking: BTreeMap::new(),
