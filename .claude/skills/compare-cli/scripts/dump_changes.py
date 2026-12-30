@@ -3,14 +3,28 @@
 
     dump_changes.py <reference haproxy> <ours> [seed...]
 
+The same for `show ssl sni`, which holds the certificates locked in C so that a change is refused until the reader
+has it all, and `show ssl crt-list`, which does not.
+
 For each command: a client asks and does not read, so that the dump stands still a few hundred lines in; another one
 deletes, adds and changes objects all over the list; then the first reads on. What was listed (names and states, or
 keys and counters) must be the same for both. Then clients which leave in the middle of an answer, after which
 `clear table` must leave nothing, and clients which never read, with the growth of VmRSS.
 """
-import os, random, re, shutil, socket, subprocess, sys, tempfile, time
+import atexit, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 
-SERVERS, ENTRIES = 3000, 8000
+SERVERS, ENTRIES, LINES = 3000, 8000, 4000
+CERTS = tempfile.mkdtemp(prefix="changes-certs-")
+atexit.register(shutil.rmtree, CERTS, True)
+
+
+def certificates():
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3000", "-subj", "/CN=cn.test",
+                    "-keyout", CERTS + "/key", "-out", CERTS + "/cert"], check=True, capture_output=True)
+    both = open(CERTS + "/cert").read() + open(CERTS + "/key").read()
+    for i in range(100):
+        open(f"{CERTS}/c{i}.pem", "w").write(both)
+    open(CERTS + "/new.pem", "w").write(both)
 
 
 class Proxy:
@@ -18,6 +32,9 @@ class Proxy:
         self.folder = tempfile.mkdtemp(prefix="changes-")
         self.sock = self.folder + "/s"
         servers = "".join(f" server s{i} 127.0.{i // 250}.{1 + i % 250}:80 weight {1 + i % 9}\n" for i in range(SERVERS))
+        # A wildcard with a name it is not for, now and then.
+        lines = "".join(f"{CERTS}/c{i % 100}.pem " + (f"*.w{i} !x.w{i}" if i % 5 == 0 else f"s{i}.test") + "\n" for i in range(LINES))
+        open(self.folder + "/list", "w").write(lines)
         open(self.folder + "/cfg", "w").write(f"""global
  nbthread 1
  maxconn 500
@@ -31,6 +48,8 @@ defaults
 frontend f
  bind 127.0.0.1:{port}
  http-request return status 200
+frontend tls
+ bind 127.0.0.1:{port + 100} ssl crt-list {self.folder}/list
 backend t
  stick-table type string len 16 size 100k expire 1h store conn_cnt,gpc0
 backend b
@@ -135,6 +154,25 @@ def run(binary, port, seed):
         else:
             out[command] = listed(command, data)
         changes = server_changes(r)
+    where = f"{proxy.folder}/list"
+    lines = r.sample(range(LINES // 2, LINES), 40)
+    changes = [f"del ssl crt-list {where} {CERTS}/c{n % 100}.pem:{n + 1}" for n in lines]
+    changes += [f"add ssl crt-list {where} <<\n{CERTS}/new.pem n{n}.test\n" for n in lines[:5]]
+    r.shuffle(changes)
+    for command in ["show ssl sni", f"show ssl crt-list -n {where}", "show env"]:
+        data, said = paused(proxy, command, changes)
+        text = data.replace(proxy.folder.encode(), b"X").decode().splitlines()
+        if command == "show env":
+            text = [l for l in text if not l.startswith(("HAPROXY_", "PWD=", "_="))]
+        out[command.replace(where, "list")] = text + [repr(said[:6]).replace(proxy.folder, "X")]
+    # Cut off in the middle, then the lock must be free.
+    for command in ["show ssl sni", f"show ssl crt-list {where}", "show env"] * 5:
+        s = proxy.open(command)
+        if r.randrange(2):
+            s.recv(r.randrange(1, 30000))
+        s.close()
+    time.sleep(0.3)
+    out["cut off, then add"] = [proxy.ask(f"add ssl crt-list {where} <<\n{CERTS}/new.pem last.test\n").replace(proxy.folder.encode(), b"X")]
     # Cut off in the middle, at once or after some of it.
     for command in ["show table t", "show table t data.gpc0 gt 0", "show stat", "show servers state", "show stat json", "dump stats-file"] * 5:
         s = proxy.open(command)
@@ -144,7 +182,7 @@ def run(binary, port, seed):
     time.sleep(0.3)
     proxy.ask("clear table t")
     out["cut off, then clear table"] = proxy.ask("show table t").decode().splitlines()[:3]
-    for command in ["show stat", "show stat json", "show servers state"]:
+    for command in ["show stat", "show stat json", "show servers state", "show ssl sni", f"show ssl crt-list {where}"]:
         before = proxy.rss()
         held = [proxy.open(command) for _ in range(8)]
         time.sleep(1)
@@ -159,6 +197,7 @@ def run(binary, port, seed):
 
 ref, ours = sys.argv[1], sys.argv[2]
 differing = 0
+certificates()
 for seed in map(int, sys.argv[3:] or ["1"]):
     a, b = run(ref, 22480, seed), run(ours, 22481, seed)
     for command in a:

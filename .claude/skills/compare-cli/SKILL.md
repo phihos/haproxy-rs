@@ -392,6 +392,10 @@ call (`clear table`, a `show table` filter which lets nothing through), ours doe
 `scripts/dump_changes.py <reference haproxy> target/debug/haproxy 1 2` compares such answers read late while servers
 and entries change far from where the dump stands (near it the sockets' buffers decide), cut off, and not read at all.
 
+A long answer is a `Reply::Dump` whose parts are filled to `PART` bytes and hold no lock between them; `decimal()` and
+`signed()` write its numbers without a format. Look in C whether the command holds a lock until the last part
+(`show ssl sni` does, so a change is refused meanwhile; `show ssl crt-list` does not).
+
 A client which pipelines lines gets their answers in one write (C holds them while more lines are there): a new way
 to leave the connection's loop in `cli/mod.rs` must send `pending` first.
 
