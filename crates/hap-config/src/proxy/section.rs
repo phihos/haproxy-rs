@@ -56,11 +56,11 @@ pub(super) fn open(
         let proxies = &context.proxies;
         let found = caps
             .contains(Caps::FE)
-            .then(|| proxies.find(first, Caps::FE))
+            .then(|| proxies.find_declared(first, Caps::FE))
             .flatten()
             .or_else(|| {
                 caps.contains(Caps::BE)
-                    .then(|| proxies.find(first, Caps::BE))
+                    .then(|| proxies.find_declared(first, Caps::BE))
                     .flatten()
             });
         let found = found.map(|at| &proxies.list[at]).or_else(|| {
@@ -138,7 +138,7 @@ pub(super) fn open(
     // Names are shared between proxies and defaults sections.
     let other = context
         .proxies
-        .find(first, Caps::empty())
+        .find_declared(first, Caps::empty())
         .map(|at| &context.proxies.list[at])
         .or_else(|| context.sections.log_forwards.find(first).map(|f| &*f.proxy))
         .or_else(|| {

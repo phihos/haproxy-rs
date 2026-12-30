@@ -31,6 +31,7 @@ pub(crate) mod tests;
 
 use hap_core::slots::Slots;
 use hap_sample::expr::{ArgContext, Expr};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use bitflags::bitflags;
@@ -591,6 +592,11 @@ pub struct Proxies {
     ended_with_defaults: bool,
     /// `frontend`, `backend` and `listen` sections in order of declaration.
     pub list: Vec<Proxy>,
+    /// Where in [`Proxies::list`] the sections of a name are, for
+    /// [`Proxies::find_declared`].
+    by_name: HashMap<Vec<u8>, Vec<usize>>,
+    /// How many entries of the list `by_name` was made from.
+    named: usize,
     defaults: Vec<Defaults>,
     /// The defaults sections later proxies start from.
     last_defaults: Option<usize>,
@@ -651,6 +657,12 @@ impl Proxies {
             });
         } else {
             self.ended_with_defaults = false;
+            let at = self.list.len();
+            self.by_name
+                .entry(current.proxy.name.clone())
+                .or_default()
+                .push(at);
+            self.named += 1;
             self.list.push(current.proxy);
         }
     }
@@ -686,6 +698,20 @@ impl Proxies {
                 .position(|p| i64::from(p.uuid) == number && fits(p));
         }
         self.list.iter().position(|p| p.name == name && fits(p))
+    }
+
+    /// As [`Proxies::find`], without going through every proxy, which each
+    /// section would do several times.
+    fn find_declared(&self, name: &[u8], caps: Caps) -> Option<usize> {
+        // `add backend` puts other lists in this one's place.
+        if name.starts_with(b"#") || self.named != self.list.len() {
+            return self.find(name, caps);
+        }
+        let fits = |&at: &usize| {
+            let proxy = &self.list[at];
+            proxy.name == name && proxy.caps.contains(caps)
+        };
+        self.by_name.get(name)?.iter().copied().find(fits)
     }
 
     /// The sockets of all `bind` lines, which the automatic `maxconn` and the
