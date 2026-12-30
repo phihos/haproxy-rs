@@ -18,6 +18,11 @@ For anything that changes what Lua's `core.event_sub` is told (state changes, ch
 python3 -B .claude/skills/compare-checks/scripts/events.py <reference haproxy> target/debug/haproxy
 ```
 
+`scripts/external_load.py BINARY 600 10 hang [threads]` runs many external checks: runs a second, CPU, waits of requests
+beside them and the results. Lateness shows as `check passed` of a script which always runs past its time; with
+`nbthread 1` the reference shows some too. A thread is late when something holds it up: `Command::spawn()` returns only
+once the program runs, C's `fork()` at once.
+
 `checks.py` describes the case form in its header. `-v` shows everything both said, which is the quickest way to learn a
 behaviour before writing it. About 100 cases take three minutes.
 

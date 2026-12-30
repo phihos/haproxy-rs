@@ -105,6 +105,10 @@ FLIP = script('flip', 'if /bin/mkdir "%s/flip.d.$PPID" 2>/dev/null; then exit 0;
 case('flip', FLIP, check='check inter 200ms rise 1 fall 1', seconds=1.1)
 case('flip-rise', FLIP, check='check inter 200ms fastinter 100ms downinter 500ms rise 3 fall 3',
      seconds=1.6)
+# The code of the run before stays shown while the next runs, and after a time limit.
+CODE = script('code', 'if /bin/mkdir "%s/code.d.$PPID" 2>/dev/null; then exit 3; else exec /bin/sleep 3; fi' % DIR)
+case('code-stays', CODE, check='check inter 600ms rise 3 fall 3', seconds=1.6,
+     cli=[(0.3, STAT), (0.9, STAT), (1.5, STAT)])
 # Commands.
 cmd = lambda *l: [(0.3 + i * 0.1, c) for i, c in enumerate(l)]
 case('cli', script('ok', 'exit 0'), check='check inter 30s', seconds=1.4, cli=cmd(
