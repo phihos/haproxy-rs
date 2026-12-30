@@ -28,9 +28,18 @@ impl Text {
 
     /// A header name, which a message keeps in lower case.
     pub fn lowercased(bytes: &[u8]) -> Text {
-        let mut text = Text::from(bytes);
-        text.make_ascii_lowercase();
-        text
+        match in_place(bytes) {
+            // The whole place, of a length known here.
+            Some(mut place) => {
+                place.make_ascii_lowercase();
+                Text(SmallVec::from_buf_and_len(place, bytes.len()))
+            }
+            None => {
+                let mut text = Text::from(bytes);
+                text.make_ascii_lowercase();
+                text
+            }
+        }
     }
 
     pub fn as_slice(&self) -> &[u8] {
@@ -195,6 +204,7 @@ mod tests {
             for from in [0, 1, 200] {
                 let bytes = &all[from..from + len];
                 assert_eq!(Text::from(bytes), *bytes);
+                assert_eq!(Text::lowercased(bytes), bytes.to_ascii_lowercase());
                 assert_eq!(Text::from(bytes).spilled(), len > INLINE);
             }
         }

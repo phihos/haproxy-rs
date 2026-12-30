@@ -114,17 +114,36 @@ fn printable_run(bytes: &[u8]) -> usize {
     const HIGH: u64 = ONES * 0x80;
     let mut at = 0;
     while let Some(word) = bytes[at..].first_chunk::<8>() {
-        let word = u64::from_ne_bytes(*word);
+        let word = u64::from_le_bytes(*word);
         // Not 0 where a byte is below 0x20, or is 0x7f.
         let control = word.wrapping_sub(ONES * 0x20) & !word;
         let other = word ^ (ONES * 0x7f);
         let delete = other.wrapping_sub(ONES) & !other;
-        if (control | delete) & HIGH != 0 {
-            break;
+        // A borrow may flag bytes above the first one found, none below it.
+        let found = (control | delete) & HIGH;
+        if found != 0 {
+            return at + found.trailing_zeros() as usize / 8;
         }
         at += 8;
     }
     at + run(&bytes[at..], |c| c >= 0x20 && c != 0x7f)
+}
+
+/// [`run`] of plain name bytes, asked four at a time.
+#[inline]
+fn name_run(bytes: &[u8]) -> usize {
+    let mut at = 0;
+    while let Some(&[a, b, c, d]) = bytes[at..].first_chunk::<4>() {
+        if !(is_plain_name_char(a)
+            & is_plain_name_char(b)
+            & is_plain_name_char(c)
+            & is_plain_name_char(d))
+        {
+            break;
+        }
+        at += 4;
+    }
+    at + run(&bytes[at..], is_plain_name_char)
 }
 
 /// A header line with nothing to ask about: its colon, and the start and end of
@@ -140,7 +159,7 @@ struct Line {
 /// make the same of these.
 #[inline]
 fn plain_line(buf: &[u8], start: usize) -> Option<Line> {
-    let colon = start + run(buf.get(start..)?, is_plain_name_char);
+    let colon = start + name_run(buf.get(start..)?);
     if colon == start || buf.get(colon) != Some(&b':') {
         return None;
     }
