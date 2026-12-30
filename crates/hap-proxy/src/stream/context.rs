@@ -764,10 +764,20 @@ impl LogContext for Stream<'_> {
     }
 
     fn target_name(&self) -> Option<&[u8]> {
-        let server = hap_sample::Context::names(self)
-            .server
-            .map(|(name, _)| name);
+        let server = self.server.map(|at| {
+            self.shared.proxies[self.backend].servers[at]
+                .name
+                .as_slice()
+        });
         self.service_name.as_deref().or(server)
+    }
+
+    fn log_frontend_name(&self) -> &[u8] {
+        &self.shared.proxies[self.session.frontend].name
+    }
+
+    fn backend_name(&self) -> &[u8] {
+        &self.shared.proxies[self.backend].name
     }
 
     fn cookie_state(&self) -> Option<[u8; 2]> {
@@ -987,20 +997,26 @@ impl Target for Stream<'_> {
 }
 
 /// The request line as C keeps it for logs, cut to `size` bytes
-/// (`http_fmt_req_line`).
-pub fn format_request_line(line: &hap_http::message::RequestLine, size: usize) -> Vec<u8> {
-    let whole = line.name.len() + line.uri.len() + line.version.len() + 2;
-    let mut out = Vec::with_capacity(whole.min(size));
-    for part in [&line.name, &line.uri, &line.version] {
-        if !out.is_empty() {
-            if out.len() + 1 > size {
-                break;
-            }
-            out.push(b' ');
-        }
-        out.extend_from_slice(&part[..part.len().min(size - out.len())]);
+/// (`http_fmt_req_line`). It is shared with `show sess`, so that a logged request copies it once.
+pub fn format_request_line(line: &hap_http::message::RequestLine, size: usize) -> Arc<[u8]> {
+    joined([&line.name, &line.uri, &line.version], size)
+}
+
+/// `name uri version`, cut to `size` bytes.
+fn joined([name, uri, version]: [&[u8]; 3], size: usize) -> Arc<[u8]> {
+    let whole = name.len() + uri.len() + version.len() + 2;
+    let mut shared: Arc<[u8]> = std::iter::repeat_n(0, whole.min(size)).collect();
+    // Nobody else has it yet.
+    let Some(mut left) = Arc::get_mut(&mut shared) else {
+        return shared;
+    };
+    let space: &[u8] = b" ";
+    for part in [name, space, uri, space, version] {
+        let (into, rest) = left.split_at_mut(part.len().min(left.len()));
+        into.copy_from_slice(&part[..into.len()]);
+        left = rest;
     }
-    out
+    shared
 }
 
 /// Keeps `Tm` in the signature of [`LocalTime`] providers in one place.
@@ -1027,4 +1043,26 @@ pub(crate) fn tcp_figure(probe: hap_net::Probe, what: ConnInfo) -> Option<i64> {
         ConnInfo::Fackets => info.fackets,
         ConnInfo::Reordering => info.reordering,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_request_line_is_cut_where_it_no_longer_fits() {
+        let parts: [&[u8]; 3] = [b"GET", b"/a", b"HTTP/1.1"];
+        for (size, line) in [
+            (64, "GET /a HTTP/1.1"),
+            (15, "GET /a HTTP/1.1"),
+            (7, "GET /a "),
+            (6, "GET /a"),
+            (4, "GET "),
+            (3, "GET"),
+            (0, ""),
+        ] {
+            assert_eq!(&*joined(parts, size), line.as_bytes(), "{size}");
+        }
+        assert_eq!(&*joined([b"GET", b"", b"HTTP/1.1"], 64), b"GET  HTTP/1.1");
+    }
 }

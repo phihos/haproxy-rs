@@ -150,7 +150,7 @@ pub(crate) struct Doing {
     pub method: u8,
     /// The status of the response, once there is one.
     pub status: Option<u16>,
-    pub uri: Option<Vec<u8>>,
+    pub uri: Option<Arc<[u8]>>,
     /// When the connection to the server has to be there, or the place in a queue.
     pub connect_by: Option<Instant>,
     /// The deadline of the connection, which C's task still has as its own

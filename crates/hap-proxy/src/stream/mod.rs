@@ -197,7 +197,7 @@ pub struct Stream<'a> {
     /// is nothing of it to see (`HTX_FL_PARSING_ERROR`).
     pub(crate) bad_head: bool,
     /// The request line for logs.
-    pub uri: Option<Vec<u8>>,
+    pub uri: Option<Arc<[u8]>>,
     /// The status the client gets.
     pub status: u16,
     /// Cause and state of the end, as logs show them.
@@ -624,7 +624,8 @@ impl<'a> Stream<'a> {
             doing.server_tls = conn.tls.is_some();
             doing.server_mux = server_mux(&conn.mux);
         }
-        if doing.uri.as_deref() != self.uri.as_deref() {
+        // The stream has the same one all along, or none.
+        if doing.uri.as_ref().map(Arc::as_ptr) != self.uri.as_ref().map(Arc::as_ptr) {
             doing.uri.clone_from(&self.uri);
         }
         let Some(side) = server_side else {

@@ -138,6 +138,12 @@ pub trait LogContext: Context {
         true
     }
 
+    /// `%f`. This and the next two have their own methods so that a line need not ask for all the
+    /// names at each of them.
+    fn log_frontend_name(&self) -> &[u8] {
+        self.names().frontend.map_or(b"", |(name, _)| name)
+    }
+
     /// The backend, which is the frontend until one is chosen.
     fn backend_name(&self) -> &[u8] {
         let names = self.names();

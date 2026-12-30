@@ -367,12 +367,10 @@ impl Builder {
             | Field::ActiveTime
             | Field::TotalTime
             | Field::UserTime => time_field(line, field, ctx),
-            Field::Frontend => {
-                line.string(Some(ctx.names().frontend.map_or(b"", |(name, _)| name)))
-            }
+            Field::Frontend => line.string(Some(ctx.log_frontend_name())),
             Field::FrontendTransport => {
                 line.start_text()?;
-                line.raw_string(ctx.names().frontend.map_or(b"", |(name, _)| name))?;
+                line.raw_string(ctx.log_frontend_name())?;
                 if ctx.frontend_is_ssl() {
                     line.char(b'~')?;
                 }
