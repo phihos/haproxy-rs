@@ -792,7 +792,10 @@ impl State {
                     if exit {
                         break (End::Exit(error.value), wake);
                     }
-                    break (End::Failed(self.failure(coroutine.thread, error)), wake);
+                    break (
+                        End::Failed(self.failure(coroutine.thread, error, host)),
+                        wake,
+                    );
                 }
             }
         };
@@ -896,7 +899,7 @@ impl State {
         }))
     }
 
-    fn failure(&mut self, thread: ThreadRef, error: LuaError) -> Outcome {
+    fn failure(&mut self, thread: ThreadRef, error: LuaError, host: &mut dyn Host) -> Outcome {
         if error.kind == ErrorKind::Memory {
             return Outcome::OutOfMemory;
         }
@@ -914,7 +917,7 @@ impl State {
         // many calls before the message is logged.
         let levels = self.lua.traceback(thread).len();
         let trace = traceback(&self.lua, thread);
-        self.lua.report_calls(thread, levels + 2);
+        self.lua.report_calls(thread, levels + 2, host);
         match text {
             Some(text) => {
                 message.extend_from_slice(b"runtime error: ");

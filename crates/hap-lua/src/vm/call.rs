@@ -6,7 +6,7 @@ use super::thread::{
     AfterHook, FRAME_BYTES, Frame, FrameKind, HEADROOM, HostFrame, LuaFrame, MAX_C_DEPTH,
     MAX_STACK, Meta, Protect, SLOT_BYTES, Then, Thread, ThreadState,
 };
-use super::{Event, Lua, NoHost, Resume};
+use super::{Event, Lua, Resume};
 use crate::api::Host;
 use crate::error::{ErrorKind, LuaError};
 use crate::heap::{Function, Upvalue};
@@ -170,7 +170,7 @@ impl Lua {
     /// C reads what an uncaught error left on a coroutine with functions of its own under `lua_pcall`, which
     /// the coroutine's call hook is told of: `count` calls of a function which does nothing are made above the
     /// frames of `thread`, if its hook wants calls or returns.
-    pub(crate) fn report_calls(&mut self, thread: ThreadRef, count: usize) {
+    pub(crate) fn report_calls(&mut self, thread: ThreadRef, count: usize, host: &mut dyn Host) {
         let home = self.thread_ref;
         if thread == home {
             return;
@@ -190,7 +190,7 @@ impl Lua {
                     break;
                 }
                 let step = self.call_frame(at, at, Then::Report, true, true, false);
-                let outcome = self.run(step, &mut NoHost);
+                let outcome = self.run(step, host);
                 while self.thread.frames.len() > frames {
                     self.thread.pop_frame();
                 }
