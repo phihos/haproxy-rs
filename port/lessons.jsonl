@@ -315,3 +315,4 @@
 {"item": "cache-cost", "refusals": {}, "lesson": "A response which stops short only once its filter has given up is seen by reading whole bodies many times on one connection, not by one request a case."}
 {"item": "spoe-peers-rest", "refusals": {}, "lesson": "Count instructions when the machine is busy: timings of the same build spread by three, the counts did not move."}
 {"item": "lua-calls", "refusals": {}, "lesson": "Bound an idea before building it: pad the structure or add an allocation and see what that costs."}
+{"item": "log-then-release", "refusals": {}, "lesson": "Trace the system calls of one request in both when a test fails now and then: the order showed in one look what 450 runs only hinted at."}

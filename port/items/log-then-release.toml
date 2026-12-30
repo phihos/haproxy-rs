@@ -1,5 +1,5 @@
 title = "Write the access log before the server's connection is given back or closed"
-status = "active"
+status = "done"
 priority = 9
 depends_on = []
 touches = ["crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/transfer", "crates/hap-proxy/src/server/"]
