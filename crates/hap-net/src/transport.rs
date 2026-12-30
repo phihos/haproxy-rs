@@ -52,6 +52,8 @@ pub struct Detached {
     socket: Socket,
     inet: bool,
     linger_risk: bool,
+    silent: bool,
+    unannounced: bool,
     port: Option<PortLease>,
     tls: Option<Box<Layer>>,
     alive: Option<Arc<Ending>>,
@@ -65,6 +67,8 @@ impl Detached {
             socket,
             inet,
             linger_risk: false,
+            silent: false,
+            unannounced: false,
             port: None,
             tls: None,
             alive: None,
@@ -76,6 +80,8 @@ impl Detached {
     pub fn attach(self) -> io::Result<Transport> {
         let mut transport = Transport::new(self.socket, self.inet)?.with_port(self.port);
         transport.linger_risk = self.linger_risk;
+        transport.silent = self.silent;
+        transport.unannounced = self.unannounced;
         transport.tls = self.tls;
         transport.alive = self.alive;
         transport.meter = self.meter;
@@ -93,6 +99,10 @@ pub struct Transport {
     /// Closing resets the connection (`FD_LINGER_RISK`), unless the peer has
     /// closed its side.
     linger_risk: bool,
+    /// Shutdowns send no FIN (`SE_SHW_SILENT`).
+    silent: bool,
+    /// Dropping it sends no `close_notify`.
+    unannounced: bool,
     /// Set while writes are of an unfinished message (`MSG_MORE`), by who
     /// holds [`Transport::more_flag`].
     more: Option<Arc<AtomicBool>>,
@@ -129,6 +139,8 @@ impl Transport {
             io: Arc::new(io),
             inet,
             linger_risk: false,
+            silent: false,
+            unannounced: false,
             more: None,
             _port: None,
             tls: None,
@@ -202,6 +214,7 @@ impl Transport {
         let port = self._port.take();
         let linger_risk = std::mem::take(&mut self.linger_risk);
         let inet = self.inet;
+        let (silent, unannounced) = (self.silent, self.unannounced);
         let tls = self.tls.take();
         let alive = self.alive.take();
         let meter = self.meter.take();
@@ -217,6 +230,8 @@ impl Transport {
             socket: io.into_inner(),
             inet,
             linger_risk,
+            silent,
+            unannounced,
             port,
             tls,
             alive,
@@ -399,6 +414,23 @@ impl Transport {
 
     pub fn linger_risk(&self) -> bool {
         self.linger_risk
+    }
+
+    /// `option nolinger` of a backend, on a connection to its server: from now
+    /// on a shutdown sends no FIN, and the close resets unless the peer has
+    /// closed first. `close_notify` is still sent.
+    pub fn silence_shutdowns(&mut self) {
+        self.silent = true;
+    }
+
+    pub fn shutdowns_silenced(&self) -> bool {
+        self.silent
+    }
+
+    /// Dropping it sends no `close_notify`, as C's `mux_pt` closes: only a
+    /// shutdown or [`Transport::close_notify`] announces the end.
+    pub fn drop_unannounced(&mut self) {
+        self.unannounced = true;
     }
 
     /// A flag which, while set, has [`AsyncWrite`] say that data follows, so
@@ -722,7 +754,15 @@ impl Transport {
     /// Half-closes the sending side.
     pub fn shutdown_write(&mut self) -> io::Result<()> {
         self.close_notify();
+        if self.silent {
+            return Ok(());
+        }
         self.socket().shutdown(Shutdown::Write)
+    }
+
+    /// The FIN alone, also where shutdowns are silenced.
+    pub fn send_fin(&self) {
+        let _ = self.socket().shutdown(Shutdown::Write);
     }
 
     /// Half-closes the receiving side.
@@ -859,7 +899,7 @@ impl AsyncWrite for Transport {
         self.close_notify();
         // No FIN goes before the reset to a peer which has closed
         // (`conn_sock_shutw`).
-        if self.nolinger && self.read_all {
+        if self.silent || self.nolinger && self.read_all {
             return Poll::Ready(Ok(()));
         }
         match self.socket().shutdown(Shutdown::Write) {
@@ -902,7 +942,7 @@ impl Drop for ResetDropped {
 impl Drop for Transport {
     fn drop(&mut self) {
         // A server is told of the close, however its connection ends.
-        if self.tls.as_deref().is_some_and(Layer::is_client) {
+        if !self.unannounced && self.tls.as_deref().is_some_and(Layer::is_client) {
             self.close_notify();
         }
         if self.linger_risk || RESET_DROPPED.get() {

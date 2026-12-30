@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
+use hap_config::proxy::options::Flags;
 use hap_http::h1::Parser;
 use hap_http::message::{BLOCK_OVERHEAD, Block, Message};
 use hap_net::{Probe, SpliceHandle, Transport};
@@ -43,6 +44,10 @@ enum Broken {
     Server,
     /// Nothing passed for too long.
     Idle,
+    /// Not a failure: the client has closed its side, and `option nolinger`
+    /// has the server's connection closed with it, not half-closed
+    /// (`sc_shutdown`).
+    Silenced,
 }
 
 /// What a tunnel adds to the events which wake its stream.
@@ -54,6 +59,8 @@ struct Activity {
     last: Cell<Instant>,
     /// The client has closed its side.
     client_closed: Cell<bool>,
+    /// `option nolinger` in the backend.
+    nolinger: bool,
     /// The server has, and all of it is passed on.
     server_closed: Cell<bool>,
     /// The server has sent something since, which starts
@@ -90,10 +97,20 @@ struct Activity {
 }
 
 impl Activity {
+    /// Whether the tunnel goes on once the server has been told that the
+    /// client is done.
+    fn after_client(&self) -> Result<(), Broken> {
+        match self.nolinger {
+            true => Err(Broken::Silenced),
+            false => Ok(()),
+        }
+    }
+
     fn new() -> Activity {
         Activity {
             last: Cell::new(Instant::now()),
             client_closed: Cell::new(false),
+            nolinger: false,
             server_closed: Cell::new(false),
             server_first: Cell::new(false),
             fin_running: Cell::new(false),
@@ -383,6 +400,7 @@ async fn up(
                 activity.step(Step::ClientEnd);
                 activity.client_closed.set(true);
                 server.finish().await;
+                activity.after_client()?;
                 // A multiplexed client whose connection closes before the
                 // response has ended has aborted.
                 if activity.client_multiplexed && !activity.server_closed.get() {
@@ -422,7 +440,7 @@ async fn up(
         }
     }
     server.finish().await;
-    Ok(())
+    activity.after_client()
 }
 
 /// Server to client, then a half-close.
@@ -702,6 +720,8 @@ pub(super) async fn run(
     let client_multiplexed = client_response.multiplexed();
     let mut activity = Activity::new();
     activity.server_limit = server_first;
+    let backend = &counted.stream.shared.proxies[counted.stream.backend];
+    activity.nolinger = backend.options.on.contains(Flags::NOLINGER);
     activity.write_limit = half_closed;
     activity.client_multiplexed = client_response.multiplexed();
     if !client_response.multiplexed() {
@@ -845,6 +865,9 @@ pub(super) async fn run(
     })
     .await;
     drop(counted);
+    let silenced = ended == Err(Broken::Silenced);
+    stream.ends.silenced = silenced && !activity.server_closed.get();
+    let ended = if silenced { Ok(()) } else { ended };
     let stalled = ended == Err(Broken::Idle) && activity.stalled.get();
     if stalled {
         activity.step(Step::Stalled);
@@ -879,7 +902,7 @@ pub(super) async fn run(
         _ if activity.client_silent.get() => stream.end(b"cD"),
         _ if stalled => stream.end(b"sD"),
         Ok(()) | Err(Broken::Idle) if activity.server_silent.get() => stream.end(b"sD"),
-        Ok(()) => {}
+        Ok(()) | Err(Broken::Silenced) => {}
         Err(Broken::Client) => stream.end(b"CD"),
         Err(Broken::Server) => stream.end(b"SD"),
         // The side still open is the one that was waited for.

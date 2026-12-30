@@ -61,6 +61,7 @@ pub(crate) fn connect_options(
         _ => options.netns.clone(),
     };
     ConnectOptions {
+        silent: backend.options.on.contains(Flags::NOLINGER),
         netns,
         delay_ack: smart && (data || header || socks4.is_some()),
         // Only the first attempt, and only with something to send with it.
@@ -497,6 +498,7 @@ fn new_connection<'a, C: Client>(
         // C installs HTTP/1 on a connection before it is made, unless a handshake
         // has to say what it speaks. The request is then forwarded towards it.
         let speaks_h1 = !fcgi && !fixed && !(tls_on && ssl.negotiates());
+        opening.mux_first = speaks_h1;
         let attached = speaks_h1 && forwards_early(&shared);
         let idle = Cell::new(false);
         let (limit, used) = (stream.timeouts.client(), stream.request.used());

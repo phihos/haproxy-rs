@@ -254,6 +254,9 @@ pub struct Opening {
     /// The stream is HTTP's, whose connection is closed for writing before it
     /// is given up.
     pub http: bool,
+    /// HTTP/1 is spoken whatever a handshake agrees on, so C sets the mux up
+    /// before it (`connect_server()`).
+    pub mux_first: bool,
     /// Nothing of the client's waits which would hide that it has left.
     pub leaving_seen: bool,
     /// Whether there is a connection at all.
@@ -270,6 +273,7 @@ impl Opening {
         Opening {
             tls,
             http: false,
+            mux_first: false,
             leaving_seen: false,
             made: false,
             error: None,
@@ -431,16 +435,16 @@ pub async fn open(
                     return Err(Failure::Refused);
                 };
                 if let Some(tls) = &mut opening.tls {
-                    // An HTTP stream of C closes a connection whose handshake
-                    // fails or runs out of time, where one of `mode tcp`
-                    // resets it.
-                    let risk = transport.linger_risk();
-                    transport.set_linger_risk(risk && !opening.http);
                     if let Err(failure) = Box::pin(tls.run(&mut transport, limit)).await {
                         opening.error = Some(tls.error());
+                        // C: a mux of HTTP/1 which was there before the
+                        // handshake shuts the socket down ahead of the reset,
+                        // also under `option nolinger`.
+                        if opening.mux_first {
+                            transport.send_fin();
+                        }
                         return Err(failure);
                     }
-                    transport.set_linger_risk(risk);
                 }
                 opening.error = Some(ErrorCode::None);
                 Ok(transport)

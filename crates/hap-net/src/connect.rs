@@ -141,6 +141,8 @@ pub struct ConnectOptions {
     pub cloexec: bool,
     /// `namespace`: where the socket is made, unless it is a socket pair.
     pub netns: Option<Arc<Netns>>,
+    /// [`Transport::silence_shutdowns`].
+    pub silent: bool,
 }
 
 /// `SF_ERR_*`: what the stream's termination state is made from.
@@ -507,7 +509,11 @@ pub fn connect(
             connecting
         }),
     };
-    result.map_err(ConnectError)
+    let mut connecting = result.map_err(ConnectError)?;
+    if options.silent {
+        connecting.transport.silence_shutdowns();
+    }
+    Ok(connecting)
 }
 
 fn inet_domain(address: &Address) -> Domain {

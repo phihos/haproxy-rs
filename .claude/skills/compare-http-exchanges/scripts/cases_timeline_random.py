@@ -27,7 +27,9 @@ KIND={
 OPT=["","option httpclose","option http-server-close","timeout http-keep-alive 700ms","option http-buffer-request","http-request set-timeout client 700ms","option nolinger","option abortonclose","timeout http-request 700ms"]
 for n in range(N):
     k=r.choice(list(KIND)); c=dict(KIND[k]); opt=r.choice(OPT)
+    # NOLINGER=1: each case with `option nolinger` too, where the end of the server's side tells a reset from a close.
     c["rules"]=opt+"\n    "+c.get("rules","")
+    if os.environ.get("NOLINGER") and opt!="option nolinger": c["rules"]="option nolinger\n    "+c["rules"]
     ver=r.choice([b"1.1"]*5+[b"1.0"]); extra=r.choice([b""]*6+[b"Connection: close\r\n",b"Expect: 100-continue\r\n",b"Connection: keep-alive\r\n"])
     m=r.choice([b"POST"]*4+[b"GET",b"PUT"])
     if ver==b"1.1" and r.random()<.5:

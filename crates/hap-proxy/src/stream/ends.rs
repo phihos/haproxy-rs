@@ -39,6 +39,9 @@ pub(crate) struct Ends {
     pub(crate) request_refused: bool,
     /// The two sides stood as a tunnel over HTTP.
     pub(crate) tunnelled: bool,
+    /// The client's end closed the server's connection, of which nothing was
+    /// read (`option nolinger`).
+    pub(crate) silenced: bool,
     /// A tunnel over HTTP ended by both sides closing; `true` if the server
     /// did so first.
     pub(crate) tunnel: Option<bool>,
@@ -396,6 +399,8 @@ pub(crate) fn conclude(stream: &mut Stream<'_>, request_complete: bool, closes: 
     let timed_out = ends.tunnelled && timeout && ends.steps.silence();
     if timed_out {
         timed_out_ends(&mut ends, !shared);
+    } else if ends.silenced && outline.upgraded.is_some() {
+        silenced_ends(&mut ends, multiplexed, h2.is_some());
     } else if let Some(server_first) = outline.upgraded {
         upgraded_ends(
             &mut ends,
@@ -743,6 +748,30 @@ fn upgraded_ends(
     if multiplexed_server {
         ends.server_mux = TermLog::default();
     }
+}
+
+/// A tunnel whose client ended and whose server was not heard any more.
+fn silenced_ends(ends: &mut Ends, client_multiplexed: bool, server_multiplexed: bool) {
+    ends.stream.report(Place::Stream, false, event::SHUTR);
+    ends.stream.report(Place::Stream, true, event::SHUTW);
+    ends.stream.report(Place::Stream, false, event::SHUTW);
+    ends.client_mux = TermLog::default();
+    if !client_multiplexed {
+        ends.client_mux.report(Place::Mux, false, event::SHUTR);
+        ends.client_mux.report(Place::Mux, false, event::SHUTW);
+    }
+    ends.server_mux = TermLog::default();
+    if !server_multiplexed {
+        ends.server_mux.report(Place::Mux, true, event::SHUTW);
+    }
+    ends.client_endpoint = TermLog::default();
+    ends.client_endpoint
+        .report(Place::Endpoint, false, event::SHUTR);
+    ends.client_endpoint
+        .report(Place::Endpoint, false, event::SHUTW);
+    ends.server_endpoint = TermLog::default();
+    ends.server_endpoint
+        .report(Place::Endpoint, true, event::SHUTW);
 }
 
 /// `mode tcp`, where the pass-through mux forwards each end to the other side.

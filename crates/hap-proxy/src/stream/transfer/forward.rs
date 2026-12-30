@@ -593,7 +593,9 @@ pub(super) fn forward<C: Client>(
                     // The server of a response which is not passed on is reset
                     // (`SC_FL_NOLINGER`). One in error for its glitches is only closed.
                     let failed = stream.server_glitched.0 == Glitched::Fails;
-                    let reset = !failed && !early_refused(stream);
+                    // A client which took nothing in time is not one in error.
+                    let late = matches!(error, ResponseError::ClientTimeout(_));
+                    let reset = !failed && !late && !early_refused(stream);
                     stream.ends.server_dropped = true;
                     server.close(reset).await;
                 }

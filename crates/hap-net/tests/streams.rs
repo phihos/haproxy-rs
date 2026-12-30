@@ -112,6 +112,28 @@ fn refused() {
 }
 
 #[test]
+fn a_silenced_connection_says_nothing_and_is_reset() {
+    runtime(async {
+        let listener = listener(LOCALHOST, None);
+        let port = listener.local_address().expect("name").port;
+        let options = ConnectOptions {
+            silent: true,
+            ..ConnectOptions::default()
+        };
+        let (mut client, accepted) = pair(&listener, &LOCALHOST, port, &options).await;
+        let mut server = accepted.transport;
+        client.shutdown().await.expect("silenced");
+        let mut byte = [0; 1];
+        let wait = std::time::Duration::from_millis(50);
+        let read = tokio::time::timeout(wait, server.read(&mut byte)).await;
+        assert!(read.is_err(), "no FIN");
+        drop(client);
+        let error = server.read(&mut byte).await.expect_err("reset");
+        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+    });
+}
+
+#[test]
 fn source_and_port_range() {
     runtime(async {
         let listener = listener(LOCALHOST, None);

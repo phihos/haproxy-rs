@@ -470,7 +470,11 @@ impl Pipe {
     }
 
     /// The connection to the server is there.
-    pub fn connect(&mut self, server: Transport, timeouts: Timeouts) {
+    pub fn connect(&mut self, mut server: Transport, timeouts: Timeouts) {
+        // C: mux_pt announces no end but by a shutdown which is not silent,
+        // and every shutdown under `option nolinger` is (`SC_FL_NOLINGER`).
+        server.drop_unannounced();
+        self.server.no_linger = server.shutdowns_silenced();
         self.server.io = Some(server);
         self.server.timeouts = timeouts;
         self.server.last_read = Some(Instant::now());
