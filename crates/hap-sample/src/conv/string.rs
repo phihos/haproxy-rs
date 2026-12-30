@@ -208,6 +208,9 @@ fn concat(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     };
     let mut out = smp.data.take_bytes();
     out.truncate(size.saturating_sub(1));
+    // Room for all three at once.
+    let more = text(args, 0).len() + var.len() + text(args, 2).len();
+    out.reserve(more.min(size.saturating_sub(out.len())));
     append(&mut out, text(args, 0), size);
     append(&mut out, &var, size);
     append(&mut out, text(args, 2), size);

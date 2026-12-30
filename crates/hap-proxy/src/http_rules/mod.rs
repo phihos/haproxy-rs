@@ -637,9 +637,12 @@ fn apply<'a>(
                         .then_some(sample.data)
                 }
             };
-            if let Some(data) = data {
+            if data.is_some() {
+                let mut data = data;
                 as_context(target).with_vars(&mut |scopes, limits| {
-                    scopes.set(var, Some(&data), *conditions, limits);
+                    if let Some(data) = data.take() {
+                        scopes.set_owned(var, data, *conditions, limits);
+                    }
                 });
             }
         }

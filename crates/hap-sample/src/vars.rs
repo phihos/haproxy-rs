@@ -27,6 +27,7 @@
 
 use crate::sample::{Data, Sample};
 use hap_core::msg;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -189,6 +190,14 @@ pub struct VarLimits {
     pub check: u64,
     /// `tune.bufsize.large`: what a fetched copy may take beyond a buffer.
     pub large: u64,
+}
+
+impl VarLimits {
+    /// Whether anything is counted at all. Without a limit nothing is, and
+    /// setting a variable asks no more.
+    fn counts(&self) -> bool {
+        (self.global | self.proc | self.sess | self.txn | self.reqres | self.check) != 0
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -496,6 +505,9 @@ impl VarScopes<'_> {
     /// Adds `size` to the lists that count a variable of `scope`, unless one of
     /// their limits is in the way.
     fn reserve(&mut self, scope: Scope, size: u64, limits: &VarLimits) -> bool {
+        if !limits.counts() {
+            return true;
+        }
         let narrow = matches!(scope, Scope::Req | Scope::Res);
         let txn = narrow || scope == Scope::Txn;
         let sess = txn || matches!(scope, Scope::Sess | Scope::Check);
@@ -519,6 +531,9 @@ impl VarScopes<'_> {
     /// Adds `diff` to the count of the list of `scope` and to those of the
     /// wider ones, where they have a limit (`var_accounting_diff`).
     fn account(&mut self, scope: Scope, diff: i64, limits: &VarLimits) {
+        if !limits.counts() {
+            return;
+        }
         let narrow = matches!(scope, Scope::Req | Scope::Res);
         let own = match scope {
             Scope::Req | Scope::Res => limits.reqres,
@@ -570,6 +585,28 @@ impl VarScopes<'_> {
         flags: u32,
         limits: &VarLimits,
     ) -> bool {
+        self.put(desc, data.map(Cow::Borrowed), flags, limits)
+    }
+
+    /// [`VarScopes::set`] with a value which nothing else needs: it is kept
+    /// without a copy.
+    pub fn set_owned(
+        &mut self,
+        desc: &VarDesc,
+        data: Data,
+        flags: u32,
+        limits: &VarLimits,
+    ) -> bool {
+        self.put(desc, Some(Cow::Owned(data)), flags, limits)
+    }
+
+    fn put(
+        &mut self,
+        desc: &VarDesc,
+        data: Option<Cow<'_, Data>>,
+        flags: u32,
+        limits: &VarLimits,
+    ) -> bool {
         if desc.parent {
             return false;
         }
@@ -610,37 +647,37 @@ impl VarScopes<'_> {
         if (flags & cond::IFSET != 0 && !was_set) || (flags & cond::IFNOTSET != 0 && was_set) {
             return false;
         }
-        let bytes = matches!(data, Some(Data::Str(_) | Data::Bin(_)));
+        let bytes = matches!(data.as_deref(), Some(Data::Str(_) | Data::Bin(_)));
         if flags & cond::IFEMPTY != 0 && data.is_some() && !bytes {
             return false;
         }
         if bytes {
-            let empty = data.is_some_and(|d| d.bytes().is_empty());
+            let empty = data.as_deref().is_some_and(|d| d.bytes().is_empty());
             if (flags & cond::IFNOTEMPTY != 0 && empty) || (flags & cond::IFEMPTY != 0 && !empty) {
                 return false;
             }
         }
-        if let (Some(&Data::Sint(new)), Some(old)) = (data, old_number)
+        if let (Some(&Data::Sint(new)), Some(old)) = (data.as_deref(), old_number)
             && ((flags & cond::IFGT != 0 && old <= new) || (flags & cond::IFLT != 0 && old >= new))
         {
             return false;
         }
         self.account(desc.scope, -(old_size as i64), limits);
-        let new_size = data.map_or(0, value_size);
+        let new_size = data.as_deref().map_or(0, value_size);
         let fits = new_size == 0 || self.reserve(desc.scope, new_size, limits);
         if let Some(var) = self.list(desc.scope).and_then(|l| l.var_mut(desc.hash)) {
             // Without room the variable becomes a boolean, which takes none
             // and reads the bits which were there; a method is stored first.
             var.data = match data {
                 Some(data) if !fits => {
-                    if matches!(data, Data::Meth(_)) {
-                        var.bits = overwritten(var.bits, data);
+                    if matches!(*data, Data::Meth(_)) {
+                        var.bits = overwritten(var.bits, &data);
                     }
                     Some(Data::Bool(var.bits))
                 }
                 Some(data) => {
-                    var.bits = overwritten(var.bits, data);
-                    Some(data.clone())
+                    var.bits = overwritten(var.bits, &data);
+                    Some(kept(data))
                 }
                 None => None,
             };
@@ -667,6 +704,22 @@ impl VarScopes<'_> {
         }
         self.account(desc.scope, -(size as i64), limits);
         true
+    }
+}
+
+/// The value a variable keeps. One handed over may have room which a converter
+/// left, and a variable counts its bytes, not that room.
+fn kept(data: Cow<'_, Data>) -> Data {
+    match data {
+        Cow::Borrowed(data) => data.clone(),
+        Cow::Owned(mut data) => {
+            if let Some(bytes) = data.bytes_mut()
+                && bytes.capacity() > bytes.len() + bytes.len() / 4 + 32
+            {
+                bytes.shrink_to_fit();
+            }
+            data
+        }
     }
 }
 
@@ -722,6 +775,17 @@ pub fn fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A value handed over keeps no room for more than it counts.
+    #[test]
+    fn a_value_handed_over_loses_its_spare_room() {
+        let mut long = Vec::with_capacity(4096);
+        long.push(b'x');
+        let Data::Str(text) = kept(Cow::Owned(Data::Str(long))) else {
+            panic!("a string");
+        };
+        assert!(text.capacity() < 64);
+    }
 
     #[test]
     fn a_copy_takes_a_buffer() {
