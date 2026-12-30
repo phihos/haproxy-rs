@@ -530,6 +530,8 @@ def main():
             except SystemExit:
                 print(open(f"{W}/{label}.err").read()[-3000:])
                 raise
+        if A.prof:
+            return
         first = BINS[0][0]
         res = {n: {l: [] for l, _ in BINS} for n in names}
         for turn in range(A.turns):
