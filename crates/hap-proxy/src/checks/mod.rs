@@ -19,6 +19,7 @@ mod request;
 mod run;
 pub(crate) use run::strerror;
 mod schedule;
+mod spawner;
 pub mod status;
 
 use hap_core::msg;

@@ -118,13 +118,14 @@ pub fn observe(shared: &Arc<Shared>, backend: usize, server: usize, observed: Ob
     let _one_at_a_time = shared.changes.lock();
     let counts = react(&mut run.health.lock(), configured.on_error);
     if counts {
+        let code = run.health.lock().code;
         schedule::record(
             shared,
             (backend, server),
             Kind::Health,
             status::Status::Analyze,
             text.as_bytes(),
-            0,
+            code,
         );
         let outcome = Status::Analyze.outcome();
         schedule::notify(shared, (backend, server), Kind::Health, outcome);

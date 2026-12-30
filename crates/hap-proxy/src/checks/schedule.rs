@@ -267,6 +267,9 @@ async fn check_once(shared: &Arc<Shared>, server: (usize, usize), kind: Kind, th
     health.lock().in_progress = true;
     let (outcome, found) = match &check.target {
         CheckTarget::Rules(rules) => {
+            // C's rules clear the code as they are run, so none of the run
+            // before is shown; that of a command's stays until it ends.
+            health.lock().code = 0;
             let mut ctx = CheckContext::new(shared, at, number, thread);
             ctx.preset(&check.vars);
             let recorder = Records {

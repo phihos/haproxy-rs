@@ -18,11 +18,11 @@ use hap_core::addr::Address;
 use hap_core::ip::format_ip;
 use nix::sys::signal::Signal;
 use nix::unistd::Pid;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
-use super::reap;
 use super::schedule::Found;
 use super::status::Status;
+use super::{Kind, reap, spawner};
 use crate::runtime::Shared;
 
 /// Runs the command of a server once and says what came of it.
@@ -40,11 +40,20 @@ pub(super) async fn check(
         description: description.as_bytes().to_vec(),
         code,
     };
-    let mut command = prepare(shared, server, command.unwrap_or_default(), path);
-    (shared.child_setup)(&mut command);
-    let pid = match command.spawn() {
+    // What no process has said leaves the code of the run before.
+    let before = || run.check(Kind::Health).lock().code;
+    // In one piece, so that the run takes the server as it is when the process
+    // is made, and its duration and time limit count from there, as C's do.
+    let start = || {
+        let mut command = prepare(shared, server, command.unwrap_or_default(), path);
+        (shared.child_setup)(&mut command);
+        run.check(Kind::Health).lock().start();
+        let began = Instant::now();
+        command.spawn().map(|child| (began, child.id()))
+    };
+    let (began, pid) = match spawner::in_turn(start).await {
         // A process number fits.
-        Ok(child) => Pid::from_raw(child.id().cast_signed()),
+        Ok((began, pid)) => (began, Pid::from_raw(pid.cast_signed())),
         Err(error) => {
             let why = hap_config::text::os_error(&error);
             // What `fork()` says, and what `exec()` does.
@@ -67,7 +76,7 @@ pub(super) async fn check(
             return if forked {
                 say(Status::ProcessError, "", 255)
             } else {
-                say(Status::SocketError, &why, 0)
+                say(Status::SocketError, &why, before())
             };
         }
     };
@@ -78,7 +87,9 @@ pub(super) async fn check(
     if proxy.timeouts.check != 0 && connect != 0 {
         limit = limit.min(Duration::from_millis(connect.into()));
     }
-    match timeout(limit, reap::watch(pid)).await {
+    // An end which is there when the limit is looked at counts, also a late
+    // one. C: process_chk_proc
+    match timeout_at(began + limit, reap::watch(pid)).await {
         Ok(Ok(Ok(code))) => {
             let status = if code == 0 {
                 Status::ProcessOk
@@ -87,12 +98,15 @@ pub(super) async fn check(
             };
             say(status, "", code)
         }
-        Ok(Ok(Err(error))) => say(Status::SocketError, &hap_config::text::os_error(&error), 0),
+        Ok(Ok(Err(error))) => {
+            let why = hap_config::text::os_error(&error);
+            say(Status::SocketError, &why, before())
+        }
         // Nothing drops the sender before it has said something.
-        Ok(Err(_)) => say(Status::SocketError, "", 0),
+        Ok(Err(_)) => say(Status::SocketError, "", before()),
         Err(_) => {
             end(shared, pid);
-            say(Status::ProcessTimeout, "", 0)
+            say(Status::ProcessTimeout, "", before())
         }
     }
 }

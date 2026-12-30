@@ -148,7 +148,6 @@ impl CheckState {
     pub fn start(&mut self) {
         self.description.clear();
         self.started = Some(Instant::now());
-        self.code = 0;
         self.result = 0;
     }
 
