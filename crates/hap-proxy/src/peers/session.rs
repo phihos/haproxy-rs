@@ -1118,10 +1118,13 @@ async fn messages(
             }
         }
         let space = input.space();
+        // Half a buffer or more has gone one way: there may well be another.
+        let mut bulk = false;
         tokio::select! {
             more = input.read(&mut reader), if !closed && space > 0 => {
                 if more {
                     heard = Instant::now();
+                    bulk = input.buffer.len() >= input.room / 2;
                 } else if input.broken {
                     break End::Broken;
                 } else {
@@ -1133,6 +1136,7 @@ async fn messages(
                     Ok(n @ 1..) => {
                         out.bytes.drain(..n);
                         written = Instant::now();
+                        bulk = n >= out.room / 2;
                         if out.bytes.is_empty()
                             && !matches!(timeout(IDLE_TIMEOUT, writer.flush()).await, Ok(Ok(())))
                         {
@@ -1151,7 +1155,9 @@ async fn messages(
         // C: a session does one buffer each time the scheduler comes to it. A
         // socket which takes and gives at once would hold the thread until
         // tokio's budget is spent, over a hundred buffers.
-        yield_now().await;
+        if bulk {
+            yield_now().await;
+        }
     };
     place(section, &mut later);
     let message = match ending {
