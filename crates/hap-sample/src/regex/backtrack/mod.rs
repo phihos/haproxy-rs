@@ -23,7 +23,7 @@ use regex_syntax::hir::ClassUnicode;
 use super::parse::Newline;
 
 pub(super) use compile::compile;
-pub(super) use run::{Matched, budget};
+pub(super) use run::budget;
 
 /// No group, list or name.
 const NONE: u32 = u32::MAX;

@@ -5,6 +5,7 @@
 use std::cell::Cell;
 
 use super::super::parse::Newline;
+use super::super::{Captures, MAX_MATCH};
 use super::grapheme::{self, Break};
 use super::script;
 use super::{Assert, Atom, Greed, Group, KetKind, NONE, Op, Open, Program, Repeat, Test, Type};
@@ -13,30 +14,6 @@ use super::{Assert, Atom, Greed, Group, KetKind, NONE, Op, Open, Program, Repeat
 const FAR: usize = 5000;
 
 const UNSET: (usize, usize) = (usize::MAX, usize::MAX);
-
-/// A match: the positions of the whole and of the groups which have one.
-pub(in super::super) struct Matched {
-    /// Where the match starts and ends; with `\K` the start can be past the
-    /// end.
-    pub whole: (usize, usize),
-    groups: Vec<(usize, usize)>,
-    top: u32,
-}
-
-impl Matched {
-    pub fn group(&self, number: u32) -> Option<(usize, usize)> {
-        if number == 0 {
-            return Some(self.whole);
-        }
-        if number > self.top {
-            return None;
-        }
-        self.groups
-            .get(number as usize)
-            .copied()
-            .filter(|&g| g != UNSET)
-    }
-}
 
 /// The work a [`Program::try_find`] may do on `length` bytes: the places a
 /// match is tried at, the frames made and an eighth of what repeats take. A
@@ -1689,7 +1666,7 @@ fn same_without_case(c: u32, d: u32) -> bool {
 impl Program {
     /// Matches as `pcre2_match()` does; `not_bol` is `PCRE2_NOTBOL`. `None`
     /// also when a limit ends the search.
-    pub(in super::super) fn find(&self, subject: &[u8], not_bol: bool) -> Option<Matched> {
+    pub(in super::super) fn find(&self, subject: &[u8], not_bol: bool) -> Option<Captures> {
         self.try_find(subject, not_bol, u64::MAX).flatten()
     }
 
@@ -1700,7 +1677,7 @@ impl Program {
         subject: &[u8],
         not_bol: bool,
         budget: u64,
-    ) -> Option<Option<Matched>> {
+    ) -> Option<Option<Captures>> {
         if self.utf && std::str::from_utf8(subject).is_err() {
             return Some(None);
         }
@@ -1748,35 +1725,33 @@ impl Program {
             end: subject.len(),
         };
         let found = match machine.search() {
-            Ok(Some(_)) => Some(Some((machine.state.start_match, machine.state.pos))),
+            Ok(Some(_)) => {
+                // The groups are what a match is made of.
+                let mut captures: Captures = [None; MAX_MATCH];
+                captures[0] = Some((machine.state.start_match, machine.state.pos));
+                let set = machine.groups.iter().take(machine.state.top as usize + 1);
+                for (entry, &group) in captures.iter_mut().zip(set).skip(1) {
+                    *entry = (group != UNSET).then_some(group);
+                }
+                Some(Some(captures))
+            }
             _ if machine.spent => None,
             _ => Some(None),
         };
-        let top = machine.state.top;
         let (mut frames, mut trail, mut groups) = (machine.frames, machine.trail, machine.groups);
-        let kept = match found {
-            // The groups are what a match is made of.
-            Some(Some(_)) => std::mem::take(&mut groups),
-            _ => Vec::new(),
-        };
         if frames.capacity() <= MOST_KEPT
             && trail.capacity() <= MOST_KEPT
             && groups.capacity() <= MOST_KEPT
         {
             frames.clear();
             trail.clear();
+            groups.clear();
             SCRATCH.set(Scratch {
                 frames,
                 trail,
                 groups,
             });
         }
-        found.map(|whole| {
-            whole.map(|whole| Matched {
-                whole,
-                groups: kept,
-                top,
-            })
-        })
+        found
     }
 }

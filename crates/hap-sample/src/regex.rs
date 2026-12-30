@@ -165,19 +165,6 @@ impl Linear {
     }
 }
 
-/// The captures of a match of the program which goes back.
-fn captured(found: &backtrack::Matched) -> Captures {
-    let mut out: Captures = [None; MAX_MATCH];
-    for (number, entry) in (0u32..).zip(out.iter_mut()) {
-        *entry = found.group(number);
-    }
-    out
-}
-
-fn backtracked(program: &backtrack::Program, text: &[u8], not_bol: bool) -> Option<Captures> {
-    program.find(text, not_bol).map(|found| captured(&found))
-}
-
 /// The linear program costs some twenty kilobytes and a hundred times as long
 /// to build as the other. It is several times as quick on most searches, so it
 /// is built for the patterns which are searched first, up to this many.
@@ -362,39 +349,46 @@ impl Regex {
 
     /// The first match in `text`.
     pub fn captures(&self, text: &[u8]) -> Option<Captures> {
-        self.found(text, false)
+        self.found(text, false, true)
     }
 
     /// The first match in `text`, which is the rest of a longer one: `^` does
     /// not match at its start (`REG_NOTBOL`).
     pub fn captures_inside(&self, text: &[u8]) -> Option<Captures> {
-        self.found(text, true)
+        self.found(text, true, true)
     }
 
-    fn found(&self, text: &[u8], not_bol: bool) -> Option<Captures> {
+    /// [`Regex::captures_inside`] where a match was found just before, as in a
+    /// loop over all of them: that there is none is not asked first.
+    pub fn captures_next(&self, text: &[u8]) -> Option<Captures> {
+        self.found(text, true, false)
+    }
+
+    fn found(&self, text: &[u8], not_bol: bool, screen: bool) -> Option<Captures> {
         let Some(program) = &self.backtracking else {
             return self.linear(not_bol)?.captures(text);
         };
         let verified = program.may_give_up(text.len());
         // The linear program says quickest that there is no match. Where there
         // is one the other finds its captures sooner.
-        if !verified
+        if screen
+            && !verified
             && let Some(linear) = self.warmed(not_bol)
             && !linear.is_match(text)
         {
             return None;
         }
         if let Some(found) = program.try_find(text, not_bol, backtrack::budget(text.len())) {
-            return found.map(|found| captured(&found));
+            return found;
         }
         if self.own_captures {
-            return backtracked(program, text, not_bol);
+            return program.find(text, not_bol);
         }
         match self.linear(not_bol) {
             Some(linear) if !verified => linear.captures(text),
-            Some(linear) if linear.is_match(text) => backtracked(program, text, not_bol),
+            Some(linear) if linear.is_match(text) => program.find(text, not_bol),
             Some(_) => None,
-            None => backtracked(program, text, not_bol),
+            None => program.find(text, not_bol),
         }
     }
 }
@@ -404,6 +398,32 @@ impl Regex {
 /// or the result does not stay below `size`.
 pub fn replace(replacement: &[u8], text: &[u8], found: &Captures, size: usize) -> Option<Vec<u8>> {
     let mut out = Vec::new();
+    replace_into(&mut out, replacement, text, found, size).then_some(out)
+}
+
+/// [`replace`] at the end of `out`, which is left as it was where that fails.
+pub fn replace_into(
+    out: &mut Vec<u8>,
+    replacement: &[u8],
+    text: &[u8],
+    found: &Captures,
+    size: usize,
+) -> bool {
+    let base = out.len();
+    let done = expand(out, replacement, text, found, base.saturating_add(size));
+    if done.is_none() {
+        out.truncate(base);
+    }
+    done.is_some()
+}
+
+fn expand(
+    out: &mut Vec<u8>,
+    replacement: &[u8],
+    text: &[u8],
+    found: &Captures,
+    end: usize,
+) -> Option<()> {
     let mut rest = replacement.iter().copied();
     while let Some(c) = rest.next() {
         if c == 0 {
@@ -415,7 +435,7 @@ pub fn replace(replacement: &[u8], text: &[u8], found: &Captures, size: usize) -
             match rest.next().filter(|&c| c != 0)? {
                 d @ b'0'..=b'9' => {
                     if let Some((from, to)) = found[usize::from(d - b'0')] {
-                        if out.len() + (to - from) >= size {
+                        if out.len() + (to - from) >= end {
                             return None;
                         }
                         out.extend_from_slice(&text[from..to]);
@@ -438,12 +458,12 @@ pub fn replace(replacement: &[u8], text: &[u8], found: &Captures, size: usize) -
                 other => other,
             }
         };
-        if out.len() >= size {
+        if out.len() >= end {
             return None;
         }
         out.push(byte);
     }
-    Some(out)
+    Some(())
 }
 
 #[cfg(test)]

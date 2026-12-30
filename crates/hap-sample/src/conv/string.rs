@@ -858,7 +858,7 @@ fn regsub(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
     let global = args.sint_at(2) == Some(1);
     let with = text(args, 1);
     let input = smp.data.bytes();
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(input.len().min(size));
     let mut start = 0;
     let mut first = true;
     loop {
@@ -868,37 +868,26 @@ fn regsub(args: &[Arg], smp: &mut Sample, ctx: &mut dyn Context) -> bool {
         let found = if first {
             re.captures(rest)
         } else if global {
-            re.captures_inside(rest)
+            re.captures_next(rest)
         } else {
             None
         };
-        let found = found.map(|mut found| {
-            for m in found.iter_mut().flatten() {
-                *m = (m.0 + start, m.1 + start);
-            }
-            found
-        });
-        let head = found.and_then(|f| f[0]).map_or(input.len(), |(s, _)| s);
-        append_bounded(&mut out, &input[start..head], size);
-        let Some(mut found) = found else {
+        let head = found.and_then(|f| f[0]).map_or(rest.len(), |(s, _)| s);
+        append_bounded(&mut out, &rest[..head], size);
+        let Some(found) = found else {
             break;
         };
-        // offsets relative to where this round started
-        let match_end = found[0].map_or(0, |(_, e)| e) - start;
-        for m in found.iter_mut().flatten() {
-            *m = (m.0 - start, m.1 - start);
+        if !regex::replace_into(&mut out, with, rest, &found, size) {
+            break;
         }
-        let Some(new) = regex::replace(with, &input[start..], &found, size) else {
-            break;
-        };
-        append_bounded(&mut out, &new, size);
-        if start >= input.len() {
+        out.truncate(size);
+        if rest.is_empty() {
             break;
         }
         // An empty match is in front of a character: copy it and go on.
-        let mut advance = match_end;
+        let mut advance = found[0].map_or(0, |(_, e)| e);
         if advance == 0 {
-            append_bounded(&mut out, &input[start..start + 1], size);
+            append_bounded(&mut out, &rest[..1], size);
             advance = 1;
         }
         start += advance;
