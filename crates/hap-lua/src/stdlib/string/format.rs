@@ -1,5 +1,6 @@
 //! `string.format`: the conversions of C's `printf` with the flags `lstrlib.c` lets through.
 
+use std::io::Write;
 use std::sync::Arc;
 
 use crate::error::LuaError;
@@ -380,6 +381,16 @@ impl Format {
         }
     }
 
+    /// `%d` without flags, width or precision, which needs no string of its own.
+    fn push_plain(&mut self, lua: &mut Lua, value: i64) -> Result<(), LuaError> {
+        let mut digits = [0; 20];
+        let mut left = &mut digits[..];
+        // Twenty bytes hold every integer.
+        let _ = write!(left, "{value}");
+        let length = 20 - left.len();
+        self.out.push(lua, &digits[..length])
+    }
+
     fn invalid_specification(&self, lua: &mut Lua) -> LuaError {
         let form = crate::vm::debug::c_text(&self.form);
         lua.error_from_host(format!("invalid conversion specification: '{form}'"))
@@ -406,8 +417,12 @@ impl Format {
                     _ => b"-#0",
                 };
                 let value = lua.check_integer(arg)?;
-                let spec = self.spec(lua, flags, true)?;
-                self.out.push(lua, &spec.integer(conversion, value))?;
+                if self.form.len() == 2 && matches!(conversion, b'd' | b'i') {
+                    self.push_plain(lua, value)?;
+                } else {
+                    let spec = self.spec(lua, flags, true)?;
+                    self.out.push(lua, &spec.integer(conversion, value))?;
+                }
             }
             b'a' | b'A' => {
                 let spec = self.spec(lua, b"-+#0 ", true)?;
@@ -488,7 +503,8 @@ impl Task for Format {
             }
             // Past the end, C reads the terminator.
             let conversion = rest.get(span).copied().unwrap_or(0);
-            self.form = vec![b'%'];
+            self.form.clear();
+            self.form.push(b'%');
             self.form.extend_from_slice(&rest[..span]);
             self.form.push(conversion);
             self.at = (self.at + span + 2).min(format.len());

@@ -4,6 +4,9 @@ use crate::error::LuaError;
 use crate::value::Value;
 use crate::vm::Lua;
 
+/// The first block of a buffer: no more than [`Buffer::hold`] leaves uncounted.
+const FIRST: usize = 32;
+
 /// Beyond this a `luaL_Buffer` is a block of its own, which the memory limit sees beside the string made of it
 /// (`LUAL_BUFFERSIZE`).
 const INLINE: usize = 1024;
@@ -57,9 +60,16 @@ impl Buffer {
         let held = lua.userdata_size(lua.arg(self.slot)).unwrap_or(0);
         let extra = size.saturating_sub(held);
         lua.make_room(extra, &[])?;
-        // Grow as a buffer does, but not past what still fits.
+        // Grow as a buffer does, but not past what still fits. A short string is
+        // usually made of a few pieces: one block for them.
         let room = lua.heap.room().saturating_add(held);
-        let capacity = self.data.capacity().saturating_mul(2).min(room).max(size);
+        let capacity = self
+            .data
+            .capacity()
+            .saturating_mul(2)
+            .max(FIRST)
+            .min(room)
+            .max(size);
         self.data
             .try_reserve_exact(capacity - self.data.len())
             .or_else(|_| self.data.try_reserve_exact(more))

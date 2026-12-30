@@ -115,28 +115,46 @@ fn sub(lua: &mut Lua) -> Outcome {
     }
 }
 
-fn mapped(lua: &mut Lua, map: impl Fn(&[u8], &mut Vec<u8>)) -> Outcome {
+/// Up to this length a mapped string is built on the stack: most results exist
+/// already, and then nothing has to be allocated.
+const MAPPED_INLINE: usize = 256;
+
+fn mapped(lua: &mut Lua, map: impl Fn(&[u8], &mut [u8])) -> Outcome {
     let s = lua.check_bytes(1)?;
     room_for_copy(lua, s.len())?;
     lua.work_bytes(s.len());
-    let mut out = Vec::with_capacity(s.len());
-    map(&s, &mut out);
-    give_bytes(lua, &out)
+    let mut inline = [0; MAPPED_INLINE];
+    let mut heap = Vec::new();
+    let out = match inline.get_mut(..s.len()) {
+        Some(out) => out,
+        None => {
+            heap.resize(s.len(), 0);
+            &mut heap[..]
+        }
+    };
+    map(&s, out);
+    give_bytes(lua, out)
 }
 
 fn reverse(lua: &mut Lua) -> Outcome {
-    mapped(lua, |s, out| out.extend(s.iter().rev()))
+    mapped(lua, |s, out| {
+        out.iter_mut()
+            .zip(s.iter().rev())
+            .for_each(|(to, &c)| *to = c)
+    })
 }
 
 fn lower(lua: &mut Lua) -> Outcome {
     mapped(lua, |s, out| {
-        out.extend(s.iter().map(u8::to_ascii_lowercase))
+        out.copy_from_slice(s);
+        out.make_ascii_lowercase();
     })
 }
 
 fn upper(lua: &mut Lua) -> Outcome {
     mapped(lua, |s, out| {
-        out.extend(s.iter().map(u8::to_ascii_uppercase))
+        out.copy_from_slice(s);
+        out.make_ascii_uppercase();
     })
 }
 
