@@ -532,7 +532,9 @@ async fn task(
             }
             continue;
         }
-        check_once(&shared, server, kind, thread).await;
+        // Boxed: what a run needs is some 11 kB, which a server whose check
+        // waits for its time does without.
+        Box::pin(check_once(&shared, server, kind, thread)).await;
         turn = None;
         let interval = interval(&shared, server, kind);
         let percent = shared.global.spread_checks;
