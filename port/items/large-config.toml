@@ -1,5 +1,5 @@
 title = "Large configurations: memory of each server and proxy, time to start; other sizes nobody has measured"
-status = "ready"
+status = "active"
 priority = 7
 depends_on = ["server-ends-last"]
 touches = ["crates/hap-config/src/", "crates/hap-stick/src/", "crates/hap-cache/src/", "crates/hap-proxy/src/server/", "crates/hap-proxy/src/balance/", "crates/hap-proxy/src/checks/", "crates/hap-proxy/src/runtime/", "crates/hap-tls/src/"]
