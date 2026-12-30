@@ -11,7 +11,7 @@
 """
 import os, re, resource, shutil, signal, socket, ssl, subprocess, sys, tempfile, threading, time
 
-PORT = 21970
+PORT = int(os.environ.get("PORT", 21970))  # another for a second run beside it
 resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
 kind, binaries = sys.argv[1], sys.argv[2:]
 folder = tempfile.mkdtemp(prefix="large-")
@@ -46,7 +46,8 @@ class Proxy:
         self.process = subprocess.Popen([binary, *args, "-db", "-f", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         while True:
             if self.process.poll() is not None or time.time() - begin > 60:
-                sys.exit(f"{binary} did not start")
+                self.process.kill()
+                sys.exit(f"{binary} did not start: exit {self.process.wait()}")
             try:
                 get()
                 break
@@ -210,7 +211,8 @@ backend b
 
 
 def frontends(binary):
-    config = BASE + DEFAULTS + READY + "".join(f"frontend f{i}\n bind 127.0.0.1:{PORT + 10 + i}\n default_backend b\n" for i in range(1000)) + "backend b\n server s 127.0.0.1:1\n"
+    # Room for the descriptors: ours has several for each listener.
+    config = BASE.replace("maxconn 500", "maxconn 6000") + DEFAULTS + READY + "".join(f"frontend f{i}\n bind 127.0.0.1:{PORT + 10 + i}\n default_backend b\n" for i in range(1000)) + "backend b\n server s 127.0.0.1:1\n"
     proxy = Proxy(binary, config)
     time.sleep(2)
     out = f"ready {proxy.ready:.2f} s, memory {rss(proxy.pid):.0f} MB"
