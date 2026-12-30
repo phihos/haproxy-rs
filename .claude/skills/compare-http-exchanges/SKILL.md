@@ -1158,3 +1158,24 @@ with SIGTERM), 2000 servers or backends and not 5000 (20 s), summed by the hap f
 backends without servers, one backend of many, with and without `check`. A vector's growth counts its spare room, so
 `typesize.py` gives a struct's size. A type which looks small can be large (`Slots` was 1300 bytes, in every name).
 Callgrind of a whole start is ended by the watchdog after the parse, which it shows all the same.
+
+## How often things run: `scripts/counts.py`
+
+`counts.py BINARY h1|h2|h3 CONNS [N]`: per request, system calls and those which failed (strace), C's tasks and tasklets
+(`show activity`, `show profiling tasks`), ours from callgrind (polls by task, wakes by waker, timers made, reset and
+dropped, clock reads). The figures of 30 December 2026 (item task-runs), per request, one and forty connections,
+HTTP/1 origin:
+
+| | h1 C | h1 ours | h2 C | h2 ours | h3 C | h3 ours |
+|---|---|---|---|---|---|---|
+| tasks run, 1 conn | 6.0 | 3.0 | 8.0 | 5.0 | 8.0 | 6.1 |
+| tasks run, 40 | 6.0 | 4.7 | 8.0 | 4.7 | 8.0 | 5.6 |
+| wakes, 1 / 40 | | 4.7 / 8.4 | | 7.0 / 7.0 | | 9.3 / 10.4 |
+| timers made or reset, 1 / 40 | moved in the task | 1.35 / 1.34 | | 1.0 / 0.65 | | 1.4 / 2.7 |
+| epoll_wait, 1 / 40 | 2.0 / 0.06 | 2.0 / 0.08 | 3.0 / 0.11 | 2.0 / 0.08 | 3.0 / 0.23 | 2.8 / 0.13 |
+| reads with EAGAIN, 1 / 40 | 0 / 0 | 0 / 0 | 0 / 0 | 1.0 / 1.0 | 2.0 / 3.0 | 2.0 / 2.0 |
+| clock reads, 1 / 40 | | 16 / 8 | | 24 / 12 | | 20 / 7 |
+
+Ours runs less often than C for all three protocols; a gap in CPU time is in what a run costs, not in their number.
+The one failed read of HTTP/2 is the look at a kept server connection ahead of its use (`Demand::unlooked`, on purpose).
+
