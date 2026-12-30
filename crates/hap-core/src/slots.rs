@@ -83,6 +83,7 @@ impl<T> Slots<T> {
 
     /// How many entries there are, the removed ones included: one more than
     /// the last number.
+    #[inline]
     pub fn len(&self) -> usize {
         self.base.len() + self.added()
     }
@@ -101,17 +102,23 @@ impl<T> Slots<T> {
     /// The entry `at`, removed or not.
     #[inline]
     pub fn get(&self, at: usize) -> Option<&T> {
-        match at.checked_sub(self.base.len()) {
-            None => self.base.get(at),
-            Some(n) => {
-                let more = self.more.get()?;
-                if n >= more.added.load(Ordering::Acquire) {
-                    return None;
-                }
-                let (chunk, index) = place(n);
-                more.chunks[chunk].get()?[index].get().map(Box::as_ref)
-            }
+        // Only what the configuration declares is worth a place in the
+        // caller's code.
+        match self.base.get(at) {
+            Some(value) => Some(value),
+            None => self.get_added(at),
         }
+    }
+
+    #[inline(never)]
+    fn get_added(&self, at: usize) -> Option<&T> {
+        let n = at.checked_sub(self.base.len())?;
+        let more = self.more.get()?;
+        if n >= more.added.load(Ordering::Acquire) {
+            return None;
+        }
+        let (chunk, index) = place(n);
+        more.chunks[chunk].get()?[index].get().map(Box::as_ref)
     }
 
     /// For the configuration, before anything is added at run time.
@@ -122,6 +129,12 @@ impl<T> Slots<T> {
             return slot.get_mut().map(Box::as_mut);
         }
         self.base.get_mut(at)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn missing(&self, at: usize) -> ! {
+        panic!("no entry {at} among {}", self.len())
     }
 
     /// Appends before the list is shared.
@@ -180,6 +193,7 @@ impl<T> Slots<T> {
             .map_or(0, |words| words[index].load(Ordering::Acquire))
     }
 
+    #[inline]
     pub fn is_removed(&self, at: usize) -> bool {
         at >= self.len() || self.gone(at) & (1 << (at % 64)) != 0
     }
@@ -353,11 +367,13 @@ impl<'a, T> IntoIterator for &'a mut Slots<T> {
 impl<T> Index<usize> for Slots<T> {
     type Output = T;
 
-    #[inline]
+    // Always: left to itself the compiler calls it, some 2000 instructions a
+    // request in all.
+    #[inline(always)]
     fn index(&self, at: usize) -> &T {
         match self.get(at) {
             Some(value) => value,
-            None => panic!("no entry {at} among {}", self.len()),
+            None => self.missing(at),
         }
     }
 }
