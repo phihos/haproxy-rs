@@ -196,10 +196,14 @@ Calls are not time: have the shim add up `__rdtsc()` around each call too, and s
 what was a matter of copies was worth 0.01 to 0.05 ms a MB, the sends to the server 0.5.
 
 `MSG_MORE` does not show in bytes and hardly in `strace -c`: a send of 48 bytes behind one of 16 kB costs as much as a large one
-when it is a segment of its own, and almost nothing when the flag holds both back. `scripts/cork.py HAPROXY` shows which parts of
-a request wait (1.2 s for 1.0 s), per kind of client; the reference holds back what goes through its stream (multiplexed clients,
-filtered bodies) and not what it forwards past it (HTTP/1 with a length). Held data is lost with a reset, so
-`crates/haproxy/tests/leaving.rs` sees how much had been passed on, not only when: run it after a change here.
+when it is a segment of its own, and almost nothing when the flag holds both back. `scripts/cork.py HAPROXY [name-part...]`
+shows which parts of a request wait (1.2 s for 1.0 s), per kind of client and also without fast-forwarding. What C forwards
+past its stream (HTTP/1 with a length, the inside of a chunk) goes as the part before it; everything else of an unfinished
+request waits (`Writer::holds`). `strace -e trace=sendto,sendmsg -v` shows the flag on each send (C uses `sendmsg`).
+Held data is lost with a reset, so how much a server receives of an aborted request depends on it, and on the peer's
+window: what is more than half of it leaves all the same (32 kB on loopback). `crates/haproxy/tests/leaving.rs` sees
+this: run it after a change here. A debugging print of the proxy is lost under `-q`, and as root it cannot open files
+behind its `chroot`: `let _ = std::fs::metadata(format!("/DBG {x}"));` shows in `strace -e trace=statx,sendto` in order.
 
 ## Sizes of the DATA frames towards a client
 
