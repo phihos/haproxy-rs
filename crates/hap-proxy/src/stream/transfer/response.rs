@@ -316,7 +316,7 @@ fn pass_on(
 ) -> impl Future<Output = Result<(), SendError>> {
     async move {
         if let Some(waits) = turn {
-            turns::after_the_others(waits).await;
+            turns::after_the_requests(waits).await;
         }
         if leaves {
             client.send_available(message, more, timeout).await
