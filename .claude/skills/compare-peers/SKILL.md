@@ -24,6 +24,9 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 
 ## Cost
 
+`instr.py learn|teach <reference> <binary> <out> [entries]` counts instructions under callgrind, which a busy machine
+does not move; `callgrind_annotate <out>`. CPU time can differ where instructions do not (caches, `malloc`).
+
 `cost.py teach|reload|rate2|rate5|slow|many <binary>...` (release builds, under `quiet.sh`, C and ours in turns): time,
 CPU, memory and the longest wait of a small request on the thread. Two faults it found, both invisible to the
 comparisons, both a matter for any task which talks over a `Transport`:

@@ -33,7 +33,10 @@ returns `(delay, bytes)` pairs; `reply`, `record`, `a`, `aaaa`, `srv`, `cname`
 build them. `run.py` starts a proxy and asks its stats socket.
 
 `cost.py names|srv|doresolve <binary>...` (release builds): 5000 names, a template from 1000 SRV records, do-resolve a
-request. How long the first round of 5000 names takes goes by how many answers the socket's buffer drops, in C too.
+request. How long the first round of 5000 names takes goes by how many answers the socket's buffer drops, in C too:
+some 256 fit (212992 bytes, neither side asks for more), so what counts is how soon the socket is read again. C reads
+until it is empty, then changes at most 100 servers before it looks again. `drops.py <binary>` shows both sockets'
+drops and fill every 100 ms.
 
 ## Telling a difference from chance
 
