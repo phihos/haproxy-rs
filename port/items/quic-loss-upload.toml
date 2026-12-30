@@ -1,5 +1,5 @@
 title = "HTTP/3 uploads which stall under loss; what downloads and small responses still cost above C"
-status = "active"
+status = "done"
 priority = 7
 depends_on = ["quic-download-cost"]
 touches = ["crates/hap-proxy/src/quic/", "crates/hap-quic/src/", "crates/hap-http/src/message/store.rs", "crates/hap-http/src/h3"]
