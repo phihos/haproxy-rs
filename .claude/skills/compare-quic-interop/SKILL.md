@@ -186,6 +186,17 @@ order, losses as `RcvbufErrors` in `/proc/net/snmp`.
   it again with every request, which comes and goes with the layout of the heap. Large futures made it happen.
 - The kernel part is per datagram and much the same for both; `STRACE=1` shows whether we make more calls.
 
+## Large bodies
+
+- `runtime/bulk_calls.py BIN down|up`: system calls and their sizes a MB; `TT=1` the gaps. `runtime/loss_bulk.py BIN
+  SEED`: throughput and datagrams sent under loss.
+- Look at the throughput beside the CPU. Equal CPU and a third of the reference's rate is a task which is not woken:
+  what a connection's own sending changes (a buffer released) queues an event which something must take before the
+  next datagram, or the response waits the 25 ms the peer delays the acknowledgement of a single packet.
+- `bulk_streams.py` (compare-http-exchanges) makes a new QUIC connection for every request of HTTP/3: a handshake is
+  in each MB, about half a millisecond of CPU.
+- The reference as proxy loses requests of 1 MB under `h2load` at some numbers of connections: take another number.
+
 ## CPU and memory of a listener
 
 - `runtime/qcg.py BIN [N]`: instructions per request over real UDP (callgrind, the difference of two runs) split by crate,
