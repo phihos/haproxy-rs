@@ -143,7 +143,7 @@ impl Lua {
                 1 => {
                     if script.mask & LINE != 0 {
                         let last = (f.hook_pc as usize).checked_sub(2);
-                        let lines = &f.proto.lines;
+                        let lines = &self.heap.proto(f.closure)?.lines;
                         let new = last
                             .is_none_or(|last| f.pc <= last || lines.get(f.pc) != lines.get(last));
                         f.hook_pc = u32::try_from(f.pc + 2).unwrap_or(u32::MAX);
@@ -156,7 +156,10 @@ impl Lua {
                     // A `return` which has something to close runs again.
                     if wanted
                         && script.mask & RETURN != 0
-                        && matches!(f.proto.code.get(f.pc), Some(Op::Return { .. }))
+                        && matches!(
+                            self.heap.proto(f.closure)?.code.get(f.pc),
+                            Some(Op::Return { .. })
+                        )
                         && tbc.is_none_or(|slot| slot < f.base)
                     {
                         return Some(("return", None));

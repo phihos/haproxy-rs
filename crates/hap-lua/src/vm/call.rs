@@ -1,5 +1,6 @@
 //! Calls, returns, errors and coroutine switches. Nothing here recurses with the depth of the Lua program.
 
+use super::exec::Protos;
 use super::hooks;
 use super::thread::{
     AfterHook, FRAME_BYTES, Frame, FrameKind, HEADROOM, HostFrame, LuaFrame, MAX_C_DEPTH,
@@ -200,10 +201,11 @@ impl Lua {
     }
 
     fn run(&mut self, mut step: Stepped, host: &mut dyn Host) -> Resume {
+        let mut protos = Protos::default();
         loop {
             self.heap.check_limit();
             step = match step {
-                Ok(Step::Run) => self.execute(),
+                Ok(Step::Run) => self.execute(&mut protos),
                 Ok(Step::Act(Action::Host(call))) => call(self, host).map(Step::Act),
                 Ok(Step::Act(action)) => self.act(action),
                 Ok(Step::Exit(outcome)) => return outcome,
@@ -350,15 +352,17 @@ impl Lua {
         }
         match self.function(function) {
             Some(Function::Lua { proto, .. }) => {
-                let proto = proto.clone();
+                let (vararg, params, size) = (
+                    proto.vararg,
+                    proto.params as usize,
+                    proto.max_stack as usize,
+                );
                 let nargs = self.thread.top - func - 1;
-                let params = proto.params as usize;
-                let size = proto.max_stack as usize;
                 let mut base = func + 1;
                 let mut varargs = 0;
                 self.reserve_frame(&[])?;
                 self.ensure_stack(self.thread.top + size + params + 2)?;
-                if proto.vararg && nargs > params {
+                if vararg && nargs > params {
                     // The function and its parameters move above the extra arguments.
                     varargs = nargs - params;
                     let moved = self.thread.top;
@@ -377,7 +381,6 @@ impl Lua {
                 self.thread.top = top;
                 self.thread.push_frame(Frame {
                     kind: FrameKind::Lua(LuaFrame {
-                        proto,
                         closure: function,
                         pc: 0,
                         base,

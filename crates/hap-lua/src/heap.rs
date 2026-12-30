@@ -330,6 +330,15 @@ impl Heap {
             .unwrap_or(Ok(()))
     }
 
+    /// The prototype of a function written in Lua.
+    #[inline]
+    pub(crate) fn proto(&self, function: FuncRef) -> Option<&Arc<Proto>> {
+        match self.functions.get(function.index()) {
+            Some(Function::Lua { proto, .. }) => Some(proto),
+            _ => None,
+        }
+    }
+
     pub fn new_function(&mut self, function: Function) -> Result<FuncRef, OutOfMemory> {
         self.charge(function.size_bytes())?;
         Ok(FuncRef(self.functions.insert(function)))

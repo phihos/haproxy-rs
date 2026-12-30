@@ -203,7 +203,7 @@ fn find_local(lua: &Lua, thread: ThreadRef, index: usize, n: i64) -> Option<(Str
             let pc = f.pc.saturating_sub(1);
             let name = usize::try_from(n - 1)
                 .ok()
-                .and_then(|r| f.proto.local_name(r, pc));
+                .and_then(|r| lua.heap.proto(f.closure)?.local_name(r, pc));
             if let Some(name) = name {
                 return Some((name.to_string(), f.base + n as usize - 1));
             }

@@ -122,9 +122,9 @@ impl Lua {
     }
 
     /// The prototype and current instruction of the Lua frame at `index` of the running thread.
-    fn lua_position(thread: &Thread, index: usize) -> Option<(&Proto, usize)> {
+    fn lua_position<'a>(&'a self, thread: &Thread, index: usize) -> Option<(&'a Proto, usize)> {
         match &thread.frames.get(index)?.kind {
-            FrameKind::Lua(f) => Some((&f.proto, f.pc.saturating_sub(1))),
+            FrameKind::Lua(f) => Some((self.heap.proto(f.closure)?, f.pc.saturating_sub(1))),
             FrameKind::Host(_) => None,
         }
     }
@@ -146,7 +146,7 @@ impl Lua {
 
     /// The name of what the instruction running in frame `caller` calls.
     fn call_name(&self, thread: &Thread, caller: usize) -> Option<(&'static str, String)> {
-        let (proto, pc) = Self::lua_position(thread, caller)?;
+        let (proto, pc) = self.lua_position(thread, caller)?;
         let event = match *proto.code.get(pc)? {
             Op::Call { a, .. } | Op::TailCall { a, .. } => {
                 return self.object_name(proto, pc, a as usize);
@@ -196,7 +196,7 @@ impl Lua {
         let found = frames
             .len()
             .checked_sub(level + 1)
-            .and_then(|i| Self::lua_position(&self.thread, i));
+            .and_then(|i| self.lua_position(&self.thread, i));
         match found {
             Some((proto, pc)) => {
                 format!("{}:{}: ", chunk_id(&proto.source), proto.lines[pc]).into_bytes()
@@ -218,7 +218,7 @@ impl Lua {
     /// The name of the upvalue or register `source` in the running function, as ` (kind 'name')`.
     fn describe(&self, source: Source) -> String {
         let last = self.thread.frames.len().checked_sub(1);
-        let Some((proto, pc)) = last.and_then(|i| Self::lua_position(&self.thread, i)) else {
+        let Some((proto, pc)) = last.and_then(|i| self.lua_position(&self.thread, i)) else {
             return String::new();
         };
         let found = match source {
@@ -341,11 +341,12 @@ impl Lua {
         match &frame.kind {
             FrameKind::Lua(f) => {
                 let pc = f.pc.saturating_sub(1);
+                let proto = self.heap.proto(f.closure).cloned().unwrap_or_default();
                 FrameInfo {
-                    short_src: chunk_id(&f.proto.source),
-                    current_line: f.proto.lines.get(pc).copied(),
-                    line_defined: f.proto.line_defined,
-                    what: if f.proto.line_defined == 0 {
+                    short_src: chunk_id(&proto.source),
+                    current_line: proto.lines.get(pc).copied(),
+                    line_defined: proto.line_defined,
+                    what: if proto.line_defined == 0 {
                         FrameType::Main
                     } else {
                         FrameType::Lua

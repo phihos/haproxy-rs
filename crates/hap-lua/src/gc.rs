@@ -105,7 +105,6 @@ impl Marker<'_> {
             match &frame.kind {
                 FrameKind::Lua(f) => {
                     self.mark(Value::Function(f.closure));
-                    self.mark_proto(&f.proto);
                 }
                 FrameKind::Host(f) => {
                     self.mark(Value::Function(f.function));

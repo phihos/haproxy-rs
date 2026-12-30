@@ -13,6 +13,32 @@ use crate::number::float_to_int;
 use crate::table::Table;
 use crate::value::{TableRef, UpvalRef, Value, copy_slot};
 
+/// The prototypes a run of the loop has at hand. Calls go back and forth
+/// between a few functions, and counting the holders of one at each of them
+/// costs more than looking here.
+#[derive(Default)]
+pub(super) struct Protos {
+    held: [Option<Arc<Proto>>; 4],
+    next: usize,
+}
+
+impl Protos {
+    #[inline]
+    fn keep(&mut self, proto: &Arc<Proto>) -> &Proto {
+        let found = self
+            .held
+            .iter()
+            .position(|held| held.as_ref().is_some_and(|held| Arc::ptr_eq(held, proto)));
+        let at = found.unwrap_or_else(|| {
+            let at = self.next;
+            self.next = (at + 1) % self.held.len();
+            self.held[at] = None;
+            at
+        });
+        self.held[at].get_or_insert_with(|| proto.clone())
+    }
+}
+
 /// What a `for` loop does with its limit.
 enum Limit {
     Skip,
@@ -321,14 +347,17 @@ impl Lua {
     }
 
     /// Runs instructions of the top frame until something else has to happen.
-    pub(super) fn execute(&mut self) -> Stepped {
+    pub(super) fn execute(&mut self, protos: &mut Protos) -> Stepped {
         // Everything an operation was holding is on a stack by now.
         self.pinned.clear();
         let Some(frame) = self.lua_frame() else {
             return Ok(Step::Exit(Resume::Done(Vec::new())));
         };
-        let proto: Arc<Proto> = frame.proto.clone();
         let (base, frame_top, closure) = (frame.base, frame.top, frame.closure);
+        let Some(proto) = self.heap.proto(closure) else {
+            return Ok(Step::Exit(Resume::Done(Vec::new())));
+        };
+        let proto: &Proto = protos.keep(proto);
         let reg = |r: u8| base + r as usize;
         let code: &[Op] = &proto.code;
         if self.thread.script.is_some() {
@@ -757,7 +786,7 @@ impl Lua {
                         .get(index as usize)
                         .map_or(0, |p| p.upvalues.len());
                     self.make_room(32 + 48 * upvalues, &[])?;
-                    let function = self.closure(&proto, index)?;
+                    let function = self.closure(proto, index)?;
                     set!(a, function);
                 }
                 Op::Vararg { a, c } => {

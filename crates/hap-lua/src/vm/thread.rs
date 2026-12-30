@@ -2,10 +2,8 @@
 //! suspended anywhere.
 
 use super::hooks::ScriptHook;
-use std::sync::Arc;
 
 use super::Continuation;
-use crate::bytecode::Proto;
 use crate::error::{ErrorKind, LuaError};
 use crate::value::{FuncRef, ThreadRef, UpvalRef, Value};
 
@@ -64,7 +62,8 @@ pub(crate) enum AfterHook {
 }
 
 pub(crate) struct LuaFrame {
-    pub proto: Arc<Proto>,
+    /// Its function has the prototype: a frame holds none of its own, whose
+    /// holders would be counted at each call and return.
     pub closure: FuncRef,
     pub pc: usize,
     /// Registers are `base .. top`.
