@@ -4,6 +4,8 @@ or send junk, four threads. No answer may go to the wrong request, and the
 counts must come back to nothing.
 
     python3 -B reuseload.py BINARY [mode] [clients] [requests]
+
+NOLINGER=1 adds `option nolinger`.
 """
 
 import collections, os, random, socket, subprocess, sys, tempfile, threading, time
@@ -39,6 +41,7 @@ defaults
 listen l
     bind 127.0.0.1:{port}
     http-reuse {mode}
+    {"option nolinger" if os.environ.get("NOLINGER") else ""}
     server s 127.0.0.1:{server.port} pool-purge-delay 100 pool-max-conn 20
 """)
     proxy = subprocess.Popen([binary, "-db", "-f", path], stdout=subprocess.DEVNULL,
