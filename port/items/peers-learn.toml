@@ -1,0 +1,17 @@
+title = "Learning a large table: slower than C, and entries are missing where they expire"
+status = "ready"
+priority = 9
+depends_on = ["teach-wait"]
+touches = ["crates/hap-stick/", "crates/hap-proxy/src/peers/"]
+subsystems = []
+upstream = ["src/peers.c: peer_treat_updatemsg(), peer_send_teachmsgs()", "src/stick_table.c: stktable_set_entry(), process_table_expire()"]
+vtc = []
+details = """
+Found by teach-wait (release builds, a million entries).
+1. `cost.py expiry` of compare-peers, a lesson while entries expire: the newcomer ends with 1,000,000 entries in every run with C and with 760k to 997k with ours. This is a difference in what is there, not in speed: find the cause first. Which entries are missing, at which end (never sent, sent and not stored, stored and expired too early)?
+What does C do with an entry which expires while it is being taught, what expiry does the learner give it (the update carries the time left), and does expiry in ours take entries the teacher has not yet passed? Count sent and stored on both ends, and pair ours with C both ways (C teaches ours, ours teaches C) to see which side loses them.
+2. Learning a million entries takes 0.96 to 1.26 s of CPU, C 0.66 to 0.73; at 190,000 both 0.19. So it grows with the size: page faults, the depth of the set of keys (`BTreeSet` of `Arc<Entry>`, each comparison a miss), or the queue of expiry? 100,000 entries: 605M instructions and 450M, the most in `peers/turn.rs`, `peers/learn.rs`, `Table::insert` and `memcmp`.
+Time each structure alone at 100k, 1M and 3M entries before changing one. A key kept in place beside the pointer, or its first bytes, would spare the misses of comparisons; memory of an entry must not grow (compare RSS of a full table with C's).
+3. The wait of small requests on the teacher while entries expire: p99 2 to 3 ms at load 3, C 0.7; alike under load 11 and under `chrt`. Look again after 1 and 2.
+4. `trace peers`: when a session replaces another, C logs the release of the old one after the new one is assigned its resync, ours before (`traces.py` seeds 5164, 5175, 5197; end of `messages` in peers/session.rs); the state shown on `session shutdown` differs too.
+"""
