@@ -299,7 +299,7 @@ impl Outgoing<'_> {
             self.waits = true;
             return Ok(());
         }
-        filters.completed(Direction::Response);
+        filters.completed(Direction::Response, stream.assigned);
         Ok(())
     }
 }

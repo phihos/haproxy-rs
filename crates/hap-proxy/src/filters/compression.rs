@@ -649,7 +649,7 @@ impl Filter for CompressionFilter {
         self.count();
     }
 
-    fn completed(&mut self, direction: Direction) {
+    fn completed(&mut self, direction: Direction, assigned: bool) {
         if direction != Direction::Response
             || direction != self.direction
             || self.algorithm.is_none()
@@ -660,10 +660,13 @@ impl Filter for CompressionFilter {
             .front
             .lock()
             .compressed_responses += 1;
-        self.shared.states[self.backend]
-            .back
-            .lock()
-            .compressed_responses += 1;
+        // A service of the frontend's rules answers: no backend was chosen (`SF_BE_ASSIGNED`).
+        if assigned {
+            self.shared.states[self.backend]
+                .back
+                .lock()
+                .compressed_responses += 1;
+        }
     }
 
     fn response_compression(&self) -> Option<&'static str> {

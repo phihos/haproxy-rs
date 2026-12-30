@@ -1201,10 +1201,10 @@ impl Chain {
         self.state.borrow_mut().flows[side(direction)].closed = true;
     }
 
-    pub fn completed(&self, direction: Direction) {
+    pub fn completed(&self, direction: Direction, assigned: bool) {
         for &at in self.order(direction).iter() {
             if let Some(filter) = self.filter(at) {
-                filter.borrow_mut().completed(direction);
+                filter.borrow_mut().completed(direction, assigned);
             }
         }
     }

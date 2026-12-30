@@ -378,8 +378,8 @@ pub(crate) trait Filter {
         None
     }
 
-    /// The whole response has gone to the client.
-    fn completed(&mut self, _direction: Direction) {}
+    /// The whole response has gone to the client. `assigned`: a backend counts the stream.
+    fn completed(&mut self, _direction: Direction, _assigned: bool) {}
 
     /// Whether the response is being compressed, and how (`res.comp`,
     /// `res.comp_algo`).

@@ -1324,7 +1324,7 @@ pub(super) fn receive_response<'r>(
                         }
                         if !filter_waits {
                             if let Some(filters) = &filters {
-                                filters.completed(Direction::Response);
+                                filters.completed(Direction::Response, stream.assigned);
                             }
                             if switched_away {
                                 let limits = (client_timeout, server_timeout);
