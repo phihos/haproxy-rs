@@ -171,8 +171,8 @@ pub(super) fn forward<C: Client>(
                     0
                 },
             body_follows_head: !client.drains(),
-            look_due: !client.split().0.complete()
-                && filters.as_ref().is_some_and(|f| f.script_look_due()),
+            look_due: filters.as_ref().is_some_and(|f| f.script_look_due())
+                && !client.split().0.complete(),
             retry_on,
             server_active: Cell::new(Some(crate::clock::now())),
             independent: backend.options.on.contains(Flags::INDEPENDENT_STREAMS),
