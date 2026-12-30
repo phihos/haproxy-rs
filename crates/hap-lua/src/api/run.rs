@@ -910,7 +910,11 @@ impl State {
             }
             return Outcome::Error(message);
         }
+        // The message, each level of the trace and the line made of them are read so; the hook sees that
+        // many calls before the message is logged.
+        let levels = self.lua.traceback(thread).len();
         let trace = traceback(&self.lua, thread);
+        self.lua.report_calls(thread, levels + 2);
         match text {
             Some(text) => {
                 message.extend_from_slice(b"runtime error: ");

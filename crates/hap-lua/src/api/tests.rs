@@ -850,6 +850,16 @@ fn what_a_service_gathers_counts_against_the_memory_limit() {
 }
 
 #[test]
+fn a_hook_sees_the_calls_which_read_an_uncaught_error() {
+    let body = "local n = 0 debug.sethook(function(e) n = n + 1 core.Info(e .. ' ' .. n) end, 'c') \
+                error('boom')";
+    let (outcome, stream) = serve(body, false, &[]);
+    assert!(matches!(outcome, Outcome::Error(_)), "{outcome:?}");
+    // `error` itself, then the message, the two levels of the trace and the line made of them.
+    assert_eq!(stream.logs.len(), 5, "{:?}", stream.logs);
+}
+
+#[test]
 fn tasks_of_the_load_wait_for_the_threads() {
     let script =
         "core.register_task(function(a, b) core.Info(a .. tostring(b)) core.msleep(1) end, 'x', 2)";

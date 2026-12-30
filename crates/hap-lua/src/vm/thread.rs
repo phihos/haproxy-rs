@@ -48,6 +48,10 @@ pub(crate) enum Then {
     Handler { catcher: usize },
     /// A `__close` called while unwinding to frame `catcher`.
     Unwind { catcher: usize },
+    /// A call the host makes on a thread an error has ended, see [`Lua::report_calls`]: nothing below goes on.
+    ///
+    /// [`Lua::report_calls`]: crate::Lua::report_calls
+    Report,
 }
 
 /// What goes on once a hook has returned.
