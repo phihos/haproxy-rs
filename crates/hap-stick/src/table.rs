@@ -26,80 +26,19 @@ const BUCKETS: usize = 64;
 /// `STKTABLE_MAX_UPDATES_AT_ONCE`
 const AT_ONCE: usize = 100;
 
-/// What the entries of a bucket are ordered by: the key, its first bytes held
-/// apart so that most comparisons need not look at the entry itself.
-pub(crate) trait Ordered {
-    fn order(&self) -> (u128, &[u8]);
-}
-
-/// The first sixteen bytes of `key` as a number, which orders as they do.
-fn head(key: &[u8]) -> u128 {
-    let mut head = [0; 16];
-    let taken = key.len().min(head.len());
-    head[..taken].copy_from_slice(&key[..taken]);
-    u128::from_be_bytes(head)
-}
-
-/// A key which is looked for.
-struct Sought<'a>(u128, &'a [u8]);
-
-impl<'a> Sought<'a> {
-    fn new(key: &'a [u8]) -> Sought<'a> {
-        Sought(head(key), key)
-    }
-}
-
-impl Ordered for Sought<'_> {
-    fn order(&self) -> (u128, &[u8]) {
-        (self.0, self.1)
-    }
-}
-
-impl PartialEq for dyn Ordered + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.order() == other.order()
-    }
-}
-
-impl Eq for dyn Ordered + '_ {}
-
-impl PartialOrd for dyn Ordered + '_ {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for dyn Ordered + '_ {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.order().cmp(&other.order())
-    }
-}
-
-/// An entry in the set of a bucket.
+/// An entry in the set of a bucket, ordered by its key.
 #[derive(Debug)]
-pub(crate) struct ByKey(u128, pub(crate) Arc<Entry>);
+pub(crate) struct ByKey(pub(crate) Arc<Entry>);
 
-impl ByKey {
-    fn new(entry: Arc<Entry>) -> ByKey {
-        ByKey(head(&entry.key), entry)
-    }
-}
-
-impl Ordered for ByKey {
-    fn order(&self) -> (u128, &[u8]) {
-        (self.0, &self.1.key)
-    }
-}
-
-impl<'a> Borrow<dyn Ordered + 'a> for ByKey {
-    fn borrow(&self) -> &(dyn Ordered + 'a) {
-        self
+impl Borrow<[u8]> for ByKey {
+    fn borrow(&self) -> &[u8] {
+        &self.0.key
     }
 }
 
 impl PartialEq for ByKey {
     fn eq(&self, other: &ByKey) -> bool {
-        self.order() == other.order()
+        self.0.key == other.0.key
     }
 }
 
@@ -113,7 +52,7 @@ impl PartialOrd for ByKey {
 
 impl Ord for ByKey {
     fn cmp(&self, other: &ByKey) -> std::cmp::Ordering {
-        self.order().cmp(&other.order())
+        self.0.key.cmp(&other.0.key)
     }
 }
 
@@ -127,20 +66,6 @@ pub(crate) struct Bucket {
 }
 
 impl Bucket {
-    /// The entry of `key`.
-    pub(crate) fn get(&self, key: &[u8]) -> Option<&Arc<Entry>> {
-        let sought = Sought::new(key);
-        let found = self.keys.get(&sought as &dyn Ordered);
-        found.map(|found| &found.1)
-    }
-
-    /// Takes the entry of `key` out of the set.
-    fn drop_key(&mut self, entry: &Entry) {
-        let sought = Sought::new(&entry.key);
-        self.keys.remove(&sought as &dyn Ordered);
-        entry.gone.store(true, Ordering::Relaxed);
-    }
-
     /// The first place at `from` or later.
     fn place_from(&self, from: Place) -> Option<Place> {
         self.queue.range(from..).next().map(|(&place, _)| place)
@@ -160,6 +85,12 @@ impl Bucket {
         );
         self.queue.remove(&place);
         self.drop_key(entry);
+    }
+
+    /// Takes the entry of `key` out of the set.
+    fn drop_key(&mut self, entry: &Entry) {
+        self.keys.remove(&entry.key[..]);
+        entry.gone.store(true, Ordering::Relaxed);
     }
 }
 
@@ -262,8 +193,8 @@ impl Table {
 
     fn find(self: &Arc<Self>, key: &[u8]) -> Option<EntryRef> {
         let bucket = self.buckets[self.bucket_of(key)].read();
-        let found = bucket.get(key)?;
-        Some(EntryRef::hold(self, found))
+        let found = bucket.keys.get(key)?;
+        Some(EntryRef::hold(self, &found.0))
     }
 
     /// The entry of `key`, made if there is none (`stktable_get_entry`). A
@@ -337,10 +268,10 @@ impl Table {
     /// is none. Room has been reserved for it.
     fn insert(self: &Arc<Self>, at: usize, key: &[u8], expire: u32) -> EntryRef {
         let mut bucket = self.buckets[at].write();
-        if let Some(found) = bucket.get(key) {
+        if let Some(found) = bucket.keys.get(key) {
             // there already, or made by another thread meanwhile
             self.used.fetch_sub(1, Ordering::Relaxed);
-            return EntryRef::hold(self, found);
+            return EntryRef::hold(self, &found.0);
         }
         let entry = Arc::new(Entry {
             key: key.into(),
@@ -355,7 +286,7 @@ impl Table {
             gone: AtomicBool::new(false),
         });
         self.queue(&mut bucket, &entry, expire);
-        bucket.keys.insert(ByKey::new(entry.clone()));
+        bucket.keys.insert(ByKey(entry.clone()));
         let made = EntryRef::hold(self, &entry);
         drop(bucket);
         // Only a peer makes an entry which goes before those there are.
@@ -389,8 +320,9 @@ impl Table {
         // Only the entry which is still the key's: it may have been removed
         // and the key used again.
         let there = bucket
-            .get(&entry.key)
-            .is_some_and(|found| Arc::ptr_eq(found, entry));
+            .keys
+            .get(&entry.key[..])
+            .is_some_and(|found| Arc::ptr_eq(&found.0, entry));
         if !there
             || entry.refs.load(Ordering::Acquire) != 0
             || !wanted(entry)
@@ -539,8 +471,8 @@ impl Table {
         self.buckets.iter().find_map(|bucket| {
             let bucket = bucket.read();
             let mut entries = bucket.keys.iter();
-            let found = entries.find(|e| Arc::as_ptr(&e.1) as usize == address)?;
-            Some(EntryRef::hold(self, &found.1))
+            let found = entries.find(|e| Arc::as_ptr(&e.0) as usize == address)?;
+            Some(EntryRef::hold(self, &found.0))
         })
     }
 
@@ -561,19 +493,16 @@ impl Table {
         let expires = self.settings.expire != 0;
         for at in first..BUCKETS {
             let bucket = self.buckets[at].read();
-            let sought = key.take().map(Sought::new);
-            let from = sought.as_ref().map_or(Bound::Unbounded, |sought| {
-                Bound::Excluded(sought as &dyn Ordered)
-            });
+            let from = key.take().map_or(Bound::Unbounded, Bound::Excluded);
             let found = bucket
                 .keys
-                .range::<dyn Ordered, _>((from, Bound::Unbounded))
+                .range::<[u8], _>((from, Bound::Unbounded))
                 .find(|found| {
-                    let expire = found.1.expire.load(Ordering::Relaxed);
-                    expires && tick::is_expired(expire, now) || wanted(&self.values_of(&found.1))
+                    let expire = found.0.expire.load(Ordering::Relaxed);
+                    expires && tick::is_expired(expire, now) || wanted(&self.values_of(&found.0))
                 });
             if let Some(found) = found {
-                return Some(EntryRef::hold(self, &found.1));
+                return Some(EntryRef::hold(self, &found.0));
             }
         }
         None
@@ -601,8 +530,8 @@ impl Table {
             doomed.clear();
             let mut entries = keys.iter().peekable();
             while let Some(entry) = entries.next() {
-                let entry = &entry.1;
-                let free = !held(entry) && !entries.peek().is_some_and(|next| held(&next.1));
+                let entry = &entry.0;
+                let free = !held(entry) && !entries.peek().is_some_and(|next| held(&next.0));
                 doomed.push(free && wanted(&self.values_of(entry)) && self.forget(entry));
             }
             let mut doomed = doomed.iter();
@@ -610,10 +539,10 @@ impl Table {
             keys.retain(|entry| {
                 let go = doomed.next() == Some(&true);
                 if go {
-                    entry.1.gone.store(true, Ordering::Relaxed);
+                    entry.0.gone.store(true, Ordering::Relaxed);
                     let place = (
-                        entry.1.queued_at.load(Ordering::Relaxed),
-                        entry.1.queued_seq.load(Ordering::Relaxed),
+                        entry.0.queued_at.load(Ordering::Relaxed),
+                        entry.0.queued_seq.load(Ordering::Relaxed),
                     );
                     queue.remove(&place);
                     removed += 1;
@@ -636,18 +565,14 @@ impl Table {
         for at in first..BUCKETS {
             let bucket = self.buckets[at].read();
             let found = match key.take() {
-                Some(key) => {
-                    let sought = Sought::new(key);
-                    let after = Bound::Excluded(&sought as &dyn Ordered);
-                    bucket
-                        .keys
-                        .range::<dyn Ordered, _>((after, Bound::Unbounded))
-                        .next()
-                }
+                Some(key) => bucket
+                    .keys
+                    .range::<[u8], _>((Bound::Excluded(key), Bound::Unbounded))
+                    .next(),
                 None => bucket.keys.first(),
             };
             if let Some(found) = found {
-                return Some(EntryRef::hold(self, &found.1));
+                return Some(EntryRef::hold(self, &found.0));
             }
         }
         None
