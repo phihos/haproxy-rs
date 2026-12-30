@@ -27,6 +27,7 @@ use crate::runtime::Shared;
 use crate::stream::client::{
     APPLICATION_KEEPS, Client, Request, RequestError, Response, SendError,
 };
+use crate::stream::rarely::rarely;
 
 /// The handles of a client's socket. One struct, so that what is made of the [`Front`] for each request stays
 /// small.
@@ -792,7 +793,8 @@ fn write_out<W: AsyncWrite + Unpin>(
         if buffer.capacity() > buffer.len() + buffer.len() / 4 + 4096 {
             buffer.shrink_to_fit();
         }
-        write_all(io, buffer, inactivity).await
+        // Few responses wait for their peer: its timer is not part of the others'.
+        rarely(write_all(io, buffer, inactivity)).await
     }
 }
 
