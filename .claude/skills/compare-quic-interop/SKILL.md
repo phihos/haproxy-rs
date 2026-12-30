@@ -66,6 +66,8 @@ The client driver reads all datagrams which are there before it sends: reading o
 The scripts start both servers themselves (run from the repository root; `OURS` and `W` override the binary and the
 scratch directory). The client of the HTTP scripts is the reference with a `quic4@` server line.
 
+- How many datagrams a turn reads (`tune.maxpollevents`): stop the proxy under strace (`SIGSTOP` to its group), send ten
+  short datagrams to the `quic4@` line, continue it, and compare where `epoll_wait` falls among the `recvmsg` of 50 bytes.
 - `exchanges.py`: requests of all shapes one after another; answers and server log lines.
 - `streams.py`: many streams at once (`N=`, `P=`, `BIND=`, `EXTRA=`; argument `ref` or `ours` for one side).
 - `cancel.py`, `stop.py`: clients which leave or stall; soft stop with requests under way.
