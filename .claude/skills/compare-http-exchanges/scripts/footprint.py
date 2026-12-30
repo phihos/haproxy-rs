@@ -7,6 +7,9 @@ which load on the machine does not disturb.
     footprint.py data BINARY [N]    distinct data lines and pages a request reads and writes (lackey, 1 connection),
                                     by mapping, and the functions which first touch the lines of the heap (some
                                     three minutes: run it in the background)
+    footprint.py stalls BINARY [N]  loads which have to wait for a narrower or shifted store before them (lackey, 1
+                                    connection): how many a request, with load and store by function and source line
+                                    (no simulation of the cache shows these; some 15 cycles each, more in a chain)
 
 The binary needs its symbols for the names (scripts/release/build.sh keeps them). `rw-p` anonymous mappings are the
 heap, `rwxp` the stack under valgrind."""
@@ -54,8 +57,8 @@ def code(binary, n, work):
     print(f"run for every other request or more: {len(hot)} lines ({len(hot) * 64 // 1024} kB) in {len(pages)} pages")
 
 
-def data(binary, n, work):
-    for source, name in ((HERE / "footprint.rs", "filter"), (LOAD_SOURCE, "load")):
+def data(binary, n, work, stalls=False):
+    for source, name in ((HERE / ("stalls.rs" if stalls else "footprint.rs"), "filter"), (LOAD_SOURCE, "load")):
         subprocess.run(["rustc", "-O", "--edition", "2021", "-o", str(work / name), str(source)], check=True)
     while True:
         port = random.randrange(20000, 30000)
@@ -80,7 +83,8 @@ def data(binary, n, work):
     traced = subprocess.Popen(["valgrind", "--tool=lackey", "--trace-mem=yes", "--log-fd=1", binary, "-db", "-f",
                                str(config)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     # 40000: some instructions more than a kept request of either proxy runs.
-    reader = subprocess.Popen([str(work / "filter"), str(flag), "40000", str(out)], stdin=traced.stdout)
+    arguments = [str(flag), str(out)] if stalls else [str(flag), "40000", str(out)]
+    reader = subprocess.Popen([str(work / "filter"), *arguments], stdin=traced.stdout)
     try:
         for _ in range(3000):
             time.sleep(0.1)
@@ -103,7 +107,31 @@ def data(binary, n, work):
         reader.wait()
         origin.kill()
         origin.wait()
-    report(binary, out.read_text().splitlines(), [line.split() for line in maps])
+    (report_stalls if stalls else report)(binary, out.read_text().splitlines(), *([n] if stalls else []), [line.split() for line in maps])
+
+
+def report_stalls(binary, found, n, maps):
+    base = min(int(m[0].split("-")[0], 16) for m in maps if len(m) > 5 and m[5] == binary)
+    rows = [line.split() for line in found[1:]]
+    rows = sorted(((int(load, 16), int(store, 16), size, len_, int(count) / n) for load, store, size, len_, count in rows),
+                  key=lambda row: -row[4])
+    print(f"stalled loads a request: {sum(row[4] for row in rows):.1f}, in {int(found[0].split()[1]) / n:.1f} waits more than 30 instructions apart")
+    shown = [row for row in rows if row[4] >= 0.4][:60]
+    addresses = [hex(a - base) for row in shown for a in row[:2]]
+    named = subprocess.run(["addr2line", "-Cfips", "-e", binary], input="\n".join(addresses), capture_output=True, text=True).stdout
+    # one entry an address, the lines of what was inlined into it behind the first
+    entries = []
+    for line in named.splitlines():
+        if line.startswith(" (inlined by)"):
+            entries[-1] += " <" + line[13:]
+        else:
+            entries.append(line)
+    def short(entry):
+        entry = re.sub(r"/\S*?/(crates/|registry/src/[^/]*/|library/)", "", entry)
+        return entry[:330]
+    for k, row in enumerate(shown):
+        print(f"{row[4]:5.1f}  load {row[2]:>2} at {hex(row[0] - base)}: {short(entries[2 * k])}")
+        print(f"       store {row[3]:>2} at {hex(row[1] - base)}: {short(entries[2 * k + 1])}")
 
 
 def report(binary, trace, maps):
@@ -144,7 +172,7 @@ def report(binary, trace, maps):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] not in ("code", "data"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("code", "data", "stalls"):
         sys.exit(__doc__)
     what, binary = sys.argv[1], os.path.abspath(sys.argv[2])
     work = Path(tempfile.mkdtemp(prefix="footprint-"))
@@ -152,6 +180,6 @@ if __name__ == "__main__":
         if what == "code":
             code(binary, int(sys.argv[3]) if len(sys.argv) > 3 else 3000, work)
         else:
-            data(binary, int(sys.argv[3]) if len(sys.argv) > 3 else 100, work)
+            data(binary, int(sys.argv[3]) if len(sys.argv) > 3 else 100, work, what == "stalls")
     finally:
         shutil.rmtree(work)

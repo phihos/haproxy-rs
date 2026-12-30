@@ -90,6 +90,20 @@ its turns (the calls of `poll_notified` or `run_task` per request) and print its
 To the HTTP/2 server one request is now four turns: taken back, head written, answer read, stream gone. Two more were
 writes which the loop waited for although the socket took them at once, and one a `Notify` permit left behind.
 
+## Data: what a simulation of the cache shows and what it does not
+
+- `footprint.py stalls BINARY` lists the loads which wait for a narrower store before them (a value built in pieces and
+  moved whole), by load and store; no simulated cache shows these. `waits` counts those which lie apart, since the
+  pieces of one copy wait together: price that figure, not the loads. A dependent wait is some 15 cycles (measured
+  here; a line from the second level cache some 20), so fifty of them are a quarter of a microsecond at most. A kept
+  request, December 2026: ours 238 loads in 73 waits, C 27 loads.
+- Source lines and types want names in the binary: `CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_PROFILE_RELEASE_STRIP=none`
+  gives lines (15 minutes), but no types; a dump of `icount.py` with `VALGRIND=--dump-instr=yes SIM=yes` then has the
+  data misses by line (positions are `instr line`).
+- There is no hardware counter in the sandbox (`perf_event_open` of cycles and caches fails).
+- A crude experiment is one build with the limit or the step read from an environment variable: both sides of the
+  comparison are then the same machine code.
+
 ## Stick tables
 
 ```sh
