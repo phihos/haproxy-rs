@@ -12,6 +12,7 @@ python3 -B .claude/skills/compare-logs/scripts/ring_load.py $R target/debug/hapr
 python3 -B .claude/skills/compare-logs/scripts/log_backend.py $R target/debug/haproxy 1 60  # server per message, state changes
 python3 -B .claude/skills/compare-logs/scripts/log_hash.py $R target/debug/haproxy 1 60     # what log-hash leaves of a message
 python3 -B .claude/skills/compare-logs/scripts/log_gap.py 1200 C=$R ours=target/debug/haproxy     # time from response to log line
+python3 -B .claude/skills/compare-logs/scripts/close_order.py $R $PWD/target/debug/haproxy      # strace: log line against closes
 python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/haproxy 1 60  # profiles, log-steps, do-log
 python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py $R target/debug/haproxy 1 100   # lines before a transaction or stream
 python3 -B .claude/skills/compare-logs/scripts/every_fetch.py $R target/debug/haproxy session      # every fetch; also steps, uid
@@ -32,6 +33,16 @@ python3 -B .claude/skills/compare-logs/scripts/log_headers.py $R target/debug/ha
 - A backing file is compared as bytes: read the file while the proxy runs (it is the ring) and after. `-c` already
   renames what the path names and makes a new file, as root too: only fresh paths in a directory of the run, never a
   device or a directory, and no `port/configs/` case which gets as far as opening one.
+
+## The line comes before the connections go
+
+- C logs in `process_stream()` and closes or keeps the server's connection in `stream_free()` (stream.c), also for a
+  stream ended over the CLI and in `mode tcp`, where the pass-through mux only shuts before. Ours: the exchange leaves
+  the connection to the stream (`Stream::parting`), `release_server_connection()` puts it away. A new path which gives
+  up a server's connection does `Server::keep`, `close` or `leave`, never lets it drop.
+- A `close` before the line wakes the server, which takes the core on a busy machine: the line comes late
+  (`log_gap.py`, p90) and a CLI command sent upon the response overtakes it (`log/log_backend.vtc`).
+- Cutting a `strace` table by column with `grep -v` drops the other column's lines too.
 
 ## Log backends, profiles, steps
 
