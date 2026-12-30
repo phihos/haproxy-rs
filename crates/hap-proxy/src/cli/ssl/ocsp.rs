@@ -5,7 +5,7 @@ use hap_config::bind::AccessLevel;
 use hap_core::time::{gmt_offset, gmtime, log_date_local};
 use hap_tls::ocsp::{Key, Table, UpdateInfo, certid_text, key as key_of, response_text};
 
-use super::super::command::{Answer, Args, Client, Reply, error, info};
+use super::super::command::{Answer, Args, Client, Dump, PART, Reply, error, info};
 use super::{Lock, refused};
 use crate::ocsp::{UPDATE_STATUSES, unix_time};
 
@@ -113,28 +113,39 @@ fn named(client: &Client, word: &[u8]) -> Result<Option<Key>, Reply> {
     }
 }
 
-fn listing(table: &Table) -> Vec<u8> {
+/// The responses held when asked, a part at a time.
+fn listing(table: Table) -> Reply {
+    let keys = table.keys();
     // The title only goes out with the first response.
-    if table.keys().is_empty() {
-        return Vec::new();
+    if keys.is_empty() {
+        return Reply::Output(Vec::new());
     }
-    let mut out = b"# Certificate IDs\n".to_vec();
-    for key in table.keys() {
-        let Some((id, path, _)) = table.get(&key) else {
-            continue;
-        };
-        out.extend_from_slice(b"Certificate ID key : ");
-        hex(&mut out, &id);
-        out.extend_from_slice(b"\nCertificate path : ");
-        out.extend_from_slice(&path);
-        out.push(b'\n');
-        let Some(text) = certid_text(&id) else {
-            break;
-        };
-        out.extend(text);
-        out.push(b'\n');
-    }
-    out
+    let mut at = 0;
+    Reply::Dump(Dump::new(move |out| {
+        if at == 0 {
+            out.extend_from_slice(b"# Certificate IDs\n");
+        }
+        while let Some(key) = keys.get(at) {
+            if out.len() >= PART {
+                return true;
+            }
+            at += 1;
+            let Some((id, path, _)) = table.get(key) else {
+                continue;
+            };
+            out.extend_from_slice(b"Certificate ID key : ");
+            hex(out, &id);
+            out.extend_from_slice(b"\nCertificate path : ");
+            out.extend_from_slice(&path);
+            out.push(b'\n');
+            let Some(text) = certid_text(&id) else {
+                break;
+            };
+            out.extend(text);
+            out.push(b'\n');
+        }
+        false
+    }))
 }
 
 /// `show ssl ocsp-response [[text|base64] <id>]`
@@ -142,7 +153,7 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Admin)?;
     let table = client.shared.tls.certificates.state().store.ocsp.clone();
     if args.get(3).is_empty() {
-        return Ok(Reply::Output(listing(&table)));
+        return Ok(listing(table));
     }
     let base64 = args.get(3) == b"base64";
     let formatted = base64 || args.get(3) == b"text";

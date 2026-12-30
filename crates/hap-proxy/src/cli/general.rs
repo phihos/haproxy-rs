@@ -11,7 +11,7 @@ use hap_core::number::atol;
 use hap_core::units::{TimeUnit, parse_time};
 use hap_core::version;
 
-use super::command::{Answer, Args, Client, Command, Reply, error, info};
+use super::command::{Answer, Args, Client, Command, Dump, PART, Reply, error, info};
 use crate::Owner;
 
 pub(super) const COMMANDS: &[Command] = &[
@@ -266,19 +266,28 @@ fn set_timeout(client: &mut Client, args: &Args<'_>) -> Answer {
 fn show_env(client: &mut Client, args: &Args<'_>) -> Answer {
     client.require(AccessLevel::Operator)?;
     let wanted = args.get(2);
-    let mut out = Vec::new();
-    for (name, value) in client.shared.env.entries() {
-        if wanted.is_empty() || name == wanted {
-            out.extend([name, b"=", value, b"\n"].concat());
-            if !wanted.is_empty() {
-                break;
+    let line = |(name, value): (&[u8], &[u8])| [name, b"=", value, b"\n"].concat();
+    if !wanted.is_empty() {
+        let found = client
+            .shared
+            .env
+            .entries()
+            .find(|(name, _)| *name == wanted);
+        let found = found.ok_or_else(|| error("Variable not found\n"))?;
+        return Ok(Reply::Output(line(found)));
+    }
+    let shared = client.shared.clone();
+    let mut at = 0;
+    Ok(Reply::Dump(Dump::new(move |out| {
+        for found in shared.env.entries().skip(at) {
+            if out.len() >= PART {
+                return true;
             }
+            out.extend(line(found));
+            at += 1;
         }
-    }
-    if out.is_empty() && !wanted.is_empty() {
-        return Err(error("Variable not found\n"));
-    }
-    Ok(Reply::Output(out))
+        false
+    })))
 }
 
 fn show_sockets(client: &mut Client, _: &Args<'_>) -> Answer {

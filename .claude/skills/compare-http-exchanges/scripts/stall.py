@@ -2,7 +2,10 @@
 """How long a command keeps its thread from serving others: a client sends a small request on a kept connection
 every millisecond to a proxy with one thread, while the command line (or the statistics page) is asked something large.
 
-    stall.py KIND BINARY...        KIND: servers table sessions maps expiry
+    stall.py KIND BINARY...        KIND: servers table sessions maps expiry certs commit backends resolvers env
+                                          errors cache peers events
+    CERTS=DIR     where certs and commit keep the files they make (5000 certificates take a minute to make)
+    SCALE=n       divides the counts of the last nine kinds, to try a change quickly
     ONLY=regex    only the commands which match
     RUNS=3        each command so often, the median of the longest waits is printed
 
@@ -14,6 +17,7 @@ import os, re, resource, select, shutil, socket, statistics, subprocess, sys, te
 PORT = int(os.environ.get("PORT", 22470))
 RUNS = int(os.environ.get("RUNS", 3))
 ONLY = re.compile(os.environ.get("ONLY", ""))
+SCALE = int(os.environ.get("SCALE", 1))
 
 
 def probe():
@@ -286,6 +290,215 @@ def maps(binary, count=300_000):
     feed([f"add map {path} key{i} v\n".encode() for i in range(count)])
     proxy.measure("clear map", cli(f"clear map {path}"), 1)
     proxy.measure("clear acl", cli(f"clear acl {addresses}"), 1)
+    return proxy
+
+
+def files(count):
+    """Certificates with an issuer and an OCSP response each, and a CA file and a CRL each."""
+    where = os.environ.get("CERTS", tempfile.gettempdir() + "/stall-certs") + f"/{count}"
+    if os.path.exists(where + "/done"):
+        return where
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509 import ocsp
+    os.makedirs(where, exist_ok=True)
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = serialization.Encoding.PEM
+    private = key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    day = datetime.timedelta(days=1)
+    now = datetime.datetime.now(datetime.timezone.utc) - day
+
+    def name(text):
+        return x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, text)])
+
+    def cert(subject, issuer, ca, sans=()):
+        b = x509.CertificateBuilder().subject_name(name(subject)).issuer_name(name(issuer)).public_key(key.public_key())
+        b = b.serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + 3000 * day)
+        b = b.add_extension(x509.BasicConstraints(ca, None), True)
+        if sans:
+            b = b.add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in sans]), False)
+        return b.sign(key, hashes.SHA256())
+
+    issuer = cert("issuer", "issuer", True)
+    for i in range(count):
+        leaf = cert(f"s{i}.test", "issuer", False, [f"s{i}.test", f"*.w{i}.test"])
+        answer = ocsp.OCSPResponseBuilder().add_response(leaf, issuer, hashes.SHA1(), ocsp.OCSPCertStatus.GOOD, now, now + 2000 * day, None, None)
+        answer = answer.responder_id(ocsp.OCSPResponderEncoding.HASH, issuer).sign(key, hashes.SHA256())
+        open(f"{where}/c{i}.pem", "wb").write(leaf.public_bytes(pem) + private)
+        open(f"{where}/c{i}.pem.issuer", "wb").write(issuer.public_bytes(pem))
+        open(f"{where}/c{i}.pem.ocsp", "wb").write(answer.public_bytes(serialization.Encoding.DER))
+        ca = cert(f"ca{i}", f"ca{i}", True)
+        open(f"{where}/a{i}.ca", "wb").write(ca.public_bytes(pem))
+        crl = x509.CertificateRevocationListBuilder().issuer_name(name(f"ca{i}")).last_update(now).next_update(now + 2000 * day)
+        open(f"{where}/a{i}.crl", "wb").write(crl.sign(key, hashes.SHA256()).public_bytes(pem))
+    open(where + "/done", "w").close()
+    return where
+
+
+def certs(binary, count=5000 // SCALE):
+    where = files(count)
+    open(folder + "/list", "w").write("".join(
+        f"{where}/c{i}.pem [ca-file {where}/a{i}.ca verify optional crl-file {where}/a{i}.crl] s{i}.test\n" for i in range(count)))
+    config = BASE + f"""frontend tls
+ bind 127.0.0.1:{PORT + 1} ssl crt-list {folder}/list
+"""
+    proxy = Proxy(binary, config)
+    proxy.measure("idle", idle)
+    some = f"{where}/c5.pem"
+    for command in ["show ssl cert", f"show ssl cert {some}", "show ssl crt-list", f"show ssl crt-list {folder}/list", f"show ssl crt-list -n {folder}/list",
+                    "show ssl sni", "show ssl ca-file", f"show ssl ca-file {where}/a5.ca", "show ssl crl-file", f"show ssl crl-file {where}/a5.crl",
+                    "show ssl ocsp-response", "show ssl ocsp-updates"]:
+        proxy.measure(command.replace(where + "/", "").replace(folder + "/", ""), cli(command))
+    return proxy
+
+
+def payload(command, data):
+    def ask():
+        s = connect()
+        s.sendall(command.encode() + b" <<\n" + data + b"\n\n" if data else command.encode() + b"\n")
+        answer = b""
+        while data_ := s.recv(1 << 18):
+            answer += data_
+        s.close()
+        if b"rror" in answer or b"ailed" in answer:
+            print("   ", command, "->", answer[-300:])
+        return len(answer)
+    return ask
+
+
+def commit(binary, count=1000 // SCALE):
+    """One certificate which `count` crt-list lines use."""
+    where = files(5000 // SCALE)
+    one, two = f"{where}/c0.pem", open(f"{where}/c1.pem", "rb").read()
+    lines = "".join(f"{one} s{i}.test\n" for i in range(count))
+    open(folder + "/list", "w").write(lines)
+    open(folder + "/big", "w").write("".join(f"{where}/c{i}.pem u{i}.test\n" for i in range(5000 // SCALE)))
+    config = BASE + f"""frontend tls
+ bind 127.0.0.1:{PORT + 1} ssl crt-list {folder}/list
+frontend big
+ bind 127.0.0.1:{PORT + 2} ssl crt-list {folder}/big
+"""
+    proxy = Proxy(binary, config)
+    proxy.measure("idle", idle)
+    proxy.measure("set ssl cert", payload(f"set ssl cert {one}", two), 1)
+    proxy.measure("commit ssl cert, 1000 lines", payload(f"commit ssl cert {one}", b""))
+    proxy.measure("set ssl cert again", payload(f"set ssl cert {one}", two), 1)
+    proxy.measure("commit it, a second time", payload(f"commit ssl cert {one}", b""), 1)
+    added = f"{where}/c2.pem"
+    proxy.measure("add ssl crt-list, 1000 names", payload(f"add ssl crt-list {folder}/list", f"{added} n.test".encode()), 1)
+    proxy.measure("add ssl crt-list, 5000 names", payload(f"add ssl crt-list {folder}/big", f"{added} n.test".encode()), 1)
+    proxy.measure("del ssl crt-list", payload(f"del ssl crt-list {folder}/big {added}", b""), 1)
+    proxy.measure("set+commit one of 5000 names", lambda: (payload(f"set ssl cert {where}/c7.pem", two)(), payload(f"commit ssl cert {where}/c7.pem", b"")())[1], 1)
+    proxy.measure("new ssl cert", payload("new ssl cert x.pem", b""), 1)
+    proxy.measure("set ssl ocsp-response", payload("set ssl ocsp-response", __import__("base64").b64encode(open(f"{where}/c3.pem.ocsp", "rb").read())), 1)
+    proxy.measure("set ssl ca-file", payload(f"set ssl ca-file @x", b""), 1)
+    return proxy
+
+
+def backends(binary, count=5000 // SCALE):
+    config = BASE + "".join(f"backend b{i}\n guid gb{i}\n server s 127.0.{i // 250}.{1 + i % 250}:{1000 + i % 60000} guid gs{i}\n" for i in range(count))
+    proxy = Proxy(binary, config)
+    proxy.measure("idle", idle)
+    for command in ["show backend", "show stat", "show stat typed", "show stat json", "show servers state", "show servers conn", "dump stats-file", "show errors", "help"]:
+        proxy.measure(command, cli(command))
+    return proxy
+
+
+def resolvers(binary, count=5000 // SCALE):
+    config = BASE + "".join(f"resolvers r{i}\n nameserver n 127.0.0.1:{PORT + 3}\n" for i in range(count))
+    proxy = Proxy(binary, config)
+    proxy.measure("idle", idle)
+    for command in ["show resolvers", f"show resolvers r{count - 1}", "show stat domain resolvers", "show stat typed domain resolvers", "show stat json domain resolvers"]:
+        proxy.measure(command, cli(command))
+    return proxy
+
+
+def env(binary, count=20000 // SCALE):
+    config = BASE.replace(" nbthread 1\n", " nbthread 1\n" + "".join(f" setenv V{i} {'x' * 100}{i}\n" for i in range(count)))
+    proxy = Proxy(binary, config)
+    proxy.measure("idle", idle)
+    for command in ["show env", f"show env V{count - 1}"]:
+        proxy.measure(command, cli(command))
+    return proxy
+
+
+def errors(binary, count=1000 // SCALE):
+    config = BASE.replace("maxconn 9700", "maxconn 4000") + "".join(f"frontend e{i}\n bind 127.0.0.1:{PORT + 10 + i}\n" for i in range(count))
+    proxy = Proxy(binary, config)
+    bad = b"GET / HTTP/1.1\r\nHost: a\r\nbad header: " + b"\1" * 8000 + b"\r\n\r\n"
+    for i in range(count):
+        s = socket.create_connection(("127.0.0.1", PORT + 10 + i), 30)
+        s.sendall(bad)
+        while s.recv(4096):
+            pass
+        s.close()
+    proxy.measure("idle", idle)
+    proxy.measure("show errors", cli("show errors"))
+    return proxy
+
+
+def cache(binary, count=20000 // SCALE):
+    config = BASE + f"""cache c
+ total-max-size 256
+ max-age 3600
+frontend origin
+ bind 127.0.0.1:{PORT + 2}
+ http-request return status 200 content-type text/plain string hello hdr cache-control max-age=3600
+frontend cached
+ bind 127.0.0.1:{PORT + 1}
+ http-request cache-use c
+ http-response cache-store c
+ default_backend o
+backend o
+ server s 127.0.0.1:{PORT + 2}
+"""
+    proxy = Proxy(binary, config)
+    s = socket.create_connection(("127.0.0.1", PORT + 1), 30)
+    for start in range(0, count, 200):
+        s.sendall(b"".join(b"GET /%d HTTP/1.1\r\nHost: a\r\n\r\n" % i for i in range(start, start + 200)))
+        data = b""
+        while data.count(b"\r\n\r\nhello") < 200:
+            data += s.recv(1 << 16)
+    s.close()
+    proxy.measure("idle", idle)
+    proxy.measure("show cache", cli("show cache"))
+    return proxy
+
+
+def peers(binary, count=1000 // SCALE):
+    config = BASE.replace("maxconn 9700", "maxconn 4000") + "peers p\n" + f" peer me 127.0.0.1:{PORT + 2}\n" + "".join(f" peer p{i} 127.0.0.1:{PORT + 3}\n" for i in range(count))
+    config += "".join(f"backend t{i}\n stick-table type ip size 10 expire 1h peers p store conn_cnt\n" for i in range(100 // SCALE))
+    proxy = Proxy(binary, config.replace(" nbthread 1\n", " nbthread 1\n localpeer me\n"))
+    time.sleep(3)
+    proxy.measure("idle", idle)
+    for command in ["show peers", "show peers dict", "show table"]:
+        proxy.measure(command, cli(command))
+    return proxy
+
+
+def events(binary, count=40000 // SCALE):
+    config = BASE + f"""ring big
+ format raw
+ maxlen 1000
+ size 32m
+frontend logged
+ bind 127.0.0.1:{PORT + 1}
+ log ring@big local0
+ log-format "%HPO {'y' * 400}"
+ http-request return status 200
+"""
+    proxy = Proxy(binary, config)
+    s = socket.create_connection(("127.0.0.1", PORT + 1), 30)
+    for start in range(0, count, 200):
+        s.sendall(b"".join(b"GET /%d HTTP/1.1\r\nHost: a\r\n\r\n" % i for i in range(start, start + 200)))
+        data = b""
+        while data.count(b"\r\n\r\n") < 200:
+            data += s.recv(1 << 16)
+    s.close()
+    proxy.measure("idle", idle)
+    proxy.measure("show events big", cli("show events big"))
     return proxy
 
 

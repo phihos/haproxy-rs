@@ -11,7 +11,7 @@ use super::build::{self, Change};
 use super::commit::{self, about_line};
 use super::state::{Instance, ListEntry, Lock, State, bind_line};
 use super::{lock, notice, refused};
-use crate::cli::command::{Answer, Args, Client, Dump, Reply};
+use crate::cli::command::{Answer, Args, Client, Dump, PART, Reply};
 
 /// The name of a list: without its trailing slashes.
 fn list_name(mut name: &[u8]) -> &[u8] {
@@ -544,25 +544,44 @@ pub(super) fn show(client: &mut Client, args: &Args<'_>) -> Answer {
         }
         return Ok(Reply::Output(out));
     }
-    let name = list_name(name);
-    let list = state.lists.get(name);
-    let list = list.ok_or_else(|| refused(&[b"didn't find the specified filename\n"]))?;
-    out.extend_from_slice(&[b"# ", name, b"\n"].concat());
-    for entry in &list.entries {
-        out.extend_from_slice(&entry.certificate);
-        if numbered {
-            out.extend_from_slice(format!(":{}", entry.line).as_bytes());
-        }
-        let described = state.certificates.get(&entry.certificate);
-        let described = described.map(|c| c.described.clone()).unwrap_or_default();
-        options(&mut out, entry.settings.as_deref(), &described);
-        for filter in &entry.filters {
-            out.push(b' ');
-            out.extend_from_slice(filter);
-        }
-        out.push(b'\n');
+    let name = list_name(name).to_vec();
+    if !state.lists.contains_key(&name) {
+        return Err(refused(&[b"didn't find the specified filename\n"]));
     }
-    Ok(Reply::Output(out))
+    drop(state);
+    let shared = client.shared.clone();
+    // The entries are numbered as they are made, so the number of the last one
+    // shown says where to go on, whatever has been deleted since.
+    let mut last = None;
+    Ok(Reply::Dump(Dump::new(move |out| {
+        let state = shared.tls.certificates.state();
+        let Some(list) = state.lists.get(&name) else {
+            return false;
+        };
+        if last.is_none() {
+            out.extend_from_slice(&[b"# ", &name[..], b"\n"].concat());
+        }
+        let from = last.map_or(0, |last| list.entries.partition_point(|e| e.id <= last));
+        for entry in &list.entries[from..] {
+            if out.len() >= PART {
+                return true;
+            }
+            last = Some(entry.id);
+            out.extend_from_slice(&entry.certificate);
+            if numbered {
+                out.extend_from_slice(format!(":{}", entry.line).as_bytes());
+            }
+            let described = state.certificates.get(&entry.certificate);
+            let described = described.map(|c| c.described.clone()).unwrap_or_default();
+            options(out, entry.settings.as_deref(), &described);
+            for filter in &entry.filters {
+                out.push(b' ');
+                out.extend_from_slice(filter);
+            }
+            out.push(b'\n');
+        }
+        false
+    })))
 }
 
 #[cfg(test)]

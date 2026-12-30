@@ -72,18 +72,23 @@ impl Resolvers {
     }
 
     /// `show resolvers [id]`; `None` if there is no such section.
-    pub fn show(&self, only: Option<&[u8]>) -> Option<Vec<u8>> {
+    pub fn show_start(&self, only: Option<&[u8]>) -> Option<Vec<u8>> {
         if only.is_some_and(|name| !self.sections.iter().any(|s| s.name == name)) {
             return None;
         }
         if self.sections.is_empty() {
             return Some(b"No resolvers found\n".to_vec());
         }
-        let mut out = Vec::new();
-        for section in &self.sections {
-            if only.is_some_and(|name| section.name != name) {
-                continue;
-            }
+        Some(Vec::new())
+    }
+
+    /// Appends what one section says, of those `only` asks for; false where
+    /// there is no section at `at`.
+    pub fn show_section(&self, only: Option<&[u8]>, at: usize, out: &mut Vec<u8>) -> bool {
+        let Some(section) = self.sections.get(at) else {
+            return false;
+        };
+        if only.is_none_or(|name| section.name == name) {
             let engine = section.engine.lock();
             let _ = out.write_all(&[b"Resolvers section ", &section.name[..], b"\n"].concat());
             // C's list of name servers is read as if it had one at least.
@@ -100,7 +105,7 @@ impl Resolvers {
                 }
             }
         }
-        Some(out)
+        true
     }
 
     /// `clear counters all`

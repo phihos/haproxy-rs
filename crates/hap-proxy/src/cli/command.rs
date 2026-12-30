@@ -62,6 +62,10 @@ pub(super) struct Dump {
 
 type Part = dyn FnMut(&mut Vec<u8>) -> bool;
 type Ask = dyn FnMut() -> Option<Wait>;
+/// What one part of a long list is filled to before others get their turn, as
+/// C gives way whenever its buffer is full.
+pub(super) const PART: usize = 16384;
+
 /// What is waited for before a part can be made.
 pub(super) type Wait = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
 
