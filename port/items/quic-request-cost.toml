@@ -1,5 +1,5 @@
 title = "Small HTTP/3 responses at 1.4 times C's CPU: packets, frames and streams of QUIC"
-status = "active"
+status = "done"
 priority = 8
 depends_on = ["quic-loss-upload"]
 touches = ["crates/hap-proxy/src/quic/", "crates/hap-quic/src/", "crates/hap-http/src/h3"]
