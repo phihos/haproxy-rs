@@ -1,0 +1,18 @@
+title = "Write the access log before the server's connection is given back or closed"
+status = "ready"
+priority = 9
+depends_on = []
+touches = ["crates/hap-proxy/src/stream/mod.rs", "crates/hap-proxy/src/stream/phases.rs", "crates/hap-proxy/src/stream/transfer", "crates/hap-proxy/src/server/"]
+subsystems = []
+vtc = ["reg-tests/log/log_backend.vtc"]
+details = """
+At the end of a request C sends the response, then the log line, and only then closes the server's connection or gives it back (`process_stream()` logs, `stream_free()` detaches: stream.c). Ours does the last two the other way round, since the connection is dropped
+within `phases::run()` and `log::stream_ended()` comes after it (stream/mod.rs). strace of one request, no reuse: C `sendmsg` client, `sendmsg` log, `SO_LINGER`, `close`; ours `sendto` client, `SO_LINGER`, `epoll_ctl DEL`, `fcntl`, `close`, `sendto` log.
+What it does: the close wakes the server, which on a busy machine takes the core. The log line comes later than 0.5 to 0.7 ms after the response for a tenth of the requests, C 0.045 (`log_gap.py` of compare-logs; not new, the build of 29 December too), and a command
+sent upon the response can come before it: log_backend.vtc fails 5 times of 450 run one at a time (C 0), when `enable server` overtakes the line of the request before.
+1. Log first in all cases C does, HTTP/1, HTTP/2, QUIC and FastCGI servers, kept and closed connections, errors, timeouts, tunnels, a stream killed; counters and `show sess` as C has them at that moment, so also `count_end()` and `release_backend()` against stream.c's order. Where C closes before the log (a server's
+connection it aborts within `process_stream()`), so does ours. Compare the order of the calls with strace for each kind.
+2. `epoll_ctl DEL` and `fcntl(F_GETFD)` before a close are not C's: the first is needed only if the descriptor lives on elsewhere, the second is a check of the standard library in debug builds; see whether the first can go.
+3. Nothing may be larger or slower for it: `idle_memory.py`, memory of an active request, instructions of a kept request.
+Then `repeat_test.py` with one job (the test has a fixed port, more jobs block each other), 8 rounds, and `log_gap.py`.
+"""

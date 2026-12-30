@@ -11,6 +11,7 @@ python3 -B .claude/skills/compare-logs/scripts/log_forward.py $R target/debug/ha
 python3 -B .claude/skills/compare-logs/scripts/ring_load.py $R target/debug/haproxy          # writers against slow readers
 python3 -B .claude/skills/compare-logs/scripts/log_backend.py $R target/debug/haproxy 1 60  # server per message, state changes
 python3 -B .claude/skills/compare-logs/scripts/log_hash.py $R target/debug/haproxy 1 60     # what log-hash leaves of a message
+python3 -B .claude/skills/compare-logs/scripts/log_gap.py 1200 C=$R ours=target/debug/haproxy     # time from response to log line
 python3 -B .claude/skills/compare-logs/scripts/log_profile.py $R target/debug/haproxy 1 60  # profiles, log-steps, do-log
 python3 -B .claude/skills/compare-logs/scripts/log_steps_accept.py $R target/debug/haproxy 1 100   # lines before a transaction or stream
 python3 -B .claude/skills/compare-logs/scripts/every_fetch.py $R target/debug/haproxy session      # every fetch; also steps, uid
