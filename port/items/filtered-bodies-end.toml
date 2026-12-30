@@ -1,0 +1,16 @@
+title = "Filters: the held response is topped up at each wake, scripts which hold a request open, a chunk two bytes longer"
+status = "ready"
+priority = 10
+depends_on = ["exchange-shape", "filtered-bodies-last"]
+touches = ["crates/hap-proxy/src/filters/", "crates/hap-proxy/src/stream/transfer/", "crates/hap-proxy/src/stream/filtering.rs"]
+subsystems = []
+upstream = ["src/filters.c", "src/mux_h1.c: h1_rcv_buf(), h1_process_demux()", "include/haproxy/channel.h: channel_htx_recv_max()", "src/hlua.c"]
+vtc = []
+details = """
+`random_filters.py REF OURS SEED --show CASE` of compare-filters.
+1. 81234/56 and 55501/141 (`upper_hold - both`): C logs nothing while the script runs, so its stream stays open; ours ends it with `CD`. First, as the log shows it. 81234/103: another status than C; the coordinator's private notes have the rest, nothing about it is written into the repository.
+2. 58120000/64, /126, 77310000/68: while a filter forwards bit by bit, C tops up the held response from its input buffer at each wake, to about 1 kB past the first segment; ours parses the rest once the first segment has run dry. Seen in `msg:input()`, the number of empty calls and the sizes of chunks. Look whether 41760/1, /70 and 93021/44, /78, /114 have the same cause.
+3. 55501/2 (`set - req`): the server gets a chunk of 0x3F6B bytes, 0x3F69 in C.
+4. Streams which now stall until `timeout server` as in C: many of them at once, their memory against C's, and a configuration without `timeout server`.
+5. `bwlim` on a GET adds 17.3k instructions, C 6.1k: `Chain::again` for responses too.
+"""

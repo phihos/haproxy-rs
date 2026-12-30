@@ -1,0 +1,15 @@
+title = "HTTP/3 uploads which stall under loss; what downloads and small responses still cost above C"
+status = "ready"
+priority = 7
+depends_on = ["quic-download-cost"]
+touches = ["crates/hap-proxy/src/quic/", "crates/hap-quic/src/", "crates/hap-http/src/"]
+subsystems = []
+upstream = ["src/quic_rx.c", "src/quic_tx.c", "src/quic_loss.c", "src/mux_quic.c: qcc_io_recv(), qcs_send()", "src/h3.c"]
+vtc = []
+details = """
+1. A fault, first: a 2 MB upload under loss sometimes stops for 30 s until a timeout. `runtime/loss.py BIN 62 retry` of compare-quic-interop: seeds 61, 62 and 67 of 61-70 with ours, none with the reference. Find which side waits for what: credit not given again (MAX_DATA, MAX_STREAM_DATA lost and not repeated), an ACK not sent, a wake lost as in quic-download-cost (`crates/hap-proxy/src/quic/conn.rs`, after flush). Mend it, then 100 seeds of both binaries.
+2. A datagram more for each hundred than before quic-download-cost for the same bytes under loss (58.7k C, 59.0k before, 59.7k after): short packets sent as soon as room is made? If so, say when C would wait for more.
+3. h3down-1-4 of `bulk_streams.py`: 2.88 ms of CPU a MB, C 2.28; user time 2.00, C 1.28. Per MB: the body is copied from the read buffer into the parser's block (hap-http store.rs `push_data`, 1.3 MB), `send_up_to` 700k instructions, `Mux::sent_data` 337k, `send_data` 225k, `send_ends` 188k, an allocation a packet for its list of frames.
+4. Small responses: 34 us of CPU with one connection (C 28), 16 with 40 (C 12.4). Account for them by function first.
+On the way: memory of a connection must not grow (idle 34.8 kB, C 31.2; stalled 44.3, C 48.3).
+"""
