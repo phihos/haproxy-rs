@@ -1,0 +1,16 @@
+title = "Peers, resolvers, cache and SPOE at size, against C: CPU, memory, how long a thread is held"
+status = "ready"
+priority = 9
+depends_on = ["large-tables-cli", "large-config"]
+touches = ["crates/hap-proxy/src/peers/", "crates/hap-proxy/src/resolvers/", "crates/hap-proxy/src/spop/", "crates/hap-cache/", "crates/hap-stick/", "crates/hap-proxy/src/services/"]
+subsystems = []
+vtc = []
+details = """
+Their behaviour is compared, their cost never was. Each time a table first (C and ours taking turns, release builds): CPU, memory, longest wait of a small request on the same thread (`stall.py`), time until done; then mend what is more than a
+tenth above C, largest first. Shapes nobody tried come first: such a one showed with large-config that many bind lines were refused altogether.
+1. Peers: teaching a million entries to a new peer and over a reload; 5000 updates a second between two and between five peers; a peer which reads slowly or not at all (memory); several tables with many data types; shards.
+2. Resolvers: 5000 servers with names of their own, `server-template` 1000 with SRV records, short TTLs, a name server which answers late or not; `do-resolve` for each request.
+3. Cache: hits and misses under load with 1 kB, 100 kB and 5 MB objects, 100,000 objects, a full cache which replaces all the time, `Vary`, four threads.
+4. SPOE: a request with one and with five messages, 1 and 40 connections, a late agent with 1000 requests waiting; what a request costs above one without the filter (filters/spoe.rs is not among `touches`: report what you would need there).
+5. Compression and `option httpchk`-like loads are not part of it.
+"""
