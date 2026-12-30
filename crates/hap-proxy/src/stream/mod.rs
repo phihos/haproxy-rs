@@ -58,7 +58,6 @@ pub(crate) use count::class;
 use crate::h1::Glitched;
 use std::cell::Cell;
 use std::pin::Pin;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -130,7 +129,7 @@ pub struct Stream<'a> {
     pub(crate) request_method: Option<Text>,
     /// The last rule or filter which interrupted the processing, and the one
     /// which waits to go on (`last_entity`, `waiting_entity`).
-    pub(crate) entities: Rc<context::Entities>,
+    pub(crate) entities: context::Named,
     /// The addresses as `src` and `dst` see them: those of the session, which
     /// rules may change for this stream.
     pub client: Addresses,
@@ -356,7 +355,7 @@ impl<'a> Stream<'a> {
             server: None,
             server_conn: None,
             request_method,
-            entities: Rc::default(),
+            entities: context::Named::default(),
             websocket: false,
             client,
             pipe: None,

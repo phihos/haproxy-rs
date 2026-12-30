@@ -2,6 +2,7 @@
 
 use hap_core::term_events::TermLog;
 use hap_http::message::Text;
+use std::cell::OnceCell;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -42,6 +43,58 @@ use crate::tcp::prefetch::Head;
 pub(crate) struct Entities {
     last: RefCell<Option<Entity>>,
     waiting: RefCell<Option<Entity>>,
+}
+
+/// The [`Entities`] of a stream, made when something is first named: a plain
+/// request names nothing, and is not to pay for their allocation.
+#[derive(Default)]
+pub(crate) struct Named(OnceCell<Rc<Entities>>);
+
+impl Named {
+    /// Made now, for who keeps them.
+    pub fn shared(&self) -> &Rc<Entities> {
+        self.0.get_or_init(Rc::default)
+    }
+
+    pub fn last(&self) -> Option<Entity> {
+        self.0.get()?.last.borrow().clone()
+    }
+
+    pub fn waiting(&self) -> Option<Entity> {
+        self.0.get()?.waiting.borrow().clone()
+    }
+
+    pub fn waits(&self, entity: Entity) {
+        self.shared().waits(entity);
+    }
+
+    pub fn resume(&self) {
+        if let Some(entities) = self.0.get() {
+            entities.resume();
+        }
+    }
+
+    pub fn gave_up(&self, side_failed: bool) {
+        if let Some(entities) = self.0.get() {
+            entities.gave_up(side_failed);
+        }
+    }
+
+    pub fn rule(&self, rule: &HttpRule, waits: bool) {
+        self.shared().rule(rule, waits);
+    }
+
+    pub fn save(&self) -> (Option<Entity>, Option<Entity>) {
+        self.0
+            .get()
+            .map_or((None, None), |entities| entities.save())
+    }
+
+    pub fn restore(&self, kept: (Option<Entity>, Option<Entity>)) {
+        if self.0.get().is_some() || kept.0.is_some() || kept.1.is_some() {
+            self.shared().restore(kept);
+        }
+    }
 }
 
 /// What Lua holds for a stream, in the state of its thread and the common one.
@@ -570,11 +623,11 @@ impl hap_sample::Context for Stream<'_> {
     }
 
     fn last_entity(&self) -> Option<Entity> {
-        self.entities.last.borrow().clone()
+        self.entities.last()
     }
 
     fn waiting_entity(&self) -> Option<Entity> {
-        self.entities.waiting.borrow().clone()
+        self.entities.waiting()
     }
 
     fn pp_tlv(&self, kind: u8, from: usize) -> Option<(usize, &[u8])> {
@@ -922,7 +975,7 @@ impl Target for Stream<'_> {
     }
 
     fn entities(&self) -> &Rc<Entities> {
-        &self.entities
+        self.entities.shared()
     }
 
     fn set_log_level(&mut self, level: Option<u8>) {
