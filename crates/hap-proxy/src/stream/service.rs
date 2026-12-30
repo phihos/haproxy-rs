@@ -98,6 +98,15 @@ fn take_response(stream: &mut Stream<'_>, io: &mut Io, reserve: usize) -> u64 {
             Block::Data(data) => {
                 // What waits for rules leaves them room, as the service's own buffer does.
                 let room = stream.response.free_data().saturating_sub(reserve);
+                // All of it changes hands, as C swaps buffers (`htx_xfer`).
+                let data = if data.len() <= room {
+                    match stream.response.push_owned(data, false) {
+                        Ok(()) => continue,
+                        Err(data) => data,
+                    }
+                } else {
+                    data
+                };
                 let count = data.len().min(room);
                 let stored = match count {
                     0 => 0,
@@ -149,8 +158,10 @@ impl Outgoing<'_> {
                 }
             }
         }
-        // Once something has been sent, C's channel forwards and keeps nothing free for rules.
-        let forwards = self.sent && self.filters.is_none();
+        // Once something has been sent, C's channel forwards and keeps nothing free for rules,
+        // unless a filter looks at the data (the cache's does not look at what it delivers).
+        let looked_at = |f: &Filters| f.filters_data(Direction::Response);
+        let forwards = self.sent && !self.filters.as_ref().is_some_and(looked_at);
         let took = take_response(stream, io, if forwards { 0 } else { io.reserve });
         self.took = took != 0;
         stream.record.bytes_out += took;
