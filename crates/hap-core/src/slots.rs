@@ -42,6 +42,14 @@ type Chunk<T> = Box<[OnceLock<Box<T>>]>;
 
 pub struct Slots<T> {
     base: Vec<T>,
+    /// Made with the first entry added or removed. A list is in each backend,
+    /// in its state and in the name of each server: without this it is some
+    /// 1300 bytes in each, which few ever use.
+    more: OnceLock<Box<More<T>>>,
+}
+
+/// What a list has once it has changed.
+struct More<T> {
     chunks: [OnceLock<Chunk<T>>; CHUNKS],
     /// A set bit for each number removed, 64 numbers to a word; the words are
     /// placed as added entries are.
@@ -49,6 +57,17 @@ pub struct Slots<T> {
     /// Entries in the chunks, published once they are written.
     added: AtomicUsize,
     adding: Mutex<()>,
+}
+
+impl<T> More<T> {
+    fn new() -> Box<More<T>> {
+        Box::new(More {
+            chunks: [const { OnceLock::new() }; CHUNKS],
+            gone: [const { OnceLock::new() }; CHUNKS],
+            added: AtomicUsize::new(0),
+            adding: Mutex::new(()),
+        })
+    }
 }
 
 /// Where the `n`-th added entry is: its chunk and its place there.
@@ -65,7 +84,14 @@ impl<T> Slots<T> {
     /// How many entries there are, the removed ones included: one more than
     /// the last number.
     pub fn len(&self) -> usize {
-        self.base.len() + self.added.load(Ordering::Acquire)
+        self.base.len() + self.added()
+    }
+
+    #[inline]
+    fn added(&self) -> usize {
+        self.more
+            .get()
+            .map_or(0, |more| more.added.load(Ordering::Acquire))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -78,11 +104,12 @@ impl<T> Slots<T> {
         match at.checked_sub(self.base.len()) {
             None => self.base.get(at),
             Some(n) => {
-                if n >= self.added.load(Ordering::Acquire) {
+                let more = self.more.get()?;
+                if n >= more.added.load(Ordering::Acquire) {
                     return None;
                 }
                 let (chunk, index) = place(n);
-                self.chunks[chunk].get()?[index].get().map(Box::as_ref)
+                more.chunks[chunk].get()?[index].get().map(Box::as_ref)
             }
         }
     }
@@ -91,7 +118,7 @@ impl<T> Slots<T> {
     pub fn get_mut(&mut self, at: usize) -> Option<&mut T> {
         if let Some(n) = at.checked_sub(self.base.len()) {
             let (chunk, index) = place(n);
-            let slot = &mut self.chunks.get_mut(chunk)?.get_mut()?[index];
+            let slot = &mut self.more.get_mut()?.chunks.get_mut(chunk)?.get_mut()?[index];
             return slot.get_mut().map(Box::as_mut);
         }
         self.base.get_mut(at)
@@ -99,7 +126,7 @@ impl<T> Slots<T> {
 
     /// Appends before the list is shared.
     pub fn push(&mut self, value: T) {
-        if *self.added.get_mut() == 0 {
+        if self.added() == 0 {
             self.base.push(value);
         } else {
             self.add(value);
@@ -108,25 +135,27 @@ impl<T> Slots<T> {
 
     /// Takes the last entry off before the list is shared.
     pub fn pop(&mut self) -> Option<T> {
-        if *self.added.get_mut() == 0 {
+        if self.added() == 0 {
             return self.base.pop();
         }
-        let n = *self.added.get_mut() - 1;
+        let more = self.more.get_mut()?;
+        let n = *more.added.get_mut() - 1;
         let (chunk, index) = place(n);
-        *self.added.get_mut() = n;
-        self.chunks[chunk].get_mut()?[index].take().map(|b| *b)
+        *more.added.get_mut() = n;
+        more.chunks[chunk].get_mut()?[index].take().map(|b| *b)
     }
 
     /// Appends while others read, and returns the number of the entry.
     pub fn add(&self, value: T) -> usize {
-        let _adding = self.adding.lock().unwrap_or_else(|e| e.into_inner());
-        let n = self.added.load(Ordering::Acquire);
+        let more = self.more.get_or_init(More::new);
+        let _adding = more.adding.lock().unwrap_or_else(|e| e.into_inner());
+        let n = more.added.load(Ordering::Acquire);
         let (chunk, index) = place(n);
-        let slots = self.chunks[chunk]
+        let slots = more.chunks[chunk]
             .get_or_init(|| (0..FIRST << chunk).map(|_| OnceLock::new()).collect());
         // Nothing was written there: `added` counts what was.
         let _ = slots[index].set(Box::new(value));
-        self.added.store(n + 1, Ordering::Release);
+        more.added.store(n + 1, Ordering::Release);
         self.base.len() + n
     }
 
@@ -136,7 +165,7 @@ impl<T> Slots<T> {
             return;
         }
         let (chunk, index) = place(at / 64);
-        let words = self.gone[chunk]
+        let words = self.more.get_or_init(More::new).gone[chunk]
             .get_or_init(|| (0..FIRST << chunk).map(|_| AtomicU64::new(0)).collect());
         words[index].fetch_or(1 << (at % 64), Ordering::Release);
     }
@@ -145,8 +174,9 @@ impl<T> Slots<T> {
     #[inline]
     fn gone(&self, at: usize) -> u64 {
         let (chunk, index) = place(at / 64);
-        self.gone[chunk]
+        self.more
             .get()
+            .and_then(|more| more.gone[chunk].get())
             .map_or(0, |words| words[index].load(Ordering::Acquire))
     }
 
@@ -197,7 +227,12 @@ impl<T> Slots<T> {
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         let base = self.base.iter_mut();
-        let added = self.chunks.iter_mut().filter_map(OnceLock::get_mut);
+        let added = self
+            .more
+            .get_mut()
+            .into_iter()
+            .flat_map(|more| more.chunks.iter_mut())
+            .filter_map(OnceLock::get_mut);
         base.chain(
             added
                 .flat_map(|chunk| chunk.iter_mut())
@@ -341,10 +376,7 @@ impl<T> Default for Slots<T> {
     fn default() -> Slots<T> {
         Slots {
             base: Vec::new(),
-            chunks: [const { OnceLock::new() }; CHUNKS],
-            gone: [const { OnceLock::new() }; CHUNKS],
-            added: AtomicUsize::new(0),
-            adding: Mutex::new(()),
+            more: OnceLock::new(),
         }
     }
 }
