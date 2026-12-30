@@ -158,6 +158,17 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
 - Before profiling a CPU factor, watch VmRSS and the fault count (`/proc/<pid>/stat`) under the same load: a factor
   of 2 was a heap which was never collected.
 
+## Speed
+
+- C runs every script with a count hook, which makes its interpreter trap each instruction: compare against
+  `scripts/hooked.py`, not against a plain `lua_pcall`, with `cargo build --profile quick -p hap-lua --example
+  lua-run` on our side.
+- Instructions do not show the whole cost: loops of arithmetic had 1.06 times liblua's and 2.3 times its CPU
+  time. A `Value` written as tag and payload and read back as 16 bytes waits for the store buffer; copy a fresh one
+  through `value::copy_slot` or a `match`, and write a result straight into its slot. Measure CPU time of a long
+  run (seconds) as well, in turns with liblua.
+- The order of the headers a Lua service sends is table iteration in C and differs from process to process.
+
 ## Events and CertCache
 
 - A script which subscribes with a named function per list (server, `PROXY`, `get_patref("virt@map")`) and logs name,
