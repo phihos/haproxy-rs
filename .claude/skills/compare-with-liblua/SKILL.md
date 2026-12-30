@@ -160,6 +160,19 @@ all three, and `lua-load-per-thread`, whose parse function runs again as each th
 - Before profiling a CPU factor, watch VmRSS and the fault count (`/proc/<pid>/stat`) under the same load: a factor
   of 2 was a heap which was never collected.
 
+## Memory of waiting services, and functions with a short way
+
+- `scripts/service_memory.py BINARY PORT reset|slow|close|half CLIENTS HOLD SECONDS [same|distinct|socket]` says what
+  services which wait to send hold. Compare VmRSS with the reference at equal CLIENTS and HOLD, and `lua MB` against
+  it: a gap between VmRSS and the count is memory the collector does not know of (a Rust copy of a script's string
+  held in a continuation; use `check_bytes`, which shares it).
+- What a host function gathers must count against `tune.lua.maxmem` while it grows: `stdlib::buffer::Buffer`
+  with a slot, as `luaL_Buffer` does in C.
+- A library function whose one result comes of its arguments without calling, allocating or failing may have a
+  `Leaf` (`set_leaves`): it is then run from `OP_CALL` without a frame, and `None` must hand every other case
+  (errors, coercions) to the full function. Charge the same `work` as the full one, and add the arguments to
+  `tests/data/leaf.lua`.
+
 ## Speed
 
 - C runs every script with a count hook, which makes its interpreter trap each instruction: compare against
