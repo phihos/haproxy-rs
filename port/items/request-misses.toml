@@ -1,0 +1,16 @@
+title = "A kept request: half as many data misses and stalls"
+status = "ready"
+priority = 9
+depends_on = ["log-then-release"]
+touches = ["crates/hap-proxy/src/stream/", "crates/hap-proxy/src/h1/", "crates/hap-proxy/src/server/", "crates/hap-http/", "crates/hap-net/"]
+subsystems = []
+vtc = []
+details = """
+The largest part of what is left of rule 5: the build as shipped (scripts/release/build.sh), one thread, 40 kept connections: 19.9 us of CPU a request, C 17.3, 23.1 and 20.7 with 400; all of the difference is user time although ours runs fewer instructions (37.0k, C 39.2k). Simulated (icount.py with SIM=yes): data misses 620 and C 310, code misses 2520 and 1930,
+wrong branches 460 and 350. Laying the code out anew (BOLT) gave nothing in time, so begin with data, which nobody has worked on by itself:
+1. Attribute the 310 data misses above C's to structures, not only functions: which fields of the stream, session, connection, message, counters and timers are touched a request, on how many cache lines, how often a line is touched again after it was pushed out. Group what a request touches; keep what is rare out of these lines; do not touch counters of
+several places where one does.
+2. Values written in pieces and read back whole stall the processor and show in no simulation (lua-speed found a factor of two from it). Find them among what a request moves: `bigmoves.py` for calls, and the disassembly of the hot functions for wide loads behind narrow stores (enums and Option copied whole, futures and results returned by value).
+3. Allocations of a request (`counts.py`), each a miss or two of the allocator's lists: which can stay with the connection?
+Bound each idea by timing it before building it: saturate.py, C and both builds in turns, 40 and 400 connections, 8 rounds, under quiet.sh; quick builds do for a comparison of two of ours. Drop what gives less than 0.2 us. Memory of idle and active connections must not grow. A profile-guided build at the end if the machine allows, else the coordinator does it.
+"""
