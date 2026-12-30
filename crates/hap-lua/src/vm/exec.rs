@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::call::{Action, Step, Stepped};
 use super::ops::{self, Source};
-use super::thread::{FrameKind, HEADROOM, LuaFrame, Then, ThreadState};
+use super::thread::{Frame, FrameKind, HEADROOM, LuaFrame, Then, ThreadState};
 use super::{Event, Hook, HostFn, Lua, Resume, hooks};
 use crate::bytecode::{ArithOp, Op, Proto, Rk};
 use crate::error::LuaError;
@@ -297,6 +297,89 @@ impl Lua {
             }
             _ => false,
         }
+    }
+
+    /// The common call, of a Lua function without extra arguments, where nothing
+    /// has to grow: what [`Lua::call_frame`] does then, and nothing else.
+    #[inline]
+    fn enter_lua(&mut self, func: usize, wanted: Option<usize>) -> bool {
+        let Value::Function(function) = self.thread.stack[func] else {
+            return false;
+        };
+        let Some(Function::Lua { proto, .. }) = self.function(function) else {
+            return false;
+        };
+        let (params, size) = (proto.params as usize, proto.max_stack as usize);
+        let nargs = self.thread.top - func - 1;
+        if proto.vararg && nargs > params
+            || self.thread.frames.len() >= self.thread.frame_room
+            || self.thread.top + size + params + 2 > self.thread.stack.len()
+        {
+            return false;
+        }
+        let base = func + 1;
+        let top = base + size;
+        self.thread.stack[base + nargs.min(params)..top].fill(Value::Nil);
+        self.thread.top = top;
+        // Such a frame counts for nothing that `push_frame` keeps.
+        self.thread.frames.push(Frame {
+            kind: FrameKind::Lua(LuaFrame {
+                closure: function,
+                pc: 0,
+                base,
+                top,
+                varargs: 0,
+                hook_pc: 0,
+            }),
+            ret: func,
+            then: Then::Results { wanted },
+            tail: false,
+            c_call: false,
+            no_yield: false,
+        });
+        true
+    }
+
+    /// The common return, to a Lua caller, of a frame which has nothing to close
+    /// and no hook to tell: what [`Lua::finish`] does then, and nothing else.
+    #[inline]
+    fn leave_to_lua(&mut self, base: usize, first: usize, n: usize) -> bool {
+        let thread = &mut self.thread;
+        if thread.script.is_some() || !thread.to_close.is_empty() {
+            return false;
+        }
+        let [.., caller, frame] = thread.frames.as_slice() else {
+            return false;
+        };
+        let (FrameKind::Lua(caller), Then::Results { wanted }, false, false) =
+            (&caller.kind, frame.then, frame.c_call, frame.no_yield)
+        else {
+            return false;
+        };
+        let (ret, caller_top) = (frame.ret, caller.top);
+        let count = wanted.unwrap_or(n);
+        if ret + count > thread.stack.len() {
+            return false;
+        }
+        if thread.open.last().is_some_and(|&(slot, _)| slot >= base) {
+            self.close_upvalues(base);
+        }
+        let thread = &mut self.thread;
+        thread.frames.pop();
+        // All of them, as `finish` does: what stays above the wanted ones is
+        // what a stale register reads.
+        match n {
+            1 => copy_slot(&mut thread.stack, first, ret),
+            _ => thread.stack.copy_within(first..first + n, ret),
+        }
+        if count > n {
+            thread.stack[ret + n..ret + count].fill(Value::Nil);
+        }
+        thread.top = match wanted {
+            Some(_) => caller_top,
+            None => ret + count,
+        };
+        true
     }
 
     /// [`Lua::call_at`] from a running instruction. A function of the library
@@ -761,6 +844,10 @@ impl Lua {
                             self.thread.top = reg(a) + b as usize;
                         }
                         let wanted = (c as usize).checked_sub(1);
+                        if self.enter_lua(reg(a), wanted) {
+                            self.heap.check_limit();
+                            continue 'frame;
+                        }
                         let then = Then::Results { wanted };
                         match self.call_and_go_on(reg(a), then, false)? {
                             None => {}
@@ -789,6 +876,10 @@ impl Lua {
                             0 => self.thread.top - first,
                             b => b as usize - 1,
                         };
+                        if self.leave_to_lua(base, first, n) {
+                            self.heap.check_limit();
+                            continue 'frame;
+                        }
                         if let Some(step) = self.close_one(base, first + n) {
                             return step;
                         }
