@@ -311,6 +311,7 @@ async fn look_again<C: Client>(
     for _ in 0..rounds {
         match filters.payload(Direction::Request, &mut more, Some(stream), false) {
             Ok(Some(mut given)) => {
+                let ends = given.eom();
                 while let Some(block) = given.pop_front() {
                     // The message has its room: it held this a moment ago. Data joins the block
                     // which is not written yet.
@@ -323,11 +324,19 @@ async fn look_again<C: Client>(
                         }
                     }
                 }
+                // The end which came with it is written with it.
+                if ends {
+                    stream.request.set_eom();
+                }
             }
             // None looks at the body any more: it goes on as it came.
             Ok(None) => {
+                let ends = more.eom();
                 while let Some(block) = more.pop_front() {
                     let _ = stream.request.push(block);
+                }
+                if ends {
+                    stream.request.set_eom();
                 }
                 break;
             }

@@ -90,7 +90,10 @@ pub(super) async fn outgoing_request<C: Client>(
     }
     let empty = Message::new(shared.message_capacity());
     let sent = std::mem::replace(&mut stream.request, empty);
-    stream.sent.req_out += log::payload(&sent);
+    stream.sent.req_out += log::payload(&sent)
+        + filters
+            .as_ref()
+            .map_or(0, |f| f.take_bare(Direction::Request));
     // Only a request which is here as a whole can be sent again.
     if let Some(request) = request {
         // Boxed: few backends have `retry-on`, and every request's future
