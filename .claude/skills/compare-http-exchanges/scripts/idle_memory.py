@@ -5,6 +5,7 @@
 
 h1, h2 (`proto h2`), tls1, tls2 (ALPN): each client sends one request, reads the answer and stays. `active`: HTTP/1
 clients whose request reaches a server which never answers, so that every stream and server connection is held.
+`h2active`: the same with one stream of an HTTP/2 client each.
 `connect`: the request waits for its server connection, whose SYN is never answered.
 `h1-new`: connections which have sent nothing; `h1-part`: a part of a request; `h1-100`: after a hundred requests. One process for each kind, one thread. Memory is stable to about 0.1 kB
 at 2000 connections; run reference and ours side by side.
@@ -71,7 +72,9 @@ def connect(kind, port):
         if kind == "h1-part":
             s.sendall(REQUEST[:9])
         return s
-    if kind in ("h2", "tls2"):
+    if kind == "h2active":
+        s.sendall(PREFACE + settings() + headers(1, method="GET", path="/"))
+    elif kind in ("h2", "tls2"):
         s.sendall(PREFACE + settings() + headers(1, method="GET", path="/"))
         got = b""
         while b"y" * 100 not in got:
@@ -108,7 +111,7 @@ def measure(binary, kind, count):
     origin, front = free_port(), free_port()
     work = tempfile.mkdtemp(prefix="idlemem-")
     server = None
-    if kind == "active":
+    if kind in ("active", "h2active"):
         origin = silent()
     elif kind == "connect":
         origin = unanswering()
@@ -118,7 +121,7 @@ def measure(binary, kind, count):
                     "  bind 127.0.0.1:%d\n  http-request return status 200 content-type text/plain string %s\n"
                     % (origin, "y" * 100))
         server = subprocess.Popen([REF, "-db", "-q", "-f", work + "/s.cfg"])
-    bind = {"h2": " proto h2", "tls1": " ssl crt %s alpn http/1.1" % CERT,
+    bind = {"h2": " proto h2", "h2active": " proto h2", "tls1": " ssl crt %s alpn http/1.1" % CERT,
             "tls2": " ssl crt %s alpn h2" % CERT}.get(kind, "")
     with open(work + "/p.cfg", "w") as f:
         f.write("global\n" + ("  chroot /\n" if MASSIF or DHAT else "") + "  nbthread 1\n  maxconn 9000\ndefaults\n  mode http\n  timeout client 300s\n"
