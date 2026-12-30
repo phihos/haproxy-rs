@@ -50,6 +50,72 @@ fn numeral(e: &Exp) -> Option<Value> {
     }
 }
 
+/// What C's instruction of an operator has room for in one of its operands.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    /// A register: a constant is loaded into one first.
+    Nothing,
+    /// A constant of the function, among the first 256.
+    Constant,
+    /// A number in the instruction itself.
+    Immediate,
+}
+
+/// `fitsC`: what an instruction takes as a number of its own.
+const IMMEDIATE: std::ops::RangeInclusive<i64> = -127..=128;
+
+/// `isSCnumber`: an integer of 8 bits, or a float which is one.
+fn immediate(e: &Exp) -> bool {
+    match numeral(e) {
+        Some(Value::Int(i)) => IMMEDIATE.contains(&i),
+        // `float_to_int` takes only a float which is an integer.
+        Some(Value::Float(f)) => float_to_int(f).is_some_and(|i| IMMEDIATE.contains(&i)),
+        _ => false,
+    }
+}
+
+/// Which operands of an arithmetic operator may stay constants (`luaK_posfix`).
+fn arithmetic_holds(op: ArithOp, e1: &Exp, e2: &Exp) -> (Holds, Holds) {
+    // `isSCint`, and for a subtrahend `finishbinexpneg`.
+    let small = |e: &Exp| match numeral(e) {
+        Some(Value::Int(i)) => IMMEDIATE.contains(&i),
+        _ => false,
+    };
+    let negatable = |e: &Exp| matches!(numeral(e), Some(Value::Int(-127..=127)));
+    let integer = |e: &Exp| matches!(numeral(e), Some(Value::Int(_)));
+    let second = |holds| (Holds::Nothing, holds);
+    let first = |holds| (holds, Holds::Nothing);
+    match op {
+        // The constant of the two goes second.
+        ArithOp::Add | ArithOp::Mul => {
+            let immediately = |e: &Exp| op == ArithOp::Add && small(e);
+            match numeral(e1) {
+                Some(_) if immediately(e1) => first(Holds::Immediate),
+                Some(_) => first(Holds::Constant),
+                None if immediately(e2) => second(Holds::Immediate),
+                None => second(Holds::Constant),
+            }
+        }
+        ArithOp::Sub if negatable(e2) => second(Holds::Immediate),
+        ArithOp::Sub | ArithOp::Div | ArithOp::IDiv | ArithOp::Mod | ArithOp::Pow => {
+            second(Holds::Constant)
+        }
+        ArithOp::BAnd | ArithOp::BOr | ArithOp::BXor => {
+            if integer(e1) {
+                first(Holds::Constant)
+            } else if integer(e2) {
+                second(Holds::Constant)
+            } else {
+                second(Holds::Nothing)
+            }
+        }
+        ArithOp::Shl if small(e1) => first(Holds::Immediate),
+        ArithOp::Shl if negatable(e2) => second(Holds::Immediate),
+        ArithOp::Shr if small(e2) => second(Holds::Immediate),
+        _ => second(Holds::Nothing),
+    }
+}
+
 impl Parser<'_> {
     pub(super) fn pc(&mut self) -> usize {
         self.fs().proto.code.len()
@@ -489,20 +555,21 @@ impl Parser<'_> {
         }
     }
 
-    /// An operand of an arithmetic or order operator: only numbers stay constants.
-    fn operand(&mut self, e: &mut Exp) -> Coded<Rk> {
-        if numeral(e).is_some() {
-            return self.exp_to_rk(e);
+    /// An operand of an arithmetic or order operator. It stays a constant
+    /// where C's instruction has it: elsewhere it is loaded by an instruction
+    /// of its own, which a count hook hears of.
+    fn operand(&mut self, e: &mut Exp, holds: Holds) -> Coded<Rk> {
+        match (holds, numeral(e)) {
+            (Holds::Constant, Some(_)) => self.exp_to_rk(e),
+            // Part of C's instruction, however many constants there are.
+            (Holds::Immediate, Some(Value::Int(i))) => {
+                Ok(Rk::K(self.add_constant(ConstantKey::Int(i))))
+            }
+            (Holds::Immediate, Some(Value::Float(f))) => {
+                Ok(Rk::K(self.add_constant(ConstantKey::Float(f.to_bits()))))
+            }
+            _ => Ok(Rk::R(self.exp_to_any_reg(e)?)),
         }
-        if let Kind::Constant(k) = e.kind
-            && matches!(
-                self.fs().proto.constants[k as usize],
-                Value::Int(_) | Value::Float(_)
-            )
-        {
-            return Ok(Rk::K(k));
-        }
-        Ok(Rk::R(self.exp_to_any_reg(e)?))
     }
 
     /// `t[key]`; `t` is a register or an upvalue.
@@ -746,8 +813,13 @@ impl Parser<'_> {
                     self.exp_to_rk(v)?;
                 }
             }
-            BinOp::Arith(_) | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            BinOp::Arith(_) => {
                 if numeral(v).is_none() {
+                    self.exp_to_any_reg(v)?;
+                }
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if !immediate(v) {
                     self.exp_to_any_reg(v)?;
                 }
             }
@@ -794,8 +866,9 @@ impl Parser<'_> {
                 self.concat(e1, &mut e2, line);
             }
             BinOp::Arith(op) => {
-                let c = self.operand(&mut e2)?;
-                let b = self.operand(e1)?;
+                let (first, second) = arithmetic_holds(op, e1, &e2);
+                let c = self.operand(&mut e2, second)?;
+                let b = self.operand(e1, first)?;
                 self.free_two(Self::register_of(e1), Self::register_of(&e2));
                 e1.kind = Kind::Reloc(self.emit(Op::Arith { op, a: 0, b, c }));
                 self.fix_line(line);
@@ -814,8 +887,15 @@ impl Parser<'_> {
                 if matches!(op, BinOp::Gt | BinOp::Ge) {
                     std::mem::swap(e1, &mut e2);
                 }
-                let b = self.operand(e1)?;
-                let c = self.operand(&mut e2)?;
+                let (first, second) = if immediate(&e2) {
+                    (Holds::Nothing, Holds::Immediate)
+                } else if immediate(e1) {
+                    (Holds::Immediate, Holds::Nothing)
+                } else {
+                    (Holds::Nothing, Holds::Nothing)
+                };
+                let b = self.operand(e1, first)?;
+                let c = self.operand(&mut e2, second)?;
                 self.free_two(Self::register_of(e1), Self::register_of(&e2));
                 let jump = self.cond_jump(if matches!(op, BinOp::Lt | BinOp::Gt) {
                     Op::Lt { b, c, k: true }

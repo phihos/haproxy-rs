@@ -624,6 +624,11 @@ impl Lua {
                         let depth = self.thread.frames.len();
                         match $e? {
                             Step::Run if self.thread.frames.len() == depth => {}
+                            // A metamethod in Lua: no need to leave the loop.
+                            Step::Run => {
+                                self.heap.check_limit();
+                                continue 'frame;
+                            }
                             other => return Ok(other),
                         }
                     }};
