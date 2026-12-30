@@ -758,15 +758,23 @@ impl Lua {
     pub(crate) fn finish(&mut self, n: usize) -> Stepped {
         let n = n.min(self.thread.top);
         if self.thread.script.is_some()
-            && self.hook_wants(hooks::RETURN)
-            && self.top_host_frame().is_some()
+            && let Some(step) = self.return_hook(n)
         {
-            let results = u32::try_from(n).unwrap_or(u32::MAX);
-            return self.call_hook("return", None, AfterHook::Return(results));
+            return step;
         }
         self.finish_unhooked(n)
     }
 
+    #[cold]
+    fn return_hook(&mut self, n: usize) -> Option<Stepped> {
+        if !self.hook_wants(hooks::RETURN) || self.top_host_frame().is_none() {
+            return None;
+        }
+        let results = u32::try_from(n).unwrap_or(u32::MAX);
+        Some(self.call_hook("return", None, AfterHook::Return(results)))
+    }
+
+    #[inline(always)]
     fn finish_unhooked(&mut self, n: usize) -> Stepped {
         let Some(frame) = self.thread.pop_frame() else {
             return Ok(Step::Run);
