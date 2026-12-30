@@ -1178,4 +1178,8 @@ HTTP/1 origin:
 
 Ours runs less often than C for all three protocols; a gap in CPU time is in what a run costs, not in their number.
 The one failed read of HTTP/2 is the look at a kept server connection ahead of its use (`Demand::unlooked`, on purpose).
+Timers are not worth an item: with the deadlines of the idle wait and of each read taken out altogether (quick builds,
+`saturate.py 8`, HTTP/1, 40 connections) a request took 26.6 us, the same build with them 26.7 and 27.1, C 17.8. Before
+saving anything of this kind, bound it that way: the thing left out behind a variable, one build, two runs of it beside
+the unchanged one.
 
