@@ -1097,19 +1097,28 @@ fn continue_message(capacity: usize) -> Option<Message> {
     Some(message)
 }
 
-/// Where the `http-response` rules of a stream stand: the backend's, then the
-/// frontend's.
+/// Where the `http-response` rules of a stream stand. Few rules wait, and
+/// where they stand is kept only for those: the future of every response would
+/// hold its place.
 #[derive(Default)]
 pub(super) struct ResponseRules {
+    pub done: bool,
+    /// [`ResponseRules::refuse`] has been called.
+    refused: bool,
+    waits: Option<Box<Waits>>,
+}
+
+/// Where the rules are: the backend's, then the frontend's.
+#[derive(Default)]
+struct Waits {
     proxy: usize,
     at: Position,
     /// A Lua function which waits, for the caller to wake.
-    pub lua: Option<Wake>,
+    lua: Option<Wake>,
     /// The delay of a rule which holds the response, for the caller to sit out.
-    pub pause: Option<Duration>,
+    pause: Option<Duration>,
     /// A `wait-for-body` the caller has to see through.
-    pub waiting: Option<BodyWait>,
-    pub done: bool,
+    waiting: Option<BodyWait>,
 }
 
 /// A wait for the response body.
@@ -1134,7 +1143,34 @@ impl BodyWait {
 impl ResponseRules {
     /// No Lua function of the response rules may wait from now on.
     pub fn refuse(&mut self) {
-        self.at.refuse(Refusal::Unable);
+        self.refused = true;
+        if let Some(waits) = &mut self.waits {
+            waits.at.refuse(Refusal::Unable);
+        }
+    }
+
+    pub fn lua(&self) -> Option<Wake> {
+        self.waits.as_ref()?.lua
+    }
+
+    pub fn end_lua(&mut self) {
+        if let Some(waits) = &mut self.waits {
+            waits.lua = None;
+        }
+    }
+
+    pub fn take_pause(&mut self) -> Option<Duration> {
+        self.waits.as_mut()?.pause.take()
+    }
+
+    pub fn waiting(&self) -> Option<BodyWait> {
+        self.waits.as_ref()?.waiting
+    }
+
+    pub fn end_waiting(&mut self) {
+        if let Some(waits) = &mut self.waits {
+            waits.waiting = None;
+        }
     }
 }
 
@@ -1157,6 +1193,35 @@ pub(super) fn response_rules<'r>(
     stream: &mut Stream<'_>,
     rules: &mut ResponseRules,
 ) -> Result<(), Intercept<'r>> {
+    match rules.waits.take() {
+        Some(mut at) => {
+            if run_response_rules(shared, stream, &mut at)? {
+                rules.waits = Some(at);
+            } else {
+                rules.done = true;
+            }
+        }
+        None => {
+            let mut at = Waits::default();
+            if rules.refused {
+                at.at.refuse(Refusal::Unable);
+            }
+            if run_response_rules(shared, stream, &mut at)? {
+                rules.waits = Some(Box::new(at));
+            } else {
+                rules.done = true;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Runs the rules from where `rules` stands: whether one of them waits.
+fn run_response_rules<'r>(
+    shared: &'r Shared,
+    stream: &mut Stream<'_>,
+    rules: &mut Waits,
+) -> Result<bool, Intercept<'r>> {
     // What the rules waited for has come.
     stream.entities.resume();
     let proxies = response_proxies(shared, stream);
@@ -1168,7 +1233,7 @@ pub(super) fn response_rules<'r>(
         match http_rules::run(&sets, &proxy.name, Phase::Response, stream, &mut rules.at) {
             Verdict::Wait(Wait::Pause(delay)) => {
                 rules.pause = Some(delay);
-                return Ok(());
+                return Ok(true);
             }
             Verdict::Wait(Wait::Body {
                 time,
@@ -1185,7 +1250,7 @@ pub(super) fn response_rules<'r>(
                         at_least,
                         large_buffer,
                     });
-                    return Ok(());
+                    return Ok(true);
                 }
                 continue;
             }
@@ -1193,7 +1258,7 @@ pub(super) fn response_rules<'r>(
             Verdict::Wait(Wait::Interim(_)) => continue,
             Verdict::Wait(Wait::Lua(wake)) => {
                 rules.lua = Some(wake);
-                return Ok(());
+                return Ok(true);
             }
             // C: no body analyser, no cookie and no `http-after-response` rule after it.
             Verdict::Done => {
@@ -1231,8 +1296,7 @@ pub(super) fn response_rules<'r>(
         rules.proxy += 1;
         rules.at = rules.at.next_proxy();
     }
-    rules.done = true;
-    Ok(())
+    Ok(false)
 }
 
 /// The `http-after-response` rules, over `stream.response`. False if they

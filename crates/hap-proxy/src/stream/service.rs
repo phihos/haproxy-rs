@@ -208,19 +208,19 @@ impl Outgoing<'_> {
             log::response_read(stream);
         }
         if !self.rules.done {
-            if let Some(wait) = &self.rules.waiting {
+            if let Some(wait) = self.rules.waiting() {
                 if !self.ended && !wait.over(stream) {
                     return Ok(false);
                 }
-                self.rules.waiting = None;
+                self.rules.end_waiting();
             }
             // A function which waits is asked again whenever anything has happened.
-            self.rules.lua = None;
+            self.rules.end_lua();
             if self.skips_rules {
                 self.rules.done = true;
             } else {
                 phases::response_rules(shared, stream, &mut self.rules).map_err(End::Rule)?;
-                if let Some(delay) = self.rules.pause.take() {
+                if let Some(delay) = self.rules.take_pause() {
                     sleep(delay).await;
                     return Ok(false);
                 }
@@ -527,7 +527,7 @@ pub(super) async fn run<C: Client>(
             {
                 until = Some(until.map_or(at, |u| u.min(at)));
             }
-            match out.rules.lua {
+            match out.rules.lua() {
                 Some(Wake::Now) => until = Some(Instant::now()),
                 Some(Wake::After(millis)) => {
                     let at = Instant::now() + Duration::from_millis(millis);
@@ -535,7 +535,7 @@ pub(super) async fn run<C: Client>(
                 }
                 _ => {}
             }
-            let rules_deadline = out.rules.waiting.and_then(|wait| wait.deadline);
+            let rules_deadline = out.rules.waiting().and_then(|wait| wait.deadline);
             let content_wait = out.content.deadline.filter(|_| !out.content.done());
             let until = until
                 .into_iter()
@@ -578,11 +578,11 @@ pub(super) async fn run<C: Client>(
                 None => {
                     if out
                         .rules
-                        .waiting
+                        .waiting()
                         .is_some_and(|w| w.deadline.is_some_and(|d| d <= Instant::now()))
                     {
-                        if out.rules.waiting.is_some_and(|w| w.no_fail) {
-                            out.rules.waiting = None;
+                        if out.rules.waiting().is_some_and(|w| w.no_fail) {
+                            out.rules.end_waiting();
                         } else {
                             break Some(End::Rule(phases::Intercept::Error(504, *b"sH")));
                         }

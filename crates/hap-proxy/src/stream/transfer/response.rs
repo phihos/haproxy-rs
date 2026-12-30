@@ -784,8 +784,8 @@ pub(super) fn receive_response<'r>(
                 && parsed.consumed == 0
                 && content.done()
                 && (!head_done || rules.done)
-                && rules.waiting.is_none()
-                && rules.lua.is_none()
+                && rules.waiting().is_none()
+                && rules.lua().is_none()
                 && !source.end_of_input(&mut stream.response)
             {
                 cold_path();
@@ -952,17 +952,17 @@ pub(super) fn receive_response<'r>(
             }
             // The response rules may wait for more of the body.
             while head_done && content.done() && !rules.done {
-                if let Some(wait) = &rules.waiting {
+                if let Some(wait) = rules.waiting() {
                     if !closed && !wait.over(stream) {
                         break;
                     }
-                    rules.waiting = None;
+                    rules.end_waiting();
                 }
-                if rules.lua.is_some() {
+                if rules.lua().is_some() {
                     if !std::mem::take(&mut woken) {
                         break;
                     }
-                    rules.lua = None;
+                    rules.end_lua();
                 }
                 // A server which failed lets no function wait.
                 if closed && !source.is_done() && !source.end_of_input(&mut stream.response) {
@@ -977,11 +977,11 @@ pub(super) fn receive_response<'r>(
                     None => {}
                 }
                 let result = phases::response_rules(shared, stream, &mut rules);
-                if let Some(delay) = rules.pause.take() {
+                if let Some(delay) = rules.take_pause() {
                     parked!(sleep(delay).await);
                     continue;
                 }
-                progress.script_waits.set(rules.lua.is_some());
+                progress.script_waits.set(rules.lua().is_some());
                 if progress.client_left.get().is_some() {
                     return Err(ResponseError::Rule(Intercept::Abort(*b"CL")));
                 }
@@ -1115,9 +1115,10 @@ pub(super) fn receive_response<'r>(
                         && stream.response.is_empty()
                         && !stream.response.eom()
                         && !closed;
-                    // What the filters give is bound to `message` alone: a local which holds it
-                    // first would have a place of its own in every response's future.
-                    let given = match data_filters {
+                    // What the filters give is bound to `message` alone, and in the match which
+                    // makes it: a local which holds it first would have a place of its own in
+                    // every response's future.
+                    let (passed_through, mut message) = match match data_filters {
                         Some(filters) if !client.complete() && !nothing_new => {
                             let capacity = shared.message_capacity();
                             let mut taken =
@@ -1134,6 +1135,12 @@ pub(super) fn receive_response<'r>(
                                 .map(|given| filters.pace(Direction::Response, given))
                         }
                         _ => None,
+                    } {
+                        Some(filtered) => (false, filtered),
+                        None => (
+                            true,
+                            std::mem::replace(&mut stream.response, Message::new(0)),
+                        ),
                     };
                     // Without fast-forwarding C announces no more of a chunk than
                     // it has in hand.
@@ -1144,13 +1151,6 @@ pub(super) fn receive_response<'r>(
                     went = data_filters.is_some_and(|f| {
                         f.moved(Direction::Response) && !f.sent_end(Direction::Response)
                     });
-                    let (passed_through, mut message) = match given {
-                        Some(filtered) => (false, filtered),
-                        None => (
-                            true,
-                            std::mem::replace(&mut stream.response, Message::new(0)),
-                        ),
-                    };
                     let torn = !client.multiplexed()
                         && data_filters.is_some_and(|f| f.torn(Direction::Response));
                     // C sends nothing of a write which fails before it has taken anything.
@@ -1404,7 +1404,7 @@ pub(super) fn receive_response<'r>(
                 continue;
             }
             // A function waits: for the server's data or end, the client's end, its time or `timeout server`.
-            if let Some(wake) = rules.lua.filter(|_| !rules.done) {
+            if let Some(wake) = rules.lua().filter(|_| !rules.done) {
                 cold_path();
                 if progress.client_left.get().is_some() {
                     woken = true;
@@ -1528,7 +1528,7 @@ pub(super) fn receive_response<'r>(
                 None if head_done => source.read_at_most(usize::MAX),
                 None => source.read_at_most(shared.head_read_limit()),
             }
-            let waits = rules.waiting.and_then(|wait| wait.deadline);
+            let waits = rules.waiting().and_then(|wait| wait.deadline);
             let content_waits = content.deadline();
             let deadline = waits
                 .into_iter()
@@ -1657,11 +1657,11 @@ pub(super) fn receive_response<'r>(
                 Some(Err(ReadError::TimedOut))
                     if progress.server_has_time(timeout)
                         && !rules
-                            .waiting
+                            .waiting()
                             .and_then(|wait| wait.deadline)
                             .is_some_and(|at| at <= Instant::now()) => {}
-                Some(Err(ReadError::TimedOut)) => match rules.waiting {
-                    Some(wait) if wait.no_fail => rules.waiting = None,
+                Some(Err(ReadError::TimedOut)) => match rules.waiting() {
+                    Some(wait) if wait.no_fail => rules.end_waiting(),
                     Some(wait) => {
                         let own_time = wait.deadline.is_some_and(|at| at <= Instant::now());
                         stream.entities.gave_up(!own_time);
@@ -1674,7 +1674,7 @@ pub(super) fn receive_response<'r>(
                 },
                 // A rule which waits for the body goes on with what there is.
                 Some(Err(ReadError::Failed))
-                    if head_done && (rules.waiting.is_some() || !content.done()) =>
+                    if head_done && (rules.waiting().is_some() || !content.done()) =>
                 {
                     closed = true;
                 }
