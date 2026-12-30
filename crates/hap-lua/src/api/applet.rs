@@ -440,15 +440,15 @@ fn add_header(lua: &mut Lua, data: &Shared) -> Outcome {
     lua.check_bytes(3)?;
     let value = lua.arg(3);
     let response = response_table(lua, "add_header")?;
-    // C takes the name up to its first NUL.
-    let key = match name.iter().position(|&c| c == 0) {
+    // C looks for the name up to its first NUL (`lua_getfield`), and keeps a new one whole.
+    let looked_for = match name.iter().position(|&c| c == 0) {
         Some(end) => lua.new_string(&name[..end])?,
         None => lua.arg(2),
     };
-    let values = match lua.raw_get(response, key) {
+    let values = match lua.raw_get(response, looked_for) {
         Value::Nil => {
             let values = lua.create_table(1, 0)?;
-            lua.raw_set(response, key, Value::Table(values))?;
+            lua.raw_set(response, lua.arg(2), Value::Table(values))?;
             values
         }
         Value::Table(values) => values,
