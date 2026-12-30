@@ -1,0 +1,16 @@
+title = "Small HTTP/3 responses at 1.4 times C's CPU: packets, frames and streams of QUIC"
+status = "ready"
+priority = 8
+depends_on = ["quic-loss-upload"]
+touches = ["crates/hap-proxy/src/quic/", "crates/hap-quic/src/", "crates/hap-http/src/h3"]
+subsystems = []
+upstream = ["src/quic_tx.c", "src/quic_rx.c", "src/quic_frame.c", "src/mux_quic.c", "src/h3.c", "src/qpack-dec.c", "src/qpack-enc.c"]
+vtc = []
+details = """
+Rule 5 of docs/ARCHITECTURE.md. Release builds, 100 bytes proxied: one connection 55 us of CPU, C 40; 40 connections 36, C 26; 90.8k instructions, C 63.5k (`MODE=proxy SIZE=100 TOP=40 qcg.py BIN 2000` of compare-quic-interop, for the reference too). Of ours: stream/ and rules 16.0k, hap-proxy quic/ 12.6k, hap-quic and hap-tls 12.3k, tokio 10.6k, hap-http 10.2k, std 8.0k, allocator 6.5k (34 allocations), log, counters and clock 4.8k, HTTP/1 to the server 4.5k, copies 3.3k, crypto 1.6k.
+1. A table of C beside it by step: datagram in, decryption, frames, QPACK, stream made, head handed over, response encoded, frames made, packet built, sent, ACK handled, timers set, wakes. Take `icount.py keep` away for the part HTTP/1 shares. The largest difference first.
+2. Known: records of sent packets (about 150 bytes) are moved some ten times each; a list of frames is allocated for each packet; `Segments::extend` under `buffer_data` allocates three times; how often a request runs the task of the connection and sets its timer, against C's tasklet.
+3. The same savings for large bodies: 13.0M instructions a MB down, C 9.45M: `send_up_to` 706k, `Mux::sent_data` 337k, `send_data` 226k, `send_ends` 188k.
+4. Uploads under loss (`loss_bulk.py BIN SEED 2 60 up`): 500 to 540 ms of CPU, C 380 to 420; not profiled.
+Aim: half of each difference. Packets on the wire stay as they are; memory of a connection does not grow (idle 34.8 kB, C 31.1).
+"""
