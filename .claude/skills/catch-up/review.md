@@ -107,3 +107,7 @@ the side ("not introduced by this item") is timed at once: one of a wrong timer 
 Retrospective of 29 December, night (stream-memory to h2-bulk): five merges, two refusals, both for notes appended to the same skill file (now merged by git). Splitting items by directory kept four running. What our
 figures did not cover hid the largest gap: large bodies cost twice C's CPU while every tracked figure was of small responses. When a figure reaches its aim, ask which size, direction, protocol and number of connections it stands for.
 A suspicion from reading the code is run before it is planned: that ours holds back half a DATA frame was a minute's script, and wrong.
+
+Retrospective of 30 December, night (spread-embryonic to bulk-rest): seven merges, no refusal. Two of four hand-ins had their comparisons from before their last commits: repeat the areas they touch on the final build while reading the diff
+(two runs side by side, four minutes); nothing was found so far, so not more than that. A difference seen once under load and not in four reruns is chance; one seen in some runs of both builds gets an item, and was the reference's own.
+Race sweep: three tests fail now and then, each as often with the reference (100 runs a side).
