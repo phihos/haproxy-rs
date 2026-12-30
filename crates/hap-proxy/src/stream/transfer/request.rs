@@ -166,6 +166,9 @@ pub(super) fn send_request(
             let _ = client.fill_for_application();
         }
         let proxied = stream;
+        // C writes what has come of the body by the time its server is there
+        // together with the head.
+        let mut head_waits = Vec::new();
         match &mut *server {
             Sink::H1 {
                 server,
@@ -177,13 +180,18 @@ pub(super) fn send_request(
                 if client.takes_turns() {
                     turns::after_the_others(&progress.request_waits).await;
                 }
-                forward_to(server, head, progress, &mut server_reads).await?;
-                progress.server_failed.set(!server_reads);
-                progress.request_sent.set(writer.is_done());
-                spare::give(spare::Use::Head, std::mem::take(head));
+                let torn = filtered.is_some_and(|f| f.torn(Direction::Request));
+                if first_chunk && !torn && !client.complete() && !client.nothing_waits() {
+                    head_waits = std::mem::take(head);
+                } else {
+                    forward_to(server, head, progress, &mut server_reads).await?;
+                    progress.server_failed.set(!server_reads);
+                    progress.request_sent.set(writer.is_done());
+                    spare::give(spare::Use::Head, std::mem::take(head));
+                }
                 // What the filters passed on before the server was there is one write in C, which may stop
                 // within the trailer fields before they are asked again.
-                if filtered.is_some_and(|f| f.torn(Direction::Request)) {
+                if torn {
                     let mut rest = Message::new(shared.message_capacity());
                     // The room holds it: it is empty.
                     let _ = rest.push(crate::filters::torn_trailers());
@@ -248,7 +256,7 @@ pub(super) fn send_request(
                     server_reads,
                     progress,
                     client_timeout,
-                    first_chunk,
+                    (first_chunk, head_waits),
                 )
                 .await
             })
@@ -366,9 +374,10 @@ async fn forward_body(
     server_reads: &mut bool,
     progress: &Progress,
     client_timeout: Option<Duration>,
-    mut first_chunk: bool,
+    (mut first_chunk, mut out): (bool, Vec<u8>),
 ) -> Result<(), UploadError> {
-    let mut out = Vec::new();
+    // The head, which has yet to be sent with what has arrived.
+    let mut head_waits = !out.is_empty();
     // What has come with the head of a multiplexed client goes out with it in the reference,
     // which does not hold that back.
     let mut with_head = first_chunk && !client.nothing_waits();
@@ -461,7 +470,9 @@ async fn forward_body(
                         exchange,
                         ..
                     } => {
-                        out.clear();
+                        if !std::mem::take(&mut head_waits) {
+                            out.clear();
+                        }
                         let torn = filtered.is_some_and(|f| f.torn(Direction::Request));
                         // C sends nothing of a write which fails before it has taken anything.
                         if torn && !body.is_empty() {
@@ -603,7 +614,10 @@ async fn forward_body(
         let left = forwarding
             .as_ref()
             .and_then(|_| client.unbuffered_body_left());
-        let received = if let Some((to, from, count)) = spliced {
+        let received = if head_waits {
+            take_in(client, &mut message).await;
+            Ok(())
+        } else if let Some((to, from, count)) = spliced {
             let taken = take_request(shared, &from, count, client_timeout, progress).await;
             match taken {
                 Ok(Taken::Data(pipe)) => {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""cork.py HAPROXY: when the parts of a request reach an HTTP/1 server (seconds, bytes), per kind of client and option.
+"""cork.py HAPROXY [name-part...]: when the parts of a request reach an HTTP/1 server (seconds, bytes), per kind of client and option.
 
-Run it with both binaries and diff. A 1.2 for 1.0 is a part which was sent with MSG_MORE: the system held it 200 ms."""
+Each case also with tune.disable-fast-forward (`/noff`). Run it with both binaries and diff. A 1.2 for 1.0 is a part which was sent with MSG_MORE: the system held it 200 ms."""
 import socket,sys,time,subprocess,threading,struct,tempfile,concurrent.futures
 def frame(t,f,sid,p): return struct.pack('>I',len(p))[1:]+bytes([t,f])+struct.pack('>I',sid)+p
 def lit(n,v): return b'\x00'+bytes([len(n)])+n+bytes([len(v)])+v
@@ -28,17 +28,26 @@ cases={
  'h1-upgrade':('', '', [H1(b'connection: upgrade\r\nupgrade: foo\r\n'), b'x'*100, b'x'*900], None),
  'h1-trace':('', 'filter trace quiet', [H1(), b'x'*100, b'x'*900], None),
  'h1-comp':('', 'filter comp-req\n compression direction request\n compression algo-req gzip\n compression type-req text/plain', [H1(b'content-type: text/plain\r\n'), b'x'*100, b'x'*900], None),
+ 'h1-ch-split':('', '', [H1(cl=CH)+b'64\r\nyyyyy', b'y'*45, b'y'*50+b'\r\n32\r\n'+b'y'*20, b'y'*30+b'\r\n0\r\n\r\n'], None),
+ 'h1-trace-together':('', 'filter trace quiet', [H1()+b'x'*100, b'x'*100, b'x'*800], None),
+ 'h1-comp-together':('', 'filter comp-req\n compression direction request\n compression algo-req gzip\n compression type-req text/plain', [H1(b'content-type: text/plain\r\n')+b'x'*100, b'x'*100, b'x'*800], None),
+ 'h1-upgrade-together':('', '', [H1(b'connection: upgrade\r\nupgrade: foo\r\n')+b'x'*100, b'x'*100, b'x'*800], None),
+ 'h1-te-trailer':('', '', [H1(cl=CH), chunk(100), b'0\r\nx-t: 1\r\n', b'\r\n'], None),
+ 'h1-events-ch':('', '', [H1(cl=CH), chunk(100), chunk(100), b'0\r\n\r\n'], b'HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: 500\r\n\r\n'),
+ 'h2-trace-together':('proto h2','filter trace quiet', [P+HC+D(100), D(100), D(800,1)], None),
+ 'h2-comp-together':('proto h2','filter comp-req\n compression direction request\n compression algo-req gzip\n compression type-req text/plain', [P+HC.replace(b'x',b'x')+D(100), D(100), D(800,1)], None),
  'h2-together':('proto h2','', [P+HC+D(100), D(100), D(800,1)], None),
  'h2-apart':('proto h2','', [P+HC, D(100), D(100), D(800,1)], None),
  'h2-nocl':('proto h2','', [P+H, D(100), D(100), D(0,1)], None),
  'h2-nocl-together':('proto h2','', [P+H+D(100), D(100), D(0,1)], None),
 }
 def run(name):
-    bind,opt,pieces,answer=cases[name]
+    bind,opt,pieces,answer=cases[name.removesuffix('/noff')]
+    tune=' tune.disable-fast-forward\n' if name.endswith('/noff') else ''
     work=tempfile.TemporaryDirectory(prefix='cork-'); d=work.name; got=[]
     srv=socket.socket(); srv.bind(('127.0.0.1',0)); srv.listen(1); sp=srv.getsockname()[1]
     s=socket.socket(); s.bind(('127.0.0.1',0)); port=s.getsockname()[1]; s.close()
-    open(d+'/c','w').write(f"global\n nbthread 1\ndefaults\n mode http\n timeout client 20s\n timeout server 20s\n timeout connect 2s\nlisten l\n bind 127.0.0.1:{port} {bind}\n {opt}\n server s 127.0.0.1:{sp}\n")
+    open(d+'/c','w').write(f"global\n nbthread 1\n{tune}defaults\n mode http\n timeout client 20s\n timeout server 20s\n timeout connect 2s\nlisten l\n bind 127.0.0.1:{port} {bind}\n {opt}\n server s 127.0.0.1:{sp}\n")
     p=subprocess.Popen([sys.argv[1],'-db','-q','-f',d+'/c'],stderr=subprocess.DEVNULL)
     def serve():
         c,_=srv.accept(); first=True
@@ -56,4 +65,6 @@ def run(name):
     finally:
         p.kill(); p.wait()
 with concurrent.futures.ThreadPoolExecutor(4) as ex:
-    for n,r in zip(cases,ex.map(run,cases)): print(n,r)
+    names=list(cases)+[n+'/noff' for n in cases]
+    if len(sys.argv)>2: names=[n for n in names if any(w in n for w in sys.argv[2:])]
+    for n,r in zip(names,ex.map(run,names)): print(n,r)
