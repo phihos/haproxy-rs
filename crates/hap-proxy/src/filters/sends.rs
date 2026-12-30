@@ -57,12 +57,20 @@ impl Sends {
     /// The stream wakes itself for what is held back, and in such a wake C's analysers run at every turn,
     /// whether or not anything has happened: after what was written there is a look which finds nothing
     /// and another one. `idle` says that the filters would do nothing at that one, which is then spared.
-    pub fn pace(&mut self, mut passed: Message, last: bool, idle: bool) -> (Message, bool) {
+    /// `partial` says that part of a trailer field has been passed, of which nothing can be written yet:
+    /// it takes a turn all the same, and may wait with it for the rest.
+    pub fn pace(
+        &mut self,
+        mut passed: Message,
+        last: bool,
+        idle: bool,
+        partial: bool,
+    ) -> (Message, bool) {
         if let Some(mut left) = self.left.take() {
             append(&mut left, &mut passed);
             passed = left;
         }
-        if passed.is_empty() && !passed.eom() {
+        if passed.is_empty() && !passed.eom() && !(partial && self.count == 2) {
             let again = self.count > 0 && std::mem::take(&mut self.asked) && !idle && !last;
             if !again {
                 self.rest();
@@ -123,7 +131,7 @@ mod tests {
         let mut sends = Sends::default();
         let mut out = Vec::new();
         for data in [b"a", b"b", b"c", b"d", b"e"] {
-            let (now, again) = sends.pace(part(data), false, true);
+            let (now, again) = sends.pace(part(data), false, true, false);
             assert!(again);
             out.push(sent(&now));
         }
@@ -133,7 +141,7 @@ mod tests {
             [data(b"a"), data(b"b"), vec![], data(b"cd"), data(b"e")]
         );
         // Nothing to move ends the wake, and the count with it.
-        assert!(!sends.pace(Message::new(100), false, true).1);
+        assert!(!sends.pace(Message::new(100), false, true, false).1);
         assert_eq!(sends.count, 0);
     }
 
@@ -142,14 +150,14 @@ mod tests {
         let mut sends = Sends::default();
         let nothing = || Message::new(100);
         for data in [b"a", b"b", b"c"] {
-            assert!(sends.pace(part(data), false, false).1);
+            assert!(sends.pace(part(data), false, false, false).1);
         }
         // The wake for what was held: a write, then two looks which find nothing.
-        assert!(sends.pace(nothing(), false, false).1);
-        assert!(sends.pace(nothing(), false, false).1);
-        assert!(!sends.pace(nothing(), false, false).1);
+        assert!(sends.pace(nothing(), false, false, false).1);
+        assert!(sends.pace(nothing(), false, false, false).1);
+        assert!(!sends.pace(nothing(), false, false, false).1);
         // Another wake has one.
-        assert!(sends.pace(part(b"d"), false, false).1);
-        assert!(!sends.pace(nothing(), false, false).1);
+        assert!(sends.pace(part(b"d"), false, false, false).1);
+        assert!(!sends.pace(nothing(), false, false, false).1);
     }
 }

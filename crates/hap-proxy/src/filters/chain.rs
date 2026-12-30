@@ -819,7 +819,7 @@ impl Chain {
         let flow = &mut self.state.borrow_mut().flows[side(direction)];
         // A trailer field passed in part moves on with nothing to write.
         let unwritten = flow.moved && given.is_empty();
-        let (now, writes) = flow.sends.pace(given, last, idle);
+        let (now, writes) = flow.sends.pace(given, last, idle, flow.body.torn);
         flow.moved = writes || unwritten;
         // What waits has not met the multiplexer, and the end may pass with it.
         if flow.sends.holds() {
