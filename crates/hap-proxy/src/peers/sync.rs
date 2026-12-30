@@ -238,6 +238,7 @@ fn create(
         accepted: false,
         connected: false,
         started: false,
+        ended: false,
         stream_state: "CON",
         turns: 0,
         addresses: None,

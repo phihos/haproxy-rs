@@ -437,6 +437,7 @@ async fn serve(
                 accepted: true,
                 connected: false,
                 started: true,
+                ended: false,
                 stream_state: "EST",
                 turns: 0,
                 addresses,
@@ -639,6 +640,10 @@ pub(super) async fn outgoing(
         _ = listed.entry.kill.told() => end_now(&shared, &section, at, id, false, Left::Terminated),
     }
 }
+
+/// The turns the section's task and the session it assigns take before the one
+/// which was replaced is gone.
+const REPLACED_GOES_AFTER: usize = 4;
 
 /// Goes behind the tasks which have been woken. `yield_now()` would also let
 /// those go first which they wake.
@@ -901,6 +906,13 @@ fn end(shared: &Shared, section: &Section, at: usize, id: u64, accepted: bool, l
         terminated(of);
         // `APPCTX_FL_EOS`
         of.with(Applet { fl: 0x20, ..applet }).run_ends();
+    }
+    // The lines of one which takes its place find it ended.
+    if left != Left::Silent
+        && current
+        && let Some(session) = &mut peer.session
+    {
+        session.ended = true;
     }
 }
 
@@ -1233,6 +1245,15 @@ async fn messages(
         () = &mut limit => false,
     };
     if lasts {
+        // C: one which another has replaced is released once its stream has
+        // run, by when the section's task has assigned the other.
+        if !is_current(&section.state.lock().peers[at], id)
+            && shared.logs.trace.on(crate::trace::peers::SOURCE)
+        {
+            for _ in 0..REPLACED_GOES_AFTER {
+                yield_now().await;
+            }
+        }
         release(shared, section, at, id, accepted, left);
     }
     if more {

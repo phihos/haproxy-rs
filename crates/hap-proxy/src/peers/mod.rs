@@ -160,6 +160,8 @@ pub(super) struct SessionRef {
     /// Its applet has run: until then it cannot be shut down
     /// (`PEER_SESS_ST_CONNECT`).
     pub started: bool,
+    /// Its applet has ended it and waits for its stream (`PEER_SESS_ST_END`).
+    pub ended: bool,
     /// What `show peers` says of its stream,
     pub stream_state: &'static str,
     /// how often it has run,

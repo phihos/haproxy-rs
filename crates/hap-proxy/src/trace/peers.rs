@@ -94,12 +94,17 @@ impl Applet {
     pub fn of(peer: &Peer) -> Option<Applet> {
         peer.session.as_ref().map(|s| {
             let state = match () {
+                _ if s.ended => St::End,
                 _ if s.connected => St::WaitMsg,
                 _ if s.accepted => St::SendSuccess,
                 // Its hello is written.
                 _ => St::GetStatus,
             };
-            Applet::new(s.id, s.accepted, state)
+            let fl = if s.ended { 0x20 } else { 0 };
+            Applet {
+                fl,
+                ..Applet::new(s.id, s.accepted, state)
+            }
         })
     }
 }
