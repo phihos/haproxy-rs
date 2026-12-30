@@ -118,15 +118,7 @@ pub(super) async fn dial(
         return Err(Failed::Allocation);
     }
     // The server counts it among its connections while it is being made.
-    let key = Key {
-        address: address.clone(),
-        port,
-        name: None,
-        proxy: Vec::new(),
-        source: None,
-        mark: None,
-        tos: None,
-    };
+    let key = Key::new(address.clone(), port);
     let _used = Lease::new(shared, place, key, false);
     // A source which comes from requests has been refused ([`super::target`]).
     let mut options = crate::server::connect::of_server(shared, backend, server, state);

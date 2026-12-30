@@ -7,7 +7,7 @@ use crate::runtime::Shared;
 use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::server;
 use crate::server::handle::Handle;
-use crate::server::idle::{Key, Lease, Place};
+use crate::server::idle::{Extra, Key, Lease, Place};
 use crate::server::mux;
 use crate::server::reuse::{self, Demand, Found};
 use crate::server::state::Settings;
@@ -202,9 +202,7 @@ pub(super) async fn connected<C: Client>(
         .and_then(|expr| expr.fetch_as(opt::DIR_REQ | opt::FINAL, SmpType::Str, stream))
         .map(|sample| sample.data.bytes().to_vec())
         .filter(|name| !name.is_empty());
-    let key = Key {
-        address,
-        port,
+    let key = Key::new(address, port).with(Extra {
         name,
         // What the server is told of the client is part of what the
         // connection is.
@@ -212,7 +210,7 @@ pub(super) async fn connected<C: Client>(
         source: source.and_then(|s| s.0),
         mark: stream.bc_mark,
         tos: stream.bc_tos,
-    };
+    });
     let place = Place {
         backend: stream.backend,
         server,
@@ -338,7 +336,7 @@ fn new_connection<'a, C: Client>(
         let state = &shared.states[stream.backend];
         let thread = stream.session.thread;
         // What the server is told first, the key aside.
-        let proxy_header = key.proxy.clone();
+        let proxy_header = key.proxy().to_vec();
         let place = Place {
             backend: stream.backend,
             server,

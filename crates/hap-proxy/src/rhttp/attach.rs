@@ -14,7 +14,7 @@ use hap_sample::{Expr, SmpType, opt};
 use crate::h2::backend;
 use crate::h2::{Conn, Demux};
 use crate::runtime::Shared;
-use crate::server::idle::{Key, Lease, Place};
+use crate::server::idle::{Extra, Key, Lease, Place};
 use crate::session::Session;
 use crate::stream::Stream;
 
@@ -79,15 +79,10 @@ pub(crate) fn attached(
         return;
     };
     let server = &shared.proxies[place.backend].servers[place.server];
-    let key = Key {
-        address: Address::Rhttp,
-        port: 0,
+    let key = Key::new(Address::Rhttp, 0).with(Extra {
         name: attach.name.filter(|name| !name.is_empty()),
-        proxy: Vec::new(),
-        source: None,
-        mark: None,
-        tos: None,
-    };
+        ..Extra::default()
+    });
     let mut lease = Lease::new(shared, place, key, false);
     lease.reversed = true;
     // Source and destination change places.

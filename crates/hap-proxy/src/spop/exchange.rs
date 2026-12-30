@@ -22,7 +22,7 @@ use super::conn::{self, Event, Settings, Timeouts};
 use super::frame::error;
 use crate::persistence::stream as persistence;
 use crate::runtime::Shared;
-use crate::server::idle::{self, Key, Lease, Place, Taken, Wanted};
+use crate::server::idle::{self, Extra, Key, Lease, Place, Taken, Wanted};
 use crate::server::{self, Failure, millis};
 use crate::session::Session;
 use crate::stick;
@@ -429,15 +429,12 @@ async fn connect(
     // The stream to an agent has no client, and no request.
     let taken = server::connect::clientless_taken(Some(backend), &line.settings)
         .map_err(|_| Failure::Internal)?;
-    let key = Key {
-        address: destination,
-        port,
+    let key = Key::new(destination, port).with(Extra {
         name,
         proxy: proxy.clone(),
         source: taken,
-        mark: None,
-        tos: None,
-    };
+        ..Extra::default()
+    });
     let place = Place {
         backend: stream.backend,
         server,

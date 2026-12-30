@@ -35,7 +35,7 @@ use crate::log::{self, Record};
 use crate::lua::Wake;
 use crate::persistence::stream as persistence;
 use crate::runtime::Shared;
-use crate::server::idle::{Key, Lease, Place};
+use crate::server::idle::{Extra, Key, Lease, Place};
 use crate::server::{self, millis};
 use crate::session::Session;
 use crate::stick::{self, Slots};
@@ -653,15 +653,13 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         // A connection of a TCP stream is never taken again, but it counts
         // among the server's.
         let (address, port) = server::destination(&settings, destination);
-        let key = Key {
-            address,
-            port,
+        let key = Key::new(address, port).with(Extra {
             name: None,
             proxy: header,
             source: source.and_then(|s| s.0),
             mark: stream.bc_mark,
             tos: stream.bc_tos,
-        };
+        });
         let place = Place {
             backend: stream.backend,
             server,
@@ -669,7 +667,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         // What is no HTTP is the session's own (`connect_server`).
         let private = true;
         let allowed = state.servers[server].may_connect(line);
-        let mut tls = server::tls::attempt(shared, stream, server, &key.proxy);
+        let mut tls = server::tls::attempt(shared, stream, server, key.proxy());
         let allowed =
             allowed && (tls.is_some() || !server::tls::lacking(shared, (stream.backend, server)));
         // Early data is what of the request is there to be written.
@@ -790,7 +788,7 @@ async fn connect(stream: &mut Stream<'_>, shared: &Arc<Shared>, held: &mut Optio
         end(stream, cause, phase);
         return Next::End;
     };
-    let header = &lease.key.proxy;
+    let header = lease.key.proxy();
     // With TLS it went out ahead of the handshake.
     if !with_tls && !header.is_empty() {
         let limit = stream.timeouts.connect();

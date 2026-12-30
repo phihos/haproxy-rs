@@ -44,7 +44,7 @@ use crate::quic::backend as quic;
 use crate::runtime::Shared;
 use crate::runtime::counters::{H1Connection, H1Stream};
 use crate::server::handle::Handle;
-use crate::server::idle::{self, Key, Lease, Place, count_use};
+use crate::server::idle::{self, Extra, Key, Lease, Place, count_use};
 use crate::server::mux::Server;
 use crate::server::reuse::{self, Demand, Found};
 use crate::server::state::Operational;
@@ -583,15 +583,10 @@ impl<'a, R: Recorder> Run<'a, R> {
             None if tls => self.server_name(connect),
             None => None,
         };
-        Key {
-            address,
-            port,
+        Key::new(address, port).with(Extra {
             name: name.filter(|name| !name.is_empty()),
-            proxy: Vec::new(),
-            source: None,
-            mark: None,
-            tos: None,
-        }
+            ..Extra::default()
+        })
     }
 
     /// Takes one of the server's connections for the step, if `http-reuse`
@@ -1424,15 +1419,7 @@ impl<'a, R: Recorder> Run<'a, R> {
                 server: self.ctx.server,
             };
             let private = pool.is_none();
-            let key = pool.unwrap_or_else(|| Key {
-                address: address.clone(),
-                port,
-                name: None,
-                proxy: Vec::new(),
-                source: None,
-                mark: None,
-                tos: None,
-            });
+            let key = pool.unwrap_or_else(|| Key::new(address.clone(), port));
             let mut lease = Lease::new(shared, place, key, private);
             lease.log_addresses = (
                 self.ctx.local.map(hap_sample::logformat::LogAddress::Ip),

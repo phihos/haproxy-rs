@@ -41,6 +41,13 @@ use crate::server::mux::{self, Parked, Server};
 pub struct Key {
     pub address: Address,
     pub port: u16,
+    /// What few connections have, in a box: every connection holds its key.
+    extra: Option<Box<Extra>>,
+}
+
+/// The rest of a [`Key`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Extra {
     /// The value of `pool-conn-name`.
     pub name: Option<Vec<u8>>,
     /// The PROXY protocol header the server is told first, empty without one
@@ -53,6 +60,27 @@ pub struct Key {
     /// What `set-bc-mark` and `set-bc-tos` asked for when it was made.
     pub mark: Option<u32>,
     pub tos: Option<u8>,
+}
+
+impl Key {
+    pub fn new(address: Address, port: u16) -> Key {
+        Key {
+            address,
+            port,
+            extra: None,
+        }
+    }
+
+    pub fn with(mut self, extra: Extra) -> Key {
+        // Keys compare equal whichever way they were made.
+        self.extra = (extra != Extra::default()).then(|| Box::new(extra));
+        self
+    }
+
+    /// [`Extra::proxy`]
+    pub fn proxy(&self) -> &[u8] {
+        self.extra.as_ref().map_or(&[], |extra| &extra.proxy)
+    }
 }
 
 /// The server a connection belongs to.
@@ -1230,15 +1258,7 @@ mod tests {
     use super::*;
 
     fn key() -> Key {
-        Key {
-            address: Address::V4(std::net::Ipv4Addr::LOCALHOST),
-            port: 80,
-            name: None,
-            proxy: Vec::new(),
-            source: None,
-            mark: None,
-            tos: None,
-        }
+        Key::new(Address::V4(std::net::Ipv4Addr::LOCALHOST), 80)
     }
 
     fn lists(kinds: &[Kind], used: u32, max_used: u32, need: u32) -> Lists {
