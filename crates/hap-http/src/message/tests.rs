@@ -223,3 +223,36 @@ fn owned_data_is_a_block_as_pushed_data_is() {
     assert_eq!(full.push_owned(vec![0; 92], true), Ok(()));
     assert_eq!(full.free(), 0);
 }
+
+#[test]
+fn headers_pushed_together_leave_what_one_by_one_does() {
+    let fields: Vec<Field> = (0..6)
+        .map(|i| Field {
+            name: Text::from("x-name"),
+            value: vec![b'v'; i * 7].into(),
+        })
+        .collect();
+    for capacity in 0..400 {
+        // behind a block, and behind one that was removed
+        for removed in [false, true] {
+            let mut start = Message::new(capacity);
+            let _ = start.push(Block::Data(vec![0; 20]));
+            let _ = start.push(Block::Data(vec![0; 9]));
+            if removed {
+                start.pop_front();
+            }
+            let (mut together, mut singly) = (start.clone(), start);
+            let all = together.push_headers(&mut fields.clone());
+            let one = fields
+                .iter()
+                .try_for_each(|f| singly.push(Block::Header(f.clone())));
+            assert_eq!(all, one, "{capacity}");
+            assert!(together.blocks().eq(singly.blocks()), "{capacity}");
+            assert_eq!(together.used(), singly.used(), "{capacity}");
+            // where the payloads lie decides what a later edit finds room for
+            let grow = |m: &mut Message| m.push(Block::Data(vec![1; 30]));
+            assert_eq!(grow(&mut together), grow(&mut singly), "{capacity}");
+            assert_eq!(together.used(), singly.used(), "{capacity}");
+        }
+    }
+}
