@@ -23,12 +23,19 @@ SPOE_RANDOM=seed:100 python3 $S/compare.py $R/haproxy target/debug/haproxy rnd  
 - Run as root without a `chroot`, the reference makes a `chroot` of its own, in which a `unix@` server's path is not:
   give the case `"global": ["chroot /"]`.
 
+Where the CPU of 1,000 waiting exchanges goes is not told by instructions: `valgrind --tool=callgrind --cache-sim=yes`
+(`--instr-atstart=no`, turned on for a fixed `h2load -n`), then `callgrind_annotate --show=Ir,D1mw,I1mr --sort=D1mw`; C has
+symbols and reads the same way. `cost.py` prints page faults a request.
+
 `cost.py <binary>...` (release builds) measures CPU a request without the filter and with one and five messages, and
 1000 requests waiting for a late or mute agent. The agent's side is `fastagent.rs`; its second argument delays the
 `ACK`s. A script which sets `RLIMIT_AS` hands it to the programs it starts: their threads need small stacks.
 
 `SPOE_STRAY=seed:100 python3 $S/compare.py $R/haproxy target/debug/haproxy str` draws stray, cut and ill-formed
-frames between the answers. The reference differs from itself on about 5 of 100, ours from it on 1.
+frames between the answers. After an error the reference keeps the frame header it stopped at: what comes next is dropped as its
+payload, so a difference may show only one read later (case `kept-header`). Whether the stream then sees the end as 257
+or with the connection's code (260) goes by whether the agent's close is read or a reset: run the reference against
+itself. The reference differs from itself on about 5 of 100, ours from it on 1.
 
 ## Where the CPU goes, on a busy machine
 

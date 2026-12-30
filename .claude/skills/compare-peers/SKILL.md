@@ -28,6 +28,10 @@ All scripts take `<reference dir>/haproxy target/debug/haproxy`, run for about a
 does not move; `callgrind_annotate <out>`. CPU time can differ where instructions do not (caches, `malloc`).
 Run each side three times: now and then a lesson is sent twice in part, in both programs, and the figure is half as large
 again.
+Better than running until the counts are alike: `callgrind_annotate --tree=calling <out>` says how often the functions of
+one entry ran (`Table::insert`, C's `stktable_set_entry`), with their inclusive cost; compare per call. The reference can
+be the measured binary (`instr.py learn $R/haproxy $R/haproxy out`). Before a structure is changed, time it alone: a
+single file with the old and the new one, `rustc -O`, 100,000 entries.
 
 `cost.py teach|reload|rate2|rate5|slow|many <binary>...` (release builds, under `quiet.sh`, C and ours in turns): time,
 CPU, memory and the longest wait of a small request on the thread. Two faults it found, both invisible to the
