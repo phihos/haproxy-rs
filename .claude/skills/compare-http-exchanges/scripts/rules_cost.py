@@ -348,12 +348,6 @@ pure("pcall", function()
   end
   return n
 end)
--- A script cannot make a coroutine while a stream runs it.
-local co = coroutine.wrap(function() while true do coroutine.yield(1) end end)
-pure("coroutine", function()
-  local n = 0 for i = 1, 300 do n = n + co() end
-  return n
-end)
 pure("garbage", function()
   local keep
   for i = 1, 300 do keep = {i, {tostring(i)}, "s" .. i, function() return i end} end
@@ -374,7 +368,7 @@ kind("lua-fetch", sv(["lua.fetch"], 10))
 kind("lua-conv", sv(["path,lua.conv"], 10))
 kind("lua-service", final=" http-request use-service lua.httpsvc")
 kind("lua-filter", ["filter lua.flt"], final="", server=True, base="plain-server")
-for p in "loop float concat tconcat table sort format pattern strlib oop closures pcall coroutine garbage vararg".split():
+for p in "loop float concat tconcat table sort format pattern strlib oop closures pcall garbage vararg".split():
     kind("lp-" + p, [f"http-request lua.p_{p}"], div=8)
 
 
